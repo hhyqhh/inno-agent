@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { focusWithoutTooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 /**
  * Shared modal dialog; Escape and backdrop clicks report through onClose.
@@ -32,7 +33,11 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 				autoFocusTarget.setAttribute("autofocus", "");
 			}
 			dialog.showModal();
-			return () => { if (dialog.open) dialog.close(); };
+			return () => {
+				if (!dialog.open) return;
+				suppressTooltipForFocusRestoration();
+				dialog.close();
+			};
 		}
 		// Mirror showModal() modality inside the panel: everything outside this
 		// dialog except its own ancestors becomes inert, focus moves in on open
@@ -62,7 +67,7 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			window.removeEventListener("keydown", escape);
 			if (dialog.open) dialog.close();
 			inertNodes.forEach(([node, inert]) => { node.inert = inert; });
-			if (previousFocus instanceof HTMLElement) previousFocus.focus();
+			if (previousFocus instanceof HTMLElement) focusWithoutTooltip(previousFocus);
 		};
 	}, [scoped]);
 	const dialogElement = <dialog ref={ref} aria-label={label} aria-modal={true} tabIndex={-1} className={className}

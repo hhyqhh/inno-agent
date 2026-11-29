@@ -11,6 +11,7 @@ import {
 	PopoverTrigger,
 	DropdownMenu,
 	DropdownMenuActionItem,
+	Collapsible,
 	DropdownMenuContent,
 	DropdownMenuLabel,
 	DropdownMenuOptionItem,
@@ -22,7 +23,7 @@ import {
 	ResizeHandle,
 	type ResizePoint,
 } from "./ui/index.js";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useDragDropManager } from "react-dnd";
 import { useTranslation } from "react-i18next";
@@ -44,7 +45,6 @@ import {
 	FolderOpen,
 	MoreHorizontal,
 	Search,
-	Filter,
 	ArrowUpDown,
 	PanelLeftClose,
 	ChevronUp,
@@ -162,13 +162,36 @@ function DesktopSidebarPreview({
 	);
 }
 
-const CHANNEL_FILTER_ORDER = ["web", "feishu", "wechat", "cli", "scheduler"] as const;
 const WORKSPACE_SORT_STORAGE_KEY = "inno.sidebarWorkspaceSort";
 const WORKSPACE_CUSTOM_ORDER_STORAGE_KEY = "inno.sidebarWorkspaceCustomOrder";
 const PINNED_SESSIONS_STORAGE_KEY = "inno.sidebarPinnedSessions";
 const PINNED_WORKSPACES_STORAGE_KEY = "inno.sidebarPinnedWorkspaces";
+const SIDEBAR_LIST_MODE_STORAGE_KEY = "inno.sidebarListMode";
+const SESSIONS_PAGE_SIZE = 5;
 
 type WorkspaceSort = "recent" | "oldest" | "nameAsc" | "nameDesc" | "custom";
+type SidebarListMode = "workspaces" | "sessions";
+
+interface SessionWorkspaceBadge {
+	name: string;
+	isTemp: boolean;
+}
+
+function readSidebarListMode(): SidebarListMode {
+	if (typeof window === "undefined") return "workspaces";
+	try {
+		return window.localStorage.getItem(SIDEBAR_LIST_MODE_STORAGE_KEY) === "sessions" ? "sessions" : "workspaces";
+	} catch {
+		return "workspaces";
+	}
+}
+
+function escapeAttrValue(value: string): string {
+	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+		return CSS.escape(value);
+	}
+	return value.replace(/["\\]/g, "\\$&");
+}
 
 function readWorkspaceSort(): WorkspaceSort {
 	if (typeof window === "undefined") return "recent";
@@ -358,7 +381,6 @@ function GroupHeader({
 	collapsed,
 	isPinned,
 	onToggle,
-	onEnterWorkspace,
 	onNewChat,
 	onTogglePin,
 	editing,
@@ -383,7 +405,6 @@ function GroupHeader({
 	collapsed: boolean;
 	isPinned: boolean;
 	onToggle: () => void;
-	onEnterWorkspace: () => void;
 	onNewChat: () => void;
 	onTogglePin: () => void;
 	editing: boolean;
@@ -405,7 +426,6 @@ function GroupHeader({
 	onMoveDown: () => void;
 }) {
 	const { t } = useTranslation();
-	const emptyWorkspace = group.canCreate && group.sessions.length === 0;
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const [hovered, setHovered] = useState(false);
 	const titleState = useTitleMarquee<HTMLDivElement>(group.name, false);
@@ -442,6 +462,7 @@ function GroupHeader({
 			: "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-within/wsh:pointer-events-auto group-focus-within/wsh:opacity-100 max-md:pointer-events-auto max-md:opacity-100";
 	return (
 		<div
+			data-workspace-id={group.id}
 			draggable={canDrag}
 			onDragStart={(e) => {
 				if (!canDrag) return;
@@ -471,12 +492,11 @@ function GroupHeader({
 		>
 			<button
 				className="inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-2 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-				aria-label={emptyWorkspace ? t("sidebar.loadWorkspace") : collapsed ? t("sidebar.expand") : t("sidebar.collapse")}
-				aria-expanded={emptyWorkspace ? undefined : !collapsed}
+				aria-label={t(collapsed ? "sidebar.expand" : "sidebar.collapse")}
+				aria-expanded={!collapsed}
 				onClick={() => {
 					if (reorderMode) return;
-					if (emptyWorkspace) onEnterWorkspace();
-					else onToggle();
+					onToggle();
 				}}
 			>
 				{collapsed
@@ -582,11 +602,52 @@ function GroupHeader({
 
 /* ── Session card ── */
 
-function SessionCard({
+type SessionLiveStatus = "running" | "queued" | "waiting_answer" | "pending_takeover";
+
+function SessionLiveBadge({ status, queueIndex, runtimeActive }: { status: SessionLiveStatus; queueIndex?: number; runtimeActive: boolean }) {
+	const { t } = useTranslation();
+	const dot = <span className={`h-1.5 w-1.5 rounded-full bg-current${runtimeActive ? " inno-sidebar-live-dot" : ""}`} aria-hidden="true" />;
+	if (status === "running") {
+		return (
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-success)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+				{dot}
+				<span>{t("sidebar.statusRunning")}</span>
+			</span>
+		);
+	}
+	if (status === "waiting_answer") {
+		return (
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+				{dot}
+				<span>{t("sidebar.statusWaitingAnswer")}</span>
+			</span>
+		);
+	}
+	if (status === "queued") {
+		return (
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-accent)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+				{dot}
+				<span>{queueIndex && queueIndex > 1 ? t("sidebar.statusQueuedPos", { pos: queueIndex }) : t("sidebar.statusQueued")}</span>
+			</span>
+		);
+	}
+	return (
+		<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+			{dot}
+			<span>{t("sidebar.statusPendingSend")}</span>
+		</span>
+	);
+}
+
+const SessionCard = memo(function SessionCard({
 	session,
 	active,
 	opening,
+	liveStatus,
+	highlightActiveSurface = false,
+	queueIndex,
 	pinned,
+	workspaceBadge,
 	editing,
 	editingName,
 	generatingId,
@@ -605,7 +666,11 @@ function SessionCard({
 	session: SessionMeta;
 	active: boolean;
 	opening: boolean;
+	liveStatus?: SessionLiveStatus;
+	highlightActiveSurface?: boolean;
+	queueIndex?: number;
 	pinned: boolean;
+	workspaceBadge?: SessionWorkspaceBadge;
 	editing: boolean;
 	editingName: string;
 	generatingId: string | null;
@@ -624,6 +689,7 @@ function SessionCard({
 	const { t } = useTranslation();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const [hovered, setHovered] = useState(false);
+	const interactive = hovered || opening || menu !== null;
 	const titleChannel = session.origin ?? session.channels[0] ?? "unknown";
 	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered);
 	const menuItems: ContextMenuItem[] = [
@@ -666,9 +732,15 @@ function SessionCard({
 			onSelect: onDelete,
 		},
 	];
+	const cardBorderClass = active
+		? "border-transparent bg-[var(--inno-sidebar-active)] shadow-none"
+		: highlightActiveSurface
+			? "border-[var(--inno-border)] bg-[var(--inno-surface)] hover:bg-[var(--inno-surface-muted)]"
+			: "border-transparent hover:bg-[var(--inno-surface-muted)]";
 	return (
 		<div
-			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150 ${active ? "border-transparent bg-[var(--inno-sidebar-active)] shadow-none" : "border-transparent hover:bg-[var(--inno-surface-muted)]"}`}
+			data-session-id={session.id}
+			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150 ${cardBorderClass}`}
 			role="button"
 			tabIndex={0}
 			onMouseEnter={() => setHovered(true)}
@@ -697,47 +769,65 @@ function SessionCard({
 				onEditCancel={onEditCancel}
 			/>
 
-			{/* Subtitle row: preview + channel/actions */}
+			{/* Subtitle row: workspace badge (flat list) or preview (workspace list) + channel/actions */}
 			<div className="mt-1 flex min-w-0 items-center justify-between gap-1">
-				<div className={`inno-sidebar-meta min-w-0 flex-1 truncate text-[var(--inno-text-subtle)]${hovered ? " inno-sidebar-session-preview-fade" : ""}`}>
-					{session.preview || null}
-				</div>
+				{workspaceBadge ? (
+					<div className="flex min-w-0 flex-1 items-center">
+						<span
+							title={workspaceBadge.name}
+							className="inno-sidebar-session-workspace-badge inno-sidebar-text text-[var(--inno-text-subtle)]"
+						>
+							{workspaceBadge.isTemp
+								? <MessageSquare size={11} className="shrink-0" aria-hidden="true" />
+								: <FolderClosed size={11} className="shrink-0" aria-hidden="true" />}
+							<span className="truncate">{workspaceBadge.name}</span>
+						</span>
+					</div>
+				) : (
+					<div className={`inno-sidebar-meta min-w-0 flex-1 truncate text-[var(--inno-text-subtle)]${hovered ? " inno-sidebar-session-preview-fade" : ""}`}>
+						{session.preview || null}
+					</div>
+				)}
 				<div className="inno-sidebar-session-actions-container relative flex h-4 min-w-[2.25rem] shrink-0 items-center justify-end max-md:h-auto">
-					<Tooltip label={t("sidebar.originChannel", { channel: channelLabel(titleChannel, t) })}>
+					{liveStatus ? (
+						<SessionLiveBadge status={liveStatus} queueIndex={queueIndex} runtimeActive={highlightActiveSurface} />
+					) : (
 						<span className={`rounded px-1.5 py-px text-[9px] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100 ${channelClass(titleChannel)}`}>
 							{channelLabel(titleChannel, t)}
 						</span>
-					</Tooltip>
-					<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 max-md:static max-md:pointer-events-auto max-md:opacity-100">
-						{opening ? <Spinner size={12} className="text-[var(--inno-border-strong)]" /> : null}
-						<IconButton
-							size="compact"
-							className="max-md:hidden"
-							aria-label={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
-							title={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
-							onClick={(event) => { event.stopPropagation(); onArchive(); }}
-						>
-							{session.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}
-						</IconButton>
-						<IconButton
-							size="compact"
-							className="max-md:hidden"
-							aria-pressed={pinned}
-							aria-label={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-							title={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-							onClick={(event) => { event.stopPropagation(); onTogglePin(); }}
-						>
-							{pinned ? <PinOff size={12} /> : <Pin size={12} />}
-						</IconButton>
-						<IconButton
-							size="compact"
-							aria-label={t("sidebar.sessionActions")}
-							title={t("sidebar.sessionActions")}
-							onClick={(event) => { event.stopPropagation(); setMenu(menuPosition(event.currentTarget)); }}
-						>
-							<MoreHorizontal size={14} />
-						</IconButton>
-					</div>
+					)}
+					{interactive ? (
+						<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 max-md:static max-md:pointer-events-auto max-md:opacity-100">
+							{opening ? <Spinner size={12} className="text-[var(--inno-border-strong)]" /> : null}
+							<IconButton
+								size="compact"
+								className="max-md:hidden"
+								aria-label={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
+								title={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
+								onClick={(event) => { event.stopPropagation(); onArchive(); }}
+							>
+								{session.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}
+							</IconButton>
+							<IconButton
+								size="compact"
+								className="max-md:hidden"
+								aria-pressed={pinned}
+								aria-label={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+								title={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+								onClick={(event) => { event.stopPropagation(); onTogglePin(); }}
+							>
+								{pinned ? <PinOff size={12} /> : <Pin size={12} />}
+							</IconButton>
+							<IconButton
+								size="compact"
+								aria-label={t("sidebar.sessionActions")}
+								title={t("sidebar.sessionActions")}
+								onClick={(event) => { event.stopPropagation(); setMenu(menuPosition(event.currentTarget)); }}
+							>
+								<MoreHorizontal size={14} />
+							</IconButton>
+						</div>
+					) : null}
 				</div>
 			</div>
 			{menu ? createPortal(
@@ -746,7 +836,7 @@ function SessionCard({
 			) : null}
 		</div>
 	);
-}
+});
 
 
 /* ── Workbench nav item ── */
@@ -871,10 +961,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const [draggingWorkspaceId, setDraggingWorkspaceId] = useState<string | null>(null);
 	const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(readPinnedSessionIds);
 	const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[]>(readPinnedWorkspaceIds);
+	const [sidebarListMode, setSidebarListMode] = useState<SidebarListMode>(readSidebarListMode);
+	const [hasOpenedFlatSessions, setHasOpenedFlatSessions] = useState(() => readSidebarListMode() === "sessions");
 	const [recentSectionCollapsed, setRecentSectionCollapsed] = useState(false);
-	const [recentExpanded, setRecentExpanded] = useState(false);
+	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const [sessionListScrolled, setSessionListScrolled] = useState(false);
+	const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
+	const lastRevealedKeyRef = useRef<string | null>(null);
 
 	const state = useStoreSnapshot(sessionsStore, () => ({
 		sessions: sessionsStore.sessions,
@@ -887,6 +981,21 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		availableChannels: sessionsStore.availableChannels,
 		filteredSessions: sessionsStore.filteredSessions,
 	}));
+	const chatLive = useStoreSnapshot(chatStore, () => ({
+		chatQueue: chatStore.chatQueue,
+		isSending: chatStore.isSending,
+		isLoadingHistory: chatStore.isLoadingHistory,
+		pendingQuestionSessionId: chatStore.pendingQuestion?.sessionId ?? null,
+		pendingPermissionSessionId: chatStore.pendingPermission?.sessionId ?? null,
+		queueBlocker: chatStore.queueBlocker,
+	}));
+	useEffect(() => {
+		if (!chatLive.isSending && chatLive.chatQueue.length === 0 && !chatLive.queueBlocker) return;
+		const timer = setInterval(() => {
+			void chatStore.refreshQueue();
+		}, 2_500);
+		return () => clearInterval(timer);
+	}, [chatLive.isSending, chatLive.chatQueue.length, chatLive.queueBlocker]);
 	const wsState = useStoreSnapshot(workspacesStore, () => ({
 		list: workspacesStore.workspaces,
 	}));
@@ -998,7 +1107,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		if (immediateDismissFrameRef.current !== null) window.cancelAnimationFrame(immediateDismissFrameRef.current);
 	}, []);
 
-	const orderedChannels = CHANNEL_FILTER_ORDER.filter((ch) => state.availableChannels.includes(ch as SessionChannel));
 	const workspaceFiltering = Boolean(state.searchQuery || state.channelFilter);
 
 	useEffect(() => {
@@ -1010,9 +1118,9 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		return () => document.removeEventListener("keydown", closeOnEscape);
 	}, [sortMenuOpen]);
 
-	// Keep temporary/unassigned conversations in a short Recent list. Named
-	// workspaces remain project groups, with channel and archived groups below.
-	const { recentSessions, pinnedGroups, groups } = useMemo(() => {
+	// Keep temporary/unassigned conversations in a Temporary Chats list. Named
+	// workspaces remain workspace groups, with channel and archived groups below.
+	const { recentSessions, pinnedGroups, groups, flatSessions, sessionWorkspaceBadges } = useMemo(() => {
 		const sortSessions = (sessions: SessionMeta[]) => sessions.slice().sort((a, b) => (
 			Number(pinnedSessionIds.has(b.id)) - Number(pinnedSessionIds.has(a.id))
 		));
@@ -1027,21 +1135,27 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		}
 		const archived: SessionMeta[] = [];
 		const recent: SessionMeta[] = [];
+		const activeFlat: SessionMeta[] = [];
+		const badges = new Map<string, SessionWorkspaceBadge>();
 		const byWs = new Map<string, SessionMeta[]>();
+		const tempLabel = t("sidebar.recent");
 		for (const s of state.filteredSessions) {
 			// Empty sessions fall back to their timestamp-based file id as a name.
 			// Keep them out of the sidebar until a real title is available.
 			const fallbackName = s.id.replace(/\.jsonl$/, "");
 			if (!s.hasTopic && (s.name.trim() === s.id || s.name.trim() === fallbackName)) continue;
-			if (s.archived) { archived.push(s); continue; }
 			const w = sessionToWs.get(s.id);
+			badges.set(s.id, !w || w.isTemp ? { name: tempLabel, isTemp: true } : { name: w.name, isTemp: false });
+			if (s.archived) { archived.push(s); continue; }
+			activeFlat.push(s);
 			if (!w || w.isTemp) { recent.push(s); continue; }
 			if (!byWs.has(w.id)) byWs.set(w.id, []);
 			byWs.get(w.id)!.push(s);
 		}
 		const visibleRecentSessions = sortRecentSessions(recent);
+		const visibleFlatSessions = sortRecentSessions(activeFlat);
 		const result: WsGroup[] = [];
-		// User projects come first, followed by channel and archived groups.
+		// User workspaces come first, followed by channel and archived groups.
 		const CHANNEL_WS_ORDER = ["channel-feishu", "channel-wechat", "channel-cli"];
 		const channelGroups = new Map<string, WsGroup>();
 		const sortableGroups: WsGroup[] = [];
@@ -1053,7 +1167,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			const sessions = byWs.get(w.id) ?? [];
 			const isChannel = CHANNEL_WS_ORDER.includes(w.id);
 			// Channel workspaces are synthetic/auto-managed — hide them when they
-			// have no sessions. Project workspaces always show,
+			// have no sessions. Named workspaces always show,
 			// even with zero sessions, so they stay visible and deletable after
 			// their last session is removed (unless a filter is narrowing the list).
 			if (sessions.length === 0 && (isChannel || filtering)) continue;
@@ -1114,10 +1228,39 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		if (archived.length > 0) {
 			result.push({ id: "archived", name: t("sidebar.archived"), section: "archived", activityAt: 0, manageable: false, sortable: false, canCreate: false, sessions: sortSessions(archived) });
 		}
-		return { recentSessions: visibleRecentSessions, pinnedGroups: orderedPinnedGroups, groups: result };
+		return {
+			recentSessions: visibleRecentSessions,
+			pinnedGroups: orderedPinnedGroups,
+			groups: result,
+			flatSessions: visibleFlatSessions,
+			sessionWorkspaceBadges: badges,
+		};
 	}, [wsState.list, state.filteredSessions, state.searchQuery, state.channelFilter, t, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
 
 	const allWorkspaceGroups = [...pinnedGroups, ...groups];
+	const hasExpandedConversations = (!recentSectionCollapsed && recentSessions.length > 0)
+		|| (!pinnedSectionCollapsed && pinnedGroups.some((group) => group.sessions.length > 0 && !collapsedGroups.has(group.id)))
+		|| groups.some((group) => group.sessions.length > 0 && !collapsedGroups.has(group.id)
+			&& (group.section !== "projects" || !projectSectionCollapsed));
+	const toggleAllConversations = () => {
+		setRecentSectionCollapsed(hasExpandedConversations);
+		if (hasExpandedConversations) {
+			setCollapsedGroups((current) => new Set([...current, ...allWorkspaceGroups.map((group) => group.id)]));
+			setVisibleSessionCounts({});
+			setRecentVisibleCount(SESSIONS_PAGE_SIZE);
+			return;
+		}
+
+		setPinnedSectionCollapsed(false);
+		setProjectSectionCollapsed(false);
+		setCollapsedGroups((current) => {
+			const next = new Set(current);
+			for (const group of allWorkspaceGroups) {
+				if (group.sessions.length > 0) next.delete(group.id);
+			}
+			return next;
+		});
+	};
 
 	useLayoutEffect(() => {
 		if (groupExpansionInitialized.current || state.isLoading || workspaceFiltering || allWorkspaceGroups.length === 0) return;
@@ -1125,16 +1268,204 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		setCollapsedGroups(new Set(allWorkspaceGroups.filter((group) => group.id !== wsActive.activeWorkspaceId).map((group) => group.id)));
 	}, [allWorkspaceGroups.length, state.isLoading, workspaceFiltering, wsActive.activeWorkspaceId]);
 
-	useLayoutEffect(() => {
-		const activeWorkspaceId = wsActive.activeWorkspaceId;
-		if (!groupExpansionInitialized.current || !activeWorkspaceId) return;
-		setCollapsedGroups((current) => {
-			if (!current.has(activeWorkspaceId)) return current;
-			const next = new Set(current);
-			next.delete(activeWorkspaceId);
-			return next;
-		});
-	}, [wsActive.activeWorkspaceId]);
+	const latestRevealContextRef = useRef({
+		pinnedGroups,
+		groups,
+		recentSessions,
+		flatSessions,
+		collapsedGroups,
+		pinnedSectionCollapsed,
+		projectSectionCollapsed,
+		recentSectionCollapsed,
+		visibleSessionCounts,
+		recentVisibleCount,
+	});
+	latestRevealContextRef.current = {
+		pinnedGroups,
+		groups,
+		recentSessions,
+		flatSessions,
+		collapsedGroups,
+		pinnedSectionCollapsed,
+		projectSectionCollapsed,
+		recentSectionCollapsed,
+		visibleSessionCounts,
+		recentVisibleCount,
+	};
+
+	// Auto-expand collapsed sections/groups/pagination and scroll the active
+	// session or workspace into view whenever the active target or view mode changes.
+	useEffect(() => {
+		if (state.isLoading) return;
+		const sessionId = state.currentSessionId;
+		const workspaceId = wsActive.activeWorkspaceId;
+		if (!sessionId && !workspaceId) return;
+
+		const revealKey = `${sidebarListMode}:${sessionId ?? ""}:${workspaceId ?? ""}`;
+		if (lastRevealedKeyRef.current === revealKey) return;
+
+		const ctx = latestRevealContextRef.current;
+		let foundTarget = false;
+		let expanded = false;
+		let targetSelector: string | null = null;
+
+		if (sidebarListMode === "sessions") {
+			if (sessionId) {
+				const archivedGroup = ctx.groups.find((group) => group.section === "archived");
+				const archivedIndex = archivedGroup?.sessions.findIndex((session) => session.id === sessionId) ?? -1;
+				if (archivedGroup && archivedIndex >= 0) {
+					foundTarget = true;
+					targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
+					if (ctx.collapsedGroups.has(archivedGroup.id)) {
+						expanded = true;
+						setCollapsedGroups((current) => {
+							if (!current.has(archivedGroup.id)) return current;
+							const next = new Set(current);
+							next.delete(archivedGroup.id);
+							return next;
+						});
+					}
+					const currentVisible = ctx.visibleSessionCounts[archivedGroup.id] ?? SESSIONS_PAGE_SIZE;
+					if (archivedIndex >= currentVisible) {
+						expanded = true;
+						const nextVisible = Math.ceil((archivedIndex + 1) / SESSIONS_PAGE_SIZE) * SESSIONS_PAGE_SIZE;
+						setVisibleSessionCounts((current) => ({ ...current, [archivedGroup.id]: Math.max(current[archivedGroup.id] ?? SESSIONS_PAGE_SIZE, nextVisible) }));
+					}
+				} else if (ctx.flatSessions.some((session) => session.id === sessionId)) {
+					foundTarget = true;
+					targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
+				}
+			}
+		} else {
+			if (sessionId) {
+				const recentIndex = ctx.recentSessions.findIndex((session) => session.id === sessionId);
+				if (recentIndex >= 0) {
+					foundTarget = true;
+					targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
+					if (ctx.recentSectionCollapsed) {
+						expanded = true;
+						setRecentSectionCollapsed(false);
+					}
+					if (recentIndex >= ctx.recentVisibleCount) {
+						expanded = true;
+						const nextVisible = Math.ceil((recentIndex + 1) / SESSIONS_PAGE_SIZE) * SESSIONS_PAGE_SIZE;
+						setRecentVisibleCount((current) => Math.max(current, nextVisible));
+					}
+				} else {
+					const pinnedGroup = ctx.pinnedGroups.find((group) => group.sessions.some((session) => session.id === sessionId));
+					const otherGroup = pinnedGroup ? undefined : ctx.groups.find((group) => group.sessions.some((session) => session.id === sessionId));
+					const ownerGroup = pinnedGroup ?? otherGroup;
+					if (ownerGroup) {
+						foundTarget = true;
+						targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
+						if (pinnedGroup && ctx.pinnedSectionCollapsed) {
+							expanded = true;
+							setPinnedSectionCollapsed(false);
+						} else if (otherGroup?.section === "projects" && ctx.projectSectionCollapsed) {
+							expanded = true;
+							setProjectSectionCollapsed(false);
+						}
+						if (ctx.collapsedGroups.has(ownerGroup.id)) {
+							expanded = true;
+							setCollapsedGroups((current) => {
+								if (!current.has(ownerGroup.id)) return current;
+								const next = new Set(current);
+								next.delete(ownerGroup.id);
+								return next;
+							});
+						}
+						const sessionIndex = ownerGroup.sessions.findIndex((session) => session.id === sessionId);
+						const currentVisible = ctx.visibleSessionCounts[ownerGroup.id] ?? SESSIONS_PAGE_SIZE;
+						if (sessionIndex >= currentVisible) {
+							expanded = true;
+							const nextVisible = Math.ceil((sessionIndex + 1) / SESSIONS_PAGE_SIZE) * SESSIONS_PAGE_SIZE;
+							setVisibleSessionCounts((current) => ({ ...current, [ownerGroup.id]: Math.max(current[ownerGroup.id] ?? SESSIONS_PAGE_SIZE, nextVisible) }));
+						}
+					}
+				}
+			}
+
+			if (!foundTarget && workspaceId) {
+				const pinnedGroup = ctx.pinnedGroups.find((group) => group.id === workspaceId);
+				const otherGroup = pinnedGroup ? undefined : ctx.groups.find((group) => group.id === workspaceId);
+				const targetGroup = pinnedGroup ?? otherGroup;
+				if (targetGroup) {
+					foundTarget = true;
+					targetSelector = `[data-workspace-id="${escapeAttrValue(targetGroup.id)}"]`;
+					if (pinnedGroup && ctx.pinnedSectionCollapsed) {
+						expanded = true;
+						setPinnedSectionCollapsed(false);
+					} else if (otherGroup?.section === "projects" && ctx.projectSectionCollapsed) {
+						expanded = true;
+						setProjectSectionCollapsed(false);
+					}
+					if (ctx.collapsedGroups.has(targetGroup.id)) {
+						expanded = true;
+						setCollapsedGroups((current) => {
+							if (!current.has(targetGroup.id)) return current;
+							const next = new Set(current);
+							next.delete(targetGroup.id);
+							return next;
+						});
+					}
+				}
+			}
+		}
+
+		if (!foundTarget || !targetSelector) return;
+		lastRevealedKeyRef.current = revealKey;
+
+		const scrollTargetIntoView = () => {
+			const container = sessionListScrollRef.current;
+			if (!container) return;
+			const target = container.querySelector<HTMLElement>(`[data-sidebar-list-view="${sidebarListMode}"] ${targetSelector}`);
+			if (!target) return;
+			const containerRect = container.getBoundingClientRect();
+			const targetRect = target.getBoundingClientRect();
+			const bottomMargin = expanded && !sessionId ? Math.min(120, containerRect.height * 0.25) : 0;
+			const comfortablyVisible = containerRect.height > 0
+				&& targetRect.height > 0
+				&& targetRect.top >= containerRect.top
+				&& targetRect.bottom <= containerRect.bottom - bottomMargin;
+			if (comfortablyVisible) return;
+
+			const reducedMotion = typeof window !== "undefined"
+				&& typeof window.matchMedia === "function"
+				&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+
+			// Center the target in the sidebar scroll viewport; if remaining content
+			// below is too short to center, clamp cleanly to the bottom.
+			if (containerRect.height > 0 && targetRect.height > 0 && typeof container.scrollTo === "function") {
+				const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+				const targetCenterInContainer = container.scrollTop + (targetRect.top - containerRect.top) + targetRect.height / 2;
+				const desiredScrollTop = targetCenterInContainer - containerRect.height / 2;
+				const clampedScrollTop = Math.min(maxScrollTop, Math.max(0, desiredScrollTop));
+				container.scrollTo({ top: clampedScrollTop, behavior });
+			} else if (typeof target.scrollIntoView === "function") {
+				target.scrollIntoView({ block: "center", behavior });
+			}
+		};
+
+		let frameId: number | null = null;
+		let settleTimer: number | null = null;
+		if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+			frameId = window.requestAnimationFrame(() => {
+				frameId = null;
+				scrollTargetIntoView();
+			});
+		} else {
+			scrollTargetIntoView();
+		}
+		if (expanded && typeof window !== "undefined") {
+			// Re-check after Collapsible finishes its 0fr -> 1fr grid animation.
+			settleTimer = window.setTimeout(scrollTargetIntoView, 250);
+		}
+		return () => {
+			if (frameId !== null) window.cancelAnimationFrame(frameId);
+			if (settleTimer !== null) window.clearTimeout(settleTimer);
+		};
+	}, [state.isLoading, state.currentSessionId, wsActive.activeWorkspaceId, sidebarListMode, state.filteredSessions, wsState.list]);
 
 	const sortableGroupIds = useMemo(() => groups.filter((group) => group.sortable).map((group) => group.id), [groups]);
 
@@ -1289,19 +1620,13 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		});
 	}, []);
 
-	// An empty workspace has no sessions to reveal, so select it without opening the file preview.
-	const enterWorkspace = useCallback((group: WsGroup) => {
-		if (!group.canCreate) return;
-		appStore.setPage("chat");
-		void workspaceStore.setActiveWorkspace(group.id);
-	}, []);
-
 	// Start a new chat pre-bound to this workspace without auto-opening the
 	// right file panel or collapsing the desktop session sidebar.
-	const newChatIn = useCallback((group: WsGroup) => {
+	const newChatIn = useCallback((workspaceId: string | null) => {
 		appStore.setPage("chat");
-		sessionsStore.beginNewSessionIn(group.id);
-		void workspaceStore.setActiveWorkspace(group.id);
+		sessionsStore.beginNewSessionIn(workspaceId);
+		const previewWorkspaceId = workspaceId ?? workspacesStore.workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
+		void workspaceStore.setActiveWorkspace(previewWorkspaceId);
 		// Only narrow browser layouts render the sidebar as a scrim overlay drawer.
 		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
 			appStore.setSidebarCollapsed(true);
@@ -1420,21 +1745,54 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		})();
 	}, [pinnedWorkspaceIds, t, togglePinnedWorkspace]);
 
-	const recentVisibleSessions = useMemo(() => {
-		if (recentExpanded || recentSessions.length <= 2) return recentSessions;
-		const preview = recentSessions.slice(0, 2);
-		const active = recentSessions.find((session) => session.id === state.currentSessionId);
-		if (active && !preview.some((session) => session.id === active.id)) preview[1] = active;
-		return preview;
-	}, [recentExpanded, recentSessions, state.currentSessionId]);
+	const changeSidebarListMode = useCallback((mode: SidebarListMode) => {
+		if (mode === "sessions" && isCustomSorting) cancelCustomSort();
+		if (mode === "sessions") setHasOpenedFlatSessions(true);
+		setSidebarListMode(mode);
+		try {
+			window.localStorage.setItem(SIDEBAR_LIST_MODE_STORAGE_KEY, mode);
+		} catch {
+			// View mode is a local UI preference.
+		}
+	}, [cancelCustomSort, isCustomSorting]);
 
-	const renderSession = (session: SessionMeta) => (
-		<SessionCard
-			key={session.id}
-			session={session}
-			active={state.currentSessionId === session.id}
-			opening={state.openingSessionId === session.id}
-			pinned={pinnedSessionIds.has(session.id)}
+	const recentVisibleSessions = useMemo(
+		() => recentSessions.slice(0, recentVisibleCount),
+		[recentSessions, recentVisibleCount],
+	);
+
+	const renderSession = (session: SessionMeta, showWorkspaceBadge = false) => {
+		const queueIndex = chatLive.chatQueue.findIndex((item) => item.sessionId === session.id);
+		const queueItem = queueIndex >= 0 ? chatLive.chatQueue[queueIndex] : undefined;
+		const isCurrent = state.currentSessionId === session.id;
+		let liveStatus: SessionLiveStatus | undefined;
+		if (
+			queueItem?.questionPending
+			|| (isCurrent && (chatLive.pendingQuestionSessionId === session.id || chatLive.pendingPermissionSessionId === session.id))
+			|| (!isCurrent && session.hasPendingQuestion)
+		) {
+			liveStatus = "waiting_answer";
+		} else if (queueItem?.status === "running") {
+			liveStatus = "running";
+		} else if (queueItem?.status === "queued") {
+			liveStatus = "queued";
+		} else if (isCurrent && chatLive.isSending) {
+			liveStatus = "running";
+		} else if (typeof chatStore.hasPendingBlockedSend === "function" && chatStore.hasPendingBlockedSend(session.id)) {
+			liveStatus = "pending_takeover";
+		}
+		const isRuntimeActive = Boolean(queueItem) || (isCurrent && chatLive.isSending);
+		return (
+			<SessionCard
+				key={session.id}
+				session={session}
+				active={isCurrent}
+				opening={state.openingSessionId === session.id}
+				liveStatus={liveStatus}
+				highlightActiveSurface={isRuntimeActive}
+				queueIndex={queueIndex >= 0 ? queueIndex + 1 : undefined}
+				pinned={pinnedSessionIds.has(session.id)}
+			workspaceBadge={showWorkspaceBadge ? sessionWorkspaceBadges.get(session.id) : undefined}
 			editing={editingId === session.id}
 			editingName={editingName}
 			generatingId={generatingId}
@@ -1450,9 +1808,10 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			onExport={() => handleExport(session)}
 			onExportShowcase={() => handleExportShowcase(session)}
 		/>
-	);
+		);
+	};
 
-	const renderWorkspaceGroup = (group: WsGroup, isPinned = false, topSpacing = "mt-0.5") => {
+	const renderWorkspaceGroup = (group: WsGroup, isPinned = false, topSpacing = "mt-0.5", showWorkspaceBadges = false) => {
 		const isGroupCollapsed = collapsedGroups.has(group.id);
 		const customIndex = customOrderDraft.indexOf(group.id);
 		const pinnedIndex = pinnedWorkspaceIds.indexOf(group.id);
@@ -1460,16 +1819,22 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		const canMoveDown = isPinned
 			? pinnedIndex >= 0 && pinnedIndex < pinnedWorkspaceIds.length - 1
 			: customIndex >= 0 && customIndex < customOrderDraft.length - 1;
-		const visibleCount = visibleSessionCounts[group.id] ?? 5;
+		const visibleCount = visibleSessionCounts[group.id] ?? SESSIONS_PAGE_SIZE;
 		return (
 			<div key={group.id} className={topSpacing}>
 				<GroupHeader
 					group={group}
 					collapsed={isGroupCollapsed}
 					isPinned={isPinned}
-					onToggle={() => toggleGroup(group.id)}
-					onEnterWorkspace={() => enterWorkspace(group)}
-					onNewChat={() => newChatIn(group)}
+					onToggle={() => {
+						toggleGroup(group.id);
+						// Only the welcome draft follows sidebar expansion. Open conversations use their active workspace for the header and files.
+						if (!isGroupCollapsed) return;
+						if (page === "chat" && sessionsStore.isWelcomeView && group.section === "projects") {
+							sessionsStore.setPreselectedWorkspace(group.id);
+						}
+					}}
+					onNewChat={() => newChatIn(group.id)}
 					onTogglePin={() => togglePinnedWorkspace(group.id)}
 					editing={editingWsId === group.id}
 					editingName={editingWsName}
@@ -1498,60 +1863,36 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						? movePinnedWorkspace(group.id, 1)
 						: moveCustomWorkspace(group.id, customIndex + 1)}
 				/>
-				<AnimatePresence initial={false}>
-					{!isGroupCollapsed && (
-						<motion.div
-							initial={{ height: 0, opacity: 0 }}
-							animate={{ height: "auto", opacity: 1 }}
-							exit={{ height: 0, opacity: 0 }}
-							transition={uiTransition}
-							className="overflow-hidden"
+				<Collapsible open={!isGroupCollapsed} duration="ui">
+					{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
+					{group.section === "projects" && group.sessions.length > visibleCount ? (
+						<button
+							type="button"
+							className="pl-1.5 pr-3.5 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+							onClick={() => setVisibleSessionCounts((current) => ({
+								...current,
+								[group.id]: Math.min(group.sessions.length, visibleCount + SESSIONS_PAGE_SIZE),
+							}))}
 						>
-							{group.sessions.slice(0, visibleCount).map(renderSession)}
-							{group.section === "projects" && group.sessions.length > visibleCount ? (
-								<button
-									type="button"
-									className="pl-1.5 pr-3.5 py-1 text-left text-[12px] text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-									onClick={() => setVisibleSessionCounts((current) => ({
-										...current,
-										[group.id]: Math.min(group.sessions.length, visibleCount + 5),
-									}))}
-								>
-									{t("sidebar.showMore")}
-								</button>
-							) : null}
-						</motion.div>
-					)}
-				</AnimatePresence>
+							{t("sidebar.showMore")}
+						</button>
+					) : null}
+				</Collapsible>
 			</div>
 		);
 	};
 
-	const channelFilterControl = state.availableChannels.length > 1 ? (
-		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<IconButton
-					size="xs"
-					className={state.channelFilter ? "text-[var(--inno-accent)]" : undefined}
-					aria-label={t("sidebar.filterChannels")}
-					title={t("sidebar.filterChannels")}
-				>
-					<Filter size={13} />
-				</IconButton>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" side="bottom" sideOffset={4} aria-label={t("sidebar.filterChannels")}>
-				<DropdownMenuRadioGroup
-					value={state.channelFilter ?? "all"}
-					onValueChange={(value) => sessionsStore.setChannelFilter(value === "all" ? null : value as SessionChannel)}
-				>
-					<DropdownMenuOptionItem value="all" label={t("sidebar.all")} />
-					{orderedChannels.map((channel) => (
-						<DropdownMenuOptionItem key={channel} value={channel} label={channelLabel(channel, t)} />
-					))}
-				</DropdownMenuRadioGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	) : null;
+	const viewModeToggleLabel = t(sidebarListMode === "workspaces" ? "sidebar.switchToSessions" : "sidebar.switchToWorkspaces");
+	const viewModeToggleControl = (
+		<IconButton
+			size="xs"
+			aria-label={viewModeToggleLabel}
+			title={viewModeToggleLabel}
+			onClick={() => changeSidebarListMode(sidebarListMode === "workspaces" ? "sessions" : "workspaces")}
+		>
+			{sidebarListMode === "workspaces" ? <FolderClosed size={14} /> : <MessageSquare size={14} />}
+		</IconButton>
+	);
 
 	const workspaceSortControl = isCustomSorting ? (
 		<div className="flex shrink-0 items-center gap-0.5">
@@ -1690,22 +2031,11 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					{workspaceSortControl}
 				</div>
 			</div>
-			<AnimatePresence initial={false}>
-				{!projectSectionCollapsed ? (
-					<motion.div
-						key="project-groups"
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={panelTransition}
-						className="overflow-hidden"
-					>
-						<div className="mt-0.5 flex flex-col">
-							{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
-						</div>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			<Collapsible open={!projectSectionCollapsed} duration="modal">
+				<div className="mt-0.5 flex flex-col">
+					{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+				</div>
+			</Collapsible>
 		</section>
 	);
 
@@ -1749,15 +2079,27 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						>
 							<Search size={14} />
 						</IconButton>
-						{channelFilterControl}
-						<IconButton
-							size="xs"
-							title={t("common.refresh")}
-							aria-label={t("common.refresh")}
-							onClick={() => void sessionsStore.load()}
-						>
-							<RefreshCw size={14} />
-						</IconButton>
+						{viewModeToggleControl}
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<IconButton size="xs" title={t("sidebar.actions")} aria-label={t("sidebar.actions")}>
+									<MoreHorizontal size={14} aria-hidden="true" />
+								</IconButton>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end">
+								<DropdownMenuActionItem
+									icon={<RefreshCw size={14} />}
+									label={t("common.refresh")}
+									onSelect={() => void sessionsStore.load()}
+								/>
+								<DropdownMenuActionItem
+									icon={hasExpandedConversations ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+									label={t(hasExpandedConversations ? "sidebar.collapseAllConversations" : "sidebar.expandAllConversations")}
+									disabled={sidebarListMode !== "workspaces" || isCustomSorting}
+									onSelect={toggleAllConversations}
+								/>
+							</DropdownMenuContent>
+						</DropdownMenu>
 						{!isDesktopWindow ? (
 							<IconButton
 								size="xs"
@@ -1797,118 +2139,142 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-px bg-[var(--inno-border)]" />
 				) : null}
 				<div
-					className="h-full overflow-y-auto pl-[5px] pr-1 pb-2 sidebar-scroll"
+					ref={sessionListScrollRef}
+					className="h-full overflow-y-auto pl-[5px] pr-1 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
 					onScroll={(event) => setSessionListScrolled(event.currentTarget.scrollTop > 0)}
 				>
 				{state.isLoading ? (
 					<div className="flex items-center justify-center py-8">
 						<Spinner size={16} className="text-[var(--inno-border-strong)]" />
 					</div>
-				) : allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
-					<>
-						{projectSection}
-						<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
-							{state.searchQuery || state.channelFilter ? t("sidebar.noMatch") : t("sidebar.noSessions")}
-						</div>
-					</>
 				) : (
 					<>
-						{pinnedGroups.length > 0 ? (
-							<section aria-label={t("sidebar.pinnedProjects")}>
-								<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
-									<button
-										type="button"
-										className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
-										aria-expanded={!pinnedSectionCollapsed}
-										onClick={() => setPinnedSectionCollapsed((value) => !value)}
-									>
-										<span className="text-sm">{t("sidebar.pinnedProjects")}</span>
-										<motion.span
-											className="inline-flex shrink-0"
-											animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
-											transition={uiTransition}
-										>
-											<ChevronDown size={14} aria-hidden="true" />
-										</motion.span>
-									</button>
-								</div>
-								<AnimatePresence initial={false}>
-									{!pinnedSectionCollapsed ? (
-										<motion.div
-											key="pinned-groups"
-											initial={{ height: 0, opacity: 0 }}
-											animate={{ height: "auto", opacity: 1 }}
-											exit={{ height: 0, opacity: 0 }}
-											transition={panelTransition}
-											className="overflow-hidden"
-										>
+						<div data-sidebar-list-view="workspaces" hidden={sidebarListMode !== "workspaces"}>
+							{([
+								pinnedGroups.length > 0 ? (
+									<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
+										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+											<button
+												type="button"
+												className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+												aria-expanded={!pinnedSectionCollapsed}
+												onClick={() => setPinnedSectionCollapsed((value) => !value)}
+											>
+												<span className="text-sm">{t("sidebar.pinnedProjects")}</span>
+												<motion.span
+													className="inline-flex shrink-0"
+													animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
+													transition={uiTransition}
+												>
+													<ChevronDown size={14} aria-hidden="true" />
+												</motion.span>
+											</button>
+										</div>
+										<Collapsible open={!pinnedSectionCollapsed} duration="modal">
 											<div className="mt-0.5 flex flex-col">
 												{pinnedGroups.map((group) => renderWorkspaceGroup(group, true, "mt-0"))}
 											</div>
-										</motion.div>
-									) : null}
-								</AnimatePresence>
-							</section>
-						) : null}
-						{projectSection}
-						{recentSessions.length > 0 ? (
-							<section aria-label={t("sidebar.recent")}>
-								<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
-									<button
-										type="button"
-										className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
-										aria-expanded={!recentSectionCollapsed}
-										onClick={() => {
-											setRecentSectionCollapsed((collapsed) => !collapsed);
-											setRecentExpanded(false);
-										}}
-									>
-										<span className="text-sm">{t("sidebar.recent")}</span>
-										<motion.span
-											className="inline-flex shrink-0"
-											animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
-											transition={uiTransition}
-										>
-											<ChevronDown size={14} aria-hidden="true" />
-										</motion.span>
-									</button>
-								</div>
-								<AnimatePresence initial={false}>
-									{!recentSectionCollapsed ? (
-										<motion.div
-											key="recent-sessions"
-											initial={{ height: 0, opacity: 0 }}
-											animate={{ height: "auto", opacity: 1 }}
-											exit={{ height: 0, opacity: 0 }}
-											transition={panelTransition}
-											className="overflow-hidden"
-										>
-											<div className="mt-0.5">{recentVisibleSessions.map(renderSession)}</div>
-											{recentSessions.length > 2 ? (
-												<button
-													type="button"
-													className="mb-1 pl-1.5 pr-3.5 py-1 text-left text-[12px] text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-													onClick={() => setRecentExpanded((expanded) => !expanded)}
+										</Collapsible>
+									</section>
+								) : null,
+								<Fragment key="projects">{projectSection}</Fragment>,
+								<section key="recent" aria-label={t("sidebar.recent")}>
+									<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+										{recentSessions.length > 0 ? (
+											<button
+												type="button"
+												className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+												aria-expanded={!recentSectionCollapsed}
+												onClick={() => {
+													setRecentSectionCollapsed((currentCollapsed) => {
+														const nextCollapsed = !currentCollapsed;
+														if (nextCollapsed) setRecentVisibleCount(SESSIONS_PAGE_SIZE);
+														return nextCollapsed;
+													});
+												}}
+											>
+												<span className="text-sm">{t("sidebar.recent")}</span>
+												<motion.span
+													className="inline-flex shrink-0"
+													animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
+													transition={uiTransition}
 												>
-													{t(recentExpanded ? "sidebar.showLess" : "sidebar.showMore")}
-												</button>
-											) : null}
-										</motion.div>
-									) : null}
-								</AnimatePresence>
-							</section>
-						) : null}
-						{groups.some((group) => group.section === "channels") ? (
-							<section aria-label={t("sidebar.channels")}>
-								<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
-									<span className="text-sm">{t("sidebar.channels")}</span>
+													<ChevronDown size={14} aria-hidden="true" />
+												</motion.span>
+											</button>
+										) : <span>{t("sidebar.recent")}</span>}
+										<IconButton
+											size="xs"
+											title={t("sidebar.newTemporaryChat")}
+											aria-label={t("sidebar.newTemporaryChat")}
+											onClick={() => newChatIn(null)}
+										>
+											<Plus size={13} aria-hidden="true" />
+										</IconButton>
+									</div>
+									<Collapsible open={!recentSectionCollapsed} duration="modal">
+										<div className="mt-0.5">{recentVisibleSessions.map((session) => renderSession(session))}</div>
+										{recentSessions.length > recentVisibleCount ? (
+											<button
+												type="button"
+												className="mb-1 pl-1.5 pr-3.5 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+												onClick={() => setRecentVisibleCount((count) => Math.min(recentSessions.length, count + SESSIONS_PAGE_SIZE))}
+											>
+												{t("sidebar.showMore")}
+											</button>
+										) : null}
+									</Collapsible>
+								</section>,
+								groups.some((group) => group.section === "channels") ? (
+									<section key="channels" aria-label={t("sidebar.channels")}>
+										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+											<span className="text-sm">{t("sidebar.channels")}</span>
+										</div>
+										<div className="mt-0.5">
+											{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+										</div>
+									</section>
+								) : null,
+								groups.some((group) => group.section === "archived") ? (
+									<Fragment key="archived">
+										{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+									</Fragment>
+								) : null,
+							] as ReactNode[])
+								.filter(Boolean)
+								.map((section, index) => (
+									<Fragment key={index}>
+										{index > 0 ? (
+											<div
+												aria-hidden="true"
+												className="mx-[11px] my-1.5 h-px bg-[var(--inno-border)]"
+											/>
+										) : null}
+										{section}
+									</Fragment>
+								))}
+							{allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
+								<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+									{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 								</div>
-								<div className="mt-0.5">
-									{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
-								</div>
-							</section>
+							) : null}
+						</div>
+						{hasOpenedFlatSessions ? (
+							<div data-sidebar-list-view="sessions" hidden={sidebarListMode !== "sessions"}>
+								{flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
+									<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+										{state.searchQuery || state.channelFilter ? t("sidebar.noMatch") : t("sidebar.noSessions")}
+									</div>
+								) : (
+									<>
+										<div className="mt-0.5 flex flex-col">
+											{flatSessions.map((session) => renderSession(session, true))}
+										</div>
+										{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-2", true))}
+									</>
+								)}
+							</div>
 						) : null}
-						{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
 					</>
 				)}
 				</div>

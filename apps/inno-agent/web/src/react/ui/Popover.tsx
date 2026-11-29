@@ -1,6 +1,6 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverAnchor = PopoverPrimitive.Anchor;
@@ -18,7 +18,7 @@ export const PopoverTrigger = forwardRef<ComponentRef<typeof PopoverPrimitive.Tr
 type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>;
 
 export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Content>, PopoverContentProps>(
-	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, ...props }, ref) {
+	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<PopoverPrimitive.Portal>
 				<PopoverPrimitive.Content
@@ -26,6 +26,10 @@ export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Co
 					className={`inno-popover-surface inno-ui-popover-content${className ? ` ${className}` : ""}`}
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				/>
 			</PopoverPrimitive.Portal>

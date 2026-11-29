@@ -1,7 +1,9 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore, type AppPage } from "../stores/app-store.js";
+import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { workspaceStore } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { SessionSidebar } from "./SessionSidebar.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -63,6 +65,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	it("switches content inside the same pinned panel and collapses the segment on other pages", async () => {
 		const { container } = render(<Layout />);
 		const panel = container.querySelector("#session-sidebar-panel")!;
+		expect(panel.querySelector(".sidebar-scroll.inno-scroll-bottom-fade")).toBeTruthy();
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
 		expect((await screen.findByRole("article", { name: "Sidebar files" })).getAttribute("data-variant")).toBe("sidebar");
@@ -369,5 +372,349 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(appStore.sidebarCollapsed).toBe(false);
 		expect(appStore.workspaceMode).toBe("collapsed");
 		beginNewSessionSpy.mockRestore();
+	});
+});
+
+function makeSession(id: string, name: string, updatedAt: string, extra: Record<string, unknown> = {}) {
+	return {
+		id,
+		name,
+		hasTopic: true,
+		preview: `Preview for ${name}`,
+		channels: ["web"],
+		origin: "web",
+		createdAt: updatedAt,
+		updatedAt,
+		...extra,
+	} as any;
+}
+
+describe("Session sidebar view classifier, temporary chats pagination, and auto-reveal", () => {
+	beforeEach(() => {
+		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+		localStorage.clear();
+		appStore.page = "chat";
+		appStore.sidebarCollapsed = false;
+		appStore.sidebarWidth = 246;
+		appStore.workspaceMode = "collapsed";
+		appStore.workspaceWidth = 520;
+		vi.stubGlobal("innerWidth", 1600);
+		sessionsStore.sessions = [];
+		sessionsStore.isLoading = false;
+		sessionsStore.currentSessionId = null;
+		sessionsStore.channelFilter = null;
+		sessionsStore.searchQuery = "";
+		sessionsStore.pendingNewSession = false;
+		sessionsStore.preselectedWorkspaceId = undefined;
+		workspacesStore.workspaces = [];
+		workspaceStore.activeWorkspaceId = null;
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{ view: "welcome page", hasSessions: false, currentSessionId: null, expectedWorkspaceId: "ws-target" },
+		{ view: "welcome page", hasSessions: true, currentSessionId: null, expectedWorkspaceId: "ws-target" },
+		{ view: "open temporary conversation", hasSessions: false, currentSessionId: "other", expectedWorkspaceId: undefined },
+		{ view: "open temporary conversation", hasSessions: true, currentSessionId: "other", expectedWorkspaceId: undefined },
+	])("toggles a workspace (has sessions: $hasSessions) from the $view", ({ hasSessions, currentSessionId, expectedWorkspaceId }) => {
+		const timestamp = "2026-01-01T00:00:00.000Z";
+		sessionsStore.currentSessionId = currentSessionId;
+		const activeWorkspaceId = currentSessionId ? "ws-temp" : null;
+		workspaceStore.activeWorkspaceId = activeWorkspaceId;
+		sessionsStore.sessions = hasSessions ? [makeSession("chat", "Workspace Chat", timestamp)] : [];
+		workspacesStore.workspaces = [{
+			id: "ws-target",
+			name: "Target Workspace",
+			relPath: "target",
+			isTemp: false,
+			sessionIds: hasSessions ? ["chat"] : [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		}];
+		render(<Layout />);
+		const title = screen.getByText("Target Workspace", { ignore: '[aria-hidden="true"]' });
+		const button = title.closest("button")!;
+		const collapsedTitle = "inno-sidebar-workspace-title--collapsed";
+
+		expect(title.classList.contains(collapsedTitle)).toBe(true);
+		fireEvent.click(button);
+		expect(sessionsStore.preselectedWorkspaceId).toBe(expectedWorkspaceId);
+		expect(workspaceStore.activeWorkspaceId).toBe(activeWorkspaceId);
+		expect(title.classList.contains(collapsedTitle)).toBe(false);
+
+		fireEvent.click(button);
+		expect(title.classList.contains(collapsedTitle)).toBe(true);
+		expect(sessionsStore.preselectedWorkspaceId).toBe(expectedWorkspaceId);
+		expect(workspaceStore.activeWorkspaceId).toBe(activeWorkspaceId);
+		expect(sessionsStore.currentSessionId).toBe(currentSessionId);
+
+		fireEvent.click(button);
+		expect(title.classList.contains(collapsedTitle)).toBe(false);
+	});
+
+	it("toggles all pinned, regular, and temporary conversation lists without closing the active chat", async () => {
+		const timestamp = "2026-01-01T00:00:00.000Z";
+		workspacesStore.workspaces = [
+			{ id: "pinned", name: "Pinned Workspace" },
+			{ id: "regular", name: "Regular Workspace" },
+		].map(({ id, name }) => ({
+			id, name, relPath: id, isTemp: false, sessionIds: [`${id}-chat`], createdAt: timestamp, updatedAt: timestamp,
+		}));
+		localStorage.setItem("inno.sidebarPinnedWorkspaces", JSON.stringify(["pinned"]));
+		sessionsStore.sessions = [
+			makeSession("pinned-chat", "Pinned Chat", timestamp),
+			makeSession("regular-chat", "Regular Chat", timestamp),
+			makeSession("temp-chat", "Temporary Chat", timestamp),
+		];
+		sessionsStore.currentSessionId = "pinned-chat";
+		workspaceStore.activeWorkspaceId = "pinned";
+
+		render(<Layout />);
+		const pinned = screen.getByText("Pinned Workspace", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		const regular = screen.getByText("Regular Workspace", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		const temporary = screen.getByRole("button", { name: "sidebar.recent" });
+		fireEvent.click(regular);
+		for (const group of [pinned, regular, temporary]) expect(group.getAttribute("aria-expanded")).toBe("true");
+
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+		fireEvent.click(await screen.findByRole("menuitem", { name: "sidebar.collapseAllConversations" }));
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+		for (const group of [pinned, regular, temporary]) expect(group.getAttribute("aria-expanded")).toBe("false");
+
+		const pinnedSection = screen.getByRole("button", { name: "sidebar.pinnedProjects" });
+		fireEvent.click(pinnedSection);
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+		fireEvent.click(await screen.findByRole("menuitem", { name: "sidebar.expandAllConversations" }));
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+		expect(screen.getByRole("button", { name: "sidebar.pinnedProjects" }).getAttribute("aria-expanded")).toBe("true");
+		const reopenedPinned = screen.getByText("Pinned Workspace", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		for (const group of [reopenedPinned, regular, temporary]) expect(group.getAttribute("aria-expanded")).toBe("true");
+		expect(sessionsStore.currentSessionId).toBe("pinned-chat");
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+		expect(await screen.findByRole("menuitem", { name: "sidebar.collapseAllConversations" })).toBeTruthy();
+	});
+
+	it("refreshes the session list from the sidebar actions menu", async () => {
+		const load = vi.spyOn(sessionsStore, "load").mockResolvedValue(undefined);
+		try {
+			render(<Layout />);
+			fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+			fireEvent.click(await screen.findByRole("menuitem", { name: "common.refresh" }));
+			expect(load).toHaveBeenCalledOnce();
+		} finally {
+			load.mockRestore();
+		}
+	});
+
+	it("breathes for live queue states and leaves a cold-start pending question static", () => {
+		const timestamp = "2026-01-20T00:00:00.000Z";
+		const previousQueue = chatStore.chatQueue;
+		sessionsStore.sessions = [
+			makeSession("running", "Running", timestamp),
+			makeSession("live-question", "Live question", timestamp),
+			makeSession("queued", "Queued", timestamp),
+			{ ...makeSession("restored", "Restored question", timestamp), hasPendingQuestion: true },
+		];
+		chatStore.chatQueue = [
+			{ sessionId: "running", turnId: "run", status: "running", questionPending: false, promptPreview: "", createdAt: timestamp },
+			{ sessionId: "live-question", turnId: "ask", status: "running", questionPending: true, promptPreview: "", createdAt: timestamp },
+			{ sessionId: "queued", turnId: "wait", status: "queued", questionPending: false, promptPreview: "", createdAt: timestamp },
+		];
+		try {
+			const { container } = render(<Layout />);
+			for (const id of ["running", "live-question", "queued"]) {
+				expect(container.querySelector(`[data-session-id="${id}"] .inno-sidebar-live-dot`)).toBeTruthy();
+			}
+			const restored = container.querySelector('[data-session-id="restored"]');
+			expect(restored?.textContent).toContain("sidebar.statusWaitingAnswer");
+			expect(restored?.querySelector(".inno-sidebar-live-dot")).toBeNull();
+		} finally {
+			chatStore.chatQueue = previousQueue;
+		}
+	});
+
+	it.each([false, true])("starts a temporary chat from its section (has existing chats: %s)", (hasChats) => {
+		const timestamp = "2026-01-20T00:00:00.000Z";
+		sessionsStore.sessions = hasChats ? [makeSession("temp-chat", "Temporary Chat", timestamp)] : [];
+		sessionsStore.currentSessionId = "current";
+		sessionsStore.preselectedWorkspaceId = "named-workspace";
+		workspaceStore.activeWorkspaceId = "named-workspace";
+		const loadTree = vi.spyOn(workspaceStore, "loadTree").mockResolvedValue(undefined);
+
+		try {
+			render(<Layout />);
+			const section = within(screen.getByRole("region", { name: "sidebar.recent" }));
+			if (hasChats) fireEvent.click(section.getByRole("button", { name: "sidebar.recent" }));
+			fireEvent.click(section.getByRole("button", { name: "sidebar.newTemporaryChat" }));
+
+			expect(sessionsStore.isWelcomeView).toBe(true);
+			expect(sessionsStore.currentSessionId).toBeNull();
+			expect(sessionsStore.preselectedWorkspaceId).toBeNull();
+			expect(workspaceStore.activeWorkspaceId).toBeNull();
+			if (hasChats) expect(section.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
+		} finally {
+			loadTree.mockRestore();
+		}
+	});
+
+	it("shows 5 temporary chats by default and expands 5 more per click", () => {
+		const tempSessions = Array.from({ length: 12 }, (_, index) =>
+			makeSession(`temp-${index + 1}`, `Temp Chat ${index + 1}`, new Date(Date.UTC(2026, 0, 20 - index)).toISOString()),
+		);
+		sessionsStore.sessions = tempSessions;
+
+		const { container } = render(<Layout />);
+		expect(container.querySelectorAll("[data-session-id]").length).toBe(5);
+		expect(screen.getByRole("button", { name: "sidebar.showMore" })).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.showMore" }));
+		expect(container.querySelectorAll("[data-session-id]").length).toBe(10);
+
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.showMore" }));
+		expect(container.querySelectorAll("[data-session-id]").length).toBe(12);
+		expect(screen.queryByRole("button", { name: "sidebar.showMore" })).toBeNull();
+	});
+
+	it("switches between workspace grouping and flat conversation list with workspace badges and bottom archived group", () => {
+		workspacesStore.workspaces = [
+			{
+				id: "ws-alpha",
+				name: "Alpha Space",
+				path: "/tmp/alpha",
+				kind: "directory",
+				isTemp: false,
+				sessionIds: ["s-1", "s-arch"],
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+			} as any,
+		];
+		sessionsStore.sessions = [
+			makeSession("s-1", "Alpha Discussion", "2026-01-10T10:00:00.000Z"),
+			makeSession("s-2", "Quick Question", "2026-01-11T10:00:00.000Z"),
+			makeSession("s-arch", "Old Archived Chat", "2026-01-05T10:00:00.000Z", { archived: true }),
+		];
+
+		const { container } = render(<Layout />);
+		const toggleButton = screen.getByRole("button", { name: "sidebar.switchToSessions" });
+		fireEvent.click(toggleButton);
+		expect(screen.getByRole("button", { name: "sidebar.switchToWorkspaces" })).toBeTruthy();
+		expect(localStorage.getItem("inno.sidebarListMode")).toBe("sessions");
+
+		// Both non-archived sessions appear flat with their workspace badges
+		const workspacesView = container.querySelector<HTMLElement>('[data-sidebar-list-view="workspaces"]')!;
+		const sessionsView = container.querySelector<HTMLElement>('[data-sidebar-list-view="sessions"]')!;
+		expect(workspacesView.hidden).toBe(true);
+		expect(sessionsView.hidden).toBe(false);
+
+		const cards = Array.from(sessionsView.querySelectorAll<HTMLElement>("[data-session-id]"));
+		expect(cards.map((el) => el.getAttribute("data-session-id"))).toEqual(["s-2", "s-1"]);
+		expect(cards[0].querySelector(".inno-sidebar-session-workspace-badge")?.textContent).toContain("sidebar.recent");
+		expect(cards[1].querySelector(".inno-sidebar-session-workspace-badge")?.textContent).toContain("Alpha Space");
+		expect(cards[1].textContent).not.toContain("Preview for Alpha Discussion");
+
+		// Archived group remains collapsible at the bottom
+		const archivedHeader = sessionsView.querySelector('[data-workspace-id="archived"]');
+		expect(archivedHeader).toBeTruthy();
+		expect(sessionsView.querySelector('[data-session-id="s-arch"]')).toBeNull();
+
+		// Clicking again toggles right back to workspaces view
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.switchToWorkspaces" }));
+		expect(workspacesView.hidden).toBe(false);
+		expect(sessionsView.hidden).toBe(true);
+		expect(localStorage.getItem("inno.sidebarListMode")).toBe("workspaces");
+	});
+
+	it("auto-expands a collapsed workspace and pagination and scrolls the active session into view", () => {
+		vi.useFakeTimers();
+		const scrollIntoViewMock = vi.fn();
+		Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+		const wsBSessions = Array.from({ length: 7 }, (_, index) =>
+			makeSession(`wsb-${index + 1}`, `WSB Chat ${index + 1}`, new Date(Date.UTC(2026, 0, 15 - index)).toISOString()),
+		);
+		workspacesStore.workspaces = [
+			{
+				id: "ws-a",
+				name: "Workspace A",
+				path: "/tmp/a",
+				kind: "directory",
+				isTemp: false,
+				sessionIds: ["wsa-1"],
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+			} as any,
+			{
+				id: "ws-b",
+				name: "Workspace B",
+				path: "/tmp/b",
+				kind: "directory",
+				isTemp: false,
+				sessionIds: wsBSessions.map((s) => s.id),
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+			} as any,
+		];
+		sessionsStore.sessions = [
+			makeSession("wsa-1", "WSA Chat 1", "2026-01-20T00:00:00.000Z"),
+			...wsBSessions,
+		];
+		workspaceStore.activeWorkspaceId = "ws-a";
+		sessionsStore.currentSessionId = "wsa-1";
+
+		const { container } = render(<Layout />);
+		// Initially ws-b is collapsed so wsb-7 is not rendered
+		expect(container.querySelector('[data-session-id="wsb-7"]')).toBeNull();
+
+		// Switch to the 7th session in ws-b
+		act(() => {
+			workspaceStore.activeWorkspaceId = "ws-b";
+			sessionsStore.currentSessionId = "wsb-7";
+			(sessionsStore as any).emit("change", undefined);
+			(workspaceStore as any).emit("change", undefined);
+		});
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+
+		expect(container.querySelector('[data-session-id="wsb-7"]')).toBeTruthy();
+		expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+	});
+
+	it("auto-expands collapsed temporary chats section and pagination when activating a hidden temporary chat", () => {
+		vi.useFakeTimers();
+		const scrollIntoViewMock = vi.fn();
+		Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+		const tempSessions = Array.from({ length: 8 }, (_, index) =>
+			makeSession(`temp-${index + 1}`, `Temp ${index + 1}`, new Date(Date.UTC(2026, 0, 20 - index)).toISOString()),
+		);
+		sessionsStore.sessions = tempSessions;
+
+		const { container } = render(<Layout />);
+		// Collapse the temporary chats section manually
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.recent" }));
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		expect(container.querySelector('[data-session-id="temp-8"]')).toBeNull();
+
+		// Activate temp-8 (beyond the initial 5 items and inside collapsed section)
+		act(() => {
+			sessionsStore.currentSessionId = "temp-8";
+			(sessionsStore as any).emit("change", undefined);
+		});
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+
+		expect(container.querySelector('[data-session-id="temp-8"]')).toBeTruthy();
+		expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
 	});
 });

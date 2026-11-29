@@ -1,9 +1,30 @@
-import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { readAppCss } from "./read-app-css.test-helper.js";
+
+describe("message actions", () => {
+	it("reveals the timestamp on hover or visible focus within the action row", async () => {
+		const css = await readAppCss();
+		const revealRule = css.match(/([^{}]*\.inno-message-actions:has\(:focus-visible\))\s*\{([^}]*)\}/);
+
+		expect(revealRule?.[1]).toContain(".inno-message-wrap:hover .inno-message-actions");
+		expect(revealRule?.[1]).toContain(".inno-assistant-message:hover .inno-message-actions");
+		expect(revealRule?.[2]).toMatch(/opacity:\s*1\s*;/);
+		expect(css).not.toMatch(/\.(?:inno-message-wrap|inno-assistant-message):focus-within\s+\.inno-message-actions/);
+	});
+});
+
+describe("conversation footer", () => {
+	it("covers the status gap and card corners with the themed chat background", async () => {
+		const css = await readAppCss();
+		const footer = css.match(/\.inno-conversation-composer-content:has\(> \.inno-conversation-status\)\s*\{([^}]*)\}/)?.[1];
+		expect(footer).toContain("background: var(--inno-chat-bg)");
+		expect(footer).not.toContain("border-radius");
+	});
+});
 
 describe("fullscreen preview toolbar layout", () => {
 	it("keeps macOS preview tabs outside the title safe area", async () => {
-		const appCss = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const appCss = await readAppCss();
 		const fullModeLayout = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome\s*\{([^}]*)\}/)?.[1] ?? "";
 		const safeTabs = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
 		const fullChatHeader = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--chat\.app-layout--workspace-full \.inno-window-chrome-chat-header > \.inno-conversation-header\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -28,7 +49,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("fades only the full-height panel boundary in fullscreen and retains the toolbar separator", async () => {
-		const appCss = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const appCss = await readAppCss();
 		const panel = appCss.match(/(?<![\w -])\.inno-desktop-workbench > \.workspace-panel--merged\s*\{([^}]*)\}/)?.[1] ?? "";
 		const fullPanel = appCss.match(/\.app-layout--workspace-full \.inno-desktop-workbench > \.workspace-panel--merged\s*\{([^}]*)\}/)?.[1] ?? "";
 		const toolbarDivider = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome-preview-divider\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -49,14 +70,14 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("anchors the fullscreen separator to the expanded sidebar boundary", async () => {
-		const appCss = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const appCss = await readAppCss();
 		const alignedDivider = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full\.app-layout--sidebar-expanded \.inno-window-chrome-preview-divider\s*\{([^}]*)\}/)?.[1] ?? "";
 		// Track origin + divider offset = sidebar boundary at every sidebar width.
 		expect(alignedDivider).toContain("left: calc(var(--sidebar-w) - var(--inno-workspace-full-tabs-left))");
 	});
 
 	it("moves only the shared track and keeps the plus next to short tab lists", async () => {
-		const appCss = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const appCss = await readAppCss();
 		const divider = appCss.match(/\.inno-window-chrome-preview-divider\s*\{([^}]*)\}/)?.[1] ?? "";
 		const strip = appCss.match(/\.inno-workspace-tabs-strip\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(divider).toContain("left: -11px");
@@ -66,7 +87,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("tracks the split edge at pointer rate during a live drag", async () => {
-		const appCss = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const appCss = await readAppCss();
 		// The rendered panel border must consume the pointer-driven width while
 		// the layout can apply it; deferred native expansion can advance the
 		// live body separately from the requested preview width.
@@ -80,7 +101,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("moves the toolbar and body directly while dragging the sidebar", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const rule = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).find(([, selectors, body]) =>
 			selectors.includes(".inno-ui-resizing-columns .inno-desktop-sidebar-panel") && body.includes("transition: none"));
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-preview-tabs");
@@ -89,7 +110,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("keeps toolbar and body geometry synchronous throughout native window resizing", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const rule = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)].find(([, selectors, body]) =>
 			selectors.includes("[data-window-layout-resizing]") && body.includes("transition: none"));
 		expect(rule).toBeDefined();
@@ -112,7 +133,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("lands the full-view panel edge and toolbar travelers on the sidebar timeline", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const layoutCurve = "220ms cubic-bezier(0.4, 0, 0.2, 1)";
 		const widthCurve = "var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1)";
 		const rulesFor = (selector: string) => [...css.matchAll(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "gm"))].map((match) => match[1]).join("\n");
@@ -133,7 +154,7 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("skips only splitter width interpolation for PPT when no panel width animation is active", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const widthOverride = [...css.matchAll(/([^{}]*\[data-pptx-viewport\][^{}]*)\{([^}]*)\}/g)]
 			.find(([, , declarations]) => declarations.includes("--inno-workspace-width-duration"));
 		expect(widthOverride?.[1]).toContain(".workspace-panel:not([data-animate-width]) [data-pptx-viewport]:not([inert] *)");
@@ -141,13 +162,13 @@ describe("fullscreen preview toolbar layout", () => {
 	});
 
 	it("keeps splitter pointer events in the parent document when crossing the PPT editor", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const duringDrag = css.match(/^\.workspace-resizing \.workspace-panel \[data-pptx-viewport\] iframe\s*\{([^}]*)\}/m)?.[1] ?? "";
 		expect(duringDrag).toContain("pointer-events: none");
 	});
 
 	it("keeps the document visible until its owner has slid closed", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const content = css.match(/\.workspace-panel > \.inno-ui-tab-panel\s*\{([^}]*)\}/)?.[1] ?? "";
 		const closed = css.match(/\.workspace-panel\[data-state="closed"\] > \.inno-ui-tab-panel\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(content).toContain("visibility: visible");

@@ -1,24 +1,46 @@
-import type { RefObject } from "react";
-import { AlertTriangle } from "lucide-react";
+import { useId, useState, type RefObject } from "react";
+import { ChevronDown, ListOrdered } from "lucide-react";
+import { Ring } from "ldrs/react";
+import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import { sessionsStore } from "../../stores/sessions-store.js";
+import { chatStore } from "../../stores/chat-store.js";
+import type { ChatQueueItem } from "../../api/chat.js";
+import { Button, Collapsible, IconButton } from "../ui/index.js";
 
-export function QuestionHint({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | null> }) {
+export function QuestionHint({
+	scrollRef,
+	pendingQuestionId,
+}: {
+	scrollRef: RefObject<HTMLDivElement | null>;
+	pendingQuestionId?: string;
+}) {
 	const { t } = useTranslation();
 	return (
-		<div className="mb-2 flex items-center gap-2 rounded-md border border-[var(--inno-border)] bg-[var(--inno-accent-soft)] px-3 py-1.5 text-xs text-[var(--inno-text-muted)]">
-			<AlertTriangle size={14} className="shrink-0 text-[var(--inno-warning)]" />
-			<span>{t("common.questionPending")}</span>
-			<button
-				type="button"
-				className="ml-auto shrink-0 rounded px-2 py-0.5 font-medium text-[var(--inno-warning)] hover:bg-[var(--inno-surface-muted)]"
-				onClick={() => {
-					const el = scrollRef.current;
-					if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-				}}
-			>
-				{t("common.questionPendingJump")}
-			</button>
+		<div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">
+			<span className="h-2 w-2 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
+			<span className="min-w-0 flex-1 text-[var(--inno-text)]">{t("common.questionPending")}</span>
+			<div className="flex shrink-0 items-center gap-1">
+				<Button
+					variant="secondary"
+					size="xs"
+					onClick={() => {
+						const el = scrollRef.current;
+						if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+					}}
+				>
+					{t("common.questionPendingJump")}
+				</Button>
+				{pendingQuestionId ? (
+					<Button
+						variant="ghost"
+						size="xs"
+						onClick={() => void chatStore.dismissQuestion(pendingQuestionId)}
+					>
+						{t("common.questionPendingStop")}
+					</Button>
+				) : null}
+			</div>
 		</div>
 	);
 }
@@ -31,23 +53,183 @@ export function BusyBlocker({
 	const { t } = useTranslation();
 	if (!busyBlocker) return null;
 	return (
-		<div className="mb-2 flex items-center gap-2 rounded-md border border-[var(--inno-border)] bg-[var(--inno-accent-soft)] px-3 py-1.5 text-xs text-[var(--inno-text-muted)]">
-			<AlertTriangle size={14} className="shrink-0 text-[var(--inno-warning)]" />
-			<span>{t(busyBlocker.questionPending ? "common.sessionBusyQuestion" : "common.sessionBusy")}</span>
-			<button
-				type="button"
-				className="ml-auto shrink-0 rounded px-2 py-0.5 font-medium text-[var(--inno-warning)] hover:bg-[var(--inno-surface-muted)]"
-				onClick={() => void sessionsStore.stopBusyBlockerAndRetry()}
-			>
-				{t("common.sessionBusyStop")}
-			</button>
-			<button
-				type="button"
-				className="shrink-0 rounded px-2 py-0.5 text-[var(--inno-text-subtle)] hover:bg-[var(--inno-surface-muted)]"
-				onClick={() => sessionsStore.dismissBusyBlocker()}
-			>
-				{t("common.sessionBusyDismiss")}
-			</button>
+		<div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">
+			<span className="h-2 w-2 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
+			<span className="min-w-0 flex-1 text-[var(--inno-text)]">
+				{t(busyBlocker.questionPending ? "common.sessionBusyQuestion" : "common.sessionBusy")}
+			</span>
+			<div className="flex shrink-0 items-center gap-1">
+				<Button
+					variant="primary"
+					size="xs"
+					onClick={() => void sessionsStore.stopBusyBlockerAndRetry()}
+				>
+					{t("common.sessionBusyStop")}
+				</Button>
+				<Button
+					variant="ghost"
+					size="xs"
+					onClick={() => sessionsStore.dismissBusyBlocker()}
+				>
+					{t("common.sessionBusyDismiss")}
+				</Button>
+			</div>
 		</div>
+	);
+}
+
+function sessionLabel(sessionId: string, sessions: Array<{ id: string; name?: string; topic?: string }>): string {
+	const found = sessions.find((s) => s.id === sessionId);
+	const title = found?.topic?.trim() || found?.name?.trim();
+	return title || sessionId.replace(/\.jsonl$/i, "");
+}
+
+export function QueuePanel({
+	isWelcome = false,
+	queueBlocker,
+	blockerResolved,
+	chatQueue,
+	currentSessionId,
+	sessions,
+}: {
+	isWelcome?: boolean;
+	queueBlocker: { sessionId: string; turnId: string; questionPending: boolean } | null;
+	blockerResolved: boolean;
+	chatQueue: ChatQueueItem[];
+	currentSessionId: string | null;
+	sessions: Array<{ id: string; name?: string; topic?: string }>;
+}) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(!isWelcome);
+	const panelId = useId();
+	// Home has no active turn inline, so even one background turn needs an entry point.
+	if (!queueBlocker && chatQueue.length < (isWelcome ? 1 : 2)) return null;
+
+	const blockerName = queueBlocker ? sessionLabel(queueBlocker.sessionId, sessions) : "";
+	const headline = queueBlocker
+		? blockerResolved
+			? t("common.queueBusyResolved")
+			: queueBlocker.questionPending
+				? t("common.queueBusyQuestionNamed", { name: blockerName })
+				: t("common.queueBusyStreamingNamed", { name: blockerName })
+		: null;
+	const queueLabel = t("common.queueSummary", { count: chatQueue.length });
+	return (
+		<aside
+			className="inno-chat-queue absolute top-3 right-4 z-20 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] p-1 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-shadow-soft)]"
+			data-expanded={expanded}
+		>
+			{!expanded && chatQueue.length > 0 ? (
+				<div className="inno-chat-queue-ring pointer-events-none absolute top-0.5 right-0.5 grid" aria-hidden="true">
+					<Ring size={32} stroke={2} speed={1.6} bgOpacity={0.18} color="var(--inno-accent)" />
+				</div>
+			) : null}
+			<IconButton
+				size="xs"
+				shape={expanded ? "default" : "pill"}
+				className="inno-chat-queue-toggle"
+				aria-label={queueLabel}
+				aria-expanded={expanded}
+				aria-controls={panelId}
+				onClick={() => setExpanded((open) => !open)}
+			>
+				<span className="grid w-[26px] shrink-0 place-items-center">
+					<ListOrdered size={18} className="inno-chat-queue-icon" aria-hidden="true" />
+				</span>
+				<span className="inno-chat-queue-label flex min-w-0 flex-1 items-center gap-1 overflow-hidden pr-2" aria-hidden="true">
+					<span className="min-w-0 flex-1 truncate text-left">{queueLabel}</span>
+					<ChevronDown size={14} className="rotate-180 shrink-0" />
+				</span>
+			</IconButton>
+			<div id={panelId} inert={!expanded}>
+				<Collapsible open={expanded} duration="ui">
+					<div className="max-h-[min(10rem,30dvh)] overflow-y-auto overscroll-contain border-t border-[var(--inno-border)] p-1">
+						{queueBlocker ? (
+							<div className="mb-1 px-1">
+								<p className="mb-1 break-words text-[var(--inno-text)]">{headline}</p>
+								<div className="flex flex-wrap items-center gap-1">
+									{blockerResolved ? (
+										<Button
+											variant="primary"
+											size="xs"
+											onClick={() => void chatStore.takeoverQueueBlocker()}
+										>
+											{t("common.queueBusySendNow")}
+										</Button>
+									) : (
+										<>
+											<Button
+												variant="secondary"
+												size="xs"
+												onClick={() => void sessionsStore.openSession(queueBlocker.sessionId)}
+											>
+												{t(queueBlocker.questionPending ? "common.queueBusyGoToSession" : "common.queueBusyViewSession")}
+											</Button>
+											<Button
+												variant={queueBlocker.questionPending ? "primary" : "secondary"}
+												size="xs"
+												onClick={() => void chatStore.takeoverQueueBlocker()}
+											>
+												{t(queueBlocker.questionPending ? "common.queueBusyTakeover" : "common.queueBusyStopAndRun")}
+											</Button>
+										</>
+									)}
+									<Button
+										variant="ghost"
+										size="xs"
+										onClick={() => chatStore.dismissQueueBlocker()}
+									>
+										{t(queueBlocker.questionPending ? "common.queueBusyCancel" : "common.sessionBusyDismiss")}
+									</Button>
+								</div>
+							</div>
+						) : null}
+
+						{chatQueue.length > 0 ? (
+							<div className="flex flex-col">
+								{chatQueue.map((item, idx) => {
+									const isCurrent = item.sessionId === currentSessionId;
+									const name = sessionLabel(item.sessionId, sessions);
+									const statusLabel = item.questionPending
+										? t("common.queueItemWaitingAnswer")
+										: item.status === "running"
+											? t("common.queueItemRunning")
+											: t("common.queueItemQueued");
+									const itemDot = item.questionPending
+										? "bg-[var(--inno-warning)]"
+										: item.status === "running"
+											? "bg-[var(--inno-success)]"
+											: "bg-[var(--inno-text-subtle)]";
+									return (
+										<div
+											key={item.turnId}
+											className="flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--inno-surface-muted)]"
+										>
+											<span className="w-4 shrink-0 text-[var(--inno-text-subtle)]">#{idx + 1}</span>
+											<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${itemDot}`} aria-hidden="true" />
+											<Button
+												variant="ghost"
+												size="compact"
+												className="min-w-0 flex-1"
+												aria-current={isCurrent ? "true" : undefined}
+												onClick={() => {
+													if (!isCurrent) void sessionsStore.openSession(item.sessionId);
+												}}
+											>
+											<span className="min-w-0 flex-1 truncate text-left text-xs">
+													{name}
+													{isCurrent ? ` (${t("common.queueItemCurrent")})` : ""}
+												</span>
+											</Button>
+											<span className="shrink-0 text-[var(--inno-text-subtle)]">{statusLabel}</span>
+										</div>
+									);
+								})}
+							</div>
+						) : null}
+					</div>
+				</Collapsible>
+			</div>
+		</aside>
 	);
 }

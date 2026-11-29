@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from "react";
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatStore } from "../../stores/chat-store.js";
+import { restoredQuestionPrompt } from "../../utils/questionnaire.js";
 import { renderWithTooltipProvider } from "../test-utils.js";
 import { ChatConversation } from "./ChatConversation.js";
+import { QueuePanel } from "./ChatStatusBanners.js";
+import { ChatWelcome } from "./ChatWelcome.js";
 
 vi.mock("react-i18next", () => {
-	const t = (key: string, fallback?: string) => fallback ?? key;
+	const t = (key: string, fallback?: string | Record<string, string>, options?: Record<string, string>) =>
+		(typeof fallback === "string" ? fallback : key)
+			.replace(/\{\{(\w+)\}\}/g, (match, name: string) => (typeof fallback === "object" ? fallback : options)?.[name] ?? match);
 	return { useTranslation: () => ({ t, i18n: { language: "zh-CN" } }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({
@@ -73,7 +78,229 @@ function baseProps(overrides?: Partial<ComponentProps<typeof ChatConversation>["
 	};
 }
 
+it.each(["welcome", "conversation"])("renders the queue above the composer and lets it collapse on the %s page", async (page) => {
+	const chatQueue = ["question", "queued"].map((sessionId, index) => ({
+		sessionId,
+		turnId: `turn-${sessionId}`,
+		status: index === 0 ? "running" as const : "queued" as const,
+		questionPending: index === 0,
+		promptPreview: sessionId,
+		createdAt: "2026-11-29T00:00:00.000Z",
+	}));
+	const queue = <QueuePanel isWelcome={page === "welcome"} chatQueue={chatQueue} sessions={[]} currentSessionId={null} queueBlocker={null} blockerResolved={false} />;
+	const composer = <div data-testid="queue-test-composer" />;
+	renderWithTooltipProvider(page === "welcome"
+		? <ChatWelcome topOverlay={queue} composer={composer} questionHint={null} busyBlocker={null} smartToast={null} wsError="" />
+		: <ChatConversation {...baseProps()} queuePanel={queue} composer={composer} />);
+
+	const panel = screen.getByRole("complementary");
+	const toggle = screen.getByRole("button", { name: "common.queueSummary" });
+	const icon = toggle.querySelector(".inno-chat-queue-icon");
+	expect(icon?.getAttribute("width")).toBe("18");
+	expect(screen.getByTestId("queue-test-composer").closest(".inno-chat-welcome-layout, .inno-conversation-composer-layer")?.contains(panel)).toBe(false);
+	if (page === "welcome") {
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(panel.querySelector(".inno-chat-queue-ring")).toBeTruthy();
+		fireEvent.click(toggle);
+	}
+	expect(toggle.getAttribute("aria-expanded")).toBe("true");
+	expect(panel.getAttribute("data-expanded")).toBe("true");
+	expect(panel.querySelector(".inno-chat-queue-ring")).toBeNull();
+	expect(screen.getByRole("button", { name: "queued" })).toBeTruthy();
+
+	toggle.focus();
+	fireEvent.click(toggle);
+	expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	expect(panel.getAttribute("data-expanded")).toBe("false");
+	expect(toggle.querySelector(".inno-chat-queue-icon")).toBe(icon);
+	expect(toggle.classList.contains("inno-ui-button--pill")).toBe(true);
+	expect(panel.querySelector(".inno-chat-queue-ring svg")?.getAttribute("width")).toBe("32");
+	expect(document.activeElement).toBe(toggle);
+	await waitFor(() => expect(screen.queryByRole("button", { name: "queued" })).toBeNull());
+
+	fireEvent.click(toggle);
+	expect(toggle.getAttribute("aria-expanded")).toBe("true");
+	expect(panel.getAttribute("data-expanded")).toBe("true");
+	expect(panel.querySelector(".inno-chat-queue-ring")).toBeNull();
+	expect(screen.getByRole("button", { name: "queued" })).toBeTruthy();
+});
+
+it.each([
+	{ questionPending: false, label: "common.queueItemRunning" },
+	{ questionPending: true, label: "common.queueItemWaitingAnswer" },
+])("shows a single background turn on home with status $label", ({ questionPending, label }) => {
+	const turn = {
+		sessionId: "background",
+		turnId: "running-turn",
+		status: "running" as const,
+		questionPending,
+		promptPreview: "Background prompt",
+		createdAt: "2026-11-29T00:00:00.000Z",
+	};
+	const props = { isWelcome: true, sessions: [], currentSessionId: null, queueBlocker: null, blockerResolved: false };
+	const { rerender } = renderWithTooltipProvider(<QueuePanel {...props} chatQueue={[turn]} />);
+	const toggle = screen.getByRole("button", { name: "common.queueSummary" });
+	expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	expect(screen.getByRole("complementary").querySelector(".inno-chat-queue-ring")).toBeTruthy();
+	fireEvent.click(toggle);
+	expect(screen.getByText(label)).toBeTruthy();
+
+	rerender(<QueuePanel {...props} chatQueue={[]} />);
+	expect(screen.queryByRole("button", { name: "common.queueSummary" })).toBeNull();
+});
+
+it("shows queued without a timer and starts the timer when processing begins", () => {
+	chatStore.isSending = true;
+	const { container } = renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
+	const footer = () => container.querySelector(".inno-trace-live-footer");
+	expect(footer()?.textContent).toContain("排队中");
+	expect(footer()?.querySelector(".inno-trace-work-duration")).toBeNull();
+
+	act(() => {
+		chatStore.streamingStartedAt = new Date(Date.now() - 1_000).toISOString();
+		chatStore.setLoadingHistory(false);
+	});
+	expect(footer()?.textContent).toContain("处理中");
+	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1s");
+});
+
+it.each(["light", "dark"])("opens a waiting turn with its questionnaire on the first render of the turn in %s", (theme) => {
+	const previousTheme = document.documentElement.getAttribute("data-theme");
+	document.documentElement.setAttribute("data-theme", theme);
+	chatStore.isSending = true;
+	chatStore.streamingStartedAt = "2026-11-28T15:00:00.000Z";
+	try {
+		const { container, rerender } = renderWithTooltipProvider(
+			<ChatConversation {...baseProps({ isSending: true, isLoadingHistory: true, isRestoringQuestionTurn: true, messages: [] })} />,
+		);
+		expect(container.querySelector(".inno-assistant-message")).toBeNull();
+
+		chatStore.pendingQuestion = {
+			questionId: "question-card",
+			sessionId: "question.jsonl",
+			turnId: "turn-1",
+			params: { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A", description: "First" }] }] },
+		};
+		chatStore.streamingTrace = [
+			{ id: "tool:question", kind: "tool", status: "waiting", title: "Waiting", toolName: "ask_user_question", questionId: "question-card" },
+		];
+		rerender(<ChatConversation {...baseProps({ isSending: true, pendingQuestion: chatStore.pendingQuestion })} />);
+
+		expect(container.querySelectorAll(".inno-trace-questionnaire--pending")).toHaveLength(1);
+		expect(container.querySelector("markdown-block.inno-question-prompt")?.getAttribute("content")).toBe("Choose one");
+		expect(screen.getByRole("radio", { name: "Option A" })).toBeTruthy();
+	} finally {
+		if (previousTheme === null) document.documentElement.removeAttribute("data-theme");
+		else document.documentElement.setAttribute("data-theme", previousTheme);
+	}
+});
+
 describe("ChatConversation streaming-to-settled handoff", () => {
+	it.each(["light", "dark"] as const)("distinguishes restored answers, stopped continuations, and cancelled cards in %s", (theme) => {
+		const timestamp = new Date().setHours(19, 6, 0, 0);
+		const props = baseProps();
+		const messages: typeof props.chat.messages = [
+			...props.chat.messages,
+			{
+				role: "assistant", entryId: "interrupted-reply", content: "", timestamp,
+				trace: [{ id: "thinking", kind: "thinking", status: "completed", title: "思考", text: "Thinking" }],
+				traceEvents: [{ eventId: 1, event: { type: "system_event", eventType: "message_start" } }],
+			},
+		];
+		const { container, rerender } = renderWithTooltipProvider(
+			<div data-theme={theme}><ChatConversation {...baseProps({ messages, pendingQuestion: {
+				questionId: "restored-question", params: { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A", description: "" }] }] },
+				restored: true, createdAt: new Date(timestamp).toISOString(),
+			} })} /></div>,
+		);
+		const priorReply = () => container.querySelector('[data-entry-id="interrupted-reply"]');
+		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).toContain("等待恢复续答");
+		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).toContain("19:06 曾中断");
+		expect(priorReply()?.querySelector<HTMLTimeElement>(".inno-question-card-header time")?.dateTime).toBe(new Date(timestamp).toISOString());
+		expect(priorReply()?.querySelector(".inno-question-card-header")?.textContent).toContain("question.waitingForAnswer");
+
+		const params = { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A" }] }] };
+		const prompt = restoredQuestionPrompt(
+			"restored-question",
+			params,
+			{ answers: [{ questionIndex: 0, question: "Choose one", kind: "option", answer: "Option A" }], cancelled: false },
+		);
+		rerender(
+			<div data-theme={theme}>
+				<ChatConversation {...baseProps({ messages: [
+					...messages, { role: "user", content: prompt, timestamp: timestamp + 60_000 },
+					{ role: "assistant", content: "", timestamp: timestamp + 61_000, entryId: "stopped-continuation",
+						traceEvents: [{ eventId: 1, event: { type: "aborted", message: "Stopped by user", persisted: true } }] },
+				] })} />
+			</div>,
+		);
+		// Pre-restart turn is merged into the continuation turn into one unified work timeline.
+		expect(priorReply()).toBeNull();
+		const continuation = container.querySelector('[data-entry-id="stopped-continuation"]')!;
+		expect(continuation).not.toBeNull();
+		expect(continuation.querySelectorAll(".inno-trace-process-toggle")).toHaveLength(1);
+		const workToggle = continuation.querySelector<HTMLButtonElement>(".inno-trace-process-toggle")!;
+		expect(workToggle.textContent).toContain("续答已停止");
+		expect(workToggle.textContent).toContain("19:06 曾中断");
+		expect(workToggle.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(workToggle);
+		expect(continuation.textContent).toContain("思考完成");
+		expect(continuation.textContent).toContain("19:06 会话中断 · 19:07 恢复续接");
+		expect(continuation.textContent).not.toContain("未完成 · 原因未知");
+
+		// Cross-day interruptions include the MM-DD date prefix in the work header and breakpoint row.
+		const yesterdayDate = new Date(timestamp - 24 * 60 * 60 * 1000);
+		const yesterdayMs = yesterdayDate.getTime();
+		const yesterdayPrefix = `${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")} 19:06`;
+		rerender(
+			<div data-theme={theme}>
+				<ChatConversation {...baseProps({ messages: [
+					...messages.slice(0, -1),
+					{ ...messages.at(-1)!, timestamp: yesterdayMs },
+					{ role: "user", content: prompt, timestamp: timestamp + 60_000 },
+					{ role: "assistant", content: "", timestamp: timestamp + 61_000, entryId: "stopped-continuation",
+						traceEvents: [{ eventId: 1, event: { type: "aborted", message: "Stopped by user", persisted: true } }] },
+				] })} />
+			</div>,
+		);
+		const crossDayContinuation = container.querySelector('[data-entry-id="stopped-continuation"]')!;
+		const crossDayToggle = crossDayContinuation.querySelector<HTMLButtonElement>(".inno-trace-process-toggle")!;
+		expect(crossDayToggle.textContent).toContain(`${yesterdayPrefix} 曾中断`);
+		expect(crossDayContinuation.textContent).toContain(`${yesterdayPrefix} 会话中断 · 19:07 恢复续接`);
+
+		// Submitted questionnaire renders inside the merged turn as a compact collapsible summary.
+		const summaryButton = crossDayContinuation.querySelector<HTMLButtonElement>(".inno-question-card button[aria-expanded]")!;
+		expect(summaryButton.getAttribute("aria-expanded")).toBe("false");
+		expect(summaryButton.textContent).toContain("Choice：Option A");
+		expect(summaryButton.textContent).toContain("question.submitted");
+		expect(crossDayContinuation.querySelector('input[type="radio"]')).toBeNull();
+		fireEvent.click(summaryButton);
+		expect(crossDayContinuation.querySelectorAll(".inno-question-card-header")).toHaveLength(1);
+		expect(crossDayContinuation.querySelector(".inno-question-card button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true");
+		expect(crossDayContinuation.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled).toBe(true);
+
+		// Bottom action bar with time remains at the bottom of the bubble.
+		expect(crossDayContinuation.querySelector(".inno-message-actions time")).not.toBeNull();
+
+		rerender(
+			<div data-theme={theme}>
+				<ChatConversation {...baseProps({ messages: messages.map((message) => message.entryId === "interrupted-reply"
+					? { ...message, cancelledQuestions: [{ questionId: "restored-question", params, createdAt: new Date(timestamp).toISOString() }] }
+					: message) })} />
+			</div>,
+		);
+		const cancelledReply = priorReply()!;
+		expect(cancelledReply.querySelector(".inno-trace-process-toggle")?.textContent).toBe("已取消提问");
+		expect(cancelledReply.querySelector(".inno-message-actions time")).not.toBeNull();
+		expect(cancelledReply.querySelector(".inno-trace-settled-header .inno-message-action")).toBeNull();
+		const archivedCard = screen.getByRole("button", { name: /Choice.*question.cancelled/ });
+		expect(archivedCard.closest(".inno-question-card")?.parentElement?.className).toContain("pb-3");
+		expect(archivedCard.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByRole("radio", { name: "Option A" })).toBeNull();
+		fireEvent.click(archivedCard);
+		expect(screen.getByRole<HTMLInputElement>("radio", { name: "Option A" }).disabled).toBe(true);
+	});
+
 	it("keeps the prose DOM node mounted and full-width when a plain-text reply finishes", () => {
 		chatStore.isSending = true;
 		chatStore.streamingText = "这是一段流式回复正文。";

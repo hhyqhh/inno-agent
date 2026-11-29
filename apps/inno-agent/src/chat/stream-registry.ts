@@ -296,6 +296,14 @@ export class StreamRegistry {
 		return undefined;
 	}
 
+	listActive(): SessionStreamState[] {
+		const active: SessionStreamState[] = [];
+		for (const state of this.streamsByTurn.values()) {
+			if (ACTIVE_STATUSES.has(state.status)) active.push(state);
+		}
+		return active.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
 		if (TERMINAL_TYPES.has(event.type)) throw new Error(`terminal event ${event.type} must use finishTurn()`);
 		if (state.terminalEventPublished) throw new Error("cannot publish after terminal event");

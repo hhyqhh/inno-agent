@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDown, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AttachmentRef, ChatMessage, ChatToolRecord, PendingQuestion } from "../../types/chat.js";
+import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
+import { chatStore } from "../../stores/chat-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
@@ -16,11 +17,14 @@ import {
 	useUITransition,
 } from "../ui/index.js";
 import { ActiveAssistantTurn, type SettledAssistantBubbleProps } from "./ActiveAssistantTurn.js";
+import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble } from "./MessageBubble.js";
 import { JobStreamBubbles } from "./JobStreamBubbles.js";
 import { TodoWidget, extractTodoTasks } from "./TodoWidget.js";
-import { answeredQuestionnaireFromTool } from "../../utils/questionnaire.js";
+import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
+import { finalizeTraceSteps, traceStepsFromEvents, traceStepsFromLegacy } from "../../utils/chat-trace.js";
+import { formatInterruptTime } from "./trace-format.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
 import { officeDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
@@ -32,24 +36,103 @@ function traceContainsAssistantText(message: ChatMessage): boolean {
 	)));
 }
 
+function resolveTurnInterruptTime(messages: ChatMessage[], fallbackCreatedAt?: string): string | number | undefined {
+	for (let i = messages.length - 1; i >= 0; i -= 1) {
+		const message = messages[i]!;
+		if (message.traceFinishedAt) return message.traceFinishedAt;
+		const lastEvent = message.traceEvents?.at(-1);
+		if (lastEvent?.occurredAt) return lastEvent.occurredAt;
+		if (Number.isFinite(message.timestamp)) return message.timestamp;
+	}
+	return fallbackCreatedAt;
+}
+
+function extractMergedPrefixSteps(
+	messages: ChatMessage[],
+	restoredQuestionId: string,
+	turnIndex: number,
+	interruptedAt: string | number | undefined,
+	resumedAt: string | number | undefined,
+	t: ReturnType<typeof useTranslation>["t"],
+): { steps: ChatTraceStep[]; questionToolCallId: string } {
+	const rawSteps: ChatTraceStep[] = [];
+	for (const message of messages) {
+		const steps = message.trace?.length
+			? message.trace
+			: message.traceEvents?.length
+				? finalizeTraceSteps(traceStepsFromEvents(message.traceEvents))
+				: traceStepsFromLegacy(message.content, message.thinking, message.tools);
+		for (const step of steps) {
+			if (step.kind === "error") continue;
+			rawSteps.push({
+				...step,
+				id: `merged:${turnIndex}:${step.id}`,
+				kind: step.kind === "answer" ? "progress" : step.kind,
+				status: step.isError ? "error" : "completed",
+			});
+		}
+	}
+	let matchedToolCallId: string | undefined;
+	for (let i = rawSteps.length - 1; i >= 0; i -= 1) {
+		const step = rawSteps[i]!;
+		if (step.kind === "tool" && (step.questionId === restoredQuestionId || step.toolName === "ask_user_question")) {
+			const toolCallId = step.toolCallId || `restored:${restoredQuestionId}`;
+			rawSteps[i] = { ...step, status: "completed", toolCallId };
+			matchedToolCallId = toolCallId;
+			break;
+		}
+	}
+	if (!matchedToolCallId) {
+		matchedToolCallId = `restored:${restoredQuestionId}`;
+		rawSteps.push({
+			id: `merged:${turnIndex}:tool:ask_user_question:${restoredQuestionId}`,
+			kind: "tool",
+			status: "completed",
+			title: "ask_user_question",
+			toolName: "ask_user_question",
+			toolCallId: matchedToolCallId,
+			questionId: restoredQuestionId,
+		});
+	}
+	const interruptedLabel = formatInterruptTime(interruptedAt);
+	if (interruptedLabel) {
+		const resumedLabel = formatInterruptTime(resumedAt);
+		rawSteps.push({
+			id: `merged:${turnIndex}:interrupt:${restoredQuestionId}`,
+			kind: "system",
+			status: "completed",
+			title: resumedLabel
+				? t("chat.trace.steps.interruptedAndResumed", "{{interruptedAt}} 会话中断 · {{resumedAt}} 恢复续接", {
+					interruptedAt: interruptedLabel,
+					resumedAt: resumedLabel,
+				})
+				: t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel }),
+			eventType: "session_interrupted_resumed",
+		});
+	}
+	return { steps: rawSteps, questionToolCallId: matchedToolCallId };
+}
+
 interface ChatConversationProps {
 	chat: {
 		messages: ChatMessage[];
 		isSending: boolean;
 		isLoadingHistory: boolean;
+		isRestoringQuestionTurn?: boolean;
 		/** A manual job run is streaming into this conversation — the empty
 		 *  session placeholder must not cover the live job timeline. */
 		jobStreaming: boolean;
 		/** Whether the manual job stream belongs to this conversation. */
 		jobStreamInCurrentSession: boolean;
-		activeTools: ChatToolRecord[];
-		completedTools: ChatToolRecord[];
+		activeTools?: ChatToolRecord[];
+		completedTools?: ChatToolRecord[];
 		pendingQuestion: PendingQuestion | null;
 	};
 	/** Collapse user messages to their first line (job-prompt turns). */
 	collapseUserMessages?: boolean;
 	/** Floating notice rendered over the top of the conversation column. */
 	topOverlay?: ReactNode;
+	queuePanel?: ReactNode;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	onScroll: () => void;
 	onPauseAutoScroll: () => void;
@@ -86,10 +169,124 @@ interface ChatConversationProps {
 	sidebarCollapsed?: boolean;
 }
 
+const EMPTY_DOCUMENTS: OfficeDeliverable[] = [];
+
+function LiveTodoWidget({
+	messages,
+	activeTools,
+	completedTools,
+}: {
+	messages: ChatMessage[];
+	activeTools?: ChatToolRecord[];
+	completedTools?: ChatToolRecord[];
+}) {
+	const storeTools = useStoreSnapshot(chatStore, () => ({
+		activeTools: chatStore.activeTools,
+		completedTools: chatStore.completedTools,
+	}));
+	const resolvedActiveTools = activeTools ?? storeTools.activeTools;
+	const resolvedCompletedTools = completedTools ?? storeTools.completedTools;
+	const todoTasks = useMemo(
+		() => extractTodoTasks({
+			messages,
+			activeTools: resolvedActiveTools,
+			completedTools: resolvedCompletedTools,
+		}),
+		[messages, resolvedActiveTools, resolvedCompletedTools],
+	);
+	return todoTasks ? <TodoWidget tasks={todoTasks} /> : null;
+}
+
+const SettledMessageRow = memo(function SettledMessageRow({
+	turnIndex,
+	message,
+	collapseUserToFirstLine,
+	animateEntry,
+	liveBodies,
+	showChannel,
+	resolveAttachmentUrl,
+	onOpenAttachment,
+	onOpenSkill,
+	onEdit,
+	showRetry,
+	showActions,
+	followedByRestoredAnswer,
+	resumedQuestionTurn,
+	interruptedAt,
+	prependedTraceSteps,
+	cancelledQuestions,
+	answeredQuestionnaires,
+	pendingQuestion,
+	documents,
+	onOpenDocument,
+	onRetry,
+}: {
+	turnIndex?: number;
+	message: ChatMessage;
+	collapseUserToFirstLine: boolean;
+	animateEntry: boolean;
+	liveBodies: boolean;
+	showChannel: boolean;
+	resolveAttachmentUrl: (file: AttachmentRef) => string | undefined;
+	onOpenAttachment: (file: AttachmentRef) => void;
+	onOpenSkill: (skillName: string) => void;
+	onEdit?: (message: ChatMessage) => void;
+	showRetry: boolean;
+	showActions: boolean;
+	followedByRestoredAnswer: boolean;
+	resumedQuestionTurn: boolean;
+	interruptedAt?: string | number;
+	prependedTraceSteps?: ChatTraceStep[];
+	cancelledQuestions?: CancelledQuestion[];
+	answeredQuestionnaires?: AnsweredQuestionnaireView[];
+	pendingQuestion?: PendingQuestion | null;
+	documents: OfficeDeliverable[];
+	onOpenDocument?: (file: OfficeDeliverable) => void;
+	onRetry: () => void;
+}) {
+	// Memoize the deliverable cards per row so a parent re-render does not
+	// allocate a fresh JSX element and defeat MessageBubble's React.memo.
+	const resultContent = useMemo(
+		() => (onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined),
+		[documents, onOpenDocument],
+	);
+	const questionPayload = useMemo(
+		() => (pendingQuestion ? { questionId: pendingQuestion.questionId, restored: pendingQuestion.restored, card: <QuestionDialog pending={pendingQuestion} /> } : undefined),
+		[pendingQuestion],
+	);
+	return (
+		<div className="inno-history-message-row" data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
+			<MessageBubble
+				message={message}
+				collapseUserToFirstLine={collapseUserToFirstLine}
+				animateEntry={animateEntry}
+				liveBodies={liveBodies}
+				showChannel={showChannel}
+				resolveAttachmentUrl={resolveAttachmentUrl}
+				onOpenAttachment={onOpenAttachment}
+				onOpenSkill={onOpenSkill}
+				onEdit={onEdit}
+				showRetry={showRetry}
+				showActions={showActions}
+				restoredQuestionContext={followedByRestoredAnswer || Boolean(cancelledQuestions?.length)}
+				resumedQuestionTurn={resumedQuestionTurn}
+				interruptedAt={interruptedAt}
+				prependedTraceSteps={prependedTraceSteps}
+				cancelledQuestions={cancelledQuestions}
+				answeredQuestionnaires={answeredQuestionnaires}
+				pendingQuestion={questionPayload}
+				resultContent={resultContent}
+				onRetry={onRetry}
+			/>
+		</div>
+	);
+});
+
 export const ChatConversation = memo(function ChatConversation({
 	chat,
 	collapseUserMessages = false,
 	topOverlay,
+	queuePanel,
 	scrollRef,
 	onScroll,
 	onPauseAutoScroll,
@@ -148,36 +345,129 @@ export const ChatConversation = memo(function ChatConversation({
 		}
 		return indexes;
 	}, [chat.messages, conversationTurns]);
-	const liveChatTurn = chat.isSending && !chat.jobStreamInCurrentSession;
+	const liveChatTurn = chat.isSending && !chat.isRestoringQuestionTurn && !chat.jobStreamInCurrentSession;
 	const liveJobTurn = chat.jobStreaming && chat.jobStreamInCurrentSession;
 	const settledLiveJobTurn = useDeferredValue(liveJobTurn);
 	const traceTurnPresentation = useMemo(() => {
 		const coveredAssistantIndexes = new Set<number>();
+		const coveredUserIndexes = new Set<number>();
 		const actionOwnerIndexes = new Set<number>();
+		const resumedAssistantIndexes = new Set<number>();
+		const continuationIndexes = new Set<number>();
+		const cancelledQuestionsByOwner = new Map<number, CancelledQuestion[]>();
 		const questionnairesByOwner = new Map<number, AnsweredQuestionnaireView[]>();
-		for (const turn of conversationTurns) {
+		const prependedStepsByOwner = new Map<number, ChatTraceStep[]>();
+		const interruptedAtByOwner = new Map<number, string | number>();
+		const prependedStepsByTurnStart = new Map<number, ChatTraceStep[]>();
+		const interruptedAtByTurnStart = new Map<number, string | number>();
+		const restoredQuestionnairesByTurnStart = new Map<number, AnsweredQuestionnaireView[]>();
+
+		for (let turnIdx = 0; turnIdx < conversationTurns.length; turnIdx += 1) {
+			const turn = conversationTurns[turnIdx]!;
 			const assistantIndexes: number[] = [];
+			const cancelledQuestions: CancelledQuestion[] = [];
 			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
-				if (chat.messages[index]?.role === "assistant") assistantIndexes.push(index);
+				const message = chat.messages[index];
+				if (message?.role === "assistant") assistantIndexes.push(index);
+				if (message?.cancelledQuestions) cancelledQuestions.push(...message.cancelledQuestions);
 			}
 			const traceCandidates = assistantIndexes.filter((index) => {
 				const message = chat.messages[index];
 				return Boolean(message?.trace?.length || message?.traceEvents?.length) && traceContainsAssistantText(message);
 			});
 			const ownerIndex = traceCandidates.find((index) => Boolean(chat.messages[index]?.traceEvents?.length)) ?? traceCandidates.at(-1);
-			if (ownerIndex === undefined) continue;
-			actionOwnerIndexes.add(ownerIndex);
-			for (const index of assistantIndexes) {
-				if (index !== ownerIndex) coveredAssistantIndexes.add(index);
+			const previousReplyIndex = ownerIndex ?? assistantIndexes.at(-1);
+			const inheritedSteps = prependedStepsByTurnStart.get(turn.startMessageIndex);
+			const inheritedInterruptedAt = interruptedAtByTurnStart.get(turn.startMessageIndex);
+			const inheritedQuestionnaires = restoredQuestionnairesByTurnStart.get(turn.startMessageIndex);
+
+			const nextTurn = conversationTurns[turnIdx + 1];
+			const restoredPrompt = nextTurn?.userMessage ? readRestoredQuestionPrompt(nextTurn.userMessage.content) : null;
+			const nextTurnHasAssistant = Boolean(
+				nextTurn && chat.messages.slice(nextTurn.startMessageIndex, nextTurn.endMessageIndex + 1).some((m) => m.role === "assistant"),
+			);
+			const nextTurnIsLive = Boolean(nextTurn && liveChatTurn && turnIdx + 1 === conversationTurns.length - 1);
+
+			// Merge the pre-restart question turn + restored prompt into the continuation
+			// turn so the user sees one continuous work timeline instead of two split blocks.
+			if (restoredPrompt && nextTurn && (nextTurnHasAssistant || nextTurnIsLive) && assistantIndexes.length > 0) {
+				for (const index of assistantIndexes) coveredAssistantIndexes.add(index);
+				coveredUserIndexes.add(nextTurn.startMessageIndex);
+				const turnAssistantMessages = assistantIndexes.map((index) => chat.messages[index]!);
+				const turnInterruptedAt = resolveTurnInterruptTime(turnAssistantMessages, restoredPrompt.createdAt);
+				const resumedAt = nextTurn.userMessage?.timestamp;
+				const { steps: mergedSteps, questionToolCallId } = extractMergedPrefixSteps(
+					turnAssistantMessages,
+					restoredPrompt.questionId,
+					turnIdx,
+					turnInterruptedAt,
+					resumedAt,
+					t,
+				);
+				const turnQuestionnaires = turnAssistantMessages.flatMap((message) => (message.tools ?? []).flatMap((tool) => {
+					const questionnaire = answeredQuestionnaireFromTool(tool);
+					return questionnaire ? [{ tool, questionnaire }] : [];
+				}));
+				const restoredView: AnsweredQuestionnaireView = {
+					tool: {
+						toolCallId: questionToolCallId,
+						toolName: "ask_user_question",
+						args: {},
+						isError: false,
+					},
+					questionnaire: restoredPrompt.questionnaire,
+					restored: true,
+					createdAt: restoredPrompt.createdAt,
+				};
+				prependedStepsByTurnStart.set(nextTurn.startMessageIndex, [...(inheritedSteps ?? []), ...mergedSteps]);
+				if (turnInterruptedAt !== undefined) {
+					interruptedAtByTurnStart.set(nextTurn.startMessageIndex, turnInterruptedAt);
+				} else if (inheritedInterruptedAt !== undefined) {
+					interruptedAtByTurnStart.set(nextTurn.startMessageIndex, inheritedInterruptedAt);
+				}
+				restoredQuestionnairesByTurnStart.set(nextTurn.startMessageIndex, [
+					...(inheritedQuestionnaires ?? []),
+					...turnQuestionnaires,
+					restoredView,
+				]);
+				continue;
 			}
-			const questionnaires = assistantIndexes.flatMap((index) => (chat.messages[index]?.tools ?? []).flatMap((tool) => {
+
+			if (previousReplyIndex !== undefined && turn.userMessage && readRestoredQuestionPrompt(turn.userMessage.content)) {
+				for (const index of assistantIndexes) continuationIndexes.add(index);
+			}
+			if (cancelledQuestions.length) cancelledQuestionsByOwner.set(previousReplyIndex ?? turn.endMessageIndex, cancelledQuestions);
+
+			const turnQuestionnaires = assistantIndexes.flatMap((index) => (chat.messages[index]?.tools ?? []).flatMap((tool) => {
 				const questionnaire = answeredQuestionnaireFromTool(tool);
 				return questionnaire ? [{ tool, questionnaire }] : [];
 			}));
-			if (questionnaires.length) questionnairesByOwner.set(ownerIndex, questionnaires);
+			const allQuestionnaires = [...(inheritedQuestionnaires ?? []), ...turnQuestionnaires];
+			const effectiveOwner = ownerIndex ?? (inheritedSteps?.length || allQuestionnaires.length ? previousReplyIndex : undefined);
+			if (effectiveOwner === undefined) continue;
+			actionOwnerIndexes.add(effectiveOwner);
+			for (const index of assistantIndexes) {
+				if (index !== effectiveOwner) coveredAssistantIndexes.add(index);
+			}
+			if (inheritedSteps?.length) prependedStepsByOwner.set(effectiveOwner, inheritedSteps);
+			if (inheritedInterruptedAt !== undefined) interruptedAtByOwner.set(effectiveOwner, inheritedInterruptedAt);
+			if (allQuestionnaires.length) questionnairesByOwner.set(effectiveOwner, allQuestionnaires);
 		}
-		return { coveredAssistantIndexes, actionOwnerIndexes, questionnairesByOwner };
-	}, [chat.messages, conversationTurns]);
+		return {
+			coveredAssistantIndexes,
+			coveredUserIndexes,
+			actionOwnerIndexes,
+			resumedAssistantIndexes,
+			continuationIndexes,
+			cancelledQuestionsByOwner,
+			questionnairesByOwner,
+			prependedStepsByOwner,
+			interruptedAtByOwner,
+			prependedStepsByTurnStart,
+			interruptedAtByTurnStart,
+			restoredQuestionnairesByTurnStart,
+		};
+	}, [chat.messages, conversationTurns, liveChatTurn, t]);
 	const lastTurn = conversationTurns.at(-1);
 	const lastTurnStart = lastTurn?.startMessageIndex ?? null;
 	const lastTurnAssistantOwnerIndex = useMemo(() => {
@@ -248,11 +538,16 @@ export const ChatConversation = memo(function ChatConversation({
 		// the user message itself.
 		return chat.messages[lastTurn.startMessageIndex]?.role === "user" ? lastTurn.startMessageIndex : -1;
 	}, [chat.messages, conversationTurns, traceTurnPresentation]);
-	const todoTasks = useMemo(
-		() => extractTodoTasks(chat),
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[chat.messages, chat.activeTools, chat.completedTools],
-	);
+	const multiChannel = useMemo(() => {
+		const channels = new Set<string>();
+		for (const message of chat.messages) {
+			if (message.channel) {
+				channels.add(message.channel);
+				if (channels.size > 1) return true;
+			}
+		}
+		return false;
+	}, [chat.messages]);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const documentsByOwner = useMemo(() => {
 		const result = new Map<number, OfficeDeliverable[]>();
@@ -288,18 +583,19 @@ export const ChatConversation = memo(function ChatConversation({
 			: null;
 
 	return (
-		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
+		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{smartToast}
 			{renderedConversationHeader}
 			<div className="conversation-stage relative flex-1 min-h-0">
+				{queuePanel}
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
-					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 py-4"
+					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
 					<div data-conversation-content className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
-						{showHistoryLoading ? (
+						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
 								<Spinner size={20} className="mb-3 text-[var(--inno-border-strong)]" />
 								<p className="text-sm">{t("chat.loadingSession")}</p>
@@ -315,12 +611,10 @@ export const ChatConversation = memo(function ChatConversation({
 						) : null}
 
 						{(() => {
-							const channels = new Set(chat.messages.map((message) => message.channel).filter(Boolean));
-							const multiChannel = channels.size > 1;
 							let settledSlotProps: SettledAssistantBubbleProps | null = null;
 							if (renderActiveSlot && lastTurnAssistantOwnerIndex >= 0) {
 								const ownerMessage = chat.messages[lastTurnAssistantOwnerIndex]!;
-								const documents = documentsByOwner.get(lastTurnAssistantOwnerIndex) ?? [];
+								const documents = documentsByOwner.get(lastTurnAssistantOwnerIndex) ?? EMPTY_DOCUMENTS;
 								const isTurnActionOwner = lastAssistantMessageIndexes.has(lastTurnAssistantOwnerIndex)
 									|| traceTurnPresentation.actionOwnerIndexes.has(lastTurnAssistantOwnerIndex);
 								settledSlotProps = {
@@ -333,17 +627,23 @@ export const ChatConversation = memo(function ChatConversation({
 									onOpenSkill,
 									showRetry: canRetry && lastTurnAssistantOwnerIndex === retryOwnerIndex,
 									showActions: isTurnActionOwner,
+									resumedQuestionTurn: traceTurnPresentation.continuationIndexes.has(lastTurnAssistantOwnerIndex),
+									interruptedAt: traceTurnPresentation.interruptedAtByOwner.get(lastTurnAssistantOwnerIndex),
+									prependedTraceSteps: traceTurnPresentation.prependedStepsByOwner.get(lastTurnAssistantOwnerIndex),
+									cancelledQuestions: traceTurnPresentation.cancelledQuestionsByOwner.get(lastTurnAssistantOwnerIndex),
 									answeredQuestionnaires: traceTurnPresentation.questionnairesByOwner.get(lastTurnAssistantOwnerIndex),
 									resultContent: onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined,
 									onRetry,
 								};
 							}
+							const editHandler = chat.isSending || chat.pendingQuestion ? undefined : onEditMessage;
 							return (
 								<>
 									{chat.messages.map((message, index) => {
 										const turnIndex = turnIndexByStartMessage.get(index);
 										const messageKey = `${message.timestamp}-${index}`;
 										const entryKey = `${message.entryId ?? message.timestamp}-${index}`;
+										if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return null;
 										if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return null;
 										// Assistant messages belonging to the active/just-settled turn are
 										// owned by ActiveAssistantTurn so live -> settled never unmounts.
@@ -352,27 +652,34 @@ export const ChatConversation = memo(function ChatConversation({
 										const isActiveTurnAssistant = activeTurnStartMessage !== undefined && index >= activeTurnStartMessage && message.role === "assistant";
 										const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
 										const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
-										const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? [] : [];
+										const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
 										const wasHandedOff = handedOffKeysRef.current.has(entryKey);
 										return (
-											<div key={messageKey} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
-												<MessageBubble
-													message={message}
-													collapseUserToFirstLine={collapseUserMessages}
-													animateEntry={!wasHandedOff}
-													liveBodies={wasHandedOff}
-													showChannel={multiChannel}
-													resolveAttachmentUrl={resolveAttachmentUrl}
-													onOpenAttachment={onOpenAttachment}
-													onOpenSkill={onOpenSkill}
-													onEdit={chat.isSending || chat.pendingQuestion ? undefined : onEditMessage}
-													showRetry={canRetry && index === retryOwnerIndex}
-													showActions={showActions}
-													answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
-													resultContent={onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined}
-													onRetry={onRetry}
-												/>
-											</div>
+											<SettledMessageRow
+												key={messageKey}
+												turnIndex={turnIndex}
+												message={message}
+												collapseUserToFirstLine={collapseUserMessages}
+												animateEntry={!wasHandedOff}
+												liveBodies={wasHandedOff}
+												showChannel={multiChannel}
+												resolveAttachmentUrl={resolveAttachmentUrl}
+												onOpenAttachment={onOpenAttachment}
+												onOpenSkill={onOpenSkill}
+												onEdit={editHandler}
+												showRetry={canRetry && index === retryOwnerIndex}
+												showActions={showActions}
+												followedByRestoredAnswer={traceTurnPresentation.resumedAssistantIndexes.has(index)}
+												resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+												interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
+												prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
+												cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
+												answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
+												pendingQuestion={!renderActiveSlot && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+												documents={documents}
+												onOpenDocument={onOpenDocument}
+												onRetry={onRetry}
+											/>
 										);
 									})}
 									{renderActiveSlot ? (
@@ -380,8 +687,14 @@ export const ChatConversation = memo(function ChatConversation({
 											key={`active-turn:${activeSlotTurnStart ?? "pending"}`}
 											isLive={liveChatTurn}
 											settled={settledSlotProps}
+											liveInterruptedAt={activeSlotTurnStart !== null ? traceTurnPresentation.interruptedAtByTurnStart.get(activeSlotTurnStart) : undefined}
+											livePrependedTraceSteps={activeSlotTurnStart !== null ? traceTurnPresentation.prependedStepsByTurnStart.get(activeSlotTurnStart) : undefined}
+											liveAnsweredQuestionnaires={activeSlotTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(activeSlotTurnStart) : undefined}
 											onOpenSkill={onOpenSkill}
 										/>
+									) : null}
+									{!renderActiveSlot && !liveJobTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
+										<QuestionDialog pending={chat.pendingQuestion} />
 									) : null}
 								</>
 							);
@@ -406,16 +719,12 @@ export const ChatConversation = memo(function ChatConversation({
 					) : null}
 					<div className="inno-conversation-composer-content mx-auto max-w-[780px]">
 						{questionHint || busyBlocker ? (
-							<div className="inno-conversation-status-wrap">
-								<div className="inno-conversation-composer-mask" aria-hidden="true" />
-								<div className="inno-conversation-status-content">
-									{questionHint}
-									{busyBlocker}
-								</div>
-								<div className="inno-conversation-status-gap-mask" aria-hidden="true" />
+							<div className="inno-conversation-status flow-root">
+								{questionHint}
+								{busyBlocker}
 							</div>
 						) : null}
-						{todoTasks ? <TodoWidget tasks={todoTasks} /> : null}
+						<LiveTodoWidget messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
 						{wsError ? <p className="mb-2 text-xs text-[var(--inno-danger)]">{wsError}</p> : null}
 						<div className="inno-conversation-composer-wrap">
 							<div className="inno-conversation-composer-mask" aria-hidden="true" />

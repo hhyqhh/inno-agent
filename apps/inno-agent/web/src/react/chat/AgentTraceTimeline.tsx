@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { AnimatePresence, motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
 	Brain,
 	ChevronRight,
@@ -29,6 +29,7 @@ import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import { WorkingLogo } from "./WorkingLogo.js";
 import { TraceDetails } from "./TraceDetails.js";
 import {
+	formatInterruptTime,
 	liveDuration,
 	pendingQuestionTraceStep,
 	rowSummary,
@@ -64,10 +65,16 @@ import {
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
 	isSending?: boolean;
+	isQueued?: boolean;
 	startedAt?: string | null;
 	finishedAt?: string | null;
 	error?: string;
 	terminalState?: ChatTraceTerminalState;
+	foldOriginalQuestionStatus?: boolean;
+	resumedQuestionTurn?: boolean;
+	questionCancelled?: boolean;
+	interruptedAt?: string | number;
+	headerActions?: ReactNode;
 	onOpenSkill?: (skillName: string) => void;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
@@ -244,7 +251,22 @@ const TraceRow = memo(function TraceRow({
 	// Failed tools retain kind="tool"; checking kind alone painted their
 	// error icon with the success color even though the row said “失败”.
 	const isError = step.kind === "error" || step.status === "error" || step.isError;
+	const isBreakpoint = step.eventType === "session_interrupted_resumed" && !step.text && !step.eventDetail;
 	const detailsId = useId();
+	if (isBreakpoint) {
+		return (
+			<div className="inno-trace-row is-system" data-trace-kind={step.kind}>
+				<div className="inno-trace-row-toggle cursor-default">
+					<TraceRowSummaryContent
+						step={step}
+						isCurrentLiveStep={false}
+						expanded={false}
+						t={t}
+					/>
+				</div>
+			</div>
+		);
+	}
 	return (
 		<div
 			className={`inno-trace-row ${isSystem ? "is-system" : ""} ${isError ? "is-error" : ""} ${isLive ? "is-live" : ""}`}
@@ -466,13 +488,27 @@ const TraceLiveFooter = memo(function TraceLiveFooter({
 
 const NOOP_TOGGLE = () => undefined;
 
+// Live-to-settled pacing: after a live turn finishes streaming, hold a brief
+// breathing pause before simultaneously collapsing process rows and revealing
+// the "已完成" header so the total height changes monotonically in one smooth
+// transition instead of pulling prose up and then pushing it back down.
+const SETTLE_BREATHING_MS = 240;
+
+type SettlePhase = "idle" | "breathing" | "header";
+
 export function AgentTraceTimeline({
 	steps,
 	isSending = false,
+	isQueued = false,
 	startedAt,
 	finishedAt,
 	error,
 	terminalState,
+	foldOriginalQuestionStatus = false,
+	resumedQuestionTurn = false,
+	questionCancelled = false,
+	interruptedAt,
+	headerActions,
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
@@ -482,9 +518,13 @@ export function AgentTraceTimeline({
 	trailingCard,
 }: AgentTraceTimelineProps) {
 	const transition = useUITransition("modal");
+	const reducedMotion = useReducedMotion();
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
+	const wasLiveRef = useRef(isSending);
+	if (isSending) wasLiveRef.current = true;
+	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : "header"));
 	const processListId = useId();
 
 	const toggle = useCallback((id: string) => {
@@ -546,25 +586,58 @@ export function AgentTraceTimeline({
 		() => [...processSteps].reverse().find((step) => isOpenStatus(step.status)),
 		[processSteps],
 	);
-	const settled = !isSending && !currentLiveStep;
 	const hasBlockingInteraction = Boolean(pendingQuestion || trailingCard);
+	const settled = !isSending && !currentLiveStep && !hasBlockingInteraction;
+	// Any turn with at least one process step gets the clickable "已完成"
+	// header + divider and folds by default once settled, so single-step turns
+	// (e.g. skill preload only) stay visually and interactively consistent with
+	// multi-step turns.
+	const canCollapseProcess = processSteps.length >= 1;
+	useEffect(() => {
+		if (!settled) {
+			setSettlePhase("idle");
+			return;
+		}
+		if (!wasLiveRef.current || reducedMotion) {
+			setSettlePhase("header");
+			return;
+		}
+		setSettlePhase("breathing");
+		const settleTimer = setTimeout(() => {
+			setSettlePhase("header");
+		}, SETTLE_BREATHING_MS);
+		return () => {
+			clearTimeout(settleTimer);
+		};
+	}, [settled, reducedMotion]);
+
+	// When prose is actively streaming (and no thinking/tool step is open), the
+	// live Markdown stream itself is the progress indicator. Hiding the bottom
+	// footer avoids jarring line-wrap jumps below the text and saves SMIL/timer
+	// work during high-frequency prose streaming.
+	const lastFlowStep = flowSteps.at(-1);
+	const isStreamingProse = isSending
+		&& !currentLiveStep
+		&& ((lastFlowStep !== undefined && isTextKind(lastFlowStep.kind) && Boolean(lastFlowStep.text?.trim())) || showFallbackText);
 	// ZCode model:
-	// - While running, hide the top header and render the live indicator at the
-	//   bottom of the flow (suppressed when an interactive question/permission
-	//   card owns progress feedback).
-	// - Once settled, show the top status header; >=2 process steps fold under
-	//   it with a smooth collapse animation.
-	const showLiveFooter = isSending && !hasBlockingInteraction;
-	const showSettledHeader = !isSending && (Boolean(error) || processSteps.length > 0);
+	// - While running (waiting for first token, thinking, or running tools), hide
+	//   the top header and render the live indicator at the bottom of the flow
+	//   (suppressed during active prose streaming or blocking interactive cards).
+	// - Once settled, show the top status header; any process steps (>=1) fold
+	//   under it with a smooth collapse animation. Live-to-settled transitions
+	//   wait for the staggered settlePhase so the header does not pop in abruptly.
+	const showLiveFooter = isSending && !hasBlockingInteraction && !isStreamingProse;
+	const showSettledHeader = !isSending
+		&& (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus
+			|| (resumedQuestionTurn && terminalState?.status === "aborted"))
+		&& (!wasLiveRef.current || settlePhase === "header");
 	const hasUnmatchedQuestionnaires = answeredQuestionnaires.some((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId));
 
+	const hasTrailingContent = Boolean(trailingCard || (pendingQuestion && pendingQuestionIndex < 0)
+		|| showFallbackText || (showText && hasUnmatchedQuestionnaires));
 	const foldedFlow = useMemo(
-		() => foldTraceFlow(
-			flowSteps.map((step, index) => ({ step, index })),
-			settled,
-			(step) => isTextKind(step.kind),
-		),
-		[flowSteps, settled],
+		() => foldTraceFlow(flowSteps.map((step, index) => ({ step, index })), isSending, hasTrailingContent),
+		[flowSteps, isSending, hasTrailingContent],
 	);
 	// Key prose blocks by their ordinal position among text steps rather than
 	// step.id/raw index so streaming-to-canonical handoff keeps the exact same
@@ -599,18 +672,26 @@ export function AgentTraceTimeline({
 		return null;
 	}
 
-	// Keep process rows wrapped in TraceCollapsible once there are >=2 process
-	// steps (even while live) so settling transitions the same collapsible from
+	// Keep process rows wrapped in TraceCollapsible once there is >=1 process
+	// step (even while live) so settling transitions the same collapsible from
 	// open=true to open=false and plays the smooth collapse animation instead of
 	// abruptly unmounting the rows above the prose.
-	const canCollapseProcess = processSteps.length >= 2;
-	const hasCollapsibleProcess = settled && canCollapseProcess;
-	const processExpanded = !hasCollapsibleProcess || (processExpansionOverride ?? false);
-	const workStatus = workStatusText(isSending, terminalState, visibleSteps, t, error);
+	const hasCollapsibleProcess = foldOriginalQuestionStatus || (settled && canCollapseProcess);
+	const collapseSettledProcess = foldOriginalQuestionStatus || (hasCollapsibleProcess
+		&& (!wasLiveRef.current || settlePhase === "header"));
+	const autoCollapseQuestions = !isSending && (!wasLiveRef.current || settlePhase === "header");
+	const processExpanded = !collapseSettledProcess || (processExpansionOverride ?? false);
+	const workStatus = workStatusText(isSending, terminalState, visibleSteps, t, error, resumedQuestionTurn, questionCancelled);
+	const interruptedLabel = formatInterruptTime(interruptedAt);
 	const workStatusContent = (
 		<>
 			<span>{workStatus}</span>
-			{settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs)}</span> : null}
+			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs)}</span> : null}
+			{interruptedLabel ? (
+				<span className="inno-trace-work-duration">
+					· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
+				</span>
+			) : null}
 		</>
 	);
 
@@ -646,13 +727,19 @@ export function AgentTraceTimeline({
 					</TraceCollapsible>
 				)}
 				{pendingQuestionIndex === index ? (
-					<div className="inno-trace-questionnaire">
+					<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
 						{pendingQuestion!.card}
 					</div>
 				) : null}
 				{questionnaire ? (
 					<div className="inno-trace-questionnaire">
-						<AnsweredQuestionCard questionnaire={questionnaire.questionnaire} />
+						<AnsweredQuestionCard
+							questionnaire={questionnaire.questionnaire}
+							restored={questionnaire.restored}
+							createdAt={questionnaire.createdAt}
+							collapsible
+							autoCollapse={autoCollapseQuestions}
+						/>
 					</div>
 				) : null}
 			</Fragment>
@@ -687,39 +774,43 @@ export function AgentTraceTimeline({
 
 	return (
 		<div className="inno-trace-timeline" aria-label={t("chat.trace.timeline", "工作过程")}>
-			<AnimatePresence initial={false}>
-				{showSettledHeader ? (
-					<motion.div
-						key="settled-header"
-						className="inno-trace-collapsible"
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={transition}
-					>
-						{hasCollapsibleProcess ? (
-							<div className="inno-trace-settled-header">
-								<button
-									type="button"
-									className="inno-trace-work-status inno-trace-process-toggle"
-									aria-expanded={processExpanded}
-									aria-controls={processListId}
-									aria-label={processExpanded
-										? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: processSteps.length })
-										: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: processSteps.length })}
-									onClick={() => setProcessExpansionOverride(!processExpanded)}
-								>
-									{workStatusContent}
-									<ChevronRight size={12} className={`inno-trace-chevron ${processExpanded ? "is-open" : ""}`} aria-hidden="true" />
-								</button>
-							</div>
-						) : (
-							<div className="inno-trace-work-status">{workStatusContent}</div>
-						)}
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			<TraceCollapsible open={showSettledHeader}>
+				{hasCollapsibleProcess ? (
+					<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
+						<button
+							type="button"
+							className="inno-trace-work-status inno-trace-process-toggle"
+							aria-expanded={processExpanded}
+							aria-controls={processListId}
+							aria-label={processExpanded
+								? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: processSteps.length })
+								: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: processSteps.length })}
+							onClick={() => setProcessExpansionOverride(!processExpanded)}
+						>
+							{foldOriginalQuestionStatus && !questionCancelled ? (
+								<>
+									<span>{t("chat.trace.workStatus.awaitingResume", "等待恢复续答")}</span>
+									{interruptedLabel ? (
+										<span className="inno-trace-work-duration">
+											· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
+										</span>
+									) : null}
+								</>
+							) : workStatusContent}
+							<ChevronRight size={12} className={`inno-trace-chevron ${processExpanded ? "is-open" : ""}`} aria-hidden="true" />
+						</button>
+						{headerActions}
+					</div>
+				) : (
+					<div className="inno-trace-work-status">{workStatusContent}</div>
+				)}
+			</TraceCollapsible>
 			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
+				{foldOriginalQuestionStatus && !questionCancelled ? (
+					<TraceCollapsible open={processExpanded}>
+						<div className="inno-trace-work-status">{workStatusContent}</div>
+					</TraceCollapsible>
+				) : null}
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
@@ -732,7 +823,7 @@ export function AgentTraceTimeline({
 							t={t}
 							onOpenSkill={onOpenSkill}
 						/>
-						<div className="inno-trace-questionnaire">
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
 							{pendingQuestion.card}
 						</div>
 					</>
@@ -748,7 +839,13 @@ export function AgentTraceTimeline({
 				) : null}
 				{showText ? answeredQuestionnaires.filter((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId)).map((view) => (
 					<div className="inno-trace-questionnaire" key={`questionnaire:${view.tool.toolCallId}`}>
-						<AnsweredQuestionCard questionnaire={view.questionnaire} />
+						<AnsweredQuestionCard
+							questionnaire={view.questionnaire}
+							restored={view.restored}
+							createdAt={view.createdAt}
+							collapsible
+							autoCollapse={autoCollapseQuestions}
+						/>
 					</div>
 				)) : null}
 				{trailingCard ? (
@@ -757,23 +854,12 @@ export function AgentTraceTimeline({
 					</div>
 				) : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{showLiveFooter ? (
-					<motion.div
-						key="live-footer"
-						className="inno-trace-collapsible"
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={transition}
-					>
-						<TraceLiveFooter
-							label={t("chat.trace.processed", "已处理")}
-							startedAtMs={started}
-						/>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			<TraceCollapsible open={showLiveFooter}>
+				<TraceLiveFooter
+					label={isQueued ? t("common.queueItemQueued", "排队中") : t("chat.trace.processed", "处理中")}
+					startedAtMs={isQueued ? undefined : started}
+				/>
+			</TraceCollapsible>
 		</div>
 	);
 }

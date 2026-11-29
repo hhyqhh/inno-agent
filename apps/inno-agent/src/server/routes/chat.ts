@@ -41,12 +41,14 @@ import {
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
 import { WORKSPACE_IGNORES } from "../file-helpers.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
+import { withoutPendingSessionQuestion } from "../session-model.js";
 import type {
 	SessionChannel,
 	SessionMessageSummary,
-	SessionQuestionMetadata,
+	CancelledSessionQuestion,
 	SessionSummary,
+	UpdateSessionQuestionMetadata,
 } from "../session-model.js";
 
 /**
@@ -60,8 +62,8 @@ export interface ChatRouteContext {
 	paths: RuntimePaths;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
 	releaseQueueFromQuestionBlockedTurn: (sessionId: string) => void;
-	readSessionQuestionMetadata: () => SessionQuestionMetadata;
-	writeSessionQuestionMetadata: (meta: SessionQuestionMetadata) => void;
+	getQueueBlocker?: () => { sessionId: string; turnId: string; questionPending: boolean } | null;
+	updateSessionQuestionMetadata: UpdateSessionQuestionMetadata;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	maybeAutoGenerateTopic: (sessionId: string) => void;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
@@ -524,8 +526,8 @@ export async function handleChatRoutes(
 		paths,
 		sessionFileFromId,
 		releaseQueueFromQuestionBlockedTurn,
-		readSessionQuestionMetadata,
-		writeSessionQuestionMetadata,
+		getQueueBlocker,
+		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel,
 		maybeAutoGenerateTopic,
 		parseSessionFile,
@@ -620,16 +622,27 @@ export async function handleChatRoutes(
 		}
 		const status = questionBridge.respond({ sessionId, turnId, questionId, result });
 		if (status === "not_found") {
-			// The live turn is gone (process restarted, or the turn ended while
-			// the card was parked). If a persisted card matches, consume it and
-			// tell the client to resubmit the answer as a fresh chat turn — the
-			// agent then picks the answer up from the session history.
-			const questionMeta = readSessionQuestionMetadata();
-			const persistedEntry = Object.entries(questionMeta).find(([, q]) => q.questionId === questionId);
-			if (persistedEntry) {
-				delete questionMeta[persistedEntry[0]];
-				writeSessionQuestionMetadata(questionMeta);
-				json(res, 200, { accepted: true, expired: true, sessionId: persistedEntry[0] });
+			const anchorEntryId = typeof body.anchorEntryId === "string" && body.anchorEntryId.length <= 128
+				? body.anchorEntryId || undefined
+				: undefined;
+			let expired = false;
+			let cancelledQuestion: CancelledSessionQuestion | undefined;
+			await updateSessionQuestionMetadata((questionMeta) => {
+				const questions = questionMeta[sessionId];
+				const persisted = questions?.pending;
+				const matches = (question: { questionId: string; turnId: string }) =>
+					question.questionId === questionId && question.turnId === turnId;
+				if (result.cancelled) cancelledQuestion = questions?.cancelled?.find(matches);
+				if (cancelledQuestion || !persisted || !matches(persisted)) return questionMeta;
+				expired = true;
+				// Keep an answered question recoverable until its continuation is
+				// accepted. Cancellation instead archives it in the same write.
+				if (!result.cancelled) return questionMeta;
+				cancelledQuestion = { ...persisted, anchorEntryId };
+				return { ...questionMeta, [sessionId]: { cancelled: [...(questions?.cancelled ?? []), cancelledQuestion] } };
+			});
+			if (expired || cancelledQuestion) {
+				json(res, 200, { accepted: true, expired: true, sessionId, cancelledQuestion });
 				return true;
 			}
 		}
@@ -699,6 +712,23 @@ export async function handleChatRoutes(
 		return true;
 	}
 
+	if (method === "GET" && url === "/api/chat/queue") {
+		streamRegistry.cleanupExpiredTurns();
+		const blocker = getQueueBlocker?.() ?? null;
+		const active = streamRegistry.listActive().map((state) => ({
+			sessionId: state.sessionId,
+			turnId: state.turnId,
+			status: state.status as "queued" | "running",
+			questionPending: blocker?.turnId === state.turnId
+				? blocker.questionPending
+				: Boolean(state.pendingQuestion),
+			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
+			createdAt: state.createdAt,
+		}));
+		json(res, 200, { active });
+		return true;
+	}
+
 	const chatEventsMatch = matchRoute("GET", method, url, "/api/chat/events/:id");
 	if (chatEventsMatch) {
 		const sessionId = chatEventsMatch.id;
@@ -763,9 +793,13 @@ export async function handleChatRoutes(
 			json(res, 409, { error: "Session already has an active chat turn" });
 			return true;
 		}
-		// Sending in a different session implicitly abandons another
-		// session's unanswered question card — release the queue (issue #124).
-		releaseQueueFromQuestionBlockedTurn(requestedSessionId);
+		const blocker = getQueueBlocker?.() ?? null;
+		const isBlockedByOtherSession = Boolean(blocker && blocker.sessionId !== requestedSessionId);
+		// An unanswered question keeps its slot. Accept normal submissions into
+		// the same queue so they survive navigation and run in submission order.
+		if (isBlockedByOtherSession && blocker?.questionPending && body.takeover === true) {
+			releaseQueueFromQuestionBlockedTurn(requestedSessionId);
+		}
 		const targetSessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
 		if (!targetSessionPath || !existsSync(targetSessionPath)) {
 			json(res, 404, { error: "Session not found" });
@@ -826,6 +860,27 @@ export async function handleChatRoutes(
 			json(res, 409, { error: "Session already has an active chat turn" });
 			return true;
 		}
+		if (typeof body.restoredQuestionId === "string") {
+			try {
+				await updateSessionQuestionMetadata((questionMeta) => {
+					const questions = questionMeta[requestedSessionId];
+					if (questions?.cancelled?.some((question) => question.questionId === body.restoredQuestionId)) {
+						throw new HttpError(409, "This questionnaire was already cancelled");
+					}
+					return questions?.pending?.questionId === body.restoredQuestionId
+						? withoutPendingSessionQuestion(questionMeta, requestedSessionId)
+						: questionMeta;
+				});
+			} catch (error) {
+				// Release the reserved stream slot if the cancellation wins the
+				// metadata transaction or the pending record cannot be cleared.
+				const message = error instanceof HttpError ? error.message : "Could not update the restored questionnaire";
+				streamRegistry.finishTurn(state, "aborted", { type: "aborted", message }, { persisted: false });
+				if (!(error instanceof HttpError)) logger.warn("Failed to accept restored questionnaire");
+				json(res, error instanceof HttpError ? error.statusCode : 500, { error: message });
+				return true;
+			}
+		}
 		// Accepted — record sidecar metadata for the session-detail merge. Even
 		// if this turn later fails, an unmatched entry is inert.
 		recordAgentCommandIfPresent(dataDir, requestedSessionId, prompt);
@@ -843,7 +898,11 @@ export async function handleChatRoutes(
 				attachments: streamAttachments,
 			});
 		}
-		streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "queued" });
+		streamRegistry.publishStreamEvent(state, {
+			type: "stream_state",
+			status: "queued",
+			...(isBlockedByOtherSession && blocker && !blocker.questionPending ? { blocking: blocker } : {}),
+		});
 
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",

@@ -4,6 +4,14 @@ import { cloneElement, useCallback, useEffect, useRef, useState, type ComponentP
 export const TooltipProvider = TooltipPrimitive.Provider;
 
 const silentFocusTargets = new WeakSet<HTMLElement>();
+let restoringFocus = false;
+
+/** Radix close handlers and native dialog.close() restore focus synchronously. */
+export function suppressTooltipForFocusRestoration(): void {
+	// Leave focus ownership with the overlay. Only suppress hints for this close.
+	restoringFocus = true;
+	queueMicrotask(() => { restoringFocus = false; });
+}
 
 /** Return focus after a close without treating restoration as a tooltip request. */
 export function focusWithoutTooltip(target: HTMLElement | null): void {
@@ -114,9 +122,11 @@ export function Tooltip({
 	const trigger = cloneElement(children, {
 		onFocus: (event: React.FocusEvent<HTMLElement>) => {
 			childProps.onFocus?.(event);
-			// Radix opens on focus. Tab-close restoration is programmatic, so
-			// prevent only this focus event, without disabling later hover/Tab hints.
-			if (silentFocusTargets.has(event.currentTarget)) { event.preventDefault(); setOpen(false); }
+			// Restoring focus after an overlay or tab closes should not reopen the hint.
+			if (restoringFocus || silentFocusTargets.has(event.currentTarget)) {
+				event.preventDefault();
+				setOpen(false);
+			}
 		},
 		onBlur: (event: React.FocusEvent<HTMLElement>) => {
 			childProps.onBlur?.(event);

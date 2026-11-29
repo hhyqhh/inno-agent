@@ -225,14 +225,16 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 	return (
 		<motion.div
 			className="min-w-0"
+			data-pending-question={questionId}
 			initial={reduceMotion ? false : { opacity: 0, y: 8 }}
 			animate={{ opacity: 1, y: 0 }}
 			transition={transition}
 		>
 			<QuestionCard questions={questions} activeTab={activeTab} onTabChange={setActiveTab} isAnswered={(index) => answers.has(index)}
+				restored={pending.restored} createdAt={pending.restored ? pending.createdAt : undefined}
 				footer={
 					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] pt-2.5">
-						<Button variant="ghost" size="sm" onClick={handleDismiss}>{t("question.chatAboutThis")}</Button>
+						<Button variant="ghost" size="sm" onClick={handleDismiss}>{t(pending.restored ? "common.questionPendingStop" : "question.chatAboutThis")}</Button>
 						<Button variant="primary" size="sm" disabled={!canContinue} onClick={handleClick}>
 							{isLast ? t("question.submit") : t("question.submitNext")}
 							{!isLast ? <ChevronRight size={14} aria-hidden="true" /> : null}

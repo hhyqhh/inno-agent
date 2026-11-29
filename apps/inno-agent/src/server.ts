@@ -14,7 +14,7 @@ import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { loadConfig, type InnoConfig } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { ensureDir, readJson, readText, writeJson, writeText } from "./storage/file-store.js";
+import { ensureDir, readJson, readJsonAsync, readText, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
 import {
 	createNewSession,
 	getCurrentSessionId,
@@ -74,6 +74,7 @@ import { stripUploadedImagesPrefix } from "./server/upload-prefix.js";
 import {
 	mergeChannels,
 	TOPIC_UPGRADE_MESSAGE_THRESHOLD,
+	withoutPendingSessionQuestion,
 	type SessionChannel,
 	type SessionChannelMetadata,
 	type SessionMessageSummary,
@@ -84,7 +85,8 @@ import {
 import { logger } from "./logger.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
-import { questionBridge } from "./agent/question-bridge.js";
+import { resolveContainedPathAsync } from "./utils/path-safety.js";
+import { questionBridge, type PersistedQuestion } from "./agent/question-bridge.js";
 import { permissionBridge } from "./agent/permission-bridge.js";
 import { streamRegistry } from "./chat/stream-registry.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry, type WorkspaceMeta } from "./workspace/workspace-registry.js";
@@ -959,24 +961,44 @@ function sessionChannelMetadataPath(): string {
 }
 
 // --- Pending question persistence (survives process restart) ---
-function sessionQuestionMetadataPath(): string {
-	return join(dataDir, "sessions", "questions.json");
+async function sessionQuestionMetadataPath(): Promise<string> {
+	const path = await resolveContainedPathAsync(dataDir, "sessions/questions.json");
+	if (!path) throw new Error("Invalid session questionnaire metadata path");
+	return path;
 }
 
-/** In-memory cache of questions.json — read once, updated on every write.
- *  Avoids a synchronous readFileSync on every session-detail request. */
-let _questionMetadataCache: SessionQuestionMetadata | null = null;
+/** HTTP handlers and the live bridge must use the same serialized writer so
+ *  a cancellation cannot overwrite a concurrently parked question. */
+let questionMetadataCache: Promise<SessionQuestionMetadata> | null = null;
+let questionMetadataWrites: Promise<void> = Promise.resolve();
 
-function readSessionQuestionMetadata(): SessionQuestionMetadata {
-	if (_questionMetadataCache === null) {
-		_questionMetadataCache = readJson<SessionQuestionMetadata>(sessionQuestionMetadataPath(), {});
-	}
-	return _questionMetadataCache;
+function loadSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+	questionMetadataCache ??= sessionQuestionMetadataPath()
+		.then((path) => readJsonAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(path, {}))
+		.then((stored) => Object.fromEntries(Object.entries(stored).map(([id, question]) => [
+			id, "questionId" in question ? { pending: question } : question,
+		])))
+		.catch((error: unknown) => {
+			questionMetadataCache = null;
+			throw error;
+		});
+	return questionMetadataCache;
 }
 
-function writeSessionQuestionMetadata(meta: SessionQuestionMetadata): void {
-	_questionMetadataCache = meta;
-	writeJson(sessionQuestionMetadataPath(), meta);
+function readSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+	return questionMetadataWrites.then(loadSessionQuestionMetadata);
+}
+
+function updateSessionQuestionMetadata(update: (metadata: SessionQuestionMetadata) => SessionQuestionMetadata): Promise<void> {
+	const write = questionMetadataWrites.then(async () => {
+		const current = await loadSessionQuestionMetadata();
+		const next = update(current);
+		if (next === current) return;
+		await writeJsonAsync(await sessionQuestionMetadataPath(), next);
+		questionMetadataCache = Promise.resolve(next);
+	});
+	questionMetadataWrites = write.catch(() => {});
+	return write;
 }
 
 function readSessionChannelMetadata(): SessionChannelMetadata {
@@ -1278,7 +1300,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		parseSessionFile, sessionRevision,
 		readSessionChannelMetadata, sessionChannelMetadataPath,
 		readSessionTopicMetadata, sessionTopicMetadataPath, writeSessionTopic,
-		readSessionQuestionMetadata, writeSessionQuestionMetadata,
+		readSessionQuestionMetadata, updateSessionQuestionMetadata,
 		recordCurrentSessionChannel, generateSessionTopic,
 		sessionFileFromId, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTimeout,
 	}),
@@ -1331,8 +1353,8 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	// --- Chat API (extracted to server/routes/chat.ts) ---
 	chat: (req, res, method, url) => handleChatRoutes(req, res, method, url, {
 		workspaceRegistry, dataDir, paths,
-		sessionFileFromId, releaseQueueFromQuestionBlockedTurn,
-		readSessionQuestionMetadata, writeSessionQuestionMetadata,
+		sessionFileFromId, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
+		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel, maybeAutoGenerateTopic,
 		parseSessionFile, sessionRevision,
 	}),
@@ -1550,17 +1572,13 @@ function bindTerminalWs(ws: WebSocket, terminalId: string): void {
 // Inject persistence callbacks into questionBridge so pending question cards
 // survive a full process restart.
 questionBridge.setPersistence({
-	save: (sessionId, question) => {
-		const meta = readSessionQuestionMetadata();
-		meta[sessionId] = question;
-		writeSessionQuestionMetadata(meta);
-	},
+	save: (sessionId, question) => updateSessionQuestionMetadata((meta) => ({
+		...meta, [sessionId]: { ...meta[sessionId], pending: question },
+	})).catch(() => logger.warn("Failed to persist pending question")),
 	remove: (sessionId) => {
-		const meta = readSessionQuestionMetadata();
-		if (sessionId in meta) {
-			delete meta[sessionId];
-			writeSessionQuestionMetadata(meta);
-		}
+		void updateSessionQuestionMetadata((meta) => meta[sessionId]?.pending
+			? withoutPendingSessionQuestion(meta, sessionId)
+			: meta).catch(() => logger.warn("Failed to clear pending question"));
 	},
 });
 

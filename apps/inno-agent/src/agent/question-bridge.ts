@@ -45,7 +45,7 @@ export interface PersistedQuestion {
 /** Callbacks injected by the server to persist/restore pending questions
  *  across process restarts. */
 export interface QuestionBridgePersistence {
-	save: (sessionId: string, question: PersistedQuestion) => void;
+	save: (sessionId: string, question: PersistedQuestion) => void | Promise<void>;
 	remove: (sessionId: string) => void;
 }
 
@@ -74,7 +74,7 @@ export class QuestionBridge {
 		if (this.pending) this.resolvePending({ answers: [], cancelled: true, error: "superseded" }, false);
 
 		const questionId = randomUUID();
-		this.persistence?.save(binding.sessionId, {
+		const saved = this.persistence?.save(binding.sessionId, {
 			questionId,
 			sessionId: binding.sessionId,
 			turnId: binding.turnId,
@@ -87,12 +87,17 @@ export class QuestionBridge {
 				this.resolvePending({ answers: [], cancelled: true, error: "timeout" }, true);
 			}, binding.timeoutMs);
 			this.pending = { questionId, sessionId: binding.sessionId, turnId: binding.turnId, params, resolve, timer };
-			binding.emit({
-				type: "question",
-				questionId,
-				params,
-				...(toolCallId ? { toolCallId } : {}),
-			});
+			const publish = () => {
+				if (this.pending?.questionId !== questionId) return;
+				binding.emit({
+					type: "question",
+					questionId,
+					params,
+					...(toolCallId ? { toolCallId } : {}),
+				});
+			};
+			if (saved) void saved.then(publish, publish);
+			else publish();
 		});
 	}
 

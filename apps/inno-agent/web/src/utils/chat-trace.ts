@@ -48,7 +48,7 @@ export function isOpenStatus(status: ChatTraceStepStatus): boolean {
 	return status === "active" || status === "preparing" || status === "running" || status === "waiting";
 }
 
-const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end"]);
+const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", "session_interrupted_resumed"]);
 
 /**
  * PI emits a useful event stream for recovery and debugging, but most of its

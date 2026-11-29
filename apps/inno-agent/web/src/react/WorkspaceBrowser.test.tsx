@@ -167,7 +167,9 @@ describe("Sidebar workspace browser", () => {
 	it("searches nested files, combines type filters, and opens files through the shared store", () => {
 		const onPreviewFile = vi.fn();
 		const { container } = render(<InnoDndProvider><Browser onPreviewFile={onPreviewFile} /></InnoDndProvider>);
+		expect(container.querySelector(".workspace-scroll.inno-scroll-bottom-fade")).toBeTruthy();
 		fireEvent.change(screen.getByRole("textbox", { name: "files.searchFiles" }), { target: { value: "report" } });
+		expect(container.querySelector(".workspace-scroll.overflow-y-auto.inno-scroll-bottom-fade")).toBeTruthy();
 		expect(container.querySelectorAll("[data-ws-path]")).toHaveLength(2);
 		fireEvent.click(container.querySelector('[data-ws-path="docs/report.pdf"]')!);
 		expect(onPreviewFile).toHaveBeenCalledWith(560);

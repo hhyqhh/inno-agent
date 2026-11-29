@@ -19,6 +19,8 @@ export interface SessionMeta {
 	hasTopic?: boolean;
 	/** True while an auto-generated preview is waiting for its richer summary. */
 	topicPendingUpgrade?: boolean;
+	/** True when this session has an unanswered persisted ask_user_question card. */
+	hasPendingQuestion?: boolean;
 }
 
 export interface PendingQuestionData {

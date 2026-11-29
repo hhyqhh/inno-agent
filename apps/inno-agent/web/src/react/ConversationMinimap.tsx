@@ -10,6 +10,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Clock3, FileText, Image as ImageIcon, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ChatMessage, ChatToolRecord } from "../types/chat.js";
+import { readRestoredQuestionPrompt } from "../utils/questionnaire.js";
 import { FileName } from "./FileName.js";
 
 export interface ConversationTurn {
@@ -75,7 +76,8 @@ export function buildConversationTurns(messages: ChatMessage[]): ConversationTur
 }
 
 function plainPreview(content: string, maxLength: number): string {
-	const normalized = content
+	const restored = readRestoredQuestionPrompt(content);
+	const normalized = (restored?.questionnaire.questions[0]?.question ?? content)
 		.replace(/```[\s\S]*?```/g, " 代码片段 ")
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, " 图片 ")
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

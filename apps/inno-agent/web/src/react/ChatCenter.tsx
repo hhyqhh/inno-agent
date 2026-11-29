@@ -32,12 +32,13 @@ import {
 import { arrayBufferToBase64 } from "../api/uploads.js";
 import { uploadWorkspaceFileWithProgress } from "../api/workspace.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
+import type { OfficeDeliverable } from "../utils/office-deliverables.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { ChatComposer } from "./chat/ChatComposer.js";
 import { ContextUsage } from "./chat/ContextUsage.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
-import { BusyBlocker, QuestionHint } from "./chat/ChatStatusBanners.js";
+import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatUploadChips } from "./chat/ChatUploadChips.js";
 import { HomeShortcuts } from "./home/HomeShortcuts.js";
 import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
@@ -57,6 +58,14 @@ import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 import { Tooltip } from "./ui/index.js";
 import { BtwPanel } from "./BtwPanel.js";
 import { PermissionModeControl } from "./chat/PermissionModeControl.js";
+import {
+	DISCLOSURE_TOP_GUTTER_PX,
+	STICK_TO_BOTTOM_THRESHOLD_PX,
+	clampPinToDisclosureAnchor,
+	distanceFromScrollBottom,
+	findConversationDisclosureAnchorTarget,
+	resolveChatScrollUpdate,
+} from "./chat/chat-scroll.js";
 import type { WorkspaceChoice } from "./WorkspaceSwitcher.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
 import {
@@ -113,9 +122,6 @@ function rememberWsChoice(mode: WsMode, existingId: string): void {
 
 const SMART_FILE_PREVIEW_WIDTH = 560;
 const SMART_HOVER_OPEN_MS = 250;
-// Keep the copy/time action row below the last message above the composer mask.
-const CONVERSATION_ACTION_ROW_RESERVE = 60;
-
 function pendingUploadsFromRefs(refs: AttachmentRef[]): PendingUpload[] {
 	const seen = new Set<string>();
 	return refs.flatMap((file) => {
@@ -217,15 +223,17 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	const chat = useStoreSnapshot(chatStore, () => ({
 		messages: chatStore.messages,
 		isSending: chatStore.isSending,
-		isLoadingHistory: chatStore.isLoadingHistory,
+		isLoadingHistory: chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn,
+		isRestoringQuestionTurn: chatStore.isRestoringQuestionTurn,
 		jobStreaming: chatStore.jobStreaming,
 		jobStreamInCurrentSession: chatStore.jobStreamInCurrentSession,
 		canReconnect: chatStore.canReconnect,
-		activeTools: chatStore.activeTools,
-		completedTools: chatStore.completedTools,
 		lastUserPrompt: chatStore.lastUserPrompt,
-		pendingQuestion: chatStore.pendingQuestion,
+		pendingQuestion: chatStore.isRestoringQuestionTurn ? null : chatStore.pendingQuestion,
 		pendingPermission: chatStore.pendingPermission,
+		queueBlocker: chatStore.queueBlocker,
+		blockerResolved: chatStore.blockerResolved,
+		chatQueue: chatStore.chatQueue,
 	}));
 	const sessions = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
@@ -250,6 +258,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	const workspaceTreeError = useStoreSnapshot(workspaceStore, () => workspaceStore.error);
 	const workspaceFiles = useMemo(() => workspaceTree ? flattenWorkspaceFiles(workspaceTree) : [], [workspaceTree]);
 	const isWelcome = sessions.isWelcome;
+	useEffect(() => {
+		if (isWelcome) void chatStore.refreshQueue();
+	}, [isWelcome]);
 	useLayoutEffect(() => {
 		if (!desktopHeaderHost) return;
 		if (isWelcome) {
@@ -261,7 +272,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 			delete desktopHeaderHost.dataset.activeConversation;
 		};
 	}, [desktopHeaderHost, isWelcome]);
-	const hasConversationStatus = Boolean(chat.pendingQuestion || chat.pendingPermission || sessions.busyBlocker);
+	const hasConversationStatus = Boolean(chat.pendingQuestion || chat.pendingPermission || sessions.busyBlocker || chat.queueBlocker || chat.chatQueue.length > 1);
 	const btwPanelOpen = useStoreSnapshot(btwStore, () => btwStore.isVisible);
 	// Sidebar/workspace layout shifts (e.g. after desktop window expansion) move
 	// the composer by translation without resizing it, so neither window resize
@@ -296,6 +307,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	const handleWorkspaceChange = useCallback(async (choice: WorkspaceChoice) => {
 		setWsError("");
 		if (isWelcome) {
+			// A manual choice supersedes the sidebar selection, so the same
+			// workspace can be selected from the sidebar again later.
+			if (choice.kind !== "new") sessionsStore.setPreselectedWorkspace();
 			if (choice.kind === "temp") {
 				setWsMode("temp");
 				setWsExistingId("");
@@ -452,10 +466,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	}, [wsMode, wsExistingId, workspaces.list.length, selectableWorkspaces]);
 
 	useEffect(() => {
-		if (sessions.preselectedWorkspaceId) {
-			setWsMode("existing");
-			setWsExistingId(sessions.preselectedWorkspaceId);
-		}
+		if (sessions.preselectedWorkspaceId === undefined) return;
+		setWsMode(sessions.preselectedWorkspaceId === null ? "temp" : "existing");
+		setWsExistingId(sessions.preselectedWorkspaceId ?? "");
 	}, [sessions.preselectedWorkspaceId]);
 
 	useEffect(() => {
@@ -465,27 +478,92 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	}, [isWelcome, wsMode, wsExistingId]);
 
 	const stickToBottomFrameRef = useRef<number | null>(null);
+	const disclosureAnchorRef = useRef<{ element: Element; minTopOffset: number } | null>(null);
+	const disclosureAnchorTimerRef = useRef<number | null>(null);
+	const pendingQuestionIdRef = useRef<string | null>(null);
+	pendingQuestionIdRef.current = chat.pendingQuestion?.questionId ?? null;
+	const prevPendingQuestionIdRef = useRef<string | null>(null);
+	const pendingQuestionAnchorRef = useRef<{ questionId: string; cardIndex: number; topOffset: number } | null>(null);
+
+	const capturePendingQuestionAnchor = useCallback(() => {
+		const questionId = pendingQuestionIdRef.current;
+		const scroll = scrollRef.current;
+		const content = scroll?.querySelector<HTMLElement>("[data-conversation-content]");
+		if (!questionId || !scroll || !content) return;
+		const pendingEl = Array.from(content.querySelectorAll<HTMLElement>("[data-pending-question]"))
+			.find((node) => node.dataset.pendingQuestion === questionId);
+		const pendingCard = pendingEl?.querySelector<HTMLElement>(".inno-question-card") ?? pendingEl;
+		if (!pendingCard) return;
+		const cards = Array.from(content.querySelectorAll<HTMLElement>(".inno-question-card"));
+		const cardIndex = cards.indexOf(pendingCard);
+		if (cardIndex < 0) return;
+		pendingQuestionAnchorRef.current = {
+			questionId,
+			cardIndex,
+			topOffset: pendingCard.getBoundingClientRect().top - scroll.getBoundingClientRect().top,
+		};
+	}, []);
+
+	const clearDisclosureAnchor = useCallback(() => {
+		disclosureAnchorRef.current = null;
+		if (disclosureAnchorTimerRef.current !== null) {
+			window.clearTimeout(disclosureAnchorTimerRef.current);
+			disclosureAnchorTimerRef.current = null;
+		}
+	}, []);
+
+	const pinBottomWithinDisclosureCeiling = useCallback((scroll: HTMLElement) => {
+		scroll.scrollTop = scroll.scrollHeight;
+		const anchor = disclosureAnchorRef.current;
+		if (!anchor || !anchor.element.isConnected) return;
+		const anchorTopOffset = anchor.element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+		const clamped = clampPinToDisclosureAnchor({
+			scrollTop: scroll.scrollTop,
+			anchorTopOffset,
+			minAnchorTopOffset: anchor.minTopOffset,
+		});
+		if (!clamped.clamped) return;
+		scroll.scrollTop = clamped.nextScrollTop;
+		shouldStickToBottomRef.current = false;
+		clearDisclosureAnchor();
+		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
+	}, [clearDisclosureAnchor]);
+
 	const stickToBottomNow = useCallback(() => {
 		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const scroll = scrollRef.current;
-		if (scroll) scroll.scrollTop = scroll.scrollHeight;
-	}, [chat.isLoadingHistory]);
+		if (scroll) pinBottomWithinDisclosureCeiling(scroll);
+	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
+
+	const syncBottomState = useCallback(() => {
+		if (chat.isLoadingHistory) return;
+		const scroll = scrollRef.current;
+		if (!scroll) return;
+		if (shouldStickToBottomRef.current) {
+			pinBottomWithinDisclosureCeiling(scroll);
+			return;
+		}
+		// When auto-stick was paused (e.g. expanding a disclosure ran out of upward
+		// room), show the "back to latest" button only if content overflows below.
+		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
+	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
 
 	// Coalesce ResizeObserver bottom-pinning to one rAF per frame so streaming
 	// height growth never triggers synchronous layout thrashing inside the
 	// observer callback.
 	const scheduleStickToBottom = useCallback(() => {
-		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
+		capturePendingQuestionAnchor();
+		if (chat.isLoadingHistory) return;
 		if (stickToBottomFrameRef.current !== null) return;
 		if (typeof requestAnimationFrame !== "function") {
-			stickToBottomNow();
+			syncBottomState();
 			return;
 		}
 		stickToBottomFrameRef.current = requestAnimationFrame(() => {
 			stickToBottomFrameRef.current = null;
-			stickToBottomNow();
+			syncBottomState();
 		});
-	}, [chat.isLoadingHistory, stickToBottomNow]);
+	}, [chat.isLoadingHistory, syncBottomState]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -500,13 +578,16 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 				stickToBottomFrameRef.current = null;
 			}
 		};
-	}, [scheduleStickToBottom, sessions.currentSessionId]);
+	}, [scheduleStickToBottom, sessions.currentSessionId, isWelcome]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;
 		setShowLatestButton(false);
+		clearDisclosureAnchor();
 		editTargetRef.current = null;
-	}, [sessions.currentSessionId]);
+		pendingQuestionAnchorRef.current = null;
+		prevPendingQuestionIdRef.current = null;
+	}, [sessions.currentSessionId, clearDisclosureAnchor]);
 
 	useLayoutEffect(() => {
 		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
@@ -525,6 +606,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		if (!el) return;
 		const mark = () => {
 			lastUserScrollGestureRef.current = performance.now();
+			clearDisclosureAnchor();
 		};
 		const onPointerDown = (event: globalThis.PointerEvent) => {
 			const rect = el.getBoundingClientRect();
@@ -539,52 +621,78 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
 			if (["PageUp", "Home", "ArrowUp", "PageDown", "End", "ArrowDown", " "].includes(event.key)) mark();
 		};
+		const onClickCapture = (event: MouseEvent) => {
+			if (!shouldStickToBottomRef.current) return;
+			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
+			if (!anchorEl) return;
+			// Prefer borrowing space upward while keeping the clicked header inside
+			// the viewport; if upward room runs out, pinBottomWithinDisclosureCeiling
+			// locks the header at minTopOffset and spills the remainder downward.
+			clearDisclosureAnchor();
+			const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
+			disclosureAnchorRef.current = {
+				element: anchorEl,
+				minTopOffset: Math.min(currentTopOffset, DISCLOSURE_TOP_GUTTER_PX),
+			};
+			disclosureAnchorTimerRef.current = window.setTimeout(() => {
+				disclosureAnchorRef.current = null;
+				disclosureAnchorTimerRef.current = null;
+			}, 400);
+		};
 		el.addEventListener("wheel", mark, { passive: true });
 		el.addEventListener("touchstart", mark, { passive: true });
 		el.addEventListener("touchmove", mark, { passive: true });
 		el.addEventListener("pointerdown", onPointerDown);
 		el.addEventListener("keydown", onKeyDown);
+		el.addEventListener("click", onClickCapture, true);
 		window.addEventListener("pointerup", onPointerUp);
 		return () => {
+			clearDisclosureAnchor();
 			el.removeEventListener("wheel", mark);
 			el.removeEventListener("touchstart", mark);
 			el.removeEventListener("touchmove", mark);
 			el.removeEventListener("pointerdown", onPointerDown);
 			el.removeEventListener("keydown", onKeyDown);
+			el.removeEventListener("click", onClickCapture, true);
 			window.removeEventListener("pointerup", onPointerUp);
 		};
-	}, [sessions.currentSessionId, isWelcome]);
+	}, [sessions.currentSessionId, isWelcome, clearDisclosureAnchor]);
 
 	const handleChatScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
-		const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-		if (distanceFromBottom < 96) {
-			shouldStickToBottomRef.current = true;
-			setShowLatestButton(false);
-			return;
-		}
+		capturePendingQuestionAnchor();
+		const distanceFromBottom = distanceFromScrollBottom(el);
 		const gestureActive =
 			scrollbarDragRef.current || performance.now() - lastUserScrollGestureRef.current < 1200;
-		if (!gestureActive) {
-			// Layout-driven growth, not the user: re-pin instead of releasing.
-			if (shouldStickToBottomRef.current && !chat.isLoadingHistory) el.scrollTop = el.scrollHeight;
-			return;
+		const next = resolveChatScrollUpdate({
+			distanceFromBottom,
+			shouldStickToBottom: shouldStickToBottomRef.current,
+			gestureActive,
+		});
+		shouldStickToBottomRef.current = next.nextShouldStickToBottom;
+		setShowLatestButton(next.showLatestButton);
+		if (next.resnapToBottom && !chat.isLoadingHistory) {
+			pinBottomWithinDisclosureCeiling(el);
 		}
-		shouldStickToBottomRef.current = false;
-		setShowLatestButton(true);
-	}, [chat.isLoadingHistory]);
+	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
 	const pauseAutoScroll = useCallback(() => {
 		shouldStickToBottomRef.current = false;
+		clearDisclosureAnchor();
+		if (stickToBottomFrameRef.current !== null) {
+			cancelAnimationFrame(stickToBottomFrameRef.current);
+			stickToBottomFrameRef.current = null;
+		}
 		setShowLatestButton(true);
-	}, []);
+	}, [clearDisclosureAnchor]);
 	const jumpToLatest = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
 		setShowLatestButton(false);
 		el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-	}, []);
+	}, [clearDisclosureAnchor]);
 
 	const resizeInput = useCallback(() => {
 		const el = inputRef.current;
@@ -596,29 +704,15 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		engineRef.current?.syncLayout();
 		const composer = el.closest<HTMLElement>(".inno-composer");
 		if (!composer) return;
-		const composerHeight = composer.getBoundingClientRect().height;
-		const attachmentRow = composer.querySelector<HTMLElement>(".inno-composer-attachments");
-		const attachmentHeight = attachmentRow
-			? attachmentRow.getBoundingClientRect().height
-				+ Number.parseFloat(window.getComputedStyle(attachmentRow).marginTop || "0")
-				+ Number.parseFloat(window.getComputedStyle(attachmentRow).marginBottom || "0")
-			: 0;
 		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
-		const overlayBeforeComposerHeight = composerContent
-			? Math.max(0, composerContent.getBoundingClientRect().height - composerHeight)
-			: 0;
 		const scroll = scrollRef.current;
-		if (scroll) {
-			// Attachments grow from the top of the composer. The center mask only
-			// accounts for half of that row, so add the other half to keep the
-			// conversation body moving up by the attachment's full height. Status
-			// banners and the gap above the composer are also overlaid, so reserve
-			// the whole area before the composer to keep the last message visible.
-			const nextBottomSpace = `${composerHeight / 2 + attachmentHeight / 2 + 12 + CONVERSATION_ACTION_ROW_RESERVE + overlayBeforeComposerHeight}px`;
-			if (scroll.style.getPropertyValue("--inno-conversation-scroll-bottom-space") !== nextBottomSpace) {
-				scroll.style.setProperty("--inno-conversation-scroll-bottom-space", nextBottomSpace);
-				stickToBottomNow();
-			}
+		if (!scroll || !composerContent) return;
+		// The input and banners are opaque from their top edge. Reserve their
+		// actual height so the last card or timestamp sits above that edge.
+		const overlayHeight = `${Math.ceil(composerContent.getBoundingClientRect().height)}px`;
+		if (scroll.style.getPropertyValue("--inno-conversation-composer-height") !== overlayHeight) {
+			scroll.style.setProperty("--inno-conversation-composer-height", overlayHeight);
+			stickToBottomNow();
 		}
 	}, [stickToBottomNow]);
 
@@ -659,9 +753,46 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		return () => observer.disconnect();
 	}, [isWelcome, resizeInput]);
 
-	useEffect(() => {
+	// Measure a restored questionnaire’s banner before paint so the bottom
+	// of the card is positioned with the final composer inset.
+	useLayoutEffect(() => {
 		resizeInput();
 	}, [isWelcome, inlineImages, pasteBlocks, uploads, hasConversationStatus, resizeInput]);
+
+	// Submitting/dismissing a question card swaps QuestionDialog for a shorter
+	// AnsweredQuestionCard and removes QuestionHint simultaneously. With
+	// overflow-anchor: none on .chat-scroll, compensate scrollTop before paint
+	// so the viewport neither loses bottom-pin nor jumps upward.
+	useLayoutEffect(() => {
+		const currentQuestionId = chat.pendingQuestion?.questionId ?? null;
+		if (currentQuestionId) {
+			capturePendingQuestionAnchor();
+			prevPendingQuestionIdRef.current = currentQuestionId;
+			return;
+		}
+		const anchor = pendingQuestionAnchorRef.current;
+		const prevQuestionId = prevPendingQuestionIdRef.current;
+		prevPendingQuestionIdRef.current = null;
+		pendingQuestionAnchorRef.current = null;
+		if (!anchor || prevQuestionId !== anchor.questionId) return;
+		const el = scrollRef.current;
+		if (!el || chat.isLoadingHistory) return;
+		if (shouldStickToBottomRef.current) {
+			// Clear recent input/scroll gesture marks so the layout shrink does not
+			// trip handleChatScroll into releasing the bottom pin.
+			lastUserScrollGestureRef.current = 0;
+			el.scrollTop = el.scrollHeight;
+			return;
+		}
+		const content = el.querySelector<HTMLElement>("[data-conversation-content]");
+		const nextCard = content?.querySelectorAll<HTMLElement>(".inno-question-card")[anchor.cardIndex];
+		if (!nextCard) return;
+		const nextTopOffset = nextCard.getBoundingClientRect().top - el.getBoundingClientRect().top;
+		const delta = nextTopOffset - anchor.topOffset;
+		if (Math.abs(delta) > 0.5) {
+			el.scrollTop = Math.max(0, el.scrollTop + delta);
+		}
+	}, [chat.pendingQuestion, chat.isLoadingHistory, chat.messages.length, capturePendingQuestionAnchor]);
 
 	const isComposingRef = useRef(false);
 
@@ -851,6 +982,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	const openChatAttachmentPreview = useCallback((file: AttachmentRef) => {
 		openSmartFilePreview(file.path);
 	}, [openSmartFilePreview]);
+	const openDocumentPreview = useCallback((file: OfficeDeliverable) => {
+		openSmartFilePreview(file.path, file.workspaceId);
+	}, [openSmartFilePreview]);
 
 	const engineRef = useSmartInput({
 		enabled: smartInputEnabled,
@@ -912,7 +1046,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		const rawValue = outgoing ? outgoing.visibleText : inputRef.current?.value ?? draftRef.current;
 		const input = [rawValue.trim(), ...pasteBlocks.map((block) => block.text.trim())].filter(Boolean).join("\n\n");
 		if ((!input && uploads.length === 0 && inlineImages.length === 0) || chat.isSending || isUploading) return;
+		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
+		setShowLatestButton(false);
 		const pendingUploads = [...uploads];
 		const pendingImages = [...inlineImages];
 
@@ -939,9 +1075,12 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 					}
 					setWsError("");
 					rememberWsChoice(wsMode, wsExistingId);
-					await sessionsStore.createSessionWith(wsInput);
-					targetSessionId = sessionsStore.currentSessionId;
+					// Abort here if session creation failed or was superseded by
+					// a concurrent navigation, so the user's draft is preserved.
+					targetSessionId = await sessionsStore.createSessionWith(wsInput);
+					if (!targetSessionId) return;
 				}
+				if (!targetSessionId) return;
 
 				const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 				const toUpload = pendingUploads.filter((item) => item.source === "local" && item.status !== "failed" && item.file);
@@ -1253,9 +1392,11 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 	}, []);
 	const handleReconnect = useCallback(() => void chatStore.reconnect(), []);
 	const handleRetry = useCallback(() => {
+		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
+		setShowLatestButton(false);
 		void chatStore.retry();
-	}, []);
+	}, [clearDisclosureAnchor]);
 
 	const addImageFiles = useCallback((files: File[]) => {
 		filterUploadFiles(files).forEach((file) => {
@@ -1470,8 +1611,18 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		/>
 	);
 
-	const questionHint = chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} /> : null;
+	const questionHint = chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null;
 	const busyBlocker = sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null;
+	const queuePanel = (
+		<QueuePanel
+			isWelcome={isWelcome}
+			queueBlocker={chat.queueBlocker}
+			blockerResolved={chat.blockerResolved}
+			chatQueue={chat.chatQueue}
+			currentSessionId={sessions.currentSessionId}
+			sessions={sessions.list}
+		/>
+	);
 
 	// Conversation header (InnoSpark anatomy): session topic + workspace switcher +
 	// right-panel toggle. The panel flip mirrors the workspace panel's own
@@ -1550,14 +1701,15 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		/>
 	) : null;
 
-	const scheduledRunBanner = <ScheduledRunBanner />;
+	const scheduledRunBanner = useMemo(() => <ScheduledRunBanner />, []);
+	const btwPanelNode = useMemo(() => <BtwPanel />, []);
 
 	if (isWelcome) {
 		return (
 			<>
 			{smartOverlayNode}
 			<ChatWelcome
-				topOverlay={scheduledRunBanner}
+				topOverlay={<>{scheduledRunBanner}{queuePanel}</>}
 				questionHint={questionHint}
 				busyBlocker={busyBlocker}
 				smartToast={smartToastNode}
@@ -1599,6 +1751,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 		<ChatConversation
 			chat={chat}
 			topOverlay={scheduledRunBanner}
+			queuePanel={queuePanel}
 			// Job-run conversations carry the full job prompt as the user turn —
 			// collapse it to its first line so it doesn't drown the conversation.
 			collapseUserMessages={currentSessionMeta?.origin === "scheduler"}
@@ -1612,9 +1765,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl }
 			smartToast={smartToastNode}
 			composer={renderComposer(t("chat.composerPlaceholder"))}
 			btwControl={btwControl}
-			btwPanel={<BtwPanel />}
+			btwPanel={btwPanelNode}
 			onOpenAttachment={openChatAttachmentPreview}
-			onOpenDocument={(file) => openSmartFilePreview(file.path, file.workspaceId)}
+			onOpenDocument={openDocumentPreview}
 			onOpenSkill={openSkillPanel}
 			onEditMessage={handleEditMessage}
 			canRetry={Boolean(chat.lastUserPrompt) && !chat.isSending && !chat.pendingQuestion && !chat.pendingPermission && !isUploading}

@@ -1,12 +1,29 @@
 import type { TFunction } from "i18next";
 import type { ChatTraceStep, ChatTraceStepStatus } from "../../types/chat.js";
-import { isOpenStatus, type ChatTraceTerminalState } from "../../utils/chat-trace.js";
+import { isOpenStatus, parseTraceTime, type ChatTraceTerminalState } from "../../utils/chat-trace.js";
+
+export function formatInterruptTime(value: string | number | undefined, reference?: string | number): string | undefined {
+	if (value === undefined) return undefined;
+	const ms = typeof value === "number" ? value : parseTraceTime(value);
+	if (ms === undefined || !Number.isFinite(ms)) return undefined;
+	const date = new Date(ms);
+	if (Number.isNaN(date.getTime())) return undefined;
+	const refMs = typeof reference === "number" ? reference : reference !== undefined ? parseTraceTime(reference) : undefined;
+	const ref = new Date(refMs ?? Date.now());
+	const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	const sameDay = date.getFullYear() === ref.getFullYear()
+		&& date.getMonth() === ref.getMonth()
+		&& date.getDate() === ref.getDate();
+	if (sameDay) return time;
+	const month = String(date.getMonth() + 1).padStart(2, "0");
+	const day = String(date.getDate()).padStart(2, "0");
+	return `${month}-${day} ${time}`;
+}
 
 export function formatDuration(durationMs: number | undefined, t: TFunction): string {
 	if (durationMs === undefined) return "";
-	// Rounded sub-second durations used to read as “持续了 0 秒”.
-	if (durationMs < 1_000) return t("chat.trace.durationLessThanSecond", "<1 秒");
-	const seconds = Math.max(0, Math.round(durationMs / 1000));
+	// The timeline displays a minimum of one second for measured durations.
+	const seconds = Math.max(1, Math.round(durationMs / 1000));
 	return t("chat.trace.durationSeconds", "{{seconds}} 秒", { seconds });
 }
 
@@ -84,7 +101,37 @@ function isDiagnosticSummary(value?: string): boolean {
 	return Boolean(value?.trim() && /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|timeout|错误|失败|中断|取消|停止)/i.test(value));
 }
 
+export function localizedRequestError(message: string | undefined, t: TFunction): string | undefined {
+	switch (message?.trim().toLowerCase()) {
+		case "connection error.":
+			return t("chat.trace.steps.connectionFailed", "连接失败");
+		case "request timed out.":
+			return t("chat.trace.steps.requestTimedOut", "请求超时");
+	}
+}
+
 export function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
+	if (step.kind === "system" && (step.eventType === "auto_retry_start" || step.eventType === "auto_retry_end")) {
+		// Retry events carry the SDK's diagnostic in the summary. Keep it in the details.
+		if (step.status === "error") {
+			const detail = step.eventDetail;
+			if (detail && typeof detail === "object" && "finalError" in detail && detail.finalError === "Retry cancelled") {
+				return t("chat.trace.steps.stopped", "已停止");
+			}
+			return t("chat.trace.system.autoRetryFailed", "自动重试失败");
+		}
+		if (step.eventType === "auto_retry_end" || step.eventPhase === "end" || !isOpenStatus(step.status)) {
+			return t("chat.trace.system.autoRetryEnd", "自动重试结束");
+		}
+		const reason = localizedRequestError(step.summary, t);
+		return reason
+			? t("chat.trace.system.autoRetryWithReason", "{{reason}}，正在自动重试…", { reason })
+			: t("chat.trace.system.autoRetryStart", "正在自动重试");
+	}
+	if (step.kind === "error" && step.titleKey === "chat.trace.steps.requestFailed") {
+		const reason = localizedRequestError(step.text, t);
+		if (reason) return reason;
+	}
 	if (step.kind === "system" && step.summary?.trim() && isDiagnosticSummary(step.summary)) return step.title;
 	return step.titleKey ? t(step.titleKey, step.title, step.titleParams) : step.title;
 }
@@ -140,6 +187,7 @@ function failureStepFor(steps: ChatTraceStep[]): ChatTraceStep | undefined {
 	return [...steps].reverse().find((step) => {
 		if (step.kind === "error") return true;
 		if (step.kind !== "system") return false;
+		if (step.eventType === "session_interrupted_resumed") return false;
 		if (step.status === "error") return true;
 		const searchable = [step.title, step.summary, step.text, step.eventType]
 			.filter(Boolean)
@@ -154,12 +202,18 @@ export function workStatusText(
 	steps: ChatTraceStep[],
 	t: TFunction,
 	error?: string,
+	resumedQuestionTurn = false,
+	questionCancelled = false,
 ): string {
 	if (isSending) return t("chat.trace.working", "工作中");
+	const userPaused = () => resumedQuestionTurn
+		? t("chat.trace.workStatus.continuationStopped", "续答已停止")
+		: t("chat.trace.workStatus.userPaused", "用户主动暂停");
 	if (terminalState?.status === "completed") return t("chat.trace.completed", "已完成");
+	if (questionCancelled && !error) return t("chat.trace.workStatus.questionCancelled", "已取消提问");
 	if (terminalState?.status === "aborted") {
 		return isUserPauseReason(terminalState.reason)
-			? t("chat.trace.workStatus.userPaused", "用户主动暂停")
+			? userPaused()
 			: t("chat.trace.workStatus.interrupted", "因其他原因中断");
 	}
 	if (terminalState?.status === "error") return t("chat.trace.workStatus.interrupted", "因其他原因中断");
@@ -174,7 +228,7 @@ export function workStatusText(
 			: t("chat.trace.completed", "已完成");
 	}
 	return isUserPauseReason(reason)
-		? t("chat.trace.workStatus.userPaused", "用户主动暂停")
+		? userPaused()
 		: t("chat.trace.workStatus.interrupted", "因其他原因中断");
 }
 

@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Terminal as TerminalIcon, RotateCcw, History } from "lucide-react";
@@ -7,7 +6,7 @@ import { terminalStore, type TerminalStatus } from "../../stores/terminal-store.
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { IconButton, Tooltip } from "../ui/index.js";
+import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
 
 const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
 
@@ -85,16 +84,12 @@ export function TerminalDrawer() {
 	}, [sess.currentSessionId, ws.activeWorkspaceId]);
 
 	return (
-		<AnimatePresence>
-			{term.isOpen ? (
-				<motion.div
-					key="practice-terminal"
-					initial={{ height: 0, opacity: 0 }}
-					animate={{ height: "auto", opacity: 1 }}
-					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
-					className="flex shrink-0 flex-col overflow-hidden border-t border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"
-				>
+		<Collapsible
+			open={term.isOpen}
+			duration="modal"
+			className="shrink-0"
+			innerClassName="flex flex-col border-t border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"
+		>
 					<div className="flex h-8 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-chrome)] px-2 text-xs text-[var(--inno-text-muted)]">
 						<Tooltip label={term.isOpen ? t("terminal.collapse") : t("terminal.expand")}>
 							<button
@@ -174,8 +169,6 @@ export function TerminalDrawer() {
 							{t("terminal.noSession")}
 						</div>
 					)}
-				</motion.div>
-			) : null}
-		</AnimatePresence>
+		</Collapsible>
 	);
 }

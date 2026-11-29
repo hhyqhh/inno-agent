@@ -1,7 +1,7 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export function DropdownMenu(props: Omit<ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>, "modal">) {
 	// Match the shared Popover: an outside click dismisses the menu and still
@@ -65,7 +65,7 @@ export const DropdownMenuSubTrigger = forwardRef<ComponentRef<typeof DropdownMen
 type DropdownMenuContentProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>;
 
 export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Content>, DropdownMenuContentProps>(
-	function DropdownMenuContent({ className = "", collisionPadding = 8, sideOffset = 4, loop = true, ...props }, ref) {
+	function DropdownMenuContent({ className = "", collisionPadding = 8, sideOffset = 4, loop = true, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<DropdownMenuPrimitive.Portal>
 				<DropdownMenuPrimitive.Content
@@ -74,6 +74,10 @@ export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPr
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
 					loop={loop}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				/>
 			</DropdownMenuPrimitive.Portal>

@@ -1,0 +1,1765 @@
+/* The native resize border is difficult to hit. Supplement it with a small,
+   transparent inner strip; no-drag prevents the titlebar's move region from
+   swallowing top/corner pointer events. The center stays pointer-transparent. */
+.inno-window-resize-targets {
+	position: fixed;
+	inset: 0;
+	z-index: 1100;
+	pointer-events: none;
+}
+.inno-window-resize-target {
+	position: absolute;
+	pointer-events: auto;
+	-webkit-app-region: no-drag;
+}
+.inno-window-resize-target--n,
+.inno-window-resize-target--s { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.inno-window-resize-target--n { top: 0; }
+.inno-window-resize-target--s { bottom: 0; }
+.inno-window-resize-target--e,
+.inno-window-resize-target--w { top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.inno-window-resize-target--e { right: 0; }
+.inno-window-resize-target--w { left: 0; }
+.inno-window-resize-target--ne,
+.inno-window-resize-target--nw,
+.inno-window-resize-target--se,
+.inno-window-resize-target--sw { width: 12px; height: 12px; }
+.inno-window-resize-target--ne { top: 0; right: 0; cursor: nesw-resize; }
+.inno-window-resize-target--nw { top: 0; left: 0; cursor: nwse-resize; }
+.inno-window-resize-target--se { bottom: 0; right: 0; cursor: nwse-resize; }
+.inno-window-resize-target--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+body[data-window-resizing], body[data-window-resizing] * {
+	cursor: var(--inno-window-resize-cursor) !important;
+	user-select: none !important;
+}
+
+/* Three-column layout */
+inno-app-shell {
+	height: 100vh;
+	height: var(--inno-viewport-height, 100dvh);
+	min-height: 0;
+	overflow: hidden;
+	display: block;
+}
+
+.app-layout {
+	--sidebar-w: 264px;
+	--workspace-w: clamp(320px, var(--inno-workspace-width), 920px);
+	position: relative;
+	height: 100vh;
+	height: var(--inno-viewport-height, 100dvh);
+	min-height: 0;
+	overflow: hidden;
+	background: var(--inno-background);
+}
+
+.app-layout--desktop {
+	--sidebar-w: calc(var(--sidebar-rail-w) + var(--sidebar-content-w));
+	--inno-desktop-base-bg: var(--inno-window-chrome-bg, var(--inno-chat-bg));
+	--inno-desktop-panel-background: var(--inno-chat-bg);
+	--inno-desktop-panel-radius: 16px;
+	background: var(--inno-desktop-base-bg);
+}
+
+/* Windows already has a native title bar above the renderer. Start the app
+   toolbar at the normal content gutter instead of reserving space for the
+   macOS traffic lights. */
+.app-layout--desktop.app-layout--windows {
+	--inno-window-chrome-control-left: 12px;
+}
+
+.app-layout--desktop .inno-desktop-panel-surface {
+	border: 1px solid color-mix(in srgb, var(--inno-desktop-card-border, var(--inno-border)) 55%, transparent);
+	border-radius: var(--inno-desktop-panel-radius);
+	background: var(--inno-desktop-panel-background);
+	box-shadow: 0 1px 5px rgb(0 0 0 / 8%);
+}
+
+.app-layout--desktop.app-layout--macos-fullscreen {
+	--inno-window-chrome-control-left: 12px;
+	--inno-window-chrome-title-inset: 112px;
+}
+
+.app-layout--desktop.app-layout--sidebar-collapsed,
+.app-layout--desktop:not(.app-layout--chat) {
+	--sidebar-w: var(--sidebar-rail-w);
+}
+
+.app-layout::before {
+	content: "";
+	pointer-events: none;
+	position: fixed;
+	inset: 0;
+	z-index: 0;
+	background:
+		linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+		linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px);
+	background-size: 40px 40px;
+	mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 60%);
+}
+
+/*
+ * Three columns are absolutely positioned so the workspace can grow
+ * leftward (overlaying the chat/sidebar) when switching to full mode,
+ * instead of all three columns reflowing simultaneously.
+ */
+.app-layout > * {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	min-height: 0;
+	max-height: 100vh;
+	max-height: var(--inno-viewport-height, 100dvh);
+	min-width: 0;
+	z-index: 1;
+}
+
+.app-layout > :nth-child(1) {
+	left: 0;
+	width: var(--sidebar-w);
+	overflow: hidden;
+	transition: width 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-layout--sidebar-collapsed > :nth-child(1) {
+	overflow: visible;
+	z-index: 3;
+}
+
+.app-layout--desktop > :nth-child(1) {
+	overflow: visible;
+	z-index: 3;
+}
+
+.app-layout > :nth-child(2) {
+	left: var(--sidebar-w);
+	right: var(--workspace-w);
+	overflow: hidden;
+	transition: left 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		right 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Feature pages share the desktop shell's outer gutter and panel standards. */
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-page {
+	background: var(--inno-desktop-base-bg);
+}
+
+/* Let the feature panel's left shadow extend over the icon rail, like the
+   desktop chat card. The page surface starts at the rail edge, so only its
+   shadow crosses into that area. */
+.app-layout--desktop:not(.app-layout--chat) > .inno-desktop-sidebar {
+	z-index: auto;
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-desktop-sidebar-panel {
+	z-index: 5;
+}
+
+.app-layout--desktop:not(.app-layout--chat) > .inno-feature-page {
+	overflow: visible;
+	z-index: 4;
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-page-panel {
+	position: absolute;
+	inset: calc(var(--inno-window-chrome-height) + 2px) 3px 3px 0;
+	box-sizing: border-box;
+	display: flex;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-page-scroll {
+	min-height: 0;
+	flex: 1 1 auto;
+	overflow-y: auto;
+}
+
+/* The session list and conversation share one rounded card. The navigation
+   rail stays outside the card, as in the desktop chat layout reference. */
+.app-layout--desktop.app-layout--chat {
+	--inno-desktop-card-border: var(--inno-border);
+	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2 + 5px);
+}
+
+.app-layout--desktop.app-layout--chat::before {
+	display: none;
+}
+
+/* The Electron chat toolbar owns the top 40px across all three columns. */
+.app-layout--desktop.app-layout--chat > .inno-desktop-sidebar,
+.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell {
+	top: var(--inno-window-chrome-height);
+}
+
+/* The icon rail stays outside the shared chat card. */
+.app-layout--desktop.app-layout--chat > .inno-desktop-sidebar {
+	position: absolute;
+	z-index: auto;
+	left: 0;
+	top: var(--inno-window-chrome-height);
+	bottom: 0;
+	width: var(--sidebar-rail-w);
+	height: auto;
+	background: transparent;
+}
+
+:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat {
+	--inno-desktop-card-border: #e5e9f0;
+	--inno-chat-bg: #ffffff;
+}
+
+.app-layout--desktop.app-layout--chat .inno-sidebar-scope {
+	border-right: 0;
+}
+
+.app-layout--desktop.app-layout--chat .inno-sidebar-header {
+	/* The pinned panel starts 4px below the rail. An 8px inset centers the
+	   28px header controls on the rail's first 36px message button. */
+	padding-top: 8px;
+}
+
+.inno-desktop-sidebar {
+	position: relative;
+	height: 100%;
+	width: 100%;
+	overflow: visible;
+	--inno-desktop-rail-bg: var(--inno-sidebar-rail-bg, var(--inno-sidebar-bg));
+	background: var(--inno-sidebar-bg);
+}
+
+#session-sidebar {
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+#session-sidebar input,
+#session-sidebar textarea,
+#session-sidebar [contenteditable="true"] {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+/* Keep the Electron chat in a neutral light palette, scoped so browser and
+   non-chat layouts retain their existing colors. */
+:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-sidebar,
+:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-chat-history {
+    --inno-sidebar-bg: #f8fafd;
+	--inno-sidebar-active: #e8e8e8;
+	--inno-surface: #ffffff;
+	--inno-surface-muted: #f2f2f2;
+	--inno-surface-raised: #ffffff;
+	--inno-chip-bg: #f2f2f2;
+	--inno-border: #e5e9f0;
+    --inno-desktop-rail-bg: #f8fafd;
+}
+
+.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel {
+	z-index: 2;
+}
+
+:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel {
+    border-color: var(--inno-desktop-card-border, var(--inno-border));
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header:hover {
+	background-color: var(--inno-surface-muted);
+}
+
+.inno-sidebar-workspace-actions {
+	top: 50%;
+	right: calc(100% + 4px);
+	isolation: isolate;
+}
+
+.inno-sidebar-workspace-actions::before {
+	content: "";
+	position: absolute;
+	inset: -4px -3px -4px -20px;
+	z-index: 0;
+	border-radius: 9px;
+	background: linear-gradient(
+		to right,
+		transparent,
+		color-mix(in srgb, var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)) 84%, transparent) 18px,
+		var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)) 100%
+	);
+	backdrop-filter: blur(4px);
+	-webkit-backdrop-filter: blur(4px);
+	pointer-events: none;
+}
+
+.inno-sidebar-workspace-actions--compact::before {
+	display: none;
+}
+
+.inno-sidebar-workspace-actions--compact:not(.inno-sidebar-workspace-actions--compact-flow) {
+	position: absolute;
+	top: 50%;
+	right: 0;
+	transform: translateY(-50%);
+}
+
+.inno-sidebar-workspace-actions--compact-flow {
+	position: relative;
+	top: auto;
+	right: auto;
+	transform: none;
+}
+
+.inno-sidebar-workspace-actions > * {
+	position: relative;
+	z-index: 1;
+}
+
+@media (max-width: 768px) {
+	.inno-sidebar-workspace-actions--compact:not(.inno-sidebar-workspace-actions--compact-flow) {
+		position: relative;
+		top: auto;
+		right: auto;
+		transform: none;
+	}
+}
+
+.inno-desktop-sidebar-rail {
+	position: absolute;
+	inset: 0 auto 0 0;
+	z-index: 2;
+	box-sizing: border-box;
+	display: flex;
+	width: var(--sidebar-rail-w, 52px);
+	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
+	padding: calc(var(--inno-window-chrome-height) + 8px) 8px 10px;
+	background: var(--inno-desktop-rail-bg, var(--inno-sidebar-bg));
+}
+
+.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-rail {
+	z-index: 0;
+}
+
+.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-rail {
+	inset: 0 auto 0 0;
+	z-index: 0;
+	width: var(--sidebar-rail-w);
+	padding-top: 8px;
+	border-radius: 0;
+	background: var(--inno-desktop-rail-bg);
+}
+
+.inno-desktop-sidebar-rail-nav {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+}
+
+.inno-desktop-sidebar-segment {
+	-webkit-app-region: no-drag;
+}
+
+.inno-sidebar-view {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+	animation: inno-sidebar-view-in var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-sidebar-view[hidden] {
+	display: none;
+}
+
+@keyframes inno-sidebar-view-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+.inno-desktop-sidebar-rail-button {
+	display: inline-flex;
+	height: 36px;
+	width: 36px;
+	flex: 0 0 36px;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	line-height: 0;
+	-webkit-app-region: no-drag;
+	touch-action: manipulation;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.inno-desktop-sidebar-rail-button:hover,
+.inno-desktop-sidebar-rail-button[aria-current="page"] {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-text);
+}
+
+.inno-desktop-sidebar-rail-account,
+.inno-desktop-sidebar-rail-account .inno-sidebar-user-trigger {
+	width: 36px;
+}
+
+.inno-desktop-sidebar-rail-account .inno-sidebar-user-trigger {
+	justify-content: center;
+	padding: 4px;
+	border-radius: 999px;
+}
+
+.inno-desktop-sidebar-panel {
+	position: absolute;
+	inset: 0 auto 0 var(--sidebar-rail-w, 52px);
+	z-index: 1;
+	box-sizing: border-box;
+	width: var(--sidebar-content-w, 246px);
+	overflow: hidden;
+	border: 1px solid var(--inno-desktop-card-border, var(--inno-border));
+	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+/* Keep expanded and hover-preview surfaces independently themeable. */
+.inno-desktop-sidebar-panel.is-pinned {
+	--inno-sidebar-panel-bg: var(--inno-sidebar-expanded-bg, var(--inno-sidebar-bg));
+}
+
+.inno-desktop-sidebar-panel.is-preview {
+	--inno-sidebar-panel-bg: var(--inno-sidebar-preview-bg, var(--inno-sidebar-bg));
+}
+
+/* Keep sidebar content at its expanded width while the outer surface clips
+   during collapse/expand. This prevents labels and controls from reflowing. */
+.inno-desktop-sidebar-panel > .inno-sidebar-scope {
+	box-sizing: border-box;
+	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
+	flex: 0 0 calc(var(--sidebar-content-w, 246px) - 2px);
+	width: calc(var(--sidebar-content-w, 246px) - 2px);
+	min-width: calc(var(--sidebar-content-w, 246px) - 2px);
+}
+
+.inno-desktop-sidebar-panel.is-visible:not(.is-preview) {
+	opacity: 1;
+	visibility: visible;
+	pointer-events: auto;
+	transition-delay: 0s;
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned {
+	position: fixed;
+	top: calc(var(--inno-window-chrome-height) + 3px);
+	bottom: 3px;
+	left: calc(var(--sidebar-rail-w, 52px) + 1px);
+	width: var(--sidebar-content-w, 246px);
+	border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;
+	border-width: 1px;
+	border-bottom-color: var(--inno-desktop-card-border, var(--inno-border));
+	border-radius: 15px 0 0 15px;
+	clip-path: inset(0 0 0 0);
+	box-shadow: none;
+	transition:
+		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		bottom var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		left var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		opacity var(--inno-dur-modal) ease,
+		visibility 0s linear var(--inno-dur-modal);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible {
+	transition-delay: 0s;
+}
+
+/* On collapse, clip the sidebar surface while the chat grid track grows. */
+.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel.is-pinned.is-collapsing {
+	position: fixed;
+	top: calc(var(--inno-window-chrome-height) + 3px);
+	bottom: 3px;
+	left: calc(var(--sidebar-rail-w, 52px) + 1px);
+	border-color: transparent;
+	border-width: 1px;
+	border-radius: 15px 0 0 15px;
+	clip-path: inset(0 100% 0 0);
+	box-shadow: none;
+	opacity: 1;
+	visibility: visible;
+	pointer-events: none;
+	transition:
+		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		border-right-color 120ms ease-out;
+}
+
+/* Fade the preview as one surface, with only a small horizontal drift. */
+.inno-desktop-sidebar-panel.is-preview {
+	position: fixed;
+	inset: calc(var(--inno-window-chrome-height) + 6px) auto 6px calc(var(--sidebar-rail-w, 52px) + 4px);
+	border: 1px solid var(--inno-desktop-card-border, var(--inno-border));
+	outline: none;
+	border-radius: 12px;
+	box-shadow: 0 8px 24px color-mix(in srgb, var(--inno-text) 10%, transparent);
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transform: translate3d(-8px, 0, 0);
+	transition:
+		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		bottom var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		left var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
+		opacity var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
+		transform var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
+		visibility 0s linear var(--inno-dur-modal);
+}
+
+.inno-desktop-sidebar-panel.is-preview.is-visible {
+	opacity: 1;
+	transform: translate3d(0, 0, 0);
+	visibility: visible;
+	pointer-events: auto;
+	transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+	transition-delay: 0s;
+}
+
+.inno-desktop-sidebar-panel.is-immediate-dismiss {
+	transition: none !important;
+}
+
+/* Finish the pinned collapse without starting the preview's opacity fade. */
+.inno-desktop-sidebar-panel.is-collapse-settled {
+	position: fixed;
+	top: calc(var(--inno-window-chrome-height) + 3px);
+	right: auto;
+	bottom: 3px;
+	left: calc(var(--sidebar-rail-w, 52px) + 1px);
+	border-color: transparent;
+	border-width: 1px;
+	border-radius: 15px 0 0 15px;
+	clip-path: inset(0 100% 0 0);
+	box-shadow: none;
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition: none !important;
+}
+
+.inno-sidebar-user-trigger--compact {
+	min-height: 36px;
+}
+
+/* One shell owns the outer clipping and radius. The rail sits beside it while
+   the history pane and chat occupy its two grid tracks. */
+.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell {
+	box-sizing: border-box;
+	position: absolute;
+	z-index: 1;
+	top: calc(var(--inno-window-chrome-height) + 2px);
+	bottom: 3px;
+	left: var(--sidebar-rail-w);
+	right: 3px;
+	display: grid;
+	grid-template-columns: var(--sidebar-content-w) minmax(0, 1fr);
+	overflow: hidden;
+	transition: grid-template-columns 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-layout--desktop.app-layout--chat > .workspace-panel.inno-desktop-panel-surface {
+	height: auto;
+	top: calc(var(--inno-window-chrome-height) + 2px);
+	right: 3px;
+	bottom: 3px;
+	width: calc(var(--workspace-w) - 3px);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full > .workspace-panel.inno-desktop-panel-surface {
+	left: var(--sidebar-w);
+	width: auto;
+}
+
+.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-collapsed {
+	grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.inno-desktop-chat-history {
+	box-sizing: border-box;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--inno-sidebar-bg);
+}
+
+.inno-desktop-chat-content {
+	flex: 0 0 auto;
+	width: max(0px, calc(100% - var(--inno-chat-reserved-width, 0px)));
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	clip-path: inset(0 0 0 0);
+	visibility: visible;
+	/* Its width follows the chat shell's collapsing grid track, which uses the
+	   sidebar grid's curve; interpolating on the modal curve let the two copies
+	   of the same edge drift apart mid-toggle. */
+	transition:
+		width var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1),
+		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		visibility 0s;
+}
+
+/* Match the sidebar's fixed-content exit: clip, rather than shrink, the chat.
+   Keep it mounted so returning from fullscreen preserves drafts and scroll. */
+.app-layout--workspace-full .inno-desktop-chat-content {
+	clip-path: inset(0 100% 0 0);
+	visibility: hidden;
+	pointer-events: none;
+	transition-delay: 0s, 0s, var(--inno-dur-modal);
+}
+
+.app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .inno-desktop-chat-content {
+	clip-path: inset(0 0 0 0);
+	visibility: visible;
+	pointer-events: auto;
+	/* Selecting a tab gives chat its final width before revealing it. */
+	transition: opacity var(--inno-dur-fast) ease;
+}
+
+.app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .workspace-panel--merged {
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
+}
+
+/* The conversation and preview share one outer surface. Only this internal
+   splitter moves; the frame remains fixed while expanding or maximizing. */
+.inno-desktop-workbench {
+	position: relative;
+	grid-column: 2;
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.inno-desktop-workbench > .workspace-panel--merged {
+	position: absolute;
+	inset: 0 0 0 auto;
+	box-sizing: border-box;
+	flex: 0 0 auto;
+	width: max(0px, calc(var(--workspace-w) - 3px));
+	height: 100%;
+	min-width: 0;
+	overflow: visible;
+	border: 0;
+	border-left: 1px solid var(--inno-border);
+	border-radius: 0;
+	box-shadow: none;
+	background: var(--inno-chat-bg);
+	opacity: 1;
+	visibility: visible;
+	/* The panel's width is 100% of the workbench, whose growth is driven by the
+	   chat shell's grid track on the sidebar grid's curve. Interpolating width
+	   on the modal curve let the preview's left edge swim against the grid
+	   while the sidebar collapsed in the full view. */
+	transition: width var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1),
+		border-left-color 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		opacity var(--inno-dur-fast) ease, visibility 0s;
+}
+
+.app-layout--workspace-collapsed .inno-desktop-workbench > .workspace-panel--merged {
+	width: 0;
+	border-left: 0;
+}
+
+.app-layout--workspace-full .inno-desktop-workbench > .workspace-panel--merged {
+	width: 100%;
+	/* The chat/preview boundary no longer exists once preview covers the chat.
+	   Fade its border without changing box sizing or the preview's trajectory. */
+	border-left-color: transparent;
+}
+
+/* Live geometry must share one timeline, including the question action's
+   independent right tween. Keep the normal exit once fitting closes preview;
+   suppressing that width transition made a minimum-width preview disappear. */
+.workspace-resizing .inno-desktop-workbench > .workspace-panel--merged,
+.workspace-resizing .inno-desktop-chat-content,
+.workspace-resizing .inno-window-chrome-preview-divider,
+.workspace-resizing .inno-window-chrome-preview-terminal,
+.workspace-resizing .inno-window-chrome-preview-tabs,
+.workspace-resizing .inno-conversation-header-actions,
+.workspace-resizing .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell,
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header,
+:is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-collapsed) :is(
+	.inno-desktop-workbench > .workspace-panel--merged,
+	.inno-desktop-chat-content,
+	.inno-window-chrome-preview-divider,
+	.inno-window-chrome-preview-terminal,
+	.inno-window-chrome-preview-tabs,
+	.inno-conversation-header-actions,
+	.inno-desktop-chat-shell,
+	.inno-window-chrome-chat-header > .inno-conversation-header
+) {
+	transition: none;
+}
+
+/* Prevent the PPTist iframe from stealing pointer events while dragging the splitter. */
+.workspace-resizing [data-pptx-viewport] iframe {
+	pointer-events: none;
+}
+
+/* Only animate PPT panel widths when the document viewport is pinned, on
+   splitter release or a mode change. Other width changes apply immediately. */
+:is(.app-layout--workspace-half, .app-layout--workspace-quarter):has(.workspace-panel:not([data-animate-width]) [data-pptx-viewport]:not([inert] *)) {
+	--inno-workspace-width-duration: 0s;
+}
+
+.workspace-panel > .inno-ui-tab-panel {
+	visibility: visible;
+	transition: visibility 0s;
+}
+
+/* Keep the pinned document painted while its owner slides out. Immediate
+   visibility:hidden left an empty pane for the entire closing animation. */
+.workspace-panel[data-state="closed"] > .inno-ui-tab-panel {
+	visibility: hidden;
+	transition-delay: var(--inno-dur-modal);
+}
+
+.workspace-panel--merged > .inno-ui-tab-panel,
+.workspace-panel--merged .inno-workspace-preview-pane {
+	background: var(--inno-chat-bg);
+}
+
+.app-layout > :nth-child(3) {
+	right: 0;
+	width: var(--workspace-w);
+	overflow: hidden;
+	z-index: 2; /* sit above the chat while keeping the session rail visible */
+	transition: width var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-layout--workspace-collapsed > :nth-child(3) {
+	overflow: visible;
+	z-index: 3;
+}
+
+.app-layout--sidebar-collapsed {
+	--sidebar-w: 0px;
+}
+
+.app-layout--desktop.app-layout--sidebar-collapsed {
+	--sidebar-w: var(--sidebar-rail-w);
+}
+
+.app-layout--workspace-collapsed {
+	--workspace-w: 0px;
+}
+
+.app-layout--workspace-quarter {
+	--workspace-w: clamp(240px, var(--inno-workspace-width), 920px);
+}
+
+.app-layout--workspace-half {
+	--workspace-w: clamp(320px, var(--inno-workspace-width), 920px);
+}
+
+.app-layout--workspace-full {
+	/* Full file view takes over the chat column, but keeps the session sidebar
+	   in place so the window still has the same navigation anchor as the
+	   reference layout. When the sidebar is already collapsed this naturally
+	   becomes a true edge-to-edge view. */
+	--workspace-w: calc(100% - var(--sidebar-w));
+}
+
+.app-layout--workspace-full.app-layout--sidebar-expanded {
+	/* Keep the navigation column's width explicit while the full workspace
+	   changes its positioning model. */
+	--sidebar-w: 264px;
+}
+
+.app-layout--desktop.app-layout--workspace-full.app-layout--sidebar-expanded {
+	--sidebar-w: calc(var(--sidebar-rail-w) + var(--sidebar-content-w));
+}
+
+.app-layout--workspace-full > .workspace-panel {
+	/* Pin the full view between the session sidebar and the window edge. Using
+	   both insets avoids the static-position edge case of an absolutely
+	   positioned panel whose width is a calc(). */
+	left: var(--sidebar-w);
+	right: 0;
+	width: auto;
+}
+
+/* Browser headers share the window-controls row. Desktop workspace headers
+   already sit below it; reserving traffic-light space again shifted the full
+   workspace title away from its file tree when the sidebar was collapsed. */
+.app-layout--browser.app-layout--workspace-full.app-layout--sidebar-collapsed > .workspace-panel .inno-workspace-panel-header {
+	padding-left: var(--inno-window-chrome-title-inset);
+}
+
+/* Desktop split and full views share the file tree's leading inset. Browsers
+   retain their window-controls safe area above. */
+.inno-workspace-panel-header {
+	padding-left: 20px;
+	padding-right: 16px;
+}
+
+/* Keep the title's traffic-light safe area on the same timeline as the
+   horizontal column transition. Otherwise it jumps left before the column
+   itself starts moving when the sidebar is opened. */
+.inno-conversation-header,
+.inno-workspace-panel-header,
+.inno-feature-header {
+	transition: padding-left 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Electron's macOS window uses a hidden title bar so the application surface
+   reaches the top edge. The renderer owns the compact full-width chat row;
+   native traffic lights remain above it. */
+.app-layout > .inno-window-chrome {
+	--inno-window-chrome-action-gap: 4px;
+	position: absolute;
+	inset: 0;
+	width: auto;
+	max-height: none;
+	overflow: visible;
+	z-index: 50;
+	pointer-events: none;
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-divider {
+	position: absolute;
+	top: 17px;
+	left: var(--sidebar-w);
+	z-index: 2;
+	width: 1px;
+	height: 18px;
+	background: var(--inno-border-strong);
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	transition: left 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-collapsed .inno-window-chrome .inno-window-chrome-divider {
+	left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 3 + 4px);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-collapsed .inno-window-chrome.has-new-chat-control .inno-window-chrome-divider {
+	left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 4 + 4px);
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header[data-active-conversation="true"] + .inno-window-chrome-divider {
+	opacity: 1;
+	visibility: visible;
+	transition-delay: 0s;
+}
+
+
+/* Action placement and heading clearance share one source. Reserving only
+   the action's right offset let the selector extend under its 32px hit area. */
+.app-layout--desktop.app-layout--chat .inno-window-chrome {
+	--inno-chat-action-width: 32px;
+	--inno-chat-action-right: calc(50px + var(--inno-window-chrome-control-size) + 16px);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-quarter .inno-window-chrome,
+.app-layout--desktop.app-layout--chat.app-layout--workspace-half .inno-window-chrome {
+	--inno-chat-action-right: calc(var(--workspace-w) + var(--inno-window-chrome-control-size) + 16px);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-window-chrome {
+	--inno-chat-action-width: var(--inno-window-chrome-control-size);
+	--inno-chat-action-right: calc(16px + (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)) * 2);
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header {
+	position: absolute;
+	inset: 0 0 auto;
+	box-sizing: border-box;
+	height: var(--inno-window-chrome-height);
+	background: var(--inno-window-chrome-bg, var(--inno-desktop-base-bg));
+	pointer-events: none;
+	z-index: 0;
+	-webkit-app-region: drag;
+}
+.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header {
+	position: absolute;
+	inset: 0;
+	box-sizing: border-box;
+	width: 100%;
+	height: var(--inno-window-chrome-height);
+	min-height: var(--inno-window-chrome-height);
+	padding-left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 3 + 16px);
+	padding-top: 10px;
+	padding-right: calc(var(--inno-chat-title-clearance, var(--inno-chat-action-right)) + var(--inno-chat-action-width) + 8px);
+	border-bottom: 0;
+	background: transparent;
+	backdrop-filter: none;
+	pointer-events: auto;
+	-webkit-app-region: drag;
+}
+
+/* The question action follows the terminal via the header's trailing padding.
+   Animate both with the preview's layout curve so the gap stays fixed during
+   motion and the title clearance lands with the sidebar grid. */
+.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header {
+	transition: padding-left 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		padding-right 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header .inno-workspace-switcher-trigger {
+	padding-block: 3px;
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-window-chrome-chat-header > .inno-conversation-header {
+	padding-left: calc(var(--sidebar-w) + 16px);
+}
+
+.app-layout--desktop.app-layout--chat .inno-conversation-header-actions {
+	position: absolute;
+	top: calc(var(--inno-window-chrome-control-top) - 1px);
+	right: var(--inno-chat-action-right);
+	margin-left: 0;
+	transition: right 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-conversation-header-actions {
+	/* All three full-view actions use the same hit area and stride. The old
+	   32px question button and independent offsets left uneven icon spacing. */
+	top: var(--inno-window-chrome-control-top);
+	right: var(--inno-chat-action-right);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-conversation-btw-control {
+	width: var(--inno-window-chrome-control-size);
+	height: var(--inno-window-chrome-control-size);
+}
+
+.inno-window-chrome-bar {
+	position: absolute;
+	inset: 0 auto auto var(--inno-window-chrome-control-left);
+	z-index: 1;
+	display: flex;
+	width: var(--inno-window-chrome-control-size);
+	height: var(--inno-window-chrome-height);
+	align-items: flex-start;
+	gap: 0;
+	padding: var(--inno-window-chrome-control-top) 0 0;
+	background: transparent;
+	border-bottom: 0;
+	/* The wrapper passes pointer input through while the inner button remains
+	   interactive above the full-width title row. */
+	pointer-events: none;
+	-webkit-app-region: no-drag;
+	user-select: none;
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-bar {
+	width: calc(var(--inno-window-chrome-control-size) * 3);
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome.has-new-chat-control .inno-window-chrome-bar {
+	width: calc(var(--inno-window-chrome-control-size) * 4);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-collapsed .inno-window-chrome.has-new-chat-control .inno-window-chrome-chat-header > .inno-conversation-header {
+	padding-left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 4 + 16px);
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-window-chrome-bar {
+	width: calc(var(--inno-window-chrome-control-size) * 2);
+}
+
+.inno-window-chrome-button {
+	display: inline-flex;
+	height: var(--inno-window-chrome-control-size);
+	width: var(--inno-window-chrome-control-size);
+	flex: 0 0 var(--inno-window-chrome-control-size);
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	line-height: 0;
+	pointer-events: auto;
+	-webkit-app-region: no-drag;
+	touch-action: manipulation;
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+.inno-window-chrome-button svg,
+.inno-workspace-header-button svg {
+	display: block;
+}
+
+.inno-window-chrome-button:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-window-chrome-button:disabled {
+	color: var(--inno-text-subtle);
+	opacity: 0.38;
+	cursor: default;
+}
+
+/* Browsers have no traffic lights beside the toggle: pull it to the window
+   edge and give it a card chip at every width. The <=960px block restyles
+   it for touch. */
+.app-layout--browser {
+	--inno-window-chrome-control-left: 12px;
+	--inno-window-chrome-title-inset: 54px;
+}
+
+.app-layout--browser .inno-window-chrome-button {
+	background: var(--inno-surface);
+	border: 1px solid var(--inno-border);
+	box-shadow: var(--inno-shadow-soft);
+	color: var(--inno-text-muted);
+}
+
+.app-layout--browser .inno-window-chrome-button:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-window-chrome-workspace-button {
+	position: absolute;
+	/* Opening and closing share the same position at the window's right edge. */
+	top: calc(var(--inno-window-chrome-control-top) - 1px);
+	right: 16px;
+	z-index: 1;
+	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+}
+
+.app-layout--desktop.app-layout--chat .inno-window-chrome-workspace-button {
+	top: var(--inno-window-chrome-control-top);
+}
+
+.inno-window-chrome-workspace-button:hover {
+	background: var(--inno-surface-muted);
+}
+
+.inno-window-chrome-workspace-button:active {
+	transform: scale(0.97);
+}
+
+.inno-window-chrome-workspace-button:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-window-chrome-right-actions {
+	position: absolute;
+	top: var(--inno-window-chrome-control-top);
+	right: calc(16px + var(--inno-window-chrome-control-size) + 8px);
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	pointer-events: auto;
+}
+
+.inno-window-chrome-terminal-button.is-active {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+/* ── Preview tab strip in the window toolbar ──
+   One shared toolbar row: terminal toggle, small divider (same style as the
+   session-title divider), open file tabs, maximize control, panel toggle.
+   The divider marks the chat/preview split below: collapsed it rests between
+   the terminal and the panel toggle; half/quarter pin it above the panel's
+   border-left; full mode hides the terminal and keeps a separator before tabs. */
+
+.inno-window-chrome-preview-divider {
+	position: absolute;
+	top: 50%;
+	left: -11px;
+	z-index: 1;
+	width: 1px;
+	height: 18px;
+	background: var(--inno-border-strong);
+	pointer-events: none;
+	transform: translateY(-50%);
+	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
+}
+
+.app-layout--workspace-full .inno-window-chrome-preview-divider {
+	opacity: 0;
+	visibility: hidden;
+}
+
+.inno-window-chrome-preview-terminal {
+	position: absolute;
+	top: var(--inno-window-chrome-control-top);
+	right: 58px;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	transition: right 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
+}
+
+.app-layout--workspace-half .inno-window-chrome-preview-terminal,
+.app-layout--workspace-quarter .inno-window-chrome-preview-terminal {
+	right: calc(var(--workspace-w) + 8px);
+}
+
+/* The terminal drawer belongs to the chat column; with the preview maximized
+   the chat is fully covered, so its toggle has nothing left to act on. */
+.app-layout--workspace-full .inno-window-chrome-preview-terminal {
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+}
+
+.inno-window-chrome-preview-tabs {
+	position: absolute;
+	top: var(--inno-window-chrome-control-top);
+	/* Match the drag strip's divider offset so releasing needs no 1px tween. */
+	left: calc(100% - var(--workspace-w) + 11px);
+	right: calc(16px + var(--inno-window-chrome-control-size) * 2 + 12px);
+	z-index: 1;
+	height: var(--inno-window-chrome-control-size);
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	/* The strip floats above the workspace panel edge where the resize handle
+	   cannot reach; its blank area drags the whole client window instead
+	   (title-bar behavior, matching the chat header overlay). */
+	-webkit-app-region: drag;
+	pointer-events: auto;
+	/* The outer track has no Motion projection. Keep these position transitions
+	   with or without a conversation so the track lands with the sidebar grid. */
+	transition: left 220ms cubic-bezier(0.4, 0, 0.2, 1), right 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity var(--inno-dur-fast) ease, visibility 0s;
+}
+
+/* Toolbar and preview share the drag geometry even when the host window
+   cannot apply the panel width until release. Cancel restores inheritance. */
+.workspace-resizing .inno-window-chrome {
+	--workspace-w: var(--inno-workspace-drag-width, var(--inno-workspace-width));
+}
+
+/* Keep live geometry local while dragging, including native expansion after
+   release. The global width is committed/persisted once at handoff. A deferred
+   preview can move ahead of the body's live width until native room exists. */
+.workspace-resizing .app-layout {
+	--workspace-w: var(--inno-workspace-live-width, var(--inno-workspace-width));
+}
+
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-desktop-workbench > .inno-desktop-chat-content {
+	width: max(0px, calc(100% - var(--workspace-w) + 3px));
+}
+
+/* Both the small divider (track left - 11px) and the drag line use the
+   measured edge, including the desktop shell's inset and deferred expansion. */
+.workspace-resizing .inno-window-chrome-preview-tabs {
+	left: calc(var(--inno-workspace-drag-left) + 11px);
+}
+
+.workspace-resizing .inno-window-chrome-preview-terminal {
+	right: calc(100% - var(--inno-workspace-drag-left) + 8px);
+}
+
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome {
+	--inno-chat-action-right: calc(100% - var(--inno-workspace-drag-left) + var(--inno-window-chrome-control-size) + 16px);
+}
+
+/* A deferred drag is an overlay, not additional header layout. Reserving its
+   requested width kept squeezing the conversation title before the window
+   could expand. Keep its live clearance; the translucent plate on the tab
+   track below carries the moving controls over whatever title remains. */
+.workspace-resizing .app-layout--desktop.app-layout--chat[data-workspace-resize-overlay] .inno-window-chrome {
+	--inno-chat-title-clearance: calc(var(--inno-workspace-live-width, var(--inno-workspace-width)) + var(--inno-window-chrome-control-size) + 16px);
+}
+
+/* Moving controls stay above the independent plate, including the question
+   action rendered through the conversation-header portal. */
+.workspace-resizing .inno-window-chrome-preview-tabs,
+.workspace-resizing .inno-window-chrome-preview-terminal,
+.workspace-resizing .inno-window-chrome-preview-fullscreen,
+.workspace-resizing .inno-window-chrome-workspace-button,
+.workspace-resizing .inno-conversation-header-actions {
+	z-index: 3;
+}
+
+/* The shared conversation header carries z-index: 5 for the browser layout.
+   During a drag that level floats the whole title row above the plate and
+   the moving controls. Drop it to tree order so the plate covers it; the
+   trailing actions keep their z-index: 3 lift above the plate because this
+   header no longer creates a stacking context. */
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header {
+	z-index: auto;
+}
+
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header {
+	z-index: auto;
+}
+
+/* Painting on the tab track hid same-level siblings and changed its width.
+   A separate, non-interactive surface sits between the title and controls,
+   measured through the new-tab button so short lists leave no blank slab.
+   Keep the normal track's right inset so narrow/multiple tabs still scroll
+   before reaching the fixed maximize and workspace-toggle buttons. */
+.inno-window-chrome-drag-plate {
+	display: none;
+	position: absolute;
+	top: calc(var(--inno-window-chrome-control-top) - 1px);
+	left: var(--inno-drag-plate-left);
+	width: var(--inno-drag-plate-width);
+	height: calc(var(--inno-window-chrome-control-size) + 2px);
+	z-index: 2;
+	pointer-events: none;
+	background: color-mix(in srgb, var(--inno-window-chrome-bg, var(--inno-desktop-base-bg)) 80%, transparent);
+	border: 0;
+	border-radius: var(--radius-md);
+	box-shadow: none;
+	-webkit-backdrop-filter: blur(6px);
+	backdrop-filter: blur(6px);
+	/* Fade the plate's own surface and blur together so its rectangular edge
+	   disappears without adding a shadow or softening the controls above it.
+	   The theme text color supplies opaque alpha only, not a visible color. */
+	-webkit-mask-image:
+		linear-gradient(to right, transparent, var(--inno-text) 8px, var(--inno-text) calc(100% - 8px), transparent),
+		linear-gradient(to bottom, transparent, var(--inno-text) 4px, var(--inno-text) calc(100% - 4px), transparent);
+	mask-image:
+		linear-gradient(to right, transparent, var(--inno-text) 8px, var(--inno-text) calc(100% - 8px), transparent),
+		linear-gradient(to bottom, transparent, var(--inno-text) 4px, var(--inno-text) calc(100% - 4px), transparent);
+	-webkit-mask-composite: source-in;
+	mask-composite: intersect;
+}
+
+/* A live resize moves the actual boundary and needs no overlay. Reveal the
+   plate only when the preview crosses into chat while host expansion waits. */
+.workspace-resizing .app-layout[data-workspace-resize-overlay] .inno-window-chrome-drag-plate {
+	display: block;
+}
+
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-conversation-header-actions {
+	transition: none;
+}
+
+.workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header {
+	transition: none;
+}
+
+/* Tabs stay interactive (click to switch, right-click for the tab menu);
+   only the blank strip around them drags the window. */
+.inno-window-chrome-preview-tabs button {
+	-webkit-app-region: no-drag;
+}
+
+.inno-window-chrome-preview-tab-content {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 100%;
+	transition: opacity var(--inno-dur-fast) ease, visibility 0s;
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-window-chrome.has-conversation-tabs > .inno-window-chrome-divider {
+	/* Outrank the active-conversation rule that reveals the original title
+	   separator; fullscreen already has one separator on the shared tab track. */
+	opacity: 0;
+	visibility: hidden;
+}
+
+.inno-window-chrome-chat-header .inno-conversation-workspace-control {
+	min-width: 0;
+	max-width: min(320px, 100%);
+	flex-shrink: 1;
+	opacity: 1;
+	overflow: hidden;
+	transition: max-width var(--inno-dur-modal) var(--inno-ease-in-out), opacity var(--inno-dur-ui) ease;
+}
+
+.inno-window-chrome-chat-header .inno-conversation-heading {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.app-layout--workspace-full .inno-window-chrome-chat-header .inno-conversation-workspace-control {
+	max-width: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger.inno-workspace-conversation-tab {
+	max-width: 240px;
+	/* Reserve the selected border's space without framing an inactive conversation. */
+	border: 1px solid transparent;
+	background: transparent;
+	font-weight: 500;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger.inno-workspace-conversation-tab[aria-selected="true"] {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-accent-soft);
+	color: var(--inno-text);
+}
+
+.app-layout--workspace-full .inno-window-chrome-preview-tabs {
+	left: calc(var(--sidebar-w) + 10px);
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full .inno-window-chrome {
+	/* Both welcome and open conversations share the tab row. The live title
+	   becomes a tab, so only the actual navigation controls need a safe area. */
+	--inno-window-chrome-navigation-count: 3;
+	--inno-workspace-full-tabs-left: max(
+		calc(var(--sidebar-w) + 16px),
+		var(--inno-window-chrome-title-inset),
+		calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * var(--inno-window-chrome-navigation-count) + 16px)
+	);
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full .inno-window-chrome.has-new-chat-control {
+	--inno-window-chrome-navigation-count: 4;
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full .inno-window-chrome-preview-tabs {
+	/* Start after the macOS controls and the visible conversation heading. */
+	left: var(--inno-workspace-full-tabs-left);
+}
+
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-window-chrome:has(> .inno-window-chrome-chat-header[data-active-conversation="true"]) .inno-window-chrome-preview-tabs {
+	/* Reserve the question, fullscreen, and collapse buttons in a single row. */
+	right: calc(16px + (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)) * 3);
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--chat.app-layout--workspace-full .inno-window-chrome-chat-header > .inno-conversation-header {
+	/* The title is now a tab and the workspace selector collapses. The former
+	   clipping padding plus the leading inset exceeded the viewport by 12px,
+	   expanding this border-box and shifting the question action to the right. */
+	padding-right: 0;
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full .inno-window-chrome-preview-divider {
+	/* Keep the toolbar separator immediately before the first tab in full view. */
+	opacity: 1;
+	visibility: visible;
+}
+
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full.app-layout--sidebar-expanded .inno-window-chrome-preview-divider {
+	/* The tab track has a 16px leading inset, whereas its split-view separator
+	   uses -11px. Anchor to the sidebar boundary to remove that 5px mismatch,
+	   including when the sidebar is resized. */
+	left: calc(var(--sidebar-w) - var(--inno-workspace-full-tabs-left));
+}
+
+.app-layout--workspace-collapsed .inno-window-chrome-preview-tabs {
+	left: calc(100% - 40px);
+}
+
+.app-layout--workspace-collapsed .inno-window-chrome-preview-tab-content {
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-desktop-sidebar-panel.is-preview {
+		transition-duration: 0.01ms;
+		transition-delay: 0s;
+	}
+	.workspace-panel > .inno-ui-tab-panel,
+	.inno-desktop-chat-content,
+	.inno-desktop-workbench > .workspace-panel--merged,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-preview-divider,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-preview-terminal,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-preview-tabs,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-preview-tab-content,
+	.app-layout--desktop.app-layout--chat .inno-conversation-header-actions,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header { transition: none; }
+	.inno-window-chrome-chat-header .inno-conversation-workspace-control,
+	.app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .inno-desktop-chat-content,
+	.app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .workspace-panel--merged { transition: none; }
+}
+
+.inno-workspace-tabs {
+	display: flex;
+	flex: 1 1 auto;
+	height: 100%;
+	min-width: 0;
+	align-items: center;
+	overflow-x: hidden;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.inno-workspace-tabs-strip {
+	/* Follow the last tab while there is space; only the tab list scrolls
+	   when full, leaving the adjacent new-tab button reachable. */
+	flex: 0 1 auto;
+	width: max-content;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.inno-workspace-tabs-strip::-webkit-scrollbar {
+	display: none;
+}
+
+.inno-workspace-tab-dirty {
+	flex: 0 0 auto;
+	margin-left: 1px;
+	font-size: 15px;
+	line-height: 1;
+	color: var(--inno-accent);
+}
+
+.inno-window-chrome-preview-fullscreen.inno-ui-button {
+	position: absolute;
+	top: var(--inno-window-chrome-control-top);
+	right: calc(16px + var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap));
+	z-index: 1;
+	width: var(--inno-window-chrome-control-size);
+	min-height: var(--inno-window-chrome-control-size);
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	pointer-events: auto;
+	-webkit-app-region: no-drag;
+}
+
+.inno-window-chrome-preview-fullscreen.inno-ui-button:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+/* The shared IconButton paints a persistent pressed chip
+   (.inno-ui-icon-button[aria-pressed="true"]); the user asked for a plain
+   button here, so the pressed state keeps the resting look and hover still
+   shows the normal hover chip. */
+.inno-window-chrome-preview-fullscreen.inno-ui-button[aria-pressed="true"] {
+	background: transparent;
+	color: var(--inno-text-subtle);
+}
+
+.inno-window-chrome-preview-fullscreen.inno-ui-button[aria-pressed="true"]:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+/* Outside desktop chat, keep the sidebar brand row below the native traffic
+   lights. Desktop chat resets this offset because its whole sidebar begins
+   under the shared app-level title row. Browsers need no such offset. */
+.app-layout--desktop .inno-sidebar-header {
+	padding-top: var(--inno-window-chrome-height);
+	-webkit-app-region: drag;
+}
+
+/* A floating preview starts below the window chrome, so its own header no
+   longer needs the traffic-light safe-area padding used by the pinned panel. */
+.app-layout--desktop .inno-desktop-sidebar-panel.is-preview .inno-sidebar-header {
+	/* The preview's outer inset is 3px larger than the pinned panel's. */
+	padding-top: 5px;
+}
+
+/* The welcome view has no title header of its own. Keep its top strip as a
+   real drag surface so the browser-like landing state is draggable too. */
+.app-layout--desktop .inno-chat-top-drag-region {
+	position: relative;
+	flex: 0 0 var(--inno-window-chrome-height);
+	height: var(--inno-window-chrome-height);
+	z-index: 2;
+	-webkit-app-region: drag;
+}
+
+.app-layout--desktop.app-layout--chat .inno-chat-top-drag-region {
+	display: none;
+}
+
+.app-layout--desktop .inno-conversation-header,
+.app-layout--desktop .inno-workspace-header,
+.app-layout--desktop .inno-feature-header {
+	-webkit-app-region: drag;
+}
+
+.app-layout--desktop .inno-conversation-header,
+.app-layout--desktop .inno-workspace-header,
+.app-layout--desktop .inno-feature-header {
+	margin-top: 0;
+}
+
+/* Feature pages also start at the window edge when the session rail is
+   collapsed. Keep their titles clear of macOS traffic lights — and of the
+   chrome toggle, which also renders in browsers — just like the conversation
+   and workspace headers. */
+.app-layout--sidebar-collapsed .inno-feature-header {
+	padding-left: var(--inno-window-chrome-title-inset);
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-header {
+	padding-left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 2 + 10px - var(--sidebar-rail-w));
+}
+
+.app-layout--desktop.app-layout--sidebar-collapsed .inno-conversation-header--sidebar-collapsed {
+	padding-left: calc(var(--inno-window-chrome-title-inset) - var(--sidebar-rail-w));
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-header {
+	box-sizing: border-box;
+	height: var(--inno-window-chrome-height);
+	min-height: var(--inno-window-chrome-height);
+	padding-top: 10px;
+	padding-bottom: 0;
+	border-bottom: 0;
+	background: var(--inno-window-chrome-bg, var(--inno-desktop-base-bg));
+}
+
+.app-layout--desktop:not(.app-layout--chat) .inno-feature-header h1 {
+	font-size: 14.5px;
+	font-weight: 600;
+}
+
+.app-layout--desktop .inno-conversation-header {
+	height: var(--inno-window-chrome-height);
+	background: var(--inno-chat-bg);
+	backdrop-filter: none;
+}
+
+.inno-conversation-heading {
+	max-width: 100%;
+}
+
+.inno-conversation-header--sidebar-collapsed {
+	padding-left: var(--inno-window-chrome-title-inset);
+}
+
+.app-layout--desktop .inno-sidebar-header button,
+.app-layout--desktop .inno-conversation-header button,
+.app-layout--desktop .inno-workspace-header button,
+.app-layout--desktop .inno-feature-header button,
+.app-layout--desktop .inno-sidebar-header input,
+.app-layout--desktop .inno-conversation-header input,
+.app-layout--desktop .inno-workspace-header input,
+.app-layout--desktop .inno-feature-header input,
+.app-layout--desktop .inno-sidebar-header a,
+.app-layout--desktop .inno-conversation-header a,
+.app-layout--desktop .inno-workspace-header a,
+.app-layout--desktop .inno-feature-header a {
+	-webkit-app-region: no-drag;
+}
+
+/* Dedicated titlebar chrome keeps its neutral palette when using IconButton. */
+.inno-workspace-header .inno-workspace-header-button {
+	display: inline-flex;
+	height: 32px;
+	width: 32px;
+	flex: 0 0 32px;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	line-height: 0;
+	touch-action: manipulation;
+	cursor: pointer;
+	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.inno-workspace-header .inno-workspace-header-button:hover:not(:disabled) {
+	border-color: var(--inno-border);
+	background: var(--inno-surface);
+	color: var(--inno-text);
+}
+
+.inno-workspace-header .inno-workspace-header-button:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-workspace-header-actions {
+	display: flex;
+	flex: 0 0 auto;
+	height: 32px;
+	align-items: center;
+	gap: 4px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	position: relative;
+	z-index: 1;
+}
+
+/* A single tree or preview shares the workspace's edge and background.
+   Desktop previews fill the space released by the file tree; browser split
+   views retain their two quiet cards. */
+.inno-workspace-browser--single-pane {
+	gap: 0;
+	padding: 0;
+}
+
+.inno-workspace-browser--single-pane > .inno-workspace-pane {
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+}
+
+.inno-workspace-browser--single-pane .inno-workspace-subheader {
+	padding-right: 12px;
+	padding-left: 12px;
+	background: var(--inno-workspace-bg);
+}
+
+.inno-workspace-browser--single-pane .inno-workspace-filter-bar {
+	background: var(--inno-workspace-bg);
+}
+
+.inno-workspace-header .inno-workspace-header-button.is-active,
+.inno-workspace-header .inno-workspace-header-button.is-active:hover:not(:disabled) {
+	border-color: var(--inno-border);
+	background: var(--inno-surface);
+	color: var(--inno-text);
+}
+
+@media (max-width: 960px) {
+	/* Browser drawers overlay full-width content. Keep desktop feature pages
+	   inset from the persistent icon rail so narrow windows cannot cover it. */
+	.app-layout--browser > :nth-child(2) {
+		left: 0;
+		right: 0;
+	}
+
+	.app-layout--browser.app-layout--sidebar-expanded > :nth-child(1) {
+		width: min(300px, 85vw);
+		z-index: 30;
+		box-shadow: 0 8px 32px rgba(15, 23, 42, 0.18);
+	}
+
+	.app-layout-scrim {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+		background: rgba(15, 23, 42, 0.35);
+		backdrop-filter: blur(1px);
+	}
+}
+
+/*
+ * Phones get two mobile chrome fixes:
+ *
+ * 1. iOS Safari auto-zooms the page when an editable field under 16px is
+ *    focused, which reads as the screen "jumping" larger on every composer
+ *    tap. Floor all form fields at 16px at narrow widths (larger sizes are
+ *    untouched via max()).
+ * 2. The floating panel-expand buttons overlay message text with no
+ *    background and look like stray artifacts (their hover background never
+ *    applies on touch). Give them a solid chip, a bigger hit area, and
+ *    safe-area-aware placement.
+ */
+@media (max-width: 960px) {
+	.inno-feature-header,
+	.app-layout--browser .inno-workspace-panel-header {
+		padding-left: 64px;
+	}
+
+	input,
+	textarea,
+	select {
+		font-size: max(16px, 1em);
+	}
+
+	/* The shared toolbar also renders in browsers. Do not reserve macOS
+	   traffic-light space on phones, or the toggle covers the page title. */
+	.app-layout--browser {
+		--inno-window-chrome-height: 48px;
+		--inno-window-chrome-control-left: calc(8px + env(safe-area-inset-left, 0px));
+		--inno-window-chrome-control-size: 44px;
+		--inno-window-chrome-control-top: calc(2px + env(safe-area-inset-top, 0px));
+		--inno-window-chrome-title-inset: calc(64px + env(safe-area-inset-left, 0px));
+	}
+
+	.app-layout--browser .inno-window-chrome-workspace-button {
+		top: var(--inno-window-chrome-control-top);
+		right: calc(8px + env(safe-area-inset-right, 0px));
+	}
+
+	.app-layout--browser .inno-feature-header,
+	.app-layout--browser .inno-conversation-header,
+	.app-layout--browser .inno-workspace-panel-header {
+		min-height: calc(48px + env(safe-area-inset-top, 0px));
+		padding-top: env(safe-area-inset-top, 0px);
+		padding-bottom: 0;
+		padding-left: var(--inno-window-chrome-title-inset);
+	}
+
+	/* The drawer header shares the safe-area top but needs no toggle inset —
+	   the chrome toggle only renders while the sidebar is collapsed. */
+	.app-layout--browser .inno-sidebar-header {
+		min-height: calc(48px + env(safe-area-inset-top, 0px));
+		padding-top: env(safe-area-inset-top, 0px);
+		padding-bottom: 0;
+	}
+
+	/* Component display rules override Tailwind's layered hidden utility. */
+	.inno-workspace-header .inno-workspace-header-expand-button {
+		display: none;
+	}
+
+	/* Navigation remains an overlay even if the full workspace is open. */
+	.app-layout--browser.app-layout--workspace-full > .workspace-panel {
+		left: 0;
+	}
+
+	/* Three subrow pills (workspace / permission / model) can exceed a phone's
+	   width — let the row scroll horizontally instead of overflowing. */
+	.inno-composer-subrow {
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	/* Pills must not squash their labels to fit; the row scrolls instead. */
+	.inno-composer-subrow > * {
+		flex-shrink: 0;
+	}
+
+	.inno-composer-subrow::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+/* In phone landscape, the vertical navigation otherwise consumes almost
+   all the drawer height, leaving session cards under sticky headers. */
+@media (max-width: 960px) and (max-height: 500px) {
+	.inno-sidebar-scope > nav {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 2px;
+		padding-block: 4px;
+	}
+
+	.inno-sidebar-scope > nav > * {
+		margin-block: 0;
+	}
+}
+
+/* Disable transitions while the user is dragging the resize handle */
+.workspace-resizing .app-layout > :nth-child(2),
+.workspace-resizing .app-layout > :nth-child(3) {
+	transition: none;
+}
+

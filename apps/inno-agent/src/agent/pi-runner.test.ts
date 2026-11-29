@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentSession, AgentSessionEvent, CompactionResult } from "@earendil-works/pi-coding-agent";
 import {
 	compactSessionManually,
+	createEmptySessionFile,
 	finalizePromptRun,
 	getSession,
 	getSessionIfInitialized,
@@ -194,5 +198,19 @@ describe("manual compaction execution", () => {
 			} as AgentSessionEvent);
 		});
 		await expect(compactSessionManually(fake.session, true, () => {})).rejects.toThrow("provider unavailable");
+	});
+});
+
+describe("createEmptySessionFile", () => {
+	it("creates an empty session jsonl file without needing an initialized runtime", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-empty-session-"));
+		try {
+			const id = await createEmptySessionFile({ cwd: dir, sessionDir: dir });
+			expect(id.endsWith(".jsonl")).toBe(true);
+			expect(existsSync(join(dir, id))).toBe(true);
+			expect(getSessionIfInitialized()).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

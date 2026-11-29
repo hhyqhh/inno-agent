@@ -19,8 +19,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { complete } from "@earendil-works/pi-ai/compat";
 import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createInnoExtension, expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES, type ConfigHolder, type InnoExtensionDeps } from "./inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
 import { loadSmartCompactExtension, isSmartCompactLoaded } from "./smart-compact-extension.js";
@@ -36,6 +37,7 @@ import { logger } from "../logger.js";
 let _runtime: AgentSessionRuntime | null = null;
 let _queue: Promise<void> = Promise.resolve();
 let _workspaceDir = "";
+let _sessionDir = "";
 let _currentCwd = "";
 let _configHolder: ConfigHolder | null = null;
 let _cwdResolver: ((sessionPath: string) => string | null) | null = null;
@@ -273,6 +275,7 @@ export async function initSession(
 	ensureDir(paths.workspaceDir);
 
 	const cwd = paths.workspaceDir;
+	_sessionDir = paths.sessionDir;
 	const agentDir = getAgentDir();
 	const configHolder: ConfigHolder = { current: config };
 	const innoExtension = createInnoExtension(configHolder, paths, channelRegistry, options?.extensionDeps);
@@ -1432,6 +1435,29 @@ export async function createNewSession(opts?: { signal?: AbortSignal }): Promise
 		_currentCwd = _workspaceDir;
 		return sessionId;
 	}, opts);
+}
+
+/**
+ * Create a new empty session JSONL file on disk without touching the singleton
+ * `_runtime` or entering `_queue`. Used by the Web UI so creating a new
+ * conversation never blocks on (or gets 409 from) an in-flight chat turn in
+ * another session. When the user later sends a prompt in this session,
+ * `runPromptStreamingInSession` atomically switches `_runtime` and applies its
+ * bound workspace cwd.
+ */
+export async function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
+	const targetSessionDir = opts?.sessionDir || _sessionDir;
+	if (!targetSessionDir) throw new Error("Session directory not initialized.");
+	const manager = SessionManager.create(opts?.cwd || _workspaceDir || process.cwd(), targetSessionDir);
+	const sessionFile = manager.getSessionFile();
+	if (!sessionFile) throw new Error("Failed to allocate session file.");
+	await mkdir(dirname(sessionFile), { recursive: true });
+	try {
+		await writeFile(sessionFile, "", { encoding: "utf-8", flag: "wx" });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+	}
+	return basename(sessionFile);
 }
 
 /** Token (turnId) of the prompt currently occupying the shared queue, if any. */

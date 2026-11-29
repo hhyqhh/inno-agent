@@ -4,19 +4,6 @@
 	--inno-smart-agent-bc: #8b5cf6;
 }
 
-/* Slash palette layout is specific to the command picker. */
-.inno-slash-palette {
-	right: 0;
-	left: 0;
-	width: auto;
-	max-height: var(--inno-slash-palette-max-height, 288px);
-	transform-origin: bottom left;
-}
-.inno-slash-palette-list {
-	max-height: calc(var(--inno-slash-palette-max-height, 288px) - 12px);
-	overflow-y: auto;
-}
-
 /* Keep sent file references centered on the text baseline while correcting
    the one-pixel optical offset in the existing file bubble. */
 .inno-smart-ref-word {

@@ -63,7 +63,7 @@
 	gap: 10px;
 	/* Reserve slight breathing room so hover lift, shadow, and focus rings are not clipped by the scrollport. */
 	margin-inline: -4px;
-	padding: 2px 4px 12px;
+	padding: 2px 4px var(--inno-scroll-bottom-fade-size);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior: contain;
@@ -1195,7 +1195,7 @@
 	height: 100%;
 	min-height: 0;
 	padding-top: clamp(16px, calc(40cqh - 130px), 200px);
-	padding-bottom: 16px;
+	padding-bottom: 0;
 }
 .inno-chat-welcome-stage:has(.inno-home-shortcuts) {
 	display: flex;

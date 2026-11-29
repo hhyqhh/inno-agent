@@ -1694,7 +1694,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 
 				{/* Tree (unfiltered) or flat type-filtered file list */}
 				{showFlatList ? (
-					<div className="workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+					<div className={`workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5${isSidebar ? " inno-scroll-bottom-fade" : ""}`}>
 						{filteredFiles.length === 0 ? (
 							<div className="inno-sidebar-files-empty p-3 text-xs text-[var(--inno-text-muted)]">{t(searchQuery.trim() ? "files.noResults" : "preview.empty")}</div>
 						) : (
@@ -1729,7 +1729,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				) : (
 				<div
 					ref={treeContainerRef}
-					className="workspace-scroll relative min-h-0 flex-1 overflow-hidden"
+					className={`workspace-scroll relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade" : ""}`}
 					onContextMenu={(e) => {
 						// Right-click on empty space → create at workspace root.
 						e.preventDefault();
@@ -1752,6 +1752,8 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 									dndManager={dndManager}
 									indent={16}
 									rowHeight={isSidebar ? 36 : 28}
+									// The virtual list owns its scroll extent, including room to clear the 24px fade.
+									paddingBottom={isSidebar ? 24 : undefined}
 									openByDefault={false}
 									disableSelect={(node) => !node.isLeaf}
 									disableDrag={busy}

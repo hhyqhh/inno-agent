@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	chatLoadHistory: vi.fn(),
 	chatSetLoadingHistory: vi.fn(),
 	chatShowError: vi.fn(),
+	chatRestorePendingQuestion: vi.fn(),
 }));
 
 vi.mock("../api/sessions.js", () => ({
@@ -29,15 +30,17 @@ vi.mock("../api/sessions.js", () => ({
 vi.mock("../api/chat.js", () => ({ getChatStatus: mocks.getChatStatus, abortChat: mocks.abortChat }));
 vi.mock("../api/workspaces.js", () => ({ getSessionWorkspace: vi.fn().mockResolvedValue({ workspaceId: "workspace-1" }) }));
 vi.mock("./chat-store.js", () => ({
-	chatStore: {
+		chatStore: {
 		messages: [],
 		isLoadingHistory: false,
 		isSending: false,
+		pendingQuestion: null as { questionId: string; params: unknown; sessionId: string; turnId?: string } | null,
 		detach: mocks.chatDetach,
 		clear: mocks.chatClear,
 		loadHistory: mocks.chatLoadHistory,
 		setLoadingHistory: mocks.chatSetLoadingHistory,
 		showError: mocks.chatShowError,
+		restorePendingQuestion: mocks.chatRestorePendingQuestion,
 		resumeStream: vi.fn(),
 	},
 }));
@@ -273,5 +276,47 @@ describe("SessionsStore navigation", () => {
 		expect(mocks.abortChat).toHaveBeenCalledWith("old.jsonl", "t-1");
 		expect(store.currentSessionId).toBe("new.jsonl");
 		expect(store.busyBlocker).toBeNull();
+	});
+
+	it("does not resurrect a stale cached question card when returning to an aborted session", async () => {
+		const { chatStore } = await import("./chat-store.js");
+		(chatStore as { pendingQuestion: unknown }).pendingQuestion = {
+			questionId: "q-1",
+			params: { questions: [] },
+			sessionId: "a.jsonl",
+			turnId: "t-1",
+		};
+		mocks.getSession.mockResolvedValue({ ...session("b.jsonl"), pendingQuestion: null });
+		const store = new SessionsStoreImpl();
+		store.currentSessionId = "a.jsonl";
+
+		// Switch away from A (caches q-1 locally).
+		await store.openSession("b.jsonl", { historyMode: "none" });
+		(chatStore as { pendingQuestion: unknown }).pendingQuestion = null;
+
+		// Return to A after the backend already aborted its parked turn (no live
+		// stream and no server-persisted pendingQuestion).
+		mocks.getSession.mockResolvedValue({ ...session("a.jsonl"), pendingQuestion: null });
+		mocks.getChatStatus.mockResolvedValue({ found: false });
+		await store.openSession("a.jsonl", { historyMode: "none" });
+		expect(mocks.chatRestorePendingQuestion).not.toHaveBeenCalled();
+	});
+
+	it("ignores stale createSessionWith completion after user navigates elsewhere", async () => {
+		let resolveCreate!: (value: { id: string; active: boolean; workspaceId: string }) => void;
+		mocks.createSession.mockImplementationOnce(
+			() => new Promise((resolve) => { resolveCreate = resolve; }),
+		);
+		mocks.getSession.mockResolvedValue(session("existing.jsonl"));
+		const store = new SessionsStoreImpl();
+		const pendingCreate = store.createSessionWith({ workspaceId: "workspace-1" });
+		await Promise.resolve();
+
+		await store.openSession("existing.jsonl", { historyMode: "none" });
+		resolveCreate({ id: "new.jsonl", active: false, workspaceId: "workspace-1" });
+		const createdId = await pendingCreate;
+
+		expect(createdId).toBeNull();
+		expect(store.currentSessionId).toBe("existing.jsonl");
 	});
 });

@@ -1,6 +1,6 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { chatStore } from "../../stores/chat-store.js";
-import type { ChatMessage } from "../../types/chat.js";
+import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { PermissionDialog } from "../PermissionDialog.js";
@@ -17,6 +17,10 @@ export interface SettledAssistantBubbleProps {
 	onOpenSkill?: (skillName: string) => void;
 	showRetry: boolean;
 	showActions: boolean;
+	resumedQuestionTurn?: boolean;
+	interruptedAt?: string | number;
+	prependedTraceSteps?: ChatTraceStep[];
+	cancelledQuestions?: CancelledQuestion[];
 	answeredQuestionnaires?: AnsweredQuestionnaireView[];
 	resultContent?: ReactNode;
 	onRetry?: () => void;
@@ -34,10 +38,16 @@ export interface SettledAssistantBubbleProps {
 export function ActiveAssistantTurn({
 	isLive,
 	settled,
+	liveInterruptedAt,
+	livePrependedTraceSteps,
+	liveAnsweredQuestionnaires,
 	onOpenSkill,
 }: {
 	isLive: boolean;
 	settled: SettledAssistantBubbleProps | null;
+	liveInterruptedAt?: string | number;
+	livePrependedTraceSteps?: ChatTraceStep[];
+	liveAnsweredQuestionnaires?: AnsweredQuestionnaireView[];
 	onOpenSkill?: (skillName: string) => void;
 }) {
 	const stream = useStoreSnapshot(chatStore, () => ({
@@ -93,15 +103,22 @@ export function ActiveAssistantTurn({
 		};
 	}, [effectiveStream]);
 
-	const pendingQuestion = useLiveSource && effectiveStream?.pendingQuestion
+	const activeQuestion = useLiveSource ? effectiveStream?.pendingQuestion : stream.pendingQuestion;
+	const pendingQuestion = activeQuestion
 		? {
-			questionId: effectiveStream.pendingQuestion.questionId,
-			card: <QuestionDialog pending={effectiveStream.pendingQuestion} />,
+			questionId: activeQuestion.questionId,
+			restored: activeQuestion.restored,
+			card: <QuestionDialog pending={activeQuestion} />,
 		}
 		: undefined;
 	const permissionCard = useLiveSource && effectiveStream?.pendingPermission
 		? <PermissionDialog pending={effectiveStream.pendingPermission} />
 		: undefined;
+
+	const combinedLiveQuestionnaires = useMemo(() => {
+		if (!liveAnsweredQuestionnaires?.length) return liveQuestionnaires;
+		return [...liveAnsweredQuestionnaires, ...liveQuestionnaires];
+	}, [liveAnsweredQuestionnaires, liveQuestionnaires]);
 
 	const message = useLiveSource ? liveMessage : settled?.message ?? null;
 	if (!message) return null;
@@ -117,13 +134,19 @@ export function ActiveAssistantTurn({
 				animateEntry={useLiveSource}
 				liveBodies
 				isStreaming={isLive}
+				isQueued={useLiveSource && effectiveStream?.streamingStartedAt === null}
 				showChannel={!isLive && Boolean(settled?.showChannel)}
 				resolveAttachmentUrl={settled?.resolveAttachmentUrl}
 				onOpenAttachment={settled?.onOpenAttachment}
 				onOpenSkill={settled?.onOpenSkill ?? onOpenSkill}
 				showRetry={!isLive && Boolean(settled?.showRetry)}
 				showActions={!isLive && Boolean(settled?.showActions)}
-				answeredQuestionnaires={useLiveSource ? liveQuestionnaires : settled?.answeredQuestionnaires}
+				restoredQuestionContext={!isLive && Boolean(settled?.cancelledQuestions?.length)}
+				resumedQuestionTurn={settled?.resumedQuestionTurn}
+				interruptedAt={useLiveSource ? liveInterruptedAt : settled?.interruptedAt}
+				prependedTraceSteps={useLiveSource ? livePrependedTraceSteps : settled?.prependedTraceSteps}
+				cancelledQuestions={!isLive ? settled?.cancelledQuestions : undefined}
+				answeredQuestionnaires={useLiveSource ? combinedLiveQuestionnaires : settled?.answeredQuestionnaires}
 				pendingQuestion={pendingQuestion}
 				trailingCard={permissionCard}
 				resultContent={!isLive ? settled?.resultContent : undefined}

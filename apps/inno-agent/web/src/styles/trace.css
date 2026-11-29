@@ -1,0 +1,893 @@
+.inno-message {
+	min-width: 0;
+	max-width: 100%;
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-message details,
+.inno-message summary,
+.inno-message pre,
+.inno-message code {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.inno-message pre,
+.inno-message code {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.inno-message pre {
+	overflow-x: auto;
+	white-space: pre-wrap;
+}
+
+.inno-message-wrap {
+	margin-bottom: 30px;
+}
+
+.inno-message.inno-assistant-message {
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	margin-bottom: 30px;
+}
+
+/* Keep the live trace and the persisted assistant trace in the same full
+   conversation lane. The completed turn must not shrink into the old
+   assistant max-width/padding while the live trace is being replaced. */
+.inno-trace-shell {
+	width: 100%;
+	min-width: 0;
+}
+
+/* The live trace is replaced by the persisted assistant bubble when a turn
+   finishes. Reserve the persisted bubble's action-row spacing up front so
+   that transition does not change scrollHeight or move the scrollbar thumb. */
+.inno-trace-shell-live {
+	margin-bottom: 30px;
+}
+
+.inno-trace-assistant-message {
+	width: 100%;
+	max-width: none !important;
+	padding: 0 !important;
+}
+
+/* PI process timeline: process rows group into bordered steps cards while
+   assistant text keeps its normal body position between cards. */
+.inno-trace-timeline {
+	width: 100%;
+	min-width: 0;
+	/* Keep bottom margin compact (8px) so trailing document cards and the
+	   message action bar sit close to the final prose paragraph. */
+	margin: 4px 0 8px;
+	color: var(--inno-text-muted);
+	font-size: 13px;
+}
+
+.inno-trace-settled-header {
+	position: relative;
+	padding-bottom: 8px;
+	margin-bottom: 8px;
+}
+
+/* Sweep the settled divider left-to-right on GPU-composited transform: scaleX
+   (zero layout/paint cost). Wait 140ms so the outer collapsible exposes the
+   bottom edge before the line starts drawing; persisted history mounts directly
+   in data-state="open" so only a live-to-settled transition sweeps the line. */
+.inno-trace-settled-header::after {
+	content: "";
+	position: absolute;
+	inset-inline: 0;
+	bottom: 0;
+	height: 1px;
+	background: color-mix(in srgb, var(--inno-border) 85%, transparent);
+	transform-origin: left center;
+	transform: scaleX(0);
+	opacity: 0;
+	transition:
+		transform 450ms var(--inno-ease-in-out) 140ms,
+		opacity var(--inno-dur-ui) var(--inno-ease-out) 140ms;
+}
+
+.inno-ui-collapsible[data-state="open"] .inno-trace-settled-header::after {
+	transform: scaleX(1);
+	opacity: 1;
+}
+
+.inno-trace-work-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 3px 0;
+	color: var(--inno-text-subtle);
+	font-size: var(--text-sm);
+	line-height: 1.55;
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-trace-settled-header > .inno-trace-work-status {
+	margin: 0;
+	padding: 2px 0;
+	transform: translateY(-2px);
+	transition: transform var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-collapsible[data-state="open"] .inno-trace-settled-header > .inno-trace-work-status {
+	transform: translateY(0);
+}
+
+/* Bottom running indicator (ZCode ChatLoading slot): sits below all live
+   work rows and prose, keeping the top clean while streaming. */
+.inno-trace-live-footer {
+	display: flex;
+	width: fit-content;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	margin-top: 8px;
+	padding: 3px 0;
+	color: var(--inno-text-subtle);
+	font-size: var(--text-sm);
+	line-height: 20px;
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-trace-work-duration {
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Shared flicker-free collapsible using native CSS grid-template-rows. */
+.inno-ui-collapsible {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	min-width: 0;
+	transition:
+		grid-template-rows var(--inno-dur-modal) var(--inno-ease-in-out),
+		opacity var(--inno-dur-modal) var(--inno-ease-in-out);
+}
+
+.inno-ui-collapsible--ui {
+	transition:
+		grid-template-rows var(--inno-dur-ui) var(--inno-ease-in-out),
+		opacity var(--inno-dur-ui) var(--inno-ease-in-out);
+}
+
+.inno-ui-collapsible[data-state="open"] {
+	grid-template-rows: 1fr;
+	opacity: 1;
+}
+
+/* flow-root traps child vertical margins inside the measured 1fr track so
+   collapsing to 0fr never flashes or jumps on the first/last frame. */
+.inno-ui-collapsible-inner {
+	display: flow-root;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.inno-trace-collapsible {
+	min-width: 0;
+}
+
+.inno-trace-collapsible-inner {
+	display: flow-root;
+	min-width: 0;
+}
+
+.inno-trace-working-logo {
+	display: block;
+	flex: none;
+	/* Exact 126:96 (1.3125) aspect ratio at an even 16px height inside the 20px
+	   integer line-height so the mark stays subpixel-free and aligned with text. */
+	width: 21px;
+	height: 16px;
+	color: var(--inno-text);
+	/* Isolate SMIL particle repaints from surrounding streaming text layers. */
+	contain: layout style paint;
+	transform: translateZ(0);
+}
+
+/* WorkBuddy-style completed header: plain tertiary text + a 12px chevron,
+   no card. The whole line is the click target. */
+.inno-trace-process-toggle {
+	width: fit-content;
+	max-width: 100%;
+	margin: 0 0 4px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+	user-select: none;
+	transition: color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-trace-process-toggle:hover {
+	color: var(--inno-text);
+}
+
+.inno-trace-process-toggle:focus-visible {
+	outline: none;
+	border-radius: 4px;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-trace-process-toggle > .inno-trace-chevron {
+	margin-left: 0;
+}
+
+.inno-trace-list {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* The ordered trace flow contains both process rows and ordinary assistant
+   Markdown blocks. Avoid flex gap here so collapsing process rows to 0fr
+   never leaves a lingering gap that jumps on unmount. */
+.inno-trace-flow {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.inno-trace-body {
+	min-width: 0;
+	max-width: 100%;
+	margin: 4px 0 12px;
+	color: var(--inno-text);
+	font-size: 13px;
+	line-height: 1.625;
+}
+
+/* Flex .inno-trace-flow disables margin collapsing; zero out the final body's
+   bottom margin so it does not stack with .inno-trace-timeline's margin and
+   push document cards / timestamps away from the prose. */
+.inno-trace-flow > .inno-trace-body:last-child,
+.inno-trace-fallback-body > .inno-trace-body:last-child {
+	margin-bottom: 0;
+}
+
+/* Give the first body block after process rows or collapsed runs a readable gap. */
+.inno-trace-row + .inno-trace-body,
+.inno-trace-run + .inno-trace-body,
+.inno-trace-collapsible + .inno-trace-body {
+	margin-top: 10px;
+}
+
+.inno-trace-fallback-body {
+	display: contents;
+}
+
+.inno-trace-questionnaire {
+	min-width: 0;
+	margin: 8px 0 16px;
+}
+
+/* A parked questionnaire is the last item above its reminder. */
+.inno-trace-questionnaire--pending {
+	margin-bottom: 0;
+}
+
+/* Compact, refined typography for <markdown-block> inside questionnaire cards.
+   mini-lit's .markdown-content injects larger base font sizes and paragraph
+   margins that otherwise bloat option rows and misalign radio/checkbox marks. */
+.inno-question-card markdown-block.markdown-content {
+	font-size: inherit;
+	line-height: 1.45;
+	color: inherit;
+}
+
+.inno-question-card .inno-question-prompt.markdown-content {
+	font-size: var(--text-sm);
+	line-height: 1.45;
+}
+
+.inno-question-card .inno-question-option-label.markdown-content {
+	font-size: var(--text-sm);
+	line-height: 1.35;
+}
+
+.inno-question-card .inno-question-option-desc.markdown-content {
+	font-size: var(--text-xs);
+	line-height: 1.4;
+}
+
+.inno-question-card markdown-block.markdown-content p {
+	margin: 0;
+}
+
+.inno-question-card markdown-block.markdown-content p + p {
+	margin-top: 4px;
+}
+
+.inno-question-card markdown-block.markdown-content code {
+	font-size: 0.9em;
+	padding: 0.5px 4px;
+	border-radius: 4px;
+	background: var(--inno-surface-muted);
+}
+
+.inno-question-option:has(input:focus-visible) {
+	box-shadow: var(--inno-ring);
+}
+
+.inno-question-card-header--collapsible {
+	border-radius: 8px 8px 0 0;
+}
+
+.inno-question-card-header--collapsible .inno-ui-button {
+	border-radius: 8px 8px 0 0;
+}
+
+.inno-question-card-header .inno-question-collapse-icon {
+	width: 16px;
+	min-width: 16px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0;
+	border-radius: 4px;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger {
+	min-width: 22px;
+	min-height: 22px;
+	padding: 0 6px;
+	justify-content: center;
+	border-radius: 6px;
+	font-size: 12px;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+	font-weight: 600;
+}
+
+/* Flat process lines (WorkBuddy anatomy): a light-gray one-liner with a 14px
+   leading icon. No cards, borders or inner scroll window; prose keeps its
+   normal body position between lines. */
+.inno-trace-row,
+.inno-trace-run {
+	/* Contain the expanded body's bottom margin and own vertical spacing
+	   inside the row so collapsed wrappers collapse to strict 0px. */
+	display: flow-root;
+	min-width: 0;
+	padding-block: 1px;
+}
+
+.inno-trace-run-scroll {
+	max-height: 280px;
+	overflow-y: auto;
+	min-width: 0;
+	padding-top: 4px;
+}
+
+/* Single shared vertical guide rail for consecutive process runs:
+   aligns under the 14px header icon center (7px) while preserving every
+   member row's leading icon and consistent 2px vertical rhythm. */
+.inno-trace-run-members {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	margin-left: 7px;
+	padding: 2px 0 4px 14px;
+}
+
+.inno-trace-run-members::before {
+	content: "";
+	position: absolute;
+	inset-block: 2px;
+	left: 0;
+	border-left: 1px solid var(--inno-border);
+}
+
+.inno-trace-run-members .inno-trace-row-details {
+	margin: 2px 0 8px 7px;
+	padding: 2px 0 2px 14px;
+}
+
+.inno-trace-roll,
+.inno-trace-roll-static {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	vertical-align: middle;
+}
+
+.inno-trace-roll-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.inno-trace-run-preview {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.inno-trace-run-preview-line {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.inno-trace-streaming-line {
+	flex: 1 1 0%;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	color: var(--inno-text-subtle);
+	opacity: 0.78;
+}
+
+.inno-trace-streaming-text {
+	display: inline-block;
+	min-width: max-content;
+}
+
+.inno-trace-row.is-system {
+	color: var(--inno-text-subtle);
+	font-size: 12px;
+}
+
+.inno-trace-row.is-error {
+	color: var(--inno-danger);
+}
+
+.inno-trace-row-toggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: fit-content;
+	max-width: 100%;
+	min-width: 0;
+	padding: 3px 0;
+	border: 0;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font: inherit;
+	line-height: 1.55;
+	text-align: left;
+	cursor: pointer;
+}
+
+.inno-trace-row-toggle:hover {
+	color: var(--inno-text);
+}
+
+.inno-trace-row-toggle:focus-visible {
+	outline: none;
+	border-radius: 4px;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-trace-icon,
+.inno-trace-status,
+.inno-trace-chevron {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+}
+
+.inno-trace-icon {
+	width: 14px;
+	color: inherit;
+}
+
+.inno-trace-row.is-error .inno-trace-icon,
+.inno-trace-row.is-error .inno-trace-status {
+	color: var(--inno-danger);
+}
+
+.inno-trace-row-title {
+	position: relative;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+.inno-trace-row-title.is-fixed-label {
+	flex: 0 0 auto;
+}
+
+/* Merged summary lines can be long; WorkBuddy caps them at 520px. */
+.inno-trace-run .inno-trace-row-title {
+	max-width: 520px;
+}
+
+.inno-trace-status {
+	margin-left: 2px;
+	color: var(--inno-success);
+}
+
+.inno-trace-status.preparing,
+.inno-trace-status.running,
+.inno-trace-status.waiting,
+.inno-trace-status.active {
+	color: var(--inno-accent);
+}
+
+.inno-trace-chevron {
+	color: var(--inno-text-subtle);
+	transition: transform var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-trace-chevron.is-open {
+	transform: rotate(90deg);
+}
+
+/* One-liner chevrons appear on hover/focus or while open; the completed
+   header (process toggle) always shows its own. Touch has no hover. */
+.inno-trace-row-toggle > .inno-trace-chevron {
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-trace-row-toggle:hover > .inno-trace-chevron,
+.inno-trace-row-toggle:focus-visible > .inno-trace-chevron,
+.inno-trace-row-toggle[aria-expanded="true"] > .inno-trace-chevron {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.inno-trace-row-toggle > .inno-trace-chevron {
+		opacity: 1;
+	}
+}
+
+.inno-trace-row-details {
+	display: block;
+	min-width: 0;
+	margin: 0 0 12px 7px;
+	padding: 4px 0 4px 14px;
+	border-left: 1px solid var(--inno-border);
+	color: var(--inno-text-muted);
+	font-size: var(--text-xs);
+	line-height: 1.7;
+	overflow-anchor: none;
+}
+
+.inno-trace-error-details,
+.inno-trace-payload {
+	max-height: 320px;
+	margin: 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+	font-size: var(--text-xs);
+	line-height: 1.6;
+}
+
+.inno-trace-readable {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--inno-text-muted);
+}
+
+.inno-trace-readable.is-clipped {
+	max-height: 13.6em; /* Eight lines at the detail body's 1.7 line height. */
+	overflow: hidden;
+}
+
+.inno-trace-thinking-scroll {
+	max-height: 240px;
+	overflow-y: auto;
+	min-width: 0;
+}
+
+.inno-trace-thinking {
+	white-space: normal;
+}
+
+.inno-trace-thinking pre {
+	overflow-x: auto;
+	padding: 8px;
+	border-radius: var(--inno-content-radius);
+	background: var(--inno-content-code-surface);
+}
+
+.inno-trace-thinking.is-live-plain {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.inno-trace-raw-collapse-pad {
+	padding-top: 8px;
+}
+
+.inno-trace-row-details .inno-markdown {
+	font-size: inherit;
+	line-height: inherit;
+	color: inherit;
+}
+
+/* Expanded process details use the compact scale, including Markdown
+   headings that would otherwise grow larger than the work status above. */
+.inno-trace-row-details .inno-markdown :where(h1, h2, h3, h4, h5, h6, .katex) {
+	font-size: inherit;
+}
+
+.inno-trace-text-preview > .inno-ui-button {
+	margin-top: 8px;
+}
+
+.inno-trace-tool-details {
+	display: grid;
+	gap: 12px;
+	min-width: 0;
+}
+
+.inno-trace-tool-details.has-error .inno-trace-readable,
+.inno-trace-tool-details.has-error > div > .inno-trace-detail-label {
+	color: var(--inno-danger);
+}
+
+.inno-trace-raw-disclosure,
+.inno-trace-raw-toolbar,
+.inno-trace-raw-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.inno-trace-raw-disclosure,
+.inno-trace-raw-toolbar {
+	flex-wrap: wrap;
+}
+
+.inno-trace-tool-name {
+	color: var(--inno-text-subtle);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+}
+
+.inno-trace-raw-panel {
+	min-width: 0;
+	overflow: hidden;
+	border: 1px solid var(--inno-border);
+	border-radius: var(--radius-lg);
+	background: var(--inno-surface-muted);
+}
+
+.inno-trace-raw-toolbar {
+	justify-content: space-between;
+	padding: 4px 8px;
+	border-bottom: 1px solid var(--inno-border);
+}
+
+.inno-trace-raw-actions {
+	margin-left: auto;
+}
+
+.inno-trace-raw-panel .inno-trace-payload {
+	margin: 0;
+	padding: 12px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+
+.inno-trace-payload.is-expanded {
+	max-height: none;
+}
+
+.inno-trace-copy-status {
+	display: block;
+	padding: 4px 12px;
+	font-size: var(--text-xs);
+	color: var(--inno-text-muted);
+}
+
+.inno-trace-detail-block + .inno-trace-detail-block {
+	margin-top: 10px;
+}
+
+.inno-trace-detail-label {
+	display: inline-block;
+	margin-right: 8px;
+	color: var(--inno-text-subtle);
+	font-size: var(--text-xs);
+}
+
+.inno-trace-payload {
+	margin-top: 4px;
+	padding: 7px 8px;
+	border: 1px solid var(--inno-border);
+	border-radius: 4px;
+	background: var(--inno-surface-muted);
+}
+
+.inno-trace-change-list {
+	margin: 4px 0 0;
+	padding-left: 18px;
+	overflow-wrap: anywhere;
+}
+
+.inno-trace-skill-details,
+.inno-trace-system-details {
+	display: grid;
+	gap: 4px;
+}
+
+.inno-trace-open-skill {
+	justify-self: start;
+	margin-top: 6px;
+	padding: 3px 7px;
+	border: 1px solid var(--inno-border);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--inno-accent);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.inno-trace-open-skill:hover {
+	background: var(--inno-accent-soft);
+}
+
+.inno-trace-empty {
+	color: var(--inno-text-subtle);
+	font-size: 11px;
+}
+
+.inno-trace-spinner {
+	animation: inno-trace-spin 1s linear infinite;
+}
+
+.inno-trace-row-title.is-shimmering,
+.inno-trace-live-label.is-shimmering {
+	/* Keep the real labels opaque. The moving highlight only covers the
+	   active title span below, so details never shimmer or disappear. */
+	color: var(--inno-text-muted);
+	-webkit-text-fill-color: currentColor;
+}
+
+.inno-trace-title-shimmer-target {
+	position: relative;
+	display: inline-block;
+}
+
+.inno-trace-title-shimmer-target.is-full-line {
+	display: block;
+	max-width: 100%;
+	white-space: inherit;
+	overflow-wrap: inherit;
+	word-break: inherit;
+}
+
+.inno-trace-title-shimmer {
+	display: block;
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	color: transparent;
+	/* High-contrast highlight sweep: light theme washes muted text toward surface
+	   brightness (--inno-background); dark theme sweeps bright --inno-text highlight. */
+	background-image: linear-gradient(105deg,
+		transparent 30%,
+		color-mix(in srgb, var(--inno-background) 78%, transparent) 50%,
+		transparent 70%);
+	background-position: 140% 0;
+	background-size: 240% 100%;
+	background-repeat: no-repeat;
+	background-clip: text;
+	-webkit-background-clip: text;
+	-webkit-text-fill-color: transparent;
+	font: inherit;
+	line-height: inherit;
+	white-space: inherit;
+	overflow-wrap: inherit;
+	word-break: inherit;
+	will-change: background-position;
+	animation: inno-trace-shimmer 2.4s linear infinite;
+}
+
+:root[data-theme="dark"] .inno-trace-title-shimmer {
+	background-image: linear-gradient(105deg,
+		transparent 30%,
+		color-mix(in srgb, var(--inno-text) 85%, transparent) 50%,
+		transparent 70%);
+}
+
+.inno-latest-row {
+	position: absolute;
+	inset-inline: 0;
+	bottom: calc(100% + 12px);
+	z-index: 4;
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+}
+
+.inno-latest-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid var(--inno-border);
+	border-radius: 999px;
+	background: var(--inno-surface);
+	box-shadow: var(--inno-shadow-soft);
+	color: var(--inno-text-muted);
+	pointer-events: auto;
+	cursor: pointer;
+	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-latest-button:hover {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+@keyframes inno-trace-spin {
+	to { transform: rotate(360deg); }
+}
+
+@keyframes inno-trace-shimmer {
+	0% { background-position: 140% 0; }
+	65%, 100% { background-position: -140% 0; }
+}
+
+@keyframes inno-mermaid-loading-spin {
+	to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes inno-mermaid-loading-shimmer {
+	0%, 8% { background-position: 140% 0; }
+	88%, 100% { background-position: -140% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-ui-collapsible,
+	.inno-ui-collapsible--ui,
+	.inno-trace-settled-header::after,
+	.inno-trace-settled-header > .inno-trace-work-status {
+		transition: none;
+	}
+	.inno-trace-spinner,
+	.inno-trace-title-shimmer,
+	.inno-mermaid-suspense-placeholder::before,
+	.inno-mermaid-suspense-placeholder::after {
+		animation: none;
+	}
+	.inno-trace-row-title.is-shimmering {
+		color: var(--inno-accent);
+	}
+	.inno-trace-title-shimmer {
+		background: none;
+	}
+}
+

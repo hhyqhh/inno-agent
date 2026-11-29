@@ -1,3 +1,4 @@
+export * from "./Collapsible.js";
 export * from "./ContextMenu.js";
 export * from "./Button.js";
 export * from "./Dialog.js";

@@ -10,6 +10,8 @@ import {
 	DropdownMenuTrigger,
 	Spinner,
 	IconButton,
+	Popover,
+	PopoverAnchor,
 	Tooltip,
 } from "../ui/index.js";
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -431,8 +433,9 @@ export function ChatComposer({
 			onDropCapture={handleComposerDrop}
 			onDrop={handleComposerDrop}
 		>
+			<Popover open={Boolean(slashPalette)}>
+			<PopoverAnchor asChild>
 			<div className={`inno-composer-card relative p-2 ${osFileDragOver ? "is-osfile-over" : ""}`}>
-				{slashPalette}
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
 				{renderComposerAttachments()}
@@ -530,6 +533,9 @@ export function ChatComposer({
 					</div>
 				</div>
 			</div>
+			</PopoverAnchor>
+			{slashPalette}
+			</Popover>
 			{conversationMode ? null : (
 				<div className="inno-composer-subrow">
 					{workspaceControl}

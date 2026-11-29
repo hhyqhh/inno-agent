@@ -233,8 +233,10 @@ describe("chat welcome shortcuts", () => {
 		expect(viewport).toBeTruthy();
 		expect(viewport?.className).toContain("overflow-hidden");
 		expect(viewport?.className).not.toContain("overflow-y-auto");
+		expect(viewport?.querySelector(".inno-home-board.inno-scroll-bottom-fade")).toBeTruthy();
 
-		const appCss = await readFile("apps/inno-agent/web/src/app.css", "utf8");
+		const { readAppCss } = await import("../../read-app-css.test-helper.js");
+		const appCss = await readAppCss();
 		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
 		const welcomeLayout = appCss.match(/\.inno-chat-welcome-layout\s*\{([^}]*)\}/)?.[1] ?? "";
 		const welcomeLayoutWithShortcuts = homeCss.match(/\.inno-chat-welcome-layout:has\(\.inno-home-shortcuts\)\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -243,8 +245,10 @@ describe("chat welcome shortcuts", () => {
 		expect(welcomeLayout).toContain("min-height: 0");
 		expect(welcomeLayout).not.toContain("480px");
 		expect(welcomeLayoutWithShortcuts).toContain("padding-top:");
+		expect(welcomeLayoutWithShortcuts).toContain("padding-bottom: 0;");
 		expect(welcomeLayoutWithShortcuts).toContain("min-height: 0");
 		expect(board).toContain("min-height: 0");
 		expect(board).toContain("overflow-y: auto");
+		expect(board).toContain("padding: 2px 4px var(--inno-scroll-bottom-fade-size);");
 	});
 });

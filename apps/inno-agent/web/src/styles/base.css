@@ -1,0 +1,228 @@
+.inno-scroll-bottom-fade {
+	--inno-scroll-bottom-fade-size: 24px;
+	scroll-padding-block-end: var(--inno-scroll-bottom-fade-size);
+	/* Fade into the panel surface. Scroll-end padding lets the last row clear the fade. */
+	mask-image: linear-gradient(to bottom, var(--inno-text) calc(100% - var(--inno-scroll-bottom-fade-size)), transparent);
+}
+
+.inno-scroll-bottom-fade:focus-visible,
+.inno-scroll-bottom-fade:has(:focus-visible) {
+	mask-image: none;
+}
+
+:root {
+	/* Typography follows one UI track, as in Cherry Studio: 12/14/16/18px
+	   with stable line-height and weight tokens. Keep a CJK-first stack for
+	   Chinese Windows so Latin and Han glyphs use compatible UI metrics. */
+	--inno-font-family-body: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+	--inno-font-family-heading: var(--inno-font-family-body);
+	--inno-font-size-body-xs: 0.75rem;
+	--inno-font-size-body-sm: 0.875rem;
+	--inno-font-size-body-md: 1rem;
+	--inno-font-size-body-lg: 1.125rem;
+	--inno-line-height-body-xs: 1.25rem;
+	--inno-line-height-body-sm: 1.5rem;
+	--inno-line-height-body-md: 1.5rem;
+	--inno-line-height-body-lg: 1.75rem;
+	--inno-font-weight-regular: 400;
+	--inno-font-weight-medium: 500;
+	--inno-font-weight-bold: 700;
+
+	/* Route Tailwind's common text utilities through the same scale. */
+	--font-sans: var(--inno-font-family-body);
+	--default-font-family: var(--inno-font-family-body);
+	--text-xs: var(--inno-font-size-body-xs);
+	--text-xs--line-height: var(--inno-line-height-body-xs);
+	--text-sm: var(--inno-font-size-body-sm);
+	--text-sm--line-height: var(--inno-line-height-body-sm);
+	--text-base: var(--inno-font-size-body-md);
+	--text-base--line-height: var(--inno-line-height-body-md);
+	--text-lg: var(--inno-font-size-body-lg);
+	--text-lg--line-height: var(--inno-line-height-body-lg);
+
+	--inno-background: #ffffff;
+	--inno-surface: #ffffff;
+	--inno-surface-muted: #f1f4f9;
+	--inno-surface-raised: #fbfcfe;
+	--inno-sidebar-bg: #f8fafd;
+	--inno-sidebar-expanded-bg: #f8fafd;
+	--inno-sidebar-preview-bg: #f5f7fa;
+	--inno-sidebar-active: #dde3ea;
+	--inno-chat-bg: #ffffff;
+	--inno-window-chrome-bg: #f8fafd;
+	--inno-workspace-bg: #f8fafd;
+	--inno-workspace-chrome: #f1f4f9;
+	--inno-border: #e5e9f0;
+	--inno-border-strong: #d5dae2;
+	--inno-text: #1f1f1f;
+	--inno-text-muted: #444746;
+	--inno-text-subtle: #5f6368;
+	--inno-accent: #0b57d0;
+	--inno-accent-soft: #e8f0fe;
+	--inno-tech: #0b57d0;
+	--inno-success: #137333;
+	--inno-warning: #b06000;
+	--inno-danger: #c5221f;
+	--inno-workspace-width: 520px;
+	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
+	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
+	--inno-selection-bg: rgba(11, 87, 208, 0.12);
+	--inno-grid-color: rgba(31, 35, 40, 0.025);
+
+	/* Brand & decorative tokens (InnoSpark harness design language) */
+	--inno-brand-1: #6b93ff;
+	--inno-brand-2: #584cff;
+	--inno-user-bubble-bg: #e9eef6;
+	--inno-card-bg: #ffffff;
+	--inno-chip-bg: #f1f4f9;
+	/* Solid action buttons use a neutral contrast instead of the accent blue. */
+	--inno-primary-bg: #1f1f1f;
+	--inno-primary-fg: #ffffff;
+	--inno-primary-bg-hover: #000000;
+	/* Send button: near-black circle in light, inverted in dark. */
+	--inno-send-bg: #1f1f1f;
+	--inno-send-fg: #ffffff;
+	--inno-send-bg-hover: #000000;
+	--inno-shadow-composer: 0 1px 3px rgba(60, 64, 67, 0.18), 0 4px 12px rgba(60, 64, 67, 0.10);
+	--inno-window-chrome-height: 40px;
+	--inno-window-chrome-control-left: 80px;
+	--inno-window-chrome-control-size: 30px;
+	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2 + 5px);
+	--inno-window-chrome-title-inset: 136px;
+
+	/* Transition tokens — custom cubic-bezier per Emil's design engineering.
+	   `ease`/`ease-in` feel sluggish; these give punchy, responsive motion. */
+	--inno-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--inno-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--inno-dur-fast: 120ms;
+	--inno-dur-ui: 160ms;
+	--inno-dur-modal: 220ms;
+
+	/* Semantic state colors — derive from the palette above via color-mix so
+	   they adapt to every theme automatically. No per-theme overrides needed. */
+	--inno-danger-bg: color-mix(in srgb, var(--inno-danger) 10%, transparent);
+	--inno-danger-border: color-mix(in srgb, var(--inno-danger) 22%, transparent);
+	--inno-success-bg: color-mix(in srgb, var(--inno-success) 10%, transparent);
+	--inno-success-border: color-mix(in srgb, var(--inno-success) 22%, transparent);
+	--inno-warning-bg: color-mix(in srgb, var(--inno-warning) 12%, transparent);
+	--inno-warning-border: color-mix(in srgb, var(--inno-warning) 22%, transparent);
+	--inno-focus-border: var(--inno-border-strong);
+
+	color: var(--inno-text);
+	background: var(--inno-background);
+	font-synthesis-weight: none;
+	text-rendering: optimizeLegibility;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	min-width: 320px;
+	height: 100%;
+	overflow: hidden;
+	background: var(--inno-background);
+}
+
+#root {
+	height: 100%;
+	overflow: hidden;
+}
+
+body {
+	font-family: var(--inno-font-family-body);
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: var(--inno-line-height-body-sm);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+	font-family: var(--inno-font-family-heading);
+}
+
+/* Native controls should inherit the UI face, but this reset must stay in the
+   base layer so component-level text-xs/text-sm utilities can override it. */
+@layer base {
+	button,
+	input,
+	textarea,
+	select {
+		font: inherit;
+	}
+
+	/* Native buttons and custom action roles otherwise keep the browser's arrow
+	   unless a page supplies a cursor. The base layer and zero specificity let
+	   drag/resize utilities, busy and disabled controls retain their own rules. */
+	:where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary, a[href]):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled])) {
+		cursor: pointer;
+	}
+}
+
+button {
+	-webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+summary:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+:root[data-inno-input-modality="pointer"] button:focus-visible,
+:root[data-inno-input-modality="pointer"] summary:focus-visible {
+	outline: none;
+	box-shadow: none;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+	border-color: var(--inno-border-strong);
+	outline: none;
+	box-shadow: none;
+}
+
+::selection {
+	background: var(--inno-selection-bg, rgba(37, 99, 235, 0.16));
+}
+
+/* React-native model-response renderer. Streamdown uses shadcn-compatible
+   semantic tokens; keep them local so the rest of Inno's theme system stays
+   authoritative and every built-in toolbar follows the selected theme. */
+.inno-markdown {
+	--background: var(--inno-surface);
+	--foreground: var(--inno-text);
+	--card: var(--inno-surface-raised);
+	--card-foreground: var(--inno-text);
+	--popover: var(--inno-surface-raised);
+	--popover-foreground: var(--inno-text);
+	--muted: var(--inno-surface-muted);
+	--muted-foreground: var(--inno-text-muted);
+	--sidebar: var(--inno-surface-muted);
+	--sidebar-foreground: var(--inno-text);
+	--border: var(--inno-border);
+	--input: var(--inno-border);
+	--primary: var(--inno-accent);
+	--primary-foreground: var(--inno-surface);
+	--accent: var(--inno-accent-soft);
+	--accent-foreground: var(--inno-text);
+	--destructive: var(--inno-danger);
+	--radius: 0.55rem;
+	min-width: 0;
+	max-width: 100%;
+	color: var(--inno-text);
+	font-size: inherit;
+	line-height: 1.72;
+	overflow-wrap: anywhere;
+}
+

@@ -19,28 +19,33 @@ function DetailPayload({ label, value }: { label: string; value: unknown }) {
 	);
 }
 
-/** Measure wrapping as well as newlines so narrow chat columns also get a
- * full-text action. Re-measure streaming text without pinning its height. */
-function TraceTextPreview({ text, thinking = false, t }: { text: string; thinking?: boolean; t: TFunction }) {
+const TOOL_PREVIEW_MAX_CHARS = 2048;
+
+function TraceTextPreview({ text, t }: { text: string; t: TFunction }) {
 	const id = useId();
 	const body = useRef<HTMLDivElement>(null);
 	const [expanded, setExpanded] = useState(false);
 	const [overflows, setOverflows] = useState(false);
+	// A clipped element still lays out every line. Mount only the preview of
+	// large tool output until the user explicitly requests the full result.
+	const truncated = text.length > TOOL_PREVIEW_MAX_CHARS;
+	const content = truncated && !expanded ? `${text.slice(0, TOOL_PREVIEW_MAX_CHARS)}…` : text;
 	useLayoutEffect(() => {
 		const element = body.current;
-		if (!element || expanded) return;
+		if (!element || expanded || truncated) return;
 		const measure = () => setOverflows(element.scrollHeight > element.clientHeight + 1);
 		measure();
+		if (typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(measure);
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, [text, expanded]);
+	}, [text, expanded, truncated]);
 	return (
 		<div className="inno-trace-text-preview">
-			<div ref={body} id={id} className={`inno-trace-readable ${thinking ? "inno-trace-thinking" : ""} ${expanded ? "is-expanded" : "is-clipped"}`}>
-				{thinking ? <MarkdownArtifact content={text} compact /> : text}
+			<div ref={body} id={id} className={`inno-trace-readable ${expanded ? "is-expanded" : "is-clipped"}`}>
+				{content}
 			</div>
-			{overflows || expanded ? (
+			{truncated || overflows || expanded ? (
 				<Button variant="ghost" size="xs" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
 					{expanded ? t("chat.trace.details.collapseText", "收起全文") : t("chat.trace.details.expandText", "展开全文")}
 				</Button>
@@ -53,9 +58,9 @@ function TraceTextPreview({ text, thinking = false, t }: { text: string; thinkin
  * ZCode-aligned thinking body:
  * - Max-height scroll viewport with bottom-following auto-scroll and top/bottom
  *   24px fade mask.
- * - Renders plain pre-wrap text while streaming (avoiding per-chunk Markdown
- *   reparse jank), then renders MarkdownArtifact once settled to satisfy
- *   design.md's Markdown semantics requirement.
+ * - Uses plain text while streaming. Settled Markdown retains paragraphs and
+ *   code fences with plain code, since highlighting every fence blocked opening
+ *   the detail in Chromium profiles of long recorded thoughts.
  */
 function ThinkingTraceDetails({ step, expanded, t }: { step: ChatTraceStep; expanded: boolean; t: TFunction }) {
 	const isLive = isOpenStatus(step.status);
@@ -74,7 +79,7 @@ function ThinkingTraceDetails({ step, expanded, t }: { step: ChatTraceStep; expa
 			style={scroll.maskStyle}
 		>
 			<div ref={scroll.contentRef} className={`inno-trace-readable inno-trace-thinking ${isLive ? "is-live-plain" : ""}`}>
-				{isLive ? text : <MarkdownArtifact content={text} compact />}
+				{isLive ? text : <MarkdownArtifact content={text} compact plainCode />}
 			</div>
 		</div>
 	);
@@ -202,7 +207,7 @@ export const TraceDetails = memo(function TraceDetails({
 			<div className="inno-trace-system-details">
 				{step.eventType ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.piEvent", "PI 事件")}</span>{step.eventType}</div> : null}
 				{step.attempt !== undefined ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.attempt", "尝试")}</span>{step.attempt}</div> : null}
-				<DetailPayload label={t("chat.trace.details.details", "详情")} value={step.eventDetail} />
+				<DetailPayload label={t("chat.trace.details.details", "详情")} value={step.eventDetail ?? step.summary} />
 			</div>
 		);
 	}

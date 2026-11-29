@@ -8,17 +8,10 @@ import {
 	type ReactNode,
 } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useUITransition } from "../ui/index.js";
+import { Collapsible, useUITransition } from "../ui/index.js";
 
 /* ─── Collapsible height + opacity transition ─── */
 
-/**
- * Smooth height + opacity disclosure modeled on ZCode's Collapsible:
- * - Outer layer animates height (0 <-> auto) with overflow hidden.
- * - Inner layer animates opacity and owns all vertical spacing so collapsing
- *   to 0 never suffers a last-frame jump when margins/gaps disappear.
- * - Heavy children stay mounted until the collapse animation finishes.
- */
 export const TraceCollapsible = memo(function TraceCollapsible({
 	open,
 	id,
@@ -30,26 +23,16 @@ export const TraceCollapsible = memo(function TraceCollapsible({
 	className?: string;
 	children: ReactNode;
 }) {
-	const transition = useUITransition("modal");
 	return (
-		<AnimatePresence initial={false}>
-			{open ? (
-				<motion.div
-					key="collapsible"
-					id={id}
-					className={className ? `inno-trace-collapsible ${className}` : "inno-trace-collapsible"}
-					data-state="open"
-					initial={{ height: 0, opacity: 0 }}
-					animate={{ height: "auto", opacity: 1 }}
-					exit={{ height: 0, opacity: 0 }}
-					transition={transition}
-				>
-					<div className="inno-trace-collapsible-inner">
-						{children}
-					</div>
-				</motion.div>
-			) : null}
-		</AnimatePresence>
+		<Collapsible
+			open={open}
+			id={id}
+			duration="modal"
+			className={className ? `inno-trace-collapsible ${className}` : "inno-trace-collapsible"}
+			innerClassName="inno-trace-collapsible-inner"
+		>
+			{children}
+		</Collapsible>
 	);
 });
 
@@ -443,7 +426,8 @@ export function useBottomFollowingScroll(
 	useEffect(() => {
 		if (!active) {
 			followingRef.current = autoFollow;
-			setMask(EMPTY_SCROLL_MASK);
+			// Keep the last scroll mask intact while the collapse animation exits
+			// so the 24px fade edges do not flash off on the first closing frame.
 			if (rafRef.current !== null) {
 				window.cancelAnimationFrame(rafRef.current);
 				rafRef.current = null;

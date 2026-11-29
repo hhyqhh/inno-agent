@@ -3,9 +3,10 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
 import {
-	applyWorkspaceCwd,
 	branchSessionBeforeUserMessage,
+	createEmptySessionFile,
 	createNewSession,
+	getActivePromptToken,
 	getCurrentSessionId,
 	getSession,
 	SessionEditError,
@@ -43,13 +44,16 @@ import { clearWorkspaceActivity } from "../workspace-activity-store.js";
 import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
 import {
 	mergeChannels,
+	mergeCancelledSessionQuestions,
 	TOPIC_UPGRADE_MESSAGE_THRESHOLD,
+	withoutPendingSessionQuestion,
 	type SessionChannel,
 	type SessionChannelMetadata,
 	type SessionMessageSummary,
 	type SessionQuestionMetadata,
 	type SessionSummary,
 	type SessionTopicMetadata,
+	type UpdateSessionQuestionMetadata,
 } from "../session-model.js";
 
 /**
@@ -71,8 +75,8 @@ export interface SessionsRouteContext {
 	readSessionTopicMetadata: () => SessionTopicMetadata;
 	sessionTopicMetadataPath: () => string;
 	writeSessionTopic: (id: string, topic: string, generated?: boolean, extra?: { upgraded?: boolean }) => void;
-	readSessionQuestionMetadata: () => SessionQuestionMetadata;
-	writeSessionQuestionMetadata: (meta: SessionQuestionMetadata) => void;
+	readSessionQuestionMetadata: () => Promise<SessionQuestionMetadata>;
+	updateSessionQuestionMetadata: UpdateSessionQuestionMetadata;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	generateSessionTopic: (summary: SessionSummary, messages: SessionMessageSummary[]) => Promise<string>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
@@ -275,7 +279,7 @@ export async function handleSessionsRoutes(
 		sessionTopicMetadataPath,
 		writeSessionTopic,
 		readSessionQuestionMetadata,
-		writeSessionQuestionMetadata,
+		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel,
 		generateSessionTopic,
 		sessionFileFromId,
@@ -306,8 +310,11 @@ export async function handleSessionsRoutes(
 		const sessionDir = join(dataDir, "sessions");
 		const channelMetadata = readSessionChannelMetadata();
 		const topicMetadata = readSessionTopicMetadata();
+		const questionMetadata = await readSessionQuestionMetadata();
 		const archiveMetadata = readJson<Record<string, boolean>>(sessionArchiveMetadataPath(dataDir), {});
 		const currentSessionId = getCurrentSessionId();
+		const now = Date.now();
+		const RECENT_EMPTY_WEB_SESSION_MS = 30 * 60_000;
 		const sessions = existsSync(sessionDir)
 			? readdirSync(sessionDir)
 					.filter((file) => file.endsWith(".jsonl"))
@@ -316,8 +323,33 @@ export async function handleSessionsRoutes(
 					.map((summary) => withRecordedChannels(summary, channelMetadata))
 					.map((summary) => bindCliSessionWorkspace(workspaceRegistry, summary))
 					.map((summary) => withRecordedTopic(summary, topicMetadata))
-					.map((summary) => ({ ...summary, archived: archiveMetadata[summary.id] === true }))
-					.filter((summary) => summary.messageCount > 0 || (summary.id === currentSessionId && summary.origin === "web"))
+					.map((summary) => {
+						// A queued first message hasn't reached the session file yet.
+						// Use its own stream snapshot to keep its sidebar title on refresh.
+						if (summary.messageCount > 0) return summary;
+						const input = streamRegistry.getActiveForSession(summary.id)?.inputSnapshot;
+						const preview = input?.prompt.trim();
+						if (!input || !preview) return summary;
+						const title = preview.length > 48 ? `${preview.slice(0, 45)}...` : preview;
+						return {
+							...summary,
+							name: summary.hasTopic ? summary.name : title,
+							preview,
+							updatedAt: input.submittedAt,
+						};
+					})
+					.map((summary) => ({
+						...summary,
+						archived: archiveMetadata[summary.id] === true,
+						...(questionMetadata[summary.id]?.pending ? { hasPendingQuestion: true } : {}),
+					}))
+					.filter((summary) => {
+						if (summary.messageCount > 0) return true;
+						if (summary.origin !== "web") return false;
+						if (summary.id === currentSessionId || Boolean(streamRegistry.getActiveForSession(summary.id))) return true;
+						const createdMs = Date.parse(summary.createdAt);
+						return Number.isFinite(createdMs) && (now - createdMs) < RECENT_EMPTY_WEB_SESSION_MS;
+					})
 					.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 			: [];
 		json(res, 200, sessions);
@@ -420,23 +452,24 @@ export async function handleSessionsRoutes(
 		const channelMetadata = readSessionChannelMetadata();
 		const topicMetadata = readSessionTopicMetadata();
 		const sessionId = basename(sessionPath);
+		const questions = (await readSessionQuestionMetadata())[sessionId];
 		const summary = withRecordedTopic(
 			withRecordedChannels(parsed.summary, channelMetadata),
 			topicMetadata,
 		);
 		json(res, 200, {
 			...summary,
-				messages: mergeSessionTraces(
+			messages: mergeCancelledSessionQuestions(mergeSessionTraces(
 					dataDir,
 					sessionId,
 					mergeSessionAttachments(dataDir, sessionId, parsed.messages),
-				),
+				), questions?.cancelled),
 			messageCount: parsed.messages.length,
 			sessionRevision: sessionRevision(sessionPath),
 			// Attach any persisted pending question so the frontend can restore
 			// the card after a full process restart (the in-memory turn and its
 			// event replay are gone by then).
-			pendingQuestion: readSessionQuestionMetadata()[basename(sessionPath)] ?? undefined,
+			pendingQuestion: questions?.pending,
 		});
 		return true;
 	}
@@ -505,12 +538,9 @@ export async function handleSessionsRoutes(
 				(signal) => branchSessionBeforeUserMessage(sessionPath, entryId, { signal }),
 			);
 			if (branched === null) return true;
-			const questions = readSessionQuestionMetadata();
-			if (questions[sessionId]) {
-				const nextQuestions = { ...questions };
-				delete nextQuestions[sessionId];
-				writeSessionQuestionMetadata(nextQuestions);
-			}
+			await updateSessionQuestionMetadata((questions) => questions[sessionId]?.pending
+				? withoutPendingSessionQuestion(questions, sessionId)
+				: questions);
 			json(res, 200, { sessionId, ...branched, sessionRevision: sessionRevision(sessionPath) });
 		} catch (err) {
 			if (err instanceof SessionEditError) {
@@ -553,9 +583,13 @@ export async function handleSessionsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
-		// If the queue is held by another session's question-blocked turn,
-		// abort it first — otherwise this switch could wait up to 30 min.
-		releaseQueueFromQuestionBlockedTurn(basename(sessionPath));
+		// Viewing a historical session must never abort another session's parked
+		// question card or wait in the shared prompt queue when another turn is
+		// active. Only switch the singleton runtime eagerly if the queue is idle.
+		if (getActivePromptToken()) {
+			json(res, 200, { id: basename(sessionPath), active: getCurrentSessionId() === basename(sessionPath), busy: true });
+			return true;
+		}
 		const switched = await runQueueOpWithTimeout(req, res, (signal) => switchSessionFile(sessionPath, { signal }));
 		if (switched === null) return true; // 409 session_busy already sent (or client gone)
 		json(res, 200, { id: basename(sessionPath), active: getCurrentSessionId() === basename(sessionPath) });
@@ -611,11 +645,11 @@ export async function handleSessionsRoutes(
 			}
 		}
 
-		// A new session is always a different session — release the queue
-		// from a question-blocked turn before enqueueing (issue #124).
-		releaseQueueFromQuestionBlockedTurn("");
-		const id = await runQueueOpWithTimeout(req, res, (signal) => createNewSession({ signal }));
-		if (id === null) return true; // 409 session_busy already sent (or client gone)
+		// Create the empty session file directly without entering the shared
+		// prompt queue or aborting any other session's active/question turn.
+		// The runtime will switch to this session and apply its bound workspace
+		// cwd atomically when the user sends the first prompt.
+		const id = await createEmptySessionFile({ sessionDir: join(dataDir, "sessions") });
 		// This endpoint is exclusively the Web UI's session-creation path.
 		// Record the origin immediately so Simple Mode includes the new empty
 		// session before the first assistant response has finished streaming.
@@ -626,11 +660,6 @@ export async function handleSessionsRoutes(
 		// takes precedence: it instantiates a bundled preset into a fresh
 		// workspace (copying its agent.md + .skills) and binds the session to it.
 		let workspaceId: string = TEMP_WORKSPACE_ID;
-		// The follow-up cwd apply re-enters the queue; if the client goes
-		// away, cancel it while queued rather than switching the runtime's
-		// cwd out from under whatever the user moved on to.
-		const cwdAborter = new AbortController();
-		res.on("close", () => { if (!res.writableFinished) cwdAborter.abort(); });
 		try {
 			if (presetId) {
 				if (existingPresetWorkspace) {
@@ -649,17 +678,11 @@ export async function handleSessionsRoutes(
 				workspaceId = explicitWorkspaceId;
 			}
 			workspaceRegistry.bindSession(id, workspaceId);
-			// Apply the new workspace cwd to the active runtime so the agent's
-			// tools (read/write/bash) operate inside the bound directory.
-			const sessionPath = sessionFileFromId(join(dataDir, "sessions"), id);
-			if (sessionPath) {
-				await applyWorkspaceCwd(sessionPath, { signal: cwdAborter.signal });
-			}
 		} catch (err) {
 			logger.warn({ err }, `failed to bind workspace for session ${id}`);
 		}
 
-		json(res, 201, { id, active: true, workspaceId });
+		json(res, 201, { id, active: getCurrentSessionId() === id, workspaceId });
 		return true;
 	}
 
@@ -708,11 +731,12 @@ export async function handleSessionsRoutes(
 				delete archiveMeta[sessionId];
 				writeJson(sessionArchiveMetadataPath(dataDir), archiveMeta);
 			}
-			const questionMeta = readSessionQuestionMetadata();
-			if (questionMeta[sessionId]) {
-				delete questionMeta[sessionId];
-				writeSessionQuestionMetadata(questionMeta);
-			}
+			await updateSessionQuestionMetadata((questionMeta) => {
+				if (!questionMeta[sessionId]) return questionMeta;
+				const next = { ...questionMeta };
+				delete next[sessionId];
+				return next;
+			});
 			clearSessionAttachments(dataDir, sessionId);
 			clearSessionAgentCommands(dataDir, sessionId);
 			clearSessionTraces(dataDir, sessionId);

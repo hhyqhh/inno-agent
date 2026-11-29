@@ -1,7 +1,7 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Select = SelectPrimitive.Root;
 export const SelectGroup = SelectPrimitive.Group;
@@ -26,7 +26,7 @@ export const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trig
 type SelectContentProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Content>;
 
 export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Content>, SelectContentProps>(
-	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, ...props }, ref) {
+	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<SelectPrimitive.Portal>
 				<SelectPrimitive.Content
@@ -35,6 +35,10 @@ export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Cont
 					collisionPadding={collisionPadding}
 					position={position}
 					sideOffset={sideOffset}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				>
 					<SelectPrimitive.ScrollUpButton className="inno-ui-select-scroll-button">

@@ -8,6 +8,7 @@ import {
 	defaultRehypePlugins,
 	defaultRemarkPlugins,
 	Streamdown,
+	type Components,
 	type PluginConfig,
 	type StreamdownTranslations,
 } from "streamdown";
@@ -26,6 +27,7 @@ export interface MarkdownRuntimeProps {
 	 *  swapping to the settled bubble does not relayout the content. */
 	animate?: boolean;
 	compact?: boolean;
+	plainCode?: boolean;
 	className?: string;
 	mermaidPlugin?: PluginConfig["mermaid"];
 }
@@ -139,6 +141,7 @@ const FULL_CONTROLS = {
 	image: { download: true },
 } as const;
 const MARKDOWN_COMPONENTS = { a: EnhancedLink, table: EnhancedTable };
+const PLAIN_CODE_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, pre: "pre", code: "code" };
 const STREAMING_ANIMATION = {
 	animation: "fadeIn",
 	duration: 180,
@@ -169,7 +172,7 @@ function prefersReducedMotion(): boolean {
 		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function MarkdownRuntime({ content, streaming = false, animate, compact = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
+export function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
 	const { t } = useTranslation();
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
@@ -179,12 +182,11 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 	}), [mathSingleDollar]);
 	const rehypePlugins = useMemo(() => createRehypePlugins(`inno-${renderId}`), [renderId]);
 	const plugins = useMemo<PluginConfig>(() => ({
-		code,
+		...(!plainCode ? { code, renderers: CODE_RENDERERS } : {}),
 		cjk,
 		math,
-		renderers: CODE_RENDERERS,
 		...(mermaidPlugin ? { mermaid: mermaidPlugin } : {}),
-	}), [math, mermaidPlugin]);
+	}), [math, mermaidPlugin, plainCode]);
 	const translations = useMemo<Partial<StreamdownTranslations>>(() => ({
 		close: t("common.close", "关闭"),
 		copied: t("common.copied", "已复制"),
@@ -243,7 +245,7 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 			disallowedElements={BLOCKED_RAW_ELEMENTS}
 			unwrapDisallowed
 			controls={compact ? false : FULL_CONTROLS}
-			components={MARKDOWN_COMPONENTS}
+			components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
 			codeBlockMaxHeight={compact ? 260 : 480}
 			tableMaxHeight={420}
 			lineNumbers={!compact}

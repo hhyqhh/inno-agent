@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { logger } from "../logger.js";
 
 /**
@@ -174,6 +174,14 @@ export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promi
 		logger.warn("failed to parse JSON file");
 		return defaultValue;
 	}
+}
+
+/** Atomic replacement for callers that serialize writes to the same file. */
+export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void> {
+	await mkdir(dirname(filePath), { recursive: true });
+	const temporaryPath = filePath + ".tmp";
+	await writeFile(temporaryPath, JSON.stringify(data, null, 2) + "\n", "utf-8");
+	await rename(temporaryPath, filePath);
 }
 
 export async function readJsonlAsync<T>(filePath: string): Promise<T[]> {

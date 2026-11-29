@@ -20,6 +20,8 @@ export interface MarkdownArtifactProps {
 	animate?: boolean;
 	/** Compact surfaces (thinking/question cards) hide heavy block controls. */
 	compact?: boolean;
+	/** Use native code elements for fences in compact trace details. */
+	plainCode?: boolean;
 	className?: string;
 }
 
@@ -183,7 +185,7 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 }
 
-export function MarkdownArtifact({ content, streaming = false, animate, compact = false, className }: MarkdownArtifactProps) {
+export function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, className }: MarkdownArtifactProps) {
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
 	const unwrappedContent = useMemo(() => unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)), [content]);
 	// Match Cherry Studio's long-stream guard: once a live answer is very large,
@@ -194,7 +196,7 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 			: normalizeMarkdownMathForStreamdown(unwrappedContent, { singleDollar: mathSingleDollar }),
 		[unwrappedContent, streaming, mathSingleDollar],
 	);
-	const hasMermaid = hasMermaidFence(normalizedContent);
+	const hasMermaid = !plainCode && hasMermaidFence(normalizedContent);
 	const [mermaidRuntime, setMermaidRuntime] = useState(getMermaidMarkdownRuntime);
 	const [mermaidRuntimeFailed, setMermaidRuntimeFailed] = useState(false);
 	useEffect(() => {
@@ -217,6 +219,7 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 		streaming,
 		...(animate === undefined ? {} : { animate }),
 		compact,
+		plainCode,
 		className,
 	};
 	// Do not key the error boundary on `streaming`: flipping streaming from true

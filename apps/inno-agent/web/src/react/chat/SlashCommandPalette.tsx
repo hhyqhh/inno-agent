@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { FilePlus2, Cpu, TerminalSquare, Zap, GraduationCap, BookOpen, CalendarClock, Puzzle, Settings, History, BookmarkPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MenuOption, Tooltip } from "../ui/index.js";
+import { MenuOption, PopoverContent, Tooltip } from "../ui/index.js";
 import type { SlashPaletteEntry } from "./slash-palette-utils.js";
 
 export interface SlashCommandPaletteProps {
@@ -44,26 +44,8 @@ function entryIcon(entry: SlashPaletteEntry) {
  */
 export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onActiveChange }: SlashCommandPaletteProps) {
 	const { t } = useTranslation();
-	const paletteRef = useRef<HTMLDivElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const skipMouseScrollRef = useRef(false);
-
-	// Keep the palette above the composer without changing the model menu's
-	// shared visual treatment.
-	useEffect(() => {
-		const palette = paletteRef.current;
-		const composer = palette?.parentElement;
-		if (!palette || !composer) return;
-		const updateHeight = () => {
-			const available = Math.max(160, Math.floor(composer.getBoundingClientRect().top - 32));
-			palette.style.setProperty("--inno-slash-palette-max-height", `${available}px`);
-		};
-		updateHeight();
-		window.addEventListener("resize", updateHeight);
-		return () => {
-			window.removeEventListener("resize", updateHeight);
-		};
-	}, []);
 
 	// Keep the active row in view during keyboard navigation.
 	useEffect(() => {
@@ -78,9 +60,15 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 
 	let lastGroup: SlashPaletteEntry["group"] | null = null;
 	return (
-		<div
-			ref={paletteRef}
-			className="inno-popover-surface inno-slash-palette"
+		<PopoverContent
+			className="inno-slash-palette"
+			side="top"
+			avoidCollisions={false}
+			collisionPadding={{ top: 24, right: 8, bottom: 8, left: 8 }}
+			// The portal escapes the welcome pane's clipping. Keep composer focus for slash typing and navigation.
+			onOpenAutoFocus={(event) => event.preventDefault()}
+			onCloseAutoFocus={(event) => event.preventDefault()}
+			onEscapeKeyDown={(event) => event.preventDefault()}
 			role="listbox"
 			aria-label={t("chat.slashPalette.ariaLabel")}
 		>
@@ -131,6 +119,6 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 					})
 				)}
 			</div>
-		</div>
+		</PopoverContent>
 	);
 }

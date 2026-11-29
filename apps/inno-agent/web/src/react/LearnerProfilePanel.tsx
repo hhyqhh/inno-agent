@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
 import { ChevronDown, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 import { Spinner } from "./ui/Spinner.js";
 import { learnerStore } from "../stores/learner-store.js";
@@ -13,7 +13,7 @@ import type {
 	MisconceptionStatus,
 } from "../types/learner.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Button, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Textarea } from "./ui/index.js";
+import { Button, Collapsible, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Textarea } from "./ui/index.js";
 
 const GOAL_TYPES: GoalType[] = ["skill", "concept", "project", "exam", "habit"];
 const GOAL_STATUSES: GoalStatus[] = ["active", "paused", "completed", "archived"];
@@ -68,19 +68,9 @@ function Section({
 				</button>
 				{!collapsed && action ? <div className="shrink-0">{action}</div> : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{!collapsed ? (
-					<motion.div
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: 0.2, ease: "easeOut" }}
-						style={{ overflow: "hidden" }}
-					>
-						<div className="px-[18px] pb-[18px] pt-1">{children}</div>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			<Collapsible open={!collapsed} duration="modal">
+				<div className="px-[18px] pb-[18px] pt-1">{children}</div>
+			</Collapsible>
 		</section>
 	);
 }

@@ -43,7 +43,8 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			const settled = await isSlotSettled(job.id, occurrenceId);
 			if (settled) return;
 		}
-		const workspaceId = sessionsStore.preselectedWorkspaceId ?? workspaceStore.activeWorkspaceId;
+		const preselectedWorkspaceId = sessionsStore.preselectedWorkspaceId;
+		const workspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
 		await sessionsStore.createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
 		const targetSessionId = sessionsStore.currentSessionId;
 		if (!targetSessionId) throw new Error(t("jobs.errors.sessionCreateFailed"));

@@ -2,16 +2,17 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
 import { AlertTriangle, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
 import { splitContentByBindings } from "../../utils/attachment-render.js";
-import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline } from "../../utils/questionnaire.js";
+import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
-import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
+import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
 import { FileName } from "../FileName.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
 import { skillMessageFromContent } from "./skill-message-collapse.js";
@@ -370,13 +371,14 @@ function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }:
 }
 
 export function ErrorBlock({ error }: { error: string }) {
+	const { t } = useTranslation();
 	const isLong = error.length > 80 || error.includes("\n");
 	return (
 		<details className="rounded-md border border-[var(--inno-danger-border)] bg-[var(--inno-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--inno-danger)]" open={!isLong}>
 			<summary className="flex cursor-pointer select-none items-center gap-1.5 font-medium">
 				<AlertTriangle size={14} className="shrink-0" />
-				Request failed
-				{isLong ? <span className="text-[var(--inno-danger)]">· click to expand</span> : null}
+				{localizedRequestError(error, t) ?? t("chat.trace.steps.requestFailed", "请求失败")}
+				{isLong ? <span className="text-[var(--inno-danger)]">· {t("chat.trace.details.expandError", "点击展开")}</span> : null}
 			</summary>
 			<pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--inno-danger)]">{error}</pre>
 		</details>
@@ -447,6 +449,8 @@ function AssistantContent({ content }: { content: string }) {
 				</pre>
 			)}
 			<button
+				type="button"
+				aria-expanded={expanded}
 				className="mt-2 rounded-md border border-[var(--inno-border)] px-2.5 py-1 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface)] hover:text-[var(--inno-text)]"
 				onClick={() => setExpanded((v) => !v)}
 			>
@@ -464,11 +468,11 @@ function AssistantTimelineContent({ content, questionnaires }: { content: string
 	const timeline = buildAnsweredQuestionnaireTimeline(content, questionnaires);
 	return (
 		<>
-			{timeline.entries.map(({ tool, questionnaire, before }) => (
+			{timeline.entries.map(({ tool, questionnaire, restored, createdAt, before }) => (
 				<Fragment key={tool.toolCallId}>
 					<AssistantContent content={before} />
 					<div className="my-2">
-						<AnsweredQuestionCard questionnaire={questionnaire} />
+						<AnsweredQuestionCard questionnaire={questionnaire} restored={restored} createdAt={createdAt} collapsible />
 					</div>
 				</Fragment>
 			))}
@@ -498,7 +502,7 @@ export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; c
 	);
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, liveBodies = false, isStreaming = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -517,6 +521,13 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	showRetry?: boolean;
 	/** Hide actions for assistant fragments that are not the last message in a turn. */
 	showActions?: boolean;
+	restoredQuestionContext?: boolean;
+	resumedQuestionTurn?: boolean;
+	/** Preceding interruption timestamp when merged from a cold-start question turn. */
+	interruptedAt?: string | number;
+	/** Preceding trace steps merged from an interrupted question turn. */
+	prependedTraceSteps?: ChatTraceStep[];
+	cancelledQuestions?: CancelledQuestion[];
 	/** Optional whole-turn questionnaire views when a trace represents several assistant records. */
 	answeredQuestionnaires?: AnsweredQuestionnaireView[];
 	/** Play the bubble entrance fade. Disabled only for the assistant record
@@ -528,9 +539,11 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Active streaming turn rendered in place; settles into the canonical
 	 *  assistant bubble without unmounting the prose DOM tree. */
 	isStreaming?: boolean;
+	isQueued?: boolean;
 	/** Live interactive question card anchored inside the active trace timeline. */
 	pendingQuestion?: {
 		questionId: string;
+		restored?: boolean;
 		card: ReactNode;
 	};
 	/** Extra trailing card (e.g. permission approval) rendered at the end of a live turn. */
@@ -553,15 +566,19 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		[message.error, message.stopReason, message.traceEvents],
 	);
 	const traceSteps = useMemo(() => {
-		if (message.trace?.length) return message.trace;
-		if (message.traceEvents?.length) {
+		let baseSteps: ChatTraceStep[];
+		if (message.trace?.length) baseSteps = message.trace;
+		else if (message.traceEvents?.length) {
 			const steps = traceStepsFromEvents(message.traceEvents);
-			return terminalState?.status === "unknown" ? steps : finalizeTraceSteps(steps);
+			baseSteps = terminalState?.status === "unknown" ? steps : finalizeTraceSteps(steps);
+		} else {
+			const recordedStream = traceStepsFromRecordedStream(message);
+			baseSteps = recordedStream?.length
+				? recordedStream
+				: traceStepsFromLegacy(message.content, message.thinking, message.tools);
 		}
-		const recordedStream = traceStepsFromRecordedStream(message);
-		if (recordedStream?.length) return recordedStream;
-		return traceStepsFromLegacy(message.content, message.thinking, message.tools);
-	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, terminalState]);
+		return prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
+	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
 	// When process records exist, the trace renderer owns the whole assistant
 	// flow so text stays at its original position among thinking/tool rows.
 	const hasTraceTimeline = hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
@@ -588,6 +605,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	};
 
 	if (message.role === "user") {
+		const restoredQuestion = readRestoredQuestionPrompt(message.content);
+		if (restoredQuestion) return <AnsweredQuestionCard questionnaire={restoredQuestion.questionnaire} restored createdAt={restoredQuestion.createdAt} collapsible />;
 		const skillMessage = skillMessageFromContent(message.content);
 		const agentCommandMessage = skillMessage
 			? { command: `skill:${skillMessage.skillName}`, args: skillMessage.args }
@@ -688,7 +707,43 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	// Let assistant messages span the full conversation lane (100% width) so
 	// plain-text replies match live streaming and trace-backed replies without
 	// width reflow on completion.
-	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies;
+	const hasCancelledQuestions = Boolean(cancelledQuestions?.length);
+	const effectiveInterruptedAt = interruptedAt
+		?? (pendingQuestion?.restored ? (message.traceFinishedAt ?? message.timestamp) : undefined);
+	const foldOriginalQuestionStatus = !isStreaming && (!terminalState || terminalState.status === "unknown")
+		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
+	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
+		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
+	// The pending card sits directly above its reminder. Reserving space for
+	// completed-reply actions here leaves an empty row below the card.
+	const showAssistantActions = showActions && !pendingQuestion;
+	const reserveAssistantActions = !pendingQuestion && (showActions || isStreaming);
+	const assistantActions = showAssistantActions ? (
+		<>
+			{(message.content.trim() || !hasCancelledQuestions) ? (
+				<IconButton
+					size="xs"
+					className="inno-message-action"
+					title={copied ? t("common.copied") : t("common.copy")}
+					aria-label={copied ? t("common.copied") : t("common.copy")}
+					onClick={() => { void copyMessage(); }}
+				>
+					{copied ? <Check size={14} /> : <Copy size={14} />}
+				</IconButton>
+			) : null}
+			{showRetry && onRetry ? (
+				<IconButton
+					size="xs"
+					className="inno-message-action"
+					title={t("chat.retryLast")}
+					aria-label={t("chat.retryLast")}
+					onClick={onRetry}
+				>
+					<RotateCcw size={14} />
+				</IconButton>
+			) : null}
+		</>
+	) : null;
 	return (
 		<motion.div
 			className="flex justify-start"
@@ -696,7 +751,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${showActions || isStreaming ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-[14px] leading-[1.75] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-[14px] leading-[1.75] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
@@ -705,10 +760,15 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						<AgentTraceTimeline
 							steps={traceSteps}
 							isSending={isStreaming}
+							isQueued={isQueued}
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}
-							terminalState={isStreaming ? undefined : terminalState}
+							terminalState={isStreaming ? undefined : terminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
+							foldOriginalQuestionStatus={foldOriginalQuestionStatus}
+							resumedQuestionTurn={resumedQuestionTurn}
+							questionCancelled={hasCancelledQuestions}
+							interruptedAt={effectiveInterruptedAt}
 							showText
 							liveBodies={liveBodies}
 							fallbackText={message.content}
@@ -726,30 +786,16 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						<ErrorBlock error={message.error} />
 					</div>
 				) : null}
+				{cancelledQuestions?.length ? (
+					<div className={`mt-2 space-y-2 ${resultContent ? "" : "pb-3"}`}>
+						{cancelledQuestions.map((question) => <CancelledQuestionCard key={question.questionId} question={question} />)}
+					</div>
+				) : null}
 				{/* The action row is positioned at this bubble's bottom; cards outside
 				    the bubble previously appeared below its time instead of above it. */}
 				{resultContent}
-				{showActions ? <div className="inno-message-actions">
-					<IconButton
-						size="xs"
-						className="inno-message-action"
-						title={copied ? t("common.copied") : t("common.copy")}
-						aria-label={copied ? t("common.copied") : t("common.copy")}
-						onClick={() => { void copyMessage(); }}
-					>
-						{copied ? <Check size={14} /> : <Copy size={14} />}
-					</IconButton>
-					{showRetry && onRetry ? (
-						<IconButton
-							size="xs"
-							className="inno-message-action"
-							title={t("chat.retryLast")}
-							aria-label={t("chat.retryLast")}
-							onClick={onRetry}
-						>
-							<RotateCcw size={14} />
-						</IconButton>
-					) : null}
+				{showAssistantActions ? <div className="inno-message-actions">
+					{assistantActions}
 					{messageTime ? (
 						<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>
 					) : null}

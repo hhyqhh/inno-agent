@@ -1,0 +1,910 @@
+.inno-workspace-switcher-trigger {
+	display: inline-flex;
+	max-width: min(100%, 320px);
+	align-items: center;
+	gap: 6px;
+	padding: 5px 13px;
+	border: 1px solid var(--inno-border);
+	border-radius: 15px;
+	background: var(--inno-surface);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
+	color: var(--inno-text-muted);
+	font-size: 12.5px;
+	font-weight: 500;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-workspace-switcher-trigger:hover:not(:disabled),
+.inno-workspace-switcher-trigger[aria-expanded="true"] {
+	background: var(--inno-surface-muted);
+	border-color: var(--inno-border-strong);
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-trigger:disabled {
+	cursor: wait;
+	opacity: 0.62;
+}
+
+.inno-conversation-header .inno-workspace-switcher-trigger {
+	border-color: transparent;
+	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-conversation-header .inno-workspace-switcher-trigger:hover:not(:disabled),
+.inno-conversation-header .inno-workspace-switcher-trigger[aria-expanded="true"] {
+	border-color: transparent;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-folder {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-switcher-folder svg {
+	width: 16px;
+	height: 16px;
+}
+
+.inno-workspace-switcher-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-workspace-switcher-spinner {
+	flex: 0 0 auto;
+	animation: inno-workspace-spin 0.8s linear infinite;
+}
+
+@keyframes inno-workspace-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.inno-workspace-switcher-menu {
+	width: min(288px, calc(100vw - 16px));
+	min-width: min(260px, calc(100vw - 16px));
+}
+
+.inno-workspace-switcher-search {
+	height: 36px;
+	margin: -7px -7px 0;
+	padding: 0 11px;
+	border: 0;
+	border-bottom: 1px solid var(--inno-border);
+	border-radius: 0;
+	background: transparent;
+}
+
+.inno-workspace-switcher-search:focus-within {
+	border-bottom-color: var(--inno-border-strong);
+	box-shadow: none;
+}
+
+.inno-sidebar-user-menu {
+	width: min(224px, calc(100vw - 16px));
+	padding: 6px;
+}
+
+.inno-sidebar-user-menu-option {
+	min-height: 34px;
+}
+
+.inno-workspace-sort-menu {
+	min-width: 180px;
+}
+
+.inno-workspace-sort-option {
+	min-height: 32px;
+}
+
+.inno-workspace-sort-menu .inno-workspace-sort-option[data-highlighted]:not([data-disabled]) {
+	background: var(--inno-surface-muted);
+}
+
+.inno-workspace-search-input {
+	min-width: 0;
+	flex: 1;
+	height: 32px;
+	padding: 0 9px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	outline: 0;
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	font-size: 12px;
+}
+
+.inno-workspace-search-input::placeholder {
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-search-input:focus {
+	border-color: var(--inno-border-strong);
+	box-shadow: none;
+}
+
+
+.inno-ui-searchable-select-option.inno-workspace-option {
+	min-height: 36px;
+	padding: 5px 8px;
+	font-size: 12px;
+	line-height: 16px;
+}
+
+.inno-workspace-switcher-menu .inno-ui-searchable-select-option[data-selected="true"],
+.inno-workspace-switcher-menu .inno-ui-searchable-select-action[data-selected="true"] {
+	background: transparent;
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-menu .inno-ui-searchable-select-check {
+	color: var(--inno-text-muted);
+}
+
+.inno-workspace-create-form {
+	display: flex;
+	min-height: 0;
+	overflow-y: auto;
+	flex-direction: column;
+	gap: 8px;
+	padding: 3px 2px 1px;
+}
+
+.inno-sidebar-project-create-popover {
+	width: 240px;
+	padding: 8px;
+}
+
+.inno-sidebar-project-create-error {
+	padding: 0 6px;
+	color: var(--inno-danger);
+	font-size: 11px;
+}
+
+.inno-workspace-menu-heading {
+	padding: 0 6px;
+	color: var(--inno-text);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.inno-workspace-create-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.inno-workspace-create-submit {
+	display: inline-flex;
+	width: 32px;
+	height: 32px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: var(--inno-primary-bg);
+	color: var(--inno-primary-fg);
+	cursor: pointer;
+}
+
+.inno-workspace-create-submit:disabled {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-subtle);
+	cursor: not-allowed;
+}
+
+.inno-workspace-menu-back {
+	display: inline-flex;
+	width: fit-content;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 6px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.inno-workspace-menu-back:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+
+.inno-composer .inno-composer-action {
+	border-color: transparent;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-composer .inno-composer-action:hover:not(:disabled) {
+	border-color: transparent;
+	background: var(--inno-surface-muted);
+	box-shadow: none;
+}
+
+.inno-composer-send {
+	border: 0;
+	background: var(--inno-send-bg);
+	color: var(--inno-send-fg);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-composer-send:hover:not(:disabled):not(.is-disabled) {
+	background: var(--inno-send-bg-hover);
+	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.inno-composer-send:active:not(:disabled):not(.is-disabled),
+.inno-composer-stop:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.inno-composer-send.is-disabled,
+.inno-composer-send:disabled {
+	cursor: not-allowed;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-muted);
+	box-shadow: none;
+}
+
+.inno-composer-stop {
+	border: 0;
+	background: var(--inno-danger);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-composer .inno-composer-stop:hover:not(:disabled) {
+	background: var(--inno-danger);
+	color: white;
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-paste-card {
+	display: flex;
+	align-items: center;
+	width: min(100%, 240px);
+	min-height: 30px;
+	gap: 5px;
+	padding: 4px 6px;
+	border: 0;
+	border-radius: 12px;
+	background: var(--inno-surface-muted);
+	box-shadow: none;
+	cursor: pointer;
+	transition: background var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-paste-card:hover,
+.inno-paste-card:focus-visible {
+	background: var(--inno-surface-raised);
+	box-shadow: 0 3px 10px rgba(31, 35, 40, 0.1);
+	outline: none;
+}
+
+.inno-paste-card-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex: 0 0 auto;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--inno-accent);
+}
+
+.inno-paste-card-copy {
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: baseline;
+	gap: 4px;
+	font-size: 11px;
+	line-height: 1.2;
+}
+
+.inno-paste-card-preview {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--inno-text);
+}
+
+.inno-paste-card-count {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+}
+
+.inno-paste-card-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	flex: 0 0 auto;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+}
+
+.inno-paste-card-remove:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-card {
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+	box-shadow: none;
+}
+
+/* The browser owns two panes inside the workspace panel. Give both panes the
+   same quiet surface and radius so the tree and preview read as one file area
+   instead of unrelated floating cards. */
+.inno-workspace-pane {
+	border-radius: 10px;
+	box-shadow: 0 1px 2px rgba(31, 35, 40, 0.035);
+}
+
+.inno-workspace-subheader,
+.inno-workspace-content-toolbar {
+	flex-shrink: 0;
+}
+
+/* Sidebar files inherit the same pinned/preview surface as conversation history. */
+.inno-workspace-browser--sidebar {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	height: 100%;
+	min-height: 0;
+	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-tree-toolbar {
+	height: 36px;
+	padding-inline: 12px;
+	border: 0;
+	background: transparent;
+}
+
+.inno-sidebar-file-search {
+	flex: 0 0 auto;
+	margin: 8px 12px 0;
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-filter-bar {
+	gap: 4px;
+	padding: 8px 12px;
+	border: 0;
+}
+
+.inno-workspace-browser--sidebar .inno-filter-button {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.inno-workspace-browser--sidebar .workspace-scroll {
+	margin-inline: 6px;
+	padding-block-start: 4px;
+}
+
+.inno-workspace-browser--sidebar .workspace-scroll.overflow-y-auto {
+	padding-block-end: var(--inno-scroll-bottom-fade-size);
+}
+
+.inno-sidebar-file-row {
+	display: flex;
+	height: 100%;
+	align-items: center;
+	gap: 8px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	user-select: none;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-sidebar-file-row:hover,
+.inno-sidebar-file-result:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-file-row[data-selected="true"],
+.inno-sidebar-file-result[aria-pressed="true"] {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-file-chevron {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-sidebar-file-chevron.is-open {
+	transform: rotate(90deg);
+}
+
+.inno-sidebar-file-chevron.is-file {
+	visibility: hidden;
+}
+
+.inno-sidebar-file-size {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-sidebar-file-result {
+	width: 100%;
+	height: auto;
+	min-height: 52px;
+	justify-content: flex-start;
+	gap: 8px;
+	text-align: left;
+}
+
+.inno-sidebar-file-result > span:last-child {
+	text-align: left;
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-file-icon {
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-file-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.inno-sidebar-files-footer {
+	display: flex;
+	min-height: 36px;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	border-top: 1px solid var(--inno-border);
+	color: var(--inno-text-subtle);
+}
+
+
+.inno-workspace-tree-toolbar .inno-ui-icon-button,
+.inno-workspace-content-toolbar .inno-ui-icon-button {
+	line-height: 0;
+}
+
+.inno-workspace-selection-card {
+	box-shadow: none;
+}
+
+.inno-workspace-selection-action {
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-workspace-selection-action:hover {
+	border-color: var(--inno-border);
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-selection-action[aria-pressed="true"],
+.inno-workspace-selection-action[aria-pressed="true"]:hover {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+.inno-filter-button,
+.inno-filter-button:hover:not(:disabled) {
+	box-shadow: none;
+}
+
+.inno-notebook-filter-button {
+	padding: 0 8px;
+	font-size: 12px;
+}
+
+.inno-danger-button.inno-ui-icon-button {
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-danger-button.inno-ui-icon-button:hover:not(:disabled) {
+	background: var(--inno-danger-bg);
+	color: var(--inno-danger);
+}
+
+/* Keep file extensions visible when the filename stem needs to truncate. */
+.inno-file-name {
+	display: inline-flex;
+	min-width: 0;
+	max-width: 100%;
+	align-items: baseline;
+}
+.inno-file-name-stem {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.inno-file-name-extension {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+
+.inno-stream-status-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--inno-success);
+	box-shadow: 0 0 0 3px var(--inno-success-bg);
+}
+
+.inno-stream-status-dot.is-streaming {
+	animation: inno-stream-pulse 1.2s ease-in-out infinite;
+}
+
+.inno-stream-cursor {
+	display: inline-block;
+	width: 7px;
+	height: 1.1em;
+	margin-left: 2px;
+	vertical-align: -0.18em;
+	background: var(--inno-accent);
+	animation: inno-stream-caret 1s steps(1, end) infinite;
+}
+
+@keyframes inno-stream-pulse {
+	0%, 100% {
+		opacity: 0.45;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@keyframes inno-stream-caret {
+	0%, 49% {
+		opacity: 1;
+	}
+	50%, 100% {
+		opacity: 0;
+	}
+}
+
+.inno-sidebar-scope {
+	font-size: 12px;
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope .text-xs {
+	font-size: 11px;
+	line-height: 1.3;
+}
+
+.inno-sidebar-scope .text-sm {
+	font-size: 12px;
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope button,
+.inno-sidebar-scope input,
+.inno-sidebar-scope select,
+.inno-sidebar-scope textarea {
+	font-size: 12px;
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope .inno-sidebar-meta {
+	font-size: 10px;
+	line-height: 1.2;
+}
+
+.inno-sidebar-scope button.inno-sidebar-meta {
+	font-size: 10px;
+	line-height: 1.2;
+}
+
+/* Workspace group titles are transparent at rest; the row surface only
+   appears on hover. Remove the native button face from the title control. */
+.inno-sidebar-scope button.inno-sidebar-workspace-button {
+	-webkit-appearance: none;
+	appearance: none;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	text-align: left;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-title--collapsed {
+	color: color-mix(in srgb, var(--inno-text-subtle) 70%, var(--inno-sidebar-bg));
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header {
+	min-height: 36px;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 33px;
+	min-height: 33px;
+}
+
+.inno-workspace-scope {
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.inno-workspace-scope .text-xs {
+	font-size: 11px;
+	line-height: 1.35;
+}
+
+.inno-workspace-scope .text-sm {
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.inno-workspace-scope .text-base {
+	font-size: 13px;
+	line-height: 1.35;
+}
+
+.inno-workspace-scope .text-lg {
+	font-size: 15px;
+	line-height: 1.25;
+}
+
+.inno-workspace-scope button,
+.inno-workspace-scope input,
+.inno-workspace-scope select,
+.inno-workspace-scope textarea {
+	font-size: 12px;
+	line-height: 1.35;
+}
+
+.inno-workspace-scope button {
+	white-space: nowrap;
+}
+
+.inno-workspace-scope button.inno-settings-card-toggle {
+	white-space: normal;
+}
+
+
+.inno-sidebar-title {
+	font-size: 12px;
+	line-height: 1.25;
+}
+
+.inno-sidebar-title-fade {
+	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
+	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
+}
+
+.inno-sidebar-title-marquee-tail {
+	display: inline-block;
+	width: 16px;
+}
+
+.inno-sidebar-title-marquee {
+	display: block;
+	width: max-content;
+	white-space: nowrap;
+	animation: inno-sidebar-title-marquee var(--inno-title-duration, 8s) linear 1 forwards;
+}
+
+@keyframes inno-sidebar-title-marquee {
+	0% {
+		transform: translateX(0);
+	}
+	100% {
+		transform: translateX(var(--inno-title-shift, 0px));
+	}
+}
+
+
+.inno-sidebar-text {
+	font-size: 11px;
+	line-height: 1.35;
+}
+
+.inno-sidebar-meta {
+	font-size: 10px;
+	line-height: 1.2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.inno-sidebar-live-dot {
+		animation: inno-sidebar-breathe 3s ease-in-out infinite;
+	}
+}
+
+@keyframes inno-sidebar-breathe {
+	50% { opacity: 0.4; }
+}
+
+.vertical-label {
+	writing-mode: vertical-rl;
+	text-orientation: mixed;
+}
+
+.workspace-resize-handle {
+	position: absolute;
+	left: -4px;
+	top: 0;
+	bottom: 0;
+	z-index: 20;
+	width: 8px;
+	cursor: col-resize;
+	background: transparent;
+}
+
+.workspace-resize-handle::after {
+	content: "";
+	position: absolute;
+	left: 3px;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.workspace-resize-handle:hover::after,
+.workspace-resizing .workspace-resize-handle::after {
+	opacity: 1;
+}
+
+.workspace-resizing {
+	cursor: col-resize;
+	user-select: none;
+}
+
+/* Chromium dropped the splitter's pointer capture on entry into the PPT
+   iframe and delivered pointerup only there. Keep hit testing in the host. */
+.workspace-resizing .workspace-panel [data-pptx-viewport] iframe {
+	pointer-events: none;
+}
+
+/* The panel stays in place only when a requested width cannot be applied to
+ * the live layout; this ghost edge follows the pointer until release. */
+.workspace-resize-preview {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 999;
+	pointer-events: none;
+}
+
+.workspace-resize-preview::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+}
+
+/* Hover and drag are the same boundary. Sharing the paint prevents the
+   solid, inset hover highlight from returning as soon as a drag ends. */
+.inno-ui-resize-handle::after,
+.workspace-resize-handle::after,
+.workspace-resize-preview::after {
+	background: linear-gradient(to bottom,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-accent) 72%, transparent) 50%,
+		transparent 100%);
+}
+
+/* Tooltip portals have their own stacking context; keep drag feedback above
+   the line even when viewport collision handling places it over the content. */
+.workspace-resize-tooltip {
+	z-index: 1000;
+}
+
+.workspace-resize-tooltip-anchor {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+}
+
+/* Keep the panel's structural border visible when the preview moves beyond
+   its live bounds. Only suppress the duplicate hover paint during a drag. */
+.workspace-resize-preview-active .workspace-resize-handle::after {
+	opacity: 0;
+}
+
+
+@media (max-width: 960px) {
+	.app-layout--workspace-half {
+		--workspace-w: clamp(280px, 42vw, var(--inno-workspace-width));
+	}
+}
+
+@media (max-width: 820px) {
+	.app-layout--workspace-half {
+		--workspace-w: clamp(220px, 38vw, var(--inno-workspace-width));
+	}
+}
+
+
+/* Sidebar scrollbar */
+.sidebar-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable;
+}
+
+/*
+ * @uiw/react-md-editor renders the caret in an invisible <textarea>
+ * (.w-md-editor-text-input) overlaid on a syntax-highlighted <pre>
+ * (.w-md-editor-text-pre). They only stay aligned when both share the same
+ * font metrics, which the package guarantees by inheriting from the shared
+ * .w-md-editor-text parent (14px / 18px).
+ *
+ * Our global `textarea { font: inherit }` plus `.inno-*-scope textarea`
+ * font-size/line-height rules hit ONLY the textarea, leaving the <pre> at the
+ * package's metrics. The size/line-height mismatch drifts the caret away from
+ * the characters it sits on. Re-sync both layers to the package's intent.
+ */
+.w-md-editor-text-input,
+.w-md-editor-text-pre,
+.w-md-editor-text-pre > code {
+	font-size: inherit !important;
+	line-height: inherit !important;
+	letter-spacing: inherit !important;
+	tab-size: inherit !important;
+}
+
+/* Reduced motion — collapse non-essential animation for users who prefer it.
+   Keeps opacity/color transitions for comprehension; kills movement. */
+@media (prefers-reduced-motion: reduce) {
+	.inno-workspace-switcher-menu,
+	.inno-workspace-switcher-spinner,
+	.inno-composer-model-menu,
+	.inno-sidebar-title-marquee {
+		animation: none;
+	}
+	.inno-sidebar-file-chevron,
+	.inno-sidebar-file-row {
+		transition: none;
+	}
+	*, *::before, *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+

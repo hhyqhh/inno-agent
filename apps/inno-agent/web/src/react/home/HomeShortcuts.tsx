@@ -233,7 +233,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				<Button ref={addButton} variant="ghost" size="xs" onClick={() => { setQuery(""); setPicker(true); }} disabled={disabled}><Plus size={14} />{t("home.addCard")}</Button>
 			</div>
 		</header>
-		<div className="inno-home-board" data-columns={columns} aria-busy={hasPending || undefined} ref={board}
+		<div className="inno-home-board inno-scroll-bottom-fade" data-columns={columns} aria-busy={hasPending || undefined} ref={board}
 			onKeyDown={(event) => { if (event.key === "Escape") clearHold(); }}
 			onClickCapture={(event) => {
 				if (suppressClick.current && event.detail > 0) { suppressClick.current = false; event.preventDefault(); event.stopPropagation(); }

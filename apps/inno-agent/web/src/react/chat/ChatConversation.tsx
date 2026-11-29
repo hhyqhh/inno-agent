@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDown, Sparkles } from "lucide-react";
@@ -86,7 +86,7 @@ interface ChatConversationProps {
 	sidebarCollapsed?: boolean;
 }
 
-export function ChatConversation({
+export const ChatConversation = memo(function ChatConversation({
 	chat,
 	collapseUserMessages = false,
 	topOverlay,
@@ -428,4 +428,4 @@ export function ChatConversation({
 			<TerminalDrawer />
 		</section>
 	);
-}
+});

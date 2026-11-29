@@ -17,26 +17,35 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 	const { t } = useTranslation();
 	const tabsId = useId();
 	return (
-		<div className="inno-question-card @container w-full min-w-0 max-w-[36.5rem] space-y-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-3">
-			<div className="flex min-w-0 items-center gap-3">
+		<div className="inno-question-card @container w-full min-w-0 max-w-[28rem] rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)]">
+			<div className="inno-question-card-header flex min-w-0 items-center gap-2 border-b border-[var(--inno-border)] px-3 py-2">
 				{questions.length > 1 ? (
 					<Tabs id={tabsId} value={String(activeTab)} onValueChange={(value) => onTabChange(Number(value))}
 						ariaLabel={t("question.questions")} className="min-w-0 flex-1"
 						items={questions.map((question, index) => ({
 							value: String(index), ariaLabel: question.header,
-							label: <>{question.header}{isAnswered(index) ? <Check size={14} aria-hidden="true" /> : null}</>,
+							label: <>{question.header}{isAnswered(index) ? <Check size={13} aria-hidden="true" /> : null}</>,
 						}))} />
-				) : <span className="min-w-0 text-xs font-medium text-[var(--inno-text-muted)]">{questions[activeTab].header}</span>}
-				<div className="ml-auto flex shrink-0 items-center gap-2 text-xs">
-					{completed ? <span className="text-[var(--inno-accent)]">{t("question.answered")}</span> : null}
-					<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeTab + 1} / {questions.length}</span>
+				) : <span className="min-w-0 truncate text-xs font-medium text-[var(--inno-text-muted)]">{questions[activeTab].header}</span>}
+				<div className="ml-auto flex shrink-0 items-center gap-1.5 text-xs">
+					{completed ? (
+						<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--inno-accent)]">
+							<Check size={11} strokeWidth={2.5} aria-hidden="true" />
+							{t("question.answered")}
+						</span>
+					) : null}
+					{questions.length > 1 ? (
+						<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeTab + 1} / {questions.length}</span>
+					) : null}
 				</div>
 			</div>
-			<TabPanel id={`${tabsId}-panel`} labelledBy={questions.length > 1 ? `${tabsId}-tab-${activeTab}` : undefined}
-				aria-label={questions.length === 1 ? questions[activeTab].header : undefined} className="min-w-0">
-				{children}
-			</TabPanel>
-			{footer}
+			<div className="space-y-2.5 p-3">
+				<TabPanel id={`${tabsId}-panel`} labelledBy={questions.length > 1 ? `${tabsId}-tab-${activeTab}` : undefined}
+					aria-label={questions.length === 1 ? questions[activeTab].header : undefined} className="min-w-0">
+					{children}
+				</TabPanel>
+				{footer}
+			</div>
 		</div>
 	);
 }

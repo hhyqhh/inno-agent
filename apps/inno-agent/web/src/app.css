@@ -4186,7 +4186,8 @@ inno-workspace-panel textarea {
 /* Bottom running indicator (ZCode ChatLoading slot): sits below all live
    work rows and prose, keeping the top clean while streaming. */
 .inno-trace-live-footer {
-	display: inline-flex;
+	display: flex;
+	width: fit-content;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
@@ -4194,7 +4195,7 @@ inno-workspace-panel textarea {
 	padding: 3px 0;
 	color: var(--inno-text-subtle);
 	font-size: 13px;
-	line-height: 1.55;
+	line-height: 20px;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -4213,12 +4214,16 @@ inno-workspace-panel textarea {
 }
 
 .inno-trace-working-logo {
+	display: block;
 	flex: none;
-	width: 22px;
-	height: 17px;
+	/* Exact 126:96 (1.3125) aspect ratio at an even 16px height inside the 20px
+	   integer line-height so the mark stays subpixel-free and aligned with text. */
+	width: 21px;
+	height: 16px;
 	color: var(--inno-text);
 	/* Isolate SMIL particle repaints from surrounding streaming text layers. */
 	contain: layout style paint;
+	transform: translateZ(0);
 }
 
 /* WorkBuddy-style completed header: plain tertiary text + a 12px chevron,
@@ -4298,6 +4303,49 @@ inno-workspace-panel textarea {
 .inno-trace-questionnaire {
 	min-width: 0;
 	margin: 8px 0 16px;
+}
+
+/* Compact, refined typography for <markdown-block> inside questionnaire cards.
+   mini-lit's .markdown-content injects larger base font sizes and paragraph
+   margins that otherwise bloat option rows and misalign radio/checkbox marks. */
+.inno-question-card markdown-block.markdown-content {
+	font-size: inherit;
+	line-height: 1.45;
+	color: inherit;
+}
+
+.inno-question-card .inno-question-prompt.markdown-content {
+	font-size: var(--text-sm);
+	line-height: 1.45;
+}
+
+.inno-question-card .inno-question-option-label.markdown-content {
+	font-size: var(--text-sm);
+	line-height: 1.35;
+}
+
+.inno-question-card .inno-question-option-desc.markdown-content {
+	font-size: var(--text-xs);
+	line-height: 1.4;
+}
+
+.inno-question-card markdown-block.markdown-content p {
+	margin: 0;
+}
+
+.inno-question-card markdown-block.markdown-content p + p {
+	margin-top: 4px;
+}
+
+.inno-question-card markdown-block.markdown-content code {
+	font-size: 0.9em;
+	padding: 0.5px 4px;
+	border-radius: 4px;
+	background: var(--inno-surface-muted);
+}
+
+.inno-question-option:has(input:focus-visible) {
+	box-shadow: var(--inno-ring);
 }
 
 /* Flat process lines (WorkBuddy anatomy): a light-gray one-liner with a 14px

@@ -48,12 +48,15 @@ function sampleQuadCurve(
 		const by = inv * inv * y0 + 2 * inv * u * cy + u * u * y1;
 		const x = bx + (rand() - 0.5) * 3.2;
 		const y = by + (rand() - 0.5) * 3.2;
-		const wave = ((bx - 108) / 98) * 0.65 + ((128 - by) / 72) * 0.35;
+		// Advance the dissolve wave horizontally and scatter particles symmetrically
+		// around horizontal drift so the optical vertical center stays rock-steady
+		// next to inline status text at small sizes.
+		const wave = (bx - 108) / 98;
 		const t = Math.max(0.01, Math.min(0.92, baseDelay + wave * spreadDelay + (rand() - 0.5) * 0.02));
-		const angle = -0.7 + (rand() - 0.5) * 1.4;
-		const dist = 6 + rand() * 11;
+		const angle = (rand() - 0.5) * 0.9;
+		const dist = 5 + rand() * 8;
 		const dx = Math.cos(angle) * dist;
-		const dy = Math.sin(angle) * dist - 1.5;
+		const dy = Math.sin(angle) * dist;
 		const roll = rand();
 		const r = roll < 0.45 ? 1.3 + rand() * 0.6 : roll < 0.82 ? 2.1 + rand() * 0.7 : 2.9 + rand() * 0.8;
 		list.push({
@@ -66,7 +69,9 @@ function sampleQuadCurve(
 			r0: (r * 0.35).toFixed(1),
 			r1: r.toFixed(1),
 			r2: (r * 0.6).toFixed(1),
-			er: (8.5 + r * 1.4).toFixed(1),
+			// Radius sized to guarantee full overlap across strokeWidth=11 and
+			// round linecaps even with positional jitter.
+			er: (11.5 + r * 1.4).toFixed(1),
 			t1: t.toFixed(3),
 			t2: (t + 0.06).toFixed(3),
 			t3: (t + 0.14).toFixed(3),
@@ -79,23 +84,29 @@ function sampleQuadCurve(
 function createStardust(): { particles: Particle[]; eroders: Particle[] } {
 	const rand = mulberry32(67);
 	// Exact quadratic curves matching the /A and AI ribbon strokes below.
+	// Sample counts are tuned for the 21x16px display size so the dissolve
+	// wave stays intact without stacking multiple sub-pixel SMIL circles per
+	// physical pixel.
 	const iaCurves: ReadonlyArray<QuadCurve> = [
-		[144, 58, 128, 92, 111, 124, 18],
-		[170, 58, 154, 92, 137, 124, 16],
-		[170, 58, 188, 90, 201, 124, 16],
-		[153, 105, 171, 96, 188, 105, 8],
+		[144, 58, 128, 92, 111, 124, 8],
+		[170, 58, 154, 92, 137, 124, 7],
+		[170, 58, 188, 90, 201, 124, 7],
+		[153, 105, 171, 96, 188, 105, 4],
 	];
 	const aiCurves: ReadonlyArray<QuadCurve> = [
-		[148, 58, 131, 94, 114, 124, 16],
-		[148, 58, 166, 90, 179, 124, 16],
-		[131, 105, 149, 96, 166, 105, 8],
-		[199, 58, 195, 92, 199, 124, 18],
+		[148, 58, 131, 94, 114, 124, 7],
+		[148, 58, 166, 90, 179, 124, 7],
+		[131, 105, 149, 96, 166, 105, 4],
+		[199, 58, 195, 92, 199, 124, 8],
 	];
 	const ia = iaCurves.flatMap((curve) => sampleQuadCurve(curve, rand, 0.02, 0.13));
 	const ai = aiCurves.flatMap((curve) => sampleQuadCurve(curve, rand, 0.52, 0.13));
+	// Use every sampled point (including both endpoints u=0 and u=1) as an
+	// eroder so the dissolve mask covers the entire ribbon with no leftover tips.
+	const all = [...ia, ...ai];
 	return {
-		particles: [...ia, ...ai],
-		eroders: [...ia.filter((_, i) => i % 2 === 0), ...ai.filter((_, i) => i % 2 === 0)],
+		particles: all,
+		eroders: all,
 	};
 }
 
@@ -111,20 +122,22 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 	return (
 		<svg
 			xmlns="http://www.w3.org/2000/svg"
-			viewBox="96 44 126 96"
+			viewBox="96 43 126 96"
 			fill="none"
 			aria-hidden="true"
 			className={`inno-trace-working-logo${className ? ` ${className}` : ""}`}
 		>
 			<defs>
+				{/* Match mask bounds to the tight viewBox (126x96 instead of 320x180)
+				    so Blink rasterizes ~4.8x fewer offscreen mask pixels each frame. */}
 				<mask
 					id={maskLettersId}
 					maskUnits="userSpaceOnUse"
 					maskContentUnits="userSpaceOnUse"
-					x="0"
-					y="0"
-					width="320"
-					height="180"
+					x="96"
+					y="43"
+					width="126"
+					height="96"
 				>
 					<g
 						fill="none"
@@ -202,12 +215,12 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 						id={maskErodeId}
 						maskUnits="userSpaceOnUse"
 						maskContentUnits="userSpaceOnUse"
-						x="0"
-						y="0"
-						width="320"
-						height="180"
+						x="96"
+						y="43"
+						width="126"
+						height="96"
 					>
-						<rect width="320" height="180" fill="#fff" />
+						<rect x="96" y="43" width="126" height="96" fill="#fff" />
 						<g fill="#000">
 							{ERODERS.map((p, index) => (
 								<circle key={index} cx={p.x} cy={p.y} r="0">
@@ -229,7 +242,7 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 
 			<g mask={reduceMotion ? undefined : `url(#${maskErodeId})`}>
 				<g mask={`url(#${maskLettersId})`}>
-					<rect width="320" height="180" fill="currentColor" />
+					<rect x="96" y="43" width="126" height="96" fill="currentColor" />
 				</g>
 			</g>
 

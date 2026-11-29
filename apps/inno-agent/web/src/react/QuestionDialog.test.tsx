@@ -94,10 +94,14 @@ it("keeps historical answers visible and read-only", () => {
 	render(<AnsweredQuestionCard questionnaire={{ questions: pending.params.questions.slice(0, 1), result: {
 		cancelled: false, answers: [{ questionIndex: 0, question: "希望如何处理页数？", kind: "option", answer: "保留三页" }],
 	} }} />);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[28rem]")).toBe(true);
 	expect(screen.getByText("页数取舍").classList.contains("text-xs")).toBe(true);
+	expect(screen.queryByText("1 / 1")).toBeNull();
 	expect(document.querySelector('markdown-block[content="希望如何处理页数？"]')?.classList.contains("text-xs")).toBe(true);
 	const option = screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement;
-	expect(option.closest("label")?.classList.contains("text-xs")).toBe(true);
+	const row = option.closest("label");
+	expect(row?.classList.contains("text-xs")).toBe(true);
+	expect(row?.querySelector(".inno-question-indicator")?.classList.contains("bg-[var(--inno-accent)]")).toBe(true);
 	expect(option.checked).toBe(true);
 	expect(option.disabled).toBe(true);
 });

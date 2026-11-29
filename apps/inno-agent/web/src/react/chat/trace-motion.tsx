@@ -517,8 +517,11 @@ export function useContinuousGroupKeys<T>(
 		});
 		return { items, keys, nextId };
 	};
-	const [previous, setIdentity] = useState(() => reconcile());
-	const identity = previous.items === items ? previous : reconcile(previous);
-	if (identity !== previous) setIdentity(identity);
-	return identity.keys;
+	// Keep group identity in a ref instead of calling setState during render,
+	// avoiding an extra synchronous React re-render on every 40ms streaming tick.
+	const identityRef = useRef<GroupIdentity<T> | null>(null);
+	if (!identityRef.current || identityRef.current.items !== items) {
+		identityRef.current = reconcile(identityRef.current ?? undefined);
+	}
+	return identityRef.current.keys;
 }

@@ -101,10 +101,10 @@ function QuestionTab({
 	const preview = hasPreview ? q.options[focusedOption]?.preview : undefined;
 
 	return (
-		<div className="min-w-0 space-y-3">
-			<markdown-block className="text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
+		<div className="min-w-0 space-y-2.5">
+			<markdown-block className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
 
-			<div className={hasPreview ? "grid min-w-0 gap-3 @min-[480px]:grid-cols-2" : "min-w-0"}>
+			<div className={hasPreview ? "grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2" : "min-w-0"}>
 				<div className="min-w-0 space-y-1.5" role="group" aria-label={t(isMulti ? "question.multiSelect" : "question.singleSelect")}>
 					{q.options.map((opt, i) => (
 						<OptionRow
@@ -121,7 +121,7 @@ function QuestionTab({
 				</div>
 
 				{hasPreview && preview ? (
-					<div className="min-w-0 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] p-3">
+					<div className="min-w-0 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] p-2.5">
 						<pre className="whitespace-pre-wrap break-words font-mono text-xs text-[var(--inno-text)] [overflow-wrap:anywhere]">{preview}</pre>
 					</div>
 				) : null}
@@ -231,7 +231,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 		>
 			<QuestionCard questions={questions} activeTab={activeTab} onTabChange={setActiveTab} isAnswered={(index) => answers.has(index)}
 				footer={
-					<div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-border)] pt-3">
+					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] pt-2.5">
 						<Button variant="ghost" size="sm" onClick={handleDismiss}>{t("question.chatAboutThis")}</Button>
 						<Button variant="primary" size="sm" disabled={!canContinue} onClick={handleClick}>
 							{isLast ? t("question.submit") : t("question.submitNext")}

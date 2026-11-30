@@ -17,7 +17,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { ConfigHolder } from "./inno-extension.js";
+import type { ConfigHolder } from "./config-holder.js";
 import { logger } from "../logger.js";
 
 /** Default endpoint for the public PaddleOCR-VL service. */

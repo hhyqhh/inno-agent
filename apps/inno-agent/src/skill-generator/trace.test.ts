@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
-import type { ParsedSession } from "../server/session-parser.js";
+import type { ParsedSession } from "../shared/session-parser.js";
 import { createSkillTrace, extractSessionTrace, formatSkillTraces, sanitizeTraceText } from "./trace.js";
 
 function session(messages: ParsedSession["messages"]): ParsedSession {

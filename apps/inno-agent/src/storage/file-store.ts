@@ -1,7 +1,18 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { logger } from "../logger.js";
+
+type FileStoreWarnLogger = (contextOrMessage: Record<string, unknown> | string, message?: string) => void;
+
+let warnLogger: FileStoreWarnLogger = () => {};
+
+/**
+ * Inject a warning sink so `storage/` stays leaf-level with zero sibling/parent
+ * module dependencies. Wired once from `src/logger.ts`.
+ */
+export function setFileStoreWarnLogger(fn: FileStoreWarnLogger): void {
+	warnLogger = fn;
+}
 
 /**
  * Ensure a directory exists, creating it recursively if needed.
@@ -21,7 +32,7 @@ export function readJson<T>(filePath: string, defaultValue: T): T {
 	try {
 		return JSON.parse(raw) as T;
 	} catch (err) {
-		logger.warn({ err }, `failed to parse JSON ${filePath}`);
+		warnLogger({ err }, `failed to parse JSON ${filePath}`);
 		return defaultValue;
 	}
 }
@@ -44,7 +55,7 @@ export function writeJson<T>(filePath: string, data: T, options?: { mode?: numbe
 		try {
 			chmodSync(filePath, options.mode);
 		} catch (err) {
-			logger.warn({ err, filePath }, "failed to chmod file");
+			warnLogger({ err, filePath }, "failed to chmod file");
 		}
 	}
 }
@@ -80,7 +91,7 @@ export function appendJsonl<T>(filePath: string, record: T, options?: { maxBytes
 			}
 		} catch (err) {
 			// Rotation is best-effort: failing to archive must never drop the record.
-			logger.warn({ err }, `failed to rotate JSONL ${filePath}`);
+			warnLogger({ err }, `failed to rotate JSONL ${filePath}`);
 		}
 	}
 	appendFileSync(filePath, JSON.stringify(record) + "\n", "utf-8");
@@ -93,7 +104,7 @@ function parseJsonlLines<T>(raw: string): T[] {
 		try {
 			records.push(JSON.parse(line) as T);
 		} catch (err) {
-			logger.warn("skipping malformed JSONL line");
+			warnLogger("skipping malformed JSONL line");
 		}
 	}
 	return records;
@@ -171,16 +182,128 @@ export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promi
 	try {
 		return JSON.parse(raw) as T;
 	} catch {
-		logger.warn("failed to parse JSON file");
+		warnLogger("failed to parse JSON file");
 		return defaultValue;
 	}
 }
 
-/** Atomic replacement for callers that serialize writes to the same file. */
+const pendingJsonWrites = new Map<string, unknown>();
+const activeJsonWrites = new Map<string, Promise<void>>();
+
+async function writeJsonPayloadAtomic(filePath: string, payload: string): Promise<void> {
+	await mkdir(dirname(filePath), { recursive: true });
+	const temporaryPath = `${filePath}.tmp`;
+	await writeFile(temporaryPath, payload, "utf-8");
+	await rename(temporaryPath, filePath);
+}
+
+/**
+ * Atomic replacement serialized per file path so concurrent async writers
+ * never race on the shared `.tmp` sibling file.
+ */
 export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void> {
+	const previous = activeJsonWrites.get(filePath);
+	// Drop any older queued snapshot since this explicit write supersedes it.
+	pendingJsonWrites.delete(filePath);
+	const payload = JSON.stringify(data, null, 2) + "\n";
+	let current!: Promise<void>;
+	current = (async () => {
+		if (previous) {
+			try {
+				await previous;
+			} catch {
+				// Previous failure must not block the newer write.
+			}
+		}
+		await writeJsonPayloadAtomic(filePath, payload);
+	})();
+	activeJsonWrites.set(filePath, current);
+	try {
+		await current;
+	} finally {
+		if (activeJsonWrites.get(filePath) === current) {
+			activeJsonWrites.delete(filePath);
+		}
+		if (pendingJsonWrites.has(filePath) && !activeJsonWrites.has(filePath)) {
+			void drainScheduledJsonWrite(filePath);
+		}
+	}
+}
+
+function drainScheduledJsonWrite(filePath: string): Promise<void> {
+	let drain!: Promise<void>;
+	drain = (async () => {
+		// Yield one microtask so bursts of synchronous mutations coalesce into a single write.
+		await Promise.resolve();
+		while (pendingJsonWrites.has(filePath)) {
+			const nextData = pendingJsonWrites.get(filePath);
+			pendingJsonWrites.delete(filePath);
+			try {
+				await writeJsonPayloadAtomic(filePath, JSON.stringify(nextData, null, 2) + "\n");
+			} catch (err) {
+				warnLogger({ err, filePath }, "failed to persist JSON file");
+			}
+		}
+	})().finally(() => {
+		if (activeJsonWrites.get(filePath) === drain) {
+			activeJsonWrites.delete(filePath);
+		}
+		if (pendingJsonWrites.has(filePath) && !activeJsonWrites.has(filePath)) {
+			void drainScheduledJsonWrite(filePath);
+		}
+	});
+	activeJsonWrites.set(filePath, drain);
+	return drain;
+}
+
+/**
+ * Schedule a serialized, latest-wins async JSON write for hot paths that
+ * maintain an authoritative in-memory cache. Multiple writes while a flush is
+ * queued or in flight collapse into a single atomic `.tmp` + rename write.
+ */
+export function scheduleJsonWrite<T>(filePath: string, data: T): Promise<void> {
+	pendingJsonWrites.set(filePath, data);
+	const existing = activeJsonWrites.get(filePath);
+	if (existing) return existing;
+	return drainScheduledJsonWrite(filePath);
+}
+
+/** Wait until all queued/in-flight async JSON writes for `filePath` finish. */
+export async function flushJsonWrite(filePath: string): Promise<void> {
+	while (activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath)) {
+		const active = activeJsonWrites.get(filePath);
+		if (active) {
+			try {
+				await active;
+			} catch {
+				// Errors from writeJsonAsync are surfaced to its direct caller.
+			}
+		} else if (pendingJsonWrites.has(filePath)) {
+			await drainScheduledJsonWrite(filePath);
+		}
+	}
+}
+
+/** Wait until all queued/in-flight async JSON writes across the process finish. */
+export async function flushAllJsonWrites(): Promise<void> {
+	while (activeJsonWrites.size > 0 || pendingJsonWrites.size > 0) {
+		if (activeJsonWrites.size > 0) {
+			await Promise.allSettled([...activeJsonWrites.values()]);
+		} else {
+			for (const filePath of [...pendingJsonWrites.keys()]) {
+				if (!activeJsonWrites.has(filePath)) {
+					void drainScheduledJsonWrite(filePath);
+				}
+			}
+		}
+	}
+}
+
+/** Atomic async text write (tmp + rename) for non-blocking request paths. */
+export async function writeTextAsync(filePath: string, content: string): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
 	const temporaryPath = filePath + ".tmp";
-	await writeFile(temporaryPath, JSON.stringify(data, null, 2) + "\n", "utf-8");
+	await writeFile(temporaryPath, content, "utf-8");
 	await rename(temporaryPath, filePath);
 }
 

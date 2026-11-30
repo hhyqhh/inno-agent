@@ -1,44 +1,44 @@
-import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import type { Dirent } from "node:fs";
 import {
 	constants as fsConstants,
 	existsSync,
 	mkdirSync,
-	readdirSync,
 	readFileSync,
-	realpathSync,
 	renameSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { copyFile, mkdir, open, readdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, relative } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, extname, join } from "node:path";
 import { applyWorkspaceCwd, completePromptOnce, getCurrentSessionId, getLoadedSkills } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
 import { logger } from "../../logger.js";
+import { convertPptxToSvg, MAX_PPTX_BYTES } from "../../office/pptx-svg.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { readWorkspaceConfiguration, proposeWorkspaceDraft } from "../../workspace/workspace-draft.js";
+import {
+	readPrivateSkillNames,
+	readWorkspaceTree,
+	serializeFileSave,
+	WORKSPACE_PRIVATE_SKILLS_DIR,
+	workspaceRelativePath,
+	workspaceSkillNode,
+	zipDirectory,
+} from "../../workspace/workspace-fs.js";
 import { ensureDir } from "../../storage/file-store.js";
-import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
-	canonicalTreeRoot,
 	contentDispositionAttachment,
 	contentTypeForWorkspaceFile,
 	officeFormat,
 	safeJoinReal,
 	workspaceFileKind,
 	normalizeWorkspaceRelativePath,
-	WORKSPACE_IGNORES,
-	WORKSPACE_TREE_MAX_DEPTH,
-	type WorkspaceTreeNode,
 } from "../file-helpers.js";
 import {
 	buildWorkspaceSwitchPreview,
@@ -56,26 +56,13 @@ import { json, matchRoute, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpe
  * is the live singleton; the skill installers close over server module state
  * (skillsDir default), so they are injected rather than imported.
  */
-// The PUT route owns Office backups and writes. Serialize saves to one file
-// so a second request backs up the completed prior save, never partial bytes.
-const pendingFileSaves = new Map<string, Promise<void>>();
-async function serializeFileSave(path: string, write: () => Promise<void>): Promise<void> {
-    const prior = pendingFileSaves.get(path) ?? Promise.resolve();
-    const saving = prior.then(write);
-    const settled = saving.then(() => {}, () => {});
-    pendingFileSaves.set(path, settled);
-    try { await saving; } finally {
-        if (pendingFileSaves.get(path) === settled) pendingFileSaves.delete(path);
-    }
-}
-
 export interface WorkspacesRouteContext {
 	workspaceRegistry: WorkspaceRegistry;
 	dataDir: string;
 	paths: RuntimePaths;
-	installSkillZip: (fileName: string, data: Buffer, targetRoot?: string) => { name: string; filePath: string };
-	installSkillMarkdown: (fileName: string, data: Buffer, targetRoot?: string) => { name: string; filePath: string };
-	importWorkspaceZip: (fileName: string, data: Buffer, name?: string) => WorkspaceMeta;
+	installSkillZip: (fileName: string, data: Buffer, targetRoot?: string) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
+	installSkillMarkdown: (fileName: string, data: Buffer, targetRoot?: string) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
+	importWorkspaceZip: (fileName: string, data: Buffer, name?: string) => Promise<WorkspaceMeta> | WorkspaceMeta;
 	listSkillLibrary: () => Promise<SkillLibraryItem[]>;
 	scheduleSkillsReload: () => void;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
@@ -105,240 +92,6 @@ function workspaceIdFromQuery(url: string): string {
 function workspaceIdFromBody(body: Record<string, unknown>): string {
 	const id = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
 	return id || TEMP_WORKSPACE_ID;
-}
-
-/** Per-workspace private skills directory (matches inno-extension WORKSPACE_SKILLS_DIR). */
-const WORKSPACE_PRIVATE_SKILLS_DIR = ".skills";
-
-/** Read installed private skill names from `<workspace>/.skills` without blocking the event loop. */
-async function readPrivateSkillNames(skillsRoot: string): Promise<string[]> {
-	let entries: Dirent<string>[];
-	try {
-		entries = await readdir(skillsRoot, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	const names = new Set<string>();
-	await Promise.all(entries.map(async (entry) => {
-		if (entry.name.startsWith(".")) return;
-		if (entry.isDirectory() || entry.isSymbolicLink()) {
-			try {
-				const skillFile = await stat(join(skillsRoot, entry.name, "SKILL.md"));
-				if (skillFile.isFile()) names.add(entry.name);
-			} catch { /* ignore directories without SKILL.md */ }
-			return;
-		}
-		if (entry.isFile() && entry.name.toLowerCase().endsWith(".md") && entry.name.toLowerCase() !== "readme.md") {
-			names.add(entry.name.slice(0, -3));
-		}
-	}));
-	return [...names].sort((a, b) => a.localeCompare(b));
-}
-
-function workspaceRelativePath(rootDir: string, filePath: string): string {
-	return relative(rootDir, filePath) || "";
-}
-
-/** Build a tree node for an installed private skill directory under `<root>/.skills`. */
-function workspaceSkillNode(root: string, skillName: string): { name: string; path: string; type: string; size: number; updatedAt: string } {
-	const dir = join(root, WORKSPACE_PRIVATE_SKILLS_DIR, skillName);
-	const stat = statSync(dir);
-	return {
-		name: skillName,
-		path: workspaceRelativePath(root, dir),
-		type: "directory",
-		size: stat.size,
-		updatedAt: stat.mtime.toISOString(),
-	};
-}
-
-// Deep enough to cover nested output conventions (e.g. skill runs that nest
-// <skill>/<slug>/<timestamp>/<artifact>/<file>), while still bounded so a
-// pathological tree cannot hang the request.
-function readWorkspaceTree(rootDir: string, dir: string, depth = 0, seen: ReadonlySet<string> = new Set()): WorkspaceTreeNode[] {
-	if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
-	const realRoot = canonicalTreeRoot(rootDir);
-	let entries: Dirent<string>[];
-	try {
-		entries = readdirSync(dir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	return entries
-		.filter((entry) => !WORKSPACE_IGNORES.has(entry.name))
-		.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "zh-CN"))
-		.slice(0, 200)
-		.map((entry): WorkspaceTreeNode | null => {
-			const fullPath = join(dir, entry.name);
-			// statSync follows symlinks, so a directory symlink (e.g. a `latest`
-			// pointer) resolves to its target type. A broken symlink throws here
-			// and is skipped instead of crashing the whole tree with a 500.
-			let stat: ReturnType<typeof statSync>;
-			try {
-				stat = statSync(fullPath);
-			} catch {
-				return null;
-			}
-			const isDir = stat.isDirectory();
-			const node: WorkspaceTreeNode = {
-				name: entry.name,
-				path: workspaceRelativePath(rootDir, fullPath),
-				type: isDir ? "directory" : "file",
-				size: stat.size,
-				updatedAt: stat.mtime.toISOString(),
-			};
-			if (isDir) {
-				// Resolve the real path to (a) keep symlink traversal inside the
-				// workspace root and (b) guard against symlink cycles.
-				let real: string;
-				try {
-					real = realpathSync(fullPath);
-				} catch {
-					real = fullPath;
-				}
-				const withinRoot = isWithin(realRoot, real);
-				node.children = withinRoot && !seen.has(real)
-					? readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]))
-					: [];
-			}
-			return node;
-		})
-		.filter((node): node is WorkspaceTreeNode => node !== null);
-}
-
-/**
- * Zip a directory and return the archive as a Buffer.
- *
- * Uses the system `zip` on macOS/Linux and PowerShell `Compress-Archive` on
- * Windows so we avoid pulling in a new dependency. The archive is built in a
- * temp dir and read back into memory (workspace folders are expected to be
- * small enough for an in-memory download).
- */
-function zipDirectory(dirPath: string): Buffer {
-	const tempRoot = join(tmpdir(), `inno-zip-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-	const zipPath = join(tempRoot, "archive.zip");
-	ensureDir(tempRoot);
-	try {
-		if (process.platform === "win32") {
-			const ps = `Compress-Archive -Path '${dirPath.replace(/'/g, "''")}\\*' ` +
-				`-DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
-			const result = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
-			if (result.status !== 0) {
-				throw new Error((result.stderr || "").trim() || "Unable to create zip archive");
-			}
-		} else {
-			// `-r` recurse, run inside the dir so paths are relative to it.
-			// `-y` stores symlinks as links: without it zip dereferences them,
-			// so a symlink planted inside the workspace would leak the linked
-			// host files into the archive.
-			const result = spawnSync("/usr/bin/zip", ["-r", "-y", "-q", zipPath, "."], { cwd: dirPath, encoding: "utf-8" });
-			if (result.status !== 0) {
-				throw new Error((result.stderr || "").trim() || "Unable to create zip archive");
-			}
-		}
-		return readFileSync(zipPath);
-	} finally {
-		rmSync(tempRoot, { recursive: true, force: true });
-	}
-}
-
-// --- PPTX → SVG conversion (pure-Python converter, no LibreOffice) ---
-const PPTX_TIMEOUT_MS = 60_000;
-const MAX_PPTX_SLIDES = 200;
-const MAX_PPTX_BYTES = 50 * 1024 * 1024;
-const execFileAsync = promisify(execFile);
-let cachedPythonExe: string | null | undefined;
-
-/** Absolute path to the vendored pptx_to_svg CLI (dev = repo, prod = bundled). */
-function pptxScriptPath(codeDir: string): string {
-	// In a packaged Electron app, codeDir points inside app.asar but the script
-	// is unpacked (asarUnpack) to app.asar.unpacked — Python can't read asar.
-	const base = codeDir.replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
-	return join(base, "scripts", "pptx_to_svg.py");
-}
-
-/** Resolve a usable Python executable, caching the result. */
-function resolvePythonExecutable(): string | null {
-	if (cachedPythonExe !== undefined) return cachedPythonExe;
-	const candidates: string[] = [];
-	const override = process.env.INNO_PYTHON?.trim();
-	if (override) candidates.push(override);
-	// On Windows the launcher is usually `python`; elsewhere prefer `python3`.
-	if (process.platform === "win32") candidates.push("python", "python3");
-	else candidates.push("python3", "python");
-	for (const candidate of candidates) {
-		try {
-			const probe = spawnSync(candidate, ["--version"], { stdio: "ignore", windowsHide: true });
-			if (!probe.error && probe.status === 0) {
-				cachedPythonExe = candidate;
-				return candidate;
-			}
-		} catch {
-			// try next candidate
-		}
-	}
-	cachedPythonExe = null;
-	return null;
-}
-
-interface PptxSvgSlide {
-	index: number;
-	svg: string;
-}
-
-interface PptxConvertResult {
-	slides: PptxSvgSlide[];
-	canvasPx?: [number, number];
-}
-
-/**
- * Convert a .pptx to per-slide SVG strings via the vendored Python converter.
- * Runs asynchronously (never blocks the HTTP loop) and always cleans up its
- * temp directory. Throws on failure so the caller can return a 422 fallback.
- */
-async function convertPptxToSvg(codeDir: string, filePath: string): Promise<PptxConvertResult> {
-	const python = resolvePythonExecutable();
-	if (!python) {
-		throw new Error("Python is not available; set INNO_PYTHON or install python3");
-	}
-	const script = pptxScriptPath(codeDir);
-	if (!existsSync(script)) {
-		throw new Error(`pptx converter not found at ${script}`);
-	}
-	const outDir = join(tmpdir(), `inno-pptx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-	ensureDir(outDir);
-	try {
-		const { stdout } = await execFileAsync(
-			python,
-			[script, filePath, "--embed-images", "--inheritance-mode", "flat", "-o", outDir],
-			{ timeout: PPTX_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-		);
-		const svgDir = join(outDir, "svg");
-		if (!existsSync(svgDir)) {
-			throw new Error("converter produced no output");
-		}
-		const files = readdirSync(svgDir)
-			.filter((f) => /^slide_\d+\.svg$/i.test(f))
-			.sort((a, b) => {
-				const na = Number(a.match(/\d+/)?.[0] ?? 0);
-				const nb = Number(b.match(/\d+/)?.[0] ?? 0);
-				return na - nb;
-			});
-		const slides: PptxSvgSlide[] = [];
-		for (const file of files.slice(0, MAX_PPTX_SLIDES)) {
-			const index = Number(file.match(/\d+/)?.[0] ?? slides.length + 1);
-			slides.push({ index, svg: readFileSync(join(svgDir, file), "utf-8") });
-		}
-		if (slides.length === 0) {
-			throw new Error("converter produced no slides");
-		}
-		let canvasPx: [number, number] | undefined;
-		const match = /Canvas:\s*([\d.]+)\s*x\s*([\d.]+)\s*px/i.exec(stdout);
-		if (match) canvasPx = [Number(match[1]), Number(match[2])];
-		return { slides, canvasPx };
-	} finally {
-		rmSync(outDir, { recursive: true, force: true });
-	}
 }
 
 /**
@@ -446,7 +199,7 @@ export async function handleWorkspacesRoutes(
 			type: "directory",
 			size: stat.size,
 			updatedAt: stat.mtime.toISOString(),
-			children: readWorkspaceTree(root, root),
+			children: await readWorkspaceTree(root, root),
 		});
 		return true;
 	}
@@ -554,7 +307,7 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		try {
-			const zipData = zipDirectory(dirPath);
+			const zipData = await zipDirectory(dirPath);
 			res.writeHead(200, {
 				"Content-Type": "application/zip",
 				"Content-Length": zipData.length,
@@ -871,9 +624,9 @@ export async function handleWorkspacesRoutes(
 				if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
 				try {
 					const skill = ext === ".zip"
-						? installSkillZip(basename(filePath), data, skillsRoot)
-						: installSkillMarkdown(basename(filePath), data, skillsRoot);
-					uploaded.push(workspaceSkillNode(root, skill.name));
+						? await installSkillZip(basename(filePath), data, skillsRoot)
+						: await installSkillMarkdown(basename(filePath), data, skillsRoot);
+					uploaded.push(await workspaceSkillNode(root, skill.name));
 					installedSkill = true;
 					continue;
 				} catch (err) {
@@ -883,15 +636,15 @@ export async function handleWorkspacesRoutes(
 				}
 			}
 
-			ensureDir(dirname(fullPath));
-			writeFileSync(fullPath, data);
-			const stat = statSync(fullPath);
+			await mkdir(dirname(fullPath), { recursive: true });
+			await writeFile(fullPath, data);
+			const fileStat = await stat(fullPath);
 			uploaded.push({
 				name: basename(fullPath),
 				path: workspaceRelativePath(root, fullPath),
 				type: "file",
-				size: stat.size,
-				updatedAt: stat.mtime.toISOString(),
+				size: fileStat.size,
+				updatedAt: fileStat.mtime.toISOString(),
 			});
 		}
 		if (installedSkill) scheduleSkillsReload();
@@ -917,10 +670,10 @@ export async function handleWorkspacesRoutes(
 		if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
 		try {
 			const skill = ext === ".zip"
-				? installSkillZip(fileName, data, skillsRoot)
-				: installSkillMarkdown(fileName, data, skillsRoot);
+				? await installSkillZip(fileName, data, skillsRoot)
+				: await installSkillMarkdown(fileName, data, skillsRoot);
 			scheduleSkillsReload();
-			json(res, 201, workspaceSkillNode(root, skill.name));
+			json(res, 201, await workspaceSkillNode(root, skill.name));
 		} catch (err) {
 			logger.error({ err }, "failed to install workspace skill package");
 			json(res, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
@@ -1014,7 +767,7 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		try {
-			const ws = importWorkspaceZip(fileName, Buffer.from(dataBase64, "base64"), name);
+			const ws = await importWorkspaceZip(fileName, Buffer.from(dataBase64, "base64"), name);
 			json(res, 201, ws);
 		} catch (err) {
 			logger.error({ err }, "failed to import workspace archive");

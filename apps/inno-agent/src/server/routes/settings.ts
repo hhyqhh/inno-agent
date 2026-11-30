@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { probeProviderModels } from "../../agent/model-probe.js";
-import { parseThinkingLevel } from "../../agent/thinking-settings.js";
+import { parseThinkingLevel } from "../../shared/thinking-settings.js";
 import {
 	getAvailableModels,
 	getSessionIfInitialized,

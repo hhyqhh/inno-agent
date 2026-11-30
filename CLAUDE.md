@@ -48,8 +48,11 @@ Three tsconfig files, each self-contained (no `extends` chain):
 All commands are run from the repo root and use `npm --workspace` under the hood.
 
 ```bash
-# Build backend + web
+# Build backend + web (parallel; skips .br/.gz precompression by default for speed)
 npm run build
+
+# Build with static asset precompression (.br/.gz) for remote web deployments
+INNO_PRECOMPRESS=1 npm run build
 
 # Build frontend only
 npm --workspace inno-agent-web run build
@@ -368,6 +371,7 @@ The Vite config has three custom plugins and code-splitting:
 - **`stubLmStudioPlugin`** — stubs out `@lmstudio/sdk` (a pi-web-ui dependency not used by inno-agent) to avoid bundling it.
 - **`link-katex-fonts`** — creates a symlink `node_modules/@earendil-works/pi-web-ui/dist/fonts` → `node_modules/katex/dist/fonts` so Vite resolves KaTeX font URLs from pi-web-ui's built CSS.
 - **`inno-dev-upload-api`** — Vite dev server middleware on `POST /api/l2/raw/upload` for L2 raw file uploads during development (proxies to the backend in production).
+- **`precompressStaticAssetsPlugin`** — generates `.br`/`.gz` sibling files in `web/dist` (consumed by `server/static-serve.ts`). Disabled by default to keep local builds fast; set `INNO_PRECOMPRESS=1` (enabled in `Dockerfile`) to run concurrent precompression.
 - **`manualChunks`** — code-splits `codemirror`, `markdown-editor`, `cytoscape`, and `katex` into separate bundles.
 
 Vite dev server runs on port 5173 and proxies `/api` and `/health` to `http://127.0.0.1:3000` (IPv4 literal — `localhost` can resolve to `::1` on Windows while the backend listens on IPv4, turning every proxied call into a 502).

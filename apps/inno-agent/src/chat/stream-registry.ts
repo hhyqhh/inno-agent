@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
-import type { ChatAttachments } from "../server/attachments.js";
+import type { ChatAttachments } from "../shared/attachments.js";
 
 export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 

@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	abortPromptForTurnToken,
 	getCurrentSessionId,
@@ -23,6 +23,8 @@ import {
 	type SessionStreamState,
 	type StreamPersistence,
 } from "../../chat/stream-registry.js";
+import { piEventToSseEvent } from "../../chat/pi-sse-mapper.js";
+import { createWorkspaceChangeMonitor } from "../../chat/workspace-change-monitor.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveContainedPath } from "../../utils/path-safety.js";
@@ -40,7 +42,6 @@ import {
 	recordWorkspaceAttachmentActivity,
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
-import { WORKSPACE_IGNORES } from "../file-helpers.js";
 import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
 import { withoutPendingSessionQuestion } from "../session-model.js";
 import type {
@@ -68,126 +69,6 @@ export interface ChatRouteContext {
 	maybeAutoGenerateTopic: (sessionId: string) => void;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
 	sessionRevision: (filePath: string) => string;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers moved verbatim from server.ts (P2 route split)
-// ---------------------------------------------------------------------------
-
-function phaseForPiEvent(type: string): "start" | "update" | "end" | undefined {
-	if (type.endsWith("_start")) return "start";
-	if (type.endsWith("_end")) return "end";
-	if (type.endsWith("_update")) return "update";
-	return undefined;
-}
-
-function piEventSummary(event: any): string | undefined {
-	if (!event || typeof event !== "object") return undefined;
-	if (event.type === "agent_settled" && typeof event.aborted === "boolean") {
-		return event.aborted ? "aborted" : "settled";
-	}
-	if (typeof event.errorMessage === "string") return event.errorMessage;
-	if (typeof event.message === "string") return event.message;
-	if (typeof event.reason === "string") return event.reason;
-	if (typeof event.toolName === "string") return event.toolName;
-	if (typeof event.stopReason === "string") return `stopReason: ${event.stopReason}`;
-	if (typeof event.status === "string") return event.status;
-	return undefined;
-}
-
-function piEventDetail(event: any): Record<string, unknown> | undefined {
-	if (!event || typeof event !== "object") return undefined;
-	const detail: Record<string, unknown> = {};
-	for (const key of [
-		"attempt", "maxAttempts", "delayMs", "errorMessage", "finalError", "stopReason",
-		"toolCallId", "toolName", "reason", "status", "command", "cwd", "output",
-		"entryId", "parentId", "filePath", "compactionId", "aborted",
-	]) {
-		if (event[key] !== undefined) detail[key] = event[key];
-	}
-	return Object.keys(detail).length > 0 ? detail : undefined;
-}
-
-function systemEventFromPi(event: any, eventType = typeof event?.type === "string" ? event.type : "pi_event"): unknown {
-	const attempt = typeof event?.attempt === "number" ? event.attempt : undefined;
-	return {
-		type: "system_event",
-		eventType,
-		phase: phaseForPiEvent(eventType),
-		summary: piEventSummary(event),
-		detail: piEventDetail(event),
-		...(attempt !== undefined ? { attempt } : {}),
-		...(typeof event?.success === "boolean" ? { success: event.success } : {}),
-	};
-}
-
-function piEventToSseEvent(event: any): unknown | null {
-	if (!event || typeof event.type !== "string") return null;
-	switch (event.type) {
-		case "message_update": {
-			const ev = event.assistantMessageEvent;
-			if (!ev || typeof ev.type !== "string") return systemEventFromPi(event, "message_update");
-			if (ev.type === "text_start") return { type: "text_start", contentIndex: ev.contentIndex };
-			if (ev.type === "text_delta") return { type: "text_delta", delta: ev.delta, contentIndex: ev.contentIndex };
-			if (ev.type === "text_end") return { type: "text_end", contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_start") return { type: "thinking_start", contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_delta") return { type: "thinking_delta", delta: ev.delta, contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_end") return { type: "thinking_end", contentIndex: ev.contentIndex };
-			if (ev.type === "toolcall_start" || ev.type === "toolcall_delta" || ev.type === "toolcall_end") {
-				return toolCallStreamEventFromAssistantEvent(ev);
-			}
-			// Mid-stream model errors must not be published as "error" events:
-			// "error" is a terminal type reserved for finishTurn(), and the
-			// publishStreamEvent guard throws "terminal event error must use
-			// finishTurn()", masking the real provider error. The terminal error
-			// event published from onFinish carries this same message.
-			if (ev.type === "error") return null;
-			return systemEventFromPi(ev, `message_update:${ev.type}`);
-		}
-		case "message_end": {
-			const msg = event.message;
-			if (msg && typeof msg === "object" && "stopReason" in msg && msg.stopReason === "error") {
-				// See the message_update error case above — the terminal event
-				// from onFinish surfaces this error; publishing it here throws.
-				return null;
-			}
-			return systemEventFromPi(msg ?? event, "message_end");
-		}
-		case "tool_execution_start":
-			return { type: "tool_start", toolCallId: event.toolCallId, toolName: event.toolName, args: event.args };
-		case "tool_execution_update":
-			return {
-				type: "tool_update",
-				toolCallId: event.toolCallId,
-				toolName: event.toolName,
-				args: event.args,
-				partialResult: event.partialResult,
-			};
-		case "tool_execution_end":
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, result: event.result, isError: event.isError };
-      default:
-        return systemEventFromPi(event);
-	}
-}
-
-function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
-	const content = Array.isArray(ev.partial?.content) ? ev.partial.content : [];
-	const block = typeof ev.contentIndex === "number" ? content[ev.contentIndex] : undefined;
-	if (!block || typeof block !== "object" || block.type !== "toolCall") return null;
-	const toolCallId = typeof block.id === "string" && block.id ? block.id : `content-${ev.contentIndex}`;
-	const toolName = typeof block.name === "string" ? block.name : "";
-	if (!toolName) return null;
-	const args = ev.type === "toolcall_end"
-		? ev.toolCall?.arguments ?? block.arguments
-		: undefined;
-	return {
-		type: ev.type === "toolcall_start" ? "tool_call_start" : ev.type === "toolcall_end" ? "tool_call_end" : "tool_call_delta",
-		toolCallId,
-		toolName,
-		contentIndex: ev.contentIndex,
-		...(args !== undefined ? { args } : {}),
-		...(ev.type === "toolcall_delta" && typeof ev.delta === "string" ? { argsDelta: ev.delta } : {}),
-	};
 }
 
 /**
@@ -410,100 +291,6 @@ export function confirmCompactionPersistence(
 		persisted,
 		finalMessageCount: parsed?.messages.length,
 		finalSessionRevision: revision,
-	};
-}
-
-interface WorkspaceFileChange {
-	path: string;
-	change: "created" | "modified" | "deleted";
-}
-
-interface WorkspaceChangeMonitor {
-	noteToolEnd(toolCallId: string, toolName: string): void;
-	close(): void;
-}
-
-const MAX_WORKSPACE_CHANGE_EVENTS = 40;
-const WORKSPACE_CHANGE_SETTLE_MS = 80;
-
-function createWorkspaceChangeMonitor(
-	rootDir: string | null,
-	publish: (event: unknown) => void,
-): WorkspaceChangeMonitor | null {
-	if (!rootDir || !existsSync(rootDir)) return null;
-	const root = resolve(rootDir);
-	const pending = new Map<string, "change" | "rename">();
-	let context: { toolCallId: string; toolName: string } | null = null;
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let closed = false;
-
-	const flush = () => {
-		if (timer) clearTimeout(timer);
-		timer = null;
-		if (pending.size === 0 || !context) return;
-		const entries = Array.from(pending.entries());
-		pending.clear();
-		const changes: WorkspaceFileChange[] = [];
-		for (const [path, eventType] of entries.slice(0, MAX_WORKSPACE_CHANGE_EVENTS)) {
-			const fullPath = resolve(root, path);
-			if (existsSync(fullPath)) {
-				try {
-					if (!statSync(fullPath).isFile()) continue;
-				} catch {
-					continue;
-				}
-				changes.push({ path, change: eventType === "rename" ? "created" : "modified" });
-			} else {
-				changes.push({ path, change: "deleted" });
-			}
-		}
-		if (changes.length > 0) {
-			publish({
-				type: "workspace_change",
-				...context,
-				changes,
-				truncated: entries.length > MAX_WORKSPACE_CHANGE_EVENTS,
-			});
-		}
-	};
-
-	const scheduleFlush = () => {
-		if (!context || closed) return;
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(flush, WORKSPACE_CHANGE_SETTLE_MS);
-	};
-
-	let watcher: ReturnType<typeof watch>;
-	try {
-		watcher = watch(root, { recursive: true }, (eventType, filename) => {
-			if (!filename || closed) return;
-			const fullPath = resolve(root, filename.toString());
-			const relativePath = relative(root, fullPath);
-			if (!relativePath || relativePath.startsWith("..") || isAbsolute(relativePath)) return;
-			const normalizedPath = relativePath.replaceAll("\\", "/");
-			if (normalizedPath.split("/").some((part) => WORKSPACE_IGNORES.has(part))) return;
-			pending.set(normalizedPath, eventType);
-			scheduleFlush();
-		});
-	} catch (err) {
-		logger.warn({ err, root }, "workspace file monitoring unavailable");
-		return null;
-	}
-
-	watcher.on("error", (err) => {
-		logger.warn({ err, root }, "workspace file monitor failed");
-	});
-
-	return {
-		noteToolEnd(toolCallId, toolName) {
-			context = { toolCallId, toolName };
-			scheduleFlush();
-		},
-		close() {
-			closed = true;
-			flush();
-			watcher.close();
-		},
 	};
 }
 

@@ -859,12 +859,15 @@ describe("server smoke", () => {
 			const requestId = res.headers.get("x-request-id") ?? "";
 			expect(requestId).not.toBe("");
 			expect((await res.body!.getReader().read()).done).toBe(false);
-			await expect.poll(() => providerRequests).toBeGreaterThan(previousProviderRequests);
+			// Under full parallel test load, the first chat turn can take >1s from
+			// /api/chat/stream queue entry to the mock provider request; align poll
+			// timeouts with the 30s test budget instead of Vitest's 1000ms default.
+			await expect.poll(() => providerRequests, { timeout: 10_000 }).toBeGreaterThan(previousProviderRequests);
 			const state = await (await api(`/api/chat/status/${sessionId}`)).json() as { stream: { turnId: string } };
 			turnId = state.stream.turnId;
 			expect(requestLogs(requestId)).toHaveLength(0);
 			controller.abort();
-			await expect.poll(() => requestLogs(requestId)).toHaveLength(1);
+			await expect.poll(() => requestLogs(requestId), { timeout: 5_000 }).toHaveLength(1);
 			expect(requestLogs(requestId)[0]).toMatchObject({
 				level: 30, method: "POST", path: "/api/chat/stream", statusCode: 200, requestId,
 				durationMs: expect.any(Number), outcome: "disconnected", msg: "HTTP request",

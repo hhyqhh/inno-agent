@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendJsonl, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, writeJson } from "./file-store.js";
+import { appendJsonl, flushAllJsonWrites, flushJsonWrite, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, scheduleJsonWrite, writeJson, writeJsonAsync } from "./file-store.js";
 
 let dir: string;
 
@@ -115,5 +115,29 @@ describe("writeJson mode option", () => {
 		const file = join(dir, "plain.json");
 		writeJson(file, { a: 1 });
 		expect(readJson(file, null)).toEqual({ a: 1 });
+	});
+});
+
+describe("serialized async JSON writes", () => {
+	it("coalesces bursts of scheduleJsonWrite calls and persists the latest snapshot", async () => {
+		const file = join(dir, "coalesced.json");
+		for (let i = 1; i <= 20; i++) {
+			void scheduleJsonWrite(file, { version: i });
+		}
+		await flushJsonWrite(file);
+		expect(await readJsonAsync(file, null)).toEqual({ version: 20 });
+		expect(readdirSync(dir)).toEqual(["coalesced.json"]);
+	});
+
+	it("serializes concurrent writeJsonAsync calls on the same file without .tmp races", async () => {
+		const file = join(dir, "concurrent.json");
+		await Promise.all([
+			writeJsonAsync(file, { step: 1 }),
+			writeJsonAsync(file, { step: 2 }),
+			writeJsonAsync(file, { step: 3 }),
+		]);
+		await flushAllJsonWrites();
+		expect(await readJsonAsync(file, null)).toEqual({ step: 3 });
+		expect(readdirSync(dir)).toEqual(["concurrent.json"]);
 	});
 });

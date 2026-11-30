@@ -1,5 +1,5 @@
 import { complete, completeSimple } from "@earendil-works/pi-ai/compat";
-import { getConfiguredThinkingLevel } from "../../agent/thinking-settings.js";
+import { getConfiguredThinkingLevel } from "../../shared/thinking-settings.js";
 import type { AssistantMessage, Context, Model, ProviderStreamOptions } from "@earendil-works/pi-ai";
 
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";

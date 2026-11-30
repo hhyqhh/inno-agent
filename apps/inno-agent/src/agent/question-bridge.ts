@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { PersistedQuestion } from "../shared/session-model.js";
+
+export type { PersistedQuestion };
 
 export interface QuestionBridgeAnswer {
 	questionIndex: number;
@@ -30,16 +33,6 @@ interface PendingQuestion {
 	params: unknown;
 	resolve: (result: QuestionBridgeResult) => void;
 	timer: ReturnType<typeof setTimeout>;
-}
-
-/** A persistable pending question (no resolve callback), so the card can be
- *  restored after a full process restart. */
-export interface PersistedQuestion {
-	questionId: string;
-	sessionId: string;
-	turnId: string;
-	params: unknown;
-	createdAt: string;
 }
 
 /** Callbacks injected by the server to persist/restore pending questions

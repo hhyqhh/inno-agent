@@ -1,6 +1,6 @@
 import { basename } from "node:path";
-import { parseSessionFileAsync, type ParsedSession } from "../server/session-parser.js";
-import type { SessionMessageSummary } from "../server/session-model.js";
+import { parseSessionFileAsync, type ParsedSession } from "../shared/session-parser.js";
+import type { SessionMessageSummary } from "../shared/session-model.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 
 const MAX_TEXT_CHARS = 1_400;

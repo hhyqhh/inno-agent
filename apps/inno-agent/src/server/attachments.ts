@@ -1,7 +1,10 @@
 import { statSync } from "node:fs";
 import { logger } from "../logger.js";
 import { resolveContainedPath } from "../utils/path-safety.js";
-import { normalizeWorkspaceRelativePath } from "./file-helpers.js";
+import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
+import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments } from "../shared/attachments.js";
+
+export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments };
 
 /**
  * Structured chat attachments (便捷输入 / plain file attachments).
@@ -13,28 +16,6 @@ import { normalizeWorkspaceRelativePath } from "./file-helpers.js";
  * validated list as an appended context block while the persisted session
  * keeps the user's original text verbatim.
  */
-
-export type AttachmentFileKind = "pdf" | "doc" | "xls" | "ppt" | "image" | "file";
-
-export interface AttachmentRef {
-	/** Workspace-relative path using forward slashes. */
-	path: string;
-	kind: AttachmentFileKind;
-	source: "workspace" | "upload";
-}
-
-export interface AttachmentBinding {
-	/** The literal keyword the user converted into a bubble. */
-	word: string;
-	/** Occurrence index of `word` in the visible message text (0-based). */
-	wordIndex: number;
-	files: AttachmentRef[];
-}
-
-export interface ChatAttachments {
-	bindings: AttachmentBinding[];
-	loose: AttachmentRef[];
-}
 
 /** Hard caps so a malformed client cannot smuggle in unbounded payloads. */
 const MAX_BINDINGS = 32;

@@ -14,6 +14,7 @@ import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
 import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStore } from "../checkins/check-in-store.js";
+import { registerJobExecutor } from "./scheduler-tools.js";
 
 export interface JobRunResult {
 	jobId: string;
@@ -430,3 +431,5 @@ export async function pushThroughDefaultChannel(
 	}
 	return undefined;
 }
+
+registerJobExecutor(executeJob);

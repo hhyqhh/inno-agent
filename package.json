@@ -14,7 +14,7 @@
 	"scripts": {
 		"test": "vitest run",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
-		"build": "npm --workspace inno-agent run build && npm --workspace inno-agent-web run build",
+		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
 		"start": "npm --workspace inno-agent run start --",
 		"sandbox": "npm --workspace inno-agent run start -- --sandbox",
 		"server": "npm --workspace inno-agent run server --",

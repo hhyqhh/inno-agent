@@ -29,8 +29,8 @@ export interface SkillsRouteContext {
 	scheduleSkillsReload: () => void;
 	listProjectSkills: () => unknown[];
 	setSkillEnabled: (name: string, enabled: boolean) => void;
-	installSkillZip: (fileName: string, data: Buffer) => { name: string; filePath: string };
-	installSkillMarkdown: (fileName: string, data: Buffer) => { name: string; filePath: string };
+	installSkillZip: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
+	installSkillMarkdown: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
 	listSkillLibrary: (forceRefresh?: boolean) => Promise<SkillLibraryItem[]>;
 	importSkillFromLibrary: (name: string) => Promise<{ name: string; filePath: string }>;
 	polishSkills: (items: SkillDisplayInput[]) => Promise<SkillDisplayCopies>;
@@ -94,8 +94,8 @@ export async function handleSkillsRoutes(
 		const data = Buffer.from(dataBase64, "base64");
 		const ext = extname(fileName).toLowerCase();
 		const skill = ext === ".zip"
-			? ctx.installSkillZip(fileName, data)
-			: ctx.installSkillMarkdown(fileName, data);
+			? await ctx.installSkillZip(fileName, data)
+			: await ctx.installSkillMarkdown(fileName, data);
 		ctx.setSkillEnabled(skill.name, true);
 		const installed = ctx.listProjectSkills().find((entry) => (entry as { name: string }).name === skill.name);
 		json(res, 201, installed ?? { name: skill.name });

@@ -6,10 +6,10 @@ import "source-map-support/register.js";
 
 import { createServer, type IncomingMessage as HttpReq, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, statSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { loadConfig, type InnoConfig } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
@@ -51,6 +51,13 @@ import {
 	slugifySkillName,
 } from "./server/file-helpers.js";
 import { extractFrontmatterFields } from "./server/skill-frontmatter.js";
+import {
+	ensureSkillDocument,
+	importWorkspaceZip as importWorkspaceZipArchive,
+	installSkillFromExtractedDir,
+	installSkillMarkdown as installSkillMarkdownArchive,
+	installSkillZip as installSkillZipArchive,
+} from "./server/archive-importer.js";
 import { handleChannelsRoutes } from "./server/routes/channels.js";
 import { handleJobsRoutes } from "./server/routes/jobs.js";
 import { handleCheckInsRoutes } from "./server/routes/checkins.js";
@@ -89,7 +96,7 @@ import { resolveContainedPathAsync } from "./utils/path-safety.js";
 import { questionBridge, type PersistedQuestion } from "./agent/question-bridge.js";
 import { permissionBridge } from "./agent/permission-bridge.js";
 import { streamRegistry } from "./chat/stream-registry.js";
-import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry, type WorkspaceMeta } from "./workspace/workspace-registry.js";
+import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
 import type { RemoteContentSource } from "./content-source/index.js";
 import { ContentHubCatalog } from "./content-source/catalog-service.js";
 import { RunRecordStore } from "./terminal/run-record-store.js";
@@ -502,273 +509,16 @@ function sessionFileFromId(sessionDir: string, id: string): string | null {
 	return safeJoinReal(sessionDir, fileName);
 }
 
-function parseSkillFrontmatter(content: string): Record<string, string | boolean> {
-	const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-	const match = normalized.match(/^---\n([\s\S]*?)\n---\n?/);
-	if (!match) return {};
-	const fm: Record<string, string | boolean> = {};
-	for (const line of match[1].split("\n")) {
-		const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-		if (!kv) continue;
-		const raw = kv[2].trim();
-		if (kv[1] in fm) continue; // 保留第一个值（标准YAML行为）
-		fm[kv[1]] = raw === "true" ? true : raw === "false" ? false : raw.replace(/^["']|["']$/g, "");
-	}
-	return fm;
+function installSkillZip(fileName: string, data: Buffer, targetRoot: string = skillsDir) {
+	return installSkillZipArchive(fileName, data, targetRoot);
 }
 
-function ensureSkillDocument(content: string, fallbackName: string): { name: string; content: string } {
-	const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-	const frontmatter = parseSkillFrontmatter(normalized);
-	const name = slugifySkillName(typeof frontmatter.name === "string" ? frontmatter.name : fallbackName);
-	const description = typeof frontmatter.description === "string" && frontmatter.description.trim()
-		? frontmatter.description.trim()
-		: `Project skill uploaded for ${name}. Use when the user's task matches this skill package.`;
-
-	if (normalized.startsWith("---\n")) {
-		return { name, content: normalized };
-	}
-
-	return {
-		name,
-		content: `---\nname: ${name}\ndescription: ${description}\n---\n\n${normalized.trim()}\n`,
-	};
+function installSkillMarkdown(fileName: string, data: Buffer, targetRoot: string = skillsDir) {
+	return installSkillMarkdownArchive(fileName, data, targetRoot);
 }
 
-function copyDirectoryContents(sourceDir: string, targetDir: string): void {
-	ensureDir(targetDir);
-	for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
-		if (entry.name === "__MACOSX" || entry.name === ".DS_Store") continue;
-		const source = join(sourceDir, entry.name);
-		const target = join(targetDir, entry.name);
-		if (entry.isDirectory()) {
-			cpSync(source, target, { recursive: true });
-		} else if (entry.isFile()) {
-			cpSync(source, target);
-		}
-	}
-}
-
-function findSkillFile(dir: string): string | null {
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name === "__MACOSX") continue;
-		const fullPath = join(dir, entry.name);
-		if (entry.isFile() && entry.name === "SKILL.md") return fullPath;
-	}
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name.startsWith(".") || entry.name === "__MACOSX") continue;
-		const fullPath = join(dir, entry.name);
-		if (!entry.isDirectory()) continue;
-		const nested = findSkillFile(fullPath);
-		if (nested) return nested;
-	}
-	return null;
-}
-
-function validateZipEntries(zipPath: string): void {
-	if (process.platform === "win32") {
-		// Windows: list zip entries via .NET ZipFile API (no system unzip).
-		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-			`$zip = [System.IO.Compression.ZipFile]::OpenRead('${zipPath.replace(/'/g, "''")}'); ` +
-			`try { $zip.Entries | ForEach-Object { $_.FullName } } finally { $zip.Dispose() }`;
-		const result = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
-		if (result.status !== 0) {
-			throw new Error((result.stderr || "").trim() || "Unable to inspect zip file");
-		}
-		for (const rawLine of result.stdout.split(/\r?\n/)) {
-			const entry = rawLine.trim();
-			if (!entry) continue;
-			if (entry.startsWith("/") || entry.startsWith("\\") || entry.includes("..")) {
-				throw new Error(`Unsafe zip entry path: ${entry}`);
-			}
-		}
-		return;
-	}
-	const result = spawnSync("/usr/bin/unzip", ["-Z1", zipPath], { encoding: "utf-8" });
-	if (result.status !== 0) {
-			throw new Error((result.stderr || "").trim() || "Unable to inspect zip file");
-	}
-	for (const rawLine of result.stdout.split("\n")) {
-		const entry = rawLine.trim();
-		if (!entry) continue;
-		if (entry.startsWith("/") || entry.includes("..") || entry.includes("\\")) {
-			throw new Error(`Unsafe zip entry path: ${entry}`);
-		}
-	}
-}
-
-function installSkillZip(fileName: string, data: Buffer, targetRoot: string = skillsDir): { name: string; filePath: string } {
-	const fallbackName = slugifySkillName(basename(fileName, extname(fileName)));
-	const tempRoot = join(tmpdir(), `inno-skill-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-	const zipPath = join(tempRoot, `${fallbackName}.zip`);
-	const extractDir = join(tempRoot, "extract");
-	ensureDir(extractDir);
-	writeFileSync(zipPath, data);
-
-	try {
-		validateZipEntries(zipPath);
-		if (process.platform === "win32") {
-			// Windows: extract via .NET ZipFile.ExtractToDirectory (no system unzip).
-			const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-				`[System.IO.Compression.ZipFile]::ExtractToDirectory(` +
-				`'${zipPath.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`;
-			const unzipResult = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
-			if (unzipResult.status !== 0) {
-				throw new Error((unzipResult.stderr || "").trim() || "Unable to unzip skill package");
-			}
-		} else {
-			const unzipResult = spawnSync("/usr/bin/unzip", ["-qq", "-o", zipPath, "-d", extractDir], { encoding: "utf-8" });
-			if (unzipResult.status !== 0) {
-				throw new Error((unzipResult.stderr || "").trim() || "Unable to unzip skill package");
-			}
-		}
-
-		return installSkillFromExtractedDir(extractDir, fallbackName, targetRoot);
-	} finally {
-		rmSync(tempRoot, { recursive: true, force: true });
-	}
-}
-
-/**
- * Install a skill from an already-extracted directory: locate the SKILL.md,
- * normalize its frontmatter, and copy the package into the skills directory.
- * Shared by zip upload and skill-library import.
- */
-function installSkillFromExtractedDir(extractDir: string, fallbackName: string, targetRoot: string = skillsDir): { name: string; filePath: string } {
-	const skillFile = findSkillFile(extractDir);
-	if (!skillFile) {
-		throw new Error("Skill package must contain a SKILL.md file");
-	}
-	const skillRoot = dirname(skillFile);
-	const skill = ensureSkillDocument(readText(skillFile), fallbackName);
-	const targetDir = join(targetRoot, skill.name);
-	rmSync(targetDir, { recursive: true, force: true });
-	copyDirectoryContents(skillRoot, targetDir);
-	writeText(join(targetDir, "SKILL.md"), skill.content);
-	return { name: skill.name, filePath: join(targetDir, "SKILL.md") };
-}
-
-function installSkillMarkdown(fileName: string, data: Buffer, targetRoot: string = skillsDir): { name: string; filePath: string } {
-	const skill = ensureSkillDocument(data.toString("utf-8"), basename(fileName, extname(fileName)));
-	const skillDir = join(targetRoot, skill.name);
-	rmSync(skillDir, { recursive: true, force: true });
-	ensureDir(skillDir);
-	writeText(join(skillDir, "SKILL.md"), skill.content);
-	return { name: skill.name, filePath: join(skillDir, "SKILL.md") };
-}
-
-// ---------------------------------------------------------------------------
-// Workspace zip import
-// ---------------------------------------------------------------------------
-
-/** Entries that are archive noise, not workspace content. */
-function isImportNoise(name: string): boolean {
-	return name === "__MACOSX" || name === ".DS_Store" || name.startsWith("._");
-}
-
-/**
- * Locate the actual content root inside an extracted workspace archive:
- * a single top-level folder (the common "folder zipped by Finder" shape) or
- * the extract dir itself when files sit at the archive root. Returns null
- * when the archive has no importable content.
- */
-function findWorkspaceContentRoot(extractDir: string): string | null {
-	const entries = readdirSync(extractDir, { withFileTypes: true })
-		.filter((entry) => !isImportNoise(entry.name));
-	if (entries.length === 0) return null;
-	if (entries.length === 1 && entries[0].isDirectory()) {
-		const nested = join(extractDir, entries[0].name);
-		const inner = readdirSync(nested, { withFileTypes: true })
-			.filter((entry) => !isImportNoise(entry.name));
-		return inner.length > 0 ? nested : null;
-	}
-	return extractDir;
-}
-
-/**
- * Recursively copy imported content into the new workspace directory.
- * File-by-file (not cpSync) for robustness against asar-unpacked paths in
- * Electron packaged builds. `preset.json` is hub metadata, not content —
- * it only contributes the default workspace name and is not copied.
- */
-function copyWorkspaceImportContents(sourceDir: string, targetDir: string): void {
-	ensureDir(targetDir);
-	for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
-		if (isImportNoise(entry.name) || entry.name === "preset.json") continue;
-		const source = join(sourceDir, entry.name);
-		const target = join(targetDir, entry.name);
-		if (entry.isDirectory()) {
-			copyWorkspaceImportContents(source, target);
-		} else if (entry.isFile()) {
-			writeFileSync(target, readFileSync(source));
-		}
-	}
-}
-
-/**
- * Import a workspace from a zip archive (e.g. an exported preset workspace
- * bundle). Extraction reuses the skill-zip validation (no absolute paths or
- * `..` entries), then a fresh workspace is created and seeded with the
- * archive's content. Workspace name precedence: explicit `name` →
- * `preset.json` name → top-level folder name → zip file name.
- */
-function importWorkspaceZip(fileName: string, data: Buffer, name?: string): WorkspaceMeta {
-	const fallbackName = basename(fileName, extname(fileName)).trim() || "导入的工作区";
-	const tempRoot = join(tmpdir(), `inno-ws-import-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-	const zipPath = join(tempRoot, "workspace.zip");
-	const extractDir = join(tempRoot, "extract");
-	ensureDir(extractDir);
-	writeFileSync(zipPath, data);
-
-	try {
-		validateZipEntries(zipPath);
-		if (process.platform === "win32") {
-			const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-				`[System.IO.Compression.ZipFile]::ExtractToDirectory(` +
-				`'${zipPath.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`;
-			const unzipResult = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
-			if (unzipResult.status !== 0) {
-				throw new Error((unzipResult.stderr || "").trim() || "Unable to unzip workspace archive");
-			}
-		} else {
-			const unzipResult = spawnSync("/usr/bin/unzip", ["-qq", "-o", zipPath, "-d", extractDir], { encoding: "utf-8" });
-			if (unzipResult.status !== 0) {
-				throw new Error((unzipResult.stderr || "").trim() || "Unable to unzip workspace archive");
-			}
-		}
-
-		const contentRoot = findWorkspaceContentRoot(extractDir);
-		if (!contentRoot) {
-			throw new Error("The archive does not contain any importable files");
-		}
-
-		// A bundled preset.json contributes the default display name.
-		let presetName = "";
-		const presetJsonPath = join(contentRoot, "preset.json");
-		if (existsSync(presetJsonPath) && statSync(presetJsonPath).isFile()) {
-			try {
-				const meta = JSON.parse(readFileSync(presetJsonPath, "utf-8")) as { name?: unknown };
-				if (typeof meta.name === "string") presetName = meta.name.trim();
-			} catch {
-				// Malformed preset.json is ignored — it is optional metadata.
-			}
-		}
-
-		const wsName = name?.trim()
-			|| presetName
-			|| (contentRoot !== extractDir ? basename(contentRoot).trim() : "")
-			|| fallbackName;
-		const ws = workspaceRegistry.createWorkspace({ name: wsName });
-		const destDir = workspaceRegistry.resolveWorkspaceDir(ws.id);
-		if (!destDir) {
-			throw new Error(`Failed to resolve workspace dir for ${ws.id}`);
-		}
-		copyWorkspaceImportContents(contentRoot, destDir);
-		logger.info({ workspaceId: ws.id, fileName }, "imported workspace from zip archive");
-		return ws;
-	} finally {
-		rmSync(tempRoot, { recursive: true, force: true });
-	}
+function importWorkspaceZip(fileName: string, data: Buffer, name?: string) {
+	return importWorkspaceZipArchive(workspaceRegistry, fileName, data, name);
 }
 
 // ---------------------------------------------------------------------------
@@ -806,12 +556,12 @@ async function importSkillFromLibrary(skillName: string): Promise<{ name: string
 	const source = getContentSource();
 	const tempRoot = join(tmpdir(), `inno-libskill-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	const extractDir = join(tempRoot, "extract");
-	ensureDir(extractDir);
+	await mkdir(extractDir, { recursive: true });
 	try {
 		await source.downloadItem("skills", skillName, extractDir);
-		return installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
+		return await installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
 	} finally {
-		rmSync(tempRoot, { recursive: true, force: true });
+		await rm(tempRoot, { recursive: true, force: true });
 	}
 }
 
@@ -1615,6 +1365,5 @@ process.on("SIGINT", gracefulShutdown);
 server.listen(port, () => {
 	// Prewarm outside the request path; the HTTP server remains immediately usable.
 	void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
-	console.log(`[inno-server] listening on http://localhost:${port}`);
-	console.log(`[inno-server] config: ${paths.configPath}`);
+	logger.info({ port }, `[inno-server] listening on http://localhost:${port}`);
 });

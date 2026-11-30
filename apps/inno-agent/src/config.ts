@@ -1,5 +1,5 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { parseThinkingLevel } from "./agent/thinking-settings.js";
+import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RuntimePaths } from "./runtime.js";

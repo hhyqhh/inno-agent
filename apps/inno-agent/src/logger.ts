@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { Writable } from "node:stream";
+import { setFileStoreWarnLogger } from "./storage/file-store.js";
 
 /**
  * Resolve the log directory from INNO_DATA_DIR env var.
@@ -86,5 +87,13 @@ const rawLogger = pino(
 );
 
 const logger = pinoCaller(rawLogger);
+
+setFileStoreWarnLogger((contextOrMessage, message) => {
+  if (typeof contextOrMessage === "string") {
+    logger.warn(contextOrMessage);
+  } else {
+    logger.warn(contextOrMessage, message ?? "");
+  }
+});
 
 export { logger };

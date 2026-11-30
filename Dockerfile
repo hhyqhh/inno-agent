@@ -24,7 +24,8 @@ COPY apps/inno-agent/scripts apps/inno-agent/scripts/
 COPY apps/inno-agent/web/src apps/inno-agent/web/src/
 COPY apps/inno-agent/web/vite.config.ts apps/inno-agent/web/index.html apps/inno-agent/web/
 
-RUN npm run build
+# Enable .br/.gz precompression for remote web clients (server/static-serve.ts serves them when present).
+RUN INNO_PRECOMPRESS=1 npm run build
 
 # Stage 2: Production runtime — web UI mode
 FROM node:22-bookworm AS runtime

@@ -4,9 +4,35 @@ import { Type } from "typebox";
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 import type { ChannelRegistry } from "../channels/channel.js";
-import { executeJob } from "./job-runner.js";
 import { validateCron } from "./cron-utils.js";
 import type { CheckInStore } from "../checkins/check-in-store.js";
+
+export interface ScheduledJobRunOutcome {
+	jobId: string;
+	success: boolean;
+	output?: string;
+	error?: string;
+	pushedToChannel?: string;
+	runId: string;
+}
+
+export type ScheduledJobExecutor = (
+	job: ScheduledJob,
+	jobStore: JobStore,
+	channelRegistry: ChannelRegistry,
+	trigger: "scheduled" | "manual" | "api",
+	checkInStore?: CheckInStore,
+) => Promise<ScheduledJobRunOutcome>;
+
+let registeredJobExecutor: ScheduledJobExecutor | null = null;
+
+/**
+ * Dependency-inversion hook registered by `job-runner.ts` at module load time,
+ * breaking the `inno-extension -> scheduler-tools -> job-runner -> pi-runner -> inno-extension` cycle.
+ */
+export function registerJobExecutor(executor: ScheduledJobExecutor): void {
+	registeredJobExecutor = executor;
+}
 
 /**
  * Create scheduler tools that allow the agent to manage scheduled jobs.
@@ -189,7 +215,17 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				};
 			}
 
-			const result = await executeJob(job, jobStore, channelRegistry, "manual", checkInStore);
+			if (!registeredJobExecutor) {
+				return {
+					content: [{
+						type: "text" as const,
+						text: "当前运行环境尚未初始化定时任务执行器，无法手动触发任务。",
+					}],
+					details: {},
+				};
+			}
+
+			const result = await registeredJobExecutor(job, jobStore, channelRegistry, "manual", checkInStore);
 			return {
 				content: [{
 					type: "text" as const,

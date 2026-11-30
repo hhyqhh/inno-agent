@@ -10,7 +10,7 @@ import {
 	type ExtensionFactory,
 	type Skill,
 } from "@earendil-works/pi-coding-agent";
-import { isComputerUseEnabled, isSmartCompactEnabled, saveConfig, setDefaultModel, type InnoConfig } from "../config.js";
+import { isComputerUseEnabled, isSmartCompactEnabled, saveConfig, setDefaultModel } from "../config.js";
 import { createLearnerTools } from "../memory/learner/learner-tools.js";
 import { isProfileEmpty, loadProfile, loadRecentEvents } from "../memory/learner/profile-store.js";
 import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
@@ -26,7 +26,17 @@ import { createDocumentTools } from "./document-tools.js";
 import { createOcrTools } from "./ocr-tools.js";
 import { createOfficeTools } from "./office-tools.js";
 import { createSkillGeneratorTools } from "../skill-generator/tools.js";
-import { buildSkillGeneratorPrompt } from "../skill-generator/methods.js";
+import type { ConfigHolder } from "./config-holder.js";
+import {
+	COMPACT_NOW_COMMAND,
+	COMPACT_NOW_SLASH_COMMAND,
+	INNO_SLASH_COMMANDS,
+	INNO_SLASH_COMMAND_NAMES,
+	INNO_WEB_SAFE_COMMAND_NAMES,
+	collapseInnoSlashCommand,
+	expandInnoSlashCommand,
+	isCompactNowCommand,
+} from "../shared/inno-slash-commands.js";
 import { createTavilyTools } from "./tavily-tools.js";
 import { ensureWebAccessConfig, resolvePiAiJitiAliases } from "./web-access-config.js";
 import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "./permission-system-config.js";
@@ -57,9 +67,16 @@ const INNO_VERSION = "0.0.1";
  * 5. Injects L1 context into system prompt before each agent turn
  * 6. Customizes the startup header to show "inno" branding
  */
-export interface ConfigHolder {
-	current: InnoConfig;
-}
+export type { ConfigHolder };
+export {
+	COMPACT_NOW_COMMAND,
+	COMPACT_NOW_SLASH_COMMAND,
+	INNO_SLASH_COMMAND_NAMES,
+	INNO_WEB_SAFE_COMMAND_NAMES,
+	collapseInnoSlashCommand,
+	expandInnoSlashCommand,
+	isCompactNowCommand,
+};
 
 export interface InnoExtensionDeps {
 	workspaceRegistry?: WorkspaceRegistry;
@@ -233,105 +250,6 @@ const OPEN_LAUNCH_CMD_RE = /(?:^|[;&|]|\s&&\s)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s
 
 function isOpenLaunchCommand(command: string): boolean {
 	return OPEN_LAUNCH_CMD_RE.test(command);
-}
-
-/**
- * Inno's prompt-expanding slash commands. Each expands into a user message that
- * steers the agent to the right memory tool — no TUI overlay needed, so they
- * work identically from the web composer palette and the CLI. Action commands
- * such as compact-now are registered separately below. The name set is exported
- * so pi-runner.listSlashCommands() can mark commands webSafe (inline extension
- * factories receive a synthetic "<inline:N>" sourceInfo, making the command's
- * origin path unusable for this).
- */
-interface InnoSlashCommand {
-	name: string;
-	description: string;
-	buildMessage: (args: string) => string;
-}
-
-const INNO_SLASH_COMMANDS: InnoSlashCommand[] = [
-	{
-		name: "recall",
-		description: "回忆过去的对话（L3 跨会话记忆）。用法: /recall <问题>",
-		buildMessage: (query) =>
-			query
-				? `请使用 l3_recall 工具检索我们过去的对话，并结合检索结果回答：${query}`
-				: "请使用 l3_recall 工具回顾我们之前的对话，总结一下最近学过的重点。",
-	},
-	{
-		name: "remember",
-		description: "把关于你的事实写入学习者画像（L1）。用法: /remember <事实>",
-		buildMessage: (fact) =>
-			fact
-				? `请将以下关于我的信息记录到学习者画像（L1），并简短确认你记住了什么：${fact}`
-				: "我想让你记住一些关于我学习情况的信息（学习者画像 L1）。请问我需要告诉你什么？",
-	},
-	{
-		name: "wiki",
-		description: "检索 L2 Wiki 知识库并回答问题。用法: /wiki <问题>",
-		buildMessage: (query) =>
-			query
-				? `请使用 l2_query 工具检索 Wiki 知识库，并结合检索结果回答：${query}`
-				: "请使用 l2_query 工具查看 Wiki 知识库的索引概览，告诉我里面都归档了哪些内容。",
-	},
-	{
-		name: "skill-create",
-		description: "通过引导、交互轨迹或反馈演化生成技能。用法: /skill-create [目标/方法/技能名]",
-		buildMessage: buildSkillGeneratorPrompt,
-	},
-];
-
-export const INNO_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set(INNO_SLASH_COMMANDS.map((command) => command.name));
-
-/** Manual compaction is an action, not an expandable agent prompt. */
-export const COMPACT_NOW_COMMAND = "compact-now";
-export const COMPACT_NOW_SLASH_COMMAND = `/${COMPACT_NOW_COMMAND}`;
-export const INNO_WEB_SAFE_COMMAND_NAMES: ReadonlySet<string> = new Set([
-	...INNO_SLASH_COMMAND_NAMES,
-	COMPACT_NOW_COMMAND,
-]);
-
-export function isCompactNowCommand(text: string): boolean {
-	return text.trim() === COMPACT_NOW_SLASH_COMMAND;
-}
-
-/**
- * Expand an Inno slash command ("/recall <q>") into its user-message form.
- * Returns null when the text is not an Inno command. pi-runner applies this
- * before session.prompt(): the registerCommand handler routes through
- * pi.sendUserMessage, which the SDK binds fire-and-forget, so a command
- * dispatched inside prompt() returns immediately while the turn it triggers
- * is still running — and per-prompt event subscriptions (runPromptStreaming,
- * used by web and channels) would close before the reply streams. Expanding
- * up front makes the turn an ordinary prompt. The CLI uses the
- * registerCommand path instead, where the TUI's long-lived subscription is
- * unaffected.
- */
-export function expandInnoSlashCommand(text: string): string | null {
-	if (!text.startsWith("/")) return null;
-	const spaceIndex = text.indexOf(" ");
-	const name = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
-	const command = INNO_SLASH_COMMANDS.find((entry) => entry.name === name);
-	if (!command) return null;
-	const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
-	return command.buildMessage(args);
-}
-
-/** Recover the slash form from a persisted expanded Inno command. */
-export function collapseInnoSlashCommand(text: string): string | null {
-	const value = text.trim();
-	for (const command of INNO_SLASH_COMMANDS) {
-		if (value === command.buildMessage("")) return `/${command.name}`;
-		const marker = "\u0000";
-		const expanded = command.buildMessage(marker);
-		const prefix = expanded.slice(0, -marker.length);
-		if (value.startsWith(prefix)) {
-			const args = value.slice(prefix.length).trim();
-			if (args) return `/${command.name} ${args}`;
-		}
-	}
-	return null;
 }
 
 export function createInnoExtension(

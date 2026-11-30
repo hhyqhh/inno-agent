@@ -424,7 +424,7 @@ function AddModelDialog({
 										</a>
 									) : null}
 								</div>
-								<div className="flex gap-2">
+								<div className="flex items-center gap-2">
 									<Input
 										size="sm"
 										className="min-w-0 flex-1"
@@ -434,7 +434,7 @@ function AddModelDialog({
 										value={conn.apiKey}
 										onChange={(e) => setConn({ ...conn, apiKey: e.target.value })}
 									/>
-									<Button size="sm" variant="secondary" disabled={probing || !conn.baseUrl.trim()} onClick={() => void handleProbe()}>
+									<Button size="xs" variant="secondary" disabled={probing || !conn.baseUrl.trim()} onClick={() => void handleProbe()}>
 										{probing ? <Spinner size={12} /> : <RefreshCw size={12} />}
 										{t("settings.wizard.testAndFetch", "测试连接")}
 									</Button>
@@ -574,7 +574,7 @@ function AddModelDialog({
 							)}
 
 							{/* Manual id */}
-							<div className="mt-2.5 flex gap-2">
+							<div className="mt-2.5 flex items-center gap-2">
 								<Input
 									size="sm"
 									className="min-w-0 flex-1"
@@ -583,7 +583,7 @@ function AddModelDialog({
 									onChange={(e) => setManualId(e.target.value)}
 									onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManual(); } }}
 								/>
-								<Button size="sm" variant="secondary" disabled={!manualId.trim()} onClick={addManual}>
+								<Button size="xs" variant="secondary" disabled={!manualId.trim()} onClick={addManual}>
 									<Plus size={12} />{t("settings.wizard.add", "添加")}
 								</Button>
 							</div>

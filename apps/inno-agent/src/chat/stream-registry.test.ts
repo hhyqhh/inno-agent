@@ -66,6 +66,19 @@ describe("StreamRegistry", () => {
 		expect(state.history).toHaveLength(2);
 	});
 
+	it("lists only the latest successful turn for a conversation", () => {
+		const registry = new StreamRegistry();
+		const finished = create(registry, "finished.jsonl");
+		registry.publishStreamEvent(finished, { type: "stream_state", status: "running" });
+		registry.finishTurn(finished, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+		const aborted = create(registry, "aborted.jsonl");
+		registry.finishTurn(aborted, "aborted", { type: "aborted" }, { persisted: false });
+
+		expect(registry.listCompleted()).toEqual([{ sessionId: finished.sessionId, turnId: finished.turnId }]);
+		create(registry, finished.sessionId);
+		expect(registry.listCompleted()).toEqual([]);
+	});
+
 	it("never expires active turns and keeps a newer latest mapping", () => {
 		const registry = new StreamRegistry();
 		const active = create(registry, "active.jsonl");

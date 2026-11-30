@@ -23,7 +23,8 @@ export interface ConversationTurn {
 }
 
 interface ConversationMinimapProps {
-	messages: ChatMessage[];
+	turns: ConversationTurn[];
+	firstVisibleTurn: number;
 	scrollContainerRef: RefObject<HTMLDivElement | null>;
 	onNavigateStart?: () => void;
 }
@@ -134,7 +135,8 @@ function markerWidth(turn: ConversationTurn): number {
 }
 
 export function ConversationMinimap({
-	messages,
+	turns: allTurns,
+	firstVisibleTurn,
 	scrollContainerRef,
 	onNavigateStart,
 }: ConversationMinimapProps) {
@@ -143,19 +145,20 @@ export function ConversationMinimap({
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const positionsRef = useRef<TurnPosition[]>([]);
 	const frameRef = useRef<number | null>(null);
+	const scrollFrameRef = useRef<number | null>(null);
 	const hideTimerRef = useRef<number | null>(null);
 	const [trackHeight, setTrackHeight] = useState(0);
 	const [hasOverflow, setHasOverflow] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-	const turns = useMemo(() => buildConversationTurns(messages), [messages]);
+	const turns = useMemo(() => allTurns.slice(firstVisibleTurn), [allTurns, firstVisibleTurn]);
 	const visibleTurns = useMemo(() => {
 		if (turns.length <= MAX_VISIBLE_TURNS) return turns;
-		const focusIndex = hoveredIndex ?? activeIndex;
+		const focusIndex = (hoveredIndex ?? activeIndex) - firstVisibleTurn;
 		const halfWindow = Math.floor(MAX_VISIBLE_TURNS / 2);
 		const start = Math.max(0, Math.min(turns.length - MAX_VISIBLE_TURNS, focusIndex - halfWindow));
 		return turns.slice(start, start + MAX_VISIBLE_TURNS);
-	}, [activeIndex, hoveredIndex, turns]);
+	}, [activeIndex, firstVisibleTurn, hoveredIndex, turns]);
 	const markerYByTurnIndex = useMemo(() => {
 		const stackSpan = Math.max(0, (visibleTurns.length - 1) * MARKER_GAP);
 		const firstY = trackHeight / 2 - stackSpan / 2;
@@ -193,11 +196,16 @@ export function ConversationMinimap({
 		const scrollRect = scrollElement.getBoundingClientRect();
 		const height = trackElement.clientHeight;
 		const contentHeight = Math.max(1, scrollElement.scrollHeight);
-		const next = turns.map((turn) => {
-			const anchor = scrollElement.querySelector<HTMLElement>(`[data-conversation-turn="${turn.index}"]`);
+		const anchorsByTurnIndex = new Map<number, HTMLElement>();
+		for (const anchor of scrollElement.querySelectorAll<HTMLElement>("[data-conversation-turn]")) {
+			const turnAttr = Number(anchor.dataset.conversationTurn);
+			if (Number.isFinite(turnAttr)) anchorsByTurnIndex.set(turnAttr, anchor);
+		}
+		const next = turns.map((turn, index) => {
+			const anchor = anchorsByTurnIndex.get(turn.index);
 			const contentTop = anchor
 				? anchor.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop
-				: (turn.index / Math.max(1, turns.length - 1)) * contentHeight;
+				: (index / Math.max(1, turns.length - 1)) * contentHeight;
 			return {
 				index: turn.index,
 				contentTop,
@@ -223,7 +231,17 @@ export function ConversationMinimap({
 		const trackElement = trackRef.current;
 		if (!scrollElement || !trackElement) return;
 
-		const handleScroll = () => updateActiveTurn();
+		const handleScroll = () => {
+			if (scrollFrameRef.current !== null) return;
+			if (typeof requestAnimationFrame !== "function") {
+				updateActiveTurn();
+				return;
+			}
+			scrollFrameRef.current = requestAnimationFrame(() => {
+				scrollFrameRef.current = null;
+				updateActiveTurn();
+			});
+		};
 		const resizeObserver = new ResizeObserver(scheduleMeasure);
 		resizeObserver.observe(scrollElement);
 		resizeObserver.observe(trackElement);
@@ -243,6 +261,10 @@ export function ConversationMinimap({
 			scrollElement.removeEventListener("scroll", handleScroll);
 			resizeObserver.disconnect();
 			if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+			if (scrollFrameRef.current !== null) {
+				cancelAnimationFrame(scrollFrameRef.current);
+				scrollFrameRef.current = null;
+			}
 		};
 	}, [scrollContainerRef, scheduleMeasure, turns.length, updateActiveTurn]);
 
@@ -275,14 +297,14 @@ export function ConversationMinimap({
 		const targetTop = anchor.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop - 20;
 		scrollElement.scrollTo({
 			top: Math.max(0, targetTop),
-			behavior: reduceMotion ? "auto" : "smooth",
+			behavior: reduceMotion || firstVisibleTurn > 0 ? "auto" : "smooth",
 		});
 		setActiveIndex(turn.index);
-	}, [onNavigateStart, reduceMotion, scrollContainerRef]);
+	}, [firstVisibleTurn, onNavigateStart, reduceMotion, scrollContainerRef]);
 
 	if (turns.length < 2) return null;
 
-	const hoveredTurn = hoveredIndex === null ? null : turns[hoveredIndex] ?? null;
+	const hoveredTurn = hoveredIndex === null ? null : turns[hoveredIndex - firstVisibleTurn] ?? null;
 	const previewTools = hoveredTurn?.assistantMessages.flatMap((message) => message.tools ?? []) ?? [];
 	const toolNames = Array.from(new Set(previewTools.map((tool) => tool.toolName)));
 	const fileNames = collectFileNames(previewTools);

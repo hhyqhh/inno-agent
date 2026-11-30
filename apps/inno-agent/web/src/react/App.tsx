@@ -16,6 +16,7 @@ import type { SearchResult } from "../../../src/shared/search.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
+import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { FeaturePage } from "./FeaturePage.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -42,20 +43,6 @@ import {
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
 
 let initializationPromise: Promise<void> | null = null;
-
-function jumpToConversationEntry(entryId: string): void {
-	const deadline = performance.now() + 5000;
-	const findAndScroll = () => {
-		const target = [...document.querySelectorAll<HTMLElement>("[data-entry-id]")]
-			.find((element) => element.dataset.entryId === entryId);
-		if (target) {
-			target.scrollIntoView({ block: "center", behavior: "smooth" });
-			return;
-		}
-		if (performance.now() < deadline) window.requestAnimationFrame(findAndScroll);
-	};
-	window.requestAnimationFrame(findAndScroll);
-}
 
 function initializeApp(): Promise<void> {
 	if (initializationPromise) return initializationPromise;
@@ -112,6 +99,16 @@ function MainApp() {
 		workspaceWidth: appStore.workspaceWidth,
 	}));
 	const currentSessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const [searchTarget, setSearchTarget] = useState<ConversationSearchTarget | null>(null);
+	const searchRequestIdRef = useRef(0);
+	const clearSearchTarget = useCallback((target: ConversationSearchTarget) => {
+		setSearchTarget((pending) => pending === target ? null : pending);
+	}, []);
+	useEffect(() => {
+		if (searchTarget && (currentSessionId !== searchTarget.sessionId || app.page !== "chat")) {
+			clearSearchTarget(searchTarget);
+		}
+	}, [app.page, clearSearchTarget, currentSessionId, searchTarget]);
 	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
 	const showNewChatControl = isDesktopWindow && app.page === "chat" && app.sidebarCollapsed && currentSessionId !== null;
 	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
@@ -329,12 +326,18 @@ function MainApp() {
 	}, [isNarrow, isDesktopWindow, ensureWindowForPanel]);
 
 	const openSearchResult = useCallback(async (result: SearchResult) => {
+		const requestId = ++searchRequestIdRef.current;
+		setSearchTarget(null);
 		if (!isDesktopWindow && isNarrow) appStore.setSidebarCollapsed(true);
 		if (result.category === "conversation") {
 			if (!result.sessionId) return;
 			appStore.setPage("chat");
-			await sessionsStore.openSession(result.sessionId);
-			if (result.entryId) jumpToConversationEntry(result.entryId);
+			if (result.sessionId !== sessionsStore.currentSessionId || sessionsStore.openingSessionId === result.sessionId) {
+				await sessionsStore.openSession(result.sessionId);
+			}
+			if (result.entryId && requestId === searchRequestIdRef.current && sessionsStore.currentSessionId === result.sessionId && appStore.page === "chat") {
+				setSearchTarget({ sessionId: result.sessionId, entryId: result.entryId, query: result.query });
+			}
 			return;
 		}
 		if (result.category === "workspace" || result.category === "file") {
@@ -466,11 +469,11 @@ function MainApp() {
 						onOpenSearch={openSearch}
 						workspaceContent={isDesktopWindow && chatVisible ? workspacePanel : undefined}
 						chatContent={isDesktopWindow && chatVisible
-							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} />
+							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 							: undefined}
 					/>
 					{isDesktopWindow && chatVisible ? null : chatVisible ? (
-						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} />
+						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
 						<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
 					)}

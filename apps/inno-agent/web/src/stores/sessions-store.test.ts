@@ -35,6 +35,7 @@ vi.mock("./chat-store.js", () => ({
 		isLoadingHistory: false,
 		isSending: false,
 		pendingQuestion: null as { questionId: string; params: unknown; sessionId: string; turnId?: string } | null,
+		acknowledgeSessionCompletion: vi.fn(),
 		detach: mocks.chatDetach,
 		clear: mocks.chatClear,
 		loadHistory: mocks.chatLoadHistory,
@@ -53,6 +54,7 @@ vi.mock("../utils/mermaid-runtime.js", () => ({
 }));
 
 import { SessionsStoreImpl } from "./sessions-store.js";
+import { chatStore } from "./chat-store.js";
 import { ApiError } from "../api/client.js";
 
 function session(id: string) {
@@ -206,6 +208,26 @@ describe("SessionsStore navigation", () => {
 		resolveRuntime();
 		await opening;
 		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith(messages, "mermaid.jsonl");
+	});
+
+	it("restores a background stream without publishing its cached draft first", async () => {
+		const store = new SessionsStoreImpl();
+		const messages = [{ role: "user" as const, content: "Streaming prompt", timestamp: 1 }];
+		mocks.getSession.mockImplementation(async (id: string) => ({
+			...session(id), messages: id === "live.jsonl" ? messages : [],
+		}));
+		await store.openSession("live.jsonl", { historyMode: "none" });
+		chatStore.isSending = true;
+		chatStore.messages = messages;
+		await store.openSession("other.jsonl", { historyMode: "none" });
+		chatStore.isSending = false;
+
+		mocks.getChatStatus.mockResolvedValue({ found: true, stream: { status: "running" } });
+		mocks.chatLoadHistory.mockClear();
+		await store.openSession("live.jsonl", { historyMode: "none" });
+
+		expect(mocks.chatLoadHistory.mock.calls).toEqual([[[], "live.jsonl"]]);
+		expect(chatStore.resumeStream).toHaveBeenCalledWith("live.jsonl", { status: "running" }, messages);
 	});
 
 	it("publishes cached Mermaid history after the runtime preload instead of clearing the view", async () => {

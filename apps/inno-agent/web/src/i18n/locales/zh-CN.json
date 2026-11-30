@@ -1705,6 +1705,7 @@
 		"sessionActions": "对话操作",
 		"statusLoading": "加载中",
 		"statusRunning": "输出中",
+		"statusCompleted": "已完成",
 		"statusQueued": "排队中",
 		"statusQueuedPos": "排队 #{{pos}}",
 		"statusWaitingAnswer": "待回复",

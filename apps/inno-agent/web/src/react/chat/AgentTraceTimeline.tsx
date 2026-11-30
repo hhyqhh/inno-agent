@@ -82,6 +82,7 @@ export interface AgentTraceTimelineProps {
 	 *  text bodies. Used by the turn that just finished so replacing the live
 	 *  trace with the persisted bubble is geometry-neutral. */
 	liveBodies?: boolean;
+	animateStreamingText?: boolean;
 	/** Fallback for legacy messages whose trace has no text records. */
 	fallbackText?: string;
 	/** Completed question cards to anchor after their ask_user_question row. */
@@ -314,7 +315,7 @@ const TraceBody = memo(function TraceBody({ content }: { content: string }) {
  * Mermaid lazy fallback, the 64KB animation flip, async renderer fallbacks)
  * can momentarily render shorter and bounce the timeline. Pin the container
  * to its tallest observed height so transient reparses cannot shrink it. */
-const LiveTraceBody = memo(function LiveTraceBody({ content, animate = true }: { content: string; animate?: boolean }) {
+const LiveTraceBody = memo(function LiveTraceBody({ content, isSending, animate = isSending }: { content: string; isSending: boolean; animate?: boolean }) {
 	const trimmed = content.trim();
 
 	const heightWatermarkRef = useRef(0);
@@ -328,8 +329,12 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, animate = true }: {
 		heightWatermarkRef.current = 0;
 		el.style.minHeight = "";
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
-			const height = el.offsetHeight;
+		const observer = new ResizeObserver((entries) => {
+			// Prefer the observer entry's contentRect height to avoid a forced
+			// synchronous offsetHeight reflow on every streaming chunk, and floor
+			// subpixel jitter with Math.ceil.
+			const measured = entries[0]?.contentRect?.height;
+			const height = Math.ceil(typeof measured === "number" ? measured : el.offsetHeight);
 			if (height > heightWatermarkRef.current) heightWatermarkRef.current = height;
 			const minHeight = `${heightWatermarkRef.current}px`;
 			if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
@@ -341,11 +346,11 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, animate = true }: {
 	// Once streaming settles, release the height watermark so subsequent window
 	// resizes can reflow the settled message naturally without trailing whitespace.
 	useEffect(() => {
-		if (animate) return;
+		if (isSending) return;
 		bodyObserverRef.current?.disconnect();
 		bodyObserverRef.current = null;
 		if (bodyElRef.current) bodyElRef.current.style.minHeight = "";
-	}, [animate]);
+	}, [isSending]);
 
 	if (!trimmed) return null;
 	return (
@@ -512,6 +517,7 @@ export function AgentTraceTimeline({
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
+	animateStreamingText = true,
 	fallbackText,
 	answeredQuestionnaires = [],
 	pendingQuestion,
@@ -627,10 +633,13 @@ export function AgentTraceTimeline({
 	//   under it with a smooth collapse animation. Live-to-settled transitions
 	//   wait for the staggered settlePhase so the header does not pop in abruptly.
 	const showLiveFooter = isSending && !hasBlockingInteraction && !isStreamingProse;
-	const showSettledHeader = !isSending
+	const canShowSettledHeader = !isSending
 		&& (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus
-			|| (resumedQuestionTurn && terminalState?.status === "aborted"))
-		&& (!wasLiveRef.current || settlePhase === "header");
+			|| (resumedQuestionTurn && terminalState?.status === "aborted"));
+	const showSettledHeader = canShowSettledHeader && (!wasLiveRef.current || settlePhase === "header");
+	// Give the header a closed layout during the pause so it can open on the
+	// same commit as the process rows close, without waiting for a mount frame.
+	const prepareSettledHeader = canShowSettledHeader && wasLiveRef.current && !reducedMotion;
 	const hasUnmatchedQuestionnaires = answeredQuestionnaires.some((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId));
 
 	const hasTrailingContent = Boolean(trailingCard || (pendingQuestion && pendingQuestionIndex < 0)
@@ -668,7 +677,7 @@ export function AgentTraceTimeline({
 			},
 	);
 
-	if (!showSettledHeader && !showLiveFooter && !flowSteps.length && !showFallbackText && !hasUnmatchedQuestionnaires && !pendingQuestion && !trailingCard) {
+	if (!canShowSettledHeader && !showLiveFooter && !flowSteps.length && !showFallbackText && !hasUnmatchedQuestionnaires && !pendingQuestion && !trailingCard) {
 		return null;
 	}
 
@@ -698,8 +707,8 @@ export function AgentTraceTimeline({
 	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
 		if (isTextKind(step.kind)) {
 			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
-			if (isSending) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} />;
-			if (liveBodies) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} animate={false} />;
+			if (isSending) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} isSending animate={animateStreamingText} />;
+			if (liveBodies) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} isSending={false} />;
 			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
 		}
 		const rowId = `trace-row:${index}:${step.id}`;
@@ -774,7 +783,7 @@ export function AgentTraceTimeline({
 
 	return (
 		<div className="inno-trace-timeline" aria-label={t("chat.trace.timeline", "工作过程")}>
-			<TraceCollapsible open={showSettledHeader}>
+			<TraceCollapsible open={showSettledHeader} keepMounted={prepareSettledHeader}>
 				{hasCollapsibleProcess ? (
 					<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
 						<button
@@ -830,7 +839,7 @@ export function AgentTraceTimeline({
 				) : null}
 				{showFallbackText ? (
 					isSending || liveBodies ? (
-						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} animate={isSending} />
+						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} isSending={isSending} animate={isSending && animateStreamingText} />
 					) : (
 						<div className="inno-trace-fallback-body">
 							<TraceBody content={fallbackText ?? ""} />

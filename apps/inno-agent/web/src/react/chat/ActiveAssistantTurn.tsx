@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { memo, useMemo, useRef, type ReactNode } from "react";
 import { chatStore } from "../../stores/chat-store.js";
 import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
@@ -35,7 +35,7 @@ export interface SettledAssistantBubbleProps {
  *   unmount/remount flicker across Streamdown, code blocks, charts, and trace
  *   collapse animations.
  */
-export function ActiveAssistantTurn({
+export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	isLive,
 	settled,
 	liveInterruptedAt,
@@ -55,6 +55,7 @@ export function ActiveAssistantTurn({
 		trace: chatStore.streamingTrace,
 		completedTools: chatStore.completedTools,
 		isSending: chatStore.isSending,
+		isResumedStream: chatStore.isResumedStream,
 		streamingError: chatStore.streamingError,
 		streamingStartedAt: chatStore.streamingStartedAt,
 		streamingFinishedAt: chatStore.streamingFinishedAt,
@@ -123,8 +124,12 @@ export function ActiveAssistantTurn({
 	const message = useLiveSource ? liveMessage : settled?.message ?? null;
 	if (!message) return null;
 
+	// Reanimating the restored reply remounts a character-by-character DOM
+	// each time the user switches back, even for text they could already read.
+	const animateStreamingText = !effectiveStream?.isResumedStream;
 	return (
 		<div
+			className="inno-active-assistant-turn"
 			data-conversation-turn={settled?.turnIndex}
 			data-entry-id={useLiveSource ? undefined : settled?.message.entryId}
 		>
@@ -132,6 +137,7 @@ export function ActiveAssistantTurn({
 				message={message}
 				collapseUserToFirstLine={settled?.collapseUserToFirstLine ?? false}
 				animateEntry={useLiveSource}
+				animateStreamingText={animateStreamingText}
 				liveBodies
 				isStreaming={isLive}
 				isQueued={useLiveSource && effectiveStream?.streamingStartedAt === null}
@@ -154,4 +160,4 @@ export function ActiveAssistantTurn({
 			/>
 		</div>
 	);
-}
+});

@@ -75,6 +75,8 @@ function parseCssPixels(value: string): number {
 	return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const composerMeasurements = new WeakMap<HTMLTextAreaElement, { value: string; placeholder: string; geometry: string }>();
+
 /** Resize using the browser's actual wrapped-text height and keep the caret stable. */
 export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const styles = window.getComputedStyle(el);
@@ -84,6 +86,13 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const verticalBorder = parseCssPixels(styles.borderTopWidth) + parseCssPixels(styles.borderBottomWidth);
 	const minHeight = Math.ceil(lineHeight * COMPOSER_MIN_LINES + verticalPadding + verticalBorder);
 	const maxHeight = Math.ceil(lineHeight * COMPOSER_MAX_LINES + verticalPadding + verticalBorder);
+	const width = styles.width;
+	const geometry = [width, styles.fontFamily, styles.fontWeight, styles.letterSpacing, fontSize, lineHeight,
+		styles.paddingLeft, styles.paddingRight, styles.borderLeftWidth, styles.borderRightWidth, verticalPadding, verticalBorder].join("|");
+	const previous = composerMeasurements.get(el);
+	// ResizeObserver and session commits can remeasure the same draft. Resetting
+	// its height on those calls forces a synchronous layout in scrollHeight.
+	if (previous?.geometry === geometry && previous.value === el.value && previous.placeholder === el.placeholder) return minHeight;
 	const selectionStart = el.selectionStart;
 	const selectionEnd = el.selectionEnd;
 	const previousHeight = el.style.height;
@@ -100,6 +109,11 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	el.style.height = nextHeightStyle;
 	el.style.overflowY = nextOverflowY;
 	el.style.overflowX = "hidden";
+	if (parseCssPixels(width) > 0 && contentHeight > verticalBorder) {
+		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry });
+	} else {
+		composerMeasurements.delete(el);
+	}
 
 	// Re-applying the existing selection lets the browser keep the caret in
 	// view after the textarea changes between intrinsic and scrollable height.

@@ -8,6 +8,7 @@ const COLLAPSE_FALLBACK_MS = {
 
 export interface CollapsibleProps {
 	open: boolean;
+	keepMounted?: boolean;
 	id?: string;
 	duration?: "ui" | "modal";
 	className?: string;
@@ -24,6 +25,7 @@ export interface CollapsibleProps {
  */
 export const Collapsible = memo(function Collapsible({
 	open,
+	keepMounted = false,
 	id,
 	duration = "modal",
 	className,
@@ -49,7 +51,7 @@ export const Collapsible = memo(function Collapsible({
 		}
 
 		if (open) {
-			if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+			if (keepMounted || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
 				setState("open");
 				return;
 			}
@@ -87,16 +89,22 @@ export const Collapsible = memo(function Collapsible({
 			el?.removeEventListener("transitionend", onEnd);
 			window.clearTimeout(timer);
 		};
-	}, [open, mounted, reduced, duration]);
+	}, [open, keepMounted, mounted, reduced, duration]);
 
-	if (!mounted) return null;
+	if (!mounted && !keepMounted) return null;
+
+	// A pre-mounted panel can open in the same commit that another panel closes.
+	const visible = open && (keepMounted || state === "open");
+	const hidden = keepMounted && !open;
 
 	return (
 		<div
 			ref={rootRef}
 			id={id}
 			className={`inno-ui-collapsible inno-ui-collapsible--${duration}${className ? ` ${className}` : ""}`}
-			data-state={state}
+			data-state={visible ? "open" : "closed"}
+			aria-hidden={hidden || undefined}
+			inert={hidden || undefined}
 		>
 			<div className={`inno-ui-collapsible-inner${innerClassName ? ` ${innerClassName}` : ""}`}>
 				{children}

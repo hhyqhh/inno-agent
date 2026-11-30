@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDown, Sparkles } from "lucide-react";
@@ -10,6 +10,7 @@ import { workspaceStore } from "../../stores/workspace-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
 import { buildConversationTurns, ConversationMinimap } from "../ConversationMinimap.js";
+import type { ConversationSearchTarget } from "./chat-scroll.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
 	Spinner,
@@ -134,6 +135,9 @@ interface ChatConversationProps {
 	topOverlay?: ReactNode;
 	queuePanel?: ReactNode;
 	scrollRef: RefObject<HTMLDivElement | null>;
+	sessionId?: string | null;
+	searchTarget?: ConversationSearchTarget | null;
+	onSearchTargetHandled?: (target: ConversationSearchTarget) => void;
 	onScroll: () => void;
 	onPauseAutoScroll: () => void;
 	showLatestButton: boolean;
@@ -170,6 +174,10 @@ interface ChatConversationProps {
 }
 
 const EMPTY_DOCUMENTS: OfficeDeliverable[] = [];
+const HISTORY_TURNS_PER_FRAME = 4;
+const LIVE_HISTORY_TURNS_PER_FRAME = 2;
+const LIVE_HISTORY_INITIAL_DELAY_MS = 120;
+const SEARCH_HIGHLIGHT_MS = 3000;
 
 function LiveTodoWidget({
 	messages,
@@ -288,6 +296,9 @@ export const ChatConversation = memo(function ChatConversation({
 	topOverlay,
 	queuePanel,
 	scrollRef,
+	sessionId,
+	searchTarget,
+	onSearchTargetHandled,
 	onScroll,
 	onPauseAutoScroll,
 	showLatestButton,
@@ -328,6 +339,117 @@ export const ChatConversation = memo(function ChatConversation({
 		return () => window.clearTimeout(timer);
 	}, [chat.isLoadingHistory, chat.messages.length]);
 	const conversationTurns = useMemo(() => buildConversationTurns(chat.messages), [chat.messages]);
+	const firstMessage = chat.messages[0];
+	// Keep room for the resumed stream's own Markdown and layout work.
+	const historyBatchSize = chat.isSending || chat.jobStreamInCurrentSession ? LIVE_HISTORY_TURNS_PER_FRAME : HISTORY_TURNS_PER_FRAME;
+	const initialFirstTurn = Math.max(0, conversationTurns.length - historyBatchSize);
+	const [historyWindow, setHistoryWindow] = useState({ firstMessage, firstTurn: initialFirstTurn });
+	if (historyWindow.firstMessage !== firstMessage) {
+		setHistoryWindow({ firstMessage, firstTurn: initialFirstTurn });
+	}
+	const firstVisibleTurn = Math.min(historyWindow.firstTurn, Math.max(0, conversationTurns.length - 1));
+	const firstVisibleMessage = conversationTurns[firstVisibleTurn]?.startMessageIndex ?? 0;
+	const historyContentRef = useRef<HTMLDivElement>(null);
+	const searchHighlightRef = useRef<number | null>(null);
+	const clearSearchHighlight = useCallback(() => {
+		if (searchHighlightRef.current !== null) window.clearTimeout(searchHighlightRef.current);
+		globalThis.CSS?.highlights?.delete("conversation-search");
+		searchHighlightRef.current = null;
+	}, []);
+	useLayoutEffect(() => clearSearchHighlight, [clearSearchHighlight, sessionId]);
+	const prependAnchorRef = useRef<{ firstMessage: ChatMessage | undefined; firstTurn: number; element: Element } | null>(null);
+	useLayoutEffect(() => {
+		const anchor = prependAnchorRef.current;
+		const scroll = scrollRef.current;
+		const content = historyContentRef.current;
+		if (!anchor || anchor.firstMessage !== firstMessage || anchor.firstTurn !== firstVisibleTurn || !scroll || !content) return;
+		prependAnchorRef.current = null;
+		if (anchor.element.parentElement === content) {
+			// The previous first row starts at the lane's top. Read its new
+			// offset only after insertion so live updates cannot force layout
+			// once before the prepend and again during the commit.
+			const prependedHeight = anchor.element.getBoundingClientRect().top - content.getBoundingClientRect().top;
+			scroll.scrollTop += prependedHeight;
+		}
+	}, [firstMessage, firstVisibleTurn, scrollRef]);
+	useEffect(() => {
+		if (firstVisibleTurn === 0) return;
+		// Mount the newest turns first. Give the browser a paint before
+		// parsing and laying out each older batch, and cancel on navigation.
+		let frame: number | undefined;
+		const scheduleBatch = () => {
+			frame = requestAnimationFrame(() => {
+				frame = requestAnimationFrame(() => {
+					const nextTurn = Math.max(0, firstVisibleTurn - historyBatchSize);
+					const element = historyContentRef.current?.firstElementChild;
+					prependAnchorRef.current = element ? { firstMessage, firstTurn: nextTurn, element } : null;
+					setHistoryWindow({ firstMessage, firstTurn: nextTurn });
+				});
+			});
+		};
+		// Replay and the first history batch competed for the same frames when
+		// restoring a running turn. Let the live turn paint before backfilling.
+		const delay = historyBatchSize === LIVE_HISTORY_TURNS_PER_FRAME && firstVisibleTurn === initialFirstTurn;
+		const timer = delay ? window.setTimeout(scheduleBatch, LIVE_HISTORY_INITIAL_DELAY_MS) : undefined;
+		if (!delay) scheduleBatch();
+		return () => {
+			if (timer !== undefined) window.clearTimeout(timer);
+			if (frame !== undefined) cancelAnimationFrame(frame);
+			prependAnchorRef.current = null;
+		};
+	}, [firstMessage, firstVisibleTurn, historyBatchSize, initialFirstTurn]);
+	useEffect(() => {
+		const content = historyContentRef.current;
+		if (!searchTarget || !content || sessionOpening || chat.isLoadingHistory) return;
+		let target = Array.from(content.querySelectorAll<HTMLElement>("[data-entry-id]"))
+			.find((row) => row.dataset.entryId === searchTarget.entryId);
+		if (!target && firstVisibleTurn > 0) return;
+		if (!target) {
+			// A merged trace can represent a matching entry without its own row.
+			const index = chat.messages.findIndex((message) => message.entryId === searchTarget.entryId);
+			const turn = conversationTurns.find((candidate) => index >= candidate.startMessageIndex && index <= candidate.endMessageIndex);
+			if (turn) target = content.querySelector<HTMLElement>(`[data-conversation-turn="${turn.index}"]`) ?? undefined;
+		}
+		if (target) {
+			// The normal bottom pin treats programmatic scrolling as non-user
+			// input. Release it first; a smooth scroll could also be interrupted
+			// by the scroll correction when an earlier batch is prepended.
+			onPauseAutoScroll();
+			clearSearchHighlight();
+			const query = searchTarget.query?.trim();
+			if (query && globalThis.CSS?.highlights && typeof Highlight !== "undefined") {
+				const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+				const nodes: Text[] = [];
+				while (walker.nextNode()) {
+					const node = walker.currentNode as Text;
+					if (!node.parentElement?.closest("button, [aria-hidden='true']")) nodes.push(node);
+				}
+				const text = nodes.map((node) => node.data).join("");
+				const ranges: Range[] = [];
+				const expression = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+				for (const match of text.matchAll(expression)) {
+					let offset = 0;
+					let start: { node: Text; offset: number } | undefined;
+					for (const node of nodes) {
+						const end = offset + node.length;
+						if (!start && match.index! < end) start = { node, offset: match.index! - offset };
+						if (start && match.index! + match[0].length <= end) {
+							const range = document.createRange();
+							range.setStart(start.node, start.offset);
+							range.setEnd(node, match.index! + match[0].length - offset);
+							ranges.push(range);
+							break;
+						}
+						offset = end;
+					}
+				}
+				if (ranges.length) CSS.highlights.set("conversation-search", new Highlight(...ranges));
+			}
+			searchHighlightRef.current = window.setTimeout(clearSearchHighlight, SEARCH_HIGHLIGHT_MS);
+			target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+		}
+		onSearchTargetHandled?.(searchTarget);
+	}, [chat.isLoadingHistory, chat.messages, clearSearchHighlight, conversationTurns, firstVisibleTurn, onPauseAutoScroll, onSearchTargetHandled, searchTarget, sessionOpening]);
 	const visibleSessionTitle = getConversationTitle(chat.messages, sessionTitle, sessionHasTopic || sessionOpening, t("nav.newChat", "新建会话"));
 	const turnIndexByStartMessage = useMemo(
 		() => new Map(conversationTurns.map((turn) => [turn.startMessageIndex, turn.index])),
@@ -594,7 +716,7 @@ export const ChatConversation = memo(function ChatConversation({
 					onScroll={onScroll}
 					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
-					<div data-conversation-content className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
+					<div ref={historyContentRef} data-conversation-content className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
 								<Spinner size={20} className="mb-3 text-[var(--inno-border-strong)]" />
@@ -639,7 +761,8 @@ export const ChatConversation = memo(function ChatConversation({
 							const editHandler = chat.isSending || chat.pendingQuestion ? undefined : onEditMessage;
 							return (
 								<>
-									{chat.messages.map((message, index) => {
+									{chat.messages.slice(firstVisibleMessage).map((message, visibleIndex) => {
+										const index = firstVisibleMessage + visibleIndex;
 										const turnIndex = turnIndexByStartMessage.get(index);
 										const messageKey = `${message.timestamp}-${index}`;
 										const entryKey = `${message.entryId ?? message.timestamp}-${index}`;
@@ -703,7 +826,7 @@ export const ChatConversation = memo(function ChatConversation({
 						<JobStreamBubbles holdCompleted={settledLiveJobTurn} />
 					</div>
 				</div>
-				<ConversationMinimap messages={chat.messages} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
+				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
 				<div className="inno-conversation-composer-layer">
 					{showLatestButton ? (
 						<div className="inno-latest-row">

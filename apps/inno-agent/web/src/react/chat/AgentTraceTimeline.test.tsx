@@ -849,15 +849,20 @@ describe("AgentTraceTimeline", () => {
 				/>,
 			);
 			const processCollapsible = document.querySelector<HTMLElement>(".inno-trace-flow > .inno-ui-collapsible");
+			const settledHeader = document.querySelector(".inno-trace-settled-header")?.closest(".inno-ui-collapsible");
 			expect(processCollapsible?.getAttribute("data-state")).toBe("open");
-			expect(document.querySelector(".inno-trace-settled-header")).toBeNull();
+			expect(settledHeader?.getAttribute("data-state")).toBe("closed");
+			expect(settledHeader?.hasAttribute("inert")).toBe(true);
+			expect(screen.queryByRole("button", { name: /展开工作过程/ })).toBeNull();
 
 			// After breathing pause (240ms): process rows collapse and settled "已完成" header appears together.
 			act(() => {
 				vi.advanceTimersByTime(240);
 			});
 			expect(processCollapsible?.getAttribute("data-state")).toBe("closed");
-			expect(document.querySelector(".inno-trace-settled-header")).not.toBeNull();
+			expect(settledHeader?.getAttribute("data-state")).toBe("open");
+			expect(settledHeader?.hasAttribute("inert")).toBe(false);
+			expect(screen.getByRole("button", { name: /展开工作过程/ })).toBeTruthy();
 			expect(screen.getByText("已完成")).toBeTruthy();
 		} finally {
 			vi.useRealTimers();

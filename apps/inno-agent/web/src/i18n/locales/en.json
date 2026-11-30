@@ -1705,6 +1705,7 @@
 		"sessionActions": "Conversation actions",
 		"statusLoading": "Loading",
 		"statusRunning": "Streaming",
+		"statusCompleted": "Completed",
 		"statusQueued": "Queued",
 		"statusQueuedPos": "Queue #{{pos}}",
 		"statusWaitingAnswer": "Needs reply",

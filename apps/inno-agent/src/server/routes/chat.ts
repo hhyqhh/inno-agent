@@ -725,7 +725,7 @@ export async function handleChatRoutes(
 			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
 			createdAt: state.createdAt,
 		}));
-		json(res, 200, { active });
+		json(res, 200, { active, completed: streamRegistry.listCompleted() });
 		return true;
 	}
 

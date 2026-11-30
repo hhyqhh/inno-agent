@@ -74,6 +74,7 @@ interface ChatStoreEvents {
 }
 
 interface ActiveStreamOwner {
+	resumed?: boolean;
 	sessionId: string;
 	clientRequestId: string;
 	turnId: string | null;
@@ -146,6 +147,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	blockerResolved = false;
 	/** Snapshot of all active turns across sessions, for rendering the queue bar. */
 	chatQueue: ChatQueueItem[] = [];
+	backgroundCompletedSessionIds: ReadonlySet<string> = new Set();
+	private latestCompletedTurns = new Map<string, string>();
+	private seenCompletedTurns = new Map<string, string>();
+	private queueRefreshId = 0;
 	private pendingSendBySession = new Map<string, {
 		prompt: string;
 		images?: InlineImage[];
@@ -518,18 +523,47 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		return this.pendingSendBySession.has(sessionId);
 	}
 
+	acknowledgeSessionCompletion(sessionId: string, turnId = this.latestCompletedTurns.get(sessionId)): void {
+		if (turnId) this.seenCompletedTurns.set(sessionId, turnId);
+		if (!this.backgroundCompletedSessionIds.has(sessionId)) return;
+		const remaining = new Set(this.backgroundCompletedSessionIds);
+		remaining.delete(sessionId);
+		this.backgroundCompletedSessionIds = remaining;
+		this.emit("change", undefined);
+	}
+
 	async refreshQueue(): Promise<void> {
 		if (typeof getChatQueue !== "function") return;
+		const refreshId = ++this.queueRefreshId;
 		try {
 			const res = await getChatQueue();
-			this.chatQueue = Array.isArray(res?.active) ? res.active : [];
-			if (this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)) {
-				const stillBlocking = this.chatQueue.some((item) => item.turnId === this.queueBlocker?.turnId);
-				this.blockerResolved = !stillBlocking;
-			} else {
-				this.blockerResolved = false;
+			if (refreshId !== this.queueRefreshId) return;
+			const active = Array.isArray(res?.active) ? res.active : [];
+			const queueChanged = active.length !== this.chatQueue.length || active.some((item, index) => {
+				const previous = this.chatQueue[index];
+				return item.sessionId !== previous.sessionId || item.turnId !== previous.turnId || item.status !== previous.status
+					|| item.questionPending !== previous.questionPending || item.promptPreview !== previous.promptPreview || item.createdAt !== previous.createdAt;
+			});
+			if (queueChanged) this.chatQueue = active;
+			const blockerResolved = Boolean(this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)
+				&& !active.some((item) => item.turnId === this.queueBlocker?.turnId));
+			const blockerChanged = blockerResolved !== this.blockerResolved;
+			this.blockerResolved = blockerResolved;
+
+			// The active queue drops aborted and failed turns as well. Only the
+			// registry's confirmed completions can produce a success badge.
+			this.latestCompletedTurns = new Map((res.completed ?? []).map(({ sessionId, turnId }) => [sessionId, turnId]));
+			const completed = new Set(this.backgroundCompletedSessionIds);
+			for (const { sessionId } of active) completed.delete(sessionId);
+			for (const [sessionId, turnId] of this.latestCompletedTurns) {
+				if (sessionId === sessionsStore.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
+				if (this.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
+				else completed.add(sessionId);
 			}
-			this.emit("change", undefined);
+			const completionChanged = completed.size !== this.backgroundCompletedSessionIds.size
+				|| [...completed].some((id) => !this.backgroundCompletedSessionIds.has(id));
+			if (completionChanged) this.backgroundCompletedSessionIds = completed;
+			if (queueChanged || blockerChanged || completionChanged) this.emit("change", undefined);
 		} catch {
 			// Ignore transient queue polling failures.
 		}
@@ -622,6 +656,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 	}
 
+	get isResumedStream(): boolean {
+		return this.activeOwner?.resumed === true;
+	}
+
 	get isRestoringQuestionTurn(): boolean {
 		return Boolean(this.activeOwner?.questionReplay);
 	}
@@ -648,6 +686,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.streamingActivity = stream.status === "queued" ? "等待执行" : "正在恢复生成";
 		const controller = new AbortController();
 		const owner: ActiveStreamOwner = {
+			resumed: true,
 			sessionId,
 			clientRequestId: stream.clientRequestId,
 			turnId: stream.turnId,
@@ -1000,6 +1039,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			this.streamingStartedAt = occurredAt ?? this.streamingStartedAt ?? new Date().toISOString();
 		}
 		if (["done", "error", "aborted"].includes(event.type)) {
+			if (event.type === "done" && owner.turnId) this.seenCompletedTurns.set(owner.sessionId, owner.turnId);
 			this.streamingFinishedAt = occurredAt ?? new Date().toISOString();
 			this.chatQueue = this.chatQueue.filter((item) =>
 				item.turnId !== owner.turnId && item.sessionId !== owner.sessionId,

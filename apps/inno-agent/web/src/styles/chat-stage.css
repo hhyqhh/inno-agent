@@ -285,11 +285,21 @@ inno-workspace-panel textarea {
 }
 
 /* Isolate settled historical turns from streaming layout/paint passes so
-   height growth in the active turn never forces full-history reflows. */
+   height growth in the active turn never forces full-history reflows.
+   Avoid content-visibility: auto here: its 120px intrinsic placeholder shifts
+   cold-loaded scroll position after first paint (overflow-anchor: none) and
+   causes mid-stream layout+paint spikes when scrolling past old rows. */
 .inno-history-message-row {
-	content-visibility: auto;
 	contain: layout style;
-	contain-intrinsic-size: auto 120px;
+}
+
+.inno-active-assistant-turn {
+	contain: layout style;
+}
+
+::highlight(conversation-search) {
+	background-color: var(--inno-accent);
+	color: var(--inno-surface);
 }
 
 /* Keep centered skill cards on the same x-coordinate before and after a tab

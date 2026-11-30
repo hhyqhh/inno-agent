@@ -76,7 +76,6 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	 *  restored instantly when switching back (the backend replay/persistence
 	 *  reconciles it afterwards). Keyed by session id. */
 	private _pendingQuestionCache = new Map<string, PendingQuestion>();
-	private _backgroundRunningSessions = new Set<string>();
 
 	/**
 	 * Single source of truth for whether the chat center shows the welcome
@@ -201,6 +200,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 
 	selectSession(id: string) {
 		this.currentSessionId = id;
+		chatStore.acknowledgeSessionCompletion(id);
 		this.emit("change", undefined);
 	}
 
@@ -210,15 +210,10 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		this._activationController = null;
 		const prevSessionId = this.currentSessionId;
 
-		// Track background sessions: if the previous session was still streaming,
-		// preserve its state so we can resume when switching back.
 		if (prevSessionId && prevSessionId !== id) {
-			if (chatStore.isSending) {
-				this._backgroundRunningSessions.add(prevSessionId);
-				this._messageCache.set(prevSessionId, chatStore.messages);
-			} else {
-				this._messageCache.delete(prevSessionId);
-			}
+			// Replay restores a detached turn and its history together. Caching
+			// the draft here used to mount history again when replay arrived.
+			this._messageCache.delete(prevSessionId);
 			// Preserve an unanswered question card so it can be restored on
 			// return. This applies to streaming sessions (live card) and to
 			// restored-but-unanswered cards alike.
@@ -232,6 +227,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		this.currentSessionId = id;
 		this.openingSessionId = id;
 		this.pendingNewSession = false;
+		chatStore.acknowledgeSessionCompletion(id);
 		this.syncSessionUrl(id, options.historyMode ?? "push");
 		this.emit("change", undefined);
 
@@ -257,7 +253,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		// Sync workspace binding for this session (fire and forget; UI updates via store).
 		void getSessionWorkspace(id)
 			.then((info) => {
-				if (this.currentSessionId === id) {
+				if (requestId === this._openRequestId) {
 					void workspaceStore.setActiveWorkspace(info.workspaceId || null);
 				}
 			})
@@ -269,6 +265,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			// Hard bound on history load: without it a stuck request would pin
 			// isLoadingHistory forever ("正在加载会话…" with no way out, #124).
 			const session = await withTimeout(getSession(id), 15_000, "加载会话超时，请重试");
+			if (requestId !== this._openRequestId) return;
 			// History is committed atomically with the optional Mermaid runtime.
 			// Otherwise the trace rows render first and the markdown body appears
 			// on a later frame when the lazy chunk finishes loading.
@@ -280,6 +277,9 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			if (requestId !== this._openRequestId) return;
 			await mermaidRuntimeReady;
 			if (requestId !== this._openRequestId) return;
+			if (chatStatus.stream?.status === "completed") {
+				chatStore.acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
+			}
 
 			this._messageCache.set(id, session.messages);
 			const isLiveStream = Boolean(chatStatus.stream && ["queued", "running"].includes(chatStatus.stream.status));
@@ -302,7 +302,6 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 				console.warn(`[sessions] failed to activate ${id}: ${err instanceof Error ? err.message : String(err)}`);
 			});
 
-			this._backgroundRunningSessions.delete(id);
 			if (isLiveStream && chatStatus.stream) {
 				// The turn is live: combine history + resumed stream state in one
 				// atomic update instead of flashing settled history before resuming.
@@ -390,12 +389,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		this._activationController = null;
 		chatStore.setLoadingHistory(false);
 		if (this.currentSessionId) {
-			if (chatStore.isSending) {
-				this._backgroundRunningSessions.add(this.currentSessionId);
-				this._messageCache.set(this.currentSessionId, chatStore.messages);
-			} else {
-				this._messageCache.delete(this.currentSessionId);
-			}
+			this._messageCache.delete(this.currentSessionId);
 			if (chatStore.pendingQuestion) {
 				this._pendingQuestionCache.set(this.currentSessionId, chatStore.pendingQuestion);
 			} else {
@@ -444,10 +438,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		this.preselectedWorkspaceId = undefined;
 		// Make sure no previous stream / terminal lingers.
 		if (this.currentSessionId) {
-			if (chatStore.isSending) {
-				this._backgroundRunningSessions.add(this.currentSessionId);
-				this._messageCache.set(this.currentSessionId, chatStore.messages);
-			}
+			if (chatStore.isSending) this._messageCache.delete(this.currentSessionId);
 			if (chatStore.pendingQuestion) {
 				this._pendingQuestionCache.set(this.currentSessionId, chatStore.pendingQuestion);
 			} else {
@@ -583,7 +574,6 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		const result = await deleteSession(id);
 		this._messageCache.delete(id);
 		this._pendingQuestionCache.delete(id);
-		this._backgroundRunningSessions.delete(id);
 		this.sessions = this.sessions.filter((session) => session.id !== id);
 		if (this.currentSessionId === id) {
 			if (result.newActiveId) {

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as chatApi from "../api/chat.js";
 import { appStore, type AppPage } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -537,6 +538,38 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			expect(restored?.querySelector(".inno-sidebar-live-dot")).toBeNull();
 		} finally {
 			chatStore.chatQueue = previousQueue;
+		}
+	});
+
+	it("shows a static completion badge for a background chat until it is opened", async () => {
+		const date = "2026-01-20T00:00:00.000Z";
+		sessionsStore.sessions = [
+			{ ...makeSession("finished", "Finished", date), hasPendingQuestion: true },
+			makeSession("current", "Current", date),
+			makeSession("aborted", "Aborted", date),
+		];
+		sessionsStore.currentSessionId = "current";
+		const queue = vi.spyOn(chatApi, "getChatQueue").mockResolvedValue({
+			active: [],
+			completed: [{ sessionId: "finished", turnId: "finished-turn" }, { sessionId: "current", turnId: "current-turn" }],
+		});
+		try {
+			render(<Layout />);
+			await act(() => chatStore.refreshQueue());
+			const badge = screen.getByText("sidebar.statusCompleted");
+			expect(badge.closest("[data-session-id]")?.getAttribute("data-session-id")).toBe("finished");
+			expect(badge.parentElement?.querySelector(".inno-sidebar-live-dot")).toBeNull();
+
+			act(() => sessionsStore.selectSession("finished"));
+			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
+
+			act(() => sessionsStore.selectSession("current"));
+			await act(() => chatStore.refreshQueue());
+			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
+		} finally {
+			queue.mockResolvedValue({ active: [] });
+			await act(() => chatStore.refreshQueue());
+			queue.mockRestore();
 		}
 	});
 

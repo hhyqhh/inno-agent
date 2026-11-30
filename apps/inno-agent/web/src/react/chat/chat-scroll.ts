@@ -1,6 +1,12 @@
 export const STICK_TO_BOTTOM_THRESHOLD_PX = 96;
 export const DISCLOSURE_TOP_GUTTER_PX = 16;
 
+export interface ConversationSearchTarget {
+	sessionId: string;
+	entryId: string;
+	query?: string;
+}
+
 export function distanceFromScrollBottom(
 	el: Pick<HTMLElement, "scrollHeight" | "scrollTop" | "clientHeight">,
 ): number {

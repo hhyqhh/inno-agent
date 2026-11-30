@@ -16,9 +16,12 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => ({ t, i18n: { language: "zh-CN" } }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({
+	// **bold** becomes an element so a phrase can span several text nodes, as in rendered Markdown.
 	MarkdownArtifact: ({ content, streaming, animate }: { content: string; streaming?: boolean; animate?: boolean }) => (
 		<div data-testid="markdown-body" data-streaming={String(Boolean(streaming))} data-animate={String(animate)}>
-			{content}
+			{content.includes("**")
+				? content.split(/(\*\*[^*]+\*\*)/).map((part, index) => part.startsWith("**") ? <strong key={index}>{part.slice(2, -2)}</strong> : part)
+				: content}
 		</div>
 	),
 }));
@@ -77,6 +80,131 @@ function baseProps(overrides?: Partial<ComponentProps<typeof ChatConversation>["
 		wsError: "",
 	};
 }
+
+it("mounts the newest history first and abandons older batches when switching sessions", async () => {
+	const history = (prefix: string): ReturnType<typeof baseProps>["chat"]["messages"] =>
+		Array.from({ length: 20 }, (_, index) => ({
+			role: index % 2 === 0 ? "user" : "assistant",
+			entryId: `${prefix}-${index}`,
+			timestamp: index + (prefix === "first" ? 1_000 : 2_000),
+			content: `${prefix} message ${index}`,
+		}));
+	const props = baseProps({ messages: history("first") });
+	const { container, rerender } = renderWithTooltipProvider(<ChatConversation {...props} />);
+	const row = (id: string) => container.querySelector(`[data-entry-id="${id}"]`);
+
+	expect(row("first-19")).toBeTruthy();
+	expect(row("first-0")).toBeNull();
+
+	rerender(<ChatConversation {...props} chat={{ ...props.chat, messages: history("second") }} />);
+	const newest = row("second-19");
+	expect(newest).toBeTruthy();
+	expect(row("first-19")).toBeNull();
+	expect(row("second-0")).toBeNull();
+
+	await waitFor(() => expect(row("second-0")).toBeTruthy());
+	expect(row("first-0")).toBeNull();
+	expect(row("second-19")).toBe(newest);
+});
+
+it("pauses bottom pinning and jumps as soon as a search hit mounts", async () => {
+	const messages = Array.from({ length: 20 }, (_, index) => ({
+		role: index % 2 === 0 ? "user" as const : "assistant" as const,
+		entryId: `message-${index}`,
+		timestamp: index + 1_000,
+		content: `Message ${index}`,
+	}));
+	const props = baseProps({ messages });
+	const searchTarget = { sessionId: "session.jsonl", entryId: "message-8" };
+	const onSearchTargetHandled = vi.fn();
+	const scrollIntoView = vi.fn(function (this: HTMLElement) {
+		expect(props.onPauseAutoScroll).toHaveBeenCalledOnce();
+		expect(this.dataset.entryId).toBe(searchTarget.entryId);
+		expect(this.parentElement?.querySelector('[data-entry-id="message-0"]')).toBeNull();
+	});
+	const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+	Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+	try {
+		const { rerender } = renderWithTooltipProvider(
+			<ChatConversation {...props} searchTarget={searchTarget} onSearchTargetHandled={onSearchTargetHandled} />,
+		);
+		expect(scrollIntoView).not.toHaveBeenCalled();
+		await waitFor(() => expect(onSearchTargetHandled).toHaveBeenCalledExactlyOnceWith(searchTarget));
+		expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "center", inline: "nearest", behavior: "instant" });
+		rerender(<ChatConversation {...props} />);
+		await waitFor(() => expect(screen.getByText("Message 0")).toBeTruthy());
+		expect(scrollIntoView).toHaveBeenCalledOnce();
+	} finally {
+		if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+		else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+	}
+});
+
+it("highlights only matching text for three seconds", () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const highlights = new Map<string, Set<Range>>();
+	vi.stubGlobal("CSS", { highlights });
+	vi.stubGlobal("Highlight", class extends Set<Range> { constructor(...ranges: Range[]) { super(ranges); } });
+	const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+	Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+	const props = baseProps({ messages: [
+		{ role: "user", entryId: "first", timestamp: 1, content: "First message" },
+		{ role: "user", entryId: "second", timestamp: 2, content: "Second message" },
+	] });
+	const sessionId = "session.jsonl";
+	try {
+		const { rerender } = renderWithTooltipProvider(
+			<ChatConversation {...props} sessionId={sessionId} searchTarget={{ sessionId, entryId: "first", query: "FIRST" }} />,
+		);
+		expect([...highlights.get("conversation-search")!].map((range) => range.toString())).toEqual(["First"]);
+		act(() => vi.advanceTimersByTime(2500));
+		rerender(<ChatConversation {...props} sessionId={sessionId} searchTarget={{ sessionId, entryId: "second", query: "message" }} />);
+		expect([...highlights.get("conversation-search")!].map((range) => range.toString())).toEqual(["message"]);
+		act(() => vi.advanceTimersByTime(2999));
+		expect(highlights.has("conversation-search")).toBe(true);
+		act(() => vi.advanceTimersByTime(1));
+		expect(highlights.has("conversation-search")).toBe(false);
+	} finally {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+		else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+	}
+});
+
+it.each([
+	{ query: "注意", expected: ["注意"] },
+	{ query: "（必读）", expected: ["（必读）"] },
+	{ query: "C++", expected: ["C++"] },
+	{ query: "a.b(c)", expected: ["a.b(c)"] },
+	{ query: "PNPM", expected: ["pnpm"] },
+	{ query: "用 pnpm", expected: ["用 pnpm"] },
+	{ query: "install 安装", expected: ["install 安装"] },
+])("highlights only the matched text for the $query query", ({ query, expected }) => {
+	const highlights = new Map<string, Set<Range>>();
+	vi.stubGlobal("CSS", { highlights });
+	vi.stubGlobal("Highlight", class extends Set<Range> { constructor(...ranges: Range[]) { super(ranges); } });
+	const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+	Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+	const sessionId = "session.jsonl";
+	try {
+		renderWithTooltipProvider(
+			<ChatConversation
+				{...baseProps({ messages: [
+					{ role: "user", content: "怎么安装", timestamp: 1000, entryId: "question" },
+					{ role: "assistant", content: "注意：使用 **pnpm install** 安装（必读），支持 C++ 与 a.b(c)。", timestamp: 2000, entryId: "answer" },
+				] })}
+				sessionId={sessionId}
+				searchTarget={{ sessionId, entryId: "answer", query }}
+			/>,
+		);
+		expect([...highlights.get("conversation-search")!].map((range) => range.toString())).toEqual(expected);
+	} finally {
+		vi.unstubAllGlobals();
+		if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+		else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+	}
+});
 
 it.each(["welcome", "conversation"])("renders the queue above the composer and lets it collapse on the %s page", async (page) => {
 	const chatQueue = ["question", "queued"].map((sessionId, index) => ({
@@ -162,6 +290,23 @@ it("shows queued without a timer and starts the timer when processing begins", (
 	});
 	expect(footer()?.textContent).toContain("处理中");
 	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1s");
+});
+
+it.each([false, true])("shows streaming text with animation only on a new turn (resumed: %s)", (resumed) => {
+	const isResumedStream = vi.spyOn(chatStore, "isResumedStream", "get").mockReturnValue(resumed);
+	chatStore.isSending = true;
+	chatStore.streamingText = "已经生成的正文";
+	chatStore.streamingTrace = [
+		{ id: "answer", kind: "answer", status: "active", title: "回复", text: "已经生成的正文" },
+	];
+	try {
+		renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
+		const markdown = screen.getByTestId("markdown-body");
+		expect(markdown.getAttribute("data-streaming")).toBe("true");
+		expect(markdown.getAttribute("data-animate")).toBe(String(!resumed));
+	} finally {
+		isResumedStream.mockRestore();
+	}
 });
 
 it.each(["light", "dark"])("opens a waiting turn with its questionnaire on the first render of the turn in %s", (theme) => {

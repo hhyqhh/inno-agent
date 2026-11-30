@@ -70,7 +70,7 @@ export interface ChatQueueItem {
 	createdAt: string;
 }
 
-export async function getChatQueue(): Promise<{ active: ChatQueueItem[] }> {
+export async function getChatQueue(): Promise<{ active: ChatQueueItem[]; completed?: Array<{ sessionId: string; turnId: string }> }> {
 	return apiFetch("/api/chat/queue");
 }
 

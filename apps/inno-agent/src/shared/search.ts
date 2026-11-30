@@ -12,6 +12,7 @@ export interface SearchResult {
 	role?: "user" | "assistant";
 	sessionId?: string;
 	entryId?: string;
+	query?: string;
 	workspaceId?: string;
 	path?: string;
 }

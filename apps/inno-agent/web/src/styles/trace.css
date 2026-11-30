@@ -258,9 +258,16 @@
 
 /* Give the first body block after process rows or collapsed runs a readable gap. */
 .inno-trace-row + .inno-trace-body,
-.inno-trace-run + .inno-trace-body,
-.inno-trace-collapsible + .inno-trace-body {
+.inno-trace-run + .inno-trace-body {
 	margin-top: 10px;
+}
+
+/* Collapse the extra gap with the process rows so unmounting them leaves
+   the prose at the same position as the final animation frame. */
+.inno-trace-collapsible:has(+ .inno-trace-body) > .inno-trace-collapsible-inner::after {
+	content: "";
+	display: block;
+	height: 6px;
 }
 
 .inno-trace-fallback-body {

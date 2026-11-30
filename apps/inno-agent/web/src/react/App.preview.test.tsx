@@ -5,11 +5,15 @@ import { appStore } from "../stores/app-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { settingsStore } from "../stores/settings-store.js";
+import type { SearchResult } from "../../../src/shared/search.js";
+import type { ChatCenter } from "./ChatCenter.js";
 
 const mocks = vi.hoisted(() => ({ ensure: vi.fn() }));
 vi.mock("../stores/window-expansion.js", () => ({ ensureWindowForPanel: mocks.ensure }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("./ChatCenter.js", () => ({ ChatCenter: () => null }));
+vi.mock("./ChatCenter.js", () => ({
+	ChatCenter: ({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => <output data-testid="chat-search-target">{searchTarget?.entryId}</output>,
+}));
 vi.mock("./FeaturePage.js", () => ({ FeaturePage: () => null }));
 vi.mock("./WorkspacePanel.js", () => ({ WorkspacePanel: () => null }));
 vi.mock("./WorkspacePreviewTabs.js", () => ({ WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output> }));
@@ -20,8 +24,8 @@ vi.mock("./DesktopWindowChrome.js", () => ({
 vi.mock("./SearchPanel.js", () => ({ SearchPanel: () => null }));
 vi.mock("./SessionSidebar.js", () => ({
 	startNewChat: vi.fn(),
-	SessionSidebar: ({ onPreviewFile, onResizingChange }: { onPreviewFile: (width: number) => Promise<void>; onResizingChange: (resizing: boolean) => void }) =>
-		<><button onClick={() => void onPreviewFile(560)}>Open file</button><button onClick={() => onResizingChange(true)}>Start sidebar drag</button><button onClick={() => onResizingChange(false)}>End sidebar drag</button></>,
+	SessionSidebar: ({ chatContent, onPreviewFile, onResizingChange }: { chatContent?: import("react").ReactNode; onPreviewFile: (width: number) => Promise<void>; onResizingChange: (resizing: boolean) => void }) =>
+		<><button onClick={() => void onPreviewFile(560)}>Open file</button><button onClick={() => onResizingChange(true)}>Start sidebar drag</button><button onClick={() => onResizingChange(false)}>End sidebar drag</button>{chatContent}</>,
 }));
 import { App } from "./App.js";
 
@@ -40,6 +44,25 @@ beforeEach(() => {
 	mocks.ensure.mockReset();
 });
 afterEach(() => { cleanup(); Object.assign(appStore, previous); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("routes a search hit to the open chat without reloading its session", () => {
+	const previousSession = sessionsStore.currentSessionId;
+	sessionsStore.currentSessionId = "current.jsonl";
+	const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
+	let navigate!: (result: SearchResult) => void;
+	vi.stubGlobal("innoDesktop", { onSearchNavigation: (handler: (result: SearchResult) => void) => { navigate = handler; return () => {}; } });
+	try {
+		render(<App />);
+		act(() => navigate({
+			id: "search-result", category: "conversation", title: "Chat", subtitle: "", snippet: "",
+			sessionId: "current.jsonl", entryId: "older-entry",
+		}));
+		expect(openSession).not.toHaveBeenCalled();
+		expect(screen.getByTestId("chat-search-target").textContent).toBe("older-entry");
+	} finally {
+		sessionsStore.currentSessionId = previousSession;
+	}
+});
 
 describe.each(["light", "dark"])("sidebar scrim in the %s theme", (theme) => {
 	beforeEach(() => {

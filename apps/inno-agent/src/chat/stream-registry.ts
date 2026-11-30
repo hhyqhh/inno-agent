@@ -304,6 +304,14 @@ export class StreamRegistry {
 		return active.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	}
 
+	listCompleted(): Array<{ sessionId: string; turnId: string }> {
+		const completed = [];
+		for (const [sessionId, turnId] of this.latestTurnBySession) {
+			if (this.streamsByTurn.get(turnId)?.status === "completed") completed.push({ sessionId, turnId });
+		}
+		return completed;
+	}
+
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
 		if (TERMINAL_TYPES.has(event.type)) throw new Error(`terminal event ${event.type} must use finishTurn()`);
 		if (state.terminalEventPublished) throw new Error("cannot publish after terminal event");

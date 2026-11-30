@@ -602,16 +602,16 @@ function GroupHeader({
 
 /* ── Session card ── */
 
-type SessionLiveStatus = "running" | "queued" | "waiting_answer" | "pending_takeover";
+type SessionLiveStatus = "running" | "completed" | "queued" | "waiting_answer" | "pending_takeover";
 
 function SessionLiveBadge({ status, queueIndex, runtimeActive }: { status: SessionLiveStatus; queueIndex?: number; runtimeActive: boolean }) {
 	const { t } = useTranslation();
 	const dot = <span className={`h-1.5 w-1.5 rounded-full bg-current${runtimeActive ? " inno-sidebar-live-dot" : ""}`} aria-hidden="true" />;
-	if (status === "running") {
+	if (status === "running" || status === "completed") {
 		return (
 			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-success)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
 				{dot}
-				<span>{t("sidebar.statusRunning")}</span>
+				<span>{t(status === "running" ? "sidebar.statusRunning" : "sidebar.statusCompleted")}</span>
 			</span>
 		);
 	}
@@ -650,7 +650,7 @@ const SessionCard = memo(function SessionCard({
 	workspaceBadge,
 	editing,
 	editingName,
-	generatingId,
+	generating,
 	onOpen,
 	onStartEdit,
 	onEditChange,
@@ -673,18 +673,18 @@ const SessionCard = memo(function SessionCard({
 	workspaceBadge?: SessionWorkspaceBadge;
 	editing: boolean;
 	editingName: string;
-	generatingId: string | null;
-	onOpen: () => void;
-	onStartEdit: () => void;
+	generating: boolean;
+	onOpen: (session: SessionMeta) => void;
+	onStartEdit: (session: SessionMeta) => void;
 	onEditChange: (v: string) => void;
-	onEditSave: () => void;
+	onEditSave: (id: string) => void;
 	onEditCancel: () => void;
-	onGenerate: () => void;
-	onArchive: () => void;
-	onTogglePin: () => void;
-	onDelete: () => void;
-	onExport: () => void;
-	onExportShowcase: () => void;
+	onGenerate: (session: SessionMeta) => void;
+	onArchive: (session: SessionMeta) => void;
+	onTogglePin: (id: string) => void;
+	onDelete: (session: SessionMeta) => void;
+	onExport: (session: SessionMeta) => void;
+	onExportShowcase: (session: SessionMeta) => void;
 }) {
 	const { t } = useTranslation();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -695,41 +695,41 @@ const SessionCard = memo(function SessionCard({
 	const menuItems: ContextMenuItem[] = [
 		{
 			label: menuLabel(
-				generatingId === session.id ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
+				generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
 				t("sidebar.generateTopic"),
 			),
-			onSelect: onGenerate,
+			onSelect: () => onGenerate(session),
 		},
 		{
 			label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
-			onSelect: onStartEdit,
+			onSelect: () => onStartEdit(session),
 		},
 		{
 			label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
-			onSelect: onExport,
+			onSelect: () => onExport(session),
 		},
 		{
 			label: menuLabel(<Clapperboard size={14} aria-hidden="true" />, t("sessions.exportShowcase", "导出为回放案例")),
-			onSelect: onExportShowcase,
+			onSelect: () => onExportShowcase(session),
 		},
 		{
 			label: menuLabel(
 				session.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
 				session.archived ? t("sidebar.unarchive") : t("sidebar.archive"),
 			),
-			onSelect: onArchive,
+			onSelect: () => onArchive(session),
 		},
 		{
 			label: menuLabel(
 				pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
 				pinned ? t("sidebar.unpin") : t("sidebar.pin"),
 			),
-			onSelect: onTogglePin,
+			onSelect: () => onTogglePin(session.id),
 		},
 		{
 			label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("common.delete")),
 			danger: true,
-			onSelect: onDelete,
+			onSelect: () => onDelete(session),
 		},
 	];
 	const cardBorderClass = active
@@ -745,12 +745,12 @@ const SessionCard = memo(function SessionCard({
 			tabIndex={0}
 			onMouseEnter={() => setHovered(true)}
 			onMouseLeave={() => setHovered(false)}
-			onClick={onOpen}
+			onClick={() => onOpen(session)}
 			onKeyDown={(e) => {
 				if (e.target !== e.currentTarget) return;
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					onOpen();
+					onOpen(session);
 				}
 			}}
 			onContextMenu={(e) => {
@@ -765,7 +765,7 @@ const SessionCard = memo(function SessionCard({
 				editing={editing}
 				editingName={editingName}
 				onEditChange={onEditChange}
-				onEditSave={onEditSave}
+				onEditSave={() => onEditSave(session.id)}
 				onEditCancel={onEditCancel}
 			/>
 
@@ -804,7 +804,7 @@ const SessionCard = memo(function SessionCard({
 								className="max-md:hidden"
 								aria-label={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
 								title={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
-								onClick={(event) => { event.stopPropagation(); onArchive(); }}
+								onClick={(event) => { event.stopPropagation(); onArchive(session); }}
 							>
 								{session.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}
 							</IconButton>
@@ -814,7 +814,7 @@ const SessionCard = memo(function SessionCard({
 								aria-pressed={pinned}
 								aria-label={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
 								title={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-								onClick={(event) => { event.stopPropagation(); onTogglePin(); }}
+								onClick={(event) => { event.stopPropagation(); onTogglePin(session.id); }}
 							>
 								{pinned ? <PinOff size={12} /> : <Pin size={12} />}
 							</IconButton>
@@ -978,13 +978,12 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		isWelcome: sessionsStore.isWelcomeView,
 		channelFilter: sessionsStore.channelFilter,
 		searchQuery: sessionsStore.searchQuery,
-		availableChannels: sessionsStore.availableChannels,
 		filteredSessions: sessionsStore.filteredSessions,
 	}));
 	const chatLive = useStoreSnapshot(chatStore, () => ({
 		chatQueue: chatStore.chatQueue,
+		completedSessions: chatStore.backgroundCompletedSessionIds,
 		isSending: chatStore.isSending,
-		isLoadingHistory: chatStore.isLoadingHistory,
 		pendingQuestionSessionId: chatStore.pendingQuestion?.sessionId ?? null,
 		pendingPermissionSessionId: chatStore.pendingPermission?.sessionId ?? null,
 		queueBlocker: chatStore.queueBlocker,
@@ -1657,6 +1656,12 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		[editingName],
 	);
 
+	const startSessionRename = useCallback((session: SessionMeta) => {
+		setEditingId(session.id);
+		setEditingName(session.name);
+	}, []);
+	const cancelSessionRename = useCallback(() => setEditingId(null), []);
+
 	const generateName = useCallback((session: SessionMeta) => {
 		setGeneratingId(session.id);
 		void sessionsStore.generateSessionName(session.id).finally(() => setGeneratingId(null));
@@ -1761,15 +1766,18 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		[recentSessions, recentVisibleCount],
 	);
 
+	// Pass stable actions to the memoized cards so a stream or selection
+	// update only re-renders cards whose visible state actually changed.
 	const renderSession = (session: SessionMeta, showWorkspaceBadge = false) => {
 		const queueIndex = chatLive.chatQueue.findIndex((item) => item.sessionId === session.id);
 		const queueItem = queueIndex >= 0 ? chatLive.chatQueue[queueIndex] : undefined;
 		const isCurrent = state.currentSessionId === session.id;
+		const isCompleted = !isCurrent && chatLive.completedSessions.has(session.id);
 		let liveStatus: SessionLiveStatus | undefined;
 		if (
 			queueItem?.questionPending
 			|| (isCurrent && (chatLive.pendingQuestionSessionId === session.id || chatLive.pendingPermissionSessionId === session.id))
-			|| (!isCurrent && session.hasPendingQuestion)
+			|| (!isCurrent && session.hasPendingQuestion && !isCompleted)
 		) {
 			liveStatus = "waiting_answer";
 		} else if (queueItem?.status === "running") {
@@ -1780,6 +1788,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			liveStatus = "running";
 		} else if (typeof chatStore.hasPendingBlockedSend === "function" && chatStore.hasPendingBlockedSend(session.id)) {
 			liveStatus = "pending_takeover";
+		} else if (isCompleted) {
+			liveStatus = "completed";
 		}
 		const isRuntimeActive = Boolean(queueItem) || (isCurrent && chatLive.isSending);
 		return (
@@ -1792,21 +1802,21 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 				highlightActiveSurface={isRuntimeActive}
 				queueIndex={queueIndex >= 0 ? queueIndex + 1 : undefined}
 				pinned={pinnedSessionIds.has(session.id)}
-			workspaceBadge={showWorkspaceBadge ? sessionWorkspaceBadges.get(session.id) : undefined}
-			editing={editingId === session.id}
-			editingName={editingName}
-			generatingId={generatingId}
-			onOpen={() => openSession(session)}
-			onStartEdit={() => { setEditingId(session.id); setEditingName(session.name); }}
-			onEditChange={setEditingName}
-			onEditSave={() => saveName(session.id)}
-			onEditCancel={() => setEditingId(null)}
-			onGenerate={() => generateName(session)}
-			onArchive={() => handleArchive(session)}
-			onTogglePin={() => togglePinned(session.id)}
-			onDelete={() => handleDelete(session)}
-			onExport={() => handleExport(session)}
-			onExportShowcase={() => handleExportShowcase(session)}
+				workspaceBadge={showWorkspaceBadge ? sessionWorkspaceBadges.get(session.id) : undefined}
+				editing={editingId === session.id}
+				editingName={editingId === session.id ? editingName : ""}
+				generating={generatingId === session.id}
+				onOpen={openSession}
+				onStartEdit={startSessionRename}
+				onEditChange={setEditingName}
+				onEditSave={saveName}
+				onEditCancel={cancelSessionRename}
+				onGenerate={generateName}
+				onArchive={handleArchive}
+				onTogglePin={togglePinned}
+				onDelete={handleDelete}
+				onExport={handleExport}
+				onExportShowcase={handleExportShowcase}
 		/>
 		);
 	};

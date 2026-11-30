@@ -14,11 +14,13 @@ import { Collapsible, useUITransition } from "../ui/index.js";
 
 export const TraceCollapsible = memo(function TraceCollapsible({
 	open,
+	keepMounted,
 	id,
 	className,
 	children,
 }: {
 	open: boolean;
+	keepMounted?: boolean;
 	id?: string;
 	className?: string;
 	children: ReactNode;
@@ -26,6 +28,7 @@ export const TraceCollapsible = memo(function TraceCollapsible({
 	return (
 		<Collapsible
 			open={open}
+			keepMounted={keepMounted}
 			id={id}
 			duration="modal"
 			className={className ? `inno-trace-collapsible ${className}` : "inno-trace-collapsible"}

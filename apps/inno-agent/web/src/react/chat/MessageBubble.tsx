@@ -502,7 +502,7 @@ export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; c
 	);
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -533,6 +533,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Play the bubble entrance fade. Disabled only for the assistant record
 	 *  that mounts the instant a live stream finishes. */
 	animateEntry?: boolean;
+	animateStreamingText?: boolean;
 	/** Keep the live stream's markdown DOM shape for text bodies so the
 	 *  finalize swap does not relayout the content. */
 	liveBodies?: boolean;
@@ -771,6 +772,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							interruptedAt={effectiveInterruptedAt}
 							showText
 							liveBodies={liveBodies}
+							animateStreamingText={animateStreamingText}
 							fallbackText={message.content}
 							answeredQuestionnaires={answeredQuestionnaires}
 							pendingQuestion={pendingQuestion}

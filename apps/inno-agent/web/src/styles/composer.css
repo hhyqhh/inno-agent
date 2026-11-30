@@ -66,6 +66,12 @@
 	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out);
 }
 
+/* Hide edit buttons via container attribute while sending or waiting for a
+   question so every historical user bubble keeps a stable onEdit prop. */
+[data-edit-disabled="true"] .inno-message-action--edit {
+	display: none;
+}
+
 @media (pointer: coarse) {
 	.inno-message-wrap {
 		margin-bottom: 36px;

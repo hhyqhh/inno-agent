@@ -75,7 +75,7 @@ function parseCssPixels(value: string): number {
 	return Number.isFinite(parsed) ? parsed : 0;
 }
 
-const composerMeasurements = new WeakMap<HTMLTextAreaElement, { value: string; placeholder: string; geometry: string }>();
+const composerMeasurements = new WeakMap<HTMLTextAreaElement, { value: string; placeholder: string; geometry: string; height: number }>();
 
 /** Resize using the browser's actual wrapped-text height and keep the caret stable. */
 export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
@@ -98,10 +98,31 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const previousHeight = el.style.height;
 	const previousOverflowY = el.style.overflowY;
 
-	// Reset before measuring so shrinking after delete/cut/undo is symmetrical
-	// with growth. scrollHeight is the browser's actual wrapped-text height.
-	el.style.height = "auto";
-	const contentHeight = el.scrollHeight + verticalBorder;
+	// Fast path while typing forward: when the draft only grew and layout
+	// geometry is unchanged, read scrollHeight directly without resetting
+	// height to "auto" (which forces a synchronous document reflow on every
+	// keystroke). Only reset to "auto" when shrinking or geometry changed.
+	const isGrowingSameGeometry = Boolean(
+		previous
+		&& previous.geometry === geometry
+		&& previous.placeholder === el.placeholder
+		&& el.value.length > previous.value.length
+		&& previousHeight === `${previous.height}px`,
+	);
+	let contentHeight: number;
+	if (isGrowingSameGeometry && previous) {
+		const measured = el.scrollHeight + verticalBorder;
+		if (measured <= previous.height) {
+			composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: previous.height });
+			return minHeight;
+		}
+		contentHeight = measured;
+	} else {
+		// Reset before measuring so shrinking after delete/cut/undo is symmetrical
+		// with growth. scrollHeight is the browser's actual wrapped-text height.
+		el.style.height = "auto";
+		contentHeight = el.scrollHeight + verticalBorder;
+	}
 	const nextHeight = Math.max(minHeight, Math.min(contentHeight, maxHeight));
 	const nextHeightStyle = `${nextHeight}px`;
 	const nextOverflowY = contentHeight > maxHeight ? "auto" : "hidden";
@@ -110,7 +131,7 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	el.style.overflowY = nextOverflowY;
 	el.style.overflowX = "hidden";
 	if (parseCssPixels(width) > 0 && contentHeight > verticalBorder) {
-		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry });
+		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: nextHeight });
 	} else {
 		composerMeasurements.delete(el);
 	}

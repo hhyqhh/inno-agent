@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH } from "./app-layout.js";
+import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH, type WorkspaceMode } from "./app-layout.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
 /**
@@ -10,7 +10,7 @@ import { syncNavigationHistory } from "./navigation-history.js";
 export type RightPanelTab = "preview";
 /** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
 export type AppPage = "chat" | "notebook" | "skills" | "learner" | "jobs";
-export type WorkspaceMode = "collapsed" | "quarter" | "half" | "full";
+export type { WorkspaceMode };
 export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "channels" | "mcp" | "about";
 
 interface AppStoreEvents {

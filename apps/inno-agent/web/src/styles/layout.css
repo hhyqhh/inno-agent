@@ -721,14 +721,24 @@ inno-app-shell {
 }
 
 /* Only animate PPT panel widths when the document viewport is pinned, on
-   splitter release or a mode change. Other width changes apply immediately. */
-:is(.app-layout--workspace-half, .app-layout--workspace-quarter):has(.workspace-panel:not([data-animate-width]) [data-pptx-viewport]:not([inert] *)) {
+   splitter release or a mode change. Other width changes apply immediately.
+   Toggled via a plain attribute from WorkspacePanel on tab/mode changes so
+   the root .app-layout avoids expensive per-frame :has() scans while typing
+   or streaming. */
+:is(.app-layout--workspace-half, .app-layout--workspace-quarter)[data-pptx-instant-width] {
 	--inno-workspace-width-duration: 0s;
 }
 
 .workspace-panel > .inno-ui-tab-panel {
 	visibility: visible;
 	transition: visibility 0s;
+	/* Isolate the preview/editor subtree from high-frequency chat streaming
+	   layout/paint invalidations without altering its container-type box. */
+	contain: layout style paint;
+}
+
+.inno-editor-layer {
+	contain: layout style paint;
 }
 
 /* Keep the pinned document painted while its owner slides out. Immediate

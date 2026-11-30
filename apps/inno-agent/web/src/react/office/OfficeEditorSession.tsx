@@ -1,4 +1,4 @@
-import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Check, Copy, Download, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client.js";
@@ -14,7 +14,7 @@ const XlsxEditor = lazy(() => import("./XlsxEditor.js"));
 
 export interface OfficeSessionHandle { requestCloseTab(): boolean }
 
-export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
+export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     file: WorkspaceFileDetail; workspaceId: string | null; active: boolean; onClose(): void;
 }>(function OfficeEditorSession({ file, workspaceId, active, onClose }, ref) {
     const { t } = useTranslation();
@@ -112,7 +112,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
     }, [active, save]);
 
     return <>
-        <div className={`absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+        <div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
             <WorkspaceFileBar name={file.name} path={file.path}>
                 <span role="status" className="inno-word-save-state">{saving ? <><Spinner size={14} />{t("wordEditor.saving")}</> : dirty ? t("wordEditor.unsaved") : downloadPath ? <><Check size={14} />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</> : null}</span>
                 <Button variant="ghost" size="xs" aria-label={t("wordEditor.save")} disabled={!ready || saving} onClick={() => void save()}><Save size={14} /><span className="inno-filebar-action-label">{t("wordEditor.save")}</span></Button>
@@ -140,4 +140,4 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
             </div>
         </Dialog> : null}
     </>;
-});
+}));

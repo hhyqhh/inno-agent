@@ -1,6 +1,6 @@
 /** Inline DOCX editing with EigenPal's browser engine. The original OOXML
  * package stays in the engine; the host owns workspace persistence and guards. */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Download, Save, X } from "lucide-react";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
@@ -40,7 +40,7 @@ interface WordEditorProps {
 }
 
 /** Inline DOCX editor for the workspace preview pane; the pane owns the chrome. */
-export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
+export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
 	const { t, i18n } = useTranslation();
 	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
 	const editorRef = useRef<DocxEditorRef | null>(null);
@@ -223,6 +223,6 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 			</div>
 			{confirmClose ? <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}><div className="inno-word-confirm-card flex flex-col gap-5 p-6"><div><h2 className="text-base font-medium">{t("wordEditor.closeTitle")}</h2><p className="mt-2 text-sm text-[var(--inno-text-muted)]">{t("wordEditor.closeMessage")}</p></div><div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={saving} onClick={() => setConfirmClose(false)}>{t("wordEditor.continueEditing")}</Button><Button size="sm" disabled={saving} onClick={onClose}>{t("wordEditor.discard")}</Button><Button variant="primary" size="sm" disabled={saving} onClick={() => { void save().then((clean) => { if (clean) onClose(); else setConfirmClose(false); }); }}>{saving ? <Spinner size={14} /> : <Save size={14} />}{t("wordEditor.saveAndClose")}</Button></div></div></Dialog> : null}
 		</section>;
-});
+}));
 
 export default WordEditor;

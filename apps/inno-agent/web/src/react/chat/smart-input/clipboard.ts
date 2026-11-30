@@ -1,5 +1,5 @@
 import type { SmartInputRule } from "../../../types/settings.js";
-import type { Slot } from "./engine.js";
+import type { Slot } from "./types.js";
 import { agentRule, normalizeAgentCommand } from "./rules.js";
 
 export const SMART_BUBBLE_CLIPBOARD_TYPE = "application/x-inno-agent-smart-bubble";

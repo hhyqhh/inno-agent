@@ -2,8 +2,8 @@ import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Download, ExternalLink, FileCode2, Presentation, FileSpreadsheet, Copy, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
-import { workspaceStore, isStartTabKey, previewTabKey, type StreamingWorkspacePreview } from "../stores/workspace-store.js";
+import { RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Download, ExternalLink, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
 import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api/workspace.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
@@ -11,11 +11,8 @@ import { sessionsStore } from "../stores/sessions-store.js";
 import { appStore } from "../stores/app-store.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
 import { RunButton } from "./terminal/RunButton.js";
-import { LazyCodeEditor } from "./LazyCodeEditor.js";
-import { LazyMarkdownEditor } from "./LazyMarkdownEditor.js";
-import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceOfficeFormat } from "../types/workspace.js";
+import type { WorkspaceFileDetail, WorkspaceFileKind } from "../types/workspace.js";
 import { type ArboristNode, toArboristNodes } from "../types/workspace.js";
-import { normalizeMarkdownMath } from "../utils/markdown-math.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
 	ContextMenu,
@@ -35,18 +32,25 @@ import type { WordEditorHandle } from "./office/WordEditor.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "./office/OfficeEditorSession.js";
 import { buildDragFilePanel, hiddenDragImage } from "./chat/smart-input/drag-utils.js";
 import { DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
+import {
+	artifactTone,
+	artifactToneForName,
+	collectFilesByExtension,
+	filesFromDataTransfer,
+	FILTER_EXTS,
+	FILTER_ORDER,
+	formatSize,
+	isCsvName,
+	isEditable,
+	langFromName,
+	officeFormatFromName,
+	type ArtifactFilter,
+} from "./workspace/workspace-file-utils.js";
+import { CodeEditorPane, MarkdownEditorPane, Preview, StreamingPreviewPane } from "./workspace/WorkspacePreviewPanes.js";
 import "@earendil-works/pi-web-ui";
 
-// Heavy office renderers are lazy-loaded so docx-preview / xlsx stay off the
-// critical path and only download when an office file is actually opened.
-// pptx/xlsx/docx edit modes embed separate editor chunks (PPTist iframe /
-// Univer sheets / Univer docs).
-const PptxPreview = lazy(() => import("./office/PptxPreview.js"));
-const DocxPreview = lazy(() => import("./office/DocxPreview.js"));
-const XlsxPreview = lazy(() => import("./office/XlsxPreview.js"));
 const WordEditor = lazy(() => import("./office/WordEditor.js"));
 
-const MAX_STREAMING_MARKDOWN_FORMAT_CHARS = 160_000;
 type PreviewFileHandler = (minimumWidth: number) => void | Promise<void>;
 const TREE_PANE_WIDTH = 260;
 const PREVIEW_MIN_WIDTH = 150;
@@ -62,79 +66,6 @@ const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
 	+ WORKSPACE_BROWSER_PADDING * 2;
 const DEFAULT_PREVIEW_PANEL_WIDTH = 560;
 
-function streamingMarkdownInterval(contentLength: number): number {
-	if (contentLength < 40_000) return 240;
-	if (contentLength < 100_000) return 420;
-	return 700;
-}
-
-function useStreamingMarkdownSnapshot(content: string, enabled: boolean): string {
-	const [snapshot, setSnapshot] = useState(content);
-	const latestContentRef = useRef(content);
-	const timerRef = useRef<number | null>(null);
-	const lastSnapshotAtRef = useRef(0);
-	latestContentRef.current = content;
-
-	useEffect(() => {
-		if (!enabled) {
-			if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-			timerRef.current = null;
-			lastSnapshotAtRef.current = 0;
-			return;
-		}
-		if (timerRef.current !== null) return;
-
-		const elapsed = performance.now() - lastSnapshotAtRef.current;
-		const delay = Math.max(0, streamingMarkdownInterval(content.length) - elapsed);
-		timerRef.current = window.setTimeout(() => {
-			timerRef.current = null;
-			lastSnapshotAtRef.current = performance.now();
-			const next = latestContentRef.current;
-			setSnapshot((current) => current === next ? current : next);
-		}, delay);
-	}, [content, enabled]);
-
-	useEffect(() => () => {
-		if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-		timerRef.current = null;
-	}, []);
-
-	return enabled ? snapshot : content;
-}
-
-const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, showCursor }: { content: string; showCursor: boolean }) {
-	const normalizedContent = useMemo(() => normalizeMarkdownMath(content), [content]);
-	return (
-		<div className="px-4 py-3 text-[13px] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
-			<markdown-artifact content={normalizedContent} />
-			{showCursor ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
-		</div>
-	);
-});
-
-/* ---------- helpers ---------- */
-
-function formatSize(size = 0): string {
-	if (size < 1024) return `${size} B`;
-	if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-	return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
- * OS file drags expose their files differently across browsers and drag
- * phases. During dragover, `dataTransfer.files` can be empty while the file
- * entries are still available through `dataTransfer.items`.
- */
-function filesFromDataTransfer(dataTransfer: DataTransfer | null | undefined): File[] {
-	if (!dataTransfer) return [];
-	const files = Array.from(dataTransfer.files ?? []);
-	if (files.length > 0) return files;
-	return Array.from(dataTransfer.items ?? [])
-		.filter((item) => item.kind === "file")
-		.map((item) => item.getAsFile())
-		.filter((file): file is File => file !== null);
-}
-
 function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
 	if (isDir) return isOpen ? <FolderOpen size={14} /> : <Folder size={14} />;
 	const lower = name.toLowerCase();
@@ -145,92 +76,6 @@ function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
 	if (lower.endsWith(".xlsx")) return <FileSpreadsheet size={14} />;
 	if (lower.endsWith(".doc") || lower.endsWith(".docx")) return <FileText size={14} />;
 	return <File size={14} />;
-}
-
-/** Derive the office format from a filename when the backend didn't supply it. */
-function officeFormatFromName(name: string): WorkspaceOfficeFormat | undefined {
-	const lower = name.toLowerCase();
-	if (lower.endsWith(".pptx")) return "pptx";
-	if (lower.endsWith(".docx")) return "docx";
-	if (lower.endsWith(".doc")) return "doc";
-	if (lower.endsWith(".xlsx")) return "xlsx";
-	return undefined;
-}
-
-/** Whether a file kind supports text editing */
-function isEditable(kind: WorkspaceFileKind): boolean {
-	return kind === "markdown" || kind === "text";
-}
-
-/** Derive a language hint from filename for code display */
-function langFromName(name: string): string {
-	const ext = name.slice(name.lastIndexOf(".")).toLowerCase();
-	const map: Record<string, string> = {
-		".ts": "typescript", ".tsx": "tsx", ".js": "javascript", ".jsx": "jsx",
-		".mjs": "javascript", ".cjs": "javascript",
-		".py": "python", ".rb": "ruby", ".go": "go", ".rs": "rust",
-		".java": "java", ".kt": "kotlin", ".swift": "swift", ".c": "c", ".cpp": "cpp", ".h": "c",
-		".css": "css", ".scss": "scss", ".less": "less",
-		".html": "html", ".htm": "html", ".xml": "xml", ".svg": "xml",
-		".json": "json", ".jsonl": "json",
-		".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
-		".sh": "bash", ".bash": "bash", ".zsh": "bash",
-		".sql": "sql", ".graphql": "graphql",
-		".md": "markdown", ".markdown": "markdown",
-		".txt": "plaintext", ".log": "plaintext", ".csv": "plaintext",
-	};
-	return map[ext] ?? "plaintext";
-}
-
-/* ---------- CSV / TSV parsing ---------- */
-
-/** True for delimited-table files we render as a grid. */
-function isCsvName(name: string): boolean {
-	const lower = name.toLowerCase();
-	return lower.endsWith(".csv") || lower.endsWith(".tsv");
-}
-
-/* ---------- Artifact type filters (design mockup ap-tabs) ---------- */
-
-type ArtifactFilter = "all" | "docs" | "sheets" | "images";
-
-const FILTER_ORDER: ArtifactFilter[] = ["all", "docs", "sheets", "images"];
-
-const FILTER_EXTS: Record<Exclude<ArtifactFilter, "all">, string[]> = {
-	docs: [".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".html", ".htm"],
-	sheets: [".csv", ".tsv", ".xlsx"],
-	images: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"],
-};
-
-function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], out: ArboristNode[] = []): ArboristNode[] {
-	for (const node of nodes) {
-		if (node.isLeaf) {
-			const lower = node.name.toLowerCase();
-			if (!exts || exts.some((ext) => lower.endsWith(ext))) out.push(node);
-		} else if (node.children) {
-			collectFilesByExtension(node.children, exts, out);
-		}
-	}
-	return out;
-}
-
-/** Semantic tone per file kind for the artifact icon chips / preview card. */
-function artifactTone(file: { kind: WorkspaceFileKind; format?: WorkspaceOfficeFormat }): { bg: string; fg: string } {
-	if (file.kind === "office") return { bg: "var(--inno-accent-soft)", fg: "var(--inno-accent)" };
-	if (file.kind === "pdf") return { bg: "var(--inno-danger-bg)", fg: "var(--inno-danger)" };
-	if (file.kind === "image") return { bg: "var(--inno-success-bg)", fg: "var(--inno-success)" };
-	return { bg: "var(--inno-chip-bg)", fg: "var(--inno-text-subtle)" };
-}
-
-/** Semantic tone by filename for flat filtered rows (no kind info in tree nodes). */
-function artifactToneForName(name: string): { bg: string; fg: string } {
-	const lower = name.toLowerCase();
-	if (FILTER_EXTS.images.some((ext) => lower.endsWith(ext))) return { bg: "var(--inno-success-bg)", fg: "var(--inno-success)" };
-	if (lower.endsWith(".pdf")) return { bg: "var(--inno-danger-bg)", fg: "var(--inno-danger)" };
-	if (lower.endsWith(".pptx") || lower.endsWith(".docx") || lower.endsWith(".xlsx")) {
-		return { bg: "var(--inno-accent-soft)", fg: "var(--inno-accent)" };
-	}
-	return { bg: "var(--inno-chip-bg)", fg: "var(--inno-text-subtle)" };
 }
 
 function artifactIcon(name: string, kind?: WorkspaceFileKind) {
@@ -244,367 +89,6 @@ function artifactIcon(name: string, kind?: WorkspaceFileKind) {
 	return <File size={17} />;
 }
 
-/**
- * Parse delimited text into rows of cells. Handles quoted fields (RFC 4180):
- * double-quoted values may contain the delimiter, newlines, and escaped quotes
- * (`""`). Delimiter is auto-picked from the filename (.tsv → tab, else comma).
- */
-function parseDelimited(text: string, delimiter: string): string[][] {
-	const rows: string[][] = [];
-	let row: string[] = [];
-	let field = "";
-	let inQuotes = false;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		if (inQuotes) {
-			if (ch === '"') {
-				if (text[i + 1] === '"') { field += '"'; i++; }
-				else inQuotes = false;
-			} else {
-				field += ch;
-			}
-			continue;
-		}
-		if (ch === '"') { inQuotes = true; continue; }
-		if (ch === delimiter) { row.push(field); field = ""; continue; }
-		if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; continue; }
-		if (ch === "\r") continue;
-		field += ch;
-	}
-	// Flush trailing field/row (unless the file ended on a clean newline).
-	if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
-	return rows;
-}
-
-/** Render CSV/TSV content as a scrollable table; first row is treated as a header. */
-function CsvPreview({ name, content }: { name: string; content: string }) {
-	const { t } = useTranslation();
-	const rows = useMemo(() => {
-		const delimiter = name.toLowerCase().endsWith(".tsv") ? "\t" : ",";
-		return parseDelimited(content, delimiter);
-	}, [name, content]);
-
-	if (!rows.length) {
-		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.emptyTable", "Empty table")}</div>;
-	}
-	const [header, ...body] = rows;
-	return (
-		<div className="h-full overflow-auto bg-[var(--inno-surface)] p-3">
-			<table className="w-full border-collapse text-xs">
-				<thead className="sticky top-0 z-10">
-					<tr>
-						{header.map((cell, i) => (
-							<th key={i} className="border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2 py-1 text-left font-semibold text-[var(--inno-text)]">
-								{cell}
-							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{body.map((r, ri) => (
-						<tr key={ri} className="odd:bg-[var(--inno-surface)] even:bg-[var(--inno-surface-muted)]">
-							{header.map((_, ci) => (
-								<td key={ci} className="border border-[var(--inno-border)] px-2 py-1 align-top text-[var(--inno-text-muted)]">
-									{r[ci] ?? ""}
-								</td>
-							))}
-						</tr>
-					))}
-				</tbody>
-			</table>
-			<div className="mt-2 text-[10px] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
-		</div>
-	);
-}
-
-/* ---------- Office (docx/xlsx/pptx) preview ---------- */
-
-interface OfficePreviewData {
-	name: string;
-	pageCount: number;
-	text: string;
-	pages: Array<{ pageNumber: number; text: string }>;
-}
-
-/** Fetch extracted text for an office document and render it page-by-page. */
-function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
-	const { t } = useTranslation();
-	const [data, setData] = useState<OfficePreviewData | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState("");
-
-	useEffect(() => {
-		if (!file.previewUrl) { setError(t("preview.officeUnavailable", "Preview unavailable")); setLoading(false); return; }
-		let cancelled = false;
-		setLoading(true);
-		setError("");
-		setData(null);
-		fetch(file.previewUrl)
-			.then(async (res) => {
-				if (!res.ok) {
-					const body = await res.json().catch(() => ({}));
-					throw new Error((body as { error?: string }).error || res.statusText);
-				}
-				return res.json() as Promise<OfficePreviewData>;
-			})
-			.then((d) => { if (!cancelled) setData(d); })
-			.catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : "Failed to parse document"); })
-			.finally(() => { if (!cancelled) setLoading(false); });
-		return () => { cancelled = true; };
-	}, [file.previewUrl, file.path, t]);
-
-	const downloadOriginal = useCallback(() => {
-		if (file.url) triggerDownload(`${file.url}${file.url.includes("?") ? "&" : "?"}download=1`);
-	}, [file.url]);
-
-	if (loading) {
-		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.officeParsing", "Extracting document text...")}</div>;
-	}
-	if (error) {
-		return (
-			<div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[var(--inno-text-muted)]">
-				<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
-				<div className="text-xs text-[var(--inno-danger)]">{error}</div>
-				<Button variant="secondary" size="xs" onClick={downloadOriginal}>
-					<Download size={12} />
-					{t("files.download", "Download")}
-				</Button>
-			</div>
-		);
-	}
-	const pages = data?.pages?.length ? data.pages : (data ? [{ pageNumber: 1, text: data.text }] : []);
-	return (
-		<div className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface-muted)] p-4">
-			<div className="mb-3 flex items-center justify-between gap-2">
-				<div className="text-xs text-[var(--inno-text-muted)]">
-					{t("preview.officeNote", "Text extracted for preview · formatting may differ")} · {t("preview.pageCount", "{{count}} pages", { count: data?.pageCount ?? pages.length })}
-				</div>
-				<Button variant="secondary" size="xs" className="shrink-0" onClick={downloadOriginal}>
-					<Download size={12} />
-					{t("files.download", "Download")}
-				</Button>
-			</div>
-			<div className="space-y-3">
-				{pages.map((p) => (
-					<div key={p.pageNumber} className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
-						{pages.length > 1 ? (
-							<div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
-								{t("preview.page", "Page")} {p.pageNumber}
-							</div>
-						) : null}
-						<pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-[var(--inno-text)]">{p.text}</pre>
-					</div>
-				))}
-			</div>
-		</div>
-	);
-}
-
-/* ---------- HtmlPreview (separate component for React Rules of Hooks) ---------- */
-
-function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
-  const raw = file.content ?? "";
-
-  const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  if(!href||href===""||href.toLowerCase().indexOf("javascript:")===0){ev.preventDefault();return;}\n  ev.preventDefault();\n  try{window.open(a.href,"_blank","noopener");}catch(e){}\n},true);\ndocument.addEventListener("submit",function(ev){\n  var f=ev.target;if(!f) return;ev.preventDefault();\n  try{var url=(f.action&&f.action!=="")?f.action:null;if(url) window.open(url,"_blank","noopener");}catch(e){}\n},true);\n})();<\/script>`;
-
-  const html = /<head[^>]*>/i.test(raw)
-    ? raw.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`)
-    : `<!doctype html><html><head>${guardScript}</head><body>${raw}</body></html>`;
-
-  return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" srcDoc={html} title={file.name} />;
-}
-
-/* ---------- Preview (read-only) ---------- */
-
-function Preview({ file, isLoading }: { file: WorkspaceFileDetail; isLoading: boolean }) {
-	const { t } = useTranslation();
-	if (isLoading) return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.loadingFile")}</div>;
-	if (file.kind === "markdown") return <div className="workspace-scroll h-full overflow-y-auto p-5"><markdown-artifact content={normalizeMarkdownMath(file.content ?? "")} /></div>;
-		if (file.kind === "html") return <HtmlPreview file={file} />;
-	if (file.kind === "pdf") {
-		// Default to fit-width so the PDF fills the preview panel horizontally.
-		// `view=FitH` (PDF Open Params) + `zoom=page-width` covers Chromium and Firefox.
-		// Users can still zoom in/out further via the native PDF viewer toolbar.
-		const baseUrl = file.url ?? "";
-		const pdfUrl = baseUrl
-			? `${baseUrl}${baseUrl.includes("#") ? "&" : "#"}view=FitH&zoom=page-width`
-			: "";
-		return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" src={pdfUrl} title={file.name} />;
-	}
-	if (file.kind === "image") {
-		return (
-			<div className="flex h-full items-center justify-center overflow-auto bg-[var(--inno-surface-muted)] p-4">
-				<img className="max-h-full max-w-full object-contain" src={file.url ?? ""} alt={file.name} />
-			</div>
-		);
-	}
-	if (file.kind === "office") {
-		const fmt = file.format ?? officeFormatFromName(file.name);
-		const fallback = (
-			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
-				{t("preview.loadingFile")}
-			</div>
-		);
-		if (fmt === "pptx") return <Suspense fallback={fallback}><PptxPreview file={file} /></Suspense>;
-		if (fmt === "doc" || fmt === "docx") return <Suspense fallback={fallback}><DocxPreview file={file} /></Suspense>;
-		if (fmt === "xlsx") return <Suspense fallback={fallback}><XlsxPreview file={file} /></Suspense>;
-		return <OfficePreview file={file} />;
-	}
-	if (file.kind === "binary") {
-		return (
-			<div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-[var(--inno-text-muted)]">
-				<div className="text-lg font-medium text-[var(--inno-text)]">{file.name}</div>
-				<div>{t("preview.binaryFile")} · {formatSize(file.size)}</div>
-				<Button
-					variant="secondary"
-					size="xs"
-					className="mt-2"
-					onClick={() => workspaceStore.openAsText()}
-				>
-					<FileCode2 size={14} />
-					{t("preview.openAsText", "Open as Text")}
-				</Button>
-			</div>
-		);
-	}
-	// text / code — syntax-highlighted via CodeMirror (read-only)
-	// CSV/TSV get a table grid instead of raw text.
-	if (isCsvName(file.name)) {
-		return <CsvPreview name={file.name} content={file.content ?? ""} />;
-	}
-	const lang = langFromName(file.name);
-	return (
-		<LazyCodeEditor
-			value={file.content ?? ""}
-			lang={lang}
-			readOnly
-		/>
-	);
-}
-
-/* ---------- Markdown Editor ---------- */
-
-function MarkdownEditorPane({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-	return <LazyMarkdownEditor value={value} onChange={onChange} />;
-}
-
-/* ---------- Code Editor (CodeMirror) ---------- */
-
-function CodeEditorPane({ value, onChange, lang }: { value: string; onChange: (v: string) => void; lang: string }) {
-	return <LazyCodeEditor value={value} lang={lang} onChange={onChange} />;
-}
-
-function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: { preview: StreamingWorkspacePreview; onToggleSidebar?: () => void; sidebarOpen: boolean }) {
-	const { t } = useTranslation();
-	const scrollRef = useRef<HTMLDivElement>(null);
-	const [copied, setCopied] = useState(false);
-	const isStreaming = preview.status === "streaming";
-	const isMarkdownPreview = isStreamingMarkdownPreview(preview);
-	const shouldFormatMarkdown = isMarkdownPreview
-		&& (!isStreaming || preview.content.length <= MAX_STREAMING_MARKDOWN_FORMAT_CHARS);
-	const markdownSnapshot = useStreamingMarkdownSnapshot(
-		preview.content,
-		isStreaming && shouldFormatMarkdown,
-	);
-	const visibleContent = shouldFormatMarkdown ? markdownSnapshot : preview.content;
-	const lineCount = useMemo(
-		() => visibleContent ? visibleContent.split(/\r\n|\r|\n/).length : 0,
-		[visibleContent],
-	);
-	const statusLabel = isStreaming
-		? preview.stage ?? t("preview.streamingGenerating", "正在生成")
-		: preview.status === "error"
-			? t("preview.streamingError", "生成中断")
-			: t("preview.streamingDone", "生成完成");
-
-	useEffect(() => {
-		if (!isStreaming) return;
-		const el = scrollRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
-	}, [visibleContent, isStreaming]);
-
-	const copyContent = useCallback(() => {
-		if (!preview.content) return;
-		void navigator.clipboard?.writeText(preview.content).then(() => {
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1200);
-		});
-	}, [preview.content]);
-
-	return (
-		<div className="flex h-full flex-col">
-			<div className="inno-workspace-content-toolbar flex h-10 items-center justify-between border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3">
-				<div className="flex min-w-0 flex-1 items-center gap-2">
-					{onToggleSidebar ? <IconButton
-						size="xs"
-						className="inno-workspace-pane-toggle shrink-0"
-						onClick={onToggleSidebar}
-						title={sidebarOpen ? t("common.collapseSidebar", "收起侧栏") : t("common.expandSidebar", "展开侧栏")}
-						aria-label={sidebarOpen ? t("common.collapseSidebar", "收起侧栏") : t("common.expandSidebar", "展开侧栏")}
-					>
-						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-					</IconButton> : null}
-					<span className={`inno-stream-status-dot ${isStreaming ? "is-streaming" : ""}`} />
-					<div className="min-w-0">
-						<div className="truncate text-sm font-medium">{preview.title}</div>
-						<div className="truncate text-[10px] text-[var(--inno-text-muted)]">
-							{statusLabel}
-							{preview.path ? ` · ${preview.path}` : ""}
-							{lineCount ? ` · ${lineCount} ${t("preview.streamingLines", "行")}` : ""}
-						</div>
-					</div>
-				</div>
-				<div className="flex items-center gap-1.5">
-					<Button
-						variant="secondary"
-						size="xs"
-						disabled={!preview.content}
-						onClick={copyContent}
-					>
-						{copied ? <Check size={12} /> : <Copy size={12} />}
-						{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
-					</Button>
-					{isStreaming ? null : (
-						<IconButton
-							size="xs"
-							title={t("preview.streamingClose", "关闭生成预览")}
-							aria-label={t("preview.streamingClose", "关闭生成预览")}
-							onClick={() => workspaceStore.clearStreamingPreview(preview.id)}
-						>
-							<X size={14} />
-						</IconButton>
-					)}
-				</div>
-			</div>
-			<div ref={scrollRef} className="workspace-scroll min-h-0 flex-1 overflow-auto bg-[var(--inno-surface)]">
-				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[10px] text-[var(--inno-text-muted)]">
-					<Sparkles size={12} className="shrink-0 text-[var(--inno-accent)]" />
-					<span className="truncate">{t("preview.streamingHint", "长内容正在右侧生成，聊天区只保留摘要。")}</span>
-				</div>
-				{preview.content ? (
-					shouldFormatMarkdown ? (
-						<MarkdownStreamSnapshot content={visibleContent} showCursor={isStreaming} />
-					) : (
-						<pre className="min-h-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12px] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
-							{preview.content}
-							{isStreaming ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
-						</pre>
-					)
-				) : (
-					<div className="flex h-full items-center justify-center px-4 text-sm text-[var(--inno-text-muted)]">
-						{t("preview.streamingWaiting", "等待模型开始输出…")}
-					</div>
-				)}
-			</div>
-		</div>
-	);
-}
-
-function isStreamingMarkdownPreview(preview: StreamingWorkspacePreview): boolean {
-	const name = `${preview.path ?? ""} ${preview.title}`.toLowerCase();
-	return preview.language === "markdown" || name.includes(".md") || name.includes(".markdown");
-}
-
 /* ---------- File Content Pane (preview + edit) ---------- */
 
 interface WordEditingSession {
@@ -612,7 +96,9 @@ interface WordEditingSession {
 	workspaceId: string | null;
 }
 
-function FileContentPane({ onToggleSidebar, sidebarOpen, emptyWhenUnselected = false, wordEditing, onEditWord, officeEditingActive, onEditOffice }: { onToggleSidebar?: () => void; sidebarOpen: boolean; emptyWhenUnselected?: boolean; wordEditing: WordEditingSession | null; onEditWord(file: WorkspaceFileDetail, workspaceId: string | null): void; officeEditingActive: boolean; onEditOffice(file: WorkspaceFileDetail, workspaceId: string | null): void }) {
+const updateEditBuffer = (value: string) => workspaceStore.updateEditBuffer(value);
+
+const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebarOpen, emptyWhenUnselected = false, wordEditing, onEditWord, officeEditingActive, onEditOffice }: { onToggleSidebar?: () => void; sidebarOpen: boolean; emptyWhenUnselected?: boolean; wordEditing: WordEditingSession | null; onEditWord(file: WorkspaceFileDetail, workspaceId: string | null): void; officeEditingActive: boolean; onEditOffice(file: WorkspaceFileDetail, workspaceId: string | null): void }) {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(workspaceStore, () => ({
 		file: workspaceStore.currentFile,
@@ -670,9 +156,9 @@ function FileContentPane({ onToggleSidebar, sidebarOpen, emptyWhenUnselected = f
 				    Remount both editor kinds per path; drafts remain owned by the store. */}
 				<div key={state.activePreviewPath} className="min-h-0 flex-1">
 					{isMd ? (
-						<MarkdownEditorPane value={state.editBuffer} onChange={(v) => workspaceStore.updateEditBuffer(v)} />
+						<MarkdownEditorPane value={state.editBuffer} onChange={updateEditBuffer} />
 					) : (
-						<CodeEditorPane value={state.editBuffer} onChange={(v) => workspaceStore.updateEditBuffer(v)} lang={langFromName(state.file.name)} />
+						<CodeEditorPane value={state.editBuffer} onChange={updateEditBuffer} lang={langFromName(state.file.name)} />
 					)}
 				</div>
 			</div>
@@ -711,7 +197,73 @@ function FileContentPane({ onToggleSidebar, sidebarOpen, emptyWhenUnselected = f
 			</div>
 		</div>
 	);
-}
+});
+
+const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
+	tabKey,
+	session,
+	active,
+	loadingLabel,
+	onRegisterRef,
+	onCloseKey,
+}: {
+	tabKey: string;
+	session: WordEditingSession;
+	active: boolean;
+	loadingLabel: string;
+	onRegisterRef: (key: string, handle: WordEditorHandle | null) => void;
+	onCloseKey: (key: string) => void;
+}) {
+	const handleRef = useCallback((handle: WordEditorHandle | null) => {
+		onRegisterRef(tabKey, handle);
+	}, [onRegisterRef, tabKey]);
+	const handleClose = useCallback(() => {
+		onCloseKey(tabKey);
+	}, [onCloseKey, tabKey]);
+	return (
+		<div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{loadingLabel}</div>}>
+				<WordEditor
+					ref={handleRef}
+					file={session.file}
+					workspaceId={session.workspaceId}
+					active={active}
+					onClose={handleClose}
+				/>
+			</Suspense>
+		</div>
+	);
+});
+
+const MountedOfficeEditorLayer = memo(function MountedOfficeEditorLayer({
+	tabKey,
+	session,
+	active,
+	onRegisterRef,
+	onCloseKey,
+}: {
+	tabKey: string;
+	session: WordEditingSession;
+	active: boolean;
+	onRegisterRef: (key: string, handle: OfficeSessionHandle | null) => void;
+	onCloseKey: (key: string) => void;
+}) {
+	const handleRef = useCallback((handle: OfficeSessionHandle | null) => {
+		onRegisterRef(tabKey, handle);
+	}, [onRegisterRef, tabKey]);
+	const handleClose = useCallback(() => {
+		onCloseKey(tabKey);
+	}, [onCloseKey, tabKey]);
+	return (
+		<OfficeEditorSession
+			ref={handleRef}
+			file={session.file}
+			workspaceId={session.workspaceId}
+			active={active}
+			onClose={handleClose}
+		/>
+	);
+});
 
 /* ---------- Custom Node Renderer ---------- */
 
@@ -1108,22 +660,45 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const [searchQuery, setSearchQuery] = useState("");
 	const showFlatList = typeFilter !== "all" || (isSidebar && searchQuery.trim().length > 0);
 
-	const state = useStoreSnapshot(workspaceStore, () => ({
-		tree: workspaceStore.tree,
-		currentFilePath: workspaceStore.currentFile?.path ?? null,
-		currentFile: workspaceStore.currentFile,
-		isLoadingTree: workspaceStore.isLoadingTree,
-		isMutating: workspaceStore.isMutating,
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
-		activePreviewPath: workspaceStore.activePreviewPath,
-	}));
+	// Preview-only panes (desktop right panel) do not render the file tree, so
+	// keep them unsubscribed from tree/session/workspace churn that happens on
+	// every conversation switch or agent file-write.
+	const state = useStoreSnapshot(workspaceStore, () => (isPreview
+		? {
+			tree: null,
+			currentFilePath: null,
+			currentFile: null,
+			isLoadingTree: false,
+			isMutating: false,
+			activeWorkspaceId: null,
+			fileWorkspaceId: null,
+			activePreviewPath: workspaceStore.activePreviewPath,
+		}
+		: {
+			tree: workspaceStore.tree,
+			currentFilePath: workspaceStore.currentFile?.path ?? null,
+			currentFile: workspaceStore.currentFile,
+			isLoadingTree: workspaceStore.isLoadingTree,
+			isMutating: workspaceStore.isMutating,
+			activeWorkspaceId: workspaceStore.activeWorkspaceId,
+			fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
+			activePreviewPath: workspaceStore.activePreviewPath,
+		}));
 	const wsState = useStoreSnapshot(workspacesStore, () => ({
 		list: workspacesStore.workspaces,
-	}));
+	}), !isPreview);
 	const sessState = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
-	}));
+	}), !isPreview);
+	const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
+	const registerWordEditorRef = useCallback((key: string, handle: WordEditorHandle | null) => {
+		if (handle) wordEditorRefs.current.set(key, handle);
+		else wordEditorRefs.current.delete(key);
+	}, []);
+	const registerOfficeEditorRef = useCallback((key: string, handle: OfficeSessionHandle | null) => {
+		if (handle) officeEditorRefs.current.set(key, handle);
+		else officeEditorRefs.current.delete(key);
+	}, []);
 	// Desktop file management lives in the left sidebar. Its right preview must
 	// stay visible at every width instead of reserving space for a duplicate tree.
 	// Any active DOCX session pins the pane open: unmounting it would discard the draft.
@@ -1303,17 +878,18 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	}, []);
 
 	useEffect(() => {
+		if (isPreview) return;
 		// Both sidebar and workspace browsers share this store and its current load.
 		if (!workspaceStore.tree && !workspaceStore.isLoadingTree) void workspaceStore.loadTree();
 		if (wsState.list.length === 0) {
 			void workspacesStore.load();
 		}
-	}, []);
+	}, [isPreview]);
 
 	// Discover the workspace that the current session is bound to (read-only).
 	const [boundWorkspaceId, setBoundWorkspaceId] = useState<string | null>(null);
 	useEffect(() => {
-		if (!sessState.currentSessionId) {
+		if (isPreview || !sessState.currentSessionId) {
 			setBoundWorkspaceId(null);
 			return;
 		}
@@ -1322,7 +898,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 			.then((info) => { if (!cancelled) setBoundWorkspaceId(info.workspaceId); })
 			.catch(() => { if (!cancelled) setBoundWorkspaceId(null); });
 		return () => { cancelled = true; };
-	}, [sessState.currentSessionId]);
+	}, [isPreview, sessState.currentSessionId]);
 
 	// Default the panel view to the session's bound workspace once known.
 	useEffect(() => {
@@ -1798,7 +1374,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				<section className="inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden rounded-xl">
 					<div className="relative flex min-h-0 flex-1 flex-col">
 						<FileContentPane
-							onToggleSidebar={isPreview ? undefined : () => setSidebarOpen((v) => !v)}
+							onToggleSidebar={isPreview ? undefined : toggleSidebar}
 							sidebarOpen={sidebarOpen}
 							emptyWhenUnselected={isPreview}
 							wordEditing={activeWordSession}
@@ -1814,23 +1390,29 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 							const key = previewTabKey({ path: session.file.path, workspaceId: session.workspaceId });
 							const tabActive = key === state.activePreviewPath;
 							return (
-								<div key={key} className={`absolute inset-0 flex flex-col ${tabActive ? "" : "invisible"}`} inert={!tabActive || undefined} aria-hidden={!tabActive || undefined}>
-									<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("wordEditor.loading")}</div>}>
-										<WordEditor
-											ref={(handle) => { if (handle) wordEditorRefs.current.set(key, handle); else wordEditorRefs.current.delete(key); }}
-											file={session.file}
-											workspaceId={session.workspaceId}
-											active={tabActive}
-											onClose={() => closeWordEditor(key)}
-										/>
-									</Suspense>
-								</div>
+								<MountedWordEditorLayer
+									key={key}
+									tabKey={key}
+									session={session}
+									active={tabActive}
+									loadingLabel={t("wordEditor.loading")}
+									onRegisterRef={registerWordEditorRef}
+									onCloseKey={closeWordEditor}
+								/>
 							);
 						})}
 						{officeSessions.map((session) => {
 							const key = previewTabKey({ path: session.file.path, workspaceId: session.workspaceId });
-							return <OfficeEditorSession key={key} ref={(handle) => { if (handle) officeEditorRefs.current.set(key, handle); else officeEditorRefs.current.delete(key); }}
-								file={session.file} workspaceId={session.workspaceId} active={key === state.activePreviewPath} onClose={() => closeOfficeEditor(key)} />;
+							return (
+								<MountedOfficeEditorLayer
+									key={key}
+									tabKey={key}
+									session={session}
+									active={key === state.activePreviewPath}
+									onRegisterRef={registerOfficeEditorRef}
+									onCloseKey={closeOfficeEditor}
+								/>
+							);
 						})}
 						{/* DOCX leave confirmation: closing a session's tab while its
 						    editor holds unsaved work. Switching tabs never closes a

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { appStore, type RightPanelTab, type WorkspaceMode } from "@inno-web/stores/app-store.js";
+import { appStore, type WorkspaceMode } from "@inno-web/stores/app-store.js";
 import { sessionsStore } from "@inno-web/stores/sessions-store.js";
 import { settingsStore } from "@inno-web/stores/settings-store.js";
 import { workspacesStore } from "@inno-web/stores/workspaces-store.js";
@@ -49,7 +49,6 @@ function initializeShowcase(): Promise<void> {
  */
 export function App() {
 	const app = useStoreSnapshot(appStore, () => ({
-		rightPanelTab: appStore.rightPanelTab,
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		workspaceMode: appStore.workspaceMode,
 		workspaceWidth: appStore.workspaceWidth,
@@ -82,18 +81,9 @@ export function App() {
 		return () => window.removeEventListener("hashchange", onHashChange);
 	}, []);
 
-	const setTab = useCallback((tab: RightPanelTab) => appStore.setRightPanelTab(tab), []);
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => appStore.setWorkspaceMode(mode), []);
 	const setWorkspaceWidth = useCallback((width: number) => appStore.setWorkspaceWidth(width), []);
-	const openSidebar = useCallback(() => appStore.setSidebarCollapsed(false), []);
-	const openPresetPanels = useCallback(() => {
-		appStore.setRightPanelTab("preview");
-		appStore.setWorkspaceMode("half");
-	}, []);
-	const openRightPanel = useCallback((tab: Exclude<RightPanelTab, "preview">) => {
-		appStore.setRightPanelTab(tab);
-		appStore.setWorkspaceMode("quarter");
-	}, []);
+	const noopSearch = useCallback(() => {}, []);
 	const openPreviewFile = useCallback((minimumWidth: number) => {
 		appStore.setRightPanelTab("preview");
 		appStore.setWorkspaceWidth(Math.max(minimumWidth, appStore.workspaceWidth));
@@ -137,20 +127,19 @@ export function App() {
 			className={`app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${app.workspaceMode}`}
 			style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
 		>
-			<SessionSidebar collapsed={app.sidebarCollapsed} onOpen={openSidebar} />
+			<SessionSidebar
+				collapsed={app.sidebarCollapsed}
+				isDesktopWindow={false}
+				onOpenSearch={noopSearch}
+				onPreviewFile={openPreviewFile}
+			/>
 			<div className="relative h-full min-h-0 min-w-0">
-				<ChatCenter
-					onOpenPresetPanels={openPresetPanels}
-					onOpenRightPanel={openRightPanel}
-					onPreviewFile={openPreviewFile}
-				/>
+				<ChatCenter onPreviewFile={openPreviewFile} />
 				<ReplayTransport />
 			</div>
 			<WorkspacePanel
-				activeTab={app.rightPanelTab}
 				mode={app.workspaceMode}
 				width={app.workspaceWidth}
-				onTabChange={setTab}
 				onModeChange={setWorkspaceMode}
 				onWidthChange={setWorkspaceWidth}
 				onPreviewFile={openPreviewFile}

@@ -499,9 +499,11 @@ const NOOP_TOGGLE = () => undefined;
 // transition instead of pulling prose up and then pushing it back down.
 const SETTLE_BREATHING_MS = 240;
 
+const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+
 type SettlePhase = "idle" | "breathing" | "header";
 
-export function AgentTraceTimeline({
+export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	steps,
 	isSending = false,
 	isQueued = false,
@@ -519,7 +521,7 @@ export function AgentTraceTimeline({
 	liveBodies = false,
 	animateStreamingText = true,
 	fallbackText,
-	answeredQuestionnaires = [],
+	answeredQuestionnaires = EMPTY_QUESTIONNAIRES,
 	pendingQuestion,
 	trailingCard,
 }: AgentTraceTimelineProps) {
@@ -871,4 +873,4 @@ export function AgentTraceTimeline({
 			</TraceCollapsible>
 		</div>
 	);
-}
+});

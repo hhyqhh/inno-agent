@@ -1,13 +1,17 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cpus } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
 import { patchWordEditorMath } from "./src/react/office/word-editor-math-compat.js";
 import { patchWordEditorRendering } from "./src/react/office/word-editor-render-compat.js";
 import { patchWordEditorVml } from "./src/react/office/word-editor-vml-compat.js";
+import { linkKatexFontsPlugin, patchMiniLitMarkedPlugin, stubLmStudioPlugin } from "./vite-shared-plugins.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const monoRoot = resolve(__dirname, "../../..");
@@ -43,86 +47,75 @@ function uploadExtension(fileName: string, mimeType: string): string {
 	return ".bin";
 }
 
-// pi-web-ui depends on @lmstudio/sdk for model discovery,
-// but inno-agent does not use LM Studio — stub it out to avoid bundling.
-const stubLmStudioPlugin = {
-	name: "stub-lmstudio-sdk",
-	enforce: "pre" as const,
-	resolveId(id: string) {
-		if (id === "@lmstudio/sdk") return "\0stub:@lmstudio/sdk";
-	},
-	load(id: string) {
-		if (id === "\0stub:@lmstudio/sdk") return "export const LMStudioClient = class {};";
-	},
-};
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
-// @mariozechner/mini-lit's MarkdownBlock calls marked.use() inside render(),
-// re-registering the same four KaTeX math extensions on the global marked
-// instance on every render. The tokenizer chain grows without bound, so every
-// markdown parse gets slower the longer the page lives (only a reload resets
-// it). Route the call through a once-per-page-load guard, applied as a source
-// transform so node_modules stays untouched. Requires the package to be
-// excluded from optimizeDeps so dev-mode prebundling doesn't bypass this hook.
-const MINILIT_MARKED_GUARD = "__innoRegisterMarkedExtensionsOnce";
-const patchMiniLitMarkedPlugin = {
-	name: "inno-patch-minilit-marked",
-	enforce: "pre" as const,
-	transform(code: string, id: string) {
-		// Dev-mode ids carry a version query ("MarkdownBlock.js?v=3ef4b778").
-		const path = id.split("?", 1)[0];
-		if (!path.includes("@mariozechner/mini-lit") || !path.endsWith("MarkdownBlock.js")) return null;
-		if (code.includes(MINILIT_MARKED_GUARD)) return null;
-		if (code.split("marked.use({").length !== 2) {
-			console.warn("[inno-patch-minilit-marked] unexpected marked.use() count in MarkdownBlock.js — leaving upstream code untouched");
-			return null;
-		}
-		const prelude = `function ${MINILIT_MARKED_GUARD}(markedInstance, options) {\n\tif (globalThis.__innoMarkedExtensionsDone) return;\n\tglobalThis.__innoMarkedExtensionsDone = true;\n\tmarkedInstance.use(options);\n}\n`;
-		return {
-			code: prelude + code.replace("marked.use({", `${MINILIT_MARKED_GUARD}(marked, {`),
-			map: null,
-		};
-	},
-};
-
+/**
+ * Precompress static assets into `.br` / `.gz` siblings for `server/static-serve.ts`.
+ * Disabled by default because compressing ~45 MB of bundles with Brotli adds ~46s to
+ * every local build, while Electron and local dev serve over loopback. Set
+ * `INNO_PRECOMPRESS=1` (used in `Dockerfile`) to enable concurrent precompression.
+ */
 function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
 	let resolvedConfig: ResolvedConfig;
 
-	function compressFile(filePath: string): void {
-		const ext = extname(filePath);
-		if (!COMPRESSIBLE_EXTENSIONS.has(ext) || filePath.endsWith(".br") || filePath.endsWith(".gz")) return;
-
-		const stat = statSync(filePath);
-		if (!stat.isFile() || stat.size < thresholdBytes) return;
-
-		const source = readFileSync(filePath);
-		const brotli = brotliCompressSync(source, {
-			params: {
-				[zlibConstants.BROTLI_PARAM_QUALITY]: 11,
-			},
-		});
-		if (brotli.length < source.length) writeFileSync(`${filePath}.br`, brotli);
-
-		const gzip = gzipSync(source, { level: 9 });
-		if (gzip.length < source.length) writeFileSync(`${filePath}.gz`, gzip);
+	async function compressFile(filePath: string): Promise<void> {
+		const source = await readFile(filePath);
+		// Quality 6 + level 6 gives near-optimal web ratios at ~10x faster throughput than quality 11.
+		const [br, gz] = await Promise.all([
+			brotliCompressAsync(source, {
+				params: {
+					[zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+				},
+			}),
+			gzipAsync(source, { level: 6 }),
+		]);
+		const writes: Promise<void>[] = [];
+		if (br.length < source.length) writes.push(writeFile(`${filePath}.br`, br));
+		if (gz.length < source.length) writes.push(writeFile(`${filePath}.gz`, gz));
+		if (writes.length > 0) await Promise.all(writes);
 	}
 
-	function walk(dir: string): void {
-		if (!existsSync(dir)) return;
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+	async function collectFiles(dir: string, out: string[]): Promise<void> {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
 			const fullPath = join(dir, entry.name);
-			if (entry.isDirectory()) walk(fullPath);
-			else if (entry.isFile()) compressFile(fullPath);
+			if (entry.isDirectory()) {
+				await collectFiles(fullPath, out);
+			} else if (entry.isFile()) {
+				const ext = extname(fullPath);
+				if (!COMPRESSIBLE_EXTENSIONS.has(ext) || fullPath.endsWith(".br") || fullPath.endsWith(".gz")) continue;
+				const fileStat = await stat(fullPath);
+				if (fileStat.size >= thresholdBytes) out.push(fullPath);
+			}
 		}
 	}
 
 	return {
 		name: "inno-precompress-static-assets",
-		apply: "build",
+		apply(_config, { command }) {
+			return command === "build" && process.env.INNO_PRECOMPRESS === "1";
+		},
 		configResolved(config) {
 			resolvedConfig = config;
 		},
-		closeBundle() {
-			walk(resolve(resolvedConfig.root, resolvedConfig.build.outDir));
+		async closeBundle() {
+			const files: string[] = [];
+			await collectFiles(resolve(resolvedConfig.root, resolvedConfig.build.outDir), files);
+			const concurrency = Math.max(2, Math.min(8, cpus().length));
+			let index = 0;
+			async function worker(): Promise<void> {
+				while (index < files.length) {
+					const file = files[index++];
+					await compressFile(file);
+				}
+			}
+			await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()));
 		},
 	};
 }
@@ -158,25 +151,7 @@ export default defineConfig({
 		stubLmStudioPlugin,
 		patchMiniLitMarkedPlugin,
 		react(),
-		{
-			name: "link-katex-fonts",
-			buildStart() {
-				// pi-web-ui's built CSS references url(fonts/KaTeX_...) relative to its dist/.
-				// The actual fonts live in node_modules/katex/dist/fonts/.
-				// Link the font directory so Vite can resolve it; copy as a fallback
-				// when the host filesystem refuses symlink creation.
-				const source = resolve(monoRoot, "node_modules/katex/dist/fonts");
-				const target = resolve(monoRoot, "node_modules/@earendil-works/pi-web-ui/dist/fonts");
-				if (!existsSync(target)) {
-					try {
-						symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
-					} catch (err) {
-						if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
-						cpSync(source, target, { recursive: true });
-					}
-				}
-			},
-		},
+		linkKatexFontsPlugin(monoRoot),
 		{
 			name: "inno-dev-upload-api",
 			configureServer(server) {

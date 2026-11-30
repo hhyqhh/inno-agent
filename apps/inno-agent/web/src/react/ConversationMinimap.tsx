@@ -1,4 +1,5 @@
 import {
+	memo,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -134,7 +135,7 @@ function markerWidth(turn: ConversationTurn): number {
 	return Math.min(18, 8 + Math.round(Math.log2(Math.max(2, userLength + assistantLength)) * 1.2));
 }
 
-export function ConversationMinimap({
+export const ConversationMinimap = memo(function ConversationMinimap({
 	turns: allTurns,
 	firstVisibleTurn,
 	scrollContainerRef,
@@ -339,7 +340,7 @@ export function ConversationMinimap({
 		>
 			<div ref={trackRef} className="pointer-events-auto relative h-full w-full">
 				<AnimatePresence initial={false}>
-				{visibleTurns.map((turn) => {
+				{trackHeight > 0 ? visibleTurns.map((turn) => {
 					const markerY = markerYByTurnIndex.get(turn.index) ?? trackHeight / 2;
 					const current = turn.index === activeIndex;
 					const hovered = turn.index === hoveredIndex;
@@ -349,7 +350,9 @@ export function ConversationMinimap({
 							key={turn.id}
 							type="button"
 							className="group absolute left-1.5 flex h-2.5 w-9 -translate-y-1/2 items-center rounded-sm outline-none"
-							initial={reduceMotion ? false : { opacity: 0, x: -6 }}
+							// Include `top` in `initial` so newly mounted markers start at their
+							// target `markerY` instead of interpolating from `top: auto` (0px).
+							initial={reduceMotion ? false : { top: markerY, opacity: 0, x: -6 }}
 							animate={{ top: markerY, opacity: 1, x: 0 }}
 							exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -4 }}
 							transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38, mass: 0.45 }}
@@ -372,7 +375,7 @@ export function ConversationMinimap({
 							/>
 						</motion.button>
 					);
-				})}
+				}) : null}
 				</AnimatePresence>
 
 				<AnimatePresence>
@@ -433,4 +436,4 @@ export function ConversationMinimap({
 			</div>
 		</nav>
 	);
-}
+});

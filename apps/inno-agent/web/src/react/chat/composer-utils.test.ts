@@ -34,3 +34,36 @@ it("reuses the last composer height until the content or wrapping width changes"
 		textarea.remove();
 	}
 });
+
+it("avoids resetting height to auto when typing forward within the current height", () => {
+	const textarea = document.createElement("textarea");
+	textarea.style.width = "320px";
+	textarea.style.lineHeight = "20px";
+	textarea.style.padding = "0";
+	textarea.style.border = "0";
+	const heightWrites: string[] = [];
+	const originalSetProperty = textarea.style.setProperty.bind(textarea.style);
+	const originalGetPropertyValue = textarea.style.getPropertyValue.bind(textarea.style);
+	Object.defineProperty(textarea.style, "height", {
+		configurable: true,
+		get: () => originalGetPropertyValue("height"),
+		set: (value: string) => {
+			heightWrites.push(value);
+			originalSetProperty("height", value);
+		},
+	});
+	Object.defineProperty(textarea, "scrollHeight", { get: () => 40, configurable: true });
+	document.body.append(textarea);
+	try {
+		textarea.value = "a";
+		resizeComposerTextarea(textarea);
+		expect(heightWrites).toEqual(["auto", "40px"]);
+
+		heightWrites.length = 0;
+		textarea.value = "ab";
+		resizeComposerTextarea(textarea);
+		expect(heightWrites).toEqual([]);
+	} finally {
+		textarea.remove();
+	}
+});

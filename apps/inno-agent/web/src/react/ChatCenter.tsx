@@ -151,6 +151,8 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const pasteBlockIdRef = useRef(0);
 	const [uploads, setUploads] = useState<PendingUpload[]>([]);
 	const [isUploading, setIsUploading] = useState(false);
+	const isUploadingRef = useRef(false);
+	isUploadingRef.current = isUploading;
 	const [attachMenuOpen, setAttachMenuOpen] = useState(false);
 	const [smartToast, setSmartToast] = useState<{ message: string; error?: boolean } | null>(null);
 	const [smartHasSlots, setSmartHasSlots] = useState(false);
@@ -707,11 +709,16 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const resizeInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
+		const previousHeight = el.style.height;
+		const previousOverflowY = el.style.overflowY;
 		resizeComposerTextarea(el);
 		// Switching to a scrollable textarea changes its usable line width by the
-		// native scrollbar gutter. Refresh the smart-input layers after that style
-		// change so their wrapping and caret coordinates stay in the same viewport.
-		engineRef.current?.syncLayout();
+		// native scrollbar gutter. Refresh the smart-input layers only when the
+		// textarea height or overflow mode actually changed so ordinary single-line
+		// typing does not force a layout pass on every keystroke.
+		if (el.style.height !== previousHeight || el.style.overflowY !== previousOverflowY) {
+			engineRef.current?.syncLayout();
+		}
 		if (typeof ResizeObserver === "undefined") {
 			const content = el.closest<HTMLElement>(".inno-conversation-composer-content");
 			if (content) syncComposerClearance(content.getBoundingClientRect().height);
@@ -1260,7 +1267,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	}, [engineRef, resizeInput]);
 
 	const handleEditMessage = useCallback((message: ChatMessage) => {
-		if (chat.isSending || isUploading) return;
+		if (chatStore.isSending || chatStore.pendingQuestion || isUploadingRef.current) return;
 		const sessionId = sessions.currentSessionId;
 		if (!sessionId || !message.entryId) return;
 		const content = message.content.trim();
@@ -1300,7 +1307,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
 		}
 		showSmartToast(t("chat.editLoaded"));
-	}, [chat.isSending, isUploading, sessions.currentSessionId, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
+	}, [sessions.currentSessionId, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 	const slashQuery = slashQueryFromDraft(draftValue);
 	const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !chat.isSending;

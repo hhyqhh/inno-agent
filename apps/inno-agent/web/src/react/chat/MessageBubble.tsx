@@ -464,7 +464,9 @@ function AssistantContent({ content }: { content: string }) {
  * assistant text. Session history merges the text before and after a tool call
  * into one message, so rendering every tool above the message moves the card
  * away from the point at which the learner originally answered it. */
-function AssistantTimelineContent({ content, questionnaires }: { content: string; questionnaires: AnsweredQuestionnaireView[] }) {
+const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+
+const AssistantTimelineContent = memo(function AssistantTimelineContent({ content, questionnaires }: { content: string; questionnaires: AnsweredQuestionnaireView[] }) {
 	const timeline = buildAnsweredQuestionnaireTimeline(content, questionnaires);
 	return (
 		<>
@@ -479,7 +481,7 @@ function AssistantTimelineContent({ content, questionnaires }: { content: string
 			<AssistantContent content={timeline.tail} />
 		</>
 	);
-}
+});
 
 export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; className: string }) {	const [open, setOpen] = useState(false);
 	const detail = useMemo(() => {
@@ -557,10 +559,15 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
 	const copyResetTimerRef = useRef<number | null>(null);
-	const answeredQuestionnaires = suppliedQuestionnaires ?? (message.tools ?? []).flatMap((tool): AnsweredQuestionnaireView[] => {
-		const questionnaire = answeredQuestionnaireFromTool(tool);
-		return questionnaire ? [{ tool, questionnaire }] : [];
-	});
+	const answeredQuestionnaires = useMemo(() => {
+		if (suppliedQuestionnaires) return suppliedQuestionnaires;
+		if (!message.tools?.length) return EMPTY_QUESTIONNAIRES;
+		const derived = message.tools.flatMap((tool): AnsweredQuestionnaireView[] => {
+			const questionnaire = answeredQuestionnaireFromTool(tool);
+			return questionnaire ? [{ tool, questionnaire }] : [];
+		});
+		return derived.length ? derived : EMPTY_QUESTIONNAIRES;
+	}, [message.tools, suppliedQuestionnaires]);
 	const hasAnsweredQuestionnaire = answeredQuestionnaires.length > 0;
 	const terminalState = useMemo(
 		() => traceTerminalState(message.traceEvents, message.stopReason, message.error),
@@ -671,7 +678,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						{canEdit ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action"
+								className="inno-message-action inno-message-action--edit"
 								title={t("chat.editAndResend")}
 								aria-label={t("chat.editAndResend")}
 								onClick={() => onEdit?.(message)}

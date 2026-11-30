@@ -1,4 +1,4 @@
-import type { EngineAttachmentItem } from "./engine.js";
+import type { EngineAttachmentItem } from "./types.js";
 
 export type DropMatchState = "match" | "mismatch" | "partial";
 

@@ -1,4 +1,4 @@
-import type { WorkspaceMode } from "./app-store.js";
+export type WorkspaceMode = "collapsed" | "quarter" | "half" | "full";
 
 // Panel fitting and window expansion share this minimum. Reserving 800px
 // prevented the center column from shrinking even though its content is fluid.

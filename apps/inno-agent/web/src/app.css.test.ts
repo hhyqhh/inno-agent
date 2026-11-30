@@ -155,9 +155,9 @@ describe("fullscreen preview toolbar layout", () => {
 
 	it("skips only splitter width interpolation for PPT when no panel width animation is active", async () => {
 		const css = await readAppCss();
-		const widthOverride = [...css.matchAll(/([^{}]*\[data-pptx-viewport\][^{}]*)\{([^}]*)\}/g)]
+		const widthOverride = [...css.matchAll(/([^{}]*\[data-pptx-instant-width\][^{}]*)\{([^}]*)\}/g)]
 			.find(([, , declarations]) => declarations.includes("--inno-workspace-width-duration"));
-		expect(widthOverride?.[1]).toContain(".workspace-panel:not([data-animate-width]) [data-pptx-viewport]:not([inert] *)");
+		expect(widthOverride?.[1]).toContain(":is(.app-layout--workspace-half, .app-layout--workspace-quarter)[data-pptx-instant-width]");
 		expect(widthOverride?.[2].trim()).toBe("--inno-workspace-width-duration: 0s;");
 	});
 

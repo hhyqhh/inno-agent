@@ -30,6 +30,9 @@ import {
 	type FlowAtom,
 } from "./drag-utils.js";
 import { getOversizedFiles } from "../../../utils/upload-limits.js";
+import type { BoundFile, EngineAttachmentItem, Slot } from "./types.js";
+
+export type { BoundFile, EngineAttachmentItem, Slot };
 
 /**
  * SmartInputEngine — imperative port of the v76 prototype's three-layer
@@ -45,44 +48,6 @@ import { getOversizedFiles } from "../../../utils/upload-limits.js";
  *                      chips; bubbles stay aligned to their inline token in
  *                      the mirror and can be reordered within the text flow
  */
-
-export interface BoundFile {
-	uid: number;
-	name: string;
-	/** Upload target / workspace path. */
-	path: string;
-	source: "workspace" | "upload";
-	state: OutgoingFile["state"];
-	pct: number;
-	/** Present for staged OS files. */
-	file?: File;
-}
-
-export interface Slot {
-	id: number;
-	word: string;
-	rule: SmartInputRule;
-	files: BoundFile[];
-	/** File bubbles are the legacy/default kind; Agent bubbles carry commands. */
-	bubbleType?: "file" | "agent";
-	/** Command without the leading slash, e.g. `recall` or `skill:lesson-plan`. */
-	agentCommand?: string;
-	/** Last badge count — only re-pop when the number changes. */
-	_bc?: number;
-	/** Spawned this sync — play the materialize animation once. */
-	_spawn?: boolean;
-	/** Measured token width from buildToken — avoids a DOM probe per render. */
-	_w?: number;
-	/** `insertAgentCommandAsBubble` added a command-argument separator space. */
-	_agentSpacer?: boolean;
-}
-
-export interface EngineAttachmentItem {
-	name: string;
-	path: string;
-	source: "workspace" | "local";
-	file?: File;
-}
 
 export interface EngineSnapshot {
 	slotCount: number;

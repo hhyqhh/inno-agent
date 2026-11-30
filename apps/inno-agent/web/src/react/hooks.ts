@@ -27,12 +27,14 @@ function snapshotEqual(a: unknown, b: unknown): boolean {
 export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 	store: TStore,
 	getSnapshot: () => TSnapshot,
+	enabled = true,
 ): TSnapshot {
 	const getSnapshotRef = useRef(getSnapshot);
 	const [snapshot, setSnapshot] = useState(getSnapshot);
 	getSnapshotRef.current = getSnapshot;
 
 	useEffect(() => {
+		if (!enabled) return;
 		setSnapshot((prev) => {
 			const next = getSnapshotRef.current();
 			return snapshotEqual(prev, next) ? prev : next;
@@ -43,7 +45,7 @@ export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 				return snapshotEqual(prev, next) ? prev : next;
 			});
 		});
-	}, [store]);
+	}, [store, enabled]);
 
 	return snapshot;
 }

@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "tsc && cross-env NODE_OPTIONS=--max-old-space-size=8192 vite build",
+		"build": "concurrently -n tsc,vite \"tsc\" \"cross-env NODE_OPTIONS=--max-old-space-size=8192 vite build\"",
 		"preview": "vite preview"
 	},
 	"dependencies": {

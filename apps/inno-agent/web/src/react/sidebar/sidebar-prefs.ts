@@ -1,0 +1,137 @@
+import type { SessionChannel, SessionMeta } from "../../api/sessions.js";
+
+/**
+ * Sidebar persistence keys, localStorage readers, formatting helpers, and
+ * shared data types extracted from `SessionSidebar.tsx`.
+ */
+
+export const WORKSPACE_SORT_STORAGE_KEY = "inno.sidebarWorkspaceSort";
+export const WORKSPACE_CUSTOM_ORDER_STORAGE_KEY = "inno.sidebarWorkspaceCustomOrder";
+export const PINNED_SESSIONS_STORAGE_KEY = "inno.sidebarPinnedSessions";
+export const PINNED_WORKSPACES_STORAGE_KEY = "inno.sidebarPinnedWorkspaces";
+export const SIDEBAR_LIST_MODE_STORAGE_KEY = "inno.sidebarListMode";
+export const SESSIONS_PAGE_SIZE = 5;
+
+export type WorkspaceSort = "recent" | "oldest" | "nameAsc" | "nameDesc" | "custom";
+export type SidebarListMode = "workspaces" | "sessions";
+export type SessionLiveStatus = "running" | "completed" | "queued" | "waiting_answer" | "pending_takeover";
+
+export interface SessionWorkspaceBadge {
+	name: string;
+	isTemp: boolean;
+}
+
+export interface WsGroup {
+	id: string;
+	name: string;
+	section: "recent" | "projects" | "channels" | "archived";
+	/** Latest visible conversation activity; 0 means the workspace has no visible conversations. */
+	activityAt: number;
+	/** Whether rename/delete actions are offered (false for temp + archived bucket). */
+	manageable: boolean;
+	/** Whether the group participates in automatic and custom workspace ordering. */
+	sortable: boolean;
+	/** Whether a new chat can be started directly in this workspace (false for synthetic groups). */
+	canCreate: boolean;
+	sessions: SessionMeta[];
+}
+
+export function readSidebarListMode(): SidebarListMode {
+	if (typeof window === "undefined") return "workspaces";
+	try {
+		return window.localStorage.getItem(SIDEBAR_LIST_MODE_STORAGE_KEY) === "sessions" ? "sessions" : "workspaces";
+	} catch {
+		return "workspaces";
+	}
+}
+
+export function escapeAttrValue(value: string): string {
+	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+		return CSS.escape(value);
+	}
+	return value.replace(/["\\]/g, "\\$&");
+}
+
+export function readWorkspaceSort(): WorkspaceSort {
+	if (typeof window === "undefined") return "recent";
+	const saved = window.localStorage.getItem(WORKSPACE_SORT_STORAGE_KEY);
+	return saved === "oldest" || saved === "nameAsc" || saved === "nameDesc" || saved === "custom"
+		? saved
+		: "recent";
+}
+
+export function readWorkspaceCustomOrder(): string[] {
+	if (typeof window === "undefined") return [];
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(WORKSPACE_CUSTOM_ORDER_STORAGE_KEY) ?? "[]");
+		return Array.isArray(saved) ? [...new Set(saved.filter((id): id is string => typeof id === "string"))] : [];
+	} catch {
+		return [];
+	}
+}
+
+export function readPinnedSessionIds(): Set<string> {
+	if (typeof window === "undefined") return new Set();
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(PINNED_SESSIONS_STORAGE_KEY) ?? "[]");
+		return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
+export function readPinnedWorkspaceIds(): string[] {
+	if (typeof window === "undefined") return [];
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(PINNED_WORKSPACES_STORAGE_KEY) ?? "[]");
+		return Array.isArray(saved)
+			? [...new Set(saved.filter((id): id is string => typeof id === "string"))]
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+export function formatTime(iso: string): string {
+	try {
+		const date = new Date(iso);
+		const now = new Date();
+		const isToday = date.toDateString() === now.toDateString();
+		if (isToday) {
+			return date.toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+		}
+		return date.toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+	} catch {
+		return iso;
+	}
+}
+
+export function channelLabel(channel: SessionChannel, t: (key: string) => string): string {
+	const labels: Record<string, string> = {
+		cli: "CLI",
+		web: "Web",
+		feishu: "Feishu",
+		qq: "QQ",
+		wechat: "WeChat",
+		unknown: "?",
+	};
+	return channel === "scheduler" ? t("sidebar.channelScheduler") : labels[channel] ?? channel;
+}
+
+export function channelClass(channel: SessionChannel): string {
+	const classes: Record<string, string> = {
+		cli: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
+		web: "bg-[var(--inno-surface-muted)] text-[var(--inno-text)]",
+		feishu: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
+		scheduler: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)] ring-1 ring-[var(--inno-warning-border)]/60",
+		qq: "bg-cyan-50 text-cyan-600 ring-1 ring-cyan-200/60",
+		wechat: "bg-lime-50 text-lime-600 ring-1 ring-lime-200/60",
+		unknown: "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]",
+	};
+	return classes[channel] ?? classes.unknown;
+}
+
+export function menuPosition(element: HTMLElement): { x: number; y: number } {
+	const rect = element.getBoundingClientRect();
+	return { x: rect.left, y: rect.bottom };
+}

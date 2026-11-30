@@ -29,7 +29,6 @@ vi.mock("../api/chat.js", () => ({
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
-vi.mock("./sessions-store.js", () => ({ sessionsStore: { currentSessionId: "session.jsonl", refresh: mocks.refresh, refreshUntilTopic: mocks.refreshUntilTopic } }));
 vi.mock("./notebook-store.js", () => ({ notebookStore: { loadAll: vi.fn() } }));
 vi.mock("./app-store.js", () => ({
 	appStore: mocks.appStore,
@@ -49,7 +48,12 @@ vi.mock("./workspace-store.js", () => ({
 	},
 }));
 
-import { ChatStoreImpl } from "./chat-store.js";
+import { ChatStoreImpl, registerSessionsStoreBridge } from "./chat-store.js";
+
+registerSessionsStoreBridge({
+	currentSessionId: "session.jsonl",
+	refreshUntilTopic: mocks.refreshUntilTopic,
+});
 import { workspaceStore } from "./workspace-store.js";
 import type { ChatStreamEvent, QuestionnaireResult, StreamEventEnvelope } from "../types/chat.js";
 import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../utils/questionnaire.js";
@@ -943,5 +947,42 @@ describe("ChatStore stream ownership", () => {
 		expect(store.messages).toHaveLength(1);
 		expect(store.messages[0]?.content).toBe("hello from new chat");
 		expect(store.queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
+	});
+
+	it("reuses unchanged canonical message references across consecutive sends in the same session", async () => {
+		const initialMessages = [
+			{ role: "user" as const, entryId: "e1", content: "turn 1", timestamp: 1000 },
+			{ role: "assistant" as const, entryId: "e2", content: "reply 1", timestamp: 2000 },
+		];
+		mocks.getSession.mockResolvedValueOnce({
+			id: "session.jsonl",
+			name: "S1",
+			messageCount: 4,
+			sessionRevision: "4:4",
+			messages: [
+				{ role: "user", entryId: "e1", content: "turn 1", timestamp: 1000 },
+				{ role: "assistant", entryId: "e2", content: "reply 1", timestamp: 2000 },
+				{ role: "user", entryId: "e3", content: "turn 2", timestamp: 3000 },
+				{ role: "assistant", entryId: "e4", content: "reply 2", timestamp: 4000 },
+			],
+		});
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "reply 2" });
+			yield envelope(3, { type: "done", fullText: "reply 2", persisted: true, finalMessageCount: 4, finalSessionRevision: "4:4" });
+		});
+
+		const store = new ChatStoreImpl();
+		store.loadHistory(initialMessages, "session.jsonl");
+		const prevUser1 = store.messages[0];
+		const prevAssistant1 = store.messages[1];
+
+		await store.send("turn 2", undefined, "session.jsonl");
+
+		expect(store.messages).toHaveLength(4);
+		expect(store.messages[0]).toBe(prevUser1);
+		expect(store.messages[1]).toBe(prevAssistant1);
+		expect(store.messages[2]?.entryId).toBe("e3");
+		expect(store.messages[3]?.entryId).toBe("e4");
 	});
 });

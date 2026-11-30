@@ -549,4 +549,53 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		expect(bubble.className).toContain("w-full");
 		expect(bubble.className).not.toContain("max-w-[78%]");
 	});
+
+	it("keeps prior settled turns mounted in place when sending consecutive messages in the same conversation", () => {
+		const sessionId = "same-session.jsonl";
+		chatStore.isSending = true;
+		chatStore.streamingText = "第一轮回复";
+		chatStore.streamingTrace = [
+			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "第一轮回复" },
+		];
+
+		const turn1User = { role: "user" as const, content: "第一句", timestamp: 1000, entryId: "u1" };
+		const view = renderWithTooltipProvider(
+			<ChatConversation {...baseProps({ isSending: true, messages: [turn1User] })} sessionId={sessionId} />,
+		);
+
+		const turn1LiveMarkdown = screen.getByTestId("markdown-body");
+		const turn1LiveBubble = turn1LiveMarkdown.closest(".inno-assistant-message")!;
+
+		// Turn 1 settles.
+		resetChatStoreStream();
+		const turn1Assistant = { role: "assistant" as const, content: "第一轮回复", timestamp: 2000, entryId: "a1" };
+		view.rerender(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: [turn1User, turn1Assistant] })}
+				sessionId={sessionId}
+			/>,
+		);
+		expect(screen.getByTestId("markdown-body")).toBe(turn1LiveMarkdown);
+
+		// Send turn 2 in the same conversation and stream its reply.
+		chatStore.isSending = true;
+		chatStore.streamingText = "第二轮流式回复";
+		chatStore.streamingTrace = [
+			{ id: "progress:1", kind: "answer", status: "active", title: "回复", text: "第二轮流式回复" },
+		];
+		const turn2User = { role: "user" as const, content: "第二句", timestamp: 3000 };
+		view.rerender(
+			<ChatConversation
+				{...baseProps({ isSending: true, messages: [turn1User, turn1Assistant, turn2User] })}
+				sessionId={sessionId}
+			/>,
+		);
+
+		const markdownBodies = screen.getAllByTestId("markdown-body");
+		expect(markdownBodies).toHaveLength(2);
+		// Turn 1 stays mounted under the exact same DOM node instead of unmounting/remounting.
+		expect(markdownBodies[0]).toBe(turn1LiveMarkdown);
+		expect(markdownBodies[0]!.closest(".inno-assistant-message")).toBe(turn1LiveBubble);
+		expect(markdownBodies[1]!.textContent).toBe("第二轮流式回复");
+	});
 });

@@ -17,7 +17,7 @@ import {
 	Tooltip,
 	useUITransition,
 } from "../ui/index.js";
-import { ActiveAssistantTurn, type SettledAssistantBubbleProps } from "./ActiveAssistantTurn.js";
+import { ActiveAssistantTurn } from "./ActiveAssistantTurn.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble } from "./MessageBubble.js";
 import { JobStreamBubbles } from "./JobStreamBubbles.js";
@@ -455,6 +455,15 @@ export const ChatConversation = memo(function ChatConversation({
 		() => new Map(conversationTurns.map((turn) => [turn.startMessageIndex, turn.index])),
 		[conversationTurns],
 	);
+	const turnStartByMessageIndex = useMemo(() => {
+		const map = new Map<number, number>();
+		for (const turn of conversationTurns) {
+			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
+				map.set(index, turn.startMessageIndex);
+			}
+		}
+		return map;
+	}, [conversationTurns]);
 	const lastAssistantMessageIndexes = useMemo(() => {
 		const indexes = new Set<number>();
 		for (const turn of conversationTurns) {
@@ -592,57 +601,53 @@ export const ChatConversation = memo(function ChatConversation({
 	}, [chat.messages, conversationTurns, liveChatTurn, t]);
 	const lastTurn = conversationTurns.at(-1);
 	const lastTurnStart = lastTurn?.startMessageIndex ?? null;
-	const lastTurnAssistantOwnerIndex = useMemo(() => {
-		if (!lastTurn) return -1;
-		for (let index = lastTurn.startMessageIndex; index <= lastTurn.endMessageIndex; index += 1) {
-			if (chat.messages[index]?.role === "assistant" && traceTurnPresentation.actionOwnerIndexes.has(index)) {
-				return index;
+	const assistantOwnerIndexByTurnStart = useMemo(() => {
+		const map = new Map<number, number>();
+		for (const turn of conversationTurns) {
+			let owner = -1;
+			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
+				if (chat.messages[index]?.role === "assistant" && traceTurnPresentation.actionOwnerIndexes.has(index)) {
+					owner = index;
+					break;
+				}
 			}
-		}
-		for (let index = lastTurn.endMessageIndex; index >= lastTurn.startMessageIndex; index -= 1) {
-			if (chat.messages[index]?.role === "assistant" && !traceTurnPresentation.coveredAssistantIndexes.has(index)) {
-				return index;
+			if (owner < 0) {
+				for (let index = turn.endMessageIndex; index >= turn.startMessageIndex; index -= 1) {
+					if (chat.messages[index]?.role === "assistant" && !traceTurnPresentation.coveredAssistantIndexes.has(index)) {
+						owner = index;
+						break;
+					}
+				}
 			}
+			if (owner >= 0) map.set(turn.startMessageIndex, owner);
 		}
-		return -1;
-	}, [chat.messages, lastTurn, traceTurnPresentation]);
-	// Keep the active turn mounted under one stable slot key across live ->
-	// settled handoff (ZCode single-tree continuity) so prose, code blocks,
-	// charts, and collapsible process steps transition in place instead of
-	// unmounting/remounting when the turn finishes.
-	const [handedOffTurn, setHandedOffTurn] = useState<{ turnStart: number; ownerKey: string | null } | null>(null);
-	const handedOffKeysRef = useRef<Set<string>>(new Set());
-	const currentOwnerMessage = lastTurnAssistantOwnerIndex >= 0 ? chat.messages[lastTurnAssistantOwnerIndex] : undefined;
-	const currentOwnerKey = currentOwnerMessage
-		? `${currentOwnerMessage.entryId ?? currentOwnerMessage.timestamp}-${lastTurnAssistantOwnerIndex}`
-		: null;
+		return map;
+	}, [chat.messages, conversationTurns, traceTurnPresentation]);
+	const lastTurnAssistantOwnerIndex = lastTurnStart !== null
+		? (assistantOwnerIndexByTurnStart.get(lastTurnStart) ?? -1)
+		: -1;
+	// Keep every turn that streamed in this session mounted under its stable
+	// `active-turn:<turnStart>` key across both live -> settled handoff AND
+	// subsequent turns in the same conversation, so sending a follow-up message
+	// never unmounts/remounts the previous reply's Markdown/code/chart tree.
+	const handedOffTurnStartsRef = useRef<Set<number>>(new Set());
+	const handedOffSessionRef = useRef<string | null | undefined>(sessionId);
+	if (handedOffSessionRef.current !== sessionId) {
+		handedOffSessionRef.current = sessionId;
+		handedOffTurnStartsRef.current.clear();
+	}
+	if (chat.messages.length === 0 && !liveChatTurn) {
+		handedOffTurnStartsRef.current.clear();
+	}
+	if (liveChatTurn && lastTurnStart !== null) {
+		handedOffTurnStartsRef.current.add(lastTurnStart);
+	}
 	useEffect(() => {
-		if (liveChatTurn && lastTurnStart !== null) {
-			setHandedOffTurn((prev) => (prev?.turnStart === lastTurnStart && prev.ownerKey === null ? prev : { turnStart: lastTurnStart, ownerKey: null }));
-			return;
+		const validStarts = new Set(conversationTurns.map((turn) => turn.startMessageIndex));
+		for (const turnStart of handedOffTurnStartsRef.current) {
+			if (!validStarts.has(turnStart)) handedOffTurnStartsRef.current.delete(turnStart);
 		}
-		if (!liveChatTurn && handedOffTurn !== null) {
-			if (lastTurnStart === null || lastTurnStart !== handedOffTurn.turnStart || !currentOwnerKey) {
-				setHandedOffTurn(null);
-				return;
-			}
-			if (handedOffTurn.ownerKey === null) {
-				handedOffKeysRef.current.add(currentOwnerKey);
-				setHandedOffTurn({ turnStart: handedOffTurn.turnStart, ownerKey: currentOwnerKey });
-			} else if (handedOffTurn.ownerKey !== currentOwnerKey) {
-				setHandedOffTurn(null);
-			}
-		}
-	}, [liveChatTurn, lastTurnStart, handedOffTurn, currentOwnerKey]);
-	const activeSlotTurnStart = liveChatTurn
-		? lastTurnStart
-		: (handedOffTurn !== null
-			&& handedOffTurn.turnStart === lastTurnStart
-			&& currentOwnerKey !== null
-			&& (handedOffTurn.ownerKey === null || handedOffTurn.ownerKey === currentOwnerKey)
-			? handedOffTurn.turnStart
-			: null);
-	const renderActiveSlot = liveChatTurn || activeSlotTurnStart !== null;
+	}, [conversationTurns]);
 	const activeTurnStartMessage = settledLiveJobTurn ? lastTurn?.startMessageIndex : undefined;
 	// The message that carries "regenerate": the last visible assistant record of
 	// the final turn. A trailing record folded into the trace timeline (e.g. a
@@ -679,7 +684,12 @@ export const ChatConversation = memo(function ChatConversation({
 			// Aggregate once so repeated saves produce a single final card.
 			const owner = [...traceTurnPresentation.actionOwnerIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex)
 				?? [...lastAssistantMessageIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex);
-			if (owner !== undefined) result.set(owner, officeDeliverables(messages, activeWorkspaceId));
+			if (owner !== undefined) {
+				const files = officeDeliverables(messages, activeWorkspaceId);
+				// Omit empty arrays so rows fall back to the shared EMPTY_DOCUMENTS
+				// constant and keep React.memo intact when new turns are appended.
+				if (files.length > 0) result.set(owner, files);
+			}
 		}
 		return result;
 	}, [chat.messages, conversationTurns, activeWorkspaceId, traceTurnPresentation, lastAssistantMessageIndexes]);
@@ -716,7 +726,7 @@ export const ChatConversation = memo(function ChatConversation({
 					onScroll={onScroll}
 					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
-					<div ref={historyContentRef} data-conversation-content className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
+					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
 								<Spinner size={20} className="mb-3 text-[var(--inno-border-strong)]" />
@@ -733,90 +743,104 @@ export const ChatConversation = memo(function ChatConversation({
 						) : null}
 
 						{(() => {
-							let settledSlotProps: SettledAssistantBubbleProps | null = null;
-							if (renderActiveSlot && lastTurnAssistantOwnerIndex >= 0) {
-								const ownerMessage = chat.messages[lastTurnAssistantOwnerIndex]!;
-								const documents = documentsByOwner.get(lastTurnAssistantOwnerIndex) ?? EMPTY_DOCUMENTS;
-								const isTurnActionOwner = lastAssistantMessageIndexes.has(lastTurnAssistantOwnerIndex)
-									|| traceTurnPresentation.actionOwnerIndexes.has(lastTurnAssistantOwnerIndex);
-								settledSlotProps = {
-									message: ownerMessage,
-									turnIndex: turnIndexByStartMessage.get(lastTurnAssistantOwnerIndex),
-									showChannel: multiChannel,
-									collapseUserToFirstLine: collapseUserMessages,
-									resolveAttachmentUrl,
-									onOpenAttachment,
-									onOpenSkill,
-									showRetry: canRetry && lastTurnAssistantOwnerIndex === retryOwnerIndex,
-									showActions: isTurnActionOwner,
-									resumedQuestionTurn: traceTurnPresentation.continuationIndexes.has(lastTurnAssistantOwnerIndex),
-									interruptedAt: traceTurnPresentation.interruptedAtByOwner.get(lastTurnAssistantOwnerIndex),
-									prependedTraceSteps: traceTurnPresentation.prependedStepsByOwner.get(lastTurnAssistantOwnerIndex),
-									cancelledQuestions: traceTurnPresentation.cancelledQuestionsByOwner.get(lastTurnAssistantOwnerIndex),
-									answeredQuestionnaires: traceTurnPresentation.questionnairesByOwner.get(lastTurnAssistantOwnerIndex),
-									resultContent: onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined,
-									onRetry,
-								};
+							const rows: ReactNode[] = [];
+							let renderedLiveTurnInList = false;
+							chat.messages.slice(firstVisibleMessage).forEach((message, visibleIndex) => {
+								const index = firstVisibleMessage + visibleIndex;
+								const turnIndex = turnIndexByStartMessage.get(index);
+								const turnStart = turnStartByMessageIndex.get(index);
+								const messageKey = `${message.timestamp}-${index}`;
+								if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return;
+								if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return;
+								if (settledLiveJobTurn && index === chat.messages.length - 1 && message.role === "assistant") return;
+								const isActiveTurnAssistant = activeTurnStartMessage !== undefined && index >= activeTurnStartMessage && message.role === "assistant";
+								const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
+								const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
+								const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
+								const isHandedOffAssistant = message.role === "assistant"
+									&& turnStart !== undefined
+									&& assistantOwnerIndexByTurnStart.get(turnStart) === index
+									&& handedOffTurnStartsRef.current.has(turnStart)
+									&& !isActiveTurnAssistant;
+								if (isHandedOffAssistant) {
+									const isLiveTurn = liveChatTurn && turnStart === lastTurnStart;
+									if (isLiveTurn) renderedLiveTurnInList = true;
+									rows.push(
+										<ActiveAssistantTurn
+											key={`active-turn:${turnStart}`}
+											isLive={isLiveTurn}
+											message={message}
+											turnIndex={turnIndex}
+											showChannel={multiChannel}
+											collapseUserToFirstLine={collapseUserMessages}
+											resolveAttachmentUrl={resolveAttachmentUrl}
+											onOpenAttachment={onOpenAttachment}
+											onOpenSkill={onOpenSkill}
+											showRetry={canRetry && index === retryOwnerIndex}
+											showActions={showActions}
+											resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+											interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
+											prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
+											cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
+											answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
+											pendingQuestion={!liveChatTurn && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+											documents={documents}
+											onOpenDocument={onOpenDocument}
+											onRetry={onRetry}
+											liveInterruptedAt={traceTurnPresentation.interruptedAtByTurnStart.get(turnStart)}
+											livePrependedTraceSteps={traceTurnPresentation.prependedStepsByTurnStart.get(turnStart)}
+											liveAnsweredQuestionnaires={traceTurnPresentation.restoredQuestionnairesByTurnStart.get(turnStart)}
+										/>,
+									);
+									return;
+								}
+								rows.push(
+									<SettledMessageRow
+										key={messageKey}
+										turnIndex={turnIndex}
+										message={message}
+										collapseUserToFirstLine={collapseUserMessages}
+										animateEntry
+										liveBodies={false}
+										showChannel={multiChannel}
+										resolveAttachmentUrl={resolveAttachmentUrl}
+										onOpenAttachment={onOpenAttachment}
+										onOpenSkill={onOpenSkill}
+										onEdit={onEditMessage}
+										showRetry={canRetry && index === retryOwnerIndex}
+										showActions={showActions}
+										followedByRestoredAnswer={traceTurnPresentation.resumedAssistantIndexes.has(index)}
+										resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+										interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
+										prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
+										cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
+										answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
+										pendingQuestion={!liveChatTurn && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+										documents={documents}
+										onOpenDocument={onOpenDocument}
+										onRetry={onRetry}
+									/>,
+								);
+							});
+							// Keep the pending live turn in the same `rows` array so when its
+							// canonical assistant message lands at the same key, React updates
+							// the exact same fiber in place instead of moving across slots.
+							if (liveChatTurn && !renderedLiveTurnInList) {
+								rows.push(
+									<ActiveAssistantTurn
+										key={`active-turn:${lastTurnStart ?? "pending"}`}
+										isLive
+										liveInterruptedAt={lastTurnStart !== null ? traceTurnPresentation.interruptedAtByTurnStart.get(lastTurnStart) : undefined}
+										livePrependedTraceSteps={lastTurnStart !== null ? traceTurnPresentation.prependedStepsByTurnStart.get(lastTurnStart) : undefined}
+										liveAnsweredQuestionnaires={lastTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(lastTurnStart) : undefined}
+										onOpenSkill={onOpenSkill}
+									/>,
+								);
 							}
-							const editHandler = chat.isSending || chat.pendingQuestion ? undefined : onEditMessage;
 							return (
 								<>
-									{chat.messages.slice(firstVisibleMessage).map((message, visibleIndex) => {
-										const index = firstVisibleMessage + visibleIndex;
-										const turnIndex = turnIndexByStartMessage.get(index);
-										const messageKey = `${message.timestamp}-${index}`;
-										const entryKey = `${message.entryId ?? message.timestamp}-${index}`;
-										if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return null;
-										if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return null;
-										// Assistant messages belonging to the active/just-settled turn are
-										// owned by ActiveAssistantTurn so live -> settled never unmounts.
-										if (activeSlotTurnStart !== null && index >= activeSlotTurnStart && message.role === "assistant") return null;
-										if (settledLiveJobTurn && index === chat.messages.length - 1 && message.role === "assistant") return null;
-										const isActiveTurnAssistant = activeTurnStartMessage !== undefined && index >= activeTurnStartMessage && message.role === "assistant";
-										const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
-										const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
-										const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
-										const wasHandedOff = handedOffKeysRef.current.has(entryKey);
-										return (
-											<SettledMessageRow
-												key={messageKey}
-												turnIndex={turnIndex}
-												message={message}
-												collapseUserToFirstLine={collapseUserMessages}
-												animateEntry={!wasHandedOff}
-												liveBodies={wasHandedOff}
-												showChannel={multiChannel}
-												resolveAttachmentUrl={resolveAttachmentUrl}
-												onOpenAttachment={onOpenAttachment}
-												onOpenSkill={onOpenSkill}
-												onEdit={editHandler}
-												showRetry={canRetry && index === retryOwnerIndex}
-												showActions={showActions}
-												followedByRestoredAnswer={traceTurnPresentation.resumedAssistantIndexes.has(index)}
-												resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
-												interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
-												prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
-												cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
-												answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
-												pendingQuestion={!renderActiveSlot && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
-												documents={documents}
-												onOpenDocument={onOpenDocument}
-												onRetry={onRetry}
-											/>
-										);
-									})}
-									{renderActiveSlot ? (
-										<ActiveAssistantTurn
-											key={`active-turn:${activeSlotTurnStart ?? "pending"}`}
-											isLive={liveChatTurn}
-											settled={settledSlotProps}
-											liveInterruptedAt={activeSlotTurnStart !== null ? traceTurnPresentation.interruptedAtByTurnStart.get(activeSlotTurnStart) : undefined}
-											livePrependedTraceSteps={activeSlotTurnStart !== null ? traceTurnPresentation.prependedStepsByTurnStart.get(activeSlotTurnStart) : undefined}
-											liveAnsweredQuestionnaires={activeSlotTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(activeSlotTurnStart) : undefined}
-											onOpenSkill={onOpenSkill}
-										/>
-									) : null}
-									{!renderActiveSlot && !liveJobTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
+									{rows}
+									{!liveChatTurn && !liveJobTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
 										<QuestionDialog pending={chat.pendingQuestion} />
 									) : null}
 								</>

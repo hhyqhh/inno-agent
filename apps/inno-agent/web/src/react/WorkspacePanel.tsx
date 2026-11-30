@@ -276,8 +276,8 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		chrome?.style.removeProperty("--inno-drag-plate-width");
 	}, []);
 
-	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
-	const fileCount = useStoreSnapshot(workspaceStore, () => countTreeFiles(workspaceStore.tree?.children));
+	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen, !merged);
+	const fileCount = useStoreSnapshot(workspaceStore, () => countTreeFiles(workspaceStore.tree?.children), !merged);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
 	const workspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
@@ -656,8 +656,25 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		}
 	}, [dndManager]);
 
+	const animateWidth = settledWidth !== null && !collapsed && !isResizing;
+	// Sync the PPT instant-width flag onto .app-layout only when the active
+	// tab, panel mode, or width-animation state changes, replacing a root :has()
+	// selector that previously re-evaluated on every chat keystroke and stream chunk.
+	useLayoutEffect(() => {
+		const panel = panelRef.current;
+		const layout = panel?.closest<HTMLElement>(".app-layout");
+		if (!layout) return;
+		const isSplit = mode === "half" || mode === "quarter";
+		const isPptxTab = typeof activePreview === "string" && /\.pptx?(?:$|[?#])/i.test(activePreview);
+		const instant = isSplit && !animateWidth && (isPptxTab || Boolean(panel?.querySelector(ACTIVE_PPTX_VIEWPORT)));
+		layout.toggleAttribute("data-pptx-instant-width", instant);
+		return () => {
+			layout.removeAttribute("data-pptx-instant-width");
+		};
+	}, [activePreview, animateWidth, mode]);
+
 	return (
-		<aside ref={panelRef} id="workspace-preview" data-state={collapsed ? "closed" : "open"} data-animate-width={settledWidth !== null && !collapsed && !isResizing ? "" : undefined} aria-hidden={collapsed || conversationActive || undefined} inert={collapsed || conversationActive || undefined} className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${isResizing ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>
+		<aside ref={panelRef} id="workspace-preview" data-state={collapsed ? "closed" : "open"} data-animate-width={animateWidth ? "" : undefined} aria-hidden={collapsed || conversationActive || undefined} inert={collapsed || conversationActive || undefined} className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${isResizing ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>
 			{resizePreviewPortal}
 			{mode === "half" || mode === "quarter" ? (
 				<Tooltip label={resizeLabel} side="right" align="start" sideOffset={3} contentClassName="workspace-resize-tooltip" open={isResizing ? false : undefined}>
@@ -738,6 +755,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
  * Keeping the manager above both the workspace panel and workbench prevents a
  * page transition from briefly registering two HTML5 backends on document.
  */
-export function WorkspacePanel(props: WorkspacePanelProps) {
+export const WorkspacePanel = memo(function WorkspacePanel(props: WorkspacePanelProps) {
 	return <WorkspacePanelContent {...props} />;
-}
+});

@@ -7,14 +7,75 @@ import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot, WorkspaceFileChange } from "../types/chat.js";
 import { notebookStore } from "./notebook-store.js";
 import { appStore } from "./app-store.js";
-import { sessionsStore } from "./sessions-store.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
 import { ensureWindowForPanel } from "./window-expansion.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
 import type { JobRunStreamEvent } from "../types/jobs.js";
 import { restoredQuestionPrompt } from "../utils/questionnaire.js";
-import { skillMessageFromContent } from "../react/chat/skill-message-collapse.js";
+import { skillMessageFromContent } from "../utils/skill-message-collapse.js";
 import { isOfficePreviewAsset, officeFileType } from "../utils/office-deliverables.js";
+import {
+	compactToolPayload,
+	delay,
+	extractToolContent,
+	extractToolFilePath,
+	fileToolActionLabel,
+	fileToolExecutionLabel,
+	isFileWritingTool,
+	languageFromPath,
+	mutatesWiki,
+	pickOpenableWorkspaceChange,
+} from "../utils/chat-tool-stream.js";
+
+function valuesStructurallyEqual(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i += 1) {
+			if (!valuesStructurallyEqual(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	const aRecord = a as Record<string, unknown>;
+	const bRecord = b as Record<string, unknown>;
+	const aKeys = Object.keys(aRecord);
+	const bKeys = Object.keys(bRecord);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(bRecord, key)) return false;
+		if (!valuesStructurallyEqual(aRecord[key], bRecord[key])) return false;
+	}
+	return true;
+}
+
+/**
+ * Reuse unchanged canonical message object references across end-of-turn
+ * reloads so React.memo on settled history rows stays intact instead of
+ * re-rendering the entire conversation after every reply.
+ */
+function isSettledCanonicalMessage(message: ChatMessage | undefined): message is ChatMessage {
+	return Boolean(message) && !message!.transient && message!.complete !== false;
+}
+
+function mergeCanonicalMessages(previous: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+	const byEntryId = new Map<string, ChatMessage>();
+	for (const message of previous) {
+		if (isSettledCanonicalMessage(message) && message.entryId) {
+			byEntryId.set(message.entryId, message);
+		}
+	}
+	return incoming.map((message, index) => {
+		const normalized: ChatMessage = { ...message, complete: true, transient: false };
+		const candidate = normalized.entryId
+			? byEntryId.get(normalized.entryId)
+			: (isSettledCanonicalMessage(previous[index]) ? previous[index] : undefined);
+		if (candidate && valuesStructurallyEqual({ ...candidate, complete: true, transient: false }, normalized)) {
+			return candidate;
+		}
+		return normalized;
+	});
+}
 
 function hasAttachmentFiles(attachments?: ChatAttachments): boolean {
 	return Boolean(attachments && (attachments.bindings.some((binding) => binding.files.length > 0) || attachments.loose.length > 0));
@@ -97,6 +158,23 @@ const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
 
 /** A stream with no events for this long after a page resume is presumed dead. */
 const STREAM_STALE_AFTER_RESUME_MS = 10_000;
+
+/**
+ * Minimal interface `chat-store` needs from `sessions-store`, registered at
+ * module initialization by `sessions-store.ts` to keep store dependencies acyclic.
+ */
+export interface SessionsStoreBridge {
+	readonly currentSessionId: string | null;
+	deleteSession?(id: string): Promise<void>;
+	refreshUntilTopic?(sessionId: string): Promise<void>;
+	clearPendingQuestionFlag?(sessionId: string): void;
+}
+
+let sessionsBridge: SessionsStoreBridge | null = null;
+
+export function registerSessionsStoreBridge(bridge: SessionsStoreBridge): void {
+	sessionsBridge = bridge;
+}
 
 export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	messages: ChatMessage[] = [];
@@ -185,10 +263,14 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	private lastStreamActivityAt = 0;
 	private retryInputBySession = new Map<string, { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments }>();
 
+	bindSessionsBridge(bridge: SessionsStoreBridge): void {
+		sessionsBridge = bridge;
+	}
+
 	async send(prompt: string, images?: InlineImage[], sessionIdOverride?: string | null, attachments?: ChatAttachments, options?: { takeover?: boolean }): Promise<void> {
 		if ((!prompt.trim() && !images?.length && !hasAttachmentFiles(attachments)) || this.isSending) return;
 		const targetSessionId = sessionIdOverride === undefined
-			? sessionsStore.currentSessionId
+			? (sessionsBridge?.currentSessionId ?? null)
 			: sessionIdOverride;
 		if (!targetSessionId || this.isSending) return;
 
@@ -556,7 +638,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			const completed = new Set(this.backgroundCompletedSessionIds);
 			for (const { sessionId } of active) completed.delete(sessionId);
 			for (const [sessionId, turnId] of this.latestCompletedTurns) {
-				if (sessionId === sessionsStore.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
+				if (sessionId === sessionsBridge?.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
 				if (this.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
 				else completed.add(sessionId);
 			}
@@ -623,7 +705,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		// If this was a freshly created empty session whose only message was
 		// cancelled before sending, remove the empty session and return to welcome.
 		if (isEmptyDraftSession && sessionId) {
-			void sessionsStore.deleteSession(sessionId).catch(() => {});
+			void sessionsBridge?.deleteSession?.(sessionId).catch(() => {});
 		}
 	}
 
@@ -930,7 +1012,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 							};
 						}
 					}
-					this.messages = history.map((message) => ({ ...message, complete: true, transient: false }));
+					this.messages = mergeCanonicalMessages(this.messages, history);
 					this.emit("change", undefined);
 					return true;
 				}
@@ -1028,7 +1110,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.wikiInvalidated = false;
 		this.emit("change", undefined);
 		if (shouldRefreshWiki) void notebookStore.loadAll();
-		void sessionsStore.refreshUntilTopic(owner.sessionId);
+		void sessionsBridge?.refreshUntilTopic?.(owner.sessionId);
 		void this.refreshQueue();
 	}
 
@@ -1494,8 +1576,8 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			}
 			if (response.expired && !result.cancelled) {
 				await this.send(restoredQuestionPrompt(questionId, pending.params, result, pending.createdAt), undefined, sessionId);
-			} else if (typeof sessionsStore.clearPendingQuestionFlag === "function") {
-				sessionsStore.clearPendingQuestionFlag(sessionId);
+			} else if (typeof sessionsBridge?.clearPendingQuestionFlag === "function") {
+				sessionsBridge.clearPendingQuestionFlag(sessionId);
 			}
 		} catch (err) {
 			if (restored && this.pendingQuestion?.questionId !== questionId) {
@@ -1641,26 +1723,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 export const chatStore = new ChatStoreImpl();
 
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Tools that modify the L2 wiki/graph. When any of these complete during a
- * chat turn we trigger a refresh of the Wiki list and the knowledge graph
- * so the workspace tabs reflect agent-side writes in real time.
- */
-function mutatesWiki(toolName: string): boolean {
-	return toolName === "l2_archive" || toolName === "l2_link_pages" || toolName.startsWith("wiki_");
-}
-
-const FILE_EXTENSIONS = [
-	"ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "md", "markdown", "html", "htm",
-	"css", "scss", "less", "json", "jsonl", "yaml", "yml", "toml", "sh", "bash",
-	"zsh", "sql", "txt", "xml", "svg", "java", "go", "rs", "cpp", "c", "h",
-].join("|");
-const FILE_PATH_RE = new RegExp(`(?:^|[\\s"'\\\`“”‘’（(])((?:[\\w.-]+\\/)*[\\w.-]+\\.(${FILE_EXTENSIONS}))(?:$|[\\s"'\\\`“”‘’）),，。:：])`, "i");
-
 async function revealWorkspacePreview(): Promise<void> {
 	const currentMode = appStore.workspaceMode;
 	const opensSplitPanel = currentMode !== "full";
@@ -1668,9 +1730,6 @@ async function revealWorkspacePreview(): Promise<void> {
 	const targetWidth = appStore.workspaceWidth < 560 ? 640 : appStore.workspaceWidth;
 
 	if (opensSplitPanel) {
-		// Desktop: grow the native window first. Browser users have no desktop
-		// bridge, so ensureWindowForPanel returns "unavailable" and the local
-		// fitPanelLayout fallback below still opens the panel safely.
 		await ensureWindowForPanel("right", targetWidth, targetMode);
 	}
 
@@ -1681,207 +1740,13 @@ async function revealWorkspacePreview(): Promise<void> {
 	}
 }
 
-function isFileWritingTool(toolName: string): boolean {
-	const name = toolName.toLowerCase();
-	if (["write", "edit", "patch", "apply_patch", "create_practice_lab"].includes(name)) return true;
-	const tokens = name.split(/[^a-z0-9]+/).filter(Boolean);
-	const hasFileTarget = tokens.some((token) => token === "file" || token === "files" || token === "workspace");
-	const hasWriteAction = tokens.some((token) => [
-		"write", "edit", "patch", "save", "create", "upload", "rename", "move", "delete", "remove",
-	].includes(token));
-	return hasFileTarget && hasWriteAction;
-}
-
-function fileToolActionLabel(toolName: string): string {
-	const name = toolName.toLowerCase();
-	if (name.includes("edit") || name.includes("patch")) return "正在修改";
-	if (name.includes("rename") || name.includes("move")) return "正在移动";
-	if (name.includes("delete") || name.includes("remove")) return "正在删除";
-	if (name.includes("upload")) return "正在上传";
-	return "正在写入";
-}
-
-function fileToolExecutionLabel(toolName: string): string {
-	const name = toolName.toLowerCase();
-	if (name.includes("edit") || name.includes("patch")) return "正在应用修改";
-	if (name.includes("rename") || name.includes("move")) return "正在移动文件";
-	if (name.includes("delete") || name.includes("remove")) return "正在删除文件";
-	if (name.includes("upload")) return "正在上传文件";
-	return "正在写入磁盘";
-}
-
-function extractToolFilePath(args: unknown): string | undefined {
-	return extractPathFromValue(args, new WeakSet<object>(), 0);
-}
-
-function extractToolContent(args: unknown): string | undefined {
-	if (typeof args === "string") {
-		const parsed = parseJsonObject(args);
-		if (parsed) return extractToolContent(parsed);
-		return extractPartialJsonStringField(args, ["content", "text", "new_content", "file_content", "body", "newText"]);
-	}
-	if (!args || typeof args !== "object") return undefined;
-	const record = args as Record<string, unknown>;
-	for (const key of ["content", "text", "new_content", "file_content", "body"]) {
-		if (typeof record[key] === "string") return record[key];
-	}
-	if (Array.isArray(record.files)) {
-		const entries = record.files.filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === "object");
-		const mainFile = typeof record.mainFile === "string" ? record.mainFile : undefined;
-		const selected = entries.find((file) => mainFile && file.path === mainFile) ?? entries[0];
-		if (selected && typeof selected.content === "string") return selected.content;
-	}
-	const editPreview = extractEditPreview(record);
-	if (editPreview) return editPreview;
-	return undefined;
-}
-
-function extractPathFromValue(value: unknown, seen: WeakSet<object>, depth: number, keyHint = ""): string | undefined {
-	if (depth > 5 || value == null) return undefined;
-	if (typeof value === "string") return extractPathFromString(value, keyHint);
-	if (typeof value !== "object") return undefined;
-	if (seen.has(value)) return undefined;
-	seen.add(value);
-	if (Array.isArray(value)) {
-		for (const child of value) {
-			const path = extractPathFromValue(child, seen, depth + 1, keyHint);
-			if (path) return path;
-		}
-		return undefined;
-	}
-	const record = value as Record<string, unknown>;
-	const priorityKeys = [
-		"targetPath", "target_path", "newPath", "new_path", "outputPath", "output_path",
-		"file_path", "filePath", "path", "filename", "fileName", "mainFile",
-		"destination", "dest", "to", "sourcePath", "source_path", "oldPath", "old_path",
-	];
-	for (const key of priorityKeys) {
-		const child = record[key];
-		if (typeof child === "string") {
-			const path = cleanPathString(child);
-			if (path) return path;
-		}
-	}
-	for (const [key, child] of Object.entries(record)) {
-		const path = extractPathFromValue(child, seen, depth + 1, key);
-		if (path) return path;
-	}
-	return undefined;
-}
-
-function extractPathFromString(value: string, keyHint: string): string | undefined {
-	const trimmed = value.trim();
-	if (!trimmed || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return undefined;
-	const partialPath = extractPartialJsonStringField(trimmed, [
-		"targetPath", "target_path", "newPath", "new_path", "outputPath", "output_path",
-		"file_path", "filePath", "path", "filename", "fileName", "mainFile",
-	]);
-	if (partialPath) return cleanPathString(partialPath);
-	const keyLooksPathLike = /(path|file|filename|destination|source|target|main)/i.test(keyHint);
-	if (keyLooksPathLike) return cleanPathString(trimmed);
-	if (trimmed.length > 320 || trimmed.includes("\n")) return undefined;
-	const match = trimmed.match(FILE_PATH_RE);
-	return match?.[1] ? cleanPathString(match[1]) : undefined;
-}
-
-function cleanPathString(value: string): string | undefined {
-	const path = value.trim().replace(/^[`"']|[`"']$/g, "");
-	if (!path || path.length > 500 || path.includes("\n")) return undefined;
-	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return undefined;
-	return path;
-}
-
-function parseJsonObject(value: string): Record<string, unknown> | undefined {
-	try {
-		const parsed = JSON.parse(value);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? parsed as Record<string, unknown>
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
-	for (const fieldName of fieldNames) {
-		const pattern = new RegExp(`"${escapeRegExp(fieldName)}"\\s*:\\s*"`, "i");
-		const match = pattern.exec(source);
-		if (!match) continue;
-		const start = match.index + match[0].length;
-		const decoded = decodeJsonStringFragment(readJsonStringFragment(source, start));
-		if (decoded !== undefined) return decoded;
-	}
-	return undefined;
-}
-
-function readJsonStringFragment(source: string, start: number): string {
-	let result = "";
-	let escaped = false;
-	for (let i = start; i < source.length; i += 1) {
-		const char = source[i];
-		if (escaped) {
-			result += char;
-			escaped = false;
-			continue;
-		}
-		if (char === "\\") {
-			result += char;
-			escaped = true;
-			continue;
-		}
-		if (char === "\"") break;
-		result += char;
-	}
-	return result;
-}
-
-function decodeJsonStringFragment(raw: string): string | undefined {
-	if (!raw) return undefined;
-	const fragment = raw.endsWith("\\") ? raw.slice(0, -1) : raw;
-	try {
-		return JSON.parse(`"${fragment}"`) as string;
-	} catch {
-		return fragment
-			.replace(/\\n/g, "\n")
-			.replace(/\\r/g, "\r")
-			.replace(/\\t/g, "\t")
-			.replace(/\\"/g, "\"")
-			.replace(/\\\\/g, "\\");
-	}
-}
-
-function extractEditPreview(record: Record<string, unknown>): string | undefined {
-	const edits = record.edits;
-	if (!Array.isArray(edits)) return undefined;
-	const snippets = edits
-		.map((edit) => edit && typeof edit === "object" ? (edit as Record<string, unknown>).newText : undefined)
-		.filter((value): value is string => typeof value === "string" && value.length > 0);
-	if (!snippets.length) return undefined;
-	return snippets.join("\n\n");
-}
-
-function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function pickOpenableWorkspaceChange(changes: WorkspaceFileChange[]): WorkspaceFileChange | undefined {
-	return changes.find((change) => change.change === "created")
-		?? changes.find((change) => change.change === "modified")
-		?? changes.find((change) => change.change !== "deleted");
-}
-
 async function openChangedWorkspacePath(filePath?: string, previewId?: string, isCurrent: () => boolean = () => true): Promise<void> {
 	try {
 		if (!isCurrent()) return;
 		const workspaceId = workspaceStore.activeWorkspaceId;
-		// A change without an auto-open target only refreshes the tree. Office
-		// generation must leave both panel layout and current file selection alone.
 		if (filePath) await revealWorkspacePreview();
 		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
 		if (previewId) workspaceStore.clearStreamingPreview(previewId);
-		// A completed turn releases its stream owner before a slow tree request
-		// returns. File data belongs to the workspace, so keep that response valid
-		// and refresh activity directly rather than relying on a mounted start page.
 		await Promise.all([
 			workspaceStore.loadTree(() => workspaceStore.activeWorkspaceId === workspaceId),
 			workspaceStore.loadActivity(),
@@ -1891,48 +1756,4 @@ async function openChangedWorkspacePath(filePath?: string, previewId?: string, i
 	} catch {
 		if (previewId && isCurrent()) workspaceStore.finishStreamingPreview(previewId, "error");
 	}
-}
-
-function compactToolPayload(value: unknown): unknown {
-	return compactValue(value, new WeakSet<object>(), 0);
-}
-
-function compactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
-	if (typeof value === "string") {
-		if (value.length <= 1600) return value;
-		return `${value.slice(0, 1600)}\n\n[已省略 ${value.length - 1600} 个字符]`;
-	}
-	if (value == null || typeof value !== "object") return value;
-	if (seen.has(value)) return "[循环引用]";
-	seen.add(value);
-	if (depth >= 4) return "[内容层级较深，已折叠]";
-	if (Array.isArray(value)) {
-		const items = value.slice(0, 24).map((item) => compactValue(item, seen, depth + 1));
-		if (value.length > 24) items.push(`[已省略 ${value.length - 24} 项]`);
-		return items;
-	}
-	const record = value as Record<string, unknown>;
-	const entries = Object.entries(record).slice(0, 32);
-	const result: Record<string, unknown> = {};
-	for (const [key, item] of entries) {
-		result[key] = compactValue(item, seen, depth + 1);
-	}
-	const remaining = Object.keys(record).length - entries.length;
-	if (remaining > 0) result.__truncated = `已省略 ${remaining} 个字段`;
-	return result;
-}
-
-function languageFromPath(path: string): string {
-	const lower = path.toLowerCase();
-	if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
-	if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
-	if (lower.endsWith(".py")) return "python";
-	if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
-	if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
-	if (lower.endsWith(".css") || lower.endsWith(".scss") || lower.endsWith(".less")) return "css";
-	if (lower.endsWith(".json") || lower.endsWith(".jsonl")) return "json";
-	if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-	if (lower.endsWith(".sql")) return "sql";
-	if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh")) return "bash";
-	return "plaintext";
 }

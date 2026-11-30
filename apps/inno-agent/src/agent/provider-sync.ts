@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
-import { manualThinkingLevelMap } from "./thinking-settings.js";
+import { toSdkModel, type SdkModelConfig } from "./model-registration.js";
 
 const INNO_MANAGED_MARKER = "__inno_managed";
 
@@ -28,14 +28,7 @@ interface PiModelsJson {
 		api?: string;
 		headers?: Record<string, string>;
 		authHeader?: boolean;
-		models?: Array<{
-			id: string;
-			name?: string;
-			reasoning?: boolean;
-			input?: Array<"text" | "image">;
-			contextWindow?: number;
-			maxTokens?: number;
-		}>;
+		models?: Array<Omit<SdkModelConfig, "cost">>
 	}>;
 }
 
@@ -76,15 +69,12 @@ export function syncProvidersForSubagents(config: InnoConfig): void {
 			api: providerConfig.api,
 			headers: providerConfig.headers,
 			authHeader: providerConfig.authHeader,
-			models: providerConfig.models.map((m) => ({
-				id: m.id,
-				name: m.name,
-				reasoning: m.reasoning,
-				thinkingLevelMap: manualThinkingLevelMap(m.thinkingLevel),
-				input: m.input,
-				contextWindow: m.contextWindow,
-				maxTokens: m.maxTokens,
-			})),
+			models: providerConfig.models.map((m) => {
+				// Subagents are plain pi processes: they need the same thinking
+				// levels and request shape as the parent runtime.
+				const { cost: _cost, ...model } = toSdkModel(m, providerConfig);
+				return model;
+			}),
 		};
 	}
 

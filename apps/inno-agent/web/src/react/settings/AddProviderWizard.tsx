@@ -7,6 +7,8 @@ import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from ".
 import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
 import { formatTokens } from "./shared.js";
 import { PROVIDER_PRESETS, findPreset, type ProviderPreset } from "./provider-presets.js";
+import { BrandIcon } from "./BrandIcon.js";
+import { vendorIconForModel } from "./vendor-icons.js";
 import { catalogForProvider, type CatalogModel } from "./model-catalog.js";
 import { inferModelMetadata } from "./model-metadata.js";
 
@@ -16,18 +18,29 @@ const API_OPTIONS = [
 	{ value: "anthropic-messages", label: "Anthropic" },
 ] as const;
 
-/** Brand icon for a provider, with a colored glyph tile as the fallback. */
+/** Brand icon for a provider, with a clean plus tile for custom endpoints or a colored glyph fallback. */
 export function ProviderIcon({ providerId, size = 28 }: { providerId: string; size?: number }) {
 	const preset = findPreset(providerId);
+	if (providerId === "custom" || preset?.id === "custom") {
+		return (
+			<span
+				className="flex shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--inno-accent)_26%,transparent)] bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
+				style={{ width: size, height: size }}
+				aria-hidden="true"
+			>
+				<Plus size={Math.round(size * 0.56)} strokeWidth={2.2} />
+			</span>
+		);
+	}
 	const color = preset?.brandColor ?? "#8A8F98";
 	const glyph = preset?.glyph ?? providerId.trim().charAt(0).toUpperCase() ?? "?";
-	const iconSrc = preset?.iconSrc;
+	const icon = preset?.iconSrc ? { src: preset.iconSrc, darkSrc: preset.iconDarkSrc } : undefined;
 	return (
 		<span
 			className="flex shrink-0 items-center justify-center overflow-hidden rounded-md font-semibold text-white"
-			style={{ width: size, height: size, backgroundColor: iconSrc ? "transparent" : color, fontSize: Math.round(size * 0.38) }}
+			style={{ width: size, height: size, backgroundColor: icon ? "transparent" : color, fontSize: Math.round(size * 0.38) }}
 		>
-			{iconSrc ? <img src={iconSrc} alt="" aria-hidden="true" className="h-full w-full object-contain" /> : glyph}
+			{icon ? <BrandIcon icon={icon} size={size} className="h-full w-full" /> : glyph}
 		</span>
 	);
 }
@@ -70,32 +83,86 @@ function displayName(model: CatalogModel, pool: CatalogModel[]): string {
  * real vendor data and individually adjustable). Online model discovery and
  * manual ids supplement the catalog; custom endpoints use the same flow.
  */
-function AddModelDialog({ providers, onClose }: { providers: Record<string, InnoProviderSettings>; onClose: () => void }) {
+function AddModelDialog({
+	providers,
+	editProviderId,
+	onClose,
+}: {
+	providers: Record<string, InnoProviderSettings>;
+	editProviderId?: string;
+	onClose: () => void;
+}) {
 	const { t } = useTranslation();
-	const [preset, setPreset] = useState<ProviderPreset | null>(null);
-	const [conn, setConn] = useState<ConnectionForm | null>(null);
+	const isEditMode = Boolean(editProviderId && providers[editProviderId]);
+	const initialProvider = editProviderId ? providers[editProviderId] : undefined;
+	const initialPreset = useMemo<ProviderPreset | null>(() => {
+		if (!isEditMode || !editProviderId) return null;
+		return findPreset(editProviderId) ?? PROVIDER_PRESETS.find((p) => p.id === "custom") ?? null;
+	}, [isEditMode, editProviderId]);
+	const [preset, setPreset] = useState<ProviderPreset | null>(initialPreset);
+	const [conn, setConn] = useState<ConnectionForm | null>(() => {
+		if (!isEditMode || !editProviderId || !initialProvider) return null;
+		return {
+			providerId: editProviderId,
+			baseUrl: initialProvider.baseUrl ?? "",
+			apiKey: "",
+			api: initialProvider.api ?? "openai-completions",
+			authHeader: initialProvider.authHeader === true,
+			bypassProxy: initialProvider.bypassProxy === true,
+		};
+	});
 	const [pickQuery, setPickQuery] = useState("");
 	const [modelQuery, setModelQuery] = useState("");
-	const [selected, setSelected] = useState<Set<string>>(new Set());
-	const [extra, setExtra] = useState<CatalogModel[]>([]);
+	const [selected, setSelected] = useState<Set<string>>(() =>
+		isEditMode && initialProvider ? new Set(initialProvider.models.map((m) => m.id)) : new Set(),
+	);
+	const [extra, setExtra] = useState<CatalogModel[]>(() => {
+		if (!isEditMode || !initialProvider) return [];
+		return initialProvider.models.map((m) => ({
+			id: m.id,
+			name: m.name || m.id,
+			contextWindow: m.contextWindow,
+			maxTokens: m.maxTokens,
+			reasoning: m.reasoning,
+			supportsImages: m.input.includes("image"),
+		}));
+	});
 	const [overrides, setOverrides] = useState<Record<string, TokenOverride>>({});
 	const [adjusting, setAdjusting] = useState<string | null>(null);
+	// In edit mode keep infrequently-changed connection settings collapsed by default.
 	const [showConnection, setShowConnection] = useState(false);
 	const [manualId, setManualId] = useState("");
 	const [probing, setProbing] = useState(false);
 	const [probeInfo, setProbeInfo] = useState<{ ok: boolean; text: string } | null>(null);
 	const [formError, setFormError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
-	const [makeDefault, setMakeDefault] = useState(Object.keys(providers).length === 0);
+	const [makeDefault, setMakeDefault] = useState(!isEditMode && Object.keys(providers).length === 0);
 
-	const providerKey = conn?.providerId.trim() ?? "";
+	const providerKey = (isEditMode ? editProviderId : conn?.providerId.trim()) ?? "";
 	const existingModels = providers[providerKey]?.models ?? [];
+	const existingById = useMemo(() => new Map(existingModels.map((m) => [m.id, m])), [existingModels]);
 	const existingIds = useMemo(() => new Set(existingModels.map((m) => m.id)), [existingModels]);
 	const catalog = useMemo(() => (preset ? catalogForProvider(preset.id) : []), [preset]);
 	const candidates = useMemo(() => {
+		if (isEditMode) {
+			const extraById = new Map(extra.map((m) => [m.id, m]));
+			const list: CatalogModel[] = [];
+			const seen = new Set<string>();
+			for (const m of extra) {
+				if (seen.has(m.id)) continue;
+				seen.add(m.id);
+				list.push(m);
+			}
+			for (const m of catalog) {
+				if (seen.has(m.id)) continue;
+				seen.add(m.id);
+				list.push(extraById.get(m.id) ?? m);
+			}
+			return list;
+		}
 		const known = new Set(catalog.map((m) => m.id));
 		return [...catalog, ...extra.filter((m) => !known.has(m.id))];
-	}, [catalog, extra]);
+	}, [catalog, extra, isEditMode]);
 	const visibleCandidates = useMemo(() => {
 		const q = modelQuery.trim().toLowerCase();
 		if (!q) return candidates;
@@ -146,7 +213,7 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 		if (!id || !preset) return;
 		if (!candidates.some((m) => m.id === id)) {
 			const meta = inferModelMetadata(id, preset.id);
-			setExtra((prev) => [...prev, { id, name: id, ...meta }]);
+			setExtra((prev) => [...prev, { id, name: meta.recommendedName ?? id, ...meta }]);
 		}
 		setSelected((prev) => new Set(prev).add(id));
 		setManualId("");
@@ -158,15 +225,26 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 		setProbing(true);
 		setProbeInfo(null);
 		try {
-			const existing = providers[conn.providerId];
+			const existing = providers[providerKey];
 			const result = await probeProviderModels({
 				baseUrl: conn.baseUrl,
 				apiKey: conn.apiKey,
-				providerId: existing?.apiKey ? conn.providerId : undefined,
+				providerId: existing?.apiKey ? providerKey : undefined,
 				api: conn.api,
 			});
 			const ids = [...new Set(result.models.map((id) => id.trim()).filter(Boolean))];
-			setExtra(ids.map((id) => ({ id, name: id, ...inferModelMetadata(id, preset.id) })));
+			setExtra((prev) => {
+				const prevMap = new Map(prev.map((m) => [m.id, m]));
+				const probed = ids.map((id) => {
+					const stored = prevMap.get(id);
+					if (stored) return stored;
+					const meta = inferModelMetadata(id, preset.id);
+					return { id, name: meta.recommendedName ?? id, ...meta };
+				});
+				if (!isEditMode) return probed;
+				const probedIds = new Set(ids);
+				return [...prev.filter((m) => !probedIds.has(m.id)), ...probed];
+			});
 			setProbeInfo({ ok: true, text: t("settings.wizard.probeOk", { count: ids.length, defaultValue: "连接成功，发现 {{count}} 个模型" }) });
 		} catch (err) {
 			setProbeInfo({ ok: false, text: err instanceof Error ? err.message : String(err) });
@@ -184,6 +262,7 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 		if (chosen.length === 0) return setFormError(t("settings.wizard.pickAtLeastOne", "请至少选择一个模型"));
 		const built: ProviderModel[] = [];
 		for (const m of chosen) {
+			const prevModel = existingById.get(m.id);
 			const o = overrides[m.id];
 			const contextWindow = Number(o?.contextWindow ?? m.contextWindow);
 			const maxTokens = Number(o?.maxTokens ?? m.maxTokens);
@@ -192,8 +271,10 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 			}
 			built.push({
 				id: m.id,
-				name: displayName(m, candidates),
+				name: prevModel?.name || displayName(m, candidates),
 				reasoning: m.reasoning,
+				...(prevModel?.thinkingLevel ? { thinkingLevel: prevModel.thinkingLevel } : {}),
+				...(prevModel?.chatThinkingLevel ? { chatThinkingLevel: prevModel.chatThinkingLevel } : {}),
 				input: m.supportsImages ? ["text", "image"] : ["text"],
 				contextWindow: Math.trunc(contextWindow),
 				maxTokens: Math.trunc(maxTokens),
@@ -202,12 +283,12 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 		setSaving(true);
 		setFormError(null);
 		try {
-			// Merge with the provider's existing models; new ones go first because
-			// the backend treats models[0] as the default when makeDefault is set.
+			// In edit mode, the checked set replaces the provider's model list so models can be added or removed directly.
 			const ids = new Set(built.map((m) => m.id));
-			const models = [...built, ...existingModels.filter((m) => !ids.has(m.id))];
+			const models = isEditMode ? built : [...built, ...existingModels.filter((m) => !ids.has(m.id))];
 			await settingsStore.saveProvider({
 				providerId,
+				...(isEditMode && editProviderId && editProviderId !== providerId ? { previousProviderId: editProviderId } : {}),
 				baseUrl: conn.baseUrl.trim(),
 				apiKey: conn.apiKey,
 				api: conn.api,
@@ -241,18 +322,26 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 			{/* Header */}
 			<div className="flex items-center justify-between gap-3 border-b border-[var(--inno-border)] px-5 py-3.5">
 				<div className="flex min-w-0 items-center gap-2.5">
-					{preset ? (
+					{preset && !isEditMode ? (
 						<IconButton size="xs" aria-label={t("settings.wizard.changePreset", "更换提供方")} title={t("settings.wizard.changePreset", "更换提供方")} onClick={back}>
 							<ArrowLeft size={14} />
 						</IconButton>
 					) : null}
-					{preset ? <ProviderIcon providerId={preset.id} size={24} /> : null}
+					{preset && !(isEditMode && isCustom) ? <ProviderIcon providerId={preset.id} size={24} /> : null}
 					<div className="min-w-0">
-						<h2 className="truncate text-sm font-medium">{preset ? preset.name : t("settings.wizard.title", "添加模型")}</h2>
+						<h2 className="truncate text-sm font-medium">
+							{isEditMode
+								? t("settings.editProvider", "编辑提供方")
+								: preset
+									? preset.name
+									: t("settings.wizard.title", "添加模型")}
+						</h2>
 						<p className="truncate text-xs text-[var(--inno-text-subtle)]">
-							{preset
-								? (isCustom ? t("settings.wizard.customHint", "接入任意 OpenAI / Anthropic 兼容端点") : preset.description)
-								: t("settings.wizard.pickHint", "选择提供方，已知模型的上下文等参数会自动预置")}
+							{isEditMode
+								? (isCustom ? (conn?.baseUrl || editProviderId) : preset?.name)
+								: preset
+									? (isCustom ? t("settings.wizard.customHint", "接入任意 OpenAI / Anthropic 兼容端点") : preset.description)
+									: t("settings.wizard.pickHint", "选择提供方，已知模型的上下文等参数会自动预置")}
 						</p>
 					</div>
 				</div>
@@ -417,23 +506,31 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 							{candidates.length > 0 ? (
 								<ul className="grid max-h-[280px] gap-1.5 overflow-y-auto pr-0.5">
 									{visibleCandidates.map((m) => {
-										const added = existingIds.has(m.id);
+										const added = !isEditMode && existingIds.has(m.id);
 										const checked = selected.has(m.id);
 										const o = overrides[m.id];
 										const ctx = Number(o?.contextWindow ?? m.contextWindow) || 0;
 										const out = Number(o?.maxTokens ?? m.maxTokens) || 0;
+										const modelIcon = vendorIconForModel(m.id);
 										return (
 											<li key={m.id} className={`rounded-lg border ${checked ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : "border-[var(--inno-border)]"} ${added ? "opacity-60" : ""}`}>
 												<div className="flex items-center gap-2.5 px-3 py-2">
 													<Checkbox checked={checked} disabled={added} onChange={() => toggle(m.id)} aria-label={m.name} />
-													<button type="button" disabled={added} className="min-w-0 flex-1 text-left" onClick={() => toggle(m.id)}>
-														<span className="flex flex-wrap items-center gap-1.5">
-															<span className="truncate text-sm font-medium">{displayName(m, candidates)}</span>
-															{m.recommended ? <span className={accentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
-															{added ? <span className={chipCls}>{t("settings.wizard.added", "已添加")}</span> : null}
-														</span>
-														<span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-															<code className="truncate text-xs text-[var(--inno-text-subtle)]">{m.id}</code>
+													<button type="button" disabled={added} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={() => toggle(m.id)}>
+														{modelIcon ? (
+															<span className="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+																<BrandIcon icon={modelIcon} size={18} />
+															</span>
+														) : null}
+														<span className="min-w-0 flex-1">
+															<span className="flex flex-wrap items-center gap-1.5">
+																<span className="truncate text-sm font-medium">{displayName(m, candidates)}</span>
+																{m.recommended ? <span className={accentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
+																{added ? <span className={chipCls}>{t("settings.wizard.added", "已添加")}</span> : null}
+															</span>
+															<span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+																<code className="truncate text-xs text-[var(--inno-text-subtle)]">{m.id}</code>
+															</span>
 														</span>
 													</button>
 													<div className="hidden shrink-0 flex-wrap items-center justify-end gap-1 sm:flex">
@@ -506,7 +603,11 @@ function AddModelDialog({ providers, onClose }: { providers: Record<string, Inno
 						{formError ? <span className="truncate text-xs text-[var(--inno-danger)]" title={formError}>{formError}</span> : null}
 						<Button size="sm" variant="secondary" disabled={saving} onClick={onClose}>{t("common.cancel", "Cancel")}</Button>
 						<Button size="sm" variant="primary" disabled={saving || selected.size === 0} onClick={() => void handleSave()}>
-							{saving ? t("settings.savingProvider") : t("settings.wizard.saveCount", { count: selected.size, defaultValue: "添加 {{count}} 个模型" })}
+							{saving
+								? t("settings.savingProvider")
+								: isEditMode
+									? t("common.save", "保存更改")
+									: t("settings.wizard.saveCount", { count: selected.size, defaultValue: "添加 {{count}} 个模型" })}
 						</Button>
 					</div>
 				</div>
@@ -527,4 +628,17 @@ export function AddProviderWizard({ providers }: { providers: Record<string, Inn
 			{open ? <AddModelDialog providers={providers} onClose={() => setOpen(false)} /> : null}
 		</>
 	);
+}
+
+/** Dialog for editing an existing provider's settings and model selection. */
+export function EditProviderDialog({
+	providerId,
+	providers,
+	onClose,
+}: {
+	providerId: string;
+	providers: Record<string, InnoProviderSettings>;
+	onClose: () => void;
+}) {
+	return <AddModelDialog providers={providers} editProviderId={providerId} onClose={onClose} />;
 }

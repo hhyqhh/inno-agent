@@ -1,4 +1,4 @@
-import { readJson, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { readJson, readJsonAsync, scheduleJsonWrite } from "../storage/file-store.js";
 import { collapseInnoSlashCommand } from "./inno-slash-commands.js";
 import type { SessionMessageSummary } from "./session-model.js";
 
@@ -15,18 +15,23 @@ export interface SessionAgentCommandEntry {
 
 export type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEntry[]>;
 
-let cache: SessionAgentCommandsMetadata | null = null;
+interface AgentCommandCache {
+	dataDir: string;
+	metadata: SessionAgentCommandsMetadata;
+}
+
+let cache: AgentCommandCache | null = null;
 
 function read(dataDir: string): SessionAgentCommandsMetadata {
-	if (cache === null) {
-		cache = readJson<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {});
+	if (!cache || cache.dataDir !== dataDir) {
+		cache = { dataDir, metadata: readJson<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {}) };
 	}
-	return cache;
+	return cache.metadata;
 }
 
 function write(dataDir: string, metadata: SessionAgentCommandsMetadata): void {
-	cache = metadata;
-	writeJson(agentCommandsMetadataPath(dataDir), metadata);
+	cache = { dataDir, metadata };
+	void scheduleJsonWrite(agentCommandsMetadataPath(dataDir), metadata);
 }
 
 export function agentCommandsMetadataPath(dataDir: string): string {
@@ -71,8 +76,11 @@ export function mergeSessionAgentCommands(
 
 export async function loadSessionAgentCommandsAsync(dataDir: string): Promise<void> {
 	// Share the existing owner/cache; a concurrent synchronous write wins over this read.
-	const metadata = cache ?? await readJsonAsync<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {});
-	cache ??= metadata;
+	if (cache && cache.dataDir === dataDir) return;
+	const metadata = await readJsonAsync<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {});
+	if (!cache || cache.dataDir !== dataDir) {
+		cache = { dataDir, metadata };
+	}
 }
 
 function restoreCommands(messages: SessionMessageSummary[], entries: SessionAgentCommandEntry[]): SessionMessageSummary[] {

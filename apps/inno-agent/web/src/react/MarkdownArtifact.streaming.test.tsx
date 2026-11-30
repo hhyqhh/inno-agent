@@ -110,4 +110,12 @@ describe("streaming code block stability", () => {
 		expect(queryByRole("menuitem", { name: "运行代码" })).toBeNull();
 		expect(container.querySelector('[data-streamdown="code-block-header"] button[aria-label="运行代码"]')).toBe(runButton);
 	});
+
+	it("marks the markdown root with the streaming class only while streaming", () => {
+		const { container, rerender } = render(<MarkdownArtifact content="正在输出内容" streaming />);
+		expect(container.querySelector(".inno-markdown.inno-markdown--streaming")).not.toBeNull();
+
+		rerender(<MarkdownArtifact content="正在输出内容" streaming={false} />);
+		expect(container.querySelector(".inno-markdown--streaming")).toBeNull();
+	});
 });

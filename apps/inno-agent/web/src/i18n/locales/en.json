@@ -878,9 +878,10 @@
     "thinking": {
       "level": "Reasoning effort (optional)",
       "default": "Default (keep existing behavior)",
-      "hint": "Enable “Supports reasoning” to use this setting. The list contains manual choices, not detected model capabilities: supported values depend on the model, provider and API type. Some models do not allow effort control or disabling reasoning. Default keeps the existing chat and background-task behavior; it does not guarantee that reasoning parameters are omitted. An explicit choice also applies to knowledge-base calls. Check provider documentation: unsupported values may return an API error, and higher effort may increase latency and token usage.",
+      "hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
       "levels": {
         "off": "Off",
+        "on": "On",
         "minimal": "Minimal",
         "low": "Low",
         "medium": "Medium",
@@ -1559,6 +1560,7 @@
 		"attachImage": "Attach image",
 		"attachImageViaOcr": "Attach image (the current model will use OCR)",
 		"selectModel": "Select model",
+		"thinkingLevel": "Thinking level",
 		"modelUnavailable": "No models available",
 		"manageModels": "Manage models",
 		"stopGeneration": "Stop generation",

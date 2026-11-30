@@ -50,6 +50,64 @@ export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 	return snapshot;
 }
 
+// Share a single ResizeObserver across all marquee titles and batch layout
+// measurements into one animation frame so resizing a sidebar with hundreds
+// of session rows does not allocate hundreds of observers or thrash layout.
+type ResizeCallback = () => void;
+const sharedResizeListeners = new WeakMap<Element, Set<ResizeCallback>>();
+const pendingResizeCallbacks = new Set<ResizeCallback>();
+let sharedResizeObserver: ResizeObserver | null = null;
+let resizeFlushFrame: number | null = null;
+
+function flushPendingResizeCallbacks(): void {
+	resizeFlushFrame = null;
+	const batch = [...pendingResizeCallbacks];
+	pendingResizeCallbacks.clear();
+	for (const cb of batch) cb();
+}
+
+function getSharedResizeObserver(): ResizeObserver | null {
+	if (typeof ResizeObserver === "undefined") return null;
+	if (!sharedResizeObserver) {
+		sharedResizeObserver = new ResizeObserver((entries) => {
+			for (const entry of entries) {
+				const listeners = sharedResizeListeners.get(entry.target);
+				if (!listeners) continue;
+				for (const cb of listeners) pendingResizeCallbacks.add(cb);
+			}
+			if (pendingResizeCallbacks.size === 0 || resizeFlushFrame !== null) return;
+			if (typeof requestAnimationFrame === "function") {
+				resizeFlushFrame = requestAnimationFrame(flushPendingResizeCallbacks);
+			} else {
+				flushPendingResizeCallbacks();
+			}
+		});
+	}
+	return sharedResizeObserver;
+}
+
+function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
+	const observer = getSharedResizeObserver();
+	if (!observer) return () => {};
+	let listeners = sharedResizeListeners.get(el);
+	if (!listeners) {
+		listeners = new Set();
+		sharedResizeListeners.set(el, listeners);
+		observer.observe(el);
+	}
+	listeners.add(cb);
+	return () => {
+		pendingResizeCallbacks.delete(cb);
+		const current = sharedResizeListeners.get(el);
+		if (!current) return;
+		current.delete(cb);
+		if (current.size === 0) {
+			sharedResizeListeners.delete(el);
+			observer.unobserve(el);
+		}
+	};
+}
+
 export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: boolean) {
 	const titleViewportRef = useRef<T>(null);
 	const titleMeasureRef = useRef<HTMLSpanElement>(null);
@@ -62,15 +120,18 @@ export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: bo
 		if (!viewport || !measure) return;
 		const updateTitleOverflow = () => {
 			const shift = Math.max(0, measure.getBoundingClientRect().width - viewport.clientWidth);
-			setTitleOverflowing(shift > 2);
-			setTitleShift(Math.ceil(shift));
+			const nextOverflowing = shift > 2;
+			const nextShift = Math.ceil(shift);
+			setTitleOverflowing((prev) => (prev === nextOverflowing ? prev : nextOverflowing));
+			setTitleShift((prev) => (prev === nextShift ? prev : nextShift));
 		};
 		updateTitleOverflow();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(updateTitleOverflow);
-		observer.observe(viewport);
-		observer.observe(measure);
-		return () => observer.disconnect();
+		const unobserveViewport = observeSharedResize(viewport, updateTitleOverflow);
+		const unobserveMeasure = observeSharedResize(measure, updateTitleOverflow);
+		return () => {
+			unobserveViewport();
+			unobserveMeasure();
+		};
 	}, [name]);
 
 	const marqueeShift = titleShift + TITLE_MARQUEE_END_PADDING_PX;

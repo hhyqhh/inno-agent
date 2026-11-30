@@ -1,5 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	abortPromptForTurnToken,
@@ -27,13 +28,14 @@ import { piEventToSseEvent } from "../../chat/pi-sse-mapper.js";
 import { createWorkspaceChangeMonitor } from "../../chat/workspace-change-monitor.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { resolveContainedPath } from "../../utils/path-safety.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	buildAttachmentContext,
 	parseChatAttachments,
-	validateChatAttachments,
+	validateChatAttachmentsAsync,
 } from "../attachments.js";
+import type { CachedSessionSummary } from "../session-parser.js";
 import { recordSessionAttachments } from "../attachments-store.js";
 import { recordSessionAgentCommand } from "../agent-command-store.js";
 import { recordSessionTrace } from "../trace-store.js";
@@ -68,7 +70,10 @@ export interface ChatRouteContext {
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	maybeAutoGenerateTopic: (sessionId: string) => void;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
+	parseSessionFileAsync?: (filePath: string) => Promise<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>;
+	parseSessionSummaryAsync?: (filePath: string) => Promise<CachedSessionSummary | null>;
 	sessionRevision: (filePath: string) => string;
+	sessionRevisionAsync?: (filePath: string) => Promise<string>;
 }
 
 /**
@@ -78,36 +83,45 @@ export interface ChatRouteContext {
  * paths. When the chat model cannot natively recognize images, the agent is
  * steered (via the system prompt) to call `ocr_image` with these paths.
  */
-function persistInlineImages(images: Array<{ data: string; mimeType: string }>, workspaceRoot: string): string[] {
+async function fileExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await stat(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function persistInlineImagesAsync(images: Array<{ data: string; mimeType: string }>, workspaceRoot: string): Promise<string[]> {
 	if (images.length === 0) return [];
 	// `.chat-images` is agent-writable like the rest of the workspace — if it
 	// (or an ancestor) is a symlink escaping the workspace, pasted images would
 	// be written to a host directory. Fail closed and just skip persistence.
-	const chatImagesDir = resolveContainedPath(workspaceRoot, ".chat-images");
+	const chatImagesDir = await resolveContainedPathAsync(workspaceRoot, ".chat-images");
 	if (!chatImagesDir) {
 		logger.warn({ workspaceRoot }, "skipping inline image persistence: .chat-images escapes the workspace");
 		return [];
 	}
 	try {
-		if (!existsSync(chatImagesDir)) mkdirSync(chatImagesDir, { recursive: true });
+		await mkdir(chatImagesDir, { recursive: true });
 	} catch (err) {
 		logger.warn({ err }, "failed to create .chat-images dir");
 		return [];
 	}
 	const timestamp = Date.now();
 	const paths: string[] = [];
-	images.forEach((img, idx) => {
+	await Promise.all(images.map(async (img, idx) => {
 		const ext = mimeTypeToExtension(img.mimeType);
 		const filename = `${timestamp}-${idx}${ext}`;
 		const filePath = join(chatImagesDir, filename);
 		try {
-			writeFileSync(filePath, Buffer.from(img.data, "base64"));
-			paths.push(`.chat-images/${filename}`);
+			await writeFile(filePath, Buffer.from(img.data, "base64"));
+			paths[idx] = `.chat-images/${filename}`;
 		} catch (err) {
 			logger.warn({ err, filename }, "failed to persist inline image");
 		}
-	});
-	return paths;
+	}));
+	return paths.filter((p): p is string => Boolean(p));
 }
 
 function mimeTypeToExtension(mimeType: string): string {
@@ -224,26 +238,32 @@ function explicitSkillEvent(prompt: string, skills: TraceSkillInfo[]): unknown |
 	};
 }
 
-function readSessionBaseline(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+async function readSessionBaselineAsync(
+	ctx: Pick<ChatRouteContext, "parseSessionFile" | "parseSessionSummaryAsync" | "sessionRevision" | "sessionRevisionAsync">,
 	filePath: string,
-): { messageCount: number; revision: string } {
+): Promise<{ messageCount: number; revision: string }> {
+	if (ctx.parseSessionSummaryAsync) {
+		const cached = await ctx.parseSessionSummaryAsync(filePath);
+		if (cached) {
+			return { messageCount: cached.messageCount, revision: cached.revision };
+		}
+		const revision = ctx.sessionRevisionAsync
+			? await ctx.sessionRevisionAsync(filePath)
+			: ctx.sessionRevision(filePath);
+		return { messageCount: 0, revision };
+	}
 	return {
-		messageCount: parseSessionFile(filePath)?.messages.length ?? 0,
-		revision: sessionRevision(filePath),
+		messageCount: ctx.parseSessionFile(filePath)?.messages.length ?? 0,
+		revision: ctx.sessionRevision(filePath),
 	};
 }
 
-function confirmTurnPersistence(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+function evaluateTurnPersistence(
+	parsed: { messages: SessionMessageSummary[] } | null,
+	revision: string,
 	state: SessionStreamState,
-	sessionPath: string,
 	outcome: PromptRunOutcome,
 ): StreamPersistence {
-	const parsed = parseSessionFile(sessionPath);
-	const revision = sessionRevision(sessionPath);
 	if (!parsed) return { persisted: false, finalSessionRevision: revision };
 	const structurallyComplete = hasCompleteTurnAfterBaseline(
 		parsed.messages,
@@ -269,16 +289,12 @@ function confirmTurnPersistence(
 	};
 }
 
-/** Compaction replaces history, so normal user/assistant turn-count checks do not apply. */
-export function confirmCompactionPersistence(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+function evaluateCompactionPersistence(
+	parsed: { messages: SessionMessageSummary[] } | null,
+	revision: string,
 	state: SessionStreamState,
-	sessionPath: string,
 	notification: string,
 ): StreamPersistence {
-	const parsed = parseSessionFile(sessionPath);
-	const revision = sessionRevision(sessionPath);
 	const latest = parsed?.messages.at(-1);
 	const persisted = Boolean(
 		parsed && revision !== state.baselineSessionRevision &&
@@ -292,6 +308,22 @@ export function confirmCompactionPersistence(
 		finalMessageCount: parsed?.messages.length,
 		finalSessionRevision: revision,
 	};
+}
+
+/** Compaction replaces history, so normal user/assistant turn-count checks do not apply. */
+export function confirmCompactionPersistence(
+	parseSessionFile: ChatRouteContext["parseSessionFile"],
+	sessionRevision: ChatRouteContext["sessionRevision"],
+	state: SessionStreamState,
+	sessionPath: string,
+	notification: string,
+): StreamPersistence {
+	return evaluateCompactionPersistence(
+		parseSessionFile(sessionPath),
+		sessionRevision(sessionPath),
+		state,
+		notification,
+	);
 }
 
 /**
@@ -318,8 +350,16 @@ export async function handleChatRoutes(
 		recordCurrentSessionChannel,
 		maybeAutoGenerateTopic,
 		parseSessionFile,
+		parseSessionFileAsync,
+		parseSessionSummaryAsync,
 		sessionRevision,
+		sessionRevisionAsync,
 	} = ctx;
+
+	const resolveParsedSession = (filePath: string) =>
+		parseSessionFileAsync ? parseSessionFileAsync(filePath) : Promise.resolve(parseSessionFile(filePath));
+	const resolveSessionRevision = (filePath: string) =>
+		sessionRevisionAsync ? sessionRevisionAsync(filePath) : Promise.resolve(sessionRevision(filePath));
 
 	// --- Chat API ---
 	if (method === "POST" && url === "/api/chat") {
@@ -338,8 +378,8 @@ export async function handleChatRoutes(
 		const imageSessionId = requestedSessionId || getCurrentSessionId();
 		const imageWorkspaceId = workspaceRegistry.getSessionWorkspaceId(imageSessionId);
 		const imageWorkspaceRoot = workspaceRegistry.resolveWorkspaceDir(imageWorkspaceId) ?? paths.workspaceDir;
-		const imagePaths = persistInlineImages(images, imageWorkspaceRoot);
-						recordWorkspaceFileAccess(dataDir, {
+		const imagePaths = await persistInlineImagesAsync(images, imageWorkspaceRoot);
+		recordWorkspaceFileAccess(dataDir, {
 			sessionId: imageSessionId,
 			workspaceId: imageWorkspaceId,
 			workspaceRoot: imageWorkspaceRoot,
@@ -356,7 +396,7 @@ export async function handleChatRoutes(
 		// persisted prompt text stays untouched (pi-runner appends the block
 		// via transformContext only).
 		const parsedAttachments = parseChatAttachments(body.attachments);
-		const attachments = parsedAttachments ? validateChatAttachments(parsedAttachments, imageWorkspaceRoot) : null;
+		const attachments = parsedAttachments ? await validateChatAttachmentsAsync(parsedAttachments, imageWorkspaceRoot) : null;
 		const attachmentContext = attachments ? buildAttachmentContext(attachments) : "";
 		if (attachments) {
 			recordSessionAttachments(dataDir, imageSessionId, {
@@ -377,7 +417,7 @@ export async function handleChatRoutes(
 		try {
 			if (requestedSessionId) {
 				const sessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
-				if (sessionPath && existsSync(sessionPath)) {
+				if (sessionPath && (await fileExistsAsync(sessionPath))) {
 					output = await runPromptInSession(sessionPath, prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
 				} else {
 					output = await runPromptSerialized(prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
@@ -561,7 +601,13 @@ export async function handleChatRoutes(
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
 		if (state.terminalEventPublished && !ended) finishResponse();
-		res.on("close", () => { clearInterval(eventsHeartbeat); unsub(); });
+		const cleanupEvents = () => {
+			ended = true;
+			clearInterval(eventsHeartbeat);
+			unsub();
+		};
+		res.on("close", cleanupEvents);
+		res.on("error", cleanupEvents);
 		return true;
 	}
 
@@ -588,7 +634,7 @@ export async function handleChatRoutes(
 			releaseQueueFromQuestionBlockedTurn(requestedSessionId);
 		}
 		const targetSessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
-		if (!targetSessionPath || !existsSync(targetSessionPath)) {
+		if (!targetSessionPath || !(await fileExistsAsync(targetSessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -605,7 +651,7 @@ export async function handleChatRoutes(
 			.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
 		// Persist inline images to the workspace so file-path tools (ocr_image,
 		// parse_document) can read them when the chat model can't see images.
-		const imagePaths = persistInlineImages(images, streamWorkspaceRoot);
+		const imagePaths = await persistInlineImagesAsync(images, streamWorkspaceRoot);
 		recordWorkspaceFileAccess(dataDir, {
 			sessionId: requestedSessionId,
 			workspaceId: streamWorkspaceId,
@@ -623,10 +669,15 @@ export async function handleChatRoutes(
 		// appended via transformContext while the persisted prompt stays raw.
 		const parsedStreamAttachments = parseChatAttachments(body.attachments);
 		const streamAttachments = parsedStreamAttachments
-			? validateChatAttachments(parsedStreamAttachments, streamWorkspaceRoot)
+			? await validateChatAttachmentsAsync(parsedStreamAttachments, streamWorkspaceRoot)
 			: null;
 		const attachmentContext = streamAttachments ? buildAttachmentContext(streamAttachments) : "";
-		const baseline = readSessionBaseline(parseSessionFile, sessionRevision, targetSessionPath);
+		const baseline = await readSessionBaselineAsync({
+			parseSessionFile,
+			parseSessionSummaryAsync,
+			sessionRevision,
+			sessionRevisionAsync,
+		}, targetSessionPath);
 		let state: SessionStreamState;
 		try {
 			state = streamRegistry.createTurn({
@@ -723,11 +774,13 @@ export async function handleChatRoutes(
 			res.write(`data: ${JSON.stringify(envelope)}\n\n`);
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
-		res.on("close", () => {
+		const cleanupStreamResponse = () => {
 			disconnected = true;
 			clearInterval(heartbeatInterval);
 			unsubscribeResponse();
-		});
+		};
+		res.on("close", cleanupStreamResponse);
+		res.on("error", cleanupStreamResponse);
 
 		let workspaceChangeMonitor: ReturnType<typeof createWorkspaceChangeMonitor> = null;
 		const closeWorkspaceChangeMonitor = () => workspaceChangeMonitor?.close();
@@ -869,11 +922,18 @@ export async function handleChatRoutes(
 					} else if (!manualCompaction && outcome.type !== "completed") {
 						persistPendingUserTurn(state.sessionId);
 					}
+					// Parse the session file once and reuse the parsed messages for both
+					// persistence confirmation and trace sidecar attribution.
+					const needsParseAfterTurn = !manualCompaction || outcome.type === "completed";
+					const [parsedAfterTurn, revisionAfterTurn] = await Promise.all([
+						needsParseAfterTurn ? resolveParsedSession(targetSessionPath) : Promise.resolve(null),
+						resolveSessionRevision(targetSessionPath),
+					]);
 					const persistence = manualCompaction && outcome.type === "completed"
-						? confirmCompactionPersistence(parseSessionFile, sessionRevision, state, targetSessionPath, outcome.fullText)
+						? evaluateCompactionPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome.fullText)
 						: manualCompaction
-							? { persisted: false, finalSessionRevision: sessionRevision(targetSessionPath) }
-							: confirmTurnPersistence(parseSessionFile, sessionRevision, state, targetSessionPath, outcome);
+							? { persisted: false, finalSessionRevision: revisionAfterTurn }
+							: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome);
 					questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
 					permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
 					closeWorkspaceChangeMonitor();
@@ -901,7 +961,7 @@ export async function handleChatRoutes(
 					// messages can distinguish a normal completion from an abort or error.
 					if (persistence.persisted && state.history.length > 0) {
 						try {
-							const persistedMessages = parseSessionFile(targetSessionPath)?.messages ?? [];
+							const persistedMessages = parsedAfterTurn?.messages ?? [];
 							const assistantIndex = manualCompaction ? persistedMessages.length - 1 : state.baselineMessageCount + 1;
 							const assistantMessage = persistedMessages[assistantIndex];
 							recordSessionTrace(dataDir, state.sessionId, {

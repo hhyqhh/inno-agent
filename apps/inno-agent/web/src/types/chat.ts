@@ -27,6 +27,9 @@ export interface ChatMessage {
 	/** Backend/model error surfaced for this turn (e.g. HTTP 413 over-long context). */
 	error?: string;
 	turnId?: string;
+	/** Client-stable React key preserved when an optimistic user message is
+	 * replaced by its server-persisted canonical record with a new timestamp. */
+	renderKey?: string;
 	transient?: boolean;
 	complete?: boolean;
 }

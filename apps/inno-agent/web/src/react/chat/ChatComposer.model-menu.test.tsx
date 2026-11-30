@@ -13,6 +13,10 @@ const model: InnoModelInfo = {
 	id: "test-model", name: "Test model", provider: "test", reasoning: false,
 	input: ["text"], contextWindow: 4096, maxTokens: 1024,
 };
+const thinkingModel: InnoModelInfo = {
+	...model, id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true,
+	thinkingLevels: ["off", "low", "high", "xhigh"], thinkingLabels: { xhigh: "max" },
+};
 function props(): ChatComposerProps {
 	return {
 		inputRef: createRef(), fileInputRef: createRef(), imageInputRef: createRef(),
@@ -32,7 +36,7 @@ function props(): ChatComposerProps {
 	};
 }
 
-describe("ChatComposer portaled model menu", () => {
+describe("ChatComposer portaled model panel", () => {
 	it("inserts a newline without asking the browser to scroll the page on focus", () => {
 		const p = props();
 		render(<ChatComposer {...p} modelPickerOpen={false} />);
@@ -46,21 +50,23 @@ describe("ChatComposer portaled model menu", () => {
 
 	it("escapes the composer's overflow clipping parent", () => {
 		const { container } = render(<div style={{ overflow: "auto", height: 40 }}><ChatComposer {...props()} /></div>);
-		const menu = screen.getByRole("menu", { name: "chat.selectModel" });
-		expect(document.body.contains(menu)).toBe(true);
-		expect(menu.closest("[data-radix-popper-content-wrapper]")).not.toBeNull();
-		expect(container.contains(menu)).toBe(false);
+		const list = screen.getByRole("listbox", { name: "chat.selectModel" });
+		expect(document.body.contains(list)).toBe(true);
+		expect(list.closest("[data-radix-popper-content-wrapper]")).not.toBeNull();
+		expect(container.contains(list)).toBe(false);
 	});
 
-	it("does not dismiss before a portaled option can be selected", () => {
+	it("keeps the panel open after a pick so the thinking level can follow", () => {
 		const p = props();
 		render(<ChatComposer {...p} />);
-		const option = screen.getByRole("menuitemradio", { name: "Test model" });
+		const option = screen.getByRole("option", { name: "Test model" });
 		fireEvent.pointerDown(option);
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
 		fireEvent.click(option);
 		expect(p.onModelSelect).toHaveBeenCalledWith(model);
-		fireEvent.click(screen.getByRole("menuitem", { name: "chat.manageModels" }));
+		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
+		expect(screen.getByRole("listbox", { name: "chat.selectModel" })).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "chat.manageModels" }));
 		expect(p.onOpenModelSettings).toHaveBeenCalledTimes(1);
 	});
 
@@ -77,33 +83,133 @@ describe("ChatComposer portaled model menu", () => {
 		}
 		const { container } = render(<ControlledComposer />);
 		const trigger = () => container.querySelector<HTMLButtonElement>(".inno-composer-model-trigger")!;
-		fireEvent.pointerDown(trigger(), { button: 0, pointerType: "mouse" });
+		fireEvent.click(trigger());
 		expect(p.onToggleModelPicker).toHaveBeenCalledTimes(1);
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
-		fireEvent.pointerDown(container.querySelector(".inno-composer-textarea")!, { button: 0, pointerType: "mouse" });
-		expect(p.onCloseModelPicker).toHaveBeenCalledTimes(1);
-		fireEvent.pointerDown(trigger(), { button: 0, pointerType: "mouse" });
+		// A popover defers an outside press to the click, so the same click still reaches its target.
+		const outside = container.querySelector(".inno-composer-textarea")!;
+		fireEvent.pointerDown(outside, { button: 0, pointerType: "mouse" });
+		fireEvent.click(outside);
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
-		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+		expect(p.onCloseModelPicker).toHaveBeenCalledTimes(1);
+		fireEvent.click(trigger());
+		await new Promise((resolve) => window.setTimeout(resolve, 0));
+		fireEvent.keyDown(document, { key: "Escape" });
 		expect(p.onCloseModelPicker).toHaveBeenCalledTimes(2);
 	});
 
 	it("removes the portal and dismissal listeners when closed", () => {
 		const p = props();
-		const { rerender } = render(<ChatComposer {...p} />);
+		const { rerender, container } = render(<ChatComposer {...p} />);
 		rerender(<ChatComposer {...p} modelPickerOpen={false} />);
-		expect(screen.queryByRole("menu")).toBeNull();
-		fireEvent.pointerDown(document.body);
+		expect(screen.queryByRole("listbox")).toBeNull();
+		fireEvent.pointerDown(document.body, { button: 0, pointerType: "mouse" });
+		fireEvent.click(document.body);
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
+		expect(container).toBeTruthy();
 	});
 
-	it("does not open an empty menu or allow model changes while sending", () => {
+	it("does not open an empty panel or allow model changes while sending", () => {
 		const p = props();
 		const { rerender } = render(<ChatComposer {...p} modelOptions={[]} />);
-		expect(screen.queryByRole("menu")).toBeNull();
+		expect(screen.queryByRole("listbox")).toBeNull();
 		rerender(<ChatComposer {...p} chatIsSending />);
-		fireEvent.click(screen.getByRole("menuitemradio", { name: "Test model" }));
+		fireEvent.click(screen.getByRole("option", { name: "Test model" }));
 		expect(p.onModelSelect).not.toHaveBeenCalled();
+	});
+});
+
+describe("ChatComposer thinking-level slider", () => {
+	function setup(overrides: Partial<ChatComposerProps> = {}) {
+		const p = props();
+		const ui = (
+			<ChatComposer
+				{...p}
+				modelOptions={[thinkingModel]}
+				currentModel={thinkingModel}
+				modelState={{ ...p.modelState, models: [thinkingModel], defaultModel: thinkingModel.id, activeThinkingLevel: "high" }}
+				{...overrides}
+			/>
+		);
+		return ui;
+	}
+
+	it("shows no thinking section for a model that does not reason", () => {
+		render(<ChatComposer {...props()} />);
+		expect(screen.queryByTestId("composer-thinking")).toBeNull();
+	});
+
+	it("names the slider after the session level until the model has one of its own", () => {
+		render(setup());
+		const slider = screen.getByRole("slider", { name: "chat.thinkingLevel" });
+		expect(slider.getAttribute("aria-valuetext")).toBe("settings.thinking.levels.high");
+		// One dot per supported stop, and the top stop is named after the depth DeepSeek applies.
+		expect(document.querySelectorAll(".inno-ui-slider__stop")).toHaveLength(4);
+		expect(screen.getByText("chat.thinkingLevel")).toBeTruthy();
+	});
+
+	it("updates the thinking label live while dragging and marks max stop before commit", () => {
+		const onThinkingLevelChange = vi.fn();
+		render(setup({ onThinkingLevelChange }));
+		const slider = screen.getByRole("slider", { name: "chat.thinkingLevel" });
+		const valueEl = screen.getByTestId("composer-thinking-value");
+		const rollingTitle = () => valueEl.querySelector(".inno-ui-rolling-label")?.getAttribute("title");
+		expect(rollingTitle()).toBe("settings.thinking.levels.high");
+		expect(valueEl.getAttribute("data-max")).toBeNull();
+
+		fireEvent.change(slider, { target: { value: "3" } });
+		expect(rollingTitle()).toBe("settings.thinking.levels.max");
+		expect(valueEl.getAttribute("data-max")).toBe("true");
+		expect(onThinkingLevelChange).not.toHaveBeenCalled();
+
+		fireEvent.change(slider, { target: { value: "0" } });
+		expect(rollingTitle()).toBe("settings.thinking.levels.off");
+		expect(valueEl.getAttribute("data-max")).toBeNull();
+		expect(onThinkingLevelChange).not.toHaveBeenCalled();
+
+		fireEvent.pointerUp(slider);
+		expect(onThinkingLevelChange).toHaveBeenCalledExactlyOnceWith("off");
+	});
+
+	it("commits a dragged stop as the chat level", () => {
+		const onThinkingLevelChange = vi.fn();
+		render(setup({ onThinkingLevelChange }));
+		const slider = screen.getByRole("slider", { name: "chat.thinkingLevel" });
+		fireEvent.change(slider, { target: { value: "1" } });
+		fireEvent.pointerUp(slider);
+		expect(onThinkingLevelChange).toHaveBeenCalledExactlyOnceWith("low");
+	});
+
+	it("clears the chat level when the thumb lands back on the model's default level", () => {
+		const onThinkingLevelChange = vi.fn();
+		render(setup({ onThinkingLevelChange, currentModel: { ...thinkingModel, chatThinkingLevel: "low", thinkingLevel: "high" } }));
+		const slider = screen.getByRole("slider", { name: "chat.thinkingLevel" });
+		expect(slider.getAttribute("aria-valuetext")).toBe("settings.thinking.levels.low");
+		fireEvent.change(slider, { target: { value: "2" } });
+		fireEvent.pointerUp(slider);
+		expect(onThinkingLevelChange).toHaveBeenCalledExactlyOnceWith(null);
+	});
+
+	it("disables the slider while a level is being saved without dimming its visual state", () => {
+		render(setup({ modelState: { ...props().modelState, models: [thinkingModel], defaultModel: thinkingModel.id, activeThinkingLevel: "xhigh", isSavingThinkingLevel: true } }));
+		expect(screen.getByRole("slider", { name: "chat.thinkingLevel" }).getAttribute("aria-disabled")).toBe("true");
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-disabled")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBe("true");
+		expect(screen.getByTestId("composer-thinking-value").getAttribute("data-max")).toBe("true");
+	});
+
+	it("guards duplicate model clicks while saving without dimming options or the slider", () => {
+		const onModelSelect = vi.fn();
+		render(setup({
+			onModelSelect,
+			modelState: { ...props().modelState, models: [thinkingModel], defaultModel: thinkingModel.id, activeThinkingLevel: "xhigh", isSavingModel: true },
+		}));
+		const option = screen.getByRole("option", { name: "DeepSeek Flash" });
+		expect(option.getAttribute("aria-disabled")).toBeNull();
+		fireEvent.click(option);
+		expect(onModelSelect).not.toHaveBeenCalled();
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-disabled")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBe("true");
 	});
 });

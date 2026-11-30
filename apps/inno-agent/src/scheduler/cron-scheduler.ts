@@ -41,7 +41,7 @@ export class CronScheduler {
 	}
 
 	private async tick(): Promise<void> {
-		const jobs = this.jobStore.list();
+		const jobs = await this.jobStore.listAsync();
 		const now = new Date();
 
 		for (const job of jobs) {

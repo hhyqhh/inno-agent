@@ -2,7 +2,7 @@
  * package stays in the engine; the host owns workspace persistence and guards. */
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Download, Save, X } from "lucide-react";
+import { AlertTriangle, Check, Download, Save, X } from "lucide-react";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
 import { DocxEditor, type DocxEditorRef } from "@docx-editor.dev/react";
 import type { DocumentChange, EditorFontError } from "@docx-editor.dev/core/contracts/editor";
@@ -13,7 +13,7 @@ import { loadWordEditorFonts } from "./word-editor-fonts.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { themeStore } from "../../stores/theme-store.js";
-import { Button, Dialog, Spinner } from "../ui/index.js";
+import { Button, ConfirmCard, Dialog, PromptButton, Spinner } from "../ui/index.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -221,7 +221,34 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 			/> : null}
 			{loading && !error ? <div role="status" className="inno-word-loading"><Spinner size={18} />{t("wordEditor.loading")}</div> : null}
 			</div>
-			{confirmClose ? <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}><div className="inno-word-confirm-card flex flex-col gap-5 p-6"><div><h2 className="text-base font-medium">{t("wordEditor.closeTitle")}</h2><p className="mt-2 text-sm text-[var(--inno-text-muted)]">{t("wordEditor.closeMessage")}</p></div><div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={saving} onClick={() => setConfirmClose(false)}>{t("wordEditor.continueEditing")}</Button><Button size="sm" disabled={saving} onClick={onClose}>{t("wordEditor.discard")}</Button><Button variant="primary" size="sm" disabled={saving} onClick={() => { void save().then((clean) => { if (clean) onClose(); else setConfirmClose(false); }); }}>{saving ? <Spinner size={14} /> : <Save size={14} />}{t("wordEditor.saveAndClose")}</Button></div></div></Dialog> : null}
+			{confirmClose ? (
+				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}>
+					<ConfirmCard
+						className="inno-word-confirm-card"
+						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
+						title={t("wordEditor.closeTitle")}
+						description={t("wordEditor.closeMessage")}
+						actions={
+							<>
+								<PromptButton variant="secondary" disabled={saving} onClick={() => setConfirmClose(false)}>
+									{t("wordEditor.continueEditing")}
+								</PromptButton>
+								<PromptButton variant="secondary" disabled={saving} onClick={onClose}>
+									{t("wordEditor.discard")}
+								</PromptButton>
+								<PromptButton
+									variant="primary"
+									disabled={saving}
+									onClick={() => { void save().then((clean) => { if (clean) onClose(); else setConfirmClose(false); }); }}
+								>
+									{saving ? <Spinner size={14} /> : <Save size={14} />}
+									{t("wordEditor.saveAndClose")}
+								</PromptButton>
+							</>
+						}
+					/>
+				</Dialog>
+			) : null}
 		</section>;
 }));
 

@@ -9,6 +9,7 @@
 import { findCatalogModel } from "./model-catalog.js";
 
 export interface ModelMetadata {
+	recommendedName?: string;
 	contextWindow: number;
 	maxTokens: number;
 	reasoning: boolean;
@@ -54,9 +55,13 @@ const RULES: ModelMetaRule[] = [
 	{ pattern: /qwen-long/i, contextWindow: 10000000, maxTokens: 8192 },
 	{ pattern: /qwen/i, contextWindow: 131072, maxTokens: 8192 },
 	// Common western families (for custom gateways)
+	{ pattern: /claude-(?:opus|sonnet|haiku|fable|mythos)-[45]|claude-3[.-]7/i, contextWindow: 200000, maxTokens: 64000, reasoning: true, supportsImages: true },
 	{ pattern: /claude/i, contextWindow: 200000, maxTokens: 64000, supportsImages: true },
-	{ pattern: /gpt-5|gpt-4\.1|gpt-4o/i, contextWindow: 128000, maxTokens: 16384, supportsImages: true },
+	{ pattern: /gpt-[56]|(?:^|\/)o[134](?:-|$)/i, contextWindow: 256000, maxTokens: 65536, reasoning: true, supportsImages: true },
+	{ pattern: /gpt-4\.1|gpt-4o/i, contextWindow: 128000, maxTokens: 16384, supportsImages: true },
+	{ pattern: /gemini-(?:[34]|2\.5)/i, contextWindow: 1000000, maxTokens: 65536, reasoning: true, supportsImages: true },
 	{ pattern: /gemini/i, contextWindow: 1000000, maxTokens: 65536, supportsImages: true },
+	{ pattern: /grok-4/i, contextWindow: 256000, maxTokens: 32768, reasoning: true, supportsImages: true },
 ];
 
 export const DEFAULT_MODEL_METADATA: ModelMetadata = {
@@ -72,6 +77,7 @@ export function inferModelMetadata(modelId: string, providerId?: string): ModelM
 	const known = findCatalogModel(modelId, providerId);
 	if (known) {
 		return {
+			recommendedName: known.name,
 			contextWindow: known.contextWindow,
 			maxTokens: known.maxTokens,
 			reasoning: known.reasoning,

@@ -7,7 +7,11 @@
 .inno-popover-surface {
 	border: 1px solid var(--inno-border);
 	border-radius: 12px;
-	background: var(--inno-surface-raised);
+	/* Menus and popovers take the page color: white in light, the theme's own
+	   dark base in dark (not pure black). Border and shadow separate the layer
+	   from the page. `--inno-surface-raised` stays with cards, chips and
+	   tooltips, which keep their lighter raised tone. */
+	background: var(--inno-background);
 	box-shadow: var(--inno-shadow-soft);
 	color: var(--inno-text);
 	animation: inno-popover-enter var(--inno-dur-ui) var(--inno-ease-out);
@@ -223,10 +227,10 @@
 }
 
 .inno-ui-menu-choice {
-	min-height: 48px;
+	min-height: 46px;
 	align-items: flex-start;
-	gap: 8px;
-	padding: 7px 8px;
+	gap: 9px;
+	padding: 6px 10px;
 }
 
 .inno-ui-menu-choice-icon {
@@ -236,7 +240,6 @@
 	flex: 0 0 auto;
 	align-items: center;
 	justify-content: center;
-	margin-top: 1px;
 	color: var(--inno-text-subtle);
 }
 
@@ -249,14 +252,14 @@
 }
 
 .inno-ui-menu-choice-label {
-	font-size: 12px;
-	font-weight: 500;
-	line-height: 16px;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
 }
 
 .inno-ui-menu-choice-description {
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: 11.5px;
 	line-height: 1.45;
 }
 
@@ -392,11 +395,13 @@
 }
 
 .inno-ui-searchable-select-option {
-	min-height: 36px;
+	min-height: 34px;
 	flex: 0 0 auto;
-	padding: 6px 8px;
-	font-size: 12px;
-	line-height: 16px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
 	text-align: left;
 	outline: none;
 }
@@ -437,7 +442,7 @@
 .inno-ui-searchable-select-label {
 	min-width: 0;
 	overflow: hidden;
-	font-weight: 500;
+	font-weight: var(--inno-font-weight-regular);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -488,10 +493,12 @@
 }
 
 .inno-ui-searchable-select-action {
-	min-height: 36px;
+	min-height: 34px;
 	flex: 0 0 auto;
-	padding: 6px 8px;
-	font-size: 12px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
 

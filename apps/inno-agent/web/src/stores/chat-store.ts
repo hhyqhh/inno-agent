@@ -66,10 +66,20 @@ function mergeCanonicalMessages(previous: ChatMessage[], incoming: ChatMessage[]
 		}
 	}
 	return incoming.map((message, index) => {
-		const normalized: ChatMessage = { ...message, complete: true, transient: false };
-		const candidate = normalized.entryId
-			? byEntryId.get(normalized.entryId)
-			: (isSettledCanonicalMessage(previous[index]) ? previous[index] : undefined);
+		const prevAtIndex = previous[index];
+		const candidate = message.entryId
+			? byEntryId.get(message.entryId)
+			: (isSettledCanonicalMessage(prevAtIndex) ? prevAtIndex : undefined);
+		const inheritedRenderKey = candidate?.renderKey
+			?? (prevAtIndex?.renderKey && prevAtIndex.transient && prevAtIndex.role === message.role
+				? prevAtIndex.renderKey
+				: undefined);
+		const normalized: ChatMessage = {
+			...message,
+			...(inheritedRenderKey ? { renderKey: inheritedRenderKey } : {}),
+			complete: true,
+			transient: false,
+		};
 		if (candidate && valuesStructurallyEqual({ ...candidate, complete: true, transient: false }, normalized)) {
 			return candidate;
 		}
@@ -281,10 +291,12 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.retryInputBySession.set(targetSessionId, { prompt, images, attachments });
 		this.lastUserPrompt = prompt;
 		this.lastImages = images;
+		const clientRequestId = createClientRequestId();
 		this.messages = [...this.messages, {
 			role: "user",
 			content: prompt,
 			timestamp: Date.now(),
+			renderKey: `client:${clientRequestId}`,
 			images: images?.map(({ data, mimeType }) => ({
 				previewUrl: `data:${mimeType};base64,${data}`,
 				mimeType,
@@ -300,7 +312,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const controller = new AbortController();
 		const owner: ActiveStreamOwner = {
 			sessionId: targetSessionId,
-			clientRequestId: createClientRequestId(),
+			clientRequestId,
 			turnId: null,
 			generation: ++this.ownerGeneration,
 			controller,

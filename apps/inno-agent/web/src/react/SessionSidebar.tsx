@@ -18,6 +18,8 @@ import {
 	Tooltip,
 	SegmentedControl,
 	ResizeHandle,
+	promptAlert,
+	promptConfirm,
 	type ResizePoint,
 } from "./ui/index.js";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -862,28 +864,40 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		void (async () => {
 			try {
 				const result = await exportSessionShowcase(session.id);
-				window.alert(t("sessions.exportShowcaseDone", { title: result.title, dir: result.casesDir }));
+				await promptAlert({
+					message: t("sessions.exportShowcaseDone", { title: result.title, dir: result.casesDir }),
+					variant: "success",
+				});
 			} catch (err) {
-				window.alert(t("sessions.exportShowcaseFailed", { message: err instanceof Error ? err.message : String(err) }));
+				await promptAlert({
+					message: t("sessions.exportShowcaseFailed", { message: err instanceof Error ? err.message : String(err) }),
+					danger: true,
+				});
 			}
 		})();
 	}, [t]);
 
 	const handleDelete = useCallback((session: SessionMeta) => {
-		const confirmed = typeof window === "undefined" ? true : window.confirm(t("sidebar.confirmDeleteSession", { name: session.name }));
-		if (!confirmed) return;
-		setPinnedSessionIds((current) => {
-			if (!current.has(session.id)) return current;
-			const next = new Set(current);
-			next.delete(session.id);
-			try {
-				window.localStorage.setItem(PINNED_SESSIONS_STORAGE_KEY, JSON.stringify([...next]));
-			} catch {
-				// The session is still removed from the in-memory pin list.
-			}
-			return next;
-		});
-		void sessionsStore.deleteSession(session.id);
+		void (async () => {
+			const confirmed = await promptConfirm({
+				message: t("sidebar.confirmDeleteSession", { name: session.name }),
+				confirmLabel: t("common.delete", "删除"),
+				danger: true,
+			});
+			if (!confirmed) return;
+			setPinnedSessionIds((current) => {
+				if (!current.has(session.id)) return current;
+				const next = new Set(current);
+				next.delete(session.id);
+				try {
+					window.localStorage.setItem(PINNED_SESSIONS_STORAGE_KEY, JSON.stringify([...next]));
+				} catch {
+					// The session is still removed from the in-memory pin list.
+				}
+				return next;
+			});
+			void sessionsStore.deleteSession(session.id);
+		})();
 	}, [t]);
 
 	const toggleGroup = useCallback((key: string) => {
@@ -915,12 +929,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		const detail = group.sessions.length > 0
 			? t("sidebar.deleteWsWithSessions", { count: group.sessions.length })
 			: t("sidebar.deleteWsEmpty");
-		const confirmed = typeof window === "undefined" ? true : window.confirm(
-			t("sidebar.confirmDeleteWorkspace", { name: group.name, detail }),
-		);
-		if (!confirmed) return;
-		if (pinnedWorkspaceIds.includes(group.id)) togglePinnedWorkspace(group.id);
 		void (async () => {
+			const confirmed = await promptConfirm({
+				message: t("sidebar.confirmDeleteWorkspace", { name: group.name, detail }),
+				confirmLabel: t("common.delete", "删除"),
+				danger: true,
+			});
+			if (!confirmed) return;
+			if (pinnedWorkspaceIds.includes(group.id)) togglePinnedWorkspace(group.id);
 			await workspacesStore.remove(group.id);
 			await Promise.all([workspacesStore.load(), sessionsStore.refresh()]);
 		})();

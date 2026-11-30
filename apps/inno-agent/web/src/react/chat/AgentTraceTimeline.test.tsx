@@ -266,6 +266,16 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("因其他原因中断");
 	});
 
+	it("shows user-paused header even when aborted before any thinking or text step", () => {
+		render(
+			<AgentTraceTimeline
+				steps={[]}
+				terminalState={{ status: "aborted", reason: "Stopped by user" }}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("用户主动暂停");
+	});
+
 	it("marks a trace without a terminal event as incomplete", () => {
 		render(
 			<AgentTraceTimeline

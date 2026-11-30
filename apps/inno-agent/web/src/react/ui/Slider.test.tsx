@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { useState } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Slider } from "./Slider.js";
+
+afterEach(cleanup);
+
+const options = [
+	{ value: "off", label: "Off" },
+	{ value: "low", label: "Low" },
+	{ value: "high", label: "High" },
+] as const;
+type Level = (typeof options)[number]["value"];
+
+function Harness({ disabled = false, onValueChange = () => undefined }: { disabled?: boolean; onValueChange?: (level: Level) => void }) {
+	const [value, setValue] = useState<Level>("low");
+	return (
+		<>
+			<Slider
+				aria-label="Thinking level"
+				options={options}
+				value={value}
+				disabled={disabled}
+				onValueChange={onValueChange}
+				onValueCommit={setValue}
+			/>
+			<output data-testid="value">{value}</output>
+		</>
+	);
+}
+
+const range = () => screen.getByRole("slider", { name: "Thinking level" }) as HTMLInputElement;
+
+describe("Slider", () => {
+	it("names the current stop for assistive tech and draws one dot per stop", () => {
+		render(<Harness />);
+		expect(range().getAttribute("aria-valuetext")).toBe("Low");
+		expect(document.querySelectorAll(".inno-ui-slider__stop")).toHaveLength(3);
+		// The top stop alone shows the gradient and the drifting bubbles.
+		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBeNull();
+	});
+
+	it("previews while the thumb moves and commits only when the gesture ends", () => {
+		const preview = vi.fn();
+		render(<Harness onValueChange={preview} />);
+		fireEvent.change(range(), { target: { value: "2" } });
+		expect(preview).toHaveBeenCalledExactlyOnceWith("high");
+		// The thumb holds the dragged position so it does not snap back while the save is pending.
+		expect(range().getAttribute("aria-valuetext")).toBe("High");
+		expect(screen.getByTestId("value").textContent).toBe("low");
+
+		fireEvent.pointerUp(range());
+		expect(screen.getByTestId("value").textContent).toBe("high");
+	});
+
+	it("commits a keyboard move on key release, including back to the first stop", () => {
+		render(<Harness />);
+		fireEvent.change(range(), { target: { value: "2" } });
+		fireEvent.keyUp(range(), { key: "End" });
+		expect(screen.getByTestId("value").textContent).toBe("high");
+		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBe("true");
+		fireEvent.change(range(), { target: { value: "0" } });
+		fireEvent.keyUp(range(), { key: "Home" });
+		expect(screen.getByTestId("value").textContent).toBe("off");
+		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__bubbles")).toBeNull();
+	});
+
+	it("does not commit when the thumb is released on the stop it started from", () => {
+		render(<Harness />);
+		fireEvent.pointerUp(range());
+		expect(screen.getByTestId("value").textContent).toBe("low");
+	});
+
+	it("collapses the fill at the leftmost stop so nothing bleeds behind the thumb", () => {
+		render(<Harness />);
+		fireEvent.change(range(), { target: { value: "0" } });
+		const fill = document.querySelector<HTMLElement>(".inno-ui-slider__fill");
+		expect(fill?.getAttribute("data-empty")).toBe("true");
+		expect(fill?.style.width).toBe("0px");
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBeNull();
+	});
+
+	it("keeps the visual layer mounted and avoids falling back to index 0 when options change", () => {
+		const { rerender } = render(
+			<Slider
+				aria-label="Thinking level"
+				options={[
+					{ value: "off", label: "Off" },
+					{ value: "low", label: "Low" },
+					{ value: "high", label: "High" },
+					{ value: "xhigh", label: "Max" },
+				]}
+				value="high"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		const visualBefore = document.querySelector(".inno-ui-slider__visual");
+		// Simulate an in-flight preview that does not exist in the next model's stops.
+		fireEvent.change(range(), { target: { value: "2" } });
+		rerender(
+			<Slider
+				aria-label="Thinking level"
+				options={[
+					{ value: "off", label: "Off" },
+					{ value: "low", label: "Low" },
+					{ value: "medium", label: "Medium" },
+					{ value: "xhigh", label: "Max" },
+				]}
+				value="medium"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		expect(document.querySelector(".inno-ui-slider__visual")).toBe(visualBefore);
+		expect(range().value).toBe("2");
+		expect(range().getAttribute("aria-valuetext")).toBe("Medium");
+	});
+
+	it("stays inert while disabled", () => {
+		render(<Harness disabled />);
+		const input = range();
+		expect(input.getAttribute("aria-disabled")).toBe("true");
+		// The press is cancelled so the native range cannot move, yet it still bubbles to let an open popover dismiss.
+		const event = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+		input.dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(true);
+		fireEvent.change(input, { target: { value: "2" } });
+		fireEvent.pointerUp(input);
+		expect(screen.getByTestId("value").textContent).toBe("low");
+		expect(document.querySelector(".inno-ui-slider__bubbles")).toBeNull();
+	});
+});

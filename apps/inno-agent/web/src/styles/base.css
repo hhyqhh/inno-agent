@@ -108,6 +108,12 @@
 	--inno-warning-border: color-mix(in srgb, var(--inno-warning) 22%, transparent);
 	--inno-focus-border: var(--inno-border-strong);
 
+	/* Slider — a brand-blue fill with a white thumb and stops. The dark theme
+	   deepens the fill so white stays readable on it. */
+	--inno-slider-fill: var(--inno-accent);
+	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-thumb: #ffffff;
+
 	color: var(--inno-text);
 	background: var(--inno-background);
 	font-synthesis-weight: none;
@@ -226,3 +232,17 @@ select:focus-visible {
 	overflow-wrap: anywhere;
 }
 
+
+/* Provider brand marks. Marks that follow the text color ship a dark-theme
+   twin; show the one matching the theme. Colored marks have no twin. */
+.inno-vendor-icon-dark {
+	display: none;
+}
+
+[data-theme="dark"] .inno-vendor-icon-light {
+	display: none;
+}
+
+[data-theme="dark"] .inno-vendor-icon-dark {
+	display: inline-block;
+}

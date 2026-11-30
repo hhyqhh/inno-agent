@@ -8,14 +8,53 @@ export function parseThinkingLevel(value: unknown): ModelThinkingLevel | undefin
 	return value as ModelThinkingLevel;
 }
 
+/** The two per-model levels. `thinkingLevel` is the model's default; `chatThinkingLevel` is what conversation turns use. */
+export interface ThinkingPreference {
+	chat?: ModelThinkingLevel;
+	default?: ModelThinkingLevel;
+}
+
+export type ThinkingPurpose = keyof ThinkingPreference;
+
+type ThinkingConfigLike = {
+	providers: Record<string, { models: ReadonlyArray<{ id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel; chatThinkingLevel?: ModelThinkingLevel }> }>
+};
+
+/**
+ * A model's configured levels. Undefined when the model does not reason at
+ * all; a missing chat level falls back to the default level so existing
+ * configs keep their behavior.
+ */
+export function thinkingPreferenceFor(config: ThinkingConfigLike, model: Pick<Model<any>, "provider" | "id">): ThinkingPreference | undefined {
+	const configured = config.providers[model.provider]?.models.find(m => m.id === model.id);
+	if (!configured?.reasoning) return undefined;
+	return { chat: configured.chatThinkingLevel ?? configured.thinkingLevel, default: configured.thinkingLevel };
+}
+
+export function resolveChatThinkingLevel(config: ThinkingConfigLike, model: Pick<Model<any>, "provider" | "id">): ModelThinkingLevel | undefined {
+	return thinkingPreferenceFor(config, model)?.chat;
+}
+
+export function resolveDefaultThinkingLevel(config: ThinkingConfigLike, model: Pick<Model<any>, "provider" | "id">): ModelThinkingLevel | undefined {
+	return thinkingPreferenceFor(config, model)?.default;
+}
+
 // Like the agent's ConfigHolder, this resolver is process-local. The callback
 // reads live config after provider edits; no keys or copied config are stored.
-let resolvePreference: (model: Pick<Model<any>, "provider" | "id">) => ModelThinkingLevel | undefined = () => undefined;
+let resolvePreference: (model: Pick<Model<any>, "provider" | "id">) => ThinkingPreference | undefined = () => undefined;
 export function setThinkingLevelResolver(resolver: typeof resolvePreference): void { resolvePreference = resolver; }
-export function getConfiguredThinkingLevel(model: Pick<Model<any>, "provider" | "id">): ModelThinkingLevel | undefined { return resolvePreference(model); }
 
-/** SDK hides extended levels on unknown custom models unless explicitly mapped.
- * A manual choice opts into that value; it is NOT capability detection. */
+/** Configured level of a model for one purpose, read through the live-config resolver. */
+export function getConfiguredThinkingLevel(model: Pick<Model<any>, "provider" | "id">, purpose: ThinkingPurpose = "default"): ModelThinkingLevel | undefined {
+	const preference = resolvePreference(model);
+	return preference?.[purpose];
+}
+
+/**
+ * Legacy opt-in for models missing from the thinking catalog. The SDK hides
+ * the extended levels on unknown custom models unless explicitly mapped; a
+ * manual choice opts into that value. It is NOT capability detection.
+ */
 export function manualThinkingLevelMap(level?: ModelThinkingLevel) {
 	return level === "xhigh" || level === "max" ? { [level]: level } : undefined;
 }

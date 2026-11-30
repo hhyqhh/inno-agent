@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -45,7 +45,8 @@ import { permissionBridge, type PermissionAskDetails } from "./permission-bridge
 import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
 import { INNO_SYSTEM_PROMPT, ONBOARDING_GUIDE, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
 import { syncProvidersForSubagents } from "./provider-sync.js";
-import { manualThinkingLevelMap, setThinkingLevelResolver } from "./thinking-settings.js";
+import { toSdkModel } from "./model-registration.js";
+import { resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
 import { questionBridge } from "./question-bridge.js";
 import { logger } from "../logger.js";
 import type { ChannelRegistry } from "../channels/channel.js";
@@ -185,6 +186,45 @@ export function formatLinkedWorkspacesSection(linkedWorkspaces: LinkedWorkspaceC
  * Skills whose names collide with the active workspace (or an earlier linked
  * workspace) are skipped so the active workspace always takes precedence.
  */
+interface LinkedSkillsCacheEntry {
+	fingerprint: string;
+	skills: Skill[];
+}
+
+const LINKED_SKILLS_CACHE_MAX = 64;
+const linkedSkillsCache = new Map<string, LinkedSkillsCacheEntry>();
+
+async function fingerprintSkillDirs(dirs: string[]): Promise<string> {
+	const parts = await Promise.all(dirs.map(async (dir) => {
+		try {
+			const dirStat = await stat(dir);
+			const entries = await readdir(dir, { withFileTypes: true });
+			entries.sort((a, b) => a.name.localeCompare(b.name));
+			const childParts = await Promise.all(entries.map(async (entry) => {
+				const childPath = join(dir, entry.name);
+				try {
+					const s = await stat(childPath);
+					if (entry.isDirectory()) {
+						try {
+							const skillMdStat = await stat(join(childPath, "SKILL.md"));
+							return `${entry.name}:d:${s.mtimeMs}:${skillMdStat.size}:${skillMdStat.mtimeMs}`;
+						} catch {
+							return `${entry.name}:d:${s.mtimeMs}`;
+						}
+					}
+					return `${entry.name}:f:${s.size}:${s.mtimeMs}`;
+				} catch {
+					return `${entry.name}:missing`;
+				}
+			}));
+			return `${dir}@${dirStat.mtimeMs}[${childParts.join(",")}]`;
+		} catch {
+			return `${dir}@missing`;
+		}
+	}));
+	return parts.join("|");
+}
+
 export async function buildLinkedWorkspaceSkillsSection(
 	linkedWorkspaces: LinkedWorkspaceContext[],
 	existingSkillNames: ReadonlySet<string> = new Set(),
@@ -203,20 +243,35 @@ export async function buildLinkedWorkspaceSkillsSection(
 		}))).filter((dir) => dir !== undefined);
 		if (!dirs.length) return "";
 
-		// The SDK walks skills synchronously. Run one worker for the linked set
-		// to preserve its discovery rules without blocking other server requests.
-		const sdk = pathToFileURL(resolvePluginFile(import.meta.url, "@earendil-works/pi-coding-agent", "dist/index.js")).href;
-		const skills = await new Promise<Skill[]>((resolve, reject) => {
-			const worker = new Worker(`
-				const { parentPort, workerData } = require("node:worker_threads");
-				import(workerData.sdk).then(({ loadSkillsFromDir }) => {
-					parentPort.postMessage(workerData.dirs.flatMap(dir => loadSkillsFromDir({ dir, source: "path" }).skills));
-				}).catch(error => { throw error; });
-			`, { eval: true, execArgv: [], workerData: { dirs, sdk } });
-			worker.once("message", resolve);
-			worker.once("error", reject);
-			worker.once("exit", (code) => reject(new Error(`Skill discovery worker exited with code ${code}`)));
-		});
+		// Cache worker discovery results by skill-directory fingerprint so every
+		// turn does not spawn a fresh Node worker and dynamically import the SDK.
+		const cacheKey = dirs.join("\0");
+		const fingerprint = await fingerprintSkillDirs(dirs);
+		const cached = linkedSkillsCache.get(cacheKey);
+		let skills: Skill[];
+		if (cached && cached.fingerprint === fingerprint) {
+			skills = cached.skills;
+		} else {
+			// The SDK walks skills synchronously. Run one worker for the linked set
+			// to preserve its discovery rules without blocking other server requests.
+			const sdk = pathToFileURL(resolvePluginFile(import.meta.url, "@earendil-works/pi-coding-agent", "dist/index.js")).href;
+			skills = await new Promise<Skill[]>((resolve, reject) => {
+				const worker = new Worker(`
+					const { parentPort, workerData } = require("node:worker_threads");
+					import(workerData.sdk).then(({ loadSkillsFromDir }) => {
+						parentPort.postMessage(workerData.dirs.flatMap(dir => loadSkillsFromDir({ dir, source: "path" }).skills));
+					}).catch(error => { throw error; });
+				`, { eval: true, execArgv: [], workerData: { dirs, sdk } });
+				worker.once("message", resolve);
+				worker.once("error", reject);
+				worker.once("exit", (code) => reject(new Error(`Skill discovery worker exited with code ${code}`)));
+			});
+			if (linkedSkillsCache.size >= LINKED_SKILLS_CACHE_MAX && !linkedSkillsCache.has(cacheKey)) {
+				const oldestKey = linkedSkillsCache.keys().next().value;
+				if (oldestKey !== undefined) linkedSkillsCache.delete(oldestKey);
+			}
+			linkedSkillsCache.set(cacheKey, { fingerprint, skills });
+		}
 		const seen = new Set(existingSkillNames);
 		const mergedSkills = skills.filter((skill) => {
 			if (seen.has(skill.name)) return false;
@@ -259,10 +314,7 @@ export function createInnoExtension(
 	deps?: InnoExtensionDeps,
 ): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
-		setThinkingLevelResolver(model => {
-			const configured = configHolder.current.providers[model.provider]?.models.find(m => m.id === model.id);
-			return configured?.reasoning ? configured.thinkingLevel : undefined;
-		});
+		setThinkingLevelResolver(model => thinkingPreferenceFor(configHolder.current, model));
 		// 1. Register configured backend model providers.
 		const config = configHolder.current;
 		for (const [providerId, providerConfig] of Object.entries(config.providers)) {
@@ -272,30 +324,18 @@ export function createInnoExtension(
 				api: providerConfig.api ?? "openai-completions",
 				headers: providerConfig.headers,
 				authHeader: providerConfig.authHeader,
-				models: providerConfig.models.map((m) => ({
-					id: m.id,
-					name: m.name,
-					reasoning: m.reasoning,
-					thinkingLevelMap: manualThinkingLevelMap(m.thinkingLevel),
-					input: m.input,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-					contextWindow: m.contextWindow,
-					maxTokens: m.maxTokens,
-					compat: {
-						supportsDeveloperRole: false,
-					},
-				})),
+				models: providerConfig.models.map((m) => toSdkModel(m, providerConfig)),
 			});
 		}
 
 		pi.on("session_start", async (_event, ctx) => {
 			if (!ctx.model) return;
-			const preference = configHolder.current.providers[ctx.model.provider]?.models.find(m => m.id === ctx.model!.id);
-			if (preference?.reasoning && preference.thinkingLevel !== undefined) pi.setThinkingLevel(preference.thinkingLevel);
+			const chatLevel = resolveChatThinkingLevel(configHolder.current, ctx.model);
+			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 		});
 		pi.on("model_select", async (event) => {
-			const preference = configHolder.current.providers[event.model.provider]?.models.find(m => m.id === event.model.id);
-			if (preference?.reasoning && preference.thinkingLevel !== undefined) pi.setThinkingLevel(preference.thinkingLevel);
+			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model);
+			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 			const cfg = configHolder.current;
 			if (!cfg.providers[event.model.provider]) return;
 			try {

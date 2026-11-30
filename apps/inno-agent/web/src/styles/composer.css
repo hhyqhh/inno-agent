@@ -259,14 +259,14 @@
 	justify-content: center;
 	gap: 6px;
 	border: 1px solid var(--inno-border);
-	border-radius: 15px;
+	border-radius: 999px;
 	background: var(--inno-surface);
-	padding: 5px 13px;
-	font-size: 12.5px;
+	padding: 0 12px;
+	font-size: 13px;
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 1.25;
+	line-height: 18px;
 	text-align: left;
-	color: var(--inno-text-muted);
+	color: var(--inno-text);
 	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
 	cursor: pointer;
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
@@ -316,8 +316,9 @@
 	border-radius: 8px;
 	background: transparent;
 	color: var(--inno-text-muted);
-	font-size: 12.5px;
-	font-weight: 500;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
 	cursor: pointer;
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
 }
@@ -501,11 +502,122 @@
 	color: var(--inno-text);
 }
 
+/* Model panel: wide enough for the thinking slider under the list. Only the
+   list scrolls, so the slider and the manage entry stay in place. */
 .inno-composer-model-menu {
-	width: min(220px, calc(100vw - 24px));
+	display: flex;
+	width: min(288px, calc(100vw - 24px));
+	max-height: min(420px, calc(100dvh - 24px));
+	flex-direction: column;
 	padding: 6px;
-	max-height: min(360px, calc(100dvh - 24px));
+	overflow: hidden;
+}
+
+.inno-composer-model-list {
+	display: flex;
+	min-height: 0;
+	max-height: 240px;
+	flex-direction: column;
+	gap: 2px;
+	overflow-x: hidden;
 	overflow-y: auto;
+}
+
+.inno-composer-model-option {
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+}
+
+.inno-composer-model-option-name-wrap {
+	display: inline-flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: 5px;
+}
+
+.inno-composer-model-option-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-composer-model-option-custom-star {
+	flex: 0 0 auto;
+	color: var(--inno-accent);
+}
+
+.inno-composer-model-option-icon {
+	display: inline-flex;
+	width: 16px;
+	height: 18px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-model-option-check {
+	flex: 0 0 auto;
+	color: var(--inno-text-muted);
+}
+
+.inno-composer-model-separator {
+	margin: 4px 4px;
+}
+
+.inno-composer-thinking-collapse {
+	overflow: hidden;
+}
+
+.inno-composer-thinking {
+	padding: 2px 10px 4px;
+}
+
+.inno-composer-thinking-heading {
+	display: flex;
+	margin-bottom: 3px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.inno-composer-thinking-title {
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: var(--inno-font-weight-regular);
+}
+
+.inno-composer-thinking-value {
+	color: var(--inno-text);
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-medium);
+}
+
+.inno-composer-thinking-value[data-max="true"] .inno-ui-rolling-label__item {
+	background: linear-gradient(
+		90deg,
+		var(--inno-slider-fill) 0%,
+		var(--inno-slider-fill-max) 100%
+	);
+	background-clip: text;
+	-webkit-background-clip: text;
+	color: transparent;
+}
+
+.inno-composer-model-manage {
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	color: var(--inno-text);
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
 }
 
 /* Fit the composer width and cap the list even when more space is available. */
@@ -522,10 +634,6 @@
 	min-height: 0;
 	flex: 1 1 auto;
 	overflow-y: auto;
-}
-
-.inno-composer-model-option {
-	min-height: 36px;
 }
 
 .inno-slash-command-option {

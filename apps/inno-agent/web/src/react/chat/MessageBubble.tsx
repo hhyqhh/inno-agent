@@ -635,7 +635,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		return (
 			<motion.div
 				className="flex justify-end"
-				initial={{ opacity: 0 }}
+				initial={animateEntry ? { opacity: 0 } : false}
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
@@ -721,6 +721,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	const foldOriginalQuestionStatus = !isStreaming && (!terminalState || terminalState.status === "unknown")
 		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
 	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
+		|| terminalState?.status === "aborted"
 		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
 	// The pending card sits directly above its reminder. Reserving space for
 	// completed-reply actions here leaves an empty row below the card.

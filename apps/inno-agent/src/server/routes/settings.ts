@@ -1,7 +1,7 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { probeProviderModels } from "../../agent/model-probe.js";
-import { parseThinkingLevel } from "../../shared/thinking-settings.js";
 import {
+	applyChatThinkingLevel,
 	getAvailableModels,
 	getSessionIfInitialized,
 	refreshConfiguredProviders,
@@ -17,6 +17,7 @@ import {
 	normalizeSmartInputConfig,
 	normalizeUiConfig,
 	saveConfig,
+	setChatThinkingLevel,
 	setDefaultModel,
 	upsertProvider,
 	type InnoConfig,
@@ -24,6 +25,10 @@ import {
 	type InnoProviderConfig,
 	type InnoSmartInputConfig,
 } from "../../config.js";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
+import { manualThinkingLevelMap, parseThinkingLevel } from "../../shared/thinking-settings.js";
 import { logger } from "../../logger.js";
 import {
 	getWebAccessSettingsView,
@@ -69,18 +74,44 @@ function maskSecret(value: string | undefined): string {
 	return value ? `****${value.slice(-4)}` : "";
 }
 
-function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, baseUrl: string) {
+function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, baseUrl: string, api?: string) {
 	return {
 		id: model.id,
 		name: model.name,
 		provider,
 		reasoning: model.reasoning,
 		thinkingLevel: model.thinkingLevel,
+		chatThinkingLevel: model.chatThinkingLevel,
 		input: model.input,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
 		baseUrl,
+		api,
+		...describeThinkingLevels(model, { baseUrl, api }),
 	};
+}
+
+/**
+ * Slider stops for a model as the SDK will actually accept them. A registered
+ * runtime model already carries its level map; a configured-only model is
+ * resolved through the thinking catalog, keeping the legacy manual opt-in for
+ * models the catalog does not know. `thinkingLabels` holds only stops whose
+ * display name differs from the level itself.
+ */
+function describeThinkingLevels(
+	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel },
+	target: { baseUrl?: string; api?: string },
+	runtimeModel?: Model<any>,
+): { thinkingLevels: ThinkingLevel[]; thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> } {
+	const spec = resolveThinkingSpec(model.id, target);
+	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMap(model.thinkingLevel);
+	const levels = getSupportedThinkingLevels(runtimeModel ?? ({ reasoning: model.reasoning, thinkingLevelMap: map } as Model<any>));
+	const thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> = {};
+	for (const level of levels) {
+		const label = spec ? thinkingLabel(spec, level) : level;
+		if (label !== level) thinkingLabels[level] = label;
+	}
+	return { thinkingLevels: levels, thinkingLabels };
 }
 
 function buildSafeSettings(config: InnoConfig) {
@@ -88,23 +119,60 @@ function buildSafeSettings(config: InnoConfig) {
 	const session = getSessionIfInitialized();
 	const currentModel = session?.model;
 	const configuredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
-		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl)),
+		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl, providerConfig.api)),
 	);
-	const availableModels = (session ? getAvailableModels() : configuredModels).map((model) => ({
-		id: model.id,
-		name: model.name,
-		provider: model.provider,
-		reasoning: model.reasoning,
-		input: model.input,
-		contextWindow: model.contextWindow,
-		maxTokens: model.maxTokens,
-		baseUrl: model.baseUrl,
-	}));
+	// Pin configured models to their config.providers order so cold-start
+	// fallback (configuredModels) and post-init registry reads (getAvailableModels)
+	// never reorder the model picker mid-session.
+	const configuredOrder = new Map<string, number>();
+	configuredModels.forEach((model, index) => {
+		const key = `${model.provider}\0${model.id}`;
+		if (!configuredOrder.has(key)) configuredOrder.set(key, index);
+	});
+	const sourceModels = session ? getAvailableModels() : configuredModels;
+	const orderedModels = sourceModels
+		.map((model, index) => ({ model, index, rank: configuredOrder.get(`${model.provider}\0${model.id}`) }))
+		.sort((a, b) => {
+			if (a.rank !== undefined && b.rank !== undefined) return a.rank - b.rank;
+			if (a.rank !== undefined) return -1;
+			if (b.rank !== undefined) return 1;
+			return a.index - b.index;
+		})
+		.map((entry) => entry.model);
+	const availableModels = orderedModels.map((model) => {
+		const configured = config.providers[model.provider]?.models.find((m) => m.id === model.id);
+		return {
+			id: model.id,
+			name: model.name,
+			provider: model.provider,
+			reasoning: model.reasoning,
+			thinkingLevel: configured?.thinkingLevel,
+			chatThinkingLevel: configured?.chatThinkingLevel,
+			input: model.input,
+			contextWindow: model.contextWindow,
+			maxTokens: model.maxTokens,
+			baseUrl: model.baseUrl,
+			// Only a registered runtime model carries the level map the SDK sees.
+			...describeThinkingLevels(configured ?? { id: model.id, reasoning: model.reasoning }, model, session ? (model as Model<any>) : undefined),
+		};
+	});
+
+	// When config explicitly has no selected default model (e.g. after deleting
+	// the active model), report empty strings instead of falling back to a stale
+	// runtime session model.
+	const hasConfigDefault = Boolean(config.defaultProvider && config.defaultModel);
+	const runtimeMatchesConfigured = Boolean(
+		hasConfigDefault &&
+			currentModel &&
+			config.providers[currentModel.provider]?.models.some((m) => m.id === currentModel.id),
+	);
 
 	return {
 		...config,
-		defaultProvider: currentModel?.provider ?? config.defaultProvider,
-		defaultModel: currentModel?.id ?? config.defaultModel,
+		defaultProvider: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.provider : config.defaultProvider) : "",
+		defaultModel: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.id : config.defaultModel) : "",
+		// The level the running session is at, for display before any level is chosen.
+		activeThinkingLevel: hasConfigDefault ? session?.thinkingLevel : undefined,
 		configuredModels,
 		availableModels,
 		providers: Object.fromEntries(
@@ -172,6 +240,7 @@ function parseModelConfig(value: unknown): InnoModelConfig {
 		name: typeof record.name === "string" && record.name.trim() ? record.name.trim() : id,
 		reasoning: Boolean(record.reasoning),
 		...(record.thinkingLevel !== undefined ? { thinkingLevel: parseThinkingLevel(record.thinkingLevel) } : {}),
+		...(record.chatThinkingLevel !== undefined ? { chatThinkingLevel: parseThinkingLevel(record.chatThinkingLevel) } : {}),
 		input: ("input" in record)
 			? (Array.isArray(record.input) && record.input.includes("image") ? ["text", "image"] : ["text"])
 			: ["text", "image"],
@@ -194,6 +263,7 @@ function parseStringHeaders(value: unknown): Record<string, string> | undefined 
 
 function parseProviderPayload(body: Record<string, unknown>): {
 	providerId: string;
+	previousProviderId?: string;
 	provider: InnoProviderConfig;
 	makeDefault: boolean;
 	preserveApiKey: boolean;
@@ -203,6 +273,7 @@ function parseProviderPayload(body: Record<string, unknown>): {
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerId)) {
 		throw new Error("Provider id must use letters, numbers, dot, underscore, or dash");
 	}
+	const previousProviderId = typeof body.previousProviderId === "string" ? body.previousProviderId.trim() : "";
 	const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
 	const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
 	const api = typeof body.api === "string" ? body.api.trim() : "openai-completions";
@@ -211,6 +282,7 @@ function parseProviderPayload(body: Record<string, unknown>): {
 	const models = rawModels.map(parseModelConfig);
 	return {
 		providerId,
+		...(previousProviderId ? { previousProviderId } : {}),
 		provider: {
 			baseUrl,
 			apiKey,
@@ -275,6 +347,42 @@ export async function handleSettingsRoutes(
 		return true;
 	}
 
+	// Set the level a model's conversation turns use. An empty level clears it
+	// back to the model's default. Shares the config write path with the model
+	// switch above; the runtime is updated after the save succeeds.
+	if (method === "POST" && url === "/api/settings/thinking-level") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+		const model = typeof body.model === "string" ? body.model.trim() : "";
+		if (!provider || !model) {
+			json(res, 400, { error: "Missing provider or model" });
+			return true;
+		}
+		const providerConfig = config.providers[provider];
+		const target = providerConfig?.models.find((m) => m.id === model);
+		if (!providerConfig || !target) {
+			json(res, 404, { error: `Model ${provider}/${model} not found in config` });
+			return true;
+		}
+		let level: ModelThinkingLevel | undefined;
+		try {
+			level = body.level == null || body.level === "" ? undefined : parseThinkingLevel(body.level);
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return true;
+		}
+		const spec = resolveThinkingSpec(model, providerConfig);
+		if (level && (!target.reasoning || (spec && !spec.levels.includes(level)))) {
+			json(res, 400, { error: `Thinking level ${level} is not supported by ${model}` });
+			return true;
+		}
+		save(saveConfig(paths.configPath, setChatThinkingLevel(config, provider, model, level)));
+		syncConfig(config);
+		applyChatThinkingLevel(provider, model);
+		json(res, 200, { provider, model, chatThinkingLevel: level });
+		return true;
+	}
+
 	if ((method === "PUT" || method === "POST" || method === "PATCH") && url === "/api/settings/providers") {
 		const body = (await readBody(req)) as Record<string, unknown>;
 		let payload: ReturnType<typeof parseProviderPayload>;
@@ -282,22 +390,33 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		save(saveConfig(
-			paths.configPath,
-			upsertProvider(config, payload.providerId, payload.provider, {
-				makeDefault: payload.makeDefault,
-				preserveApiKey: payload.preserveApiKey,
-				preserveHeaders: payload.preserveHeaders,
-			}),
-		));
+		try {
+			save(saveConfig(
+				paths.configPath,
+				upsertProvider(config, payload.providerId, payload.provider, {
+					makeDefault: payload.makeDefault,
+					preserveApiKey: payload.preserveApiKey,
+					preserveHeaders: payload.preserveHeaders,
+					previousProviderId: payload.previousProviderId,
+				}),
+			));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return true;
+		}
 		applyProviderProxyBypass(config);
 		const session = getSessionIfInitialized();
 		if (session) await refreshConfiguredProviders(config);
 		const active = session?.model;
-		const editingActive = active?.provider === payload.providerId && payload.provider.models.some(m => m.id === active.id);
+		const matchedPrev = payload.previousProviderId && active?.provider === payload.previousProviderId;
+		const editingActive = (active?.provider === payload.providerId || matchedPrev) && payload.provider.models.some(m => m.id === active!.id);
 		if (session && (payload.makeDefault || editingActive)) {
-			await switchModel(payload.makeDefault ? config.defaultProvider : active!.provider, payload.makeDefault ? config.defaultModel : active!.id);
-			if (payload.makeDefault) save(saveConfig(paths.configPath, setDefaultModel(config, config.defaultProvider, config.defaultModel)));
+			const targetProvider = payload.makeDefault ? config.defaultProvider : payload.providerId;
+			const targetModel = payload.makeDefault ? config.defaultModel : active!.id;
+			if (targetProvider && targetModel) {
+				await switchModel(targetProvider, targetModel);
+				if (payload.makeDefault) save(saveConfig(paths.configPath, setDefaultModel(config, targetProvider, targetModel)));
+			}
 		}
 		json(res, 200, buildSafeSettings(config));
 		return true;

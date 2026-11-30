@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	BTW_INTERRUPTED_ERROR,
 	btwStatePath,
@@ -19,7 +20,8 @@ beforeEach(() => {
 	resetBtwStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetBtwStoreForTests();
 	rmSync(dataDir, { recursive: true, force: true });
 });
@@ -52,7 +54,7 @@ describe("btw sidecar store", () => {
 		expect(btwStatePath(dataDir)).toBe(join(dataDir, "sessions", "btw.json"));
 	});
 
-	it("restores pending exchanges as retryable errors after a store restart", () => {
+	it("restores pending exchanges as retryable errors after a store restart", async () => {
 		writeBtwState(dataDir, "s1", {
 			session: {
 				nextTabNumber: 2,
@@ -69,6 +71,7 @@ describe("btw sidecar store", () => {
 			windowInitialized: false,
 			minimized: false,
 		});
+		await flushAllJsonWrites();
 		resetBtwStoreForTests();
 
 		const restored = readBtwState(dataDir, "s1");

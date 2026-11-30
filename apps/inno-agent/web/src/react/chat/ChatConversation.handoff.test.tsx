@@ -598,4 +598,59 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		expect(markdownBodies[0]!.closest(".inno-assistant-message")).toBe(turn1LiveBubble);
 		expect(markdownBodies[1]!.textContent).toBe("第二轮流式回复");
 	});
+
+	it("keeps the optimistic user bubble mounted when canonical history updates its timestamp", () => {
+		const sessionId = "optimistic-user.jsonl";
+		chatStore.isSending = true;
+		chatStore.streamingText = "流式回复";
+		chatStore.streamingTrace = [
+			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "流式回复" },
+		];
+		const optimisticUser = { role: "user" as const, content: "帮我检查一下", timestamp: 1000, renderKey: "client:req-1", transient: true, complete: false };
+		const view = renderWithTooltipProvider(
+			<ChatConversation
+				{...baseProps({ isSending: true, messages: [optimisticUser] })}
+				sessionId={sessionId}
+			/>,
+		);
+		const userBubbleBefore = view.container.querySelector(".inno-user-message");
+		expect(userBubbleBefore).not.toBeNull();
+
+		// End-of-turn canonical reload returns the persisted user message with a server timestamp
+		// while preserving the optimistic message's renderKey via mergeCanonicalMessages.
+		resetChatStoreStream();
+		const canonicalUser = { role: "user" as const, content: "帮我检查一下", timestamp: 1042, entryId: "u-server-1", renderKey: "client:req-1", transient: false, complete: true };
+		const canonicalAssistant = { role: "assistant" as const, content: "流式回复", timestamp: 2000, entryId: "a-server-1", transient: false, complete: true };
+		view.rerender(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: [canonicalUser, canonicalAssistant] })}
+				sessionId={sessionId}
+			/>,
+		);
+		expect(view.container.querySelector(".inno-user-message")).toBe(userBubbleBefore);
+	});
+
+	it("does not remount outgoing session rows when sessionId changes one render before messages swap", () => {
+		const sessionAMessages = [
+			{ role: "user" as const, content: "会话 A 问题", timestamp: 1000, entryId: "a-u1" },
+			{ role: "assistant" as const, content: "会话 A 回复", timestamp: 2000, entryId: "a-a1" },
+		];
+		const view = renderWithTooltipProvider(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: sessionAMessages })}
+				sessionId="session-a.jsonl"
+			/>,
+		);
+		const userBubbleA = view.container.querySelector(".inno-user-message");
+		expect(userBubbleA).not.toBeNull();
+
+		// sessionsStore.openSession updates sessionId before chatStore swaps messages.
+		view.rerender(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: sessionAMessages })}
+				sessionId="session-b.jsonl"
+			/>,
+		);
+		expect(view.container.querySelector(".inno-user-message")).toBe(userBubbleA);
+	});
 });

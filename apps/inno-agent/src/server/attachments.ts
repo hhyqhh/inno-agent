@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { logger } from "../logger.js";
-import { resolveContainedPath } from "../utils/path-safety.js";
+import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
 import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments } from "../shared/attachments.js";
 
@@ -117,6 +118,47 @@ export function validateChatAttachments(
 			return null;
 		})
 		.filter((file): file is AttachmentRef => file !== null);
+
+	return { bindings, loose };
+}
+
+/** Async variant for request hot paths to avoid blocking `statSync` loops. */
+export async function validateChatAttachmentsAsync(
+	attachments: ChatAttachments,
+	workspaceRoot: string,
+): Promise<ChatAttachments> {
+	const isUsable = async (path: string): Promise<boolean> => {
+		const resolved = await resolveContainedPathAsync(workspaceRoot, path);
+		if (!resolved) return false;
+		try {
+			return (await stat(resolved)).isFile();
+		} catch {
+			return false;
+		}
+	};
+
+	const bindings = (await Promise.all(
+		attachments.bindings.map(async (binding) => {
+			const files = (await Promise.all(
+				binding.files.map(async (file) => {
+					const path = normalizeWorkspaceRelativePath(file.path);
+					if (await isUsable(path)) return { ...file, path };
+					logger.warn({ path: file.path, word: binding.word }, "chat attachment binding dropped: file missing or outside workspace");
+					return null;
+				}),
+			)).filter((file): file is AttachmentRef => file !== null);
+			return files.length > 0 ? { ...binding, files } : null;
+		}),
+	)).filter((binding): binding is AttachmentBinding => binding !== null);
+
+	const loose = (await Promise.all(
+		attachments.loose.map(async (file) => {
+			const path = normalizeWorkspaceRelativePath(file.path);
+			if (await isUsable(path)) return { ...file, path };
+			logger.warn({ path: file.path }, "chat loose attachment dropped: file missing or outside workspace");
+			return null;
+		}),
+	)).filter((file): file is AttachmentRef => file !== null);
 
 	return { bindings, loose };
 }

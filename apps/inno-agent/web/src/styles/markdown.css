@@ -27,6 +27,13 @@
 	text-wrap: pretty;
 }
 
+/* Streaming paragraphs append text every 40ms; Chromium's text-wrap: pretty
+   runs an expensive multi-line optimal breaker on each append. Fall back to
+   ordinary wrapping while streaming and restore pretty wrapping once settled. */
+.inno-markdown--streaming :where(p, li) {
+	text-wrap: wrap;
+}
+
 .inno-markdown a {
 	color: var(--inno-accent);
 	text-decoration-color: color-mix(in srgb, var(--inno-accent) 40%, transparent);

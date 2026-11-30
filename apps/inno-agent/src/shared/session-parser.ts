@@ -9,13 +9,95 @@ export interface ParsedSession {
 	messages: SessionMessageSummary[];
 }
 
+export interface CachedSessionSummary {
+	revision: string;
+	summary: SessionSummary;
+	messageCount: number;
+}
+
+const SESSION_SUMMARY_CACHE_MAX = 2000;
+const sessionSummaryCache = new Map<string, CachedSessionSummary>();
+
+export async function sessionRevisionAsync(filePath: string): Promise<string> {
+	try {
+		const info = await stat(filePath);
+		return `${info.size}:${info.mtimeMs}`;
+	} catch {
+		return "missing";
+	}
+}
+
+export function invalidateSessionSummaryCache(filePath?: string): void {
+	if (filePath) {
+		sessionSummaryCache.delete(filePath);
+	} else {
+		sessionSummaryCache.clear();
+	}
+}
+
+export function cacheSessionSummary(filePath: string, revision: string, parsed: ParsedSession): CachedSessionSummary {
+	const entry: CachedSessionSummary = {
+		revision,
+		summary: parsed.summary,
+		messageCount: parsed.messages.length,
+	};
+	if (!filePath || revision === "missing") return entry;
+	if (sessionSummaryCache.size >= SESSION_SUMMARY_CACHE_MAX && !sessionSummaryCache.has(filePath)) {
+		const oldestKey = sessionSummaryCache.keys().next().value;
+		if (oldestKey !== undefined) sessionSummaryCache.delete(oldestKey);
+	}
+	sessionSummaryCache.set(filePath, entry);
+	return entry;
+}
+
+/**
+ * Lightweight mtime+size keyed summary cache for session listing and baseline
+ * counts. Deliberately omits `messages` (which can hold base64 image data URLs)
+ * so memory stays bounded.
+ */
+export async function parseSessionSummaryCachedAsync(
+	dataDir: string,
+	filePath: string,
+): Promise<CachedSessionSummary | null> {
+	let info: Awaited<ReturnType<typeof stat>>;
+	try {
+		info = await stat(filePath);
+	} catch {
+		sessionSummaryCache.delete(filePath);
+		return null;
+	}
+	const revision = `${info.size}:${info.mtimeMs}`;
+	const cached = sessionSummaryCache.get(filePath);
+	if (cached && cached.revision === revision) {
+		return cached;
+	}
+	try {
+		const raw = await readTextAsync(filePath);
+		await loadSessionAgentCommandsAsync(dataDir);
+		const parsed = parseSessionContent(
+			filePath,
+			raw,
+			info.mtime.toISOString(),
+			(messages) => mergeSessionAgentCommands(dataDir, basename(filePath), messages),
+		);
+		if (!parsed) return null;
+		return cacheSessionSummary(filePath, revision, parsed);
+	} catch {
+		return null;
+	}
+}
+
 /** Use the same presentation parser for HTTP search, session endpoints, and skill traces. */
 export async function parseSessionFileAsync(dataDir: string, filePath: string): Promise<ParsedSession | null> {
 	try {
 		const [raw, info] = await Promise.all([readTextAsync(filePath), stat(filePath)]);
 		await loadSessionAgentCommandsAsync(dataDir);
-		return parseSessionContent(filePath, raw, info.mtime.toISOString(),
+		const parsed = parseSessionContent(filePath, raw, info.mtime.toISOString(),
 			(messages) => mergeSessionAgentCommands(dataDir, basename(filePath), messages));
+		if (parsed) {
+			cacheSessionSummary(filePath, `${info.size}:${info.mtimeMs}`, parsed);
+		}
+		return parsed;
 	} catch {
 		return null;
 	}
@@ -197,8 +279,14 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		}
 		finalizeAssistant();
 
+		// Keep empty assistant turns that ended with stopReason "aborted" or "error"
+		// (e.g. user clicked Stop immediately before any thinking/text arrived) so
+		// turn-persistence checks, trace sidecar recording, and session reloads
+		// preserve the "用户主动暂停" indicator.
 		const filtered = messages.filter((m) =>
-			m.role === "user" ? !!m.content : (m.content || m.thinking || (m.tools && m.tools.length > 0)),
+			m.role === "user"
+				? !!m.content
+				: Boolean(m.content || m.thinking || (m.tools && m.tools.length > 0) || m.stopReason === "aborted" || m.stopReason === "error"),
 		);
 
 		const displayMessages = restoreCommands(filtered);

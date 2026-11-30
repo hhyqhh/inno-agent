@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { normalizeMarkdownMathForStreamdown } from "../utils/markdown-math.js";
 import { wrapRawSvgBlocks } from "../utils/markdown-svg.js";
 import {
@@ -69,6 +69,19 @@ function isClosingFence(line: string, openingMarker: string): boolean {
  * examples keep their original semantics.
  */
 function unwrapRedundantEChartsFence(source: string): string {
+	// Fast O(1) guard: 99%+ of replies do not start with a generic markdown fence.
+	// Checking the first non-whitespace character avoids splitting the whole
+	// streaming document into lines on every 40ms chunk.
+	let probe = 0;
+	while (probe < source.length) {
+		const code = source.charCodeAt(probe);
+		if (code !== 32 && code !== 9 && code !== 10 && code !== 13) break;
+		probe += 1;
+	}
+	if (probe >= source.length) return source;
+	const firstChar = source[probe];
+	if (firstChar !== "`" && firstChar !== "~") return source;
+
 	// A single pass is sufficient: the unwrapped result is itself an
 	// echarts/json fence, which is not in REDUNDANT_FENCE_LANGUAGES, so a
 	// second attempt could never match again.
@@ -185,16 +198,20 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 }
 
-export function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, className }: MarkdownArtifactProps) {
+export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, className }: MarkdownArtifactProps) {
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
-	const unwrappedContent = useMemo(() => unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)), [content]);
+	const skipStreamingWholeDocTransforms = streaming && content.length > MAX_STREAMING_TRANSFORM_LENGTH;
+	const unwrappedContent = useMemo(
+		() => skipStreamingWholeDocTransforms ? content : unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)),
+		[content, skipStreamingWholeDocTransforms],
+	);
 	// Match Cherry Studio's long-stream guard: once a live answer is very large,
 	// skip whole-document transforms and leave incremental parsing to Streamdown.
 	const normalizedContent = useMemo(
-		() => streaming && unwrappedContent.length > MAX_STREAMING_TRANSFORM_LENGTH
+		() => skipStreamingWholeDocTransforms || (streaming && unwrappedContent.length > MAX_STREAMING_TRANSFORM_LENGTH)
 			? unwrappedContent
 			: normalizeMarkdownMathForStreamdown(unwrappedContent, { singleDollar: mathSingleDollar }),
-		[unwrappedContent, streaming, mathSingleDollar],
+		[unwrappedContent, streaming, mathSingleDollar, skipStreamingWholeDocTransforms],
 	);
 	const hasMermaid = !plainCode && hasMermaidFence(normalizedContent);
 	const [mermaidRuntime, setMermaidRuntime] = useState(getMermaidMarkdownRuntime);
@@ -249,4 +266,4 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 			)}
 		</MarkdownErrorBoundary>
 	);
-}
+});

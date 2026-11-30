@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import { WorkspaceRegistry } from "./workspace-registry.js";
 
 describe("WorkspaceRegistry linked workspaces", () => {
@@ -14,7 +15,8 @@ describe("WorkspaceRegistry linked workspaces", () => {
 		registry.ensureBootstrapped();
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await flushAllJsonWrites();
 		rmSync(root, { recursive: true, force: true });
 	});
 
@@ -60,5 +62,16 @@ describe("WorkspaceRegistry linked workspaces", () => {
 
 		const ctx = await registry.getSessionWorkspaceContext("s-active.jsonl");
 		expect(ctx?.linkedWorkspaces.map((w) => w.id)).toEqual([templates.id]);
+	});
+
+	it("persists cached mutations asynchronously so a fresh registry reloads them", async () => {
+		const ws = registry.createWorkspace({ name: "物理实验" });
+		registry.bindSession("s-cache.jsonl", ws.id);
+		expect(registry.getSessionWorkspaceId("s-cache.jsonl")).toBe(ws.id);
+
+		await flushAllJsonWrites();
+		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
+		expect(reloaded.getSessionWorkspaceId("s-cache.jsonl")).toBe(ws.id);
+		expect(reloaded.getWorkspace(ws.id)?.name).toBe("物理实验");
 	});
 });

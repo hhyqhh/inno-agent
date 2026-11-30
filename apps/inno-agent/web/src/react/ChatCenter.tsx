@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
-import type { InnoModelInfo } from "../types/settings.js";
+import type { InnoModelInfo, InnoThinkingLevel } from "../types/settings.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { btwStore } from "../stores/btw-store.js";
@@ -55,7 +55,7 @@ import {
 import { fetchSlashCommands, type SlashCommandItem } from "../api/commands.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { Tooltip } from "./ui/index.js";
+import { promptConfirm, Tooltip } from "./ui/index.js";
 import { BtwPanel } from "./BtwPanel.js";
 import { PermissionModeControl } from "./chat/PermissionModeControl.js";
 import {
@@ -212,6 +212,8 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			defaultModel: settings?.defaultModel ?? "",
 			currentModelSupportsNativeImages: current?.input.includes("image") ?? true,
 			isSavingModel: settingsStore.isSavingModel,
+			isSavingThinkingLevel: settingsStore.isSavingThinkingLevel,
+			activeThinkingLevel: settings?.activeThinkingLevel,
 		};
 	});
 	const modelOptions = useMemo(() => {
@@ -299,10 +301,13 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 
 	const closeModelPicker = useCallback(() => setModelPickerOpen(false), []);
 	const toggleModelPicker = useCallback(() => setModelPickerOpen((open) => !open), []);
+	// The panel stays open after a pick so the thinking level can follow; an outside click closes it.
 	const handleModelSelect = useCallback((model: InnoModelInfo) => {
-		setModelPickerOpen(false);
 		if (model.provider === modelState.defaultProvider && model.id === modelState.defaultModel) return;
 		void settingsStore.switchModel(model.provider, model.id);
+	}, [modelState.defaultModel, modelState.defaultProvider]);
+	const handleThinkingLevelChange = useCallback((level: InnoThinkingLevel | null) => {
+		if (modelState.defaultProvider && modelState.defaultModel) void settingsStore.setThinkingLevel(modelState.defaultProvider, modelState.defaultModel, level);
 	}, [modelState.defaultModel, modelState.defaultProvider]);
 	const openModelSettings = useCallback(() => {
 		setModelPickerOpen(false);
@@ -1269,7 +1274,8 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const handleEditMessage = useCallback((message: ChatMessage) => {
 		if (chatStore.isSending || chatStore.pendingQuestion || isUploadingRef.current) return;
 		const sessionId = sessions.currentSessionId;
-		if (!sessionId || !message.entryId) return;
+		const entryId = message.entryId;
+		if (!sessionId || !entryId) return;
 		const content = message.content.trim();
 		const attachments = message.attachments;
 		const bindingFiles = attachments?.bindings.flatMap((binding) => binding.files) ?? [];
@@ -1281,32 +1287,40 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			: parseAgentCommandMessage(content);
 		const editableText = command ? (command.args ? ` ${command.args}` : "") : content;
 		const currentDraft = inputRef.current?.value ?? draftRef.current;
-		if (currentDraft.trim() && currentDraft.trim() !== editableText.trim() && !window.confirm(t("chat.replaceDraftConfirm"))) return;
-		editTargetRef.current = { sessionId, entryId: message.entryId };
-		setInlineImages([]);
-		setPasteBlocks([]);
+		const applyEdit = () => {
+			editTargetRef.current = { sessionId, entryId };
+			setInlineImages([]);
+			setPasteBlocks([]);
 
-		if (command) {
-			setComposerText(editableText);
-			const engine = engineRef.current;
-			const useAgentBubble = Boolean(engine && smartInputEnabled && smartSettings?.allowAgentCommands === true);
-			if (!useAgentBubble || !engine || !engine.insertAgentCommandAsBubble(command.command, 0, 0)) {
-				setComposerText(`/${command.command}${command.args ? ` ${command.args}` : ""}`);
+			if (command) {
+				setComposerText(editableText);
+				const engine = engineRef.current;
+				const useAgentBubble = Boolean(engine && smartInputEnabled && smartSettings?.allowAgentCommands === true);
+				if (!useAgentBubble || !engine || !engine.insertAgentCommandAsBubble(command.command, 0, 0)) {
+					setComposerText(`/${command.command}${command.args ? ` ${command.args}` : ""}`);
+				}
+			} else {
+				setComposerText(content);
+				const engine = smartInputEnabled ? engineRef.current : null;
+				const unplacedBindings = engine?.restoreBindings(attachments?.bindings ?? []) ?? bindingFiles;
+				const looseFiles = engine ? [...(attachments?.loose ?? []), ...unplacedBindings] : [...bindingFiles, ...(attachments?.loose ?? [])];
+				setUploads(pendingUploadsFromRefs(looseFiles));
 			}
-		} else {
-			setComposerText(content);
-			const engine = smartInputEnabled ? engineRef.current : null;
-			const unplacedBindings = engine?.restoreBindings(attachments?.bindings ?? []) ?? bindingFiles;
-			const looseFiles = engine ? [...(attachments?.loose ?? []), ...unplacedBindings] : [...bindingFiles, ...(attachments?.loose ?? [])];
-			setUploads(pendingUploadsFromRefs(looseFiles));
-		}
 
-		if (command) {
-			// Agent command bubbles cannot own files, so keep any unusual mixed
-			// command/file message editable by returning every file to the loose row.
-			setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
+			if (command) {
+				// Agent command bubbles cannot own files, so keep any unusual mixed
+				// command/file message editable by returning every file to the loose row.
+				setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
+			}
+			showSmartToast(t("chat.editLoaded"));
+		};
+		if (currentDraft.trim() && currentDraft.trim() !== editableText.trim()) {
+			void promptConfirm({ message: t("chat.replaceDraftConfirm") }).then((confirmed) => {
+				if (confirmed) applyEdit();
+			});
+			return;
 		}
-		showSmartToast(t("chat.editLoaded"));
+		applyEdit();
 	}, [sessions.currentSessionId, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 	const slashQuery = slashQueryFromDraft(draftValue);
@@ -1450,7 +1464,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		el.focus({ preventScroll: true });
 		el.setRangeText(block.text, start, end, "end");
 		draftRef.current = el.value;
-		setDraftValue(el.value);
+		syncSlashDraft(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
 		setPasteBlocks((prev) => prev.filter((item) => item.id !== blockId));
 		resizeInput();
@@ -1460,7 +1474,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		// setRangeText can update scrollTop without emitting a native scroll
 		// event; keep the smart-input mirror aligned with the textarea viewport.
 		el.dispatchEvent(new Event("scroll"));
-	}, [pasteBlocks, resizeInput]);
+	}, [pasteBlocks, resizeInput, syncSlashDraft]);
 
 	const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
 		// SmartInputEngine handles its private clipboard format before React's
@@ -1604,6 +1618,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			onToggleModelPicker={toggleModelPicker}
 			onCloseModelPicker={closeModelPicker}
 			onModelSelect={handleModelSelect}
+			onThinkingLevelChange={handleThinkingLevelChange}
 			onOpenModelSettings={openModelSettings}
 			onToggleAttachMenu={() => setAttachMenuOpen((open) => !open)}
 			onCloseAttachMenu={() => setAttachMenuOpen(false)}

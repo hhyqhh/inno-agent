@@ -48,6 +48,7 @@ export class PersonalChannelDispatcher {
 	private opts: PersonalChannelDispatcherOptions;
 	private chatSessionMap: ChatSessionMap;
 	private chatSessionMapPath: string;
+	private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(opts: PersonalChannelDispatcherOptions) {
 		this.opts = opts;
@@ -56,7 +57,15 @@ export class PersonalChannelDispatcher {
 		this.chatSessionMapPath = join(opts.channelsDataDir, "chat-sessions.json");
 		this.chatSessionMap = this.loadChatSessionMap();
 
-		setInterval(() => this.dedupeStore.cleanup(), 60 * 60 * 1000);
+		this.cleanupTimer = setInterval(() => this.dedupeStore.cleanup(), 60 * 60 * 1000);
+		this.cleanupTimer.unref();
+	}
+
+	stop(): void {
+		if (this.cleanupTimer) {
+			clearInterval(this.cleanupTimer);
+			this.cleanupTimer = null;
+		}
 	}
 
 	async handle(channel: ChatChannel, msg: IncomingMessage): Promise<void> {

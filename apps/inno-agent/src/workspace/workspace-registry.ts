@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { randomUUID } from "node:crypto";
-import { ensureDir, readJson, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { ensureDir, readJson, readJsonAsync, scheduleJsonWrite } from "../storage/file-store.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -92,6 +92,9 @@ export class WorkspaceRegistry {
 		private readonly dataDir: string,
 	) {}
 
+	private registryCache: RegistryFile | null = null;
+	private sessionMapCache: SessionWorkspaceMap | null = null;
+
 	private registryPath(): string {
 		return join(this.dataDir, "workspaces", "registry.json");
 	}
@@ -101,19 +104,41 @@ export class WorkspaceRegistry {
 	}
 
 	private loadRegistry(): RegistryFile {
-		return readJson<RegistryFile>(this.registryPath(), { workspaces: [] });
+		if (!this.registryCache) {
+			this.registryCache = readJson<RegistryFile>(this.registryPath(), { workspaces: [] });
+		}
+		return this.registryCache;
 	}
 
 	private saveRegistry(reg: RegistryFile): void {
-		writeJson(this.registryPath(), reg);
+		this.registryCache = reg;
+		void scheduleJsonWrite(this.registryPath(), reg);
 	}
 
 	private loadSessionMap(): SessionWorkspaceMap {
-		return readJson<SessionWorkspaceMap>(this.sessionMapPath(), {});
+		if (!this.sessionMapCache) {
+			this.sessionMapCache = readJson<SessionWorkspaceMap>(this.sessionMapPath(), {});
+		}
+		return this.sessionMapCache;
 	}
 
 	private saveSessionMap(map: SessionWorkspaceMap): void {
-		writeJson(this.sessionMapPath(), map);
+		this.sessionMapCache = map;
+		void scheduleJsonWrite(this.sessionMapPath(), map);
+	}
+
+	private async loadRegistryAsync(): Promise<RegistryFile> {
+		if (this.registryCache) return this.registryCache;
+		const loaded = await readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] });
+		this.registryCache ??= loaded;
+		return this.registryCache;
+	}
+
+	private async loadSessionMapAsync(): Promise<SessionWorkspaceMap> {
+		if (this.sessionMapCache) return this.sessionMapCache;
+		const loaded = await readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {});
+		this.sessionMapCache ??= loaded;
+		return this.sessionMapCache;
 	}
 
 	/** Ensure the shared tmp workspace exists; preserve a legacy default if present. */
@@ -167,8 +192,8 @@ export class WorkspaceRegistry {
 	/** Search reads the existing registry asynchronously; persistence keeps its single owner. */
 	async listWorkspacesAsync(): Promise<WorkspaceWithSessions[]> {
 		const [registry, sessionMap] = await Promise.all([
-			readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] }),
-			readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {}),
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
 		]);
 		return this.enrichWorkspaces(registry, sessionMap);
 	}
@@ -394,8 +419,8 @@ export class WorkspaceRegistry {
 
 	async getWorkspaceConfigurationForSession(sessionId: string): Promise<WorkspaceConfiguration | undefined> {
 		const [reg, map] = await Promise.all([
-			readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] }),
-			readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {}),
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
 		]);
 		return reg.workspaces.find((workspace) => workspace.id === map[sessionId]);
 	}
@@ -406,8 +431,8 @@ export class WorkspaceRegistry {
 	 */
 	async getSessionWorkspaceContext(sessionId: string): Promise<SessionWorkspaceContext | undefined> {
 		const [reg, map] = await Promise.all([
-			readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] }),
-			readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {}),
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
 		]);
 		const workspace = reg.workspaces.find((item) => item.id === map[sessionId]);
 		if (!workspace) return undefined;

@@ -17,17 +17,19 @@ import {
 	type ExtensionFactory,
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import { complete } from "@earendil-works/pi-ai/compat";
+import { complete, completeSimple } from "@earendil-works/pi-ai/compat";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { basename, dirname, join, resolve } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
 import type { ConfigHolder } from "./config-holder.js";
+import { toSdkModel } from "./model-registration.js";
 import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
 import { loadSmartCompactExtension, isSmartCompactLoaded } from "./smart-compact-extension.js";
-import { manualThinkingLevelMap } from "./thinking-settings.js";
+import { resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
 import {
 	eventErrorMessage,
@@ -393,7 +395,7 @@ export async function initSession(
 				api: providerConfig.api ?? "openai-completions",
 				headers: providerConfig.headers,
 				authHeader: providerConfig.authHeader,
-				models: providerConfig.models.map(modelConfigToProviderModel),
+				models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
 			});
 			_registeredProviderIds.add(providerId);
 		}
@@ -432,8 +434,8 @@ export async function initSession(
 	// first "new chat".)
 	const bindSessionExtensions = async (target: AgentSession): Promise<void> => {
 		const model = target.model;
-		const preference = model && configHolder.current.providers[model.provider]?.models.find(m => m.id === model.id);
-		if (preference?.reasoning && preference.thinkingLevel !== undefined) target.setThinkingLevel(preference.thinkingLevel);
+		const chatLevel = model ? resolveChatThinkingLevel(configHolder.current, model) : undefined;
+		if (chatLevel !== undefined) target.setThinkingLevel(chatLevel);
 		await target.bindExtensions({
 			commandContextActions: {
 				waitForIdle: () => target.agent.waitForIdle(),
@@ -486,22 +488,6 @@ export async function initSession(
 	return runtime.session;
 }
 
-function modelConfigToProviderModel(model: InnoConfig["providers"][string]["models"][number]) {
-	return {
-		id: model.id,
-		name: model.name,
-		reasoning: model.reasoning,
-		thinkingLevelMap: manualThinkingLevelMap(model.thinkingLevel),
-		input: model.input,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: model.contextWindow,
-		maxTokens: model.maxTokens,
-		compat: {
-			supportsDeveloperRole: false,
-		},
-	};
-}
-
 /**
  * Re-register configured providers for the active runtime after config changes.
  * Bypasses the enqueue queue — this is pure in-memory registry work and must
@@ -533,7 +519,7 @@ export async function refreshConfiguredProviders(config: InnoConfig): Promise<vo
 			api: providerConfig.api ?? "openai-completions",
 			headers: providerConfig.headers,
 			authHeader: providerConfig.authHeader,
-			models: providerConfig.models.map(modelConfigToProviderModel),
+			models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
 		});
 		_registeredProviderIds.add(providerId);
 		providerIds.push(providerId);
@@ -688,9 +674,25 @@ export async function switchModel(provider: string, modelId: string): Promise<vo
 		throw new Error(`Model ${provider}/${modelId} not found`);
 	}
 	await _runtime.session.setModel(model);
-	const preference = _configHolder?.current.providers[provider]?.models.find(m => m.id === modelId);
-	if (preference?.reasoning && preference.thinkingLevel !== undefined) _runtime.session.setThinkingLevel(preference.thinkingLevel);
+	const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
+	if (chatLevel !== undefined) _runtime.session.setThinkingLevel(chatLevel);
 	logger.info({ provider, modelId }, "Model switched");
+}
+
+/** The level the SDK starts from when a model has no configured level. */
+const SDK_DEFAULT_THINKING_LEVEL = "medium" as const;
+
+/**
+ * Apply a model's configured chat thinking level to the active runtime.
+ * No-op when the model is not the active one. With no configured level the
+ * runtime returns to the SDK default; the SDK clamps whatever it gets to the
+ * nearest level the model supports.
+ */
+export function applyChatThinkingLevel(provider: string, modelId: string): void {
+	const session = getSessionIfInitialized();
+	if (!session?.model || session.model.provider !== provider || session.model.id !== modelId || !_configHolder) return;
+	const chatLevel = resolveChatThinkingLevel(_configHolder.current, session.model) ?? SDK_DEFAULT_THINKING_LEVEL;
+	session.setThinkingLevel(chatLevel);
 }
 
 /**
@@ -1233,10 +1235,18 @@ export function runPromptInSession(
  * hold the queue and block `createNewSession` / `switchSessionFile` / chat — the
  * exact "new conversation hangs, sidebar won't load" lockup. We also hard-cap it
  * with an abortable timeout so it can never wait on the provider's long default.
+ *
+ * `thinking` selects the level for this side call: `"lowest"` for throwaway
+ * metadata such as titles, `"default"` for tasks that should reason at the
+ * model's configured default level. With no level to apply, the legacy raw
+ * completion is kept.
  */
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
 
-export async function completePromptOnce(prompt: string, maxTokens = 64, timeoutMs = 20_000): Promise<string> {
+/** Which thinking level a side-channel completion runs at. */
+export type SideThinking = "lowest" | "default";
+
+export async function completePromptOnce(prompt: string, maxTokens = 64, timeoutMs = 20_000, thinking: SideThinking = "default"): Promise<string> {
 	if (!_runtime) {
 		logger.warn("completePromptOnce skipped: runtime not initialized");
 		return "";
@@ -1257,36 +1267,43 @@ export async function completePromptOnce(prompt: string, maxTokens = 64, timeout
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	const promptStartTime = Date.now();
+	const level = thinking === "lowest"
+		? getSupportedThinkingLevels(model)[0]
+		: resolveDefaultThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
 	try {
-		const response = await complete(
-			model,
-			{
-				messages: [
-					{
-						role: "user" as const,
-						content: [{ type: "text" as const, text: prompt }],
-						timestamp: Date.now(),
-					},
-				],
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens,
-				signal: controller.signal,
-				timeoutMs,
-				onPayload: (payload) => {
-					// DeepSeek Flash thinks by default. PI omits the toggle when the
-					// configured model has reasoning=false, so thinking can exhaust
-					// the entire output budget before a draft or title is emitted.
-					if (model.api === "openai-completions" && model.id === "deepseek-flash"
-						&& URL.canParse(model.baseUrl) && new URL(model.baseUrl).hostname === "api.deepseek.com"
-						&& payload && typeof payload === "object") {
-						return { ...payload, thinking: { type: "disabled" } };
-					}
+		const context = {
+			messages: [
+				{
+					role: "user" as const,
+					content: [{ type: "text" as const, text: prompt }],
+					timestamp: Date.now(),
 				},
+			],
+		};
+		const options = {
+			apiKey: auth.apiKey,
+			headers: auth.headers,
+			maxTokens,
+			signal: controller.signal,
+			timeoutMs,
+			onPayload: (payload: unknown) => {
+				// DeepSeek Flash thinks by default. PI omits the thinking toggle
+				// when the model is configured with reasoning=false, so thinking can
+				// exhaust the entire output budget before a draft or title is
+				// emitted. Models that do reason get their level from the catalog.
+				if (!model.reasoning && model.api === "openai-completions" && model.id === "deepseek-flash"
+					&& URL.canParse(model.baseUrl) && new URL(model.baseUrl).hostname === "api.deepseek.com"
+					&& payload && typeof payload === "object") {
+					return { ...payload, thinking: { type: "disabled" } };
+				}
+				return undefined;
 			},
-		);
+		};
+		// The raw completion ignores the provider-neutral reasoning key; the
+		// simple adapter applies it (the same split the L2 Wiki path uses).
+		const response = level === undefined
+			? await complete(model, context, options)
+			: await completeSimple(model, context, { ...options, reasoning: level === "off" ? undefined : level });
 
 		const text = response.content
 			.filter((item): item is { type: "text"; text: string } => item.type === "text")
@@ -1393,25 +1410,27 @@ export async function completeSideQuestion(input: {
 			timestamp: Date.now(),
 		});
 
-		const response = await complete(
-			model,
-			{
-				systemPrompt: [
-					"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
-					"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
-					"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",
-					"用中文回答,除非学生用其他语言提问。",
-				].join("\n"),
-				messages,
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens: input.maxTokens ?? 2048,
-				signal: controller.signal,
-				timeoutMs,
-			},
-		);
+		// The side answer is conversation content, so it runs at the chat level.
+		const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
+		const context = {
+			systemPrompt: [
+				"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
+				"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
+				"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",
+				"用中文回答,除非学生用其他语言提问。",
+			].join("\n"),
+			messages,
+		};
+		const options = {
+			apiKey: auth.apiKey,
+			headers: auth.headers,
+			maxTokens: input.maxTokens ?? 2048,
+			signal: controller.signal,
+			timeoutMs,
+		};
+		const response = chatLevel === undefined
+			? await complete(model, context, options)
+			: await completeSimple(model, context, { ...options, reasoning: chatLevel === "off" ? undefined : chatLevel });
 
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
 			logger.warn({ errorMessage: response.errorMessage, stopReason: response.stopReason }, "completeSideQuestion received error stopReason");

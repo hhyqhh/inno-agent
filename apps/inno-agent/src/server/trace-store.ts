@@ -1,4 +1,4 @@
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
 import type { StreamEventEnvelope } from "../chat/stream-registry.js";
 import type { SessionMessageSummary, SessionTraceEvent } from "./session-model.js";
 
@@ -16,20 +16,27 @@ export interface SessionTraceEntry {
 
 export type SessionTraceMetadata = Record<string, SessionTraceEntry[]>;
 
-let cache: SessionTraceMetadata | null = null;
+interface TraceCache {
+	dataDir: string;
+	metadata: SessionTraceMetadata;
+}
+
+let cache: TraceCache | null = null;
 
 export function traceMetadataPath(dataDir: string): string {
 	return `${dataDir}/sessions/traces.json`.replaceAll("\\", "/");
 }
 
-function read(dataDir: string): SessionTraceMetadata {
-	if (cache === null) cache = readJson<SessionTraceMetadata>(traceMetadataPath(dataDir), {});
-	return cache;
+export function readTraceMetadata(dataDir: string): SessionTraceMetadata {
+	if (!cache || cache.dataDir !== dataDir) {
+		cache = { dataDir, metadata: readJson<SessionTraceMetadata>(traceMetadataPath(dataDir), {}) };
+	}
+	return cache.metadata;
 }
 
 function write(dataDir: string, metadata: SessionTraceMetadata): void {
-	cache = metadata;
-	writeJson(traceMetadataPath(dataDir), metadata);
+	cache = { dataDir, metadata };
+	void scheduleJsonWrite(traceMetadataPath(dataDir), metadata);
 }
 
 export function resetTraceStoreForTests(): void {
@@ -86,7 +93,7 @@ export function recordSessionTrace(
 	},
 ): void {
 	if (!sessionId || entry.assistantIndex < 0) return;
-	const metadata = { ...read(dataDir) };
+	const metadata = { ...readTraceMetadata(dataDir) };
 	const normalizedEvents = entry.events.map((envelope) => ({
 		eventId: envelope.eventId,
 		...(envelope.traceId ? { traceId: envelope.traceId } : {}),
@@ -115,7 +122,7 @@ export function mergeSessionTraces(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	const entries = read(dataDir)[sessionId];
+	const entries = readTraceMetadata(dataDir)[sessionId];
 	if (!entries?.length) return messages;
 	const byIndex = new Map(entries.map((entry) => [entry.assistantIndex, entry]));
 	return messages.map((message, index) => {
@@ -138,7 +145,7 @@ export function mergeSessionTraces(
 }
 
 export function clearSessionTraces(dataDir: string, sessionId: string): void {
-	const metadata = read(dataDir);
+	const metadata = readTraceMetadata(dataDir);
 	if (!(sessionId in metadata)) return;
 	const next = { ...metadata };
 	delete next[sessionId];

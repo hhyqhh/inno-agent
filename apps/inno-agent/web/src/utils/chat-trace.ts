@@ -112,10 +112,23 @@ function reclassifyTextSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
 			break;
 		}
 	}
+	// Avoid cloning every text step on every streaming delta when no step's
+	// classification actually changed.
+	let changed = false;
+	for (let index = 0; index < steps.length; index += 1) {
+		const step = steps[index]!;
+		if (!isTextKind(step.kind)) continue;
+		const nextKind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
+		if (step.kind !== nextKind) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed) return steps;
 	return steps.map((step, index) => {
 		if (!isTextKind(step.kind)) return step;
 		const kind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		return { ...step, kind };
+		return step.kind === kind ? step : { ...step, kind };
 	});
 }
 

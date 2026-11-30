@@ -58,8 +58,11 @@ export function buildConversationTurns(messages: ChatMessage[]): ConversationTur
 		const message = messages[index];
 		if (message.role === "user" || !current) {
 			if (current) turns.push(current);
+			// Prefer renderKey (preserved across optimistic -> canonical handoff)
+			// so end-of-turn reload does not re-animate the minimap tick while
+			// switching to another session still gets fresh turn IDs.
 			current = {
-				id: `${message.timestamp}-${index}`,
+				id: `${message.renderKey ?? message.entryId ?? message.timestamp}-${index}`,
 				index: turns.length,
 				startMessageIndex: index,
 				endMessageIndex: index,

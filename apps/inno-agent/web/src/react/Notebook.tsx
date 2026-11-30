@@ -4,7 +4,7 @@ import { Network, FileText, PanelLeftClose, PanelLeftOpen, Trash2, ClipboardChec
 import { notebookStore } from "../stores/notebook-store.js";
 import type { WikiPageType } from "../types/wiki.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Button, getTabTriggerId, IconButton, Input, TabPanel, Tabs } from "./ui/index.js";
+import { Button, getTabTriggerId, IconButton, Input, promptConfirm, TabPanel, Tabs } from "./ui/index.js";
 import { GraphView } from "./notebook/GraphView.js";
 import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
@@ -48,7 +48,11 @@ export function Notebook() {
 	}));
 
 	async function handleDelete(path: string, title: string) {
-		const ok = window.confirm(t("notebook.delete.confirm", { title }));
+		const ok = await promptConfirm({
+			message: t("notebook.delete.confirm", { title }),
+			confirmLabel: t("common.delete", "删除"),
+			danger: true,
+		});
 		if (!ok) return;
 		try {
 			await notebookStore.deletePage(path);

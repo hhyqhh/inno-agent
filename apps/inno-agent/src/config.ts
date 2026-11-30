@@ -15,6 +15,8 @@ export interface InnoModelConfig {
 	reasoning: boolean;
 	/** Optional manual effort preference; omit to preserve existing defaults. */
 	thinkingLevel?: ModelThinkingLevel;
+	/** Level conversation turns use; falls back to `thinkingLevel` when unset. */
+	chatThinkingLevel?: ModelThinkingLevel;
 	input: InnoModelInput[];
 	contextWindow: number;
 	maxTokens: number;
@@ -374,6 +376,7 @@ export function normalizeModelConfig(model: Partial<InnoModelConfig> & { id: str
 		name: (model.name?.trim() || id),
 		reasoning: Boolean(model.reasoning),
 		...(model.thinkingLevel !== undefined ? { thinkingLevel: parseThinkingLevel(model.thinkingLevel) } : {}),
+		...(model.chatThinkingLevel !== undefined ? { chatThinkingLevel: parseThinkingLevel(model.chatThinkingLevel) } : {}),
 		input: supportsImages ? ["text", "image"] : ["text"],
 		contextWindow: contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0 ? Math.trunc(contextWindow) : 128000,
 		maxTokens: maxTokens !== undefined && Number.isFinite(maxTokens) && maxTokens > 0 ? Math.trunc(maxTokens) : 8192,
@@ -565,21 +568,20 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		providers[LEGACY_OPENAI_PROVIDER_ID] = normalizeProviderConfig(config.openai);
 	}
 
-	if (Object.keys(providers).length === 0) {
-		throw new Error("Config must define at least one provider in providers");
-	}
-
 	const fallback = firstConfiguredModel(providers);
-	if (!fallback) throw new Error("Config must define at least one model");
-
-	const defaultProvider = config.defaultProvider?.trim() || fallback.provider;
-	const defaultModel = config.defaultModel?.trim() || fallback.model;
-	const defaultProviderConfig = providers[defaultProvider];
-	const hasDefaultModel = defaultProviderConfig?.models.some((model) => model.id === defaultModel);
+	const rawDefaultProvider = config.defaultProvider;
+	const rawDefaultModel = config.defaultModel;
+	// Preserve an explicit empty selection ("") so deleting the active model
+	// leaves the user in an unselected state instead of silently switching.
+	const explicitlyUnselected = rawDefaultProvider === "" && rawDefaultModel === "";
+	const defaultProvider = explicitlyUnselected ? "" : (rawDefaultProvider?.trim() || fallback?.provider || "");
+	const defaultModel = explicitlyUnselected ? "" : (rawDefaultModel?.trim() || fallback?.model || "");
+	const defaultProviderConfig = defaultProvider ? providers[defaultProvider] : undefined;
+	const hasDefaultModel = Boolean(defaultProviderConfig?.models.some((model) => model.id === defaultModel));
 
 	return {
-		defaultProvider: hasDefaultModel ? defaultProvider : fallback.provider,
-		defaultModel: hasDefaultModel ? defaultModel : fallback.model,
+		defaultProvider: hasDefaultModel ? defaultProvider : "",
+		defaultModel: hasDefaultModel ? defaultModel : "",
 		providers,
 		server: config.server,
 		feishu: config.feishu,
@@ -650,15 +652,50 @@ export function setDefaultModel(config: InnoConfig, provider: string, model: str
 	return normalizeConfig(config);
 }
 
+/**
+ * Set the level a model's conversation turns use; `undefined` clears it back
+ * to the default level. Returns a new config and leaves the input untouched,
+ * so a caller that applies the level to the runtime before saving cannot end
+ * up with a half-written config when the save fails.
+ */
+export function setChatThinkingLevel(
+	config: InnoConfig,
+	provider: string,
+	model: string,
+	level: ModelThinkingLevel | undefined,
+): InnoConfig {
+	const providerId = provider.trim();
+	const modelId = model.trim();
+	if (!providerId || !modelId) throw new Error("Provider and model are required");
+	const providerConfig = config.providers[providerId];
+	if (!providerConfig) throw new Error(`Provider ${providerId} not found`);
+	if (!providerConfig.models.some((m) => m.id === modelId)) {
+		throw new Error(`Model ${providerId}/${modelId} not found in config`);
+	}
+	const models = providerConfig.models.map((m) => {
+		if (m.id !== modelId) return m;
+		const next = { ...m };
+		if (level === undefined) delete next.chatThinkingLevel;
+		else next.chatThinkingLevel = level;
+		return next;
+	});
+	return normalizeConfig({ ...config, providers: { ...config.providers, [providerId]: { ...providerConfig, models } } });
+}
+
 export function upsertProvider(
 	config: InnoConfig,
 	providerId: string,
 	provider: InnoProviderConfig,
-	options: { makeDefault?: boolean; preserveApiKey?: boolean; preserveHeaders?: boolean } = {},
+	options: { makeDefault?: boolean; preserveApiKey?: boolean; preserveHeaders?: boolean; previousProviderId?: string } = {},
 ): InnoConfig {
 	const id = providerId.trim();
 	if (!id) throw new Error("Provider id is required");
-	const existing = config.providers[id];
+	const prevId = options.previousProviderId?.trim();
+	const isRename = Boolean(prevId && prevId !== id);
+	if (isRename && config.providers[id]) {
+		throw new Error(`Provider ${id} already exists`);
+	}
+	const existing = (isRename && prevId ? config.providers[prevId] : undefined) ?? config.providers[id];
 	const normalized = normalizeProviderConfig({
 		...provider,
 		headers: options.preserveHeaders && existing && provider.headers === undefined
@@ -669,10 +706,25 @@ export function upsertProvider(
 				? existing.apiKey
 				: provider.apiKey,
 	});
-	config.providers[id] = normalized;
+	if (isRename && prevId && config.providers[prevId]) {
+		// Rebuild providers in-place so renaming a custom provider keeps its list order.
+		const nextProviders: Record<string, InnoProviderConfig> = {};
+		for (const [key, value] of Object.entries(config.providers)) {
+			nextProviders[key === prevId ? id : key] = key === prevId ? normalized : value;
+		}
+		config.providers = nextProviders;
+		if (config.defaultProvider === prevId) {
+			config.defaultProvider = id;
+		}
+	} else {
+		config.providers[id] = normalized;
+	}
 	if (options.makeDefault) {
 		config.defaultProvider = id;
 		config.defaultModel = normalized.models[0].id;
+	} else if (config.defaultProvider === id && !normalized.models.some((m) => m.id === config.defaultModel)) {
+		config.defaultProvider = "";
+		config.defaultModel = "";
 	}
 	return normalizeConfig(config);
 }
@@ -681,16 +733,18 @@ export function deleteProvider(config: InnoConfig, providerId: string): InnoConf
 	const id = providerId.trim();
 	if (!id) throw new Error("Provider id is required");
 	if (!config.providers[id]) throw new Error(`Provider ${id} not found`);
-	const remaining = Object.keys(config.providers).filter((k) => k !== id);
-	if (remaining.length === 0) throw new Error("Cannot delete the last provider");
 	delete config.providers[id];
+	if (config.defaultProvider === id) {
+		config.defaultProvider = "";
+		config.defaultModel = "";
+	}
 	return normalizeConfig(config);
 }
 
 /**
  * Remove a single model from a provider. If the model was the provider's last
- * one, the provider itself is removed. Refuses to delete the very last model
- * across all providers (the config must always retain at least one model).
+ * one, the provider itself is removed. Deleting the active default model clears
+ * defaultProvider/defaultModel so the UI enters the unselected state.
  */
 export function deleteModel(config: InnoConfig, providerId: string, modelId: string): InnoConfig {
 	const id = providerId.trim();
@@ -701,11 +755,9 @@ export function deleteModel(config: InnoConfig, providerId: string, modelId: str
 	if (!provider) throw new Error(`Provider ${id} not found`);
 	if (!provider.models.some((m) => m.id === mid)) throw new Error(`Model ${id}/${mid} not found`);
 	if (id === config.defaultProvider && mid === config.defaultModel) {
-		throw new Error("Cannot delete the default model; switch to another model first");
+		config.defaultProvider = "";
+		config.defaultModel = "";
 	}
-
-	const totalModels = Object.values(config.providers).reduce((sum, p) => sum + p.models.length, 0);
-	if (totalModels <= 1) throw new Error("Cannot delete the last model");
 
 	const remainingModels = provider.models.filter((m) => m.id !== mid);
 	if (remainingModels.length === 0) {

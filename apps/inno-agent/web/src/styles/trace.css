@@ -815,7 +815,6 @@
 	white-space: inherit;
 	overflow-wrap: inherit;
 	word-break: inherit;
-	will-change: background-position;
 	animation: inno-trace-shimmer 2.4s linear infinite;
 }
 

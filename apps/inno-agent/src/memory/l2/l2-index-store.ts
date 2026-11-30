@@ -152,8 +152,16 @@ export class L2IndexStore {
 		}
 	}
 
+	private _revision = 0;
+
+	/** Monotonically increasing counter bumped on page mutations for graph caching. */
+	get revision(): number {
+		return this._revision;
+	}
+
 	/** Insert or replace a page and its FTS row. */
 	upsertPage(doc: L2PageDoc): void {
+		this._revision += 1;
 		const existing = this.db
 			.prepare("SELECT rowid FROM pages WHERE path = ?")
 			.get(doc.path) as { rowid?: number } | undefined;
@@ -198,6 +206,7 @@ export class L2IndexStore {
 
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
+		this._revision += 1;
 		const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
 			| { rowid?: number }
 			| undefined;

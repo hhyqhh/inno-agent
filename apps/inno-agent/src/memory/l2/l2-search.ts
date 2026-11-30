@@ -48,23 +48,48 @@ export interface L2SearchResult {
 /**
  * Run the search: BM25 lexical candidates seed a one-hop graph expansion.
  */
-export async function searchL2(
-	store: L2IndexStore,
-	query: string,
-	opts: { limit?: number } = {},
-): Promise<L2SearchResult[]> {
-	const q = query.trim();
-	if (!q) return [];
-	const limit = opts.limit ?? 5;
+interface CachedL2Graph {
+	revision: number;
+	byPath: Map<string, L2PageMeta>;
+	adj: Map<string, Set<string>>;
+	sourceIndex: Map<string, Set<string>>;
+}
 
+const l2GraphCache = new WeakMap<L2IndexStore, CachedL2Graph>();
+
+function getOrBuildL2Graph(store: L2IndexStore): CachedL2Graph | null {
+	const cached = l2GraphCache.get(store);
+	if (cached && cached.revision === store.revision) {
+		return cached;
+	}
 	const pages = store.getAllPages();
-	if (pages.length === 0) return [];
+	if (pages.length === 0) {
+		const empty: CachedL2Graph = {
+			revision: store.revision,
+			byPath: new Map(),
+			adj: new Map(),
+			sourceIndex: new Map(),
+		};
+		l2GraphCache.set(store, empty);
+		return null;
+	}
 	const byPath = new Map<string, L2PageMeta>(pages.map((p) => [p.path, p]));
 
 	// Undirected resolved-link adjacency, via the shared alias index.
 	const alias = buildAliasIndex(pages);
 	const adj = new Map<string, Set<string>>();
-	for (const p of pages) adj.set(p.path, new Set());
+	const sourceIndex = new Map<string, Set<string>>();
+	for (const p of pages) {
+		adj.set(p.path, new Set());
+		for (const sourceId of p.sourceIds) {
+			let bucket = sourceIndex.get(sourceId);
+			if (!bucket) {
+				bucket = new Set();
+				sourceIndex.set(sourceId, bucket);
+			}
+			bucket.add(p.path);
+		}
+	}
 	for (const p of pages) {
 		if (p.path === OVERVIEW_PATH) continue; // meta page — keep it out of the link graph
 		for (const link of extractOutgoingLinks(p.body)) {
@@ -74,6 +99,28 @@ export async function searchL2(
 			adj.get(target)!.add(p.path);
 		}
 	}
+	const built: CachedL2Graph = {
+		revision: store.revision,
+		byPath,
+		adj,
+		sourceIndex,
+	};
+	l2GraphCache.set(store, built);
+	return built;
+}
+
+export async function searchL2(
+	store: L2IndexStore,
+	query: string,
+	opts: { limit?: number } = {},
+): Promise<L2SearchResult[]> {
+	const q = query.trim();
+	if (!q) return [];
+	const limit = opts.limit ?? 5;
+
+	const graphData = getOrBuildL2Graph(store);
+	if (!graphData || graphData.byPath.size === 0) return [];
+	const { byPath, adj, sourceIndex } = graphData;
 	const degree = (path: string): number => adj.get(path)?.size ?? 0;
 
 	// ---- 1. lexical candidates → rank-decay base score ----
@@ -122,14 +169,18 @@ export async function searchL2(
 		}
 		for (const [c, score] of aa) bump(c, seedScore * WEIGHT_ADAMIC_ADAR * score);
 
-		// source-overlap neighbors
+		// source-overlap neighbors (O(1) inverted index lookup instead of scanning all pages)
 		if (seed.sourceIds.length > 0) {
-			const seedIds = new Set(seed.sourceIds);
-			for (const other of pages) {
-				if (other.path === seedPath) continue;
-				if (other.sourceIds.some((id) => seedIds.has(id))) {
-					bump(other.path, seedScore * WEIGHT_SOURCE_OVERLAP);
+			const matchedOthers = new Set<string>();
+			for (const id of seed.sourceIds) {
+				const bucket = sourceIndex.get(id);
+				if (!bucket) continue;
+				for (const otherPath of bucket) {
+					if (otherPath !== seedPath) matchedOthers.add(otherPath);
 				}
+			}
+			for (const otherPath of matchedOthers) {
+				bump(otherPath, seedScore * WEIGHT_SOURCE_OVERLAP);
 			}
 		}
 	}

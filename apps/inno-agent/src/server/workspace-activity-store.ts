@@ -1,10 +1,10 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { readJson, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { readJson, readJsonAsync, scheduleJsonWrite } from "../storage/file-store.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "./file-helpers.js";
 import type { ChatAttachments } from "./attachments.js";
-import { attachmentsMetadataPath, type SessionAttachmentsMetadata } from "./attachments-store.js";
-import { traceMetadataPath, type SessionTraceMetadata } from "./trace-store.js";
+import { readAttachmentsMetadata } from "./attachments-store.js";
+import { readTraceMetadata } from "./trace-store.js";
 
 /**
  * The workspace activity sidecar deliberately stores metadata only.  It never
@@ -49,7 +49,7 @@ function readMetadata(dataDir: string): WorkspaceActivityMetadata {
 
 function writeMetadata(dataDir: string, metadata: WorkspaceActivityMetadata): void {
 	cache = { dataDir, metadata };
-	writeJson(workspaceActivityMetadataPath(dataDir), metadata);
+	void scheduleJsonWrite(workspaceActivityMetadataPath(dataDir), metadata);
 }
 
 export function resetWorkspaceActivityStoreForTests(): void {
@@ -298,7 +298,7 @@ function legacyTraceActivities(
 	workspaceId: string,
 	workspaceRoot: string,
 ): { files: WorkspaceFileActivity[]; incomplete: boolean; hasTrace: boolean } {
-	const traceMetadata = readJson<SessionTraceMetadata>(traceMetadataPath(dataDir), {});
+	const traceMetadata = readTraceMetadata(dataDir);
 	const entries = traceMetadata[sessionId] ?? [];
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
@@ -387,7 +387,7 @@ function legacyAttachmentActivities(
 	workspaceId: string,
 	workspaceRoot: string,
 ): { files: WorkspaceFileActivity[]; incomplete: boolean; hasAttachments: boolean } {
-	const metadata = readJson<SessionAttachmentsMetadata>(attachmentsMetadataPath(dataDir), {});
+	const metadata = readAttachmentsMetadata(dataDir);
 	const entries = metadata[sessionId] ?? [];
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;

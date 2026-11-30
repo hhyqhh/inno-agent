@@ -305,7 +305,8 @@ export async function handleJobsRoutes(
 				writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
 			},
 		});
-		res.on("close", () => {
+		const onStreamClosed = () => {
+			if (disconnected) return;
 			disconnected = true;
 			clearInterval(heartbeat);
 			// The run itself keeps going server-side; only the live view is lost.
@@ -313,7 +314,9 @@ export async function handleJobsRoutes(
 			// Nobody can answer a question with the stream gone — release the tool.
 			questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "client_disconnected" });
 			permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "client_disconnected" });
-		});
+		};
+		res.on("close", onStreamClosed);
+		res.on("error", onStreamClosed);
 		try {
 			const result = await executeJob(
 				job,

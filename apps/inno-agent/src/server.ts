@@ -14,7 +14,7 @@ import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { loadConfig, type InnoConfig } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { ensureDir, readJson, readJsonAsync, readText, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
+import { ensureDir, flushAllJsonWrites, readJson, readJsonAsync, readText, scheduleJsonWrite, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
 import {
 	createNewSession,
 	getCurrentSessionId,
@@ -74,7 +74,13 @@ import { handleChatRoutes } from "./server/routes/chat.js";
 import { handleCommandsRoutes } from "./server/routes/commands.js";
 import { handleBtwRoutes } from "./server/routes/btw.js";
 import { SkillDisplayCopyService } from "./server/skill-display-copy.js";
-import { parseSessionContent, type ParsedSession } from "./server/session-parser.js";
+import {
+	parseSessionContent,
+	parseSessionFileAsync,
+	parseSessionSummaryCachedAsync,
+	sessionRevisionAsync,
+	type ParsedSession,
+} from "./server/session-parser.js";
 import { mergeSessionAgentCommands } from "./server/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
 import { stripUploadedImagesPrefix } from "./server/upload-prefix.js";
@@ -687,14 +693,29 @@ function sessionTopicMetadataPath(): string {
 	return join(dataDir, "sessions", "meta.json");
 }
 
+let topicMetadataCache: SessionTopicMetadata | null = null;
+
 function readSessionTopicMetadata(): SessionTopicMetadata {
-	return readJson<SessionTopicMetadata>(sessionTopicMetadataPath(), {});
+	if (topicMetadataCache === null) {
+		topicMetadataCache = readJson<SessionTopicMetadata>(sessionTopicMetadataPath(), {});
+	}
+	return topicMetadataCache;
 }
 
 function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
-	const metadata = readSessionTopicMetadata();
+	const metadata = { ...readSessionTopicMetadata() };
 	metadata[id] = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
-	writeJson(sessionTopicMetadataPath(), metadata);
+	topicMetadataCache = metadata;
+	void scheduleJsonWrite(sessionTopicMetadataPath(), metadata);
+}
+
+function deleteSessionTopic(id: string): void {
+	const metadata = readSessionTopicMetadata();
+	if (!(id in metadata)) return;
+	const next = { ...metadata };
+	delete next[id];
+	topicMetadataCache = next;
+	void scheduleJsonWrite(sessionTopicMetadataPath(), next);
 }
 
 function parseSessionFile(filePath: string): ParsedSession | null {
@@ -751,8 +772,22 @@ function updateSessionQuestionMetadata(update: (metadata: SessionQuestionMetadat
 	return write;
 }
 
+let channelMetadataCache: SessionChannelMetadata | null = null;
+
 function readSessionChannelMetadata(): SessionChannelMetadata {
-	return readJson<SessionChannelMetadata>(sessionChannelMetadataPath(), {});
+	if (channelMetadataCache === null) {
+		channelMetadataCache = readJson<SessionChannelMetadata>(sessionChannelMetadataPath(), {});
+	}
+	return channelMetadataCache;
+}
+
+function deleteSessionChannel(id: string): void {
+	const metadata = readSessionChannelMetadata();
+	if (!(id in metadata)) return;
+	const next = { ...metadata };
+	delete next[id];
+	channelMetadataCache = next;
+	void scheduleJsonWrite(sessionChannelMetadataPath(), next);
 }
 
 function recordCurrentSessionChannel(
@@ -765,7 +800,7 @@ function recordCurrentSessionChannel(
 		return sessionFile ? basename(sessionFile) : "";
 	})();
 	if (!id) return;
-	const metadata = readSessionChannelMetadata();
+	const metadata = { ...readSessionChannelMetadata() };
 	const prev = metadata[id];
 	metadata[id] = {
 		channels: mergeChannels(prev?.channels ?? [], [channel]),
@@ -775,7 +810,8 @@ function recordCurrentSessionChannel(
 		origin: prev?.origin ?? (options?.setOriginIfEmpty ? channel : undefined),
 		updatedAt: new Date().toISOString(),
 	};
-	writeJson(sessionChannelMetadataPath(), metadata);
+	channelMetadataCache = metadata;
+	void scheduleJsonWrite(sessionChannelMetadataPath(), metadata);
 }
 
 /**
@@ -785,14 +821,15 @@ function recordCurrentSessionChannel(
  */
 function recordJobRunSession(sessionId: string): void {
 	if (!sessionId) return;
-	const metadata = readSessionChannelMetadata();
+	const metadata = { ...readSessionChannelMetadata() };
 	const prev = metadata[sessionId];
 	metadata[sessionId] = {
 		channels: mergeChannels(prev?.channels ?? [], ["scheduler"]),
 		origin: "scheduler",
 		updatedAt: new Date().toISOString(),
 	};
-	writeJson(sessionChannelMetadataPath(), metadata);
+	channelMetadataCache = metadata;
+	void scheduleJsonWrite(sessionChannelMetadataPath(), metadata);
 }
 
 function cleanGeneratedTopic(raw: string): string {
@@ -865,10 +902,10 @@ ${excerpt}
 标题：`;
 
 	try {
-		// Reasoning models burn tokens on a thinking block before any visible
-		// text — a tiny maxTokens (e.g. 64) gets fully consumed by thinking and
-		// yields an empty title. 1024 leaves ample room for both.
-		const generated = cleanGeneratedTopic(await completePromptOnce(prompt, 1024));
+		// A title is throwaway metadata: run it at the model's lowest thinking
+		// level so a reasoning model cannot spend the budget on a thinking block.
+		// 1024 tokens still leave room for models that cannot turn thinking off.
+		const generated = cleanGeneratedTopic(await completePromptOnce(prompt, 1024, 20_000, "lowest"));
 		return generated || fallbackTopicFromMessages(messages, summary);
 	} catch (err) {
 		return fallbackTopicFromMessages(messages, summary);
@@ -896,12 +933,12 @@ function maybeAutoGenerateTopic(sessionId: string): void {
 	if (existing && (!existing.generated || existing.upgraded)) return;
 
 	const sessionPath = sessionFileFromId(join(dataDir, "sessions"), sessionId);
-	if (!sessionPath || !existsSync(sessionPath)) return;
+	if (!sessionPath) return;
 
 	_pendingAutoTopics.add(sessionId);
 	void (async () => {
 		try {
-			const parsed = parseSessionFile(sessionPath);
+			const parsed = await parseSessionFileAsync(dataDir, sessionPath);
 			if (!parsed || parsed.messages.length < 2) return;
 			if (existing && parsed.messages.length < TOPIC_UPGRADE_MESSAGE_THRESHOLD) return;
 			const topic = await generateSessionTopic(parsed.summary, parsed.messages);
@@ -1047,9 +1084,13 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	sessions: (req, res, method, url) => handleSessionsRoutes(req, res, method, url, {
 		workspaceRegistry, dataDir, paths, getContentSource,
 		getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
-		parseSessionFile, sessionRevision,
-		readSessionChannelMetadata, sessionChannelMetadataPath,
-		readSessionTopicMetadata, sessionTopicMetadataPath, writeSessionTopic,
+		parseSessionFile,
+		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+		parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+		sessionRevision,
+		sessionRevisionAsync,
+		readSessionChannelMetadata, sessionChannelMetadataPath, deleteSessionChannel,
+		readSessionTopicMetadata, sessionTopicMetadataPath, writeSessionTopic, deleteSessionTopic,
 		readSessionQuestionMetadata, updateSessionQuestionMetadata,
 		recordCurrentSessionChannel, generateSessionTopic,
 		sessionFileFromId, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTimeout,
@@ -1106,7 +1147,11 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		sessionFileFromId, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
 		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel, maybeAutoGenerateTopic,
-		parseSessionFile, sessionRevision,
+		parseSessionFile,
+		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+		parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+		sessionRevision,
+		sessionRevisionAsync,
 	}),
 });
 
@@ -1352,10 +1397,10 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	// servers close; closeWordPreviews then stops the resident renderer.
 	cleanup: () => killSharedUnoSidecar(),
 	exit: (code) => {
-		// Stop the resident renderer and remove its private profile on normal shutdown.
+		// Stop the resident renderer and flush queued async JSON sidecar writes on normal shutdown.
 		const deadline = setTimeout(() => process.exit(code), 1_000);
 		deadline.unref();
-		void closeWordPreviews().catch(() => undefined).finally(() => process.exit(code));
+		void Promise.allSettled([closeWordPreviews(), flushAllJsonWrites()]).finally(() => process.exit(code));
 	},
 });
 process.once("exit", stopWordPreviews);

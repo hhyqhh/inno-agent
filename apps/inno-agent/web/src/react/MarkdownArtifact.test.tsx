@@ -169,13 +169,13 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
-	it("animates a provider chunk character by character", async () => {
-		const { container } = render(<MarkdownArtifact content="AB" streaming />);
+	it("animates a provider chunk by word instead of splitting every character", async () => {
+		const { container } = render(<MarkdownArtifact content="Hello world" streaming />);
 
 		await waitFor(() => {
-			const animatedCharacters = Array.from(container.querySelectorAll("span[data-sd-animate]"))
+			const animatedWords = Array.from(container.querySelectorAll("span[data-sd-animate]"))
 				.map((node) => node.textContent);
-			expect(animatedCharacters).toEqual(["A", "B"]);
+			expect(animatedWords).toEqual(["Hello ", "world"]);
 		});
 	});
 

@@ -138,10 +138,12 @@
 
 
 .inno-ui-searchable-select-option.inno-workspace-option {
-	min-height: 36px;
-	padding: 5px 8px;
-	font-size: 12px;
-	line-height: 16px;
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: 13px;
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
 }
 
 .inno-workspace-switcher-menu .inno-ui-searchable-select-option[data-selected="true"],

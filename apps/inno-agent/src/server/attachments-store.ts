@@ -1,4 +1,4 @@
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
 import type { ChatAttachments } from "./attachments.js";
 import type { SessionMessageSummary } from "./session-model.js";
 
@@ -23,21 +23,26 @@ export interface SessionAttachmentEntry {
 
 export type SessionAttachmentsMetadata = Record<string, SessionAttachmentEntry[]>;
 
+interface AttachmentsCache {
+	dataDir: string;
+	metadata: SessionAttachmentsMetadata;
+}
+
 // In-memory cache mirroring the questions.json pattern: read once, then
 // updated in memory on every write. Avoids a readFileSync on every
 // session-detail request.
-let cache: SessionAttachmentsMetadata | null = null;
+let cache: AttachmentsCache | null = null;
 
-function read(dataDir: string): SessionAttachmentsMetadata {
-	if (cache === null) {
-		cache = readJson<SessionAttachmentsMetadata>(attachmentsMetadataPath(dataDir), {});
+export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMetadata {
+	if (!cache || cache.dataDir !== dataDir) {
+		cache = { dataDir, metadata: readJson<SessionAttachmentsMetadata>(attachmentsMetadataPath(dataDir), {}) };
 	}
-	return cache;
+	return cache.metadata;
 }
 
 function write(dataDir: string, meta: SessionAttachmentsMetadata): void {
-	cache = meta;
-	writeJson(attachmentsMetadataPath(dataDir), meta);
+	cache = { dataDir, metadata: meta };
+	void scheduleJsonWrite(attachmentsMetadataPath(dataDir), meta);
 }
 
 export function attachmentsMetadataPath(dataDir: string): string {
@@ -54,14 +59,14 @@ export function recordSessionAttachments(
 	sessionId: string,
 	entry: SessionAttachmentEntry,
 ): void {
-	const meta = { ...read(dataDir) };
+	const meta = { ...readAttachmentsMetadata(dataDir) };
 	meta[sessionId] = [...(meta[sessionId] ?? []), entry];
 	write(dataDir, meta);
 }
 
 /** Drop all attachment metadata for a deleted session. */
 export function clearSessionAttachments(dataDir: string, sessionId: string): void {
-	const meta = read(dataDir);
+	const meta = readAttachmentsMetadata(dataDir);
 	if (!(sessionId in meta)) return;
 	const next = { ...meta };
 	delete next[sessionId];
@@ -79,7 +84,7 @@ export function mergeSessionAttachments(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	const entries = read(dataDir)[sessionId];
+	const entries = readAttachmentsMetadata(dataDir)[sessionId];
 	if (!entries || entries.length === 0) return messages;
 	const pending = [...entries];
 	return messages.map((message) => {

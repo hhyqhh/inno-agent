@@ -5,5 +5,9 @@ export {
 	getConfiguredThinkingLevel,
 	manualThinkingLevelMap,
 	parseThinkingLevel,
+	resolveChatThinkingLevel,
+	resolveDefaultThinkingLevel,
 	setThinkingLevelResolver,
+	thinkingPreferenceFor,
 } from "../shared/thinking-settings.js";
+export type { ThinkingLevel, ThinkingSpec } from "../shared/model-thinking-catalog.js";

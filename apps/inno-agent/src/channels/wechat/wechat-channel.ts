@@ -15,6 +15,7 @@ export class WeChatChannel implements RealtimeChatChannel {
 	private processedMessages = new Set<number>();
 	private allowedUserIds: Set<string> | null;
 	private contextTokens = new Map<string, string>();
+	private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(dataDir: string, channelConfig?: PersonalChannelConfig) {
 		const tokenPath = join(dataDir, "channels", "wechat-token.json");
@@ -23,12 +24,17 @@ export class WeChatChannel implements RealtimeChatChannel {
 			? new Set(channelConfig.allowedUserIds)
 			: null;
 
-		setInterval(() => {
+		this.cleanupTimer = setInterval(() => {
 			if (this.processedMessages.size > 5000) {
 				const arr = [...this.processedMessages];
 				this.processedMessages = new Set(arr.slice(-2000));
 			}
+			if (this.contextTokens.size > 5000) {
+				const entries = [...this.contextTokens.entries()].slice(-2000);
+				this.contextTokens = new Map(entries);
+			}
 		}, 60_000);
+		this.cleanupTimer.unref();
 	}
 
 	get isConnected(): boolean {
@@ -61,6 +67,10 @@ export class WeChatChannel implements RealtimeChatChannel {
 	async stop(): Promise<void> {
 		this.running = false;
 		this.pollAbort?.abort();
+		if (this.cleanupTimer) {
+			clearInterval(this.cleanupTimer);
+			this.cleanupTimer = null;
+		}
 	}
 
 	private async pollLoop(): Promise<void> {
@@ -100,7 +110,12 @@ export class WeChatChannel implements RealtimeChatChannel {
 		if (!text) return null;
 
 		if (msg.context_token) {
+			this.contextTokens.delete(userId);
 			this.contextTokens.set(userId, msg.context_token);
+			if (this.contextTokens.size > 5000) {
+				const oldestKey = this.contextTokens.keys().next().value;
+				if (oldestKey !== undefined) this.contextTokens.delete(oldestKey);
+			}
 		}
 
 		return {

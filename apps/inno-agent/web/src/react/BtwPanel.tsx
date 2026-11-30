@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CornerUpLeft, Loader2, MessageCircleQuestion, Minimize2, Plus, RotateCcw, SendHorizontal } from "lucide-react";
+import { AlertTriangle, Check, CornerUpLeft, Loader2, MessageCircleQuestion, Minimize2, Plus, RotateCcw, SendHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { btwStore } from "../stores/btw-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
-import { getTabTriggerId, IconButton, TabPanel, Tabs, Textarea, Tooltip } from "./ui/index.js";
+import { ConfirmCard, getTabTriggerId, IconButton, PromptButton, TabPanel, Tabs, Textarea, Tooltip } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";
 import {
 	constrainBtwGeometry,
@@ -589,7 +589,7 @@ export function BtwPanel() {
 
 				{confirmingTab ? (
 					<div
-						className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-surface)_78%,transparent)] p-4 backdrop-blur-[2px]"
+						className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
 						onKeyDown={(event) => {
 							if (event.key === "Escape") {
 								event.stopPropagation();
@@ -604,28 +604,34 @@ export function BtwPanel() {
 							}
 						}}
 					>
-						<div className="w-full max-w-xs rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 shadow-xl" role="alertdialog" aria-modal="true" aria-labelledby="btw-close-title">
-							<h2 id="btw-close-title" className="text-sm font-semibold text-[var(--inno-text)]">{t("btw.closeConfirm", { number: confirmingTab.number })}</h2>
-							<p className="mt-2 text-xs leading-5 text-[var(--inno-text-muted)]">{t("btw.closeConfirmDetail")}</p>
-							<div className="mt-4 flex justify-end gap-2">
-								<button
-									ref={confirmCancelRef}
-									type="button"
-									className="rounded-md px-3 py-1.5 text-xs text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)]"
-									onClick={() => setConfirmingTabId(null)}
-								>
-									{t("btw.cancel")}
-								</button>
-								<button
-									ref={confirmDeleteRef}
-									type="button"
-									className="rounded-md bg-[var(--inno-danger)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
-									onClick={confirmClose}
-								>
-									{t("btw.closeAndDelete")}
-								</button>
-							</div>
-						</div>
+						<ConfirmCard
+							role="alertdialog"
+							ariaModal
+							ariaLabelledBy="btw-close-title"
+							className="w-full max-w-[360px]"
+							icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
+							title={t("btw.closeConfirm", { number: confirmingTab.number })}
+							titleId="btw-close-title"
+							description={t("btw.closeConfirmDetail")}
+							actions={
+								<>
+									<PromptButton
+										ref={confirmCancelRef}
+										variant="secondary"
+										onClick={() => setConfirmingTabId(null)}
+									>
+										{t("btw.cancel")}
+									</PromptButton>
+									<PromptButton
+										ref={confirmDeleteRef}
+										variant="danger"
+										onClick={confirmClose}
+									>
+										{t("btw.closeAndDelete")}
+									</PromptButton>
+								</>
+							}
+						/>
 					</div>
 				) : null}
 			</motion.div>

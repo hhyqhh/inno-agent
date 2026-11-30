@@ -39,6 +39,9 @@
 	--inno-scrollbar-thumb-hover: rgba(60, 64, 67, 0.28);
 	--inno-selection-bg: rgba(11, 87, 208, 0.12);
 	--inno-grid-color: rgba(31, 35, 40, 0.025);
+	--inno-slider-fill: var(--inno-accent);
+	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-thumb: #ffffff;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #6b93ff;
@@ -90,6 +93,10 @@
 	--inno-scrollbar-thumb-hover: rgba(232, 234, 237, 0.3);
 	--inno-selection-bg: rgba(174, 203, 250, 0.25);
 	--inno-grid-color: rgba(255, 255, 255, 0.035);
+	/* Medium-saturation brand blues: the dark theme's accent is too pale for a white thumb. */
+	--inno-slider-fill: #4a86e8;
+	--inno-slider-fill-max: #8b6cf5;
+	--inno-slider-thumb: #ffffff;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #8ab4f8;

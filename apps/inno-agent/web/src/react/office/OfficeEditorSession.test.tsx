@@ -23,6 +23,7 @@ beforeEach(() => {
     vi.mocked(saveWorkspaceFileBinary).mockReset().mockResolvedValue({ path: "budget.xlsx", backupPath: "budget.backup-original.xlsx", saved: true, size: 1, updatedAt: "now" });
     exported.run.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
     vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
+    Object.defineProperty(HTMLDialogElement.prototype, "show", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
 });

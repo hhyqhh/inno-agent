@@ -111,4 +111,14 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     ipcRenderer.on("inno-search-navigate", listener);
     return () => ipcRenderer.removeListener("inno-search-navigate", listener);
   },
+  onCloseRequest(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = () => callback();
+    ipcRenderer.on("inno-close-request", listener);
+    return () => ipcRenderer.removeListener("inno-close-request", listener);
+  },
+  respondCloseRequest(action, remember) {
+    if (!["hide", "quit", "cancel"].includes(action) || typeof remember !== "boolean") return;
+    ipcRenderer.send("inno-close-response", { action, remember });
+  },
 });

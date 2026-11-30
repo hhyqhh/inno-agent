@@ -230,6 +230,21 @@ ipcMain.on("inno-close-dialog-copy", (_event, copy) => {
   };
 });
 
+ipcMain.on("inno-close-response", async (event, payload) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  isCloseDialogOpen = false;
+  if (!payload || typeof payload !== "object") return;
+  const { action, remember } = payload;
+  if (action !== "hide" && action !== "quit") return;
+  if (remember === true) await rememberCloseBehavior(action);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (action === "hide") {
+    mainWindow.hide();
+  } else {
+    quitApplication();
+  }
+});
+
 function isSearchResult(value) {
   if (!value || typeof value !== "object") return false;
   if (typeof value.id !== "string" || typeof value.title !== "string"
@@ -490,6 +505,13 @@ async function askCloseBehavior() {
   if (isCloseDialogOpen || !mainWindow || mainWindow.isDestroyed()) return;
   isCloseDialogOpen = true;
 
+  if (!mainWindow.webContents.isLoading()) {
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("inno-close-request");
+    return;
+  }
+
   try {
     const result = await dialog.showMessageBox(mainWindow, {
       type: "question",
@@ -603,7 +625,7 @@ function openMainWindow() {
       quitApplication();
     }
   });
-  mainWindow.on("closed", () => { windowResize = null; mainWindow = null; });
+  mainWindow.on("closed", () => { isCloseDialogOpen = false; windowResize = null; mainWindow = null; });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Only http(s) may leave the app — file://, smb:// and custom schemes
     // handed to shell.openExternal can trigger OS-level handlers (issue #162).

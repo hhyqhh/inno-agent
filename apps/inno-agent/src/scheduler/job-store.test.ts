@@ -199,3 +199,21 @@ describe("JobStore.getStatus", () => {
 		expect(status.nextRunAt).toBeDefined();
 	});
 });
+
+describe("JobStore.listAsync", () => {
+	it("returns cached jobs when unchanged and refreshes after mutations", async () => {
+		expect(await store.listAsync()).toEqual([]);
+		const created = createJob({ name: "morning" });
+		const first = await store.listAsync();
+		expect(first.map((j) => j.id)).toEqual([created.id]);
+
+		const second = await store.listAsync();
+		expect(second).toEqual(first);
+		// Returned entries are shallow copies so callers cannot mutate the cache.
+		second[0]!.name = "mutated";
+		expect((await store.listAsync())[0]?.name).toBe("morning");
+
+		store.update(created.id, { name: "evening" });
+		expect((await store.listAsync())[0]?.name).toBe("evening");
+	});
+});

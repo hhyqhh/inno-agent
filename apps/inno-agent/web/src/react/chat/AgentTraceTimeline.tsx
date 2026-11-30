@@ -321,27 +321,48 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, isSending, animate 
 	const heightWatermarkRef = useRef(0);
 	const bodyObserverRef = useRef<ResizeObserver | null>(null);
 	const bodyElRef = useRef<HTMLDivElement | null>(null);
+	const watermarkFrameRef = useRef<number | null>(null);
+	const cancelWatermarkFrame = useCallback(() => {
+		if (watermarkFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(watermarkFrameRef.current);
+		}
+		watermarkFrameRef.current = null;
+	}, []);
 	const bodyRef = useCallback((el: HTMLDivElement | null) => {
 		bodyObserverRef.current?.disconnect();
 		bodyObserverRef.current = null;
+		cancelWatermarkFrame();
 		bodyElRef.current = el;
 		if (!el) return;
 		heightWatermarkRef.current = 0;
 		el.style.minHeight = "";
 		if (typeof ResizeObserver === "undefined") return;
+		const applyWatermark = () => {
+			watermarkFrameRef.current = null;
+			const target = bodyElRef.current;
+			if (!target) return;
+			const minHeight = `${heightWatermarkRef.current}px`;
+			if (target.style.minHeight !== minHeight) target.style.minHeight = minHeight;
+		};
 		const observer = new ResizeObserver((entries) => {
 			// Prefer the observer entry's contentRect height to avoid a forced
-			// synchronous offsetHeight reflow on every streaming chunk, and floor
-			// subpixel jitter with Math.ceil.
+			// synchronous offsetHeight reflow, and defer writing minHeight to rAF
+			// so mutating style inside the observer never triggers a second
+			// synchronous layout pass in the same frame.
 			const measured = entries[0]?.contentRect?.height;
 			const height = Math.ceil(typeof measured === "number" ? measured : el.offsetHeight);
-			if (height > heightWatermarkRef.current) heightWatermarkRef.current = height;
-			const minHeight = `${heightWatermarkRef.current}px`;
-			if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
+			if (height <= heightWatermarkRef.current) return;
+			heightWatermarkRef.current = height;
+			if (watermarkFrameRef.current !== null) return;
+			if (typeof requestAnimationFrame === "function") {
+				watermarkFrameRef.current = requestAnimationFrame(applyWatermark);
+			} else {
+				applyWatermark();
+			}
 		});
 		observer.observe(el);
 		bodyObserverRef.current = observer;
-	}, []);
+	}, [cancelWatermarkFrame]);
 
 	// Once streaming settles, release the height watermark so subsequent window
 	// resizes can reflow the settled message naturally without trailing whitespace.
@@ -349,8 +370,9 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, isSending, animate 
 		if (isSending) return;
 		bodyObserverRef.current?.disconnect();
 		bodyObserverRef.current = null;
+		cancelWatermarkFrame();
 		if (bodyElRef.current) bodyElRef.current.style.minHeight = "";
-	}, [isSending]);
+	}, [cancelWatermarkFrame, isSending]);
 
 	if (!trimmed) return null;
 	return (
@@ -637,7 +659,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const showLiveFooter = isSending && !hasBlockingInteraction && !isStreamingProse;
 	const canShowSettledHeader = !isSending
 		&& (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus
-			|| (resumedQuestionTurn && terminalState?.status === "aborted"));
+			|| terminalState?.status === "aborted");
 	const showSettledHeader = canShowSettledHeader && (!wasLiveRef.current || settlePhase === "header");
 	// Give the header a closed layout during the pause so it can open on the
 	// same commit as the process rows close, without waiting for a mount frame.

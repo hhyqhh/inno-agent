@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { appendJsonl, readJson, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";
+import { appendJsonl, readJson, readJsonAsync, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
 
@@ -28,6 +29,7 @@ export class JobStore {
 	 * back values computed from a stale snapshot.
 	 */
 	private mutationChains = new Map<string, Promise<void>>();
+	private asyncListCache: { revision: string; jobs: ScheduledJob[] } | null = null;
 
 	constructor(jobsDir: string, defaultTimezone: string = DEFAULT_SCHEDULER_TIMEZONE) {
 		ensureDir(jobsDir);
@@ -38,6 +40,28 @@ export class JobStore {
 
 	list(): ScheduledJob[] {
 		return readJson<Partial<ScheduledJob>[]>(this.filePath, []).map((job) => this.normalizeJob(job));
+	}
+
+	/**
+	 * Non-blocking mtime+size cached list for periodic scheduler ticks so polling
+	 * every 5s does not synchronously read and parse `jobs.json` when unchanged.
+	 */
+	async listAsync(): Promise<ScheduledJob[]> {
+		let revision = "missing";
+		try {
+			const info = await stat(this.filePath);
+			revision = `${info.size}:${info.mtimeMs}`;
+		} catch {
+			this.asyncListCache = { revision: "missing", jobs: [] };
+			return [];
+		}
+		if (this.asyncListCache && this.asyncListCache.revision === revision) {
+			return this.asyncListCache.jobs.map((job) => ({ ...job }));
+		}
+		const raw = await readJsonAsync<Partial<ScheduledJob>[]>(this.filePath, []);
+		const normalized = raw.map((job) => this.normalizeJob(job));
+		this.asyncListCache = { revision, jobs: normalized };
+		return normalized.map((job) => ({ ...job }));
 	}
 
 	normalizePersistedJobs(): ScheduledJob[] {

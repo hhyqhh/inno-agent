@@ -13,7 +13,7 @@ import {
 	WrapText,
 } from "lucide-react";
 import { code as codeHighlighter, type HighlightResult } from "@streamdown/code";
-import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
 import { terminalStore } from "../../stores/terminal-store.js";
@@ -96,6 +96,8 @@ function rootStyle(result: HighlightResult): CSSProperties {
 	return style;
 }
 
+const PLAIN_TEXT_CODE_LANGUAGES = new Set(["", "text", "txt", "plain", "plaintext"]);
+
 /**
  * Streamdown's CodeBlock lazy-loads its highlighted body. On a cold start that
  * means React first mounts one body through Suspense, then replaces it with a
@@ -103,7 +105,7 @@ function rootStyle(result: HighlightResult): CSSProperties {
  * update only its token children so that the first highlight cannot cause a
  * one-frame code-block resize.
  */
-function StableCodeBlockBody({ code, language, onOverflowChange }: { code: string; language: string; onOverflowChange?: (overflowing: boolean) => void }) {
+function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowChange }: { code: string; language: string; isIncomplete?: boolean; onOverflowChange?: (overflowing: boolean) => void }) {
 	const streamdownContext = useContext(StreamdownContext);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const stickToBottomRef = useRef(true);
@@ -113,8 +115,13 @@ function StableCodeBlockBody({ code, language, onOverflowChange }: { code: strin
 	const themeKey = streamdownContext.shikiTheme.map((theme) => typeof theme === "string" ? theme : theme.name ?? "").join("\u0000");
 	const requestKey = `${language}\u0000${themeKey}\u0000${normalizedCode}`;
 	const [highlighted, setHighlighted] = useState<{ key: string; result: HighlightResult } | null>(null);
+	const skipHighlight = isIncomplete || PLAIN_TEXT_CODE_LANGUAGES.has(language.trim().toLowerCase());
 
-	useLayoutEffect(() => {
+	// Skip Shiki tokenization while a fenced block is still streaming (ZCode
+	// pattern): re-highlighting the whole block every 40ms in useLayoutEffect
+	// caused frame drops. Highlight asynchronously once the fence closes.
+	useEffect(() => {
+		if (skipHighlight) return;
 		let active = true;
 		const options = {
 			code: normalizedCode,
@@ -129,27 +136,50 @@ function StableCodeBlockBody({ code, language, onOverflowChange }: { code: strin
 		return () => {
 			active = false;
 		};
-	}, [language, normalizedCode, requestKey, streamdownContext.shikiTheme]);
+	}, [language, normalizedCode, requestKey, skipHighlight, streamdownContext.shikiTheme]);
 
-	const result = highlighted?.key === requestKey ? highlighted.result : rawResult;
+	const result = !skipHighlight && highlighted?.key === requestKey ? highlighted.result : rawResult;
 	const codeClassName = streamdownContext.lineNumbers ? "[counter-increment:line_0] [counter-reset:line]" : undefined;
 	const lineClassName = streamdownContext.lineNumbers
 		? "block before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-6 before:mr-4 before:text-[13px] before:text-right before:text-muted-foreground/50 before:font-mono before:select-none"
 		: "block";
-	const checkOverflow = () => {
+
+	// Mount ResizeObserver once per maxHeight/callback and coalesce overflow
+	// checks to rAF instead of tearing down and synchronously reading
+	// scrollHeight inside useLayoutEffect on every 40ms streaming chunk.
+	useEffect(() => {
 		const body = bodyRef.current;
 		if (!body || !maxHeight || !onOverflowChange) return;
-		onOverflowChange(body.scrollHeight > body.clientHeight + 1);
-	};
-
-	useLayoutEffect(() => {
-		checkOverflow();
-		const body = bodyRef.current;
-		if (!body || !maxHeight || !onOverflowChange || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(checkOverflow);
+		let frame: number | null = null;
+		let lastOverflowing: boolean | null = null;
+		const measure = () => {
+			frame = null;
+			const next = body.scrollHeight > body.clientHeight + 1;
+			if (next !== lastOverflowing) {
+				lastOverflowing = next;
+				onOverflowChange(next);
+			}
+		};
+		const schedule = () => {
+			if (frame !== null) return;
+			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(measure);
+			else measure();
+		};
+		schedule();
+		if (typeof ResizeObserver === "undefined") {
+			return () => {
+				if (frame !== null) cancelAnimationFrame(frame);
+			};
+		}
+		const observer = new ResizeObserver(schedule);
 		observer.observe(body);
-		return () => observer.disconnect();
-	}, [maxHeight, normalizedCode, onOverflowChange, result]);
+		const pre = body.firstElementChild;
+		if (pre) observer.observe(pre);
+		return () => {
+			observer.disconnect();
+			if (frame !== null) cancelAnimationFrame(frame);
+		};
+	}, [maxHeight, onOverflowChange]);
 
 	useEffect(() => {
 		const body = bodyRef.current;
@@ -419,7 +449,7 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 						{isIncomplete ? <span className="inno-markdown-content-status"><span className="inno-markdown-content-status-dot" />{t("markdown.generating", "生成中")}</span> : null}
 						{renderToolbar(moreId)}
 					</div> : null}
-					<StableCodeBlockBody code={source} language={language || "text"} onOverflowChange={isFullscreen ? undefined : setCodeOverflowing} />
+					<StableCodeBlockBody code={source} language={language || "text"} isIncomplete={isIncomplete} onOverflowChange={isFullscreen ? undefined : setCodeOverflowing} />
 				</CodeBlockContainer>
 			</div>
 		</StreamdownContext.Provider>

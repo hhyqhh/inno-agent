@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "./workspace-activity-store.js";
 import { buildWorkspaceSwitchPreview, transferWorkspaceFiles } from "./workspace-switch.js";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 
 let dir: string;
 let dataDir: string;
@@ -31,7 +32,8 @@ beforeEach(() => {
 	resetWorkspaceActivityStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetWorkspaceActivityStoreForTests();
 	rmSync(dir, { recursive: true, force: true });
 });

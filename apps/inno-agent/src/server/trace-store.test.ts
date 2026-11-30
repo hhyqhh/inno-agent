@@ -11,7 +11,7 @@ import {
 	resetTraceStoreForTests,
 	traceMetadataPath,
 } from "./trace-store.js";
-import { readJson } from "../storage/file-store.js";
+import { flushAllJsonWrites, readJson } from "../storage/file-store.js";
 
 let dataDir: string;
 
@@ -20,7 +20,8 @@ beforeEach(() => {
 	resetTraceStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetTraceStoreForTests();
 	rmSync(dataDir, { recursive: true, force: true });
 });
@@ -38,7 +39,7 @@ function envelope(eventId: number, event: Record<string, unknown>): StreamEventE
 }
 
 describe("session UI trace sidecar", () => {
-	it("persists normalized events and merges them by assistant message index", () => {
+	it("persists normalized events and merges them by assistant message index", async () => {
 		recordSessionTrace(dataDir, "session-1", {
 			assistantIndex: 1,
 			assistantMessageId: "assistant-entry",
@@ -62,6 +63,7 @@ describe("session UI trace sidecar", () => {
 			{ eventId: 1, traceId: "turn-1", occurredAt: "2026-09-01T00:00:01.000Z", event: { type: "thinking_start" } },
 			{ eventId: 2, traceId: "turn-1", occurredAt: "2026-09-01T00:00:02.000Z", event: { type: "thinking_end" } },
 		]);
+		await flushAllJsonWrites();
 		expect(readJson(traceMetadataPath(dataDir), null)).toBeTruthy();
  	});
 

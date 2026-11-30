@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
 
 export const BTW_STATE_VERSION = 1 as const;
 export const BTW_INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
@@ -180,7 +180,7 @@ function read(dataDir: string): BtwPersistedState {
 function write(dataDir: string, state: BtwPersistedState): void {
 	const key = btwStatePath(dataDir);
 	cache.set(key, state);
-	writeJson(key, state);
+	void scheduleJsonWrite(key, state);
 }
 
 export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {

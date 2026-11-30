@@ -12,6 +12,7 @@ import {
 	workspaceActivityMetadataPath,
 } from "./workspace-activity-store.js";
 import { traceMetadataPath } from "./trace-store.js";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 
 let dir: string;
 let root: string;
@@ -23,7 +24,8 @@ beforeEach(() => {
 	resetWorkspaceActivityStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetWorkspaceActivityStoreForTests();
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -37,10 +39,11 @@ describe("workspace activity sidecar", () => {
 		record("s1", "w1", "read.md", "read", "2026-10-25T10:00:00Z");
 		record("s3", "w2", "foreign.md", "write", "2026-10-25T10:00:00Z");
 		expect((await listWorkspaceWriteActivity(dir, "w1")).files).toEqual([{ path: "report.md", lastSeenAt: "2026-10-24T10:00:00Z" }]);
+		await flushAllJsonWrites();
 		resetWorkspaceActivityStoreForTests();
 		expect((await listWorkspaceWriteActivity(dir, "w1")).files).toHaveLength(1);
 	});
-	it("merges read and write access without storing content", () => {
+	it("merges read and write access without storing content", async () => {
 		writeFileSync(join(root, "notes.md"), "secret content");
 		recordWorkspaceFileAccess(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root, paths: ["notes.md"], access: "read" });
 		recordToolWorkspaceActivity(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root, toolName: "write_file", args: { path: "notes.md" } });
@@ -50,6 +53,7 @@ describe("workspace activity sidecar", () => {
 			workspaceRoot: root,
 			attachments: { bindings: [], loose: [{ path: "notes.md", kind: "file", source: "workspace" }] },
 		});
+		await flushAllJsonWrites();
 		const body = readFileSync(workspaceActivityMetadataPath(dir), "utf8");
 		expect(body).not.toContain("secret content");
 		expect(getWorkspaceFileActivities(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root })).toMatchObject({
@@ -58,7 +62,7 @@ describe("workspace activity sidecar", () => {
 		});
 	});
 
-	it("marks indirect shell access incomplete and ignores dependency paths", () => {
+	it("marks indirect shell access incomplete and ignores dependency paths", async () => {
 		mkdirSync(join(root, "node_modules"), { recursive: true });
 		writeFileSync(join(root, "node_modules", "ignored.js"), "x");
 		recordToolWorkspaceActivity(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root, toolName: "bash", args: { command: "cat notes.md" } });
@@ -66,6 +70,7 @@ describe("workspace activity sidecar", () => {
 		const activity = getWorkspaceFileActivities(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root });
 		expect(activity.trackingIncomplete).toBe(true);
 		expect(activity.files.map((file) => file.path)).toEqual(["agent.md"]);
+		await flushAllJsonWrites();
 		expect(existsSync(workspaceActivityMetadataPath(dir))).toBe(true);
 	});
 

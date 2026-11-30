@@ -36,6 +36,8 @@ type DesktopBridge = {
 	closeSearchWindow(): void;
 	openSearchResult(result: SearchResult): void;
 	onSearchNavigation(callback: (result: SearchResult) => void): () => void;
+	onCloseRequest?(callback: () => void): () => void;
+	respondCloseRequest?(action: "hide" | "quit" | "cancel", remember: boolean): void;
 };
 
 declare global {

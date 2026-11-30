@@ -1389,11 +1389,23 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	margin: 0;
 	padding: 0;
 	border: 0;
-	background: color-mix(in srgb, var(--inno-background) 65%, transparent);
+	background: rgba(0, 0, 0, 0.4);
 	color: var(--inno-text);
 }
 .inno-word-confirm-dialog:not([open]) { display: none; }
-.inno-word-confirm-card { width: min(480px, calc(100% - 32px)); border: 1px solid var(--inno-border); border-radius: var(--radius-xl, 12px); background: var(--inno-surface-raised); color: var(--inno-text); }
+.inno-word-confirm-card { width: min(480px, calc(100% - 32px)); }
+
+/* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
+   dialog chrome so ConfirmCard owns surface, radius, border, and shadow. */
+.inno-prompt-dialog {
+	margin: auto;
+	max-width: calc(100vw - 32px);
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.inno-prompt-dialog:not([open]) { display: none; }
 
 /* File delete confirmation (shared Dialog in the body top layer). Tailwind
    preflight resets the UA dialog `margin: auto`, so centering is restored

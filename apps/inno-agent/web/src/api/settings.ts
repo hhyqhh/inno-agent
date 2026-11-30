@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { InnoSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
+import type { InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -9,6 +9,14 @@ export async function switchBackendModel(provider: string, model: string): Promi
 	return apiFetch<Pick<InnoSettings, "defaultProvider" | "defaultModel">>("/api/settings/model", {
 		method: "POST",
 		body: JSON.stringify({ provider, model }),
+	});
+}
+
+/** Set the thinking level a model's conversation turns use; `null` clears it back to the model's default. */
+export async function setModelThinkingLevel(provider: string, model: string, level: InnoThinkingLevel | null): Promise<{ provider: string; model: string; chatThinkingLevel?: InnoThinkingLevel }> {
+	return apiFetch<{ provider: string; model: string; chatThinkingLevel?: InnoThinkingLevel }>("/api/settings/thinking-level", {
+		method: "POST",
+		body: JSON.stringify({ provider, model, level }),
 	});
 }
 

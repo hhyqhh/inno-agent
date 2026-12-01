@@ -1,6 +1,7 @@
 {
 	"home": {
 		"shortcuts": "快捷区",
+		"moveCard": "移动{{name}}卡片",
 		"addCard": "添加卡片",
 		"empty": "还没有固定的卡片",
 		"emptyAction": "点击添加常用工作区或提醒",
@@ -232,6 +233,7 @@
 		"windowTooNarrow": "窗口宽度不足，无法展开工作区，请扩大窗口后重试"
 	},
 	"common": {
+		"movePanel": "移动{{name}}面板",
 		"save": "保存",
 		"cancel": "取消",
 		"done": "完成",
@@ -318,7 +320,7 @@
 		"notebook": "笔记本",
 		"skills": "技能仓库",
 		"learner": "学习者画像",
-		"jobs": "任务",
+		"jobs": "定时任务",
 		"workspaces": "工作区",
 		"theme": "主题",
 		"language": "语言",
@@ -376,6 +378,7 @@
 		},
 		"page": {
 			"empty": "在左侧选择一个页面，或在图中点击一个节点开始阅读。",
+			"emptyCollapsed": "展开侧边栏选择一个页面，或在图中点击一个节点开始阅读。",
 			"selectFromGraph": "在图中选择节点查看",
 			"openInNotebook": "在笔记本中查看",
 			"backToGraph": "返回图谱"
@@ -614,38 +617,69 @@
 		"autoFitContents": "适应内容"
 	},
 	"profile": {
-		"title": "学习者画像",
+		"title": "学习画像",
+		"windowTitle": "学习者画像",
+		"resetPanelOrder": "恢复默认排序",
+		"resizePanel": "调整{{name}}面板的高度",
 		"subtitle": "由对话与学习事件自动累积，可手动编辑",
 		"refresh": "刷新",
 		"empty": "暂无画像数据，继续与 Agent 对话吧。",
-		"version": "版本 {{version}} · {{updated}}",
+		"version": "已累计更新 {{version}} 次 · {{updated}}",
 		"sections": {
-			"summary": "概览",
+			"summary": "关于我的学习",
 			"goals": "学习目标",
-			"knowledge": "知识状态",
-			"misconceptions": "误解记录",
+			"knowledge": "知识掌握",
+			"misconceptions": "容易踩的坑",
 			"preferences": "学习偏好"
 		},
+		"overview": {
+			"overallMastery": "整体掌握",
+			"byDomain": "按领域看强弱（点选筛选）",
+			"viewAll": "查看全部",
+			"todayFocus": "今天建议先看",
+			"focusCount": "{{count}} 项",
+			"focusEmpty": "状态不错，当前没有到期复习或待纠正项。",
+			"reviewTag": "复习",
+			"pitfallTag": "易错",
+			"activeGoalsInline": "正在推进 {{count}} 个目标",
+			"masteredInline": "已掌握 {{mastered}}/{{total}} 个概念",
+			"noDomainData": "随着对话和练习的积累，这里会自动呈现各领域的掌握分布。"
+		},
 		"summary": {
-			"placeholder": "Agent 对学习者的整体认知摘要…",
+			"placeholder": "写下你当前的学习阶段、背景或关注方向…",
+			"empty": "暂未生成学习简介，点击右上角「编辑」补充，或在对话中让 AI 自动沉淀。",
 			"activeGoals": "活跃目标",
 			"concepts": "已追踪概念",
 			"dueReviews": "待复习概念",
 			"openMisconceptions": "未解决的误解"
 		},
 		"goals": {
-			"addNew": "+ 新增目标",
+			"addNew": "新建目标",
 			"newTitle": "新建学习目标",
+			"newSubtitle": "写下想攻克的方向，AI 会在对话中持续帮你推进",
 			"newGoalDefault": "新目标",
 			"addFailed": "新增失败：{{message}}",
-			"namePlaceholder": "例如：掌握 Rust 所有权",
-			"empty": "暂无学习目标。点击上方按钮添加一个。",
+			"nameLabel": "想学什么？",
+			"namePlaceholder": "例如：独立实现 Raft 选主与日志复制",
+			"empty": "暂无学习目标，点击右上角「新建目标」添加一个。",
+			"emptyActive": "当前没有进行中的目标。",
+			"filterActive": "进行中",
+			"filterAll": "全部",
 			"title": "标题",
-			"type": "类型",
-			"priority": "优先级",
+			"type": "目标类型",
+			"priority": "重要程度",
+			"priorityLevels": {
+				"high": "重点攻克",
+				"medium": "常规推进",
+				"low": "顺手了解"
+			},
+			"priorityBadge": "重点",
 			"status": "状态",
-			"successCriteria": "成功标准",
-			"successCriteriaPlaceholder": "每行一条…",
+			"successCriteria": "怎么算学成了？",
+			"successCriteriaHint": "（每行一条，可选）",
+			"successCriteriaPlaceholder": "能画出状态机转换图\n通过核心场景测试",
+			"markComplete": "标记为已完成",
+			"markActive": "恢复为进行中",
 			"typeOptions": {
 				"skill": "技能",
 				"concept": "概念",
@@ -662,14 +696,28 @@
 		},
 		"knowledge": {
 			"empty": "暂未追踪任何概念。",
+			"emptyFiltered": "当前筛选条件下暂无概念。",
+			"searchPlaceholder": "搜索概念",
+			"filterAll": "全部",
+			"filterDue": "该复习了",
+			"filterWeak": "薄弱项",
 			"concept": "概念",
 			"domain": "领域",
 			"mastery": "掌握度",
+			"selfAssess": "自评熟练度",
+			"levels": {
+				"beginner": "刚接触",
+				"familiar": "理解概念",
+				"proficient": "能独立用",
+				"mastered": "融会贯通"
+			},
 			"due": "复习到期",
+			"dueNow": "该复习了",
 			"diagnosis": "诊断",
 			"diagnosisPlaceholder": "对当前掌握程度的诊断…",
-			"nextActions": "下一步动作",
+			"nextActions": "下一步建议",
 			"nextActionsPlaceholder": "每行一条…",
+			"editNotes": "编辑诊断与建议",
 			"masteryState": {
 				"mastered": "已掌握",
 				"consolidating": "巩固中",
@@ -677,24 +725,26 @@
 			}
 		},
 		"misconceptions": {
-			"empty": "暂未发现误解，太棒了。",
+			"empty": "暂未发现易错点，保持得不错。",
+			"openCount": "{{count}} 个待纠正",
+			"allResolved": "已全部纠正",
 			"description": "描述",
 			"severity": "严重度",
 			"status": "状态",
 			"repair": "修复策略",
 			"statusOptions": {
-				"active": "存在",
-				"repairing": "修复中",
-				"resolved": "已解决",
-				"stale": "失效"
+				"active": "待纠正",
+				"repairing": "纠正中",
+				"resolved": "已掌握",
+				"stale": "已过期"
 			}
 		},
 		"preferences": {
 			"explanationStyle": "讲解风格",
 			"practiceStyle": "练习方式",
 			"feedbackTone": "反馈语气",
-			"avoid": "应避免",
-			"addPlaceholder": "回车添加…"
+			"avoid": "尽量避免",
+			"addPlaceholder": "添加"
 		}
 	},
 	"jobs": {
@@ -821,8 +871,12 @@
 			"title": "定时任务「{{name}}」已就绪",
 			"countdown": "{{seconds}} 秒后自动开始",
 			"starting": "正在自动开始…",
+			"syncMeta": "服务端同步倒计时",
 			"runNow": "立即执行",
-			"skip": "不执行"
+			"skip": "跳过",
+			"startedReceipt": "已开启新对话执行「{{name}}」",
+			"autoStartedReceipt": "倒计时结束，已自动开始执行「{{name}}」",
+			"skippedReceipt": "已跳过本次学习计划时段"
 		}
 	},
 	"skills": {
@@ -1916,10 +1970,17 @@
 	},
 	"permission": {
 		"title": "权限请求",
+		"highRiskTitle": "高危操作需要明确授权",
 		"fromSubagent": "来自子代理 {{name}}",
+		"shortcutHint": "Esc 拒绝 · Enter 允许一次",
 		"allowOnce": "允许一次",
 		"allowSession": "本会话允许",
 		"deny": "拒绝"
+	},
+	"notice": {
+		"paused": "已暂停",
+		"moreCount": "还有 {{count}} 条通知 · 点击展开",
+		"scheduledReminderTitle": "站内定时提醒"
 	},
 	"btw": {
 		"title": "随便问问",

@@ -13,6 +13,12 @@ import { json, matchRoute, readBody } from "../http-helpers.js";
 
 export interface LearnerRouteContext {
 	paths: RuntimePaths;
+	completePromptOnce?: (
+		prompt: string,
+		maxTokens?: number,
+		timeoutMs?: number,
+		thinking?: "lowest",
+	) => Promise<string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,6 +77,40 @@ export async function handleLearnerRoutes(
 		}
 		saveProfile(paths.learnerDataDir, profile);
 		json(res, 200, profile);
+		return true;
+	}
+
+	if (method === "POST" && url === "/api/learner/profile/goals/suggest-criteria") {
+		const body = await readBody(req) as { title?: unknown; type?: unknown };
+		const title = typeof body.title === "string" ? body.title.trim() : "";
+		if (!title) {
+			json(res, 400, { error: "请先填写学习目标名称" });
+			return true;
+		}
+		if (!ctx.completePromptOnce) {
+			json(res, 503, { error: "AI 辅助生成暂不可用" });
+			return true;
+		}
+		const type = typeof body.type === "string" ? body.type : "skill";
+		const prompt = `请为以下学习目标拟定 3 条具体、可自检的“达成标准”（即学到什么程度算真正学会了）。
+学习目标：${title}
+目标类型：${type}
+
+要求：
+- 只输出 3 行中文短句，每行一条，不要序号、不要项目符号、不要解释
+- 每条具体可验证（例如能独立完成某个小练习、能讲清某个核心机制等）
+- 每条控制在 15~32 字以内`;
+		try {
+			const raw = await ctx.completePromptOnce(prompt, 512, 20_000, "lowest");
+			const criteria = raw
+				.split(/\r?\n/)
+				.map((line) => line.trim().replace(/^[-*•·\d.、)\s]+/, "").trim())
+				.filter((line) => line.length > 0)
+				.slice(0, 4);
+			json(res, 200, { criteria });
+		} catch (err) {
+			json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+		}
 		return true;
 	}
 

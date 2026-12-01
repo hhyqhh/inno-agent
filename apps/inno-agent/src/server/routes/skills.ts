@@ -32,6 +32,7 @@ export interface SkillsRouteContext {
 	installSkillZip: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
 	installSkillMarkdown: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
 	listSkillLibrary: (forceRefresh?: boolean) => Promise<SkillLibraryItem[]>;
+	getSkillLibraryContent: (name: string) => Promise<string>;
 	importSkillFromLibrary: (name: string) => Promise<{ name: string; filePath: string }>;
 	polishSkills: (items: SkillDisplayInput[]) => Promise<SkillDisplayCopies>;
 }
@@ -117,6 +118,23 @@ export async function handleSkillsRoutes(
 		} catch (err) {
 			logger.warn({ err }, "failed to list skill library");
 			json(res, 502, { error: err instanceof Error ? err.message : "Failed to load skill library" });
+		}
+		return true;
+	}
+
+	const libraryContentMatch = matchRoute("GET", method, url, "/api/skill-library/:name/content");
+	if (libraryContentMatch) {
+		const skillName = decodeURIComponent(libraryContentMatch.name).trim();
+		if (!skillName) {
+			json(res, 400, { error: "Missing skill name" });
+			return true;
+		}
+		try {
+			const content = await ctx.getSkillLibraryContent(skillName);
+			json(res, 200, { name: skillName, content });
+		} catch (err) {
+			logger.warn({ err, skillName }, "failed to load remote skill content");
+			json(res, 502, { error: err instanceof Error ? err.message : "Failed to load remote skill content" });
 		}
 		return true;
 	}

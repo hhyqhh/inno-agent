@@ -1,907 +1,57 @@
-import { useEffect, useState } from "react";
+import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
+import { isSortable, useSortable } from "@dnd-kit/react/sortable";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { motion } from "motion/react";
-import { ChevronDown, Plus, RefreshCw, TriangleAlert } from "lucide-react";
-import { Spinner } from "./ui/Spinner.js";
+import { History, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import { learnerStore } from "../stores/learner-store.js";
-import type {
-	GoalStatus,
-	GoalType,
-	KnowledgeState,
-	LearningGoal,
-	Misconception,
-	MisconceptionStatus,
-} from "../types/learner.js";
+import type { GoalType } from "../types/learner.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Button, Collapsible, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Textarea } from "./ui/index.js";
+import {
+	Button,
+	IconButton,
+	Skeleton,
+	WORKBENCH_PAGE_ACTIONS_CLASS,
+	WORKBENCH_PAGE_CONTAINER_CLASS,
+	WORKBENCH_PAGE_SCROLL_CLASS,
+	WORKBENCH_PAGE_TOPBAR_CLASS,
+} from "./ui/index.js";
+import { formatDate, splitProfileSummary } from "./learner/profile-utils.js";
+import { LearnerKpiStrip, MasteryCard, TodayFocusCard } from "./learner/OverviewStrip.js";
+import {
+	learnerMainPanelIds,
+	learnerSidePanelIds,
+	readLearnerMainOrder,
+	readLearnerSideOrder,
+	saveLearnerMainOrder,
+	saveLearnerSideOrder,
+	type LearnerMainPanelId,
+	type LearnerPanelId,
+	type LearnerSidePanelId,
+} from "./learner/learner-panel-layout.js";
+import { panelDragSensors } from "./ui/PanelDrag.js";
+import { KnowledgeCard } from "./learner/KnowledgeCard.js";
+import { GoalsCard, NewGoalDialog } from "./learner/GoalsCard.js";
+import { BioCard, MisconceptionsCard, PreferencesCard } from "./learner/ProfileSidebarCards.js";
+import { RecentRecordsDialog } from "./learner/RecentRecordsDialog.js";
 
-const GOAL_TYPES: GoalType[] = ["skill", "concept", "project", "exam", "habit"];
-const GOAL_STATUSES: GoalStatus[] = ["active", "paused", "completed", "archived"];
-const MISC_STATUSES: MisconceptionStatus[] = ["active", "repairing", "resolved", "stale"];
-
-function formatDate(iso?: string): string {
-	if (!iso) return "-";
-	try {
-		return new Date(iso).toLocaleString("zh-CN", {
-			month: "short",
-			day: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-		});
-	} catch {
-		return iso;
-	}
-}
-
-function Section({
-	title,
-	children,
-	action,
-	count,
-	defaultCollapsed = false,
-}: {
-	title: string;
-	children: React.ReactNode;
-	action?: React.ReactNode;
-	count?: number;
-	defaultCollapsed?: boolean;
+function SortablePanel({ id, index, children }: {
+	id: LearnerPanelId;
+	index: number;
+	children: ReactNode;
 }) {
-	const [collapsed, setCollapsed] = useState(defaultCollapsed);
+	const { ref, isDragging } = useSortable({ id, index, data: { wholeCard: true } });
 	return (
-		<section className="overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)]">
-			<div className="flex items-center gap-2 px-[18px] py-[15px]">
-				<button
-					className="flex min-w-0 flex-1 items-center gap-2 text-left"
-					onClick={() => setCollapsed(!collapsed)}
-					aria-expanded={!collapsed}
-				>
-					<ChevronDown
-						size={16}
-						className={`shrink-0 text-[var(--inno-text-muted)] transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`}
-					/>
-					<h4 className="truncate text-[14.5px] font-semibold text-[var(--inno-text)]">{title}</h4>
-					{typeof count === "number" ? (
-						<span className="rounded-[10px] bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--inno-accent)]">
-							{count}
-						</span>
-					) : null}
-				</button>
-				{!collapsed && action ? <div className="shrink-0">{action}</div> : null}
-			</div>
-			<Collapsible open={!collapsed} duration="modal">
-				<div className="px-[18px] pb-[18px] pt-1">{children}</div>
-			</Collapsible>
-		</section>
-	);
-}
-
-function SummarySection() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({
-		profile: learnerStore.profile,
-		isSaving: learnerStore.isSaving,
-	}));
-	const [buffer, setBuffer] = useState("");
-	const [dirty, setDirty] = useState(false);
-
-	useEffect(() => {
-		if (!dirty) setBuffer(state.profile?.profile_summary ?? "");
-	}, [state.profile?.profile_summary, dirty]);
-
-	const profile = state.profile;
-	const activeGoals = profile?.goals.filter((g) => g.status === "active").length ?? 0;
-	const concepts = profile?.knowledge_states.length ?? 0;
-	const due = profile?.knowledge_states.filter((k) => k.review_due_at && new Date(k.review_due_at).getTime() <= Date.now()).length ?? 0;
-	const openMisc = profile?.misconceptions.filter((m) => m.status === "active" || m.status === "repairing").length ?? 0;
-
-	return (
-		<Section title={t("profile.sections.summary")}>
-			<div className="mb-3.5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-				<Stat label={t("profile.summary.activeGoals")} value={activeGoals} />
-				<Stat label={t("profile.summary.concepts")} value={concepts} />
-				<Stat label={t("profile.summary.dueReviews")} value={due} />
-				<Stat label={t("profile.summary.openMisconceptions")} value={openMisc} />
-			</div>
-			<Textarea
-				className="min-h-[110px] resize-y rounded-xl px-3.5 py-3 text-[13px] leading-relaxed text-[var(--inno-text-muted)]"
-				placeholder={t("profile.summary.placeholder") ?? ""}
-				value={buffer}
-				onChange={(e) => {
-					setBuffer(e.target.value);
-					setDirty(true);
-				}}
-			/>
-			{dirty ? (
-				<div className="mt-2 flex justify-end gap-2">
-					<Button
-						variant="secondary"
-						size="sm"
-						onClick={() => {
-							setBuffer(profile?.profile_summary ?? "");
-							setDirty(false);
-						}}
-					>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						variant="primary"
-						size="sm"
-						disabled={state.isSaving}
-						onClick={async () => {
-							await learnerStore.patchSummary(buffer);
-							setDirty(false);
-						}}
-					>
-						{state.isSaving ? t("common.saving") : t("common.save")}
-					</Button>
-				</div>
-			) : null}
-		</Section>
-	);
-}
-
-function Stat({ label, value }: { label: string; value: number }) {
-	return (
-		<div className="rounded-xl bg-[var(--inno-accent-soft)] px-4 py-3.5">
-			<div className="mb-1.5 text-xs text-[var(--inno-text-muted)]">{label}</div>
-			<div className="text-2xl font-semibold text-[var(--inno-text)]">{value}</div>
-		</div>
-	);
-}
-
-interface GoalDraft {
-	title: string;
-	type: GoalType;
-	status: GoalStatus;
-	priority: number;
-	success_criteria: string[];
-}
-
-const emptyGoalDraft: GoalDraft = {
-	title: "",
-	type: "skill",
-	status: "active",
-	priority: 0.5,
-	success_criteria: [],
-};
-
-function GoalsSection() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({ profile: learnerStore.profile }));
-	const goals = state.profile?.goals ?? [];
-	const [showForm, setShowForm] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-
-	function openForm() {
-		setError(null);
-		setShowForm(true);
-	}
-
-	async function submit(draft: GoalDraft) {
-		setError(null);
-		try {
-			await learnerStore.addGoal({
-				title: draft.title.trim() || t("profile.goals.newGoalDefault"),
-				type: draft.type,
-				status: draft.status,
-				priority: draft.priority,
-				success_criteria: draft.success_criteria,
-			});
-			setShowForm(false);
-		} catch (err) {
-			setError(t("profile.goals.addFailed", { message: err instanceof Error ? err.message : String(err) }));
-		}
-	}
-
-	return (
-		<>
-			<Section
-				title={t("profile.sections.goals")}
-				count={goals.length}
-				action={
-					<Button
-						variant="primary"
-						size="xs"
-						onClick={openForm}
-					>
-						<Plus size={12} strokeWidth={2.2} />
-						{t("profile.goals.addNew")}
-					</Button>
-				}
-			>
-				{error ? <div className="mb-2 rounded bg-[var(--inno-danger-bg)] p-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-				{goals.length === 0 ? (
-					<p className="py-4 text-center text-[13px] text-[var(--inno-text-subtle)]">{t("profile.goals.empty")}</p>
-				) : (
-					<div className="flex flex-col gap-2.5">
-						{goals.map((g) => (
-							<GoalCard key={g.goal_id} goal={g} />
-						))}
-					</div>
-				)}
-			</Section>
-			{showForm ? (
-				<GoalFormDialog
-					onClose={() => setShowForm(false)}
-					onSubmit={submit}
-				/>
-			) : null}
-		</>
-	);
-}
-
-function GoalFormDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (draft: GoalDraft) => Promise<void> }) {
-	const { t } = useTranslation();
-	const [draft, setDraft] = useState<GoalDraft>(emptyGoalDraft);
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-
-	async function save() {
-		setSaving(true);
-		setError(null);
-		try {
-			await onSubmit(draft);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setSaving(false);
-		}
-	}
-
-	return (
-		<motion.div
-			className="fixed inset-0 z-50 flex items-center justify-center px-4"
-			initial={{ backgroundColor: "rgba(0,0,0,0)" }}
-			animate={{ backgroundColor: "rgba(0,0,0,0.45)" }}
-			transition={{ duration: 0.2 }}
-			onClick={onClose}
+		<div
+			ref={ref}
+			data-learner-panel={id}
+			data-dragging={isDragging || undefined}
+			className={`min-w-0 rounded-xl transition-shadow ${
+				isDragging
+					? "relative z-20 cursor-grabbing shadow-xl ring-2 ring-[var(--inno-accent)]"
+					: ""
+			}`}
 		>
-			<motion.div
-				className="max-h-[85vh] w-full max-w-[460px] overflow-y-auto rounded-2xl bg-[var(--inno-surface)] p-5 shadow-xl"
-				initial={{ opacity: 0, scale: 0.95 }}
-				animate={{ opacity: 1, scale: 1 }}
-				transition={{ duration: 0.2, ease: "easeOut" }}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<h3 className="mb-4 text-base font-medium text-[var(--inno-text)]">{t("profile.goals.newTitle")}</h3>
-				<div className="flex flex-col gap-3">
-					<label className="block text-sm">
-						<span className="mb-1 block font-medium text-[var(--inno-text)]">{t("profile.goals.title")}</span>
-						<Input
-							className="rounded-lg px-3 py-2 text-sm"
-							placeholder={t("profile.goals.namePlaceholder") ?? ""}
-							value={draft.title}
-							autoFocus
-							onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-						/>
-					</label>
-					<div className="grid grid-cols-2 gap-2">
-						<label className="block text-sm">
-							<span className="mb-1 block font-medium text-[var(--inno-text)]">{t("profile.goals.type")}</span>
-							<Select
-								value={draft.type}
-								onValueChange={(type) => setDraft({ ...draft, type: type as GoalType })}
-							>
-								<SelectTrigger className="w-full min-h-10 text-sm"><SelectValue /></SelectTrigger>
-								<SelectContent>
-								{GOAL_TYPES.map((tp) => (
-									<SelectOption key={tp} value={tp} label={t(`profile.goals.typeOptions.${tp}`)} />
-								))}
-								</SelectContent>
-							</Select>
-						</label>
-						<label className="block text-sm">
-							<span className="mb-1 block font-medium text-[var(--inno-text)]">{t("profile.goals.status")}</span>
-							<Select
-								value={draft.status}
-								onValueChange={(status) => setDraft({ ...draft, status: status as GoalStatus })}
-							>
-								<SelectTrigger className="w-full min-h-10 text-sm"><SelectValue /></SelectTrigger>
-								<SelectContent>
-								{GOAL_STATUSES.map((st) => (
-									<SelectOption key={st} value={st} label={t(`profile.goals.statusOptions.${st}`)} />
-								))}
-								</SelectContent>
-							</Select>
-						</label>
-					</div>
-					<label className="block text-sm">
-						<span className="mb-1 block font-medium text-[var(--inno-text)]">
-							{t("profile.goals.priority")}: {Math.round(draft.priority * 100)}%
-						</span>
-						<input
-							type="range"
-							min={0}
-							max={100}
-							value={Math.round(draft.priority * 100)}
-							onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) / 100 })}
-							className="w-full"
-						/>
-					</label>
-					<label className="block text-sm">
-						<span className="mb-1 block font-medium text-[var(--inno-text)]">{t("profile.goals.successCriteria")}</span>
-						<Textarea
-							className="h-20 resize-none rounded-lg px-3 py-2 text-sm"
-							placeholder={t("profile.goals.successCriteriaPlaceholder") ?? ""}
-							value={draft.success_criteria.join("\n")}
-							onChange={(e) =>
-								setDraft({
-									...draft,
-									success_criteria: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean),
-								})
-							}
-						/>
-					</label>
-				</div>
-				<div className="mt-4 flex justify-end gap-2">
-					{error ? <div className="mr-auto text-xs text-[var(--inno-danger)]">{error}</div> : null}
-					<Button
-						variant="secondary"
-						size="sm"
-						disabled={saving}
-						onClick={onClose}
-					>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						variant="primary"
-						size="sm"
-						disabled={saving}
-						onClick={() => void save()}
-					>
-						{saving ? t("common.saving") : t("common.save")}
-					</Button>
-				</div>
-			</motion.div>
-		</motion.div>
-	);
-}
-
-function goalDotColor(status: GoalStatus): string {
-	switch (status) {
-		case "active":
-			return "var(--inno-accent)";
-		case "completed":
-			return "var(--inno-success)";
-		case "paused":
-			return "var(--inno-warning)";
-		default:
-			return "var(--inno-text-subtle)";
-	}
-}
-
-function GoalCard({ goal }: { goal: LearningGoal }) {
-	const { t } = useTranslation();
-	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState<LearningGoal>(goal);
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-
-	useEffect(() => {
-		if (!editing) setDraft(goal);
-	}, [goal, editing]);
-
-	async function save() {
-		setSaving(true);
-		setError(null);
-		try {
-			await learnerStore.patchGoal(goal.goal_id, {
-				title: draft.title,
-				type: draft.type,
-				priority: draft.priority,
-				status: draft.status,
-				success_criteria: draft.success_criteria,
-			});
-			setEditing(false);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setSaving(false);
-		}
-	}
-
-	async function doDelete() {
-		setError(null);
-		try {
-			await learnerStore.deleteGoal(goal.goal_id);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		}
-	}
-
-	if (!editing) {
-		return (
-			<div className="flex items-start gap-3 rounded-xl border border-[var(--inno-border)] px-[15px] py-[13px]">
-				<span
-					className="mt-1.5 h-[9px] w-[9px] shrink-0 rounded-full"
-					style={{ background: goalDotColor(goal.status) }}
-				/>
-				<div className="min-w-0 flex-1">
-					<div className="mb-0.5 text-[13.5px] font-medium text-[var(--inno-text)]">{goal.title}</div>
-					<div className="flex flex-wrap items-center gap-2 text-xs text-[var(--inno-text-subtle)]">
-						<span className="rounded-md bg-[var(--inno-chip-bg)] px-1.5 py-0.5">{t(`profile.goals.typeOptions.${goal.type}`)}</span>
-						<span>· {t("profile.goals.priority")} {(goal.priority * 100).toFixed(0)}%</span>
-					</div>
-					{goal.success_criteria.length > 0 ? (
-						<ul className="mt-2 list-disc pl-5 text-xs text-[var(--inno-text-muted)]">
-							{goal.success_criteria.map((s) => (
-								<li key={s}>{s}</li>
-							))}
-						</ul>
-					) : null}
-					{error ? <div className="mt-2 rounded bg-[var(--inno-danger-bg)] p-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-				</div>
-				<div className="ml-auto flex shrink-0 items-center gap-1.5">
-					<span className={`rounded-[9px] px-2.5 py-0.5 text-[11px] ${statusToneFor(goal.status)}`}>
-						{t(`profile.goals.statusOptions.${goal.status}`)}
-					</span>
-					<Button
-						variant="secondary"
-						size="xs"
-						onClick={() => setEditing(true)}
-					>
-						{t("common.edit")}
-					</Button>
-					<Button
-						variant="danger"
-						size="xs"
-						onClick={() => void doDelete()}
-					>
-						{t("common.delete")}
-					</Button>
-				</div>
-			</div>
-		);
-	}
-	return (
-		<div className="rounded-xl border border-[var(--inno-border)] px-[15px] py-[13px]">
-			<div className="grid gap-2">
-				<Input
-					className="rounded-lg px-3 py-2 text-sm"
-					value={draft.title}
-					onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-				/>
-				<div className="grid grid-cols-2 gap-2">
-					<label className="block text-xs">
-						<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.goals.type")}</span>
-						<Select
-							value={draft.type}
-							onValueChange={(type) => setDraft({ ...draft, type: type as GoalType })}
-						>
-							<SelectTrigger className="w-full min-h-9 text-sm"><SelectValue /></SelectTrigger>
-							<SelectContent>
-							{GOAL_TYPES.map((tp) => (
-								<SelectOption key={tp} value={tp} label={t(`profile.goals.typeOptions.${tp}`)} />
-							))}
-							</SelectContent>
-						</Select>
-					</label>
-					<label className="block text-xs">
-						<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.goals.status")}</span>
-						<Select
-							value={draft.status}
-							onValueChange={(status) => setDraft({ ...draft, status: status as GoalStatus })}
-						>
-							<SelectTrigger className="w-full min-h-9 text-sm"><SelectValue /></SelectTrigger>
-							<SelectContent>
-							{GOAL_STATUSES.map((st) => (
-								<SelectOption key={st} value={st} label={t(`profile.goals.statusOptions.${st}`)} />
-							))}
-							</SelectContent>
-						</Select>
-					</label>
-				</div>
-				<label className="block text-xs">
-					<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.goals.priority")}: {(draft.priority * 100).toFixed(0)}%</span>
-					<input
-						type="range"
-						min={0}
-						max={100}
-						value={Math.round(draft.priority * 100)}
-						onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) / 100 })}
-						className="w-full"
-					/>
-				</label>
-				<label className="block text-xs">
-					<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.goals.successCriteria")}</span>
-					<Textarea
-						className="h-20 rounded-lg px-2 py-1.5 text-sm"
-						placeholder={t("profile.goals.successCriteriaPlaceholder") ?? ""}
-						value={draft.success_criteria.join("\n")}
-						onChange={(e) => setDraft({ ...draft, success_criteria: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
-					/>
-				</label>
-				<div className="flex justify-end gap-2 pt-1">
-					<Button variant="secondary" size="xs" onClick={() => setEditing(false)}>
-						{t("common.cancel")}
-					</Button>
-					<Button variant="primary" size="xs" disabled={saving} onClick={() => void save()}>
-						{saving ? t("common.saving") : t("common.save")}
-					</Button>
-				</div>
-				{error ? <div className="mt-1 rounded bg-[var(--inno-danger-bg)] p-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-			</div>
-		</div>
-	);
-}
-
-function statusToneFor(status: string): string {
-	switch (status) {
-		case "active":
-			return "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]";
-		case "paused":
-			return "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]";
-		case "completed":
-			return "bg-[var(--inno-success-bg)] text-[var(--inno-success)]";
-		case "archived":
-			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
-		case "repairing":
-			return "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]";
-		case "resolved":
-			return "bg-[var(--inno-success-bg)] text-[var(--inno-success)]";
-		case "stale":
-			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
-		default:
-			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
-	}
-}
-
-type MasteryState = "mastered" | "consolidating" | "needsReview";
-
-function masteryStateFor(mastery: number): MasteryState {
-	if (mastery >= 0.8) return "mastered";
-	if (mastery >= 0.4) return "consolidating";
-	return "needsReview";
-}
-
-const MASTERY_STATE_TONE: Record<MasteryState, string> = {
-	mastered: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
-	consolidating: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]",
-	needsReview: "bg-[var(--inno-danger-bg)] text-[var(--inno-danger)]",
-};
-
-const MASTERY_BAR_COLOR: Record<MasteryState, string> = {
-	mastered: "var(--inno-success)",
-	consolidating: "var(--inno-warning)",
-	needsReview: "var(--inno-danger)",
-};
-
-function KnowledgeSection() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({ profile: learnerStore.profile }));
-	const knowledge = state.profile?.knowledge_states ?? [];
-
-	if (knowledge.length === 0) {
-		return (
-			<Section title={t("profile.sections.knowledge")} count={0}>
-				<p className="py-4 text-center text-[13px] text-[var(--inno-text-subtle)]">{t("profile.knowledge.empty")}</p>
-			</Section>
-		);
-	}
-	return (
-		<Section
-			title={t("profile.sections.knowledge")}
-			count={knowledge.length}
-			defaultCollapsed={knowledge.length > 5}
-		>
-			<div className="flex flex-col">
-				{knowledge.map((k) => (
-					<KnowledgeRow key={k.concept_id} state={k} />
-				))}
-			</div>
-		</Section>
-	);
-}
-
-function KnowledgeRow({ state }: { state: KnowledgeState }) {
-	const { t } = useTranslation();
-	const [expanded, setExpanded] = useState(false);
-	const [draft, setDraft] = useState<{ diagnosis: string; nextActions: string[]; mastery: number }>({
-		diagnosis: state.diagnosis,
-		nextActions: state.next_actions,
-		mastery: state.mastery,
-	});
-	const [saving, setSaving] = useState(false);
-
-	useEffect(() => {
-		if (!expanded) setDraft({ diagnosis: state.diagnosis, nextActions: state.next_actions, mastery: state.mastery });
-	}, [state, expanded]);
-
-	const pct = Math.round(state.mastery * 100);
-	const masteryState = masteryStateFor(state.mastery);
-
-	async function save() {
-		setSaving(true);
-		try {
-			await learnerStore.patchKnowledge(state.concept_id, {
-				diagnosis: draft.diagnosis,
-				next_actions: draft.nextActions,
-				mastery: draft.mastery,
-			});
-			setExpanded(false);
-		} finally {
-			setSaving(false);
-		}
-	}
-
-	return (
-		<div className="border-b border-[var(--inno-border)] last:border-b-0">
-			<button
-				className="flex w-full items-center gap-3 px-1 py-[11px] text-left"
-				onClick={() => setExpanded(!expanded)}
-				aria-expanded={expanded}
-			>
-				<div className="w-[170px] min-w-0 shrink-0">
-					<div className="truncate text-[13.5px] font-medium text-[var(--inno-text)]">{state.concept_name}</div>
-					<div className="truncate text-xs text-[var(--inno-text-subtle)]">{state.domain || state.concept_id}</div>
-				</div>
-				<div className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-[var(--inno-chip-bg)]">
-					<div
-						className="h-full rounded"
-						style={{ width: `${pct}%`, background: MASTERY_BAR_COLOR[masteryState] }}
-					/>
-				</div>
-				<span className="w-[42px] shrink-0 text-right text-xs text-[var(--inno-text-subtle)]">{pct}%</span>
-				<span className={`w-[74px] shrink-0 rounded-[9px] px-1 py-0.5 text-center text-[11px] ${MASTERY_STATE_TONE[masteryState]}`}>
-					{t(`profile.knowledge.masteryState.${masteryState}`)}
-				</span>
-				<span className="hidden w-[110px] shrink-0 text-right text-xs text-[var(--inno-text-subtle)] sm:block">
-					{state.review_due_at ? formatDate(state.review_due_at) : "-"}
-				</span>
-			</button>
-			{expanded ? (
-				<div className="pb-3 pl-1 pr-1">
-					<div className="grid gap-2 rounded-xl bg-[var(--inno-surface-muted)] p-3">
-						<label className="block text-xs">
-							<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.knowledge.mastery")}: {Math.round(draft.mastery * 100)}%</span>
-							<input
-								type="range"
-								min={0}
-								max={100}
-								value={Math.round(draft.mastery * 100)}
-								onChange={(e) => setDraft({ ...draft, mastery: Number(e.target.value) / 100 })}
-								className="w-full"
-							/>
-						</label>
-						<label className="block text-xs">
-							<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.knowledge.diagnosis")}</span>
-							<Textarea
-								className="h-20 rounded-lg px-2 py-1.5 text-sm"
-								placeholder={t("profile.knowledge.diagnosisPlaceholder") ?? ""}
-								value={draft.diagnosis}
-								onChange={(e) => setDraft({ ...draft, diagnosis: e.target.value })}
-							/>
-						</label>
-						<label className="block text-xs">
-							<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.knowledge.nextActions")}</span>
-							<Textarea
-								className="h-20 rounded-lg px-2 py-1.5 text-sm"
-								placeholder={t("profile.knowledge.nextActionsPlaceholder") ?? ""}
-								value={draft.nextActions.join("\n")}
-								onChange={(e) => setDraft({ ...draft, nextActions: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
-							/>
-						</label>
-						<div className="flex justify-end gap-2 pt-1">
-							<Button variant="secondary" size="xs" onClick={() => setExpanded(false)}>
-								{t("common.cancel")}
-							</Button>
-							<Button variant="primary" size="xs" disabled={saving} onClick={() => void save()}>
-								{saving ? t("common.saving") : t("common.save")}
-							</Button>
-						</div>
-					</div>
-				</div>
-			) : null}
-		</div>
-	);
-}
-
-function MisconceptionsSection() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({ profile: learnerStore.profile }));
-	const items = state.profile?.misconceptions ?? [];
-
-	if (items.length === 0) {
-		return (
-			<Section title={t("profile.sections.misconceptions")} count={0}>
-				<p className="py-4 text-center text-[13px] text-[var(--inno-text-subtle)]">{t("profile.misconceptions.empty")}</p>
-			</Section>
-		);
-	}
-	return (
-		<Section
-			title={t("profile.sections.misconceptions")}
-			count={items.length}
-			defaultCollapsed={items.length > 5}
-		>
-			<div className="flex flex-col gap-2.5">
-				{items.map((m) => (
-					<MisconceptionRow key={m.misconception_id} item={m} />
-				))}
-			</div>
-		</Section>
-	);
-}
-
-function MisconceptionRow({ item }: { item: Misconception }) {
-	const { t } = useTranslation();
-	const [draft, setDraft] = useState({ status: item.status, severity: item.severity, repair: item.repair_strategy });
-	const [saving, setSaving] = useState(false);
-	const [dirty, setDirty] = useState(false);
-
-	useEffect(() => {
-		if (!dirty) setDraft({ status: item.status, severity: item.severity, repair: item.repair_strategy });
-	}, [item, dirty]);
-
-	async function save() {
-		setSaving(true);
-		try {
-			await learnerStore.patchMisconception(item.misconception_id, {
-				status: draft.status,
-				severity: draft.severity,
-				repair_strategy: draft.repair,
-			});
-			setDirty(false);
-		} finally {
-			setSaving(false);
-		}
-	}
-
-	return (
-		<div className="rounded-xl border border-[color-mix(in_srgb,var(--inno-danger)_28%,transparent)] bg-[var(--inno-danger-bg)] px-[15px] py-[13px]">
-			<div className="mb-1 flex items-center gap-2 text-[13.5px] font-medium text-[var(--inno-danger)]">
-				<TriangleAlert size={14} className="shrink-0" />
-				<span className="min-w-0">{item.description}</span>
-				<span className={`ml-auto shrink-0 rounded-[9px] px-2.5 py-0.5 text-[11px] ${statusToneFor(item.status)}`}>
-					{t(`profile.misconceptions.statusOptions.${item.status}`)}
-				</span>
-			</div>
-			<div className="mb-2 text-xs text-[var(--inno-text-subtle)]">{item.concept_id} · {formatDate(item.last_seen_at)}</div>
-			<div className="grid grid-cols-2 gap-2">
-				<label className="block text-xs">
-					<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.misconceptions.status")}</span>
-					<Select
-						value={draft.status}
-						onValueChange={(status) => {
-							setDraft({ ...draft, status: status as MisconceptionStatus });
-							setDirty(true);
-						}}
-					>
-						<SelectTrigger className="w-full min-h-9 text-sm"><SelectValue /></SelectTrigger>
-						<SelectContent>
-						{MISC_STATUSES.map((s) => (
-							<SelectOption key={s} value={s} label={t(`profile.misconceptions.statusOptions.${s}`)} />
-						))}
-						</SelectContent>
-					</Select>
-				</label>
-				<label className="block text-xs">
-					<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.misconceptions.severity")}: {Math.round(draft.severity * 100)}%</span>
-					<input
-						type="range"
-						min={0}
-						max={100}
-						value={Math.round(draft.severity * 100)}
-						onChange={(e) => {
-							setDraft({ ...draft, severity: Number(e.target.value) / 100 });
-							setDirty(true);
-						}}
-						className="w-full"
-					/>
-				</label>
-			</div>
-			<label className="mt-2 block text-xs">
-				<span className="mb-0.5 block text-[var(--inno-text-subtle)]">{t("profile.misconceptions.repair")}</span>
-				<Textarea
-					className="h-16 rounded-lg px-2 py-1.5 text-sm"
-					value={draft.repair}
-					onChange={(e) => {
-						setDraft({ ...draft, repair: e.target.value });
-						setDirty(true);
-					}}
-				/>
-			</label>
-			{dirty ? (
-				<div className="mt-2 flex justify-end gap-2">
-					<Button variant="secondary" size="xs" onClick={() => setDirty(false)}>
-						{t("common.cancel")}
-					</Button>
-					<Button variant="primary" size="xs" disabled={saving} onClick={() => void save()}>
-						{saving ? t("common.saving") : t("common.save")}
-					</Button>
-				</div>
-			) : null}
-		</div>
-	);
-}
-
-function PreferencesSection() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({ profile: learnerStore.profile, isSaving: learnerStore.isSaving }));
-	const prefs = state.profile?.preferences ?? { explanation_style: [], practice_style: [], feedback_tone: [], avoid: [] };
-	const [draft, setDraft] = useState(prefs);
-	const [dirty, setDirty] = useState(false);
-
-	useEffect(() => {
-		if (!dirty) setDraft(prefs);
-	}, [state.profile, dirty, prefs]);
-
-	function update(key: keyof typeof prefs, values: string[]) {
-		setDraft({ ...draft, [key]: values });
-		setDirty(true);
-	}
-
-	async function save() {
-		await learnerStore.patchPreferences(draft);
-		setDirty(false);
-	}
-
-	const fields: { key: keyof typeof prefs; label: string }[] = [
-		{ key: "explanation_style", label: t("profile.preferences.explanationStyle") },
-		{ key: "practice_style", label: t("profile.preferences.practiceStyle") },
-		{ key: "feedback_tone", label: t("profile.preferences.feedbackTone") },
-		{ key: "avoid", label: t("profile.preferences.avoid") },
-	];
-
-	return (
-		<Section title={t("profile.sections.preferences")}>
-			<div className="grid gap-3 sm:grid-cols-2">
-				{fields.map(({ key, label }) => (
-					<ChipInput key={key} label={label} values={draft[key]} onChange={(v) => update(key, v)} placeholder={t("profile.preferences.addPlaceholder") ?? ""} />
-				))}
-			</div>
-			{dirty ? (
-				<div className="mt-3 flex justify-end gap-2">
-					<Button variant="secondary" size="sm" onClick={() => setDirty(false)}>
-						{t("common.cancel")}
-					</Button>
-					<Button variant="primary" size="sm" disabled={state.isSaving} onClick={() => void save()}>
-						{state.isSaving ? t("common.saving") : t("common.save")}
-					</Button>
-				</div>
-			) : null}
-		</Section>
-	);
-}
-
-function ChipInput({ label, values, onChange, placeholder }: { label: string; values: string[]; onChange(next: string[]): void; placeholder: string }) {
-	const [input, setInput] = useState("");
-	function add() {
-		const v = input.trim();
-		if (!v || values.includes(v)) {
-			setInput("");
-			return;
-		}
-		onChange([...values, v]);
-		setInput("");
-	}
-	return (
-		<div>
-			<div className="mb-1 text-xs font-medium text-[var(--inno-text)]">{label}</div>
-			<div className="flex flex-wrap gap-1">
-				{values.map((v) => (
-					<span key={v} className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs text-[var(--inno-accent)]">
-						{v}
-						<button className="text-[var(--inno-accent)]" onClick={() => onChange(values.filter((x) => x !== v))}>
-							×
-						</button>
-					</span>
-				))}
-				<Input
-					size="sm"
-					className="min-w-[120px] flex-1 rounded-lg px-2 py-1 text-xs"
-					placeholder={placeholder}
-					value={input}
-					onChange={(e) => setInput(e.target.value)}
-					onKeyDown={(e) => {
-						if (e.key === "Enter") {
-							e.preventDefault();
-							add();
-						}
-					}}
-					onBlur={add}
-				/>
-			</div>
+			{children}
 		</div>
 	);
 }
@@ -911,51 +61,277 @@ export function LearnerProfilePanel() {
 	const state = useStoreSnapshot(learnerStore, () => ({
 		profile: learnerStore.profile,
 		isLoading: learnerStore.isLoading,
+		isSaving: learnerStore.isSaving,
 		error: learnerStore.error,
 	}));
+
+	const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+	const [expandedConceptId, setExpandedConceptId] = useState<string | null>(null);
+	const [expandedMisconceptionId, setExpandedMisconceptionId] = useState<string | null>(null);
+	const [showGoalDialog, setShowGoalDialog] = useState(false);
+	const [showRecordsDialog, setShowRecordsDialog] = useState(false);
+	const [mainOrder, setMainOrder] = useState(readLearnerMainOrder);
+	const [sideOrder, setSideOrder] = useState(readLearnerSideOrder);
+
+	const isDefaultOrder =
+		mainOrder.every((id, index) => id === learnerMainPanelIds[index]) &&
+		sideOrder.every((id, index) => id === learnerSidePanelIds[index]);
+
+	function updateMainOrder(next: LearnerMainPanelId[]) {
+		setMainOrder(next);
+		saveLearnerMainOrder(next);
+	}
+
+	function updateSideOrder(next: LearnerSidePanelId[]) {
+		setSideOrder(next);
+		saveLearnerSideOrder(next);
+	}
+
+	function resetPanelOrder() {
+		updateMainOrder([...learnerMainPanelIds]);
+		updateSideOrder([...learnerSidePanelIds]);
+	}
+
+	function reorderColumn<T extends LearnerPanelId>(
+		order: T[],
+		update: (next: T[]) => void,
+	) {
+		return ({ operation: { source }, canceled }: DragEndEvent) => {
+			if (canceled || !isSortable(source)) return;
+			const { initialIndex, index } = source;
+			if (initialIndex === index || order[initialIndex] !== source.id || !order[index]) return;
+			const next = [...order];
+			const [moved] = next.splice(initialIndex, 1);
+			next.splice(index, 0, moved);
+			update(next);
+		};
+	}
 
 	useEffect(() => {
 		void learnerStore.load();
 	}, []);
 
+	const { bio, records, rawRecordLines } = useMemo(
+		() => splitProfileSummary(state.profile?.profile_summary ?? ""),
+		[state.profile?.profile_summary],
+	);
+
+	function scrollToSelector(selector: string) {
+		requestAnimationFrame(() => {
+			document.querySelector<HTMLElement>(selector)?.scrollIntoView({ behavior: "smooth", block: "center" });
+		});
+	}
+
+	function handleJumpPanel(panel: "knowledge" | "goals" | "misconceptions") {
+		scrollToSelector(`[data-learner-panel="${panel}"]`);
+	}
+
+	function handleFocusConcept(conceptId: string) {
+		setSelectedDomain(null);
+		setExpandedConceptId(conceptId);
+		scrollToSelector(`[data-concept-id="${CSS.escape(conceptId)}"]`);
+	}
+
+	function handleFocusMisconception(misconceptionId: string) {
+		setExpandedMisconceptionId(misconceptionId);
+		scrollToSelector(`[data-misconception-id="${CSS.escape(misconceptionId)}"]`);
+	}
+
+	async function handleAddGoal(input: {
+		title: string;
+		type: GoalType;
+		priority: number;
+		success_criteria: string[];
+	}) {
+		await learnerStore.addGoal({
+			title: input.title,
+			type: input.type,
+			status: "active",
+			priority: input.priority,
+			success_criteria: input.success_criteria,
+		});
+	}
+
+	const profile = state.profile;
+	const mainPanels: Record<LearnerMainPanelId, ReactNode> | null = profile ? {
+		knowledge: (
+			<KnowledgeCard knowledge={profile.knowledge_states} selectedDomain={selectedDomain}
+				onClearDomain={() => setSelectedDomain(null)} expandedId={expandedConceptId}
+				onToggleExpand={(id) => setExpandedConceptId((prev) => prev === id ? null : id)} />
+		),
+		goals: <GoalsCard goals={profile.goals} />,
+		misconceptions: (
+			<MisconceptionsCard
+				items={profile.misconceptions}
+				expandedId={expandedMisconceptionId}
+				onToggleExpand={(id) => setExpandedMisconceptionId((prev) => (prev === id ? null : id))}
+			/>
+		),
+	} : null;
+
+	const sidePanels: Record<LearnerSidePanelId, ReactNode> | null = profile ? {
+		summary: (
+			<BioCard bio={bio} rawRecordLines={rawRecordLines} isSaving={state.isSaving} />
+		),
+		preferences: (
+			<PreferencesCard preferences={profile.preferences} isSaving={state.isSaving} />
+		),
+	} : null;
+
 	return (
-		<div className="h-full overflow-y-auto">
-			<div className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-5 pb-8 pt-2.5">
-				<div className="flex items-start justify-between gap-3 pb-1">
-					<div className="text-[12.5px] leading-relaxed text-[var(--inno-text-subtle)]">
-						<p>{t("profile.subtitle")}</p>
+		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
+			<div className={WORKBENCH_PAGE_CONTAINER_CLASS}>
+				<header className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+					<div className="flex flex-wrap items-baseline gap-3">
+						<h1 className="py-1.5 text-base font-semibold text-[var(--inno-text)]">
+							{t("profile.title")}
+						</h1>
 						{state.profile ? (
-							<p>{t("profile.version", { version: state.profile.version, updated: formatDate(state.profile.updated_at) })}</p>
+							<span className="text-xs text-[var(--inno-text-subtle)]">
+								{t("profile.version", {
+									version: state.profile.version,
+									updated: formatDate(state.profile.updated_at),
+								})}
+							</span>
 						) : null}
 					</div>
-					<Button
-						variant="primary"
-						size="md"
-						className="shrink-0"
-						onClick={() => void learnerStore.load()}
-					>
-						<RefreshCw size={14} />
-						{t("profile.refresh")}
-					</Button>
-				</div>
+					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
+						{state.profile && !isDefaultOrder ? (
+							<Button variant="ghost" size="sm" shape="pill" onClick={resetPanelOrder}>
+								<RotateCcw size={14} />
+								{t("profile.resetPanelOrder")}
+							</Button>
+						) : null}
+						<IconButton
+							size="sm"
+							shape="pill"
+							aria-label={t("profile.refresh")}
+							title={t("profile.refresh")}
+							onClick={() => void learnerStore.load()}
+						>
+							<RefreshCw size={15} />
+						</IconButton>
+						<Button
+							variant="secondary"
+							size="sm"
+							shape="pill"
+							onClick={() => setShowRecordsDialog(true)}
+						>
+							<History size={14} />
+							<span>最近记录</span>
+							{records.length > 0 ? (
+								<span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--inno-surface-muted)] px-1 text-xs leading-none tabular-nums text-[var(--inno-text-muted)]">
+									{records.length}
+								</span>
+							) : null}
+						</Button>
+						<Button
+							variant="primary"
+							size="sm"
+							shape="pill"
+							onClick={() => setShowGoalDialog(true)}
+						>
+							<Plus size={14} />
+							<span>{t("profile.goals.addNew")}</span>
+						</Button>
+					</div>
+				</header>
 
-				{state.isLoading ? (
-					<div className="flex items-center justify-center py-8 text-[var(--inno-text-muted)]">
-						<Spinner size={16} className="mr-2" />
-						{t("common.loading")}
+				{state.isLoading && !state.profile ? (
+					<div className="space-y-5" role="status" aria-busy="true">
+						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+							{Array.from({ length: 4 }).map((_, index) => (
+								<div key={index} className="space-y-2.5 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
+									<Skeleton className="h-3 w-20" />
+									<Skeleton className="h-6 w-16" />
+									<Skeleton className="h-3 w-24" />
+								</div>
+							))}
+						</div>
+						<div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+							<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:col-span-7">
+								<Skeleton className="h-4 w-28" />
+								<Skeleton className="h-14 w-full rounded-lg" />
+								<Skeleton className="h-14 w-full rounded-lg" />
+							</div>
+							<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:col-span-5">
+								<Skeleton className="h-4 w-24" />
+								<Skeleton className="h-10 w-full rounded-lg" />
+								<Skeleton className="h-10 w-5/6 rounded-lg" />
+							</div>
+						</div>
 					</div>
 				) : null}
 
-				{state.error ? <div className="rounded-lg bg-[var(--inno-danger-bg)] p-2 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
+				{state.error ? (
+					<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-sm text-[var(--inno-danger)]">
+						{state.error}
+					</div>
+				) : null}
 
-				{state.profile ? (
+				{profile && mainPanels && sidePanels ? (
 					<>
-						<SummarySection />
-						<GoalsSection />
-						<KnowledgeSection />
-						<MisconceptionsSection />
-						<PreferencesSection />
+						<LearnerKpiStrip
+							knowledge={profile.knowledge_states}
+							goals={profile.goals}
+							misconceptions={profile.misconceptions}
+							onJumpPanel={handleJumpPanel}
+						/>
+
+						<div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+							<div className="lg:col-span-7 flex flex-col [&>section]:flex-1">
+								<MasteryCard
+									knowledge={profile.knowledge_states}
+									selectedDomain={selectedDomain}
+									onToggleDomain={setSelectedDomain}
+								/>
+							</div>
+							<div className="lg:col-span-5 flex flex-col [&>section]:flex-1">
+								<TodayFocusCard
+									knowledge={profile.knowledge_states}
+									goals={profile.goals}
+									misconceptions={profile.misconceptions}
+									onFocusConcept={handleFocusConcept}
+									onFocusMisconception={handleFocusMisconception}
+								/>
+							</div>
+						</div>
+
+						<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+							<div className="lg:col-span-7 flex flex-col gap-5">
+								<DragDropProvider sensors={panelDragSensors} onDragEnd={reorderColumn(mainOrder, updateMainOrder)}>
+									{mainOrder.map((id, index) => (
+										<SortablePanel key={id} id={id} index={index}>
+											{mainPanels[id]}
+										</SortablePanel>
+									))}
+								</DragDropProvider>
+							</div>
+							<div className="lg:col-span-5 flex flex-col gap-5">
+								<DragDropProvider sensors={panelDragSensors} onDragEnd={reorderColumn(sideOrder, updateSideOrder)}>
+									{sideOrder.map((id, index) => (
+										<SortablePanel key={id} id={id} index={index}>
+											{sidePanels[id]}
+										</SortablePanel>
+									))}
+								</DragDropProvider>
+							</div>
+						</div>
 					</>
+				) : null}
+
+				{showGoalDialog ? (
+					<NewGoalDialog
+						onClose={() => setShowGoalDialog(false)}
+						onSubmit={handleAddGoal}
+					/>
+				) : null}
+
+				{showRecordsDialog ? (
+					<RecentRecordsDialog
+						records={records}
+						onClose={() => setShowRecordsDialog(false)}
+					/>
 				) : null}
 			</div>
 		</div>

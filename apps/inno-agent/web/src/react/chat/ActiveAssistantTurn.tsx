@@ -76,6 +76,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 		trace: chatStore.streamingTrace,
 		completedTools: chatStore.completedTools,
 		isSending: chatStore.isSending,
+		isQueued: chatStore.isCurrentTurnQueued,
 		isResumedStream: chatStore.isResumedStream,
 		streamingError: chatStore.streamingError,
 		streamingStartedAt: chatStore.streamingStartedAt,
@@ -176,7 +177,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				animateStreamingText={animateStreamingText}
 				liveBodies
 				isStreaming={isLive}
-				isQueued={useLiveSource && effectiveStream?.streamingStartedAt === null}
+				isQueued={useLiveSource && effectiveStream?.isQueued}
 				showChannel={!isLive && showChannel}
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}

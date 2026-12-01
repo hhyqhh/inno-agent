@@ -281,6 +281,45 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 		await this.api.sendMessage(target.chatId, text);
 	}
 
+	async pushNotification(
+		target: PushTarget,
+		card: import("../channel.js").ChannelNotificationCard,
+		fallbackText: string,
+	): Promise<void> {
+		const templateByTone: Record<typeof card.tone, string> = {
+			accent: "blue",
+			success: "green",
+			warning: "orange",
+			danger: "red",
+		};
+		const elements: Array<Record<string, unknown>> = [
+			{ tag: "markdown", content: card.body },
+		];
+		const footerParts = [card.footerLeft, card.footerRight].filter(Boolean);
+		if (footerParts.length > 0) {
+			elements.push({ tag: "hr" });
+			elements.push({
+				tag: "markdown",
+				content: `<font color="grey">${footerParts.join(" · ")}</font>`,
+			});
+		}
+		const interactiveCard = {
+			schema: "2.0",
+			config: { wide_screen_mode: true },
+			header: {
+				template: templateByTone[card.tone] ?? "blue",
+				title: { tag: "plain_text", content: card.title },
+			},
+			body: { elements },
+		};
+		try {
+			await this.api.sendCard(target.chatId, interactiveCard);
+		} catch (err) {
+			logger.warn({ err, chatId: target.chatId }, "Feishu notification card failed, falling back to text");
+			await this.api.sendMessage(target.chatId, fallbackText);
+		}
+	}
+
 	async sendFile(target: PushTarget, filePath: string, fileName?: string): Promise<void> {
 		await this.api.sendFile(target.chatId, filePath, fileName);
 	}

@@ -144,7 +144,6 @@ interface ChatConversationProps {
 	onJumpToLatest: () => void;
 	questionHint: ReactNode;
 	busyBlocker: ReactNode;
-	smartToast: ReactNode;
 	composer: ReactNode;
 	/** "随便问问" entry icon, rendered in the conversation header. */
 	btwControl?: ReactNode;
@@ -305,7 +304,6 @@ export const ChatConversation = memo(function ChatConversation({
 	onJumpToLatest,
 	questionHint,
 	busyBlocker,
-	smartToast,
 	composer,
 	btwControl,
 	btwPanel,
@@ -724,7 +722,6 @@ export const ChatConversation = memo(function ChatConversation({
 	return (
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
-			{smartToast}
 			{renderedConversationHeader}
 			<div className="conversation-stage relative flex-1 min-h-0">
 				{queuePanel}

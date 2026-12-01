@@ -10,7 +10,15 @@ export const WORKSPACE_CUSTOM_ORDER_STORAGE_KEY = "inno.sidebarWorkspaceCustomOr
 export const PINNED_SESSIONS_STORAGE_KEY = "inno.sidebarPinnedSessions";
 export const PINNED_WORKSPACES_STORAGE_KEY = "inno.sidebarPinnedWorkspaces";
 export const SIDEBAR_LIST_MODE_STORAGE_KEY = "inno.sidebarListMode";
+export const SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY = "inno.sidebarCollapsedGroups";
+export const SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY = "inno.sidebarCollapsedSections";
 export const SESSIONS_PAGE_SIZE = 5;
+
+export interface SidebarCollapsedSections {
+	pinned: boolean;
+	projects: boolean;
+	recent: boolean;
+}
 
 export type WorkspaceSort = "recent" | "oldest" | "nameAsc" | "nameDesc" | "custom";
 export type SidebarListMode = "workspaces" | "sessions";
@@ -89,6 +97,56 @@ export function readPinnedWorkspaceIds(): string[] {
 			: [];
 	} catch {
 		return [];
+	}
+}
+
+export function readCollapsedGroups(): Set<string> | null {
+	if (typeof window === "undefined") return null;
+	try {
+		const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY);
+		if (raw === null) return null;
+		const saved = JSON.parse(raw);
+		return Array.isArray(saved)
+			? new Set(saved.filter((id): id is string => typeof id === "string"))
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export function writeCollapsedGroups(ids: Set<string>): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...ids]));
+	} catch {
+		// Ignore storage quota / privacy mode errors.
+	}
+}
+
+export function readCollapsedSections(): SidebarCollapsedSections {
+	const fallback: SidebarCollapsedSections = { pinned: false, projects: false, recent: false };
+	if (typeof window === "undefined") return fallback;
+	try {
+		const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY);
+		if (raw === null) return fallback;
+		const saved = JSON.parse(raw);
+		if (!saved || typeof saved !== "object") return fallback;
+		return {
+			pinned: saved.pinned === true,
+			projects: saved.projects === true,
+			recent: saved.recent === true,
+		};
+	} catch {
+		return fallback;
+	}
+}
+
+export function writeCollapsedSections(sections: SidebarCollapsedSections): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY, JSON.stringify(sections));
+	} catch {
+		// Ignore storage quota / privacy mode errors.
 	}
 }
 

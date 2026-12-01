@@ -15,6 +15,12 @@ vi.mock("react-i18next", () => ({
 		t: (key: string, fallback?: string) => ({
 			"skills.generate": "生成技能",
 			"skills.generateDesc": "通过引导或轨迹生成技能",
+			"skills.add": "添加",
+			"skills.createViaChat": "通过对话创建",
+			"skills.createViaChatDesc": "创建个性化技能，将保存在本地",
+			"skills.uploadSkill": "上传技能",
+			"skills.uploadSkillDesc": "导入技能文件，仅本地化安装",
+			"skills.useSkill": "使用",
 			"skills.tabs.mine": "我的技能",
 			"skills.tabs.library": "技能库",
 			"skills.tabs.label": "技能来源",
@@ -48,8 +54,10 @@ describe("SkillsPanel generator entry", () => {
 		skillsStore.isLoading = false;
 
 		try {
-			const { getByRole } = render(<SkillsPanel dndManager={undefined as never} />);
-			fireEvent.click(getByRole("button", { name: "生成技能" }));
+			const { getByRole, findByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			fireEvent.pointerDown(getByRole("button", { name: /添加/ }));
+			const createItem = await findByText("通过对话创建");
+			fireEvent.click(createItem);
 			await waitFor(() => expect(send).toHaveBeenCalledWith("/skill-create"));
 			expect(appStore.page).toBe("chat");
 		} finally {

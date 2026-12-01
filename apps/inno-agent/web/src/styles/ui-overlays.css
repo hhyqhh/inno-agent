@@ -660,19 +660,41 @@
 }
 
 /* An inset hit target remains reachable inside a clipped or rounded panel. */
-.inno-ui-resize-handle[data-orientation="vertical"] {
+.inno-ui-resize-handle {
 	position: absolute;
+	z-index: 3;
+	touch-action: none;
+	user-select: none;
+	-webkit-app-region: no-drag;
+}
+
+.inno-ui-resize-handle[data-orientation="vertical"] {
 	top: 0;
 	right: 0;
 	bottom: 0;
-	z-index: 3;
 	width: 8px;
 	background: transparent;
 	outline: none;
 	cursor: col-resize;
-	touch-action: none;
-	user-select: none;
-	-webkit-app-region: no-drag;
+}
+
+.inno-ui-resize-handle[data-orientation="horizontal"] {
+	inset: auto 12px 0;
+	width: auto;
+	height: 12px;
+	background: transparent;
+	cursor: row-resize;
+}
+
+.inno-ui-resize-handle[data-orientation="horizontal"]::before {
+	position: absolute;
+	inset: auto 0 4px;
+	width: 24px;
+	height: 2px;
+	margin-inline: auto;
+	border-radius: 9999px;
+	background: var(--inno-border-strong);
+	content: "";
 }
 
 .inno-ui-resize-handle::after {
@@ -684,6 +706,13 @@
 	opacity: 0;
 	content: "";
 	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-resize-handle[data-orientation="horizontal"]::after {
+	inset: auto 0 0;
+	width: auto;
+	height: 1px;
+	background: linear-gradient(to right, transparent, var(--inno-accent), transparent);
 }
 
 .inno-ui-resize-handle:hover::after,
@@ -702,6 +731,12 @@
 .inno-ui-resizing-columns,
 .inno-ui-resizing-columns * {
 	cursor: col-resize !important;
+	user-select: none !important;
+}
+
+.inno-ui-resizing-rows,
+.inno-ui-resizing-rows * {
+	cursor: row-resize !important;
 	user-select: none !important;
 }
 
@@ -764,12 +799,55 @@
 	}
 }
 
+@keyframes inno-modal-backdrop-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes inno-modal-panel-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+/* Shared entrance animation for centered modals (both native <Dialog> and
+   fixed/scoped backdrop overlays). Uses `backwards` so the first frame never
+   flashes and no post-animation transform containing block lingers. */
+dialog.inno-dialog[open]:not(.inno-dialog--scoped):not(.inno-search-overlay),
+dialog.inno-dialog--scoped[open] > *,
+dialog.inno-dialog.inno-search-overlay[open] > .inno-search-surface--overlay,
+.inno-modal-backdrop > * {
+	animation: inno-modal-panel-in var(--inno-dur-modal) var(--inno-ease-out) backwards;
+}
+
+dialog.inno-dialog[open]:not(.inno-dialog--scoped)::backdrop,
+dialog.inno-dialog--scoped[open],
+dialog.inno-dialog.inno-search-overlay[open],
+.inno-modal-backdrop {
+	animation: inno-modal-backdrop-in var(--inno-dur-ui) ease-out backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.inno-ui-resize-handle::after {
 		transition: none;
 	}
 	.inno-popover-surface,
-	.inno-tooltip-content {
+	.inno-tooltip-content,
+	dialog.inno-dialog[open],
+	dialog.inno-dialog[open]::backdrop,
+	dialog.inno-dialog--scoped[open] > *,
+	dialog.inno-dialog.inno-search-overlay[open] > .inno-search-surface--overlay,
+	.inno-modal-backdrop,
+	.inno-modal-backdrop > * {
 		animation-duration: 0.001ms;
 	}
 }

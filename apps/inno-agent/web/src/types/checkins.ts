@@ -18,6 +18,24 @@ export interface CheckInJobStatus {
 	occurrences: CheckInOccurrence[];
 }
 
+export interface CheckInHistoryItem {
+	occurrenceId: string;
+	jobId: string;
+	jobName: string;
+	scheduledAt: string;
+	status: CheckInOccurrenceStatus;
+	error?: string;
+}
+
+export interface CheckInHistoryDay {
+	date: string;
+	checkedIn: boolean;
+	checkedInAt?: string;
+	completedCount: number;
+	totalCount: number;
+	items: CheckInHistoryItem[];
+}
+
 export interface CheckInStatus {
 	today: string;
 	timezone: string;

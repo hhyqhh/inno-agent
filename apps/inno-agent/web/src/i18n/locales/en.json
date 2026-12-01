@@ -1,6 +1,7 @@
 {
 	"home": {
 		"shortcuts": "Shortcuts",
+		"moveCard": "Move the {{name}} card",
 		"addCard": "Add card",
 		"empty": "No pinned cards yet",
 		"emptyAction": "Click to pin workspaces or reminders",
@@ -232,6 +233,7 @@
 		"windowTooNarrow": "Not enough window width to open the workspace — widen the window and try again"
 	},
 	"common": {
+		"movePanel": "Move the {{name}} panel",
 		"save": "Save",
 		"cancel": "Cancel",
 		"done": "Done",
@@ -376,6 +378,7 @@
 		},
 		"page": {
 			"empty": "Pick a page on the left, or click a node in the graph.",
+			"emptyCollapsed": "Expand the sidebar to pick a page, or click a node in the graph.",
 			"selectFromGraph": "Select a node in the graph",
 			"openInNotebook": "Open page",
 			"backToGraph": "Back to graph"
@@ -615,37 +618,68 @@
 	},
 	"profile": {
 		"title": "Learner Profile",
+		"windowTitle": "Learner Profile",
+		"resetPanelOrder": "Restore default order",
+		"resizePanel": "Resize the {{name}} panel",
 		"subtitle": "Built from conversations and learning events; editable.",
 		"refresh": "Refresh",
 		"empty": "No profile data yet.",
-		"version": "version {{version}} · {{updated}}",
+		"version": "Updated {{version}} times · {{updated}}",
 		"sections": {
-			"summary": "Summary",
-			"goals": "Goals",
+			"summary": "About my learning",
+			"goals": "Learning goals",
 			"knowledge": "Knowledge",
-			"misconceptions": "Misconceptions",
+			"misconceptions": "Common pitfalls",
 			"preferences": "Preferences"
 		},
+		"overview": {
+			"overallMastery": "Overall",
+			"byDomain": "Strength by domain (click to filter)",
+			"viewAll": "View all",
+			"todayFocus": "Suggested for today",
+			"focusCount": "{{count}} items",
+			"focusEmpty": "You're all caught up—no overdue reviews or open pitfalls.",
+			"reviewTag": "Review",
+			"pitfallTag": "Pitfall",
+			"activeGoalsInline": "{{count}} active goals",
+			"masteredInline": "{{mastered}}/{{total}} mastered",
+			"noDomainData": "Domain mastery will appear here as you learn and practice."
+		},
 		"summary": {
-			"placeholder": "Agent's high-level summary of the learner…",
+			"placeholder": "Describe your current learning stage, background, or focus…",
+			"empty": "No learning summary yet. Click Edit to add one, or let the agent build it from your sessions.",
 			"activeGoals": "Active goals",
 			"concepts": "Concepts tracked",
 			"dueReviews": "Due for review",
 			"openMisconceptions": "Open misconceptions"
 		},
 		"goals": {
-			"addNew": "+ New goal",
+			"addNew": "New goal",
 			"newTitle": "New learning goal",
+			"newSubtitle": "Set a clear direction so the agent can help you make steady progress",
 			"newGoalDefault": "New goal",
 			"addFailed": "Failed to add: {{message}}",
+			"nameLabel": "What do you want to learn?",
 			"namePlaceholder": "e.g. Master Rust ownership",
-			"empty": "No goals yet.",
+			"empty": "No goals yet. Click New goal to add one.",
+			"emptyActive": "No active goals right now.",
+			"filterActive": "Active",
+			"filterAll": "All",
 			"title": "Title",
-			"type": "Type",
-			"priority": "Priority",
+			"type": "Goal type",
+			"priority": "Importance",
+			"priorityLevels": {
+				"high": "Top focus",
+				"medium": "Steady",
+				"low": "Explore"
+			},
+			"priorityBadge": "Focus",
 			"status": "Status",
-			"successCriteria": "Success criteria",
-			"successCriteriaPlaceholder": "One per line…",
+			"successCriteria": "How will you know you've got it?",
+			"successCriteriaHint": "(one per line, optional)",
+			"successCriteriaPlaceholder": "Draw the state transitions\nPass core test cases",
+			"markComplete": "Mark as completed",
+			"markActive": "Mark as active",
 			"typeOptions": {
 				"skill": "Skill",
 				"concept": "Concept",
@@ -662,14 +696,28 @@
 		},
 		"knowledge": {
 			"empty": "No concepts tracked yet.",
+			"emptyFiltered": "No concepts match the current filter.",
+			"searchPlaceholder": "Search concepts",
+			"filterAll": "All",
+			"filterDue": "Due",
+			"filterWeak": "Needs work",
 			"concept": "Concept",
 			"domain": "Domain",
 			"mastery": "Mastery",
+			"selfAssess": "Self-assessment",
+			"levels": {
+				"beginner": "New",
+				"familiar": "Familiar",
+				"proficient": "Independent",
+				"mastered": "Mastered"
+			},
 			"due": "Review due",
+			"dueNow": "Due now",
 			"diagnosis": "Diagnosis",
 			"diagnosisPlaceholder": "Notes about current understanding…",
-			"nextActions": "Next actions",
+			"nextActions": "Next steps",
 			"nextActionsPlaceholder": "One per line…",
+			"editNotes": "Edit notes",
 			"masteryState": {
 				"mastered": "Mastered",
 				"consolidating": "Consolidating",
@@ -677,16 +725,18 @@
 			}
 		},
 		"misconceptions": {
-			"empty": "No misconceptions tracked.",
+			"empty": "No pitfalls tracked yet.",
+			"openCount": "{{count}} open",
+			"allResolved": "All resolved",
 			"description": "Description",
 			"severity": "Severity",
 			"status": "Status",
 			"repair": "Repair strategy",
 			"statusOptions": {
-				"active": "active",
-				"repairing": "repairing",
-				"resolved": "resolved",
-				"stale": "stale"
+				"active": "Open",
+				"repairing": "Working on",
+				"resolved": "Resolved",
+				"stale": "Stale"
 			}
 		},
 		"preferences": {
@@ -694,7 +744,7 @@
 			"practiceStyle": "Practice style",
 			"feedbackTone": "Feedback tone",
 			"avoid": "Avoid",
-			"addPlaceholder": "Press Enter to add…"
+			"addPlaceholder": "Add"
 		}
 	},
 	"jobs": {
@@ -821,8 +871,12 @@
 			"title": "Scheduled job \"{{name}}\" is ready",
 			"countdown": "Auto-starts in {{seconds}}s",
 			"starting": "Starting…",
+			"syncMeta": "Server-synced countdown",
 			"runNow": "Run now",
-			"skip": "Skip"
+			"skip": "Skip",
+			"startedReceipt": "Started \"{{name}}\" in a new conversation",
+			"autoStartedReceipt": "Countdown finished — running \"{{name}}\"",
+			"skippedReceipt": "Skipped this scheduled slot"
 		}
 	},
 	"skills": {
@@ -1917,10 +1971,17 @@
 	},
 	"permission": {
 		"title": "Permission request",
+		"highRiskTitle": "High-risk action requires approval",
 		"fromSubagent": "from subagent {{name}}",
+		"shortcutHint": "Esc to deny · Enter to allow once",
 		"allowOnce": "Allow once",
 		"allowSession": "Allow for session",
 		"deny": "Deny"
+	},
+	"notice": {
+		"paused": "Paused",
+		"moreCount": "{{count}} more notices · Expand",
+		"scheduledReminderTitle": "Scheduled reminder"
 	},
 	"btw": {
 		"title": "Quick side question",

@@ -23,12 +23,15 @@ export const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trig
 	},
 );
 
-type SelectContentProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Content>;
+type SelectContentProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & {
+	/** Optional portal mount node (e.g. inside a native top-layer `<dialog>`). */
+	container?: HTMLElement | null;
+};
 
 export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Content>, SelectContentProps>(
-	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, onCloseAutoFocus, ...props }, ref) {
+	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, onCloseAutoFocus, container, ...props }, ref) {
 		return (
-			<SelectPrimitive.Portal>
+			<SelectPrimitive.Portal container={container}>
 				<SelectPrimitive.Content
 					ref={ref}
 					className={`inno-popover-surface inno-ui-select-content${className ? ` ${className}` : ""}`}

@@ -315,9 +315,10 @@
 	}
 }
 
+/* Keep card layout/style isolated without content-visibility: auto, which can
+   skip painting card text while the sidebar animates out of clip-path. */
 .inno-sidebar-session-card {
-	content-visibility: auto;
-	contain-intrinsic-size: auto 46px;
+	contain: layout style;
 }
 
 .inno-sidebar-session-workspace-badge {

@@ -273,6 +273,15 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	private lastStreamActivityAt = 0;
 	private retryInputBySession = new Map<string, { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments }>();
 
+	/** True only while the active turn is waiting behind a blocker or queued in chatQueue. */
+	get isCurrentTurnQueued(): boolean {
+		if (this.streamingStartedAt !== null) return false;
+		if (this.queueBlocker !== null) return true;
+		const sessionId = this.activeOwner?.sessionId ?? this.currentSessionContext ?? sessionsBridge?.currentSessionId ?? null;
+		if (!sessionId) return false;
+		return this.chatQueue.some((item) => item.sessionId === sessionId && item.status === "queued");
+	}
+
 	bindSessionsBridge(bridge: SessionsStoreBridge): void {
 		sessionsBridge = bridge;
 	}

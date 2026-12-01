@@ -36,3 +36,13 @@ export function moveShortcut(cards: ShortcutCard[], from: number, target: number
 	}
 	return undefined;
 }
+
+export function previewShortcutMove(cards: ShortcutCard[], from: number, to: number, columns: number): ShortcutCard[] | undefined {
+	if (from === to || !cards[from] || !cards[to]) return undefined;
+	const next = [...cards];
+	const [moved] = next.splice(from, 1);
+	next.splice(to, 0, moved);
+	// Only preview orders the board can keep at its current width. The packing
+	// rules would otherwise move a wide card again immediately after drop.
+	return arrangeShortcuts(next, columns).every((card, index) => card === next[index]) ? next : undefined;
+}

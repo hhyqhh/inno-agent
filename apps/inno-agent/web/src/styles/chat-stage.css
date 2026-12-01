@@ -28,7 +28,7 @@
 }
 
 .inno-chat-queue[data-expanded="true"] {
-	width: min(16rem, calc(100% - 2rem));
+	width: min(20rem, calc(100% - 2rem));
 	border-radius: var(--radius-lg);
 }
 
@@ -38,6 +38,11 @@
 	justify-content: flex-start;
 	gap: 0;
 	overflow: hidden;
+}
+
+.inno-chat-queue .inno-chat-queue-toggle[aria-expanded="true"]:not(:hover):not(:disabled) {
+	background: transparent;
+	color: var(--inno-text-muted);
 }
 
 .inno-chat-queue-label {
@@ -302,19 +307,31 @@ inno-workspace-panel textarea {
 	color: var(--inno-surface);
 }
 
-/* Keep centered skill cards on the same x-coordinate before and after a tab
+/* Keep centered page content on the same x-coordinate before and after a tab
    introduces enough content to need a vertical scrollbar. Both-edge guttering
    keeps the available inline space symmetric across that transition. */
-.skills-panel-scroll {
+.skills-panel-scroll,
+.inno-centered-scroll {
 	scrollbar-width: thin;
 	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
 	scrollbar-gutter: stable both-edges;
 }
 
+/* Reserve scrollbar space on non-centered scroll panes so content width does
+   not jump when a vertical scrollbar appears. */
+.workspace-scroll,
+.inno-stable-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable;
+}
+
 .chat-scroll::-webkit-scrollbar,
 .workspace-scroll::-webkit-scrollbar,
 .sidebar-scroll::-webkit-scrollbar,
-.skills-panel-scroll::-webkit-scrollbar {
+.skills-panel-scroll::-webkit-scrollbar,
+.inno-centered-scroll::-webkit-scrollbar,
+.inno-stable-scroll::-webkit-scrollbar {
 	width: 8px;
 	height: 8px;
 }
@@ -322,14 +339,18 @@ inno-workspace-panel textarea {
 .chat-scroll::-webkit-scrollbar-track,
 .workspace-scroll::-webkit-scrollbar-track,
 .sidebar-scroll::-webkit-scrollbar-track,
-.skills-panel-scroll::-webkit-scrollbar-track {
+.skills-panel-scroll::-webkit-scrollbar-track,
+.inno-centered-scroll::-webkit-scrollbar-track,
+.inno-stable-scroll::-webkit-scrollbar-track {
 	background: transparent;
 }
 
 .chat-scroll::-webkit-scrollbar-thumb,
 .workspace-scroll::-webkit-scrollbar-thumb,
 .sidebar-scroll::-webkit-scrollbar-thumb,
-.skills-panel-scroll::-webkit-scrollbar-thumb {
+.skills-panel-scroll::-webkit-scrollbar-thumb,
+.inno-centered-scroll::-webkit-scrollbar-thumb,
+.inno-stable-scroll::-webkit-scrollbar-thumb {
 	border: 2px solid transparent;
 	border-radius: 999px;
 	background: var(--inno-scrollbar-thumb);
@@ -339,7 +360,9 @@ inno-workspace-panel textarea {
 .chat-scroll:hover::-webkit-scrollbar-thumb,
 .workspace-scroll:hover::-webkit-scrollbar-thumb,
 .sidebar-scroll:hover::-webkit-scrollbar-thumb,
-.skills-panel-scroll:hover::-webkit-scrollbar-thumb {
+.skills-panel-scroll:hover::-webkit-scrollbar-thumb,
+.inno-centered-scroll:hover::-webkit-scrollbar-thumb,
+.inno-stable-scroll:hover::-webkit-scrollbar-thumb {
 	background: var(--inno-scrollbar-thumb-hover);
 	background-clip: padding-box;
 }

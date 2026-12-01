@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShortcutCard } from "../../stores/home-shortcuts-store.js";
-import { arrangeShortcuts, moveShortcut } from "./shortcut-layout.js";
+import { arrangeShortcuts, moveShortcut, previewShortcutMove } from "./shortcut-layout.js";
 
 const wideReminder: ShortcutCard = { key: "reminder:prep", size: "wide" };
 const wideOverview: ShortcutCard = { key: "reminders", size: "wide" };
@@ -20,5 +20,11 @@ describe("home shortcut arrangement", () => {
 		const moved = moveShortcut(visible, 1, 2, 3);
 		expect(moved).toEqual([wideReminder, bank, wideOverview, workspace]);
 		expect(arrangeShortcuts(moved!, 3)).toEqual(moved);
+	});
+
+	it("only previews drops that stay in the same place after the grid packs", () => {
+		const visible = [wideReminder, workspace, wideOverview, bank];
+		expect(previewShortcutMove(visible, 1, 2, 3)).toBeUndefined();
+		expect(previewShortcutMove(visible, 0, 2, 3)).toEqual([workspace, wideOverview, wideReminder, bank]);
 	});
 });

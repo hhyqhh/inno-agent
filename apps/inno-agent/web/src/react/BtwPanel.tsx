@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Feedback } from "@dnd-kit/dom";
+import { DragDropProvider, useDragDropMonitor, useDraggable } from "@dnd-kit/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Check, CornerUpLeft, Loader2, MessageCircleQuestion, Minimize2, Plus, RotateCcw, SendHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +10,7 @@ import { sessionsStore } from "../stores/sessions-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { ConfirmCard, getTabTriggerId, IconButton, PromptButton, TabPanel, Tabs, Textarea, Tooltip } from "./ui/index.js";
+import { panelDragSensors } from "./ui/PanelDrag.js";
 import { getSession } from "../api/sessions.js";
 import {
 	constrainBtwGeometry,
@@ -19,7 +22,7 @@ import {
 } from "../utils/btw-window.js";
 import type { BtwExchange, BtwTabState, BtwWindowGeometry } from "../types/btw.js";
 
-const BTW_DRAG_MOVE_THRESHOLD = 5;
+const floatingPanelFeedback = Feedback.configure({ feedback: "none" });
 
 interface GeometryInteractionState {
 	pointerId: number;
@@ -29,8 +32,10 @@ interface GeometryInteractionState {
 	latestGeometry: BtwWindowGeometry;
 }
 
-interface DragState extends GeometryInteractionState {
-	active: boolean;
+interface DragState {
+	sessionId: string;
+	geometry: BtwWindowGeometry;
+	latestGeometry: BtwWindowGeometry;
 }
 
 interface ResizeState extends GeometryInteractionState {
@@ -54,6 +59,15 @@ const RESIZE_HANDLES: Array<{ edge: BtwResizeEdge; className: string }> = [
  * never move the primary conversation input.
  */
 export function BtwPanel() {
+	return (
+		<DragDropProvider sensors={panelDragSensors}
+			plugins={(defaults) => defaults.map((plugin) => plugin === Feedback ? floatingPanelFeedback : plugin)}>
+			<BtwPanelContent />
+		</DragDropProvider>
+	);
+}
+
+function BtwPanelContent() {
 	const { t } = useTranslation();
 	const sessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
 	const btw = useStoreSnapshot(btwStore, () => {
@@ -88,6 +102,14 @@ export function BtwPanel() {
 	const visualGeometryRef = useRef<BtwWindowGeometry | null>(null);
 	const geometryFrameRef = useRef<number | null>(null);
 	const nearBottomRef = useRef(true);
+	const { handleRef, ref: draggableRef } = useDraggable({
+		id: "btw-panel",
+		disabled: !btw.visible || Boolean(confirmingTabId),
+	});
+	const setWindowElement = useCallback((element: HTMLDivElement | null) => {
+		windowRef.current = element;
+		draggableRef(element);
+	}, [draggableRef]);
 
 	useEffect(() => () => {
 		dragRef.current = null;
@@ -235,6 +257,40 @@ export function BtwPanel() {
 		};
 	}, [confirmingTabId]);
 
+	useDragDropMonitor({
+		onBeforeDragStart(event) {
+			if (resizeRef.current || !getInteractionGeometry()) event.preventDefault();
+		},
+		onDragStart() {
+			const geometry = getInteractionGeometry();
+			if (sessionId && geometry) dragRef.current = { sessionId, geometry, latestGeometry: geometry };
+		},
+		onDragMove({ operation: { position }, to, by }) {
+			const drag = dragRef.current;
+			const viewport = getViewport();
+			if (!drag || !viewport) return;
+			// The move event arrives before dnd-kit updates its position. The panel
+			// uses its own viewport bounds, so it doesn't enable dnd-kit's transform.
+			const x = to?.x ?? position.current.x + (by?.x ?? 0);
+			const y = to?.y ?? position.current.y + (by?.y ?? 0);
+			drag.latestGeometry = moveBtwGeometry(drag.geometry, x - position.initial.x, y - position.initial.y, viewport);
+			scheduleVisualGeometry(drag.latestGeometry);
+		},
+		onDragEnd({ canceled }) {
+			const drag = dragRef.current;
+			dragRef.current = null;
+			if (!drag) return;
+			if (canceled || drag.sessionId !== sessionId || !btw.visible) {
+				cancelGeometryFrame();
+				visualGeometryRef.current = null;
+				applyVisualGeometry(btwStore.windowGeometry);
+				return;
+			}
+			commitVisualGeometry(drag.latestGeometry);
+			btwStore.flushPersistence(drag.sessionId);
+		},
+	});
+
 	if (!sessionId || (!btw.visible && !btw.loadError)) return null;
 
 	const activeTab = btw.activeTab;
@@ -270,57 +326,9 @@ export function BtwPanel() {
 		}
 	};
 
-	const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry) return;
-		if ((event.target as HTMLElement).closest("button, input, textarea, a")) return;
-		dragRef.current = {
-			pointerId: event.pointerId,
-			startX: event.clientX,
-			startY: event.clientY,
-			geometry,
-			latestGeometry: { ...geometry },
-			active: false,
-		};
-		event.currentTarget.setPointerCapture(event.pointerId);
-		event.preventDefault();
-	};
-
-	const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (!drag || drag.pointerId !== event.pointerId) return;
-		if (!drag.active) {
-			const movedX = event.clientX - drag.startX;
-			const movedY = event.clientY - drag.startY;
-			if (Math.hypot(movedX, movedY) <= BTW_DRAG_MOVE_THRESHOLD) return;
-			drag.active = true;
-		}
-		const viewport = getViewport();
-		if (!viewport) return;
-		const nextGeometry = moveBtwGeometry(
-			drag.geometry,
-			event.clientX - drag.startX,
-			event.clientY - drag.startY,
-			viewport,
-		);
-		drag.latestGeometry = nextGeometry;
-		scheduleVisualGeometry(nextGeometry);
-	};
-
-	const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (drag?.pointerId !== event.pointerId) return;
-		dragRef.current = null;
-		if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-		if (!drag.active) return;
-		const geometry = drag.latestGeometry;
-		commitVisualGeometry(geometry);
-		btwStore.flushPersistence(sessionId);
-	};
-
 	const beginResize = (event: ReactPointerEvent<HTMLDivElement>, edge: BtwResizeEdge) => {
 		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry) return;
+		if (event.button !== 0 || !geometry || dragRef.current) return;
 		resizeRef.current = {
 			pointerId: event.pointerId,
 			startX: event.clientX,
@@ -379,7 +387,7 @@ export function BtwPanel() {
 	return (
 		<AnimatePresence>
 			<motion.div
-				ref={windowRef}
+				ref={setWindowElement}
 				key="btw-window"
 				role="dialog"
 				aria-label={t("btw.title")}
@@ -396,17 +404,15 @@ export function BtwPanel() {
 					transition={{ duration: 0.16, ease: "easeOut" }}
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {
-							dragRef.current = null;
 						resizeRef.current = null;
 					}
 				}}
 			>
 				<div
 					className="inno-btw-titlebar flex h-9 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] px-3"
-					onPointerDown={beginDrag}
-					onPointerMove={moveDrag}
-					onPointerUp={endDrag}
-					onPointerCancel={endDrag}
+					ref={handleRef}
+					tabIndex={0}
+					aria-label={t("common.movePanel", { name: t("btw.title") })}
 				>
 					<MessageCircleQuestion size={15} className="text-[var(--inno-accent)]" aria-hidden="true" />
 					<span className="truncate text-xs font-medium text-[var(--inno-text)]">{t("btw.title")}</span>
@@ -416,7 +422,7 @@ export function BtwPanel() {
 						className="inno-btw-window-button shrink-0"
 						title={t("btw.minimize")}
 						aria-label={t("btw.minimize")}
-						onPointerDown={(event) => event.stopPropagation()}
+						data-no-panel-drag
 						onClick={() => btwStore.minimizePanel()}
 					>
 						<Minimize2 size={14} />
@@ -484,7 +490,7 @@ export function BtwPanel() {
 					id="btw-tabs-panel"
 					labelledBy={getTabTriggerId("btw-tabs", activeTab.id)}
 					ref={listRef}
-					className="inno-btw-thread-list flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3"
+					className="inno-btw-thread-list inno-stable-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3"
 					onScroll={(event) => {
 						const list = event.currentTarget;
 						nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -589,7 +595,7 @@ export function BtwPanel() {
 
 				{confirmingTab ? (
 					<div
-						className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
+						className="inno-modal-backdrop absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
 						onKeyDown={(event) => {
 							if (event.key === "Escape") {
 								event.stopPropagation();

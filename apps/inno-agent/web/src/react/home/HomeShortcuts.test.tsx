@@ -29,7 +29,7 @@ afterEach(() => {
 describe("chat welcome shortcuts", () => {
 	it.each(["light", "dark"])("shows the empty board and opens the workspace entry in %s theme", (theme) => {
 		const onCreate = vi.fn();
-		render(<div data-theme={theme}><ChatWelcome questionHint={null} busyBlocker={null} smartToast={null}
+		render(<div data-theme={theme}><ChatWelcome questionHint={null} busyBlocker={null}
 			composer={<div>composer</div>} wsError="" shortcuts={<HomeShortcuts
 				workspaces={[]} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={onCreate} />} /></div>);
 		expect(screen.getByRole("region", { name: "home.shortcuts" })).toBeTruthy();
@@ -217,12 +217,23 @@ describe("chat welcome shortcuts", () => {
 		expect(recentSession).toContain("flex: none;");
 	});
 
+	it("anchors shortcut controls inside the card top-right and gives titles the full row", async () => {
+		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const controls = homeCss.match(/\.inno-home-card-menu\s*\{([^}]*)\}/)?.[1];
+		const title = homeCss.match(/\.inno-home-card-title\s*\{([^}]*)\}/)?.[1];
+
+		expect(controls).toContain("position: absolute;");
+		expect(controls).toMatch(/inset-block-start: \d+px;/);
+		expect(controls).toContain("pointer-events: none;");
+		expect(title).toBeDefined();
+		expect(title).not.toContain("padding-inline-end");
+	});
+
 	it("keeps outer welcome viewport non-scrollable and confines overflow scrolling to the card board", async () => {
 		const { container } = render(
 			<ChatWelcome
 				questionHint={null}
 				busyBlocker={null}
-				smartToast={null}
 				composer={<div>composer</div>}
 				wsError=""
 				shortcuts={<HomeShortcuts workspaces={[]} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />}

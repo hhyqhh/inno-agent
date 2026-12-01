@@ -178,7 +178,7 @@ export function PromptHost() {
 	return createPortal(
 		<div
 			ref={overlayRef}
-			className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4"
+			className="inno-modal-backdrop fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4"
 			onClick={() => settleCurrent(false)}
 		>
 			<ConfirmCard

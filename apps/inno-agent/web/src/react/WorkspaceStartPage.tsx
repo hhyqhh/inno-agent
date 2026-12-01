@@ -118,7 +118,7 @@ export function WorkspaceStartPage() {
 		</MenuOption>;
 	};
 	return (
-		<div className="workspace-scroll h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]">
+		<div className="inno-centered-scroll h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]">
 			<div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6">
 				<header className="flex items-center justify-between gap-3">
 					<div className="min-w-0">

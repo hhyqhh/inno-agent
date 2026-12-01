@@ -52,7 +52,7 @@ export function DesktopCloseConfirmModal() {
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4"
+			className="inno-modal-backdrop fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4"
 			onClick={() => respond("cancel")}
 		>
 			<ConfirmCard

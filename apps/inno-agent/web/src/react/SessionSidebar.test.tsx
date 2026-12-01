@@ -102,6 +102,39 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
 	});
 
+	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
+		vi.useFakeTimers();
+		try {
+			appStore.page = "learner";
+			const { container } = render(<Layout previewOpenDelay={0} />);
+			const rail = container.querySelector(".inno-desktop-sidebar-rail")!;
+			const segment = container.querySelector(".inno-desktop-sidebar-segment")!;
+			const skillsButton = screen.getByRole("button", { name: "nav.skills" });
+
+			expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
+
+			// Hover the chat/files segment to open preview and expand the segment
+			fireEvent.pointerEnter(segment);
+			expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
+
+			// Move pointer from the segment to another icon inside the same rail
+			fireEvent.pointerLeave(segment, { relatedTarget: skillsButton });
+			fireEvent.pointerEnter(skillsButton);
+			act(() => {
+				vi.advanceTimersByTime(300);
+			});
+
+			// Preview panel closes, but the chat/files segment stays expanded while pointer is still on the rail
+			expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
+
+			// Leaving the rail collapses the segment
+			fireEvent.pointerLeave(rail);
+			expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("pins the notebook sidebar and overlays chat preview without unmounting the pinned panel", async () => {
 		appStore.page = "skills";
 		const { container } = render(<Layout />);
@@ -832,5 +865,44 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const flatCard = container.querySelector('[data-sidebar-list-view="sessions"] [data-session-id="s-ws"]');
 		expect(flatCard).toBeTruthy();
 		expect(flatCard?.closest(".inno-sidebar-group-sessions")).toBeNull();
+	});
+
+	it("restores previous workspace and section collapse state on remount instead of collapsing all workspaces", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		workspacesStore.workspaces = [
+			{ id: "ws-a", name: "Alpha", relPath: "ws-a", isTemp: false, sessionIds: ["s-a"], createdAt: timestamp, updatedAt: timestamp },
+			{ id: "ws-b", name: "Beta", relPath: "ws-b", isTemp: false, sessionIds: ["s-b"], createdAt: timestamp, updatedAt: timestamp },
+		];
+		workspaceStore.activeWorkspaceId = "ws-a";
+		sessionsStore.currentSessionId = "s-a";
+		sessionsStore.sessions = [
+			makeSession("s-a", "Alpha chat", timestamp, { workspaceId: "ws-a" }),
+			makeSession("s-b", "Beta chat", timestamp, { workspaceId: "ws-b" }),
+			makeSession("s-temp", "Temp chat", timestamp),
+		];
+
+		// First launch with no saved prefs: active workspace is expanded, others start collapsed
+		const first = render(<Layout />);
+		const alphaFirst = screen.getByText("Alpha", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		const betaFirst = screen.getByText("Beta", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		expect(alphaFirst.getAttribute("aria-expanded")).toBe("true");
+		expect(betaFirst.getAttribute("aria-expanded")).toBe("false");
+
+		// User expands Beta and collapses Temporary chats section
+		fireEvent.click(betaFirst);
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.recent" }));
+		expect(betaFirst.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
+		first.unmount();
+
+		// Next launch (even when starting in temp workspace) restores the exact previous state
+		workspaceStore.activeWorkspaceId = "temp";
+		sessionsStore.currentSessionId = null;
+		render(<Layout />);
+		const alphaSecond = screen.getByText("Alpha", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		const betaSecond = screen.getByText("Beta", { ignore: '[aria-hidden="true"]' }).closest("button")!;
+		expect(alphaSecond.getAttribute("aria-expanded")).toBe("true");
+		expect(betaSecond.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
 	});
 });

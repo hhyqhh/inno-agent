@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
+import * as windowExpansion from "../stores/window-expansion.js";
 
 const resize = vi.fn();
 function pointer(target: Element | Window, type: string, pointerId = 1) {
@@ -112,18 +113,41 @@ describe("desktop outer resize targets", () => {
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
 	});
 
-	it("preserves preview opening animations when the native window expands automatically", () => {
+	it("suppresses transitions on manual expand and shrink, while preserving programmatic panel expansion animations", async () => {
 		render(<DesktopWindowResizeHandles />);
+		// Manual expansion suppresses transitions so the content edge stays locked to the window.
 		vi.stubGlobal("innerWidth", window.innerWidth + 200);
-		fireEvent.resize(window);
-		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
-		// A preview may be opened immediately after a preceding shrink.
-		vi.stubGlobal("innerWidth", window.innerWidth - 40);
 		fireEvent.resize(window);
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
-		vi.stubGlobal("innerWidth", window.innerWidth + 200);
-		fireEvent.resize(window);
+		await frame();
+		await frame();
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+
+		// Programmatic expansion (opening a panel) preserves smooth transitions.
+		const spy = vi.spyOn(windowExpansion, "isProgrammaticWindowExpanding").mockReturnValue(true);
+		try {
+			vi.stubGlobal("innerWidth", window.innerWidth + 200);
+			fireEvent.resize(window);
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("skips custom JS/IPC resize targets on macOS in favor of native OS resizing", () => {
+		const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+		Object.defineProperty(window.navigator, "platform", { configurable: true, value: "MacIntel" });
+		try {
+			const { container } = render(<DesktopWindowResizeHandles />);
+			expect(container.childElementCount).toBe(0);
+			// Layout transition suppression still works when shrinking on macOS.
+			vi.stubGlobal("innerWidth", window.innerWidth - 80);
+			fireEvent.resize(window);
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		} finally {
+			if (originalPlatform) Object.defineProperty(window.navigator, "platform", originalPlatform);
+			else delete (window.navigator as { platform?: string }).platform;
+		}
 	});
 
 	it("leaves browser resize transitions alone", () => {

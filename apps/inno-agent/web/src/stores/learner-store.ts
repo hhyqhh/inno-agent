@@ -23,21 +23,36 @@ interface LearnerStoreEvents {
 class LearnerStoreImpl extends EventEmitter<LearnerStoreEvents> {
 	profile: LearnerProfile | null = null;
 	isLoading = false;
+	hasLoaded = false;
 	isSaving = false;
 	error: string | null = null;
+	private loadPromise: Promise<void> | null = null;
 
 	async load(): Promise<void> {
-		this.isLoading = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			this.profile = await getLearnerProfile();
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : String(err);
-		} finally {
-			this.isLoading = false;
+		// Deduplicate concurrent loads (e.g. hover prefetch + page mount).
+		if (this.loadPromise) return this.loadPromise;
+		const showLoading = !this.hasLoaded;
+		if (showLoading) {
+			this.isLoading = true;
+			this.error = null;
 			this.emit("change", undefined);
 		}
+		this.loadPromise = (async () => {
+			try {
+				this.profile = await getLearnerProfile();
+				this.error = null;
+				this.hasLoaded = true;
+			} catch (err) {
+				if (!this.hasLoaded) {
+					this.error = err instanceof Error ? err.message : String(err);
+				}
+			} finally {
+				this.isLoading = false;
+				this.loadPromise = null;
+				this.emit("change", undefined);
+			}
+		})();
+		return this.loadPromise;
 	}
 
 	async patchSummary(summary: string): Promise<void> {

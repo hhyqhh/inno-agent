@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { channelClass, formatFullTime, formatTime } from "./sidebar-prefs.js";
+import {
+	channelClass,
+	formatFullTime,
+	formatTime,
+	readCollapsedGroups,
+	readCollapsedSections,
+	SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY,
+	SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY,
+	writeCollapsedGroups,
+	writeCollapsedSections,
+} from "./sidebar-prefs.js";
 
 describe("sidebar-prefs", () => {
 	const nowDate = new Date(2026, 11, 1, 12, 0, 0);
@@ -45,5 +55,36 @@ describe("sidebar-prefs", () => {
 		expect(channelClass("web")).toContain("bg-[var(--inno-surface-muted)]");
 		expect(channelClass("feishu")).toContain("bg-[var(--inno-success-bg)]");
 		expect(channelClass("cli")).toContain("bg-[var(--inno-accent-soft)]");
+	});
+
+	it("persists and restores collapsed workspace groups and sections", () => {
+		const store = new Map<string, string>();
+		const mockWindow = {
+			localStorage: {
+				getItem: (key: string) => store.get(key) ?? null,
+				setItem: (key: string, value: string) => { store.set(key, value); },
+				clear: () => { store.clear(); },
+			},
+		};
+		const prevWindow = (globalThis as { window?: unknown }).window;
+		(globalThis as { window?: unknown }).window = mockWindow;
+		try {
+			expect(readCollapsedGroups()).toBeNull();
+			expect(readCollapsedSections()).toEqual({ pinned: false, projects: false, recent: false });
+
+			writeCollapsedGroups(new Set(["archived", "ws-1"]));
+			expect(readCollapsedGroups()).toEqual(new Set(["archived", "ws-1"]));
+
+			writeCollapsedSections({ pinned: true, projects: false, recent: true });
+			expect(readCollapsedSections()).toEqual({ pinned: true, projects: false, recent: true });
+
+			mockWindow.localStorage.setItem(SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY, "not-json");
+			mockWindow.localStorage.setItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY, "not-json");
+			expect(readCollapsedGroups()).toBeNull();
+			expect(readCollapsedSections()).toEqual({ pinned: false, projects: false, recent: false });
+		} finally {
+			if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+			else (globalThis as { window?: unknown }).window = prevWindow;
+		}
 	});
 });

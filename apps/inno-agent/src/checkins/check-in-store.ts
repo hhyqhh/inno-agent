@@ -22,6 +22,24 @@ export interface CheckInRecord {
 	completedOccurrenceIds: string[];
 }
 
+export interface CheckInHistoryItem {
+	occurrenceId: string;
+	jobId: string;
+	jobName: string;
+	scheduledAt: string;
+	status: CheckInOccurrenceStatus;
+	error?: string;
+}
+
+export interface CheckInHistoryDay {
+	date: string;
+	checkedIn: boolean;
+	checkedInAt?: string;
+	completedCount: number;
+	totalCount: number;
+	items: CheckInHistoryItem[];
+}
+
 export interface CheckInOccurrence {
 	occurrenceId: string;
 	jobId: string;
@@ -120,6 +138,65 @@ export class CheckInStore {
 		return records
 			.map(parseCheckInRecord)
 			.filter((record): record is CheckInRecord => record !== undefined);
+	}
+
+	/**
+	 * Read-only daily aggregation of check-in records and recorded occurrences
+	 * for heatmap & history inspection.
+	 */
+	history(now: Date = new Date()): CheckInHistoryDay[] {
+		const today = dateKeyForTimeZone(now, this.timezone);
+		const checkInByDate = new Map(this.list().map((record) => [record.date, record]));
+		const jobNameById = new Map<string, string>();
+		// Backfill historical job names from run records so deleted jobs still show their original title.
+		for (const run of this.jobStore.listRuns(undefined, 500)) {
+			if (run.jobId && run.jobName && !jobNameById.has(run.jobId)) {
+				jobNameById.set(run.jobId, run.jobName);
+			}
+		}
+		for (const job of this.jobStore.list()) {
+			jobNameById.set(job.id, job.name);
+		}
+		const occurrencesByDate = new Map<string, OccurrenceRecord[]>();
+
+		for (const occ of this.listOccurrenceRecords()) {
+			if (occ.date > today) continue;
+			const bucket = occurrencesByDate.get(occ.date) ?? [];
+			bucket.push(occ);
+			occurrencesByDate.set(occ.date, bucket);
+		}
+
+		const dates = new Set<string>([...checkInByDate.keys(), ...occurrencesByDate.keys()]);
+		const days: CheckInHistoryDay[] = [];
+
+		for (const date of dates) {
+			if (date > today) continue;
+			const checkIn = checkInByDate.get(date);
+			const occs = (occurrencesByDate.get(date) ?? []).slice().sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+			const items: CheckInHistoryItem[] = occs.map((occ) => ({
+				occurrenceId: occ.occurrenceId,
+				jobId: occ.jobId,
+				jobName: jobNameById.get(occ.jobId) ?? "已删除任务",
+				scheduledAt: occ.scheduledAt,
+				status: occ.status,
+				error: occ.error,
+			}));
+			const completedFromOccs = items.filter((item) => item.status === "success").length;
+			const skippedFromOccs = items.filter((item) => item.status === "skipped").length;
+			const completedCount = Math.max(completedFromOccs, checkIn?.completedOccurrenceIds.length ?? 0);
+			const requiredFromOccs = Math.max(0, items.length - skippedFromOccs);
+			const totalCount = Math.max(requiredFromOccs, completedCount);
+			days.push({
+				date,
+				checkedIn: Boolean(checkIn),
+				checkedInAt: checkIn?.checkedInAt,
+				completedCount,
+				totalCount,
+				items,
+			});
+		}
+
+		return days.sort((a, b) => a.date.localeCompare(b.date));
 	}
 
 	getTodayPlan(now: Date = new Date()): TodayLearningPlan {

@@ -7,8 +7,23 @@ import {
 
 export type WindowExpansionSide = "left" | "right";
 export type PanelSpaceResult = "ready" | "busy" | "unavailable";
+export interface WindowExpansionPlan {
+	side: WindowExpansionSide;
+	additionalWidth: number;
+	targetViewportWidth: number;
+}
 
 let pendingExpansion: WindowExpansionSide | null = null;
+// Native OS resize events from expandWindowWidth can arrive a frame or two
+// after the IPC promise settles; keep a short grace window so those trailing
+// events never trigger window-layout-resizing and cancel the panel's opening animation.
+let expansionGraceUntil = 0;
+const EXPANSION_GRACE_MS = 250;
+
+/** True while the app is programmatically expanding the native window to make room for a panel. */
+export function isProgrammaticWindowExpanding(): boolean {
+	return pendingExpansion !== null || performance.now() < expansionGraceUntil;
+}
 
 function waitForViewportWidth(minWidth: number): Promise<boolean> {
 	if (typeof window === "undefined" || window.innerWidth >= minWidth) return Promise.resolve(true);
@@ -30,13 +45,24 @@ function waitForViewportWidth(minWidth: number): Promise<boolean> {
 	});
 }
 
-async function expandPanelWindow(requiredWidth: number, additionalWidth: number, preserveRightEdge: boolean): Promise<boolean> {
+async function expandPanelWindow(
+	side: WindowExpansionSide,
+	requiredWidth: number,
+	additionalWidth: number,
+	preserveRightEdge: boolean,
+	onExpansionStart?: (plan: WindowExpansionPlan) => void,
+): Promise<boolean> {
 	if (typeof window === "undefined") return false;
 	const expandWindowWidth = window.innoDesktop?.expandWindowWidth;
 	if (!expandWindowWidth) return false;
 
 	const getWindowWidthCapacity = window.innoDesktop?.getWindowWidthCapacity;
 	if (!getWindowWidthCapacity) {
+		onExpansionStart?.({
+			side,
+			additionalWidth,
+			targetViewportWidth: window.innerWidth + additionalWidth,
+		});
 		const expanded = await expandWindowWidth(preserveRightEdge ? "left" : "right", additionalWidth);
 		return expanded && await waitForViewportWidth(requiredWidth);
 	}
@@ -61,20 +87,38 @@ async function expandPanelWindow(requiredWidth: number, additionalWidth: number,
 			: leftCapacity > rightCapacity
 				? [["left", leftCapacity], ["right", rightCapacity]]
 				: [["right", rightCapacity], ["left", leftCapacity]];
+	const plannedSteps: Array<readonly [WindowExpansionSide, number]> = [];
+	let plannedTotal = 0;
 	for (const [expansionSide, capacity] of expansions) {
 		if (remainingWidth <= 0) break;
 		const expansionWidth = Math.min(remainingWidth, Math.max(0, Math.round(capacity)));
 		if (expansionWidth <= 0) continue;
+		plannedSteps.push([expansionSide, expansionWidth]);
+		plannedTotal += expansionWidth;
+		remainingWidth -= expansionWidth;
+	}
 
+	// Notify the caller right before native expansion begins so the panel can
+	// reveal directly into the newly exposed space while keeping chat width fixed.
+	if (plannedTotal > 0) {
+		onExpansionStart?.({
+			side,
+			additionalWidth: plannedTotal,
+			targetViewportWidth: window.innerWidth + plannedTotal,
+		});
+	}
+
+	let unfulfilledWidth = additionalWidth;
+	for (const [expansionSide, expansionWidth] of plannedSteps) {
 		const viewportBeforeExpansion = window.innerWidth;
 		const expanded = await expandWindowWidth(expansionSide, expansionWidth);
 		if (!expanded) continue;
 		const viewportReady = await waitForViewportWidth(viewportBeforeExpansion + expansionWidth);
 		if (!viewportReady) continue;
-		remainingWidth -= expansionWidth;
+		unfulfilledWidth -= expansionWidth;
 	}
 
-	return remainingWidth <= 0 && await waitForViewportWidth(requiredWidth);
+	return unfulfilledWidth <= 0 && await waitForViewportWidth(requiredWidth);
 }
 
 /**
@@ -88,7 +132,10 @@ export async function ensureWindowForPanel(
 	side: WindowExpansionSide,
 	requestedWorkspaceWidth?: number,
 	requestedWorkspaceMode?: WorkspaceMode,
-	options: { preserveRightEdge?: boolean } = {},
+	options: {
+		preserveRightEdge?: boolean;
+		onExpansionStart?: (plan: WindowExpansionPlan) => void;
+	} = {},
 ): Promise<PanelSpaceResult> {
 	const currentSidebarCollapsed = appStore.sidebarCollapsed;
 	const currentWorkspaceMode = appStore.workspaceMode;
@@ -111,7 +158,13 @@ export async function ensureWindowForPanel(
 
 	pendingExpansion = side;
 	try {
-		const expanded = await expandPanelWindow(requiredWidth, additionalWidth, options.preserveRightEdge === true);
+		const expanded = await expandPanelWindow(
+			side,
+			requiredWidth,
+			additionalWidth,
+			options.preserveRightEdge === true,
+			options.onExpansionStart,
+		);
 		if (!expanded) return "unavailable";
 		return "ready";
 	} catch {
@@ -121,5 +174,6 @@ export async function ensureWindowForPanel(
 		return "unavailable";
 	} finally {
 		pendingExpansion = null;
+		expansionGraceUntil = performance.now() + EXPANSION_GRACE_MS;
 	}
 }

@@ -92,7 +92,7 @@ export function SettingsOverlay() {
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
+			className="inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
 			onClick={() => appStore.closeSettings()}
 		>
 			{/* 980x680 card with a 216px grouped left nav.
@@ -189,7 +189,7 @@ export function SettingsOverlay() {
 				</aside>
 
 				{/* Content */}
-				<div className="min-w-0 flex-1 overflow-y-auto px-7 pb-8 pt-6 max-md:px-4 max-md:pb-[calc(32px+env(safe-area-inset-bottom,0px))]">
+				<div className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto px-7 pb-8 pt-6 max-md:px-4 max-md:pb-[calc(32px+env(safe-area-inset-bottom,0px))]">
 					<div className="mx-auto w-full max-w-[700px]">
 						{!settings && isLoading ? (
 							<div className="text-sm text-[var(--inno-text-muted)]">{t("settings.loading")}</div>

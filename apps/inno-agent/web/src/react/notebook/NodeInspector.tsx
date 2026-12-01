@@ -13,14 +13,14 @@ export function NodeInspector() {
 
 	if (!node) {
 		return (
-			<aside className="flex h-full flex-col overflow-y-auto border-l border-[var(--inno-border)] bg-[var(--inno-surface)] p-3 text-sm text-[var(--inno-text-muted)]">
+			<aside className="inno-stable-scroll flex h-full flex-col overflow-y-auto border-l border-[var(--inno-border)] bg-[var(--inno-surface)] p-3 text-sm text-[var(--inno-text-muted)]">
 				<div className="mb-2 text-xs font-medium uppercase tracking-wide text-[var(--inno-text-muted)]">{t("notebook.inspector.title")}</div>
 				<p>{t("notebook.inspector.empty")}</p>
 			</aside>
 		);
 	}
 	return (
-		<aside className="flex h-full flex-col overflow-y-auto border-l border-[var(--inno-border)] bg-[var(--inno-surface)] p-3">
+		<aside className="inno-stable-scroll flex h-full flex-col overflow-y-auto border-l border-[var(--inno-border)] bg-[var(--inno-surface)] p-3">
 			<div className="mb-1 truncate text-sm font-medium text-[var(--inno-text)]">{node.title}</div>
 			<div className="mb-2 truncate text-xs text-[var(--inno-text-muted)]">{node.id}</div>
 			<div className="mb-3 inline-block rounded bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)]">

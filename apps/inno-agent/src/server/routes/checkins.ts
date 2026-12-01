@@ -23,6 +23,11 @@ export async function handleCheckInsRoutes(
 		return true;
 	}
 
+	if (method === "GET" && url === "/api/checkins/history") {
+		json(res, 200, ctx.checkInStore.history());
+		return true;
+	}
+
 	// Fired-but-not-yet-started interactive slots, for the in-app banner.
 	// Slots that already settled today are filtered out — no reminder for a
 	// completed task even if a stale deferred entry is still armed.

@@ -543,6 +543,21 @@
 	background: var(--inno-surface-muted);
 }
 
+.inno-notebook-tabs .inno-ui-tabs__trigger {
+	border-bottom-color: transparent;
+	font-weight: 400;
+}
+
+.inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] {
+	border-bottom-color: transparent;
+	color: var(--inno-text);
+	font-weight: 600;
+}
+
+.inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] svg {
+	stroke-width: 2.25;
+}
+
 .inno-danger-button.inno-ui-icon-button {
 	background: transparent;
 	box-shadow: none;

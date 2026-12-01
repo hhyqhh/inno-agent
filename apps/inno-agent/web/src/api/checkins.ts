@@ -1,8 +1,12 @@
 import { apiFetch } from "./client.js";
-import type { CheckInStatus } from "../types/checkins.js";
+import type { CheckInHistoryDay, CheckInStatus } from "../types/checkins.js";
 
 export function getCheckInStatus(): Promise<CheckInStatus> {
 	return apiFetch<CheckInStatus>("/api/checkins/today");
+}
+
+export function getCheckInHistory(): Promise<CheckInHistoryDay[]> {
+	return apiFetch<CheckInHistoryDay[]>("/api/checkins/history");
 }
 
 /** A fired-but-not-yet-started interactive scheduled slot. */

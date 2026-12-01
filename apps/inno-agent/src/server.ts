@@ -7,7 +7,7 @@ import "source-map-support/register.js";
 import { createServer, type IncomingMessage as HttpReq, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
@@ -558,6 +558,25 @@ function listPresetLibrary(forceRefresh = false) {
  * Downloads the item's files into a temp dir, then installs through the same
  * path as a zip upload (validates SKILL.md, normalizes frontmatter).
  */
+const librarySkillContentCache = new Map<string, string>();
+
+async function getSkillLibraryContent(skillName: string): Promise<string> {
+	const cached = librarySkillContentCache.get(skillName);
+	if (cached !== undefined) return cached;
+	const source = getContentSource();
+	const tempRoot = join(tmpdir(), `inno-libskill-preview-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	const extractDir = join(tempRoot, "extract");
+	await mkdir(extractDir, { recursive: true });
+	try {
+		await source.downloadItem("skills", skillName, extractDir);
+		const content = await readFile(join(extractDir, "SKILL.md"), "utf-8");
+		librarySkillContentCache.set(skillName, content);
+		return content;
+	} finally {
+		await rm(tempRoot, { recursive: true, force: true });
+	}
+}
+
 async function importSkillFromLibrary(skillName: string): Promise<{ name: string; filePath: string }> {
 	const source = getContentSource();
 	const tempRoot = join(tmpdir(), `inno-libskill-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -1076,6 +1095,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		installSkillZip,
 		installSkillMarkdown,
 		listSkillLibrary,
+		getSkillLibraryContent,
 		importSkillFromLibrary,
 		polishSkills: (items) => skillDisplayCopyService.getCopies(items),
 	}),
@@ -1105,7 +1125,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	wiki: (req, res, method, url) => handleWikiRoutes(req, res, method, url, { l2DataDir }),
 
 	// --- Learner profile API (extracted to server/routes/learner.ts) ---
-	learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { paths }),
+	learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { paths, completePromptOnce }),
 
 	// --- Workspace API + registry + session binding (extracted to server/routes/workspaces.ts) ---
 	workspaces: (req, res, method, url) => handleWorkspacesRoutes(req, res, method, url, {

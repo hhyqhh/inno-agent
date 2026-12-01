@@ -41,7 +41,7 @@ it.each(["light", "dark"])("places final cards above the time/actions in %s, aft
 			activeTools: [], completedTools: [], pendingQuestion: null,
 		},
 		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,
-		onJumpToLatest: vi.fn(), questionHint: null, busyBlocker: null, smartToast: null, composer: null,
+		onJumpToLatest: vi.fn(), questionHint: null, busyBlocker: null, composer: null,
 		onOpenAttachment: vi.fn(), onOpenDocument, onOpenSkill: vi.fn(), onEditMessage: vi.fn(),
 		canRetry: false, onRetry: vi.fn(), wsError: "",
 	};

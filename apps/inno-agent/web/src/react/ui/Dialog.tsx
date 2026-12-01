@@ -32,6 +32,8 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			if (autoFocusTarget && !autoFocusTarget.hasAttribute("autofocus")) {
 				autoFocusTarget.setAttribute("autofocus", "");
 			}
+			// Suppress tooltip on programmatic initial focus (e.g. when showModal() lands on a close IconButton).
+			suppressTooltipForFocusRestoration();
 			dialog.showModal();
 			return () => {
 				if (!dialog.open) return;
@@ -58,7 +60,7 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 		const focusTarget = dialog.querySelector<HTMLElement>(
 			"[autofocus]:not(:disabled), [data-autofocus]:not(:disabled), button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
 		);
-		(focusTarget ?? dialog).focus();
+		focusWithoutTooltip(focusTarget ?? dialog);
 		const escape = (event: KeyboardEvent) => {
 			if (event.key === "Escape" && !event.defaultPrevented && !Array.from(document.querySelectorAll("dialog[open]")).some((node) => node !== dialog && !node.contains(dialog))) {
 				event.preventDefault(); close.current();
@@ -73,7 +75,12 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 		};
 	}, [scoped]);
 	const backdropPointerDownRef = useRef(false);
-	const dialogElement = <dialog ref={ref} aria-label={label} aria-modal={true} tabIndex={-1} className={className}
+	const dialogClassName = [
+		"inno-dialog",
+		scoped ? "inno-dialog--scoped" : "",
+		className ?? "",
+	].filter(Boolean).join(" ");
+	const dialogElement = <dialog ref={ref} aria-label={label} aria-modal={true} tabIndex={-1} className={dialogClassName}
 		onCancel={(event) => { event.preventDefault(); onClose(); }}
 		onPointerDown={(event) => { backdropPointerDownRef.current = event.target === event.currentTarget; }}
 		onClick={(event) => {

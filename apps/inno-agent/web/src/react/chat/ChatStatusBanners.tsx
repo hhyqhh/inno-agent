@@ -17,10 +17,10 @@ export function QuestionHint({
 }) {
 	const { t } = useTranslation();
 	return (
-		<div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">
-			<span className="h-2 w-2 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
+		<div className="inno-dock-bar">
+			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">{t("common.questionPending")}</span>
-			<div className="flex shrink-0 items-center gap-1">
+			<div className="flex shrink-0 items-center gap-1.5">
 				<Button
 					variant="secondary"
 					size="xs"
@@ -53,12 +53,12 @@ export function BusyBlocker({
 	const { t } = useTranslation();
 	if (!busyBlocker) return null;
 	return (
-		<div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">
-			<span className="h-2 w-2 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
+		<div className="inno-dock-bar">
+			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">
 				{t(busyBlocker.questionPending ? "common.sessionBusyQuestion" : "common.sessionBusy")}
 			</span>
-			<div className="flex shrink-0 items-center gap-1">
+			<div className="flex shrink-0 items-center gap-1.5">
 				<Button
 					variant="primary"
 					size="xs"
@@ -146,7 +146,7 @@ export function QueuePanel({
 					<div className="max-h-[min(10rem,30dvh)] overflow-y-auto overscroll-contain border-t border-[var(--inno-border)] p-1">
 						{queueBlocker ? (
 							<div className="mb-1 px-1">
-								<p className="mb-1 break-words text-[var(--inno-text)]">{headline}</p>
+								<p className="mb-1 truncate text-[var(--inno-text)]" title={headline ?? undefined}>{headline}</p>
 								<div className="flex flex-wrap items-center gap-1">
 									{blockerResolved ? (
 										<Button

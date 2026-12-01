@@ -137,7 +137,7 @@
 		"@testing-library/react": "^16.3.2",
 		"@types/node": "^24.3.0",
 		"concurrently": "^9.2.1",
-		"electron": "^42.3.0",
+		"electron": "^44.7.0",
 		"electron-builder": "^26.8.1",
 		"jsdom": "^30.0.1",
 		"shx": "^0.4.0",

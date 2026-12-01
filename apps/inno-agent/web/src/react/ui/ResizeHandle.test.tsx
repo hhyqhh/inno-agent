@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResizeHandle } from "./ResizeHandle.js";
 
-function pointer(target: HTMLElement | Window, type: string, clientX: number, pointerId = 1, buttons = 0) {
-	const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY: 100 });
+function pointer(target: HTMLElement | Window, type: string, clientX: number, pointerId = 1, buttons = 0, clientY = 100) {
+	const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY });
 	Object.defineProperty(event, "pointerId", { value: pointerId });
 	fireEvent(target, event);
 }
@@ -115,6 +115,33 @@ describe("ResizeHandle", () => {
 		expect(handle.getAttribute("aria-valuenow")).toBe("220");
 		fireEvent.keyDown(handle, { key: "End" });
 		expect(handle.getAttribute("aria-valuenow")).toBe("480");
+	});
+
+	it("uses vertical movement and only commits successful changes to the height", async () => {
+		const onCommit = vi.fn();
+		function RowSplitter() {
+			const [height, setHeight] = useState(288);
+			return <ResizeHandle axis="y" aria-label="Height" value={height} min={160} max={960}
+				onValueChange={setHeight} onValueCommit={onCommit} />;
+		}
+
+		render(<RowSplitter />);
+		const handle = screen.getByRole("separator", { name: "Height" });
+		expect(handle.getAttribute("data-orientation")).toBe("horizontal");
+		pointer(handle, "pointerdown", 200);
+		pointer(window, "pointermove", 300, 1, 1, 156);
+		await flushFrame();
+		expect(handle.getAttribute("aria-valuenow")).toBe("344");
+		expect(onCommit).not.toHaveBeenCalled();
+		fireEvent.keyDown(handle, { key: "Escape" });
+		expect(handle.getAttribute("aria-valuenow")).toBe("288");
+		expect(onCommit).not.toHaveBeenCalled();
+
+		pointer(handle, "pointerdown", 200);
+		pointer(window, "pointerup", 300, 1, 0, 164);
+		expect(onCommit).toHaveBeenNthCalledWith(1, 352);
+		fireEvent.keyDown(handle, { key: "ArrowDown" });
+		expect(onCommit).toHaveBeenNthCalledWith(2, 360);
 	});
 
 	it("releases an unfinished resize and its global listeners on unmount", () => {

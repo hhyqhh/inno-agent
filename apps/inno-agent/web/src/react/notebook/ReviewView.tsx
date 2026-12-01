@@ -20,7 +20,7 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 	}
 
 	return (
-		<div className="h-full overflow-y-auto p-4">
+		<div className="inno-stable-scroll h-full overflow-y-auto p-4">
 			<div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--inno-text)]">
 				<ClipboardCheck size={16} />
 				{t("notebook.reviews.title")} <span className="text-xs font-normal text-[var(--inno-text-muted)]">({reviews.length})</span>

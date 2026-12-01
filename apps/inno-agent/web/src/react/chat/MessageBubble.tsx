@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
+import { AlertTriangle, BellRing, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
 import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
 import { splitContentByBindings } from "../../utils/attachment-render.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
@@ -723,10 +723,13 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
 		|| terminalState?.status === "aborted"
 		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
-	// The pending card sits directly above its reminder. Reserving space for
-	// completed-reply actions here leaves an empty row below the card.
+	// Live turns usually reserve room for the settled action row. A dismissed
+	// question leaves its trace step but no answer card, so keep the space
+	// collapsed while the reply continues, just as when the question was open.
 	const showAssistantActions = showActions && !pendingQuestion;
-	const reserveAssistantActions = !pendingQuestion && (showActions || isStreaming);
+	const reserveLiveActions = isStreaming && !message.trace?.some((step) =>
+		step.questionId && !answeredQuestionnaires.some(({ tool }) => tool.toolCallId === step.toolCallId));
+	const reserveAssistantActions = !pendingQuestion && (showActions || reserveLiveActions);
 	const assistantActions = showAssistantActions ? (
 		<>
 			{(message.content.trim() || !hasCancelledQuestions) ? (
@@ -753,6 +756,54 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			) : null}
 		</>
 	) : null;
+	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+		return (
+			<motion.div
+				className="flex justify-center"
+				initial={animateEntry ? { opacity: 0 } : false}
+				animate={{ opacity: 1 }}
+				transition={{ duration: 0.22, ease: "easeOut" }}
+			>
+				<div className="inno-compaction-divider" role="status">
+					<span className="inno-compaction-pill">
+						<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-success)]" aria-hidden="true" />
+						<span>{message.content}</span>
+					</span>
+				</div>
+			</motion.div>
+		);
+	}
+	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "scheduler") {
+		return (
+			<motion.div
+				className="flex justify-start"
+				initial={animateEntry ? { opacity: 0, y: 6 } : false}
+				animate={{ opacity: 1, y: 0 }}
+				transition={{ duration: 0.22, ease: "easeOut" }}
+			>
+				<div className="inno-reminder-card" role="status">
+					<div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]">
+						<BellRing size={15} aria-hidden="true" />
+					</div>
+					<div className="min-w-0 flex-1">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-xs font-semibold text-[var(--inno-text)]">
+								{t("notice.scheduledReminderTitle", "站内定时提醒")}
+							</span>
+							{messageTime ? (
+								<time className="text-xs text-[var(--inno-text-subtle)]" dateTime={new Date(message.timestamp).toISOString()}>
+									{messageTime}
+								</time>
+							) : null}
+						</div>
+						<div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text-muted)]">
+							{message.content}
+						</div>
+					</div>
+				</div>
+			</motion.div>
+		);
+	}
 	return (
 		<motion.div
 			className="flex justify-start"

@@ -26,7 +26,12 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
-	const sidebarWidth = useStoreSnapshot(appStore, () => appStore.sidebarWidth);
+	const sidebarState = useStoreSnapshot(appStore, () => ({
+		sidebarWidth: appStore.sidebarWidth,
+		sidebarCollapsed: appStore.sidebarCollapsed,
+	}));
+	const { sidebarWidth } = sidebarState;
+	const isSidebarCollapsed = desktopManagedSidebar ? sidebarState.sidebarCollapsed : !sidebarOpen;
 	const state = useStoreSnapshot(notebookStore, () => ({
 		view: notebookStore.view,
 		currentPagePath: notebookStore.currentPage?.path ?? null,
@@ -47,22 +52,29 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		return () => narrowScreen.removeEventListener("change", closeSidebarOnNarrowScreen);
 	}, [desktopManagedSidebar]);
 
+	const toggleSidebar = () => {
+		if (desktopManagedSidebar) {
+			appStore.toggleSidebar();
+		} else {
+			setSidebarOpen((v) => !v);
+		}
+	};
+
 	const mainSection = (
 		<section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
 			<div className="@container flex h-10 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] px-3">
-				{!desktopManagedSidebar ? (
-					<IconButton
-						size="xs"
-						className="shrink-0"
-						onClick={() => setSidebarOpen((v) => !v)}
-						title={sidebarOpen ? t("common.collapseSidebar", "Collapse sidebar") : t("common.expandSidebar", "Expand sidebar")}
-						aria-label={sidebarOpen ? t("common.collapseSidebar", "Collapse sidebar") : t("common.expandSidebar", "Expand sidebar")}
-					>
-						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-					</IconButton>
-				) : null}
+				<IconButton
+					size="xs"
+					className="shrink-0"
+					onClick={toggleSidebar}
+					title={isSidebarCollapsed ? t("common.expandSidebar", "Expand sidebar") : t("common.collapseSidebar", "Collapse sidebar")}
+					aria-label={isSidebarCollapsed ? t("common.expandSidebar", "Expand sidebar") : t("common.collapseSidebar", "Collapse sidebar")}
+				>
+					{isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+				</IconButton>
 				<Tabs
 					id="notebook-view"
+					className="inno-notebook-tabs"
 					value={state.view}
 					onValueChange={(view) => notebookStore.setView(view)}
 					ariaLabel={t("notebook.view.label")}
@@ -72,19 +84,19 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 							value: "page",
 							ariaLabel: t("notebook.view.page"),
 							title: t("notebook.view.page"),
-							label: <><FileText size={14} /><span className="hidden @[680px]:inline">{t("notebook.view.page")}</span></>,
+							label: <><FileText size={14} /><span className="hidden @[360px]:inline">{t("notebook.view.page")}</span></>,
 						},
 						{
 							value: "graph",
 							ariaLabel: t("notebook.view.graph"),
 							title: t("notebook.view.graph"),
-							label: <><Network size={14} /><span className="hidden @[680px]:inline">{t("notebook.view.graph")}</span></>,
+							label: <><Network size={14} /><span className="hidden @[360px]:inline">{t("notebook.view.graph")}</span></>,
 						},
 						{
 							value: "reviews",
 							ariaLabel: t("notebook.reviews.title"),
 							title: t("notebook.reviews.title"),
-							label: <><ClipboardCheck size={14} /><span className="hidden @[680px]:inline">{t("notebook.reviews.title")}</span>{state.reviews.length > 0 ? <span className="text-[10px]">{state.reviews.length}</span> : null}</>,
+							label: <><ClipboardCheck size={14} /><span className="hidden @[360px]:inline">{t("notebook.reviews.title")}</span>{state.reviews.length > 0 ? <span className="text-[10px]">{state.reviews.length}</span> : null}</>,
 						},
 					]}
 				/>
@@ -93,13 +105,13 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 			<TabPanel
 				id="notebook-view-panel"
 				labelledBy={getTabTriggerId("notebook-view", state.view)}
-				className={`min-h-0 flex-1 ${state.view === "graph" ? "overflow-hidden" : "overflow-auto"}`}
+				className={`min-h-0 flex-1 ${state.view === "graph" ? "overflow-hidden" : "inno-stable-scroll overflow-auto"}`}
 			>
 				{state.view === "graph"
 					? <GraphView />
 					: state.view === "reviews"
 						? <ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
-						: <PageView />}
+						: <PageView sidebarCollapsed={isSidebarCollapsed} />}
 			</TabPanel>
 		</section>
 	);

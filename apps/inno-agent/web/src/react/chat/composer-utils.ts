@@ -98,6 +98,22 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const previousHeight = el.style.height;
 	const previousOverflowY = el.style.overflowY;
 
+	// Fast path when the draft is empty and already pinned to the single-line
+	// floor: width changes during window dragging cannot change empty wrapped
+	// height, so skip resetting height to "auto" and reading scrollHeight.
+	if (
+		el.value === ""
+		&& previous
+		&& previous.value === ""
+		&& previous.placeholder === el.placeholder
+		&& previous.height === minHeight
+		&& previousHeight === `${minHeight}px`
+		&& previousOverflowY === "hidden"
+	) {
+		composerMeasurements.set(el, { value: "", placeholder: el.placeholder, geometry, height: minHeight });
+		return minHeight;
+	}
+
 	// Fast path while typing forward: when the draft only grew and layout
 	// geometry is unchanged, read scrollHeight directly without resetting
 	// height to "auto" (which forces a synchronous document reflow on every

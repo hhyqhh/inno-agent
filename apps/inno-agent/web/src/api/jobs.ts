@@ -1,8 +1,12 @@
 import { apiFetch, streamSSE } from "./client.js";
-import type { CreateJobInput, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import type { CreateJobInput, JobRunRecord, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export async function listJobs(): Promise<ScheduledJob[]> {
 	return apiFetch<ScheduledJob[]>("/api/jobs");
+}
+
+export async function listJobRuns(): Promise<JobRunRecord[]> {
+	return apiFetch<JobRunRecord[]>("/api/jobs/runs");
 }
 
 export async function createJob(data: CreateJobInput): Promise<ScheduledJob> {

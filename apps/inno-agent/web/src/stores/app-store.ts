@@ -118,7 +118,7 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setSidebarCollapsed(collapsed: boolean) {
+	setSidebarCollapsed(collapsed: boolean, viewportWidth?: number) {
 		let nextWorkspaceMode = this.workspaceMode;
 		let nextWorkspaceWidth = this.workspaceWidth;
 		if (!collapsed) {
@@ -126,7 +126,7 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 			// the navigation anchor. Only a split layout needs a fit pass here.
 			if (nextWorkspaceMode !== "full" && typeof window !== "undefined") {
 				const fitted = fitPanelLayout(
-					window.innerWidth,
+					viewportWidth ?? window.innerWidth,
 					false,
 					nextWorkspaceMode,
 					this.workspaceWidth,
@@ -152,16 +152,17 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setWorkspaceMode(mode: WorkspaceMode) {
+	setWorkspaceMode(mode: WorkspaceMode, viewportWidth?: number) {
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = mode;
 		let nextWorkspaceWidth = this.workspaceWidth;
 		if (typeof window !== "undefined") {
+			const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 			// Browser narrow screens use an overlay. Native windows keep the
 			// fitted split or close it; shrinking the window is not a maximize action.
-			nextWorkspaceMode = resolveWorkspaceModeForViewport(nextWorkspaceMode, window.innerWidth, Boolean(window.innoDesktop));
+			nextWorkspaceMode = resolveWorkspaceModeForViewport(nextWorkspaceMode, effectiveViewportWidth, Boolean(window.innoDesktop));
 			const fitted = fitPanelLayout(
-				window.innerWidth,
+				effectiveViewportWidth,
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,
@@ -184,13 +185,13 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setWorkspaceWidth(width: number) {
+	setWorkspaceWidth(width: number, viewportWidth?: number) {
 		let nextWorkspaceWidth = Math.max(240, Math.min(920, Math.round(width)));
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = this.workspaceMode;
 		if (typeof window !== "undefined") {
 			const fitted = fitPanelLayout(
-				window.innerWidth,
+				viewportWidth ?? window.innerWidth,
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,

@@ -579,11 +579,15 @@ export function applyChatTraceEvent(
 			const index = steps.findIndex((step) => step.id === `permission:${event.requestId}`);
 			if (index < 0) return steps;
 			const next = steps.slice();
+			const denied = event.allowed === false;
 			next[index] = {
 				...next[index]!,
-				status: event.allowed === false ? "error" : "running",
-				title: event.allowed === false ? "权限被拒绝" : "已通过审批",
-				titleKey: event.allowed === false ? "chat.trace.steps.permissionDenied" : "chat.trace.steps.permissionApproved",
+				// Settle the permission row inside AgentTraceTimeline immediately
+				// once decided instead of leaving a spinner running until turn end.
+				status: denied ? "error" : "completed",
+				isError: denied ? true : undefined,
+				title: denied ? "权限被拒绝" : "已通过审批",
+				titleKey: denied ? "chat.trace.steps.permissionDenied" : "chat.trace.steps.permissionApproved",
 			};
 			return next;
 		}

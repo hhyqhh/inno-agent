@@ -189,10 +189,13 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				channels.add("web");
 				entryChannel = entryChannel ?? "web";
 			}
-			if (apiField === "inno-background" || modelField === "scheduler") {
+			if ((apiField === "inno-background" && modelField !== "compaction") || modelField === "scheduler") {
 				channels.add("scheduler");
 				entryChannel = entryChannel ?? "scheduler";
 			}
+			const notificationKind = apiField === "inno-background"
+				? (modelField === "compaction" ? "compaction" : modelField === "scheduler" ? "scheduler" : undefined)
+				: undefined;
 
 			if (!msgObj) continue;
 			if (timestamp) lastMessageAt = timestamp;
@@ -221,6 +224,7 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 			if (role === "assistant") {
 				const pending = ensureAssistant(ts, typeof entry.id === "string" ? entry.id : undefined);
 				if (entryChannel && !pending.channel) pending.channel = entryChannel;
+				if (notificationKind && !pending.notificationKind) pending.notificationKind = notificationKind;
 				const content = message.content;
 				if (Array.isArray(content)) {
 					for (const part of content) {

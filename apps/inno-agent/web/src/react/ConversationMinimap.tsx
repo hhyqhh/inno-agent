@@ -327,7 +327,17 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 				updateActiveTurn();
 			});
 		};
-		const resizeObserver = new ResizeObserver(scheduleMeasure);
+		let resizeDebounceTimer: number | null = null;
+		const scheduleResizeMeasure = () => {
+			// Debounce ResizeObserver re-measurements so rapid window dragging
+			// does not run a full getBoundingClientRect pass over all turns every frame.
+			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
+			resizeDebounceTimer = window.setTimeout(() => {
+				resizeDebounceTimer = null;
+				scheduleMeasure();
+			}, 120);
+		};
+		const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
 		resizeObserver.observe(scrollElement);
 		resizeObserver.observe(trackElement);
 		// Observe each turn anchor, NOT the whole content container: while a
@@ -345,6 +355,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		return () => {
 			scrollElement.removeEventListener("scroll", handleScroll);
 			resizeObserver.disconnect();
+			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
 			if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
 			if (scrollFrameRef.current !== null) {
 				cancelAnimationFrame(scrollFrameRef.current);

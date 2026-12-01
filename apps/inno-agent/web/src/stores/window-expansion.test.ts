@@ -168,4 +168,24 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
 		expect(viewport.innoDesktop.expandWindowWidth).toHaveBeenCalledExactlyOnceWith("left", 246);
 	});
+
+	it("invokes onExpansionStart right before native expansion with the planned target viewport width", async () => {
+		mocks.appStore.sidebarCollapsed = true;
+		const events: string[] = [];
+		const viewport = {
+			innerWidth: 612,
+			innoDesktop: {
+				getWindowWidthCapacity: vi.fn<(side: "left" | "right") => Promise<number>>(async () => 600),
+				expandWindowWidth: vi.fn(async (_side: "left" | "right", width: number) => {
+					events.push(`expand:${width}`);
+					viewport.innerWidth += width;
+					return true;
+				}),
+			},
+		};
+		vi.stubGlobal("window", viewport);
+		const onExpansionStart = vi.fn((plan) => events.push(`start:${plan.side}:${plan.additionalWidth}:${plan.targetViewportWidth}`));
+		await expect(ensureWindowForPanel("right", 520, "half", { onExpansionStart })).resolves.toBe("ready");
+		expect(events).toEqual(["start:right:520:1132", "expand:520"]);
+	});
 });

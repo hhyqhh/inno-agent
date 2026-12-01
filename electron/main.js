@@ -125,7 +125,13 @@ ipcMain.on("inno-resize-window", (event, request) => {
 nativeTheme.themeSource = "light";
 
 function syncWindowBackgrounds() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd");
+  // On macOS, mainWindow uses vibrancy ("under-window") + transparent background
+  // so AppKit's NSVisualEffectView follows nativeTheme directly during live resize
+  // without exposing a solid white/stale gutter; overriding with an opaque color
+  // would disable vibrancy.
+  if (mainWindow && !mainWindow.isDestroyed() && process.platform !== "darwin") {
+    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd");
+  }
   if (searchWindow && !searchWindow.isDestroyed()) searchWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#171717" : "#f5f7fa");
 }
 nativeTheme.on("updated", syncWindowBackgrounds);
@@ -799,9 +805,19 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     title: "Inno Agent",
     // Keep the macOS traffic lights, but let the renderer own the area below
     // them so the app no longer gets the separate native title-bar strip.
-    titleBarStyle: process.platform === "darwin" ? "hidden" : undefined,
-    trafficLightPosition: process.platform === "darwin" ? { x: 16, y: 18 } : undefined,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
+    // Use native vibrancy ("under-window") on macOS so live window resizing
+    // paints a theme-matched NSVisualEffectView surface instead of a white gutter.
+    ...(process.platform === "darwin"
+      ? {
+          titleBarStyle: "hidden",
+          trafficLightPosition: { x: 16, y: 18 },
+          backgroundColor: "#00000000",
+          vibrancy: "under-window",
+          visualEffectState: "active",
+        }
+      : {
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
+        }),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

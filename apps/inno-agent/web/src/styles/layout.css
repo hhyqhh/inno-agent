@@ -75,6 +75,11 @@ inno-app-shell {
 	box-shadow: 0 1px 5px rgb(0 0 0 / 8%);
 }
 
+:root[data-theme="dark"] .app-layout--desktop .inno-desktop-panel-surface {
+	border-color: color-mix(in srgb, var(--inno-border-strong) 65%, transparent);
+	box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
+}
+
 .app-layout--desktop.app-layout--macos-fullscreen {
 	--inno-window-chrome-control-left: 12px;
 	--inno-window-chrome-title-inset: 112px;
@@ -96,6 +101,13 @@ inno-app-shell {
 		linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px);
 	background-size: 40px 40px;
 	mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 60%);
+}
+
+/* Desktop windows paint opaque surfaces over the full viewport; skip the
+   hidden full-window masked grid so Chromium does not rasterize an extra
+   full-viewport mask layer on every resize frame. */
+.app-layout--desktop::before {
+	display: none;
 }
 
 /*
@@ -301,9 +313,13 @@ inno-app-shell {
 		color-mix(in srgb, var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)) 84%, transparent) 18px,
 		var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)) 100%
 	);
+	pointer-events: none;
+}
+.inno-sidebar-workspace-header:hover .inno-sidebar-workspace-actions::before,
+.inno-sidebar-workspace-header:focus-within .inno-sidebar-workspace-actions::before,
+.inno-sidebar-workspace-actions:focus-within::before {
 	backdrop-filter: blur(4px);
 	-webkit-backdrop-filter: blur(4px);
-	pointer-events: none;
 }
 
 .inno-sidebar-workspace-actions--compact::before {
@@ -329,7 +345,7 @@ inno-app-shell {
 	z-index: 1;
 }
 
-@media (max-width: 768px) {
+@media (hover: none) {
 	.inno-sidebar-workspace-actions--compact:not(.inno-sidebar-workspace-actions--compact-flow) {
 		position: relative;
 		top: auto;
@@ -469,6 +485,7 @@ inno-app-shell {
 	box-sizing: border-box;
 	width: var(--sidebar-content-w, 246px);
 	overflow: hidden;
+	contain: layout style;
 	border: 1px solid var(--inno-desktop-card-border, var(--inno-border));
 	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
 	opacity: 0;
@@ -691,6 +708,14 @@ inno-app-shell {
 		visibility 0s;
 }
 
+/* Avoid keeping a full-viewport clip-path RenderSurface alive when the right
+   panel is collapsed or during live window resize; keep inset(0 0 0 0) while a
+   split preview is open so split <-> fullscreen clip-path transitions interpolate smoothly. */
+.app-layout--desktop.app-layout--workspace-collapsed .inno-desktop-chat-content,
+:is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-full) .inno-desktop-chat-content {
+	clip-path: none;
+}
+
 /* Match the sidebar's fixed-content exit: clip, rather than shrink, the chat.
    Keep it mounted so returning from fullscreen preserves drafts and scroll. */
 .app-layout--workspace-full .inno-desktop-chat-content {
@@ -786,6 +811,77 @@ inno-app-shell {
 	.inno-window-chrome-chat-header > .inno-conversation-header
 ) {
 	transition: none;
+}
+
+/* In collapsed-workspace state, still keep top-right controls and the chat
+   width locked to the live window edge during fast resize without disabling
+   the sidebar panel/grid collapse exit animations. */
+:is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop.app-layout--workspace-collapsed :is(
+	.inno-desktop-chat-content,
+	.inno-window-chrome-preview-divider,
+	.inno-window-chrome-preview-terminal,
+	.inno-window-chrome-preview-tabs
+) {
+	transition: none;
+}
+
+/* Native window-driven reveal: when expanding a narrow window to open the
+   right workspace or left sidebar, lock the chat/home column to its original
+   width so it never stretches and shrinks back; the newly exposed window width
+   directly reveals the opening panel in one native motion. */
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-desktop-chat-content {
+	width: var(--inno-expanding-chat-w);
+	transition: none;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-desktop-workbench > .workspace-panel--merged {
+	width: max(0px, calc(100% - var(--inno-expanding-chat-w)));
+	overflow: hidden;
+	transition: none;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .workspace-panel--merged > .inno-ui-tab-panel {
+	min-width: max(0px, calc(var(--workspace-w) - 3px));
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-preview-terminal {
+	right: calc(100% - var(--inno-expanding-split-left) + 8px);
+	transition: none;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-preview-tabs {
+	left: calc(var(--inno-expanding-split-left) + 11px);
+	transition: none;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-conversation-header-actions {
+	right: calc(100% - var(--inno-expanding-split-left) + 46px);
+	transition: none;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-chat-header > .inno-conversation-header {
+	padding-right: calc(100% - var(--inno-expanding-split-left) + 86px);
+	transition: none;
+}
+
+@keyframes inno-sidebar-expand-reveal {
+	from {
+		opacity: 0;
+		transform: translate3d(-10px, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="left"] > .inno-desktop-chat-shell {
+	grid-template-columns: minmax(0, 1fr) var(--inno-expanding-shell-main-w);
+	transition: none !important;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="left"] .inno-desktop-sidebar-panel.is-pinned {
+	width: var(--sidebar-content-w, 246px);
+	overflow: hidden;
+	clip-path: none;
+	transition: none !important;
+	animation: inno-sidebar-expand-reveal 200ms var(--inno-ease-out) backwards;
+}
+.app-layout--desktop.app-layout--chat[data-window-expanding="left"] .inno-window-chrome-chat-header > .inno-conversation-header {
+	padding-left: calc(var(--sidebar-w) + 16px);
+	transition: none !important;
 }
 
 /* Prevent the PPTist iframe from stealing pointer events while dragging the splitter. */
@@ -907,6 +1003,19 @@ inno-app-shell {
 .inno-workspace-panel-header,
 .inno-feature-header {
 	transition: padding-left 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Dense placement keeps the columns independently stacked while sortable
+   cards stay in one list. Count the placeholder during a drag. */
+@media (min-width: 64rem) {
+	.inno-learner-grid > :nth-child(odd of :not([data-dnd-dragging])) {
+		grid-column-start: 1;
+	}
+
+	.inno-learner-grid > :nth-child(even of :not([data-dnd-dragging])),
+	.inno-learner-grid > :nth-last-child(1 of :not([data-dnd-dragging])) {
+		grid-column-start: 2;
+	}
 }
 
 /* Electron's macOS window uses a hidden title bar so the application surface

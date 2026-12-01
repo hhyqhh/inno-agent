@@ -6,7 +6,8 @@
 }
 
 .inno-scroll-bottom-fade:focus-visible,
-.inno-scroll-bottom-fade:has(:focus-visible) {
+.inno-scroll-bottom-fade:has(:focus-visible),
+:is([data-window-resizing], [data-window-layout-resizing]) .inno-scroll-bottom-fade {
 	mask-image: none;
 }
 

@@ -63,10 +63,18 @@ export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurr
 	// while it is being handled or already fulfilled.
 	if (cfg.checkInStore?.isOccurrenceClaimed(occurrenceId)) return;
 	if (pending.has(occurrenceId) || executing.has(occurrenceId)) return;
+	const delaySec = AUTO_EXECUTE_DELAY_MS / 1000;
 	void pushThroughDefaultChannel(
 		cfg.channelRegistry,
-		`🔔 定时任务「${job.name}」已就绪，${AUTO_EXECUTE_DELAY_MS / 1000} 秒后自动开始（打开应用可立即执行或跳过）`,
+		`🔔 定时任务就绪\n\n「${job.name}」将在 ${delaySec} 秒后自动开始执行。\n\n💡 打开 Inno Agent 可立即执行或跳过本次时段。`,
 		{ jobId: job.id, runId: occurrenceId },
+		{
+			tone: "accent",
+			title: `🔔 定时任务「${job.name}」已就绪`,
+			body: `任务将在 **${delaySec} 秒**后自动在新对话中开始执行。`,
+			footerLeft: "触发方式：定时计划",
+			footerRight: "打开应用可立即执行或跳过",
+		},
 	);
 	const timer = setTimeout(() => {
 		pending.delete(occurrenceId);

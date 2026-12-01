@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef } from "react";
+import { isProgrammaticWindowExpanding } from "../stores/window-expansion.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
 type ResizeAction = "end" | "cancel";
 
-/** Invisible inner hit targets supplement the OS's thin window border. */
+function isMacOS(): boolean {
+	if (typeof navigator === "undefined") return false;
+	return /Mac/i.test(navigator.platform || navigator.userAgent);
+}
+
+/** Invisible inner hit targets supplement the OS's thin window border on non-macOS desktops.
+ *  macOS already provides generous native outer resize hit areas with compositor-level
+ *  responsiveness, so intercepting edges via JS+IPC there only adds latency. */
 export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: boolean }) {
 	const desktop = Boolean(window.innoDesktop);
+	const mac = isMacOS();
+	const handlesEnabled = Boolean(window.innoDesktop?.resizeWindow) && !disabled && !mac;
 	const resizeWindow = window.innoDesktop?.resizeWindow;
 	const gesture = useRef<{ pointerId: number; element: HTMLElement } | null>(null);
 	const frame = useRef(0);
@@ -24,24 +34,21 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 	useEffect(() => {
 		if (!desktop) return;
 		let settleFrame = 0;
-		let previousWidth = window.innerWidth;
 		const resize = () => {
-			// Native fitting places the toolbar border immediately, while the
-			// right-anchored preview still animates its width and trails behind.
-			// Only shrinking needs a fitted preview width. Opening a preview can
-			// expand the native window first; suppressing that resize also erased
-			// its subsequent opening animation. Manual growth uses the gesture flag.
-			const shrinking = window.innerWidth < previousWidth;
-			previousWidth = window.innerWidth;
+			// Programmatic expansion (opening a preview or sidebar) needs its
+			// smooth layout transition; skip suppression while it is in flight.
+			// Manual native window resizes in either direction (shrink or expand)
+			// must suppress width/right transitions so the chat shell and header
+			// controls stay locked to the window edge without trailing gaps.
 			cancelAnimationFrame(settleFrame);
-			if (!shrinking) {
+			if (isProgrammaticWindowExpanding()) {
 				settleFrame = 0;
 				delete document.body.dataset.windowLayoutResizing;
 				return;
 			}
 			document.body.dataset.windowLayoutResizing = "";
-			// Cover the last IPC shrink arriving after pointerup, until the
-			// fitted React layout has painted.
+			// Hold for two paint frames after the last resize event so the fitted
+			// React layout commits synchronously before transitions are re-enabled.
 			settleFrame = requestAnimationFrame(() => {
 				settleFrame = requestAnimationFrame(() => {
 					settleFrame = 0;
@@ -58,7 +65,7 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 	}, [desktop]);
 
 	useEffect(() => {
-		if (!resizeWindow || disabled) return;
+		if (!handlesEnabled || !resizeWindow) return;
 		const move = (event: PointerEvent) => {
 			if (event.pointerId !== gesture.current?.pointerId) return;
 			event.preventDefault();
@@ -92,9 +99,9 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 			window.removeEventListener("blur", blur);
 			window.removeEventListener("keydown", key);
 		};
-	}, [disabled, finish, resizeWindow]);
+	}, [finish, handlesEnabled, resizeWindow]);
 
-	if (!resizeWindow || disabled) return null;
+	if (!handlesEnabled || !resizeWindow) return null;
 	return <div className="inno-window-resize-targets" aria-hidden="true">
 		{EDGES.map((edge) => <div key={edge} data-edge={edge} className={`inno-window-resize-target inno-window-resize-target--${edge}`}
 			onPointerDown={(event) => {

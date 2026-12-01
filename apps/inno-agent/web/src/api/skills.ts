@@ -11,6 +11,10 @@ export async function listSkillLibrary(forceRefresh = false): Promise<SkillLibra
 	return apiFetch<SkillLibraryItem[]>(`/api/skill-library${forceRefresh ? "?refresh=1" : ""}`);
 }
 
+export async function getSkillLibraryContent(name: string): Promise<{ name: string; content: string }> {
+	return apiFetch<{ name: string; content: string }>(`/api/skill-library/${encodeURIComponent(name)}/content`);
+}
+
 export async function polishSkills(skills: Array<Pick<SkillInfo, "name" | "description">>): Promise<SkillDisplayCopies> {
 	const result = await apiFetch<{ copies: SkillDisplayCopies }>("/api/skills/display-copy", {
 		method: "POST",

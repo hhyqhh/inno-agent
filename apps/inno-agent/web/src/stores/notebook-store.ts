@@ -30,8 +30,12 @@ class NotebookStoreImpl extends EventEmitter<NotebookStoreEvents> {
 	reviews: WikiReview[] = [];
 	currentPage: { path: string; content: string } | null = null;
 	isLoadingPages = false;
+	hasLoadedPages = false;
 	isLoadingGraph = false;
+	hasLoadedGraph = false;
 	isLoadingPage = false;
+	private pagesLoadPromise: Promise<void> | null = null;
+	private graphLoadPromise: Promise<void> | null = null;
 	isEditing = false;
 	isDeletingPage = false;
 	editBuffer = "";
@@ -81,34 +85,52 @@ class NotebookStoreImpl extends EventEmitter<NotebookStoreEvents> {
 	}
 
 	async loadPages(): Promise<void> {
-		this.isLoadingPages = true;
-		this.emit("change", undefined);
-		try {
-			this.pages = await listWikiPages();
-		} catch {
-			this.pages = [];
-		} finally {
-			this.isLoadingPages = false;
+		if (this.pagesLoadPromise) return this.pagesLoadPromise;
+		if (!this.hasLoadedPages) {
+			this.isLoadingPages = true;
 			this.emit("change", undefined);
 		}
+		this.pagesLoadPromise = (async () => {
+			try {
+				this.pages = await listWikiPages();
+				this.hasLoadedPages = true;
+			} catch {
+				if (!this.hasLoadedPages) this.pages = [];
+			} finally {
+				this.isLoadingPages = false;
+				this.pagesLoadPromise = null;
+				this.emit("change", undefined);
+			}
+		})();
+		return this.pagesLoadPromise;
 	}
 
 	async loadGraph(): Promise<void> {
-		this.isLoadingGraph = true;
-		this.emit("change", undefined);
-		try {
-			const data = await getWikiGraph();
-			this.nodes = data.nodes;
-			this.edges = data.edges;
-			this.communities = data.communities ?? null;
-		} catch {
-			this.nodes = [];
-			this.edges = [];
-			this.communities = null;
-		} finally {
-			this.isLoadingGraph = false;
+		if (this.graphLoadPromise) return this.graphLoadPromise;
+		if (!this.hasLoadedGraph) {
+			this.isLoadingGraph = true;
 			this.emit("change", undefined);
 		}
+		this.graphLoadPromise = (async () => {
+			try {
+				const data = await getWikiGraph();
+				this.nodes = data.nodes;
+				this.edges = data.edges;
+				this.communities = data.communities ?? null;
+				this.hasLoadedGraph = true;
+			} catch {
+				if (!this.hasLoadedGraph) {
+					this.nodes = [];
+					this.edges = [];
+					this.communities = null;
+				}
+			} finally {
+				this.isLoadingGraph = false;
+				this.graphLoadPromise = null;
+				this.emit("change", undefined);
+			}
+		})();
+		return this.graphLoadPromise;
 	}
 
 	async loadReviews(): Promise<void> {

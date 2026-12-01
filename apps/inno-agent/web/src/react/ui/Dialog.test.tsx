@@ -18,7 +18,10 @@ describe("Dialog", () => {
  it("opens through native showModal", () => {
   render(<Dialog label="Modal" onClose={vi.fn()}>Content</Dialog>);
   expect(showModal).toHaveBeenCalledOnce();
-  expect(screen.getByRole("dialog", { name: "Modal" }).getAttribute("aria-modal")).toBe("true");
+  const dialog = screen.getByRole("dialog", { name: "Modal" });
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(dialog.classList.contains("inno-dialog")).toBe(true);
+  expect(dialog.classList.contains("inno-dialog--scoped")).toBe(false);
  });
  it("reports the native cancel request (Escape) through onClose", () => {
   const onClose = vi.fn();
@@ -45,6 +48,8 @@ describe("scoped Dialog", () => {
   expect(show).toHaveBeenCalledOnce();
   expect(showModal).not.toHaveBeenCalled();
   expect(dialog.getAttribute("tabindex")).toBe("-1");
+  expect(dialog.classList.contains("inno-dialog")).toBe(true);
+  expect(dialog.classList.contains("inno-dialog--scoped")).toBe(true);
  });
  it("mirrors showModal modality: outside content turns inert, the host panel stays interactive inside the dialog", () => {
   render(<><button>Outside</button><section data-testid="panel"><button>Panel trigger</button><Dialog scoped label="Panel" onClose={vi.fn()}><button>Confirm</button></Dialog></section></>);

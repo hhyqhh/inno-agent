@@ -20,6 +20,7 @@ export interface ChatMessage {
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledQuestion[];
 	channel?: string;
+	notificationKind?: "scheduler" | "compaction";
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured attachments sent with this user turn (keyword-bubble
 	 * bindings + loosely attached files). Renders as inline ref-chips. */

@@ -1,3 +1,4 @@
+import { PanelDragHandle } from "../ui/PanelDrag.js";
 import { memo, useState, type CSSProperties, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -198,12 +199,9 @@ export function GroupHeader({
 	onConfigure,
 	onDelete,
 	reorderMode,
-	dragging,
+	dragHandleRef,
 	canMoveUp,
 	canMoveDown,
-	onDragStart,
-	onDragOver,
-	onDragEnd,
 	onMoveUp,
 	onMoveDown,
 }: {
@@ -222,12 +220,9 @@ export function GroupHeader({
 	onConfigure: () => void;
 	onDelete: () => void;
 	reorderMode: boolean;
-	dragging: boolean;
+	dragHandleRef?: (element: Element | null) => void;
 	canMoveUp: boolean;
 	canMoveDown: boolean;
-	onDragStart: () => void;
-	onDragOver: () => void;
-	onDragEnd: () => void;
 	onMoveUp: () => void;
 	onMoveDown: () => void;
 }) {
@@ -256,7 +251,6 @@ export function GroupHeader({
 			]
 			: []),
 	];
-	const canDrag = reorderMode || isPinned;
 	const compactGroup = group.section === "projects" || group.section === "channels" || group.section === "archived";
 	const actionLayout = compactGroup
 		? `inno-sidebar-workspace-actions--compact${hovered || reorderMode ? " inno-sidebar-workspace-actions--compact-flow" : ""}`
@@ -264,25 +258,11 @@ export function GroupHeader({
 	const actionVisibility = reorderMode
 		? "pointer-events-auto opacity-100"
 		: group.section === "projects"
-			? "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-visible/wsh:pointer-events-auto group-focus-visible/wsh:opacity-100 max-md:pointer-events-auto max-md:opacity-100"
-			: "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-within/wsh:pointer-events-auto group-focus-within/wsh:opacity-100 max-md:pointer-events-auto max-md:opacity-100";
+			? "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-visible/wsh:pointer-events-auto group-focus-visible/wsh:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+			: "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-within/wsh:pointer-events-auto group-focus-within/wsh:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 	return (
 		<div
 			data-workspace-id={group.id}
-			draggable={canDrag}
-			onDragStart={(e) => {
-				if (!canDrag) return;
-				e.dataTransfer.effectAllowed = "move";
-				e.dataTransfer.setData("text/plain", group.id);
-				onDragStart();
-			}}
-			onDragOver={(e) => {
-				if (!canDrag) return;
-				e.preventDefault();
-				e.dataTransfer.dropEffect = "move";
-				onDragOver();
-			}}
-			onDragEnd={onDragEnd}
 			onContextMenu={(event) => {
 				if (reorderMode || menuItems.length === 0) return;
 				event.preventDefault();
@@ -294,10 +274,11 @@ export function GroupHeader({
 			onBlurCapture={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
 			}}
-			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity ${canDrag ? "cursor-grab active:cursor-grabbing" : ""} ${dragging ? "opacity-45" : ""}`}
+			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
 		>
 			<button
-				className="inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+				data-panel-drag-activator={dragHandleRef ? true : undefined}
+				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
 				aria-label={t(collapsed ? "sidebar.expand" : "sidebar.collapse")}
 				aria-expanded={!collapsed}
 				onClick={() => {
@@ -336,6 +317,7 @@ export function GroupHeader({
 					</span>
 				</div>
 			</button>
+			{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
 			<div className="inno-sidebar-workspace-trailing relative flex shrink-0 items-center">
 				<div className={`inno-sidebar-workspace-actions ${actionLayout} z-10 flex shrink-0 items-center gap-1 transition-opacity ${actionVisibility}`}>
 					{group.canCreate ? (
@@ -589,20 +571,20 @@ export const SessionCard = memo(function SessionCard({
 						{session.preview || null}
 					</div>
 				)}
-				<div className="inno-sidebar-session-actions-container relative flex h-4 min-w-[2.25rem] shrink-0 items-center justify-end max-md:h-auto">
+				<div className="inno-sidebar-session-actions-container relative flex h-4 min-w-[2.25rem] shrink-0 items-center justify-end [@media(hover:none)]:h-auto">
 					{liveStatus ? (
 						<SessionLiveBadge status={liveStatus} queueIndex={queueIndex} runtimeActive={highlightActiveSurface} />
 					) : (
-						<span className={`rounded px-1.5 py-px text-[9px] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100 ${channelClass(titleChannel)}`}>
+						<span className={`rounded px-1.5 py-px text-[9px] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
 							{channelLabel(titleChannel, t)}
 						</span>
 					)}
 					{interactive ? (
-						<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 max-md:static max-md:pointer-events-auto max-md:opacity-100">
+						<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
 							{opening ? <Spinner size={12} className="text-[var(--inno-border-strong)]" /> : null}
 							<IconButton
 								size="compact"
-								className="max-md:hidden"
+								className="[@media(hover:none)]:hidden"
 								aria-label={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
 								title={session.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
 								onClick={(event) => { event.stopPropagation(); onArchive(session); }}
@@ -611,7 +593,7 @@ export const SessionCard = memo(function SessionCard({
 							</IconButton>
 							<IconButton
 								size="compact"
-								className="max-md:hidden"
+								className="[@media(hover:none)]:hidden"
 								aria-pressed={pinned}
 								aria-label={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
 								title={pinned ? t("sidebar.unpin") : t("sidebar.pin")}

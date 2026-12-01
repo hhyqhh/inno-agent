@@ -9,7 +9,10 @@ import type { SearchResult } from "../../../src/shared/search.js";
 import type { ChatCenter } from "./ChatCenter.js";
 
 const mocks = vi.hoisted(() => ({ ensure: vi.fn() }));
-vi.mock("../stores/window-expansion.js", () => ({ ensureWindowForPanel: mocks.ensure }));
+vi.mock("../stores/window-expansion.js", () => ({
+	ensureWindowForPanel: mocks.ensure,
+	isProgrammaticWindowExpanding: () => false,
+}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("./ChatCenter.js", () => ({
 	ChatCenter: ({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => <output data-testid="chat-search-target">{searchTarget?.entryId}</output>,
@@ -123,8 +126,36 @@ describe("opening a file from a minimum-width window", () => {
 		render(<App />);
 		fireEvent.click(screen.getByRole("button", { name: "Open file" }));
 		await waitFor(() => expect(appStore.workspaceMode).toBe("half"));
-		expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith("right", 560, "half");
+		expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith(
+			"right",
+			560,
+			"half",
+			expect.objectContaining({ onExpansionStart: expect.any(Function) }),
+		);
 		expect(appStore.workspaceWidth).toBe(560);
+	});
+
+	it("locks chat width during native right expansion and keeps the collapse animation on close", async () => {
+		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+		let releaseExpansion!: (value: "ready") => void;
+		const captured: { layout: HTMLElement | null } = { layout: null };
+		mocks.ensure.mockImplementation((_side, _width, _mode, options?: { onExpansionStart?: (plan: { side: "right"; additionalWidth: number; targetViewportWidth: number }) => void }) => {
+			options?.onExpansionStart?.({ side: "right", additionalWidth: 560, targetViewportWidth: 1172 });
+			captured.layout = document.querySelector<HTMLElement>(".app-layout");
+			return new Promise((resolve) => {
+				releaseExpansion = (val) => {
+					vi.stubGlobal("innerWidth", 1172);
+					resolve(val);
+				};
+			});
+		});
+		const { container } = render(<App />);
+		fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+		await waitFor(() => expect(captured.layout?.getAttribute("data-window-expanding")).toBe("right"));
+		expect(appStore.workspaceMode).toBe("half");
+
+		act(() => releaseExpansion("ready"));
+		await waitFor(() => expect(container.querySelector(".app-layout")?.hasAttribute("data-window-expanding")).toBe(false));
 	});
 
 	it("still opens a readable overlay if Electron cannot expand", async () => {

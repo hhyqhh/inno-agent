@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatStore } from "../../stores/chat-store.js";
+import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { restoredQuestionPrompt } from "../../utils/questionnaire.js";
 import { renderWithTooltipProvider } from "../test-utils.js";
 import { ChatConversation } from "./ChatConversation.js";
@@ -36,11 +37,14 @@ vi.mock("../ConversationMinimap.js", async (importOriginal) => ({
 function resetChatStoreStream() {
 	chatStore.streamingText = "";
 	chatStore.streamingTrace = [];
+	chatStore.activeTools = [];
 	chatStore.completedTools = [];
 	chatStore.isSending = false;
 	chatStore.streamingError = "";
 	chatStore.streamingStartedAt = null;
 	chatStore.streamingFinishedAt = null;
+	chatStore.queueBlocker = null;
+	chatStore.chatQueue = [];
 	chatStore.pendingQuestion = null;
 	chatStore.pendingPermission = null;
 }
@@ -70,7 +74,6 @@ function baseProps(overrides?: Partial<ComponentProps<typeof ChatConversation>["
 		onJumpToLatest: vi.fn(),
 		questionHint: null,
 		busyBlocker: null,
-		smartToast: null,
 		composer: null,
 		onOpenAttachment: vi.fn(),
 		onOpenSkill: vi.fn(),
@@ -218,7 +221,7 @@ it.each(["welcome", "conversation"])("renders the queue above the composer and l
 	const queue = <QueuePanel isWelcome={page === "welcome"} chatQueue={chatQueue} sessions={[]} currentSessionId={null} queueBlocker={null} blockerResolved={false} />;
 	const composer = <div data-testid="queue-test-composer" />;
 	renderWithTooltipProvider(page === "welcome"
-		? <ChatWelcome topOverlay={queue} composer={composer} questionHint={null} busyBlocker={null} smartToast={null} wsError="" />
+		? <ChatWelcome topOverlay={queue} composer={composer} questionHint={null} busyBlocker={null} wsError="" />
 		: <ChatConversation {...baseProps()} queuePanel={queue} composer={composer} />);
 
 	const panel = screen.getByRole("complementary");
@@ -277,14 +280,24 @@ it.each([
 	expect(screen.queryByRole("button", { name: "common.queueSummary" })).toBeNull();
 });
 
+it("shows processing rather than queued for an unblocked initial send", () => {
+	chatStore.isSending = true;
+	const { container } = renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
+	const footer = container.querySelector(".inno-trace-live-footer");
+	expect(footer?.textContent).toContain("处理中");
+	expect(footer?.textContent).not.toContain("排队中");
+});
+
 it("shows queued without a timer and starts the timer when processing begins", () => {
 	chatStore.isSending = true;
+	chatStore.queueBlocker = { sessionId: "blocking-session", turnId: "blocking-turn", questionPending: false };
 	const { container } = renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
 	const footer = () => container.querySelector(".inno-trace-live-footer");
 	expect(footer()?.textContent).toContain("排队中");
 	expect(footer()?.querySelector(".inno-trace-work-duration")).toBeNull();
 
 	act(() => {
+		chatStore.queueBlocker = null;
 		chatStore.streamingStartedAt = new Date(Date.now() - 1_000).toISOString();
 		chatStore.setLoadingHistory(false);
 	});
@@ -341,6 +354,49 @@ it.each(["light", "dark"])("opens a waiting turn with its questionnaire on the f
 });
 
 describe("ChatConversation streaming-to-settled handoff", () => {
+	it.each(["light", "dark"])("keeps a dismissed live questionnaire compact in %s", async (theme) => {
+		const questionId = `dismiss-${theme}`;
+		const toolCallId = `tool-${questionId}`;
+		const params = { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A", description: "" }] }] };
+		const pendingQuestion = { questionId, sessionId: "session.jsonl", turnId: "turn-1", params };
+		chatStore.isSending = true;
+		chatStore.streamingStartedAt = "2026-11-28T15:00:00.000Z";
+		chatStore.pendingQuestion = pendingQuestion;
+		chatStore.activeTools = [{ toolCallId, toolName: "ask_user_question", args: params }];
+		chatStore.streamingTrace = applyChatTraceEvent([], { type: "question", questionId, toolCallId, params });
+
+		const fetchQuestionResponse = vi.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(Response.json({ accepted: true }));
+		try {
+			const props = baseProps({ isSending: true, pendingQuestion });
+			const { container, rerender } = renderWithTooltipProvider(
+				<div data-theme={theme}><ChatConversation {...props} /></div>,
+			);
+			const bubble = container.querySelector(".inno-assistant-message")!;
+			expect(bubble.classList.contains("inno-assistant-message--no-actions")).toBe(true);
+
+			await act(async () => {
+				fireEvent.click(screen.getByRole("button", { name: "question.chatAboutThis" }));
+			});
+			expect(fetchQuestionResponse).toHaveBeenCalledWith("/api/chat/question-response", expect.objectContaining({
+				body: JSON.stringify({ sessionId: "session.jsonl", turnId: "turn-1", questionId, result: { answers: [], cancelled: true } }),
+			}));
+			expect(bubble.querySelector(".inno-question-card")).toBeNull();
+			expect(bubble.querySelector(".inno-trace-live-footer")).not.toBeNull();
+			expect(bubble.classList.contains("inno-assistant-message--no-actions")).toBe(true);
+
+			resetChatStoreStream();
+			rerender(<div data-theme={theme}><ChatConversation {...baseProps({ messages: [
+				...props.chat.messages,
+				{ role: "assistant", entryId: "reply", timestamp: 2000, content: "Let's talk." },
+			] })} /></div>);
+			expect(bubble.querySelector(".inno-message-actions")).not.toBeNull();
+			expect(bubble.classList.contains("inno-assistant-message--no-actions")).toBe(false);
+		} finally {
+			fetchQuestionResponse.mockRestore();
+		}
+	});
+
 	it.each(["light", "dark"] as const)("distinguishes restored answers, stopped continuations, and cancelled cards in %s", (theme) => {
 		const timestamp = new Date().setHours(19, 6, 0, 0);
 		const props = baseProps();
@@ -461,6 +517,7 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		const liveBubble = liveMarkdown.closest(".inno-assistant-message")!;
 		expect(liveMarkdown.textContent).toBe("这是一段流式回复正文。");
 		expect(liveBubble.className).not.toContain("max-w-[78%]");
+		expect(liveBubble.classList.contains("inno-assistant-message--no-actions")).toBe(false);
 
 		// Simulate finalizeOwner: store resets stream fields and canonical assistant message lands.
 		resetChatStoreStream();

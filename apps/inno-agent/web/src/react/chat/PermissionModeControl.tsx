@@ -141,7 +141,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 			</DropdownMenuContent>
 			{riskOpen && typeof document !== "undefined" ? createPortal(
 				<div
-					className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
+					className="inno-modal-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
 					onClick={() => setRiskOpen(false)}
 				>
 					<ConfirmCard

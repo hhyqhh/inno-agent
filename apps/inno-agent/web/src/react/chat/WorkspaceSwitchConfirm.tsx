@@ -62,7 +62,7 @@ export function WorkspaceSwitchConfirm({
 	const counts = result?.statistics ?? null;
 
 	return createPortal(
-		<div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4" onMouseDown={(event) => {
+		<div className="inno-modal-backdrop fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4" onMouseDown={(event) => {
 			if (event.target === event.currentTarget && !executing) onCancel();
 		}}>
 			<div

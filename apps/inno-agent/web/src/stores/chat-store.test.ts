@@ -33,7 +33,10 @@ vi.mock("./notebook-store.js", () => ({ notebookStore: { loadAll: vi.fn() } }));
 vi.mock("./app-store.js", () => ({
 	appStore: mocks.appStore,
 }));
-vi.mock("./window-expansion.js", () => ({ ensureWindowForPanel: mocks.ensureWindowForPanel }));
+vi.mock("./window-expansion.js", () => ({
+	ensureWindowForPanel: mocks.ensureWindowForPanel,
+	isProgrammaticWindowExpanding: () => false,
+}));
 vi.mock("./workspace-store.js", () => ({
 	workspaceStore: {
 		activeWorkspaceId: "workspace-1",

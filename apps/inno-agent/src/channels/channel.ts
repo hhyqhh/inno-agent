@@ -9,12 +9,27 @@ export class FileSendNotSupportedError extends Error {
 	}
 }
 
+export type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
+
+export interface ChannelNotificationCard {
+	tone: ChannelNotificationTone;
+	title: string;
+	body: string;
+	footerLeft?: string;
+	footerRight?: string;
+}
+
 export interface ChatChannel {
 	readonly name: string;
 	verify(req: { headers: Record<string, string>; body: unknown }): Promise<boolean>;
 	parse(body: unknown): Promise<IncomingMessage | null>;
 	reply(message: IncomingMessage, text: string): Promise<void>;
 	push(target: PushTarget, text: string): Promise<void>;
+	/**
+	 * Send a structured notification card when supported (e.g. Feishu interactive
+	 * card), falling back to plain text on channels without rich card support.
+	 */
+	pushNotification?(target: PushTarget, card: ChannelNotificationCard, fallbackText: string): Promise<void>;
 	/**
 	 * Send a local file to a push target. Optional: channels that do not support
 	 * file delivery throw {@link FileSendNotSupportedError}.

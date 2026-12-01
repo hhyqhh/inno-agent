@@ -66,7 +66,7 @@ function FrontmatterHeader({ frontmatter }: { frontmatter: WikiPageFrontmatter }
 	);
 }
 
-export function PageView() {
+export function PageView({ sidebarCollapsed = false }: { sidebarCollapsed?: boolean } = {}) {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(notebookStore, () => ({
 		currentPage: notebookStore.currentPage,
@@ -84,7 +84,11 @@ export function PageView() {
 		);
 	}
 	if (!state.currentPage || !parsed) {
-		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("notebook.page.empty")}</div>;
+		return (
+			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
+				{t(sidebarCollapsed ? "notebook.page.emptyCollapsed" : "notebook.page.empty")}
+			</div>
+		);
 	}
 
 	if (state.isEditing) {
@@ -112,7 +116,7 @@ export function PageView() {
 	return (
 		<div className="flex h-full flex-col">
 			{parsed.frontmatter ? <FrontmatterHeader frontmatter={parsed.frontmatter} /> : null}
-			<div className="min-h-0 flex-1 overflow-y-auto p-4">
+			<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto p-4">
 				<markdown-artifact content={normalizeMarkdownMath(parsed.body)} />
 			</div>
 			<div className="flex gap-2 border-t border-[var(--inno-border)] p-3">

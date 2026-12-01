@@ -881,7 +881,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			await this.reconnect();
 			return;
 		}
-		if (owner.terminalEvent) return;
+		if (owner.terminalEvent || this.reconnectingOwner === owner) return;
 		if (Date.now() - this.lastStreamActivityAt < STREAM_STALE_AFTER_RESUME_MS) return;
 		await this.reconnectOwner(owner, new Error("页面回到前台，主动恢复连接"));
 	}
@@ -907,35 +907,47 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		return false;
 	}
 
+	private reconnectingOwner: ActiveStreamOwner | null = null;
+
 	private async reconnectOwner(owner: ActiveStreamOwner, cause: unknown): Promise<void> {
-		if (!this.owns(owner) || owner.terminalEvent) return;
+		if (!this.owns(owner) || owner.terminalEvent || this.reconnectingOwner === owner) return;
+		this.reconnectingOwner = owner;
 		owner.phase = "reconnecting";
+		// Abort any previous in-flight stream before opening a replacement SSE connection
+		// so the old reader cannot leak or trigger a duplicate reconnect loop on error.
+		owner.controller.abort();
 		this.setStreamingActivity("连接中断，正在重连");
 		this.emit("change", undefined);
 		let lastError = cause;
-		for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt++) {
-			if (!this.owns(owner) || owner.terminalEvent) return;
-			if (attempt > 0) await delay(RECONNECT_DELAYS_MS[attempt - 1]);
-			try {
-				if (!owner.turnId && !(await this.bindOwnerFromStatus(owner))) continue;
-				if (!owner.turnId || !this.owns(owner)) return;
-				const status = await getChatStatus(owner.sessionId);
-				if (!status.stream || status.stream.turnId !== owner.turnId || status.stream.clientRequestId !== owner.clientRequestId) {
-					throw new Error("服务端任务状态已不可用");
-				}
-				const reconnectController = new AbortController();
-				owner.controller = reconnectController;
-				for await (const envelope of streamSessionEvents(owner.sessionId, owner.turnId, owner.lastAppliedEventId, reconnectController.signal)) {
-					await this._handleStreamEnvelope(owner, envelope);
-				}
+		try {
+			for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt++) {
 				if (!this.owns(owner) || owner.terminalEvent) return;
-				lastError = new Error("重连后事件流提前结束");
-			} catch (error) {
-				if (!this.owns(owner) || owner.controller.signal.aborted) return;
-				lastError = error;
+				if (attempt > 0) await delay(RECONNECT_DELAYS_MS[attempt - 1]);
+				let attemptController: AbortController | null = null;
+				try {
+					if (!owner.turnId && !(await this.bindOwnerFromStatus(owner))) continue;
+					if (!owner.turnId || !this.owns(owner)) return;
+					const status = await getChatStatus(owner.sessionId);
+					if (!status.stream || status.stream.turnId !== owner.turnId || status.stream.clientRequestId !== owner.clientRequestId) {
+						throw new Error("服务端任务状态已不可用");
+					}
+					attemptController = new AbortController();
+					owner.controller.abort();
+					owner.controller = attemptController;
+					for await (const envelope of streamSessionEvents(owner.sessionId, owner.turnId, owner.lastAppliedEventId, attemptController.signal)) {
+						await this._handleStreamEnvelope(owner, envelope);
+					}
+					if (!this.owns(owner) || owner.terminalEvent) return;
+					lastError = new Error("重连后事件流提前结束");
+				} catch (error) {
+					if (!this.owns(owner) || attemptController?.signal.aborted) return;
+					lastError = error;
+				}
 			}
+			this.failRecovery(owner, lastError, "实时连接恢复失败，请重新连接");
+		} finally {
+			if (this.reconnectingOwner === owner) this.reconnectingOwner = null;
 		}
-		this.failRecovery(owner, lastError, "实时连接恢复失败，请重新连接");
 	}
 
 	private publishResumedQuestionTurn(owner: ActiveStreamOwner): void {
@@ -1603,6 +1615,12 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				if (restored && this.pendingQuestion?.questionId === questionId) {
 					if (isExpiredOnServer) this.pendingQuestion = null;
 					else this.answeredQuestionIds.delete(questionId);
+				} else if (!restored && !optimisticToolCallId && !isExpiredOnServer) {
+					// Restore the live question card when there was no optimistic tool row
+					// (e.g. dismissQuestion cancellation), so transient network errors never
+					// hide the card while the backend keeps holding the session queue.
+					this.pendingQuestion = pending;
+					this.answeredQuestionIds.delete(questionId);
 				}
 				if (optimisticToolCallId && this.optimisticQuestionToolIds.has(optimisticToolCallId)) {
 					this.optimisticQuestionToolIds.delete(optimisticToolCallId);

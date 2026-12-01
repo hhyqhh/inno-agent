@@ -20,6 +20,7 @@ import { questionBridge, type QuestionBridgeResult } from "../../agent/question-
 import { permissionBridge, type PermissionDecision } from "../../agent/permission-bridge.js";
 import {
 	hasCompleteTurnAfterBaseline,
+	resolveTurnAssistantIndex,
 	streamRegistry,
 	type SessionStreamState,
 	type StreamPersistence,
@@ -578,6 +579,12 @@ export async function handleChatRoutes(
 			"X-Accel-Buffering": "no",
 		});
 		let ended = false;
+		let unsub: () => void = () => {};
+		const cleanupEvents = () => {
+			ended = true;
+			clearInterval(eventsHeartbeat);
+			unsub();
+		};
 		const eventsHeartbeat = setInterval(() => {
 			if (!ended) {
 				try {
@@ -585,6 +592,7 @@ export async function handleChatRoutes(
 					logger.debug({ sessionId }, "SSE event replay heartbeat sent");
 				} catch (err) {
 					logger.warn({ sessionId, err }, "SSE event replay heartbeat write failed");
+					cleanupEvents();
 				}
 			}
 		}, 15_000);
@@ -595,17 +603,12 @@ export async function handleChatRoutes(
 			res.write("data: [DONE]\n\n");
 			res.end();
 		};
-		const unsub = streamRegistry.subscribe(state, after, (envelope) => {
+		unsub = streamRegistry.subscribe(state, after, (envelope) => {
 			if (ended) return;
 			res.write(`data: ${JSON.stringify(envelope)}\n\n`);
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
 		if (state.terminalEventPublished && !ended) finishResponse();
-		const cleanupEvents = () => {
-			ended = true;
-			clearInterval(eventsHeartbeat);
-			unsub();
-		};
 		res.on("close", cleanupEvents);
 		res.on("error", cleanupEvents);
 		return true;
@@ -751,6 +754,12 @@ export async function handleChatRoutes(
 
 		let disconnected = false;
 		let responseEnded = false;
+		let unsubscribeResponse: () => void = () => {};
+		const cleanupStreamResponse = () => {
+			disconnected = true;
+			clearInterval(heartbeatInterval);
+			unsubscribeResponse();
+		};
 
 		const heartbeatInterval = setInterval(() => {
 			if (!disconnected && !responseEnded) {
@@ -759,6 +768,7 @@ export async function handleChatRoutes(
 					logger.debug({ sessionId: requestedSessionId, turnId: state.turnId }, "SSE heartbeat sent");
 				} catch (err) {
 					logger.warn({ sessionId: requestedSessionId, turnId: state.turnId, err }, "SSE heartbeat write failed");
+					cleanupStreamResponse();
 				}
 			}
 		}, 15_000);
@@ -769,16 +779,11 @@ export async function handleChatRoutes(
 			res.write("data: [DONE]\n\n");
 			res.end();
 		};
-		const unsubscribeResponse = streamRegistry.subscribe(state, 0, (envelope) => {
+		unsubscribeResponse = streamRegistry.subscribe(state, 0, (envelope) => {
 			if (disconnected || responseEnded) return;
 			res.write(`data: ${JSON.stringify(envelope)}\n\n`);
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
-		const cleanupStreamResponse = () => {
-			disconnected = true;
-			clearInterval(heartbeatInterval);
-			unsubscribeResponse();
-		};
 		res.on("close", cleanupStreamResponse);
 		res.on("error", cleanupStreamResponse);
 
@@ -874,7 +879,22 @@ export async function handleChatRoutes(
 				token: state.turnId,
 				shouldStart: () => !state.cancelRequested,
 				isCancellationRequested: () => state.cancelRequested,
-				onStart: () => {
+				onStart: async () => {
+					// Refresh the baseline once this turn actually acquires the session slot,
+					// so messages written while queued (e.g. channel/scheduler/non-streaming)
+					// do not skew persistence checks or trace attribution.
+					try {
+						const freshBaseline = await readSessionBaselineAsync({
+							parseSessionFile,
+							parseSessionSummaryAsync,
+							sessionRevision,
+							sessionRevisionAsync,
+						}, targetSessionPath);
+						state.baselineMessageCount = freshBaseline.messageCount;
+						state.baselineSessionRevision = freshBaseline.revision;
+					} catch (err) {
+						logger.warn({ err, sessionId: state.sessionId, turnId: state.turnId }, "failed to refresh session baseline on turn start");
+					}
 					streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "running" });
 					const traceSkills = loadedSkillsForTrace(streamWorkspaceRoot);
 					streamRegistry.publishStreamEvent(state, {
@@ -962,7 +982,9 @@ export async function handleChatRoutes(
 					if (persistence.persisted && state.history.length > 0) {
 						try {
 							const persistedMessages = parsedAfterTurn?.messages ?? [];
-							const assistantIndex = manualCompaction ? persistedMessages.length - 1 : state.baselineMessageCount + 1;
+							const assistantIndex = manualCompaction
+								? persistedMessages.length - 1
+								: resolveTurnAssistantIndex(persistedMessages, state.baselineMessageCount);
 							const assistantMessage = persistedMessages[assistantIndex];
 							recordSessionTrace(dataDir, state.sessionId, {
 								assistantIndex,
@@ -989,6 +1011,11 @@ export async function handleChatRoutes(
 						questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
 					} catch {
 						// Continue to the unique terminal event even if question cleanup fails.
+					}
+					try {
+						permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
+					} catch {
+						// Continue to the unique terminal event even if permission cleanup fails.
 					}
 					try {
 						closeWorkspaceChangeMonitor();

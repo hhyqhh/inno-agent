@@ -985,4 +985,70 @@ describe("ChatStore stream ownership", () => {
 		expect(store.messages[2]?.entryId).toBe("e3");
 		expect(store.messages[3]?.entryId).toBe("e4");
 	});
+
+	it("restores the live question card if dismissQuestion fails with a transient error", async () => {
+		let releaseStream!: () => void;
+		const streamGate = new Promise<void>((resolve) => { releaseStream = resolve; });
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, {
+				type: "question",
+				questionId: "q-live-1",
+				params: { questions: [{ question: "Continue?", header: "Confirm", options: [] }] },
+			});
+			await streamGate;
+			yield envelope(3, { type: "aborted", message: "done", persisted: false });
+		});
+		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
+
+		const store = new ChatStoreImpl();
+		const sending = store.send("ask", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("q-live-1"));
+
+		await store.dismissQuestion("q-live-1");
+		expect(store.pendingQuestion?.questionId).toBe("q-live-1");
+		expect(store.streamingError).toBe("network down");
+
+		// Retrying cancel after recovery succeeds.
+		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true });
+		await store.dismissQuestion("q-live-1");
+		expect(store.pendingQuestion).toBeNull();
+
+		releaseStream();
+		await sending;
+	});
+
+	it("aborts the previous stream and prevents concurrent reconnect loops on handleAppResume", async () => {
+		const capturedSignals: AbortSignal[] = [];
+		mocks.streamChat.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+			if (signal) capturedSignals.push(signal);
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "hi" });
+			await new Promise<void>((resolve) => {
+				signal?.addEventListener("abort", () => resolve(), { once: true });
+			});
+		});
+		let resolveStatus!: (value: ReturnType<typeof activeSnapshot>) => void;
+		mocks.getChatStatus.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+		mocks.getChatStatus.mockResolvedValue(activeSnapshot());
+		mocks.streamSessionEvents.mockImplementation(async function* () {
+			yield envelope(3, { type: "aborted", message: "stopped", persisted: false });
+		});
+
+		const store = new ChatStoreImpl();
+		const sending = store.send("slow turn", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.streamingText).toBe("hi"));
+
+		// Force the stream to look stale on resume and trigger two overlapping resumes.
+		(store as unknown as { lastStreamActivityAt: number }).lastStreamActivityAt = Date.now() - 60_000;
+		const resume1 = store.handleAppResume();
+		const resume2 = store.handleAppResume();
+
+		expect(capturedSignals[0].aborted).toBe(true);
+		expect(mocks.getChatStatus).toHaveBeenCalledTimes(1);
+
+		resolveStatus(activeSnapshot());
+		await Promise.all([resume1, resume2, sending]);
+		expect(mocks.streamSessionEvents).toHaveBeenCalledTimes(1);
+	});
 });

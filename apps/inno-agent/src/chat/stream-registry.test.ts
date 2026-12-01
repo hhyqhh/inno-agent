@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasCompleteTurnAfterBaseline, StreamRegistry } from "./stream-registry.js";
+import { hasCompleteTurnAfterBaseline, resolveTurnAssistantIndex, StreamRegistry } from "./stream-registry.js";
 
 function create(registry: StreamRegistry, sessionId = "session.jsonl") {
 	return registry.createTurn({
@@ -179,10 +179,20 @@ describe("turn persistence confirmation", () => {
 			{ role: "assistant" },
 		], 2)).toBe(false);
 	});
+
+	it("targets the final assistant after auto-retry instead of hardcoded baseline + 1", () => {
+		expect(resolveTurnAssistantIndex([
+			{ role: "user" },
+			{ role: "assistant" },
+			{ role: "user" },
+			{ role: "assistant" }, // errored first attempt
+			{ role: "assistant" }, // successful retry
+		], 2)).toBe(4);
+	});
 });
 
 describe("StreamRegistry history bounds", () => {
-	it("coalesces long delta runs once history exceeds the event cap while preserving content", () => {
+	it("coalesces older delta runs while keeping a raw tail so recent reconnect cursors never duplicate text", () => {
 		const registry = new StreamRegistry();
 		const state = registry.createTurn({
 			sessionId: "s-long.jsonl",
@@ -196,13 +206,25 @@ describe("StreamRegistry history bounds", () => {
 		registry.publishStreamEvent(state, { type: "stream_state", status: "queued" });
 		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
 		for (let i = 0; i < 8_050; i++) {
-			registry.publishStreamEvent(state, { type: "text_delta", delta: "a" });
+			registry.publishStreamEvent(state, { type: "text_delta", delta: "a", contentIndex: i < 4_000 ? 0 : 1 });
 		}
-		expect(state.history.length).toBeLessThan(100);
+		expect(state.history.length).toBeLessThan(1_200);
 		const replayedText = state.history
 			.filter((item) => item.event.type === "text_delta")
 			.map((item) => String(item.event.delta ?? ""))
 			.join("");
 		expect(replayedText.length).toBe(8_050);
+
+		// Deltas with different contentIndex values must not merge across blocks.
+		const mergedBlocks = state.history.filter((item) => item.event.type === "text_delta" && String(item.event.delta).length > 1);
+		expect(new Set(mergedBlocks.map((item) => item.event.contentIndex))).toEqual(new Set([0, 1]));
+
+		// Reconnecting from a recent cursor inside the raw tail must replay only unseen deltas.
+		const tailReplay: string[] = [];
+		const cursor = state.lastEventId - 150;
+		registry.subscribe(state, cursor, (env) => {
+			if (env.event.type === "text_delta") tailReplay.push(String(env.event.delta ?? ""));
+		})();
+		expect(tailReplay.join("").length).toBe(150);
 	});
 });

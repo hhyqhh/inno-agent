@@ -451,7 +451,32 @@ export class StreamRegistry {
 
 export const streamRegistry = new StreamRegistry();
 
+/**
+ * Locate the final assistant message belonging to the turn that started after
+ * `baselineMessageCount`. When auto-retry emits an errored assistant message
+ * followed by a successful retry, this targets the final assistant entry
+ * instead of hardcoding `baselineMessageCount + 1`.
+ */
+export function resolveTurnAssistantIndex(
+	messages: ReadonlyArray<{ role: string }>,
+	baselineMessageCount: number,
+): number {
+	const safeBaseline = Math.max(0, baselineMessageCount);
+	let lastUserIdx = -1;
+	for (let i = safeBaseline; i < messages.length; i++) {
+		if (messages[i].role === "user") lastUserIdx = i;
+	}
+	const searchStart = lastUserIdx >= 0 ? lastUserIdx + 1 : safeBaseline;
+	for (let i = messages.length - 1; i >= searchStart; i--) {
+		if (messages[i].role === "assistant") return i;
+	}
+	return safeBaseline + 1;
+}
+
 const MAX_STREAM_HISTORY_EVENTS = 8_000;
+// Keep a raw tail window unmerged so recent reconnect cursors (`after`) never
+// land inside a coalesced delta block and replay already-applied text.
+const PRESERVE_RAW_TAIL_EVENTS = 1_000;
 const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
 	text_delta: "delta",
 	thinking_delta: "delta",
@@ -459,17 +484,21 @@ const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
 
 /**
  * Keep per-turn event history bounded on very long streaming turns by
- * coalescing runs of consecutive text/thinking deltas (preserving the latest
- * eventId for `after` replay cursors) and trimming oldest entries if needed.
+ * coalescing runs of consecutive same-contentIndex text/thinking deltas in the
+ * older prefix (leaving a raw tail intact for `after` replay cursors) and
+ * trimming oldest entries if needed.
  */
 function trimStreamHistory(state: SessionStreamState): void {
 	if (state.history.length <= MAX_STREAM_HISTORY_EVENTS) return;
+	const splitAt = Math.max(0, state.history.length - PRESERVE_RAW_TAIL_EVENTS);
 	const compacted: StreamEventEnvelope[] = [];
-	for (const item of state.history) {
+	for (let i = 0; i < splitAt; i++) {
+		const item = state.history[i];
 		const field = MERGEABLE_DELTA_FIELDS[item.event.type];
 		const prev = compacted[compacted.length - 1];
 		if (
 			field && prev && prev.event.type === item.event.type
+			&& prev.event.contentIndex === item.event.contentIndex
 			&& typeof prev.event[field] === "string"
 			&& typeof item.event[field] === "string"
 		) {
@@ -479,6 +508,9 @@ function trimStreamHistory(state: SessionStreamState): void {
 			continue;
 		}
 		compacted.push(item);
+	}
+	for (let i = splitAt; i < state.history.length; i++) {
+		compacted.push(state.history[i]);
 	}
 	if (compacted.length > MAX_STREAM_HISTORY_EVENTS) {
 		state.history = compacted.slice(-MAX_STREAM_HISTORY_EVENTS);

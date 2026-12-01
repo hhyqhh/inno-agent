@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	clearSessionAgentCommands,
 	mergeSessionAgentCommands,
@@ -18,9 +19,11 @@ describe("Agent command sidecar store", () => {
 		resetAgentCommandStoreForTests();
 	});
 
-	afterEach(() => {
-		rmSync(dataDir, { recursive: true, force: true });
+	afterEach(async () => {
 		resetAgentCommandStoreForTests();
+		// Drain async scheduleJsonWrite calls before removing the temporary directory.
+		await flushAllJsonWrites();
+		rmSync(dataDir, { recursive: true, force: true });
 	});
 
 	it("restores expanded Agent commands to their original text FIFO", () => {

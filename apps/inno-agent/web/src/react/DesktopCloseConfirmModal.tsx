@@ -25,9 +25,14 @@ export function DesktopCloseConfirmModal() {
 
 	const respond = useCallback((action: CloseAction) => {
 		setOpen(false);
-		window.innoDesktop?.respondCloseRequest?.(action, remember);
+		const pending = window.innoDesktop?.respondCloseRequest?.(action, remember);
 		if (remember && action === "hide") {
-			void settingsStore.load();
+			// Wait for the main process to finish persisting closeBehavior before reloading settings.
+			if (pending && typeof (pending as PromiseLike<unknown>).then === "function") {
+				void (pending as PromiseLike<unknown>).then(() => settingsStore.load());
+			} else {
+				void settingsStore.load();
+			}
 		}
 	}, [remember]);
 

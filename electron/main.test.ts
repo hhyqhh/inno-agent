@@ -113,6 +113,14 @@ describe("desktop search IPC", () => {
 		expect(localNav.preventDefault).not.toHaveBeenCalled();
 	});
 
+	it("destroys loadingView when mainWindow fails to load or crashes", () => {
+		const main = mocks.windows[0];
+		expect(mocks.views.length).toBeGreaterThan(0);
+		expect(main.contentView.children).toHaveLength(1);
+		main.webContents.emit("did-fail-load");
+		expect(main.contentView.children).toHaveLength(0);
+	});
+
 	it("opens the original file resolved in its owner workspace", async () => {
 		const fetchFile = vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: "/workspace/owner/report.docx" }) }));
 		vi.stubGlobal("fetch", fetchFile);
@@ -389,5 +397,17 @@ describe("desktop preload bridge", () => {
 		const { ipc, api } = bridge();
 		api.notifyStartupReady();
 		expect(ipc.send).toHaveBeenCalledExactlyOnceWith("inno-startup-ready");
+	});
+	it("acknowledges close requests and invokes close responses", async () => {
+		const { ipc, api } = bridge();
+		const onClose = vi.fn();
+		ipc.invoke.mockResolvedValue(undefined);
+		const unsub = api.onCloseRequest(onClose);
+		ipc.emit("inno-close-request");
+		expect(ipc.send).toHaveBeenCalledWith("inno-close-request-ack");
+		expect(onClose).toHaveBeenCalledOnce();
+		await api.respondCloseRequest("hide", true);
+		expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith("inno-close-response", { action: "hide", remember: true });
+		unsub();
 	});
 });

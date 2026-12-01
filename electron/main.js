@@ -77,6 +77,15 @@ let loadingShowFallbackTimer = null;
 let tray = null;
 let isQuitting = false;
 let isCloseDialogOpen = false;
+let closeRequestAckTimer = null;
+const CLOSE_REQUEST_ACK_TIMEOUT_MS = 600;
+
+function clearCloseRequestAckTimer() {
+  if (closeRequestAckTimer) {
+    clearTimeout(closeRequestAckTimer);
+    closeRequestAckTimer = null;
+  }
+}
 let pendingSearchNavigation = null;
 let windowResize = null;
 const STARTUP_MIN_ANIMATION_MS = 1400;
@@ -280,8 +289,9 @@ ipcMain.on("inno-close-dialog-copy", (event, copy) => {
   };
 });
 
-ipcMain.on("inno-close-response", async (event, payload) => {
+async function handleCloseResponse(event, payload) {
   if (!isTrustedMainFrame(event)) return;
+  clearCloseRequestAckTimer();
   isCloseDialogOpen = false;
   if (!payload || typeof payload !== "object") return;
   const { action, remember } = payload;
@@ -293,6 +303,16 @@ ipcMain.on("inno-close-response", async (event, payload) => {
   } else {
     quitApplication();
   }
+}
+
+ipcMain.on("inno-close-request-ack", (event) => {
+  if (!isTrustedMainFrame(event)) return;
+  clearCloseRequestAckTimer();
+});
+
+ipcMain.handle("inno-close-response", handleCloseResponse);
+ipcMain.on("inno-close-response", (event, payload) => {
+  void handleCloseResponse(event, payload);
 });
 
 function isSearchResult(value) {
@@ -596,11 +616,12 @@ function attachLoadingView(win, { deferShow = false } = {}) {
     maybeDismissLoadingView();
   };
 
-  if (deferShow) {
-    loadingShowFallbackTimer = setTimeout(startLoadingPlayback, LOADING_SHOW_FALLBACK_MS);
-  }
+  // Always arm the playback fallback timer (not only when deferShow is true) so
+  // a failed loading.html load on reopen never leaves loadingAnimationReadyAt stuck at 0.
+  loadingShowFallbackTimer = setTimeout(startLoadingPlayback, LOADING_SHOW_FALLBACK_MS);
 
   loadingView.webContents.once("did-finish-load", startLoadingPlayback);
+  loadingView.webContents.once("did-fail-load", startLoadingPlayback);
   void loadingView.webContents.loadFile(join(__dirname, "loading.html"), {
     query: { theme: getStartupTheme(), waitPlay: "1" },
   });
@@ -639,6 +660,7 @@ async function rememberCloseBehavior(closeBehavior) {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ closeBehavior }),
+      signal: AbortSignal.timeout(2_000),
     });
     if (response.ok) return;
     throw new Error(`settings request failed with status ${response.status}`);
@@ -702,17 +724,11 @@ async function selectServerPort() {
   }
 }
 
-async function askCloseBehavior() {
-  if (isCloseDialogOpen || !mainWindow || mainWindow.isDestroyed()) return;
-  isCloseDialogOpen = true;
-
-  if (serverReady && !mainWindow.webContents.isLoading()) {
-    if (!mainWindow.isVisible()) mainWindow.show();
-    mainWindow.focus();
-    mainWindow.webContents.send("inno-close-request");
+async function showNativeCloseDialog() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    isCloseDialogOpen = false;
     return;
   }
-
   try {
     const result = await dialog.showMessageBox(mainWindow, {
       type: "question",
@@ -741,6 +757,29 @@ async function askCloseBehavior() {
   } finally {
     isCloseDialogOpen = false;
   }
+}
+
+async function askCloseBehavior() {
+  if (isCloseDialogOpen || !mainWindow || mainWindow.isDestroyed()) return;
+  isCloseDialogOpen = true;
+
+  // Only delegate to the in-page modal when the main app is visible and ready
+  // (no loadingView covering it). Fall back to the native dialog if the renderer
+  // fails to acknowledge within CLOSE_REQUEST_ACK_TIMEOUT_MS (e.g. crashed/hung/error boundary).
+  if (serverReady && !loadingView && !mainWindow.webContents.isLoading()) {
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+    clearCloseRequestAckTimer();
+    closeRequestAckTimer = setTimeout(() => {
+      closeRequestAckTimer = null;
+      if (!isCloseDialogOpen) return;
+      void showNativeCloseDialog();
+    }, CLOSE_REQUEST_ACK_TIMEOUT_MS);
+    mainWindow.webContents.send("inno-close-request");
+    return;
+  }
+
+  await showNativeCloseDialog();
 }
 
 function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) {
@@ -779,8 +818,20 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
   });
   mainWindow.on("blur", () => { windowResize = null; });
   mainWindow.on("maximize", () => { windowResize = null; });
-  mainWindow.webContents.on("render-process-gone", () => { windowResize = null; });
-  mainWindow.webContents.on("did-start-loading", () => { windowResize = null; });
+  mainWindow.webContents.on("render-process-gone", () => {
+    windowResize = null;
+    isCloseDialogOpen = false;
+    clearCloseRequestAckTimer();
+    destroyLoadingView();
+  });
+  mainWindow.webContents.on("did-start-loading", () => {
+    windowResize = null;
+    isCloseDialogOpen = false;
+    clearCloseRequestAckTimer();
+  });
+  mainWindow.webContents.on("did-fail-load", () => {
+    if (loadingView) destroyLoadingView();
+  });
   mainWindow.on("leave-full-screen", () => {
     if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send("inno-full-screen-change", false);
   });
@@ -843,6 +894,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
   });
   mainWindow.on("closed", () => {
     destroyLoadingView();
+    clearCloseRequestAckTimer();
     isCloseDialogOpen = false;
     windowResize = null;
     mainWindow = null;
@@ -885,7 +937,11 @@ async function startServer(onReady) {
   const reportFailure = (message) => {
     if (failureReported || isQuitting) return;
     failureReported = true;
-    if (poll) clearInterval(poll);
+    if (poll) {
+      clearInterval(poll);
+      poll = null;
+    }
+    destroyLoadingView();
     const output = serverOutput.trim();
     const detail = output
       ? `${message}\n\n后端输出：\n${output}\n\n日志目录：${join(innoHome, "data", "log")}`
@@ -941,6 +997,8 @@ async function startServer(onReady) {
       reportFailure(`服务器进程以代码 ${code} 退出。`);
     } else if (signal) {
       reportFailure(`服务器进程被信号 ${signal} 终止。`);
+    } else if (!serverReady) {
+      reportFailure("服务器进程在就绪前意外退出。");
     }
   });
 
@@ -957,6 +1015,7 @@ async function startServer(onReady) {
     } catch { /* 还未就绪 */ }
     elapsed += 500;
     if (elapsed >= 30000) {
+      serverProcess?.kill();
       reportFailure("后端服务在 30 秒内未能就绪。");
     }
   }, 500);
@@ -1001,6 +1060,16 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  clearCloseRequestAckTimer();
   destroyLoadingView();
-  serverProcess?.kill();
+  const proc = serverProcess;
+  if (proc && proc.exitCode === null && !proc.killed) {
+    proc.kill();
+    const forceKillTimer = setTimeout(() => {
+      try {
+        if (proc.exitCode === null) proc.kill("SIGKILL");
+      } catch { /* process already exited */ }
+    }, 1_500);
+    forceKillTimer.unref?.();
+  }
 });

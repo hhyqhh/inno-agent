@@ -57,4 +57,19 @@ describe("DesktopCloseConfirmModal", () => {
 		expect(respondCloseRequest).toHaveBeenCalledWith("cancel", false);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
+
+	it("waits for an async respondCloseRequest to settle before reloading settings", async () => {
+		let finishSave!: () => void;
+		respondCloseRequest.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+		render(<DesktopCloseConfirmModal />);
+
+		act(() => { closeListener?.(); });
+		fireEvent.click(screen.getByRole("checkbox"));
+		fireEvent.click(screen.getByRole("button", { name: "desktop.closeDialog.buttons.hide" }));
+
+		expect(settingsStore.load).not.toHaveBeenCalled();
+		finishSave();
+		await act(async () => { await Promise.resolve(); });
+		expect(settingsStore.load).toHaveBeenCalledOnce();
+	});
 });

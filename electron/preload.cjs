@@ -113,13 +113,18 @@ contextBridge.exposeInMainWorld("innoDesktop", {
   },
   onCloseRequest(callback) {
     if (typeof callback !== "function") return () => {};
-    const listener = () => callback();
+    const listener = () => {
+      // Acknowledge receipt so the main process knows the renderer modal is alive
+      // and does not fall back to the native close dialog.
+      ipcRenderer.send("inno-close-request-ack");
+      callback();
+    };
     ipcRenderer.on("inno-close-request", listener);
     return () => ipcRenderer.removeListener("inno-close-request", listener);
   },
   respondCloseRequest(action, remember) {
-    if (!["hide", "quit", "cancel"].includes(action) || typeof remember !== "boolean") return;
-    ipcRenderer.send("inno-close-response", { action, remember });
+    if (!["hide", "quit", "cancel"].includes(action) || typeof remember !== "boolean") return Promise.resolve();
+    return ipcRenderer.invoke("inno-close-response", { action, remember });
   },
   notifyStartupReady() {
     ipcRenderer.send("inno-startup-ready");

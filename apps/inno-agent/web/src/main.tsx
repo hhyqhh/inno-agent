@@ -5,11 +5,18 @@ import "./stores/theme-store.js";
 // Register <markdown-block> explicitly — QuestionDialog depends on it.
 import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
 
-import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
+import { Component, StrictMode, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./react/App.js";
 import { TooltipProvider } from "./react/ui/index.js";
 import { recoverFromDynamicImportError } from "./utils/dynamic-import-recovery.js";
+
+function StartupReadyNotifier() {
+	useEffect(() => {
+		window.dispatchEvent(new Event("inno-react-startup-ready"));
+	}, []);
+	return null;
+}
 
 interface AppErrorBoundaryState {
 	error: Error | null;
@@ -58,6 +65,7 @@ if (!rootEl) throw new Error("Missing #root element");
 createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
+			<StartupReadyNotifier />
 			<TooltipProvider delayDuration={450} skipDelayDuration={250}>
 				<App />
 			</TooltipProvider>

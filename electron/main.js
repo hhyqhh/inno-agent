@@ -1,6 +1,6 @@
 import { listFileApplications, openFileInApplication } from "./open-with.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
-import { app, BrowserWindow, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
+import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
@@ -64,13 +64,25 @@ function ensureConfig() {
 // ── 全局状态 ──────────────────────────────────────────────────────────────────
 let mainWindow = null;
 let searchWindow = null;
-let loadingWindow = null;
+let loadingView = null;
 let serverProcess = null;
+let serverReady = false;
+let mainAppReady = false;
+let loadingAnimationReadyAt = 0;
+let loadingExitStarted = false;
+let loadingDelayTimer = null;
+let loadingExitTimer = null;
+let loadingFallbackTimer = null;
+let loadingShowFallbackTimer = null;
 let tray = null;
 let isQuitting = false;
 let isCloseDialogOpen = false;
 let pendingSearchNavigation = null;
 let windowResize = null;
+const STARTUP_MIN_ANIMATION_MS = 1400;
+const LOADING_EXIT_DURATION_MS = 340;
+const LOADING_FALLBACK_TIMEOUT_MS = 4500;
+const LOADING_SHOW_FALLBACK_MS = 850;
 
 // Native resize borders are very narrow. The renderer's transparent inner
 // hit strip forwards gestures here; it never owns or supplies window bounds.
@@ -408,19 +420,166 @@ ipcMain.handle("inno-window-width-capacity", (event, side) => {
   return Math.max(0, Math.min(MAX_WINDOW_EXPANSION, Math.floor(capacity)));
 });
 
-// ── Loading 窗口（服务启动期间显示） ────────────────────────────────────────
-function openLoadingWindow() {
-  loadingWindow = new BrowserWindow({
-    width: 400,
-    height: 280,
-    resizable: false,
-    frame: false,
-    backgroundColor: "#0f1117",
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
-  });
-  loadingWindow.loadFile(join(__dirname, "loading.html"));
-  loadingWindow.on("closed", () => { loadingWindow = null; });
+// ── 启动主题与覆盖层无缝交接 ──────────────────────────────────────────────────
+function syncThemeFromConfig() {
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf-8"));
+    const theme = raw?.ui?.theme;
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      nativeTheme.themeSource = theme;
+      syncWindowBackgrounds();
+    }
+  } catch { /* 配置未就绪或损坏时保持默认 light */ }
 }
+
+function getStartupTheme() {
+  return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+}
+
+function syncLoadingViewBounds() {
+  if (!mainWindow || mainWindow.isDestroyed() || !loadingView) return;
+  const { width, height } = mainWindow.getContentBounds();
+  loadingView.setBounds({ x: 0, y: 0, width, height });
+}
+
+function clearLoadingTimers() {
+  if (loadingDelayTimer) {
+    clearTimeout(loadingDelayTimer);
+    loadingDelayTimer = null;
+  }
+  if (loadingExitTimer) {
+    clearTimeout(loadingExitTimer);
+    loadingExitTimer = null;
+  }
+  if (loadingFallbackTimer) {
+    clearTimeout(loadingFallbackTimer);
+    loadingFallbackTimer = null;
+  }
+  if (loadingShowFallbackTimer) {
+    clearTimeout(loadingShowFallbackTimer);
+    loadingShowFallbackTimer = null;
+  }
+}
+
+function destroyLoadingView() {
+  clearLoadingTimers();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.removeListener("resize", syncLoadingViewBounds);
+    if (loadingView) {
+      try {
+        mainWindow.contentView?.removeChildView?.(loadingView);
+      } catch { /* ignore */ }
+    }
+  }
+  if (loadingView) {
+    try {
+      loadingView.webContents?.close?.();
+    } catch { /* ignore */ }
+    loadingView = null;
+  }
+  loadingAnimationReadyAt = 0;
+  loadingExitStarted = false;
+}
+
+function maybeDismissLoadingView() {
+  if (!loadingView || loadingExitStarted || loadingAnimationReadyAt === 0 || !mainAppReady) return;
+  const remaining = loadingAnimationReadyAt - Date.now();
+  if (remaining > 0) {
+    if (!loadingDelayTimer) {
+      loadingDelayTimer = setTimeout(() => {
+        loadingDelayTimer = null;
+        maybeDismissLoadingView();
+      }, remaining);
+    }
+    return;
+  }
+  loadingExitStarted = true;
+  if (loadingFallbackTimer) {
+    clearTimeout(loadingFallbackTimer);
+    loadingFallbackTimer = null;
+  }
+  try {
+    void loadingView.webContents?.executeJavaScript?.("window.__innoStartExit?.()")?.catch?.(() => {});
+  } catch { /* ignore */ }
+  loadingExitTimer = setTimeout(() => {
+    destroyLoadingView();
+  }, LOADING_EXIT_DURATION_MS);
+}
+
+function scheduleLoadingFallback() {
+  if (!loadingView || loadingExitStarted || loadingFallbackTimer) return;
+  loadingFallbackTimer = setTimeout(() => {
+    loadingFallbackTimer = null;
+    mainAppReady = true;
+    maybeDismissLoadingView();
+  }, LOADING_FALLBACK_TIMEOUT_MS);
+}
+
+function attachLoadingView(win, { deferShow = false } = {}) {
+  if (typeof WebContentsView !== "function" || !win?.contentView?.addChildView) {
+    return false;
+  }
+  destroyLoadingView();
+  mainAppReady = false;
+  loadingAnimationReadyAt = 0;
+  loadingExitStarted = false;
+
+  loadingView = new WebContentsView({
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  loadingView.setBackgroundColor("#00000000");
+  win.contentView.addChildView(loadingView);
+  syncLoadingViewBounds();
+  win.on("resize", syncLoadingViewBounds);
+
+  let startedPlay = false;
+  const startLoadingPlayback = () => {
+    if (startedPlay || isQuitting || win.isDestroyed() || !loadingView) return;
+    startedPlay = true;
+    if (loadingShowFallbackTimer) {
+      clearTimeout(loadingShowFallbackTimer);
+      loadingShowFallbackTimer = null;
+    }
+    if (deferShow && !win.isVisible()) {
+      win.show();
+    }
+    try {
+      void loadingView.webContents?.executeJavaScript?.("window.__innoPlayStartup?.()")?.catch?.(() => {});
+    } catch { /* ignore */ }
+    // 窗口已 show 且显式触发播放后才开始计满动画时长，杜绝冷启动预热吞掉首帧
+    loadingAnimationReadyAt = Date.now() + STARTUP_MIN_ANIMATION_MS;
+    maybeDismissLoadingView();
+  };
+
+  if (deferShow) {
+    loadingShowFallbackTimer = setTimeout(startLoadingPlayback, LOADING_SHOW_FALLBACK_MS);
+  }
+
+  loadingView.webContents.once("did-finish-load", startLoadingPlayback);
+  void loadingView.webContents.loadFile(join(__dirname, "loading.html"), {
+    query: { theme: getStartupTheme(), waitPlay: "1" },
+  });
+  return true;
+}
+
+function loadMainAppIntoWindow() {
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+  const appUrl = new URL(`http://localhost:${serverPort}/`);
+  if (loadingView) {
+    appUrl.searchParams.set("electronShell", "1");
+  }
+  appUrl.searchParams.set("startupTheme", getStartupTheme());
+  mainWindow.loadURL(appUrl.toString());
+}
+
+ipcMain.on("inno-startup-ready", (event) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  mainAppReady = true;
+  maybeDismissLoadingView();
+});
 
 // ── 主窗口 ────────────────────────────────────────────────────────────────────
 function getConfiguredCloseBehavior() {
@@ -505,7 +664,7 @@ async function askCloseBehavior() {
   if (isCloseDialogOpen || !mainWindow || mainWindow.isDestroyed()) return;
   isCloseDialogOpen = true;
 
-  if (!mainWindow.webContents.isLoading()) {
+  if (serverReady && !mainWindow.webContents.isLoading()) {
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
     mainWindow.webContents.send("inno-close-request");
@@ -542,12 +701,16 @@ async function askCloseBehavior() {
   }
 }
 
-function openMainWindow() {
+function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) {
   if (mainWindow) { mainWindow.focus(); return; }
+
+  const canAttachOverlay = showLoadingOverlay && !serverReady
+    && typeof WebContentsView === "function";
 
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
+    show: !(deferShow && canAttachOverlay),
     // Match the 560px chat minimum plus the persistent 52px desktop rail.
     // The old native 800px floor blocked shrinking before renderer layout ran.
     minWidth: 612,
@@ -578,13 +741,25 @@ function openMainWindow() {
     if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send("inno-full-screen-change", false);
   });
 
-  mainWindow.loadURL(`http://localhost:${serverPort}`);
+  if (showLoadingOverlay && !serverReady) {
+    if (!attachLoadingView(mainWindow, { deferShow })) {
+      if (deferShow && !mainWindow.isVisible()) mainWindow.show();
+      mainWindow.loadFile(join(__dirname, "loading.html"), {
+        query: { theme: getStartupTheme() },
+      });
+    }
+  } else {
+    mainWindow.loadURL(`http://localhost:${serverPort}`);
+  }
 
   // Chromium remembers per-origin page zoom. Reset it for the local app so a
   // previous Ctrl +/- does not compound Windows display scaling on restart.
   mainWindow.webContents.on("did-finish-load", () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.setZoomFactor(1);
+    }
+    if (serverReady && loadingView) {
+      scheduleLoadingFallback();
     }
     sendPendingSearchNavigation();
   });
@@ -606,9 +781,6 @@ function openMainWindow() {
     menu.popup({ window: mainWindow });
   });
 
-  // 关闭 loading 窗口
-  loadingWindow?.close();
-
   // 关闭按钮的行为由跨平台设置决定：询问、隐藏窗口或退出应用。
   mainWindow.on("close", (event) => {
     if (isQuitting) return;
@@ -625,7 +797,12 @@ function openMainWindow() {
       quitApplication();
     }
   });
-  mainWindow.on("closed", () => { isCloseDialogOpen = false; windowResize = null; mainWindow = null; });
+  mainWindow.on("closed", () => {
+    destroyLoadingView();
+    isCloseDialogOpen = false;
+    windowResize = null;
+    mainWindow = null;
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Only http(s) may leave the app — file://, smb:// and custom schemes
     // handed to shell.openExternal can trigger OS-level handlers (issue #162).
@@ -643,7 +820,7 @@ function openMainWindow() {
 
 function showMainWindow() {
   if (!mainWindow) {
-    openMainWindow();
+    openMainWindow({ showLoadingOverlay: !serverReady });
     return;
   }
 
@@ -758,8 +935,14 @@ app.whenReady().then(async () => {
   tray.on("click", showMainWindow);
 
   ensureConfig();
-  openLoadingWindow();
-  startServer(() => openMainWindow());
+  syncThemeFromConfig();
+  openMainWindow({ showLoadingOverlay: true, deferShow: true });
+  startServer(() => {
+    serverReady = true;
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
+    loadMainAppIntoWindow();
+  });
 });
 
 app.on("window-all-closed", () => {
@@ -774,5 +957,6 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  destroyLoadingView();
   serverProcess?.kill();
 });

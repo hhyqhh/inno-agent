@@ -128,7 +128,20 @@ function MainApp() {
 		</Tooltip>
 	) : undefined;
 	useEffect(() => {
-		void initializeApp();
+		let cancelled = false;
+		let notified = false;
+		let frameId = 0;
+		const notifyReady = () => {
+			if (cancelled || notified) return;
+			notified = true;
+			window.innoDesktop?.notifyStartupReady?.();
+		};
+		const fallbackTimer = window.setTimeout(notifyReady, 1800);
+		void initializeApp().finally(() => {
+			if (cancelled || notified) return;
+			// 等 store 数据落地后下一帧绘制完成再揭开 Electron 启动遮罩，避免列表二次跳变
+			frameId = window.requestAnimationFrame(() => notifyReady());
+		});
 		const updateNavigation = () => setNavigation(getNavigationAvailability());
 		const onPopState = () => {
 			updateNavigation();
@@ -143,6 +156,9 @@ function MainApp() {
 		initializeNavigationHistory();
 		updateNavigation();
 		return () => {
+			cancelled = true;
+			window.clearTimeout(fallbackTimer);
+			if (frameId) window.cancelAnimationFrame(frameId);
 			window.removeEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
 			window.removeEventListener("popstate", onPopState);
 		};

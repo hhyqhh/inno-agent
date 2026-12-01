@@ -121,4 +121,7 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     if (!["hide", "quit", "cancel"].includes(action) || typeof remember !== "boolean") return;
     ipcRenderer.send("inno-close-response", { action, remember });
   },
+  notifyStartupReady() {
+    ipcRenderer.send("inno-startup-ready");
+  },
 });

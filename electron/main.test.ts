@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	openWith: vi.fn(),
 	reveal: vi.fn(),
 	windows: [] as any[],
+	views: [] as any[],
 	appHandlers: new Map<string, (...args: any[]) => void>(),
 	handlers: new Map<string, (...args: any[]) => unknown>(),
 	listeners: new Map<string, (...args: any[]) => void>(),
@@ -20,18 +21,37 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./open-with.js", () => ({ listFileApplications: mocks.listApps, openFileInApplication: mocks.openWith }));
 vi.mock("electron", async () => {
 	const { EventEmitter } = await import("node:events");
+	class View {
+		webContents = Object.assign(new EventEmitter(), {
+			loadFile: vi.fn(async () => {}),
+			executeJavaScript: vi.fn(async () => undefined),
+			close: vi.fn(),
+		});
+		bounds = { x: 0, y: 0, width: 0, height: 0 };
+		constructor(public options: any = {}) { mocks.views.push(this); }
+		setBackgroundColor = vi.fn();
+		setBounds = vi.fn((bounds) => { this.bounds = bounds; });
+	}
 	class Window extends EventEmitter {
 		loading = false;
 		webContents = Object.assign(new EventEmitter(), {
 			send: vi.fn(), isLoading: () => this.loading, setZoomFactor: vi.fn(),
 			setWindowOpenHandler: vi.fn(), executeJavaScript: vi.fn(async () => "dark"),
 		});
+		contentView = {
+			children: [] as any[],
+			addChildView: vi.fn((view: any) => { this.contentView.children.push(view); }),
+			removeChildView: vi.fn((view: any) => {
+				this.contentView.children = this.contentView.children.filter((item) => item !== view);
+			}),
+		};
 		constructor(public options: any) { super(); mocks.windows.push(this); }
-		loadURL = vi.fn(); show = vi.fn(); focus = vi.fn(); restore = vi.fn();
-		isDestroyed = () => false; isMinimized = () => false;
+		loadURL = vi.fn(); loadFile = vi.fn(); show = vi.fn(); focus = vi.fn(); restore = vi.fn();
+		isDestroyed = () => false; isMinimized = () => false; isVisible = () => true;
 		isFullScreen = vi.fn(() => false); isMaximized = vi.fn(() => false); isResizable = vi.fn(() => true);
 		bounds = { x: 100, y: 80, width: 1200, height: 800 };
 		getBounds = () => this.bounds;
+		getContentBounds = () => ({ x: 0, y: 0, width: this.bounds.width, height: this.bounds.height });
 		setBounds = vi.fn((bounds) => { this.bounds = bounds; });
 		getMinimumSize = () => [612, 600]; getMaximumSize = () => [0, 0];
 		setBackgroundColor = vi.fn(); close = vi.fn(() => { this.emit("closed"); });
@@ -40,7 +60,7 @@ vi.mock("electron", async () => {
 		app: { getFileIcon: mocks.fileIcon, isPackaged: false, commandLine: { appendSwitch: vi.fn() }, isReady: () => true,
 			whenReady: () => new Promise(() => {}), on: (name: string, fn: (...args: any[]) => void) => mocks.appHandlers.set(name, fn) },
 		nativeTheme: Object.defineProperty(Object.assign(new EventEmitter(), { themeSource: "system" }), "shouldUseDarkColors", { get() { return this.themeSource === "dark" || (this.themeSource === "system" && mocks.systemDark); } }),
-		BrowserWindow: Window, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: {}, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }) },
+		BrowserWindow: Window, WebContentsView: View, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: {}, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }) },
 		ipcMain: {
 			handle: (name: string, fn: (...args: any[]) => unknown) => mocks.handlers.set(name, fn),
 			on: (name: string, fn: (...args: any[]) => void) => mocks.listeners.set(name, fn),
@@ -48,13 +68,13 @@ vi.mock("electron", async () => {
 	};
 });
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const result = { id: "workspace:one", category: "workspace", title: "One", subtitle: "one", snippet: "match", workspaceId: "one" };
 
 describe("desktop search IPC", () => {
 	beforeEach(async () => {
-		vi.resetModules(); mocks.windows.length = 0;
+		vi.resetModules(); mocks.windows.length = 0; mocks.views.length = 0;
 		mocks.systemDark = true; mocks.cursor = { x: 100, y: 100 }; nativeTheme.removeAllListeners();
 		mocks.openPath.mockReset().mockResolvedValue("");
 		mocks.listApps.mockReset().mockResolvedValue([{ id: "/Applications/Word.app", name: "Word", isDefault: true }]);
@@ -206,6 +226,41 @@ describe("desktop search IPC", () => {
 		expect(mocks.windows[0].options).toMatchObject({ minWidth: 612, minHeight: 600 });
 	});
 
+	it("opens a single main window with a transparent loading WebContentsView overlay until animation and renderer finish", () => {
+		vi.useFakeTimers();
+		expect(mocks.windows).toHaveLength(1);
+		expect(mocks.views).toHaveLength(1);
+		const main = mocks.windows[0];
+		const loadingView = mocks.views[0];
+		expect(main.options).toMatchObject({ width: 1200, height: 800 });
+		expect(main.contentView.addChildView).toHaveBeenCalledExactlyOnceWith(loadingView);
+		expect(loadingView.setBackgroundColor).toHaveBeenCalledExactlyOnceWith("#00000000");
+		expect(loadingView.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1200, height: 800 });
+		const [filePath, options] = loadingView.webContents.loadFile.mock.calls[0];
+		expect(filePath).toMatch(/loading\.html$/);
+		expect(options).toEqual({ query: { theme: "light", waitPlay: "1" } });
+
+		const notifyReady = mocks.listeners.get("inno-startup-ready")!;
+		// 忽略非主窗口的通知
+		notifyReady({ sender: {} });
+		// 即使主应用在 loadingView did-finish-load 前就 ready，也不得提前移除动画
+		notifyReady({ sender: main.webContents });
+		expect(loadingView.webContents.executeJavaScript).not.toHaveBeenCalled();
+
+		loadingView.webContents.emit("did-finish-load");
+		expect(loadingView.webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith("window.__innoPlayStartup?.()");
+		vi.advanceTimersByTime(1000);
+		expect(loadingView.webContents.executeJavaScript).toHaveBeenCalledTimes(1);
+
+		vi.advanceTimersByTime(400);
+		expect(loadingView.webContents.executeJavaScript).toHaveBeenLastCalledWith("window.__innoStartExit?.()");
+		expect(main.contentView.removeChildView).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(340);
+		expect(main.contentView.removeChildView).toHaveBeenCalledExactlyOnceWith(loadingView);
+		expect(loadingView.webContents.close).toHaveBeenCalledOnce();
+	});
+
 	it("accepts requests only from the main window and reuses the isolated search window", () => {
 		expect(mocks.handlers.get("inno-open-search-window")!({ sender: {} })).toBe(false);
 		const search = openSearch();
@@ -306,5 +361,10 @@ describe("desktop preload bridge", () => {
 		ipc.emit("inno-full-screen-change", {}, true);
 		expect(update).toHaveBeenCalledExactlyOnceWith(true);
 		unsubscribe(); expect(ipc.listenerCount("inno-full-screen-change")).toBe(0);
+	});
+	it("forwards startup readiness notifications to the main process", () => {
+		const { ipc, api } = bridge();
+		api.notifyStartupReady();
+		expect(ipc.send).toHaveBeenCalledExactlyOnceWith("inno-startup-ready");
 	});
 });

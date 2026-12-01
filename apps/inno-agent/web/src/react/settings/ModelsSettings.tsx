@@ -98,11 +98,18 @@ function ModelEditForm({ model, settings, onClose }: {
 		if (!Number.isFinite(contextWindow) || contextWindow <= 0 || !Number.isFinite(maxTokens) || maxTokens <= 0) {
 			return setFormError(t("settings.errors.tokensInvalid"));
 		}
+		const nextModelId = form.modelId.trim();
+		const duplicateId = nextModelId !== model.id
+			&& (provider?.models ?? []).some((m) => m.id === nextModelId);
+		if (duplicateId) {
+			setFormError(t("settings.errors.duplicateModelId", "该提供方下已存在同名模型 ID"));
+			return;
+		}
 		setSaving(true);
 		try {
 			const providerModel: ProviderModel = {
-				id: form.modelId.trim(),
-				name: form.modelName.trim() || form.modelId.trim(),
+				id: nextModelId,
+				name: form.modelName.trim() || nextModelId,
 				reasoning: form.reasoning,
 				thinkingLevel: form.thinkingLevel,
 				// The chat level is owned by the composer slider; keep it across an edit unless reasoning was turned off.

@@ -1,4 +1,5 @@
-import { existsSync, statSync, watch } from "node:fs";
+import { existsSync, watch } from "node:fs";
+import { stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { logger } from "../logger.js";
 import { WORKSPACE_IGNORES } from "../utils/file-helpers.js";
@@ -9,11 +10,13 @@ export interface WorkspaceFileChange {
 }
 
 export interface WorkspaceChangeMonitor {
+	noteToolStart?(): void;
 	noteToolEnd(toolCallId: string, toolName: string): void;
 	close(): void;
 }
 
 const MAX_WORKSPACE_CHANGE_EVENTS = 40;
+const MAX_PENDING_WORKSPACE_CHANGES = 500;
 const WORKSPACE_CHANGE_SETTLE_MS = 80;
 
 /**
@@ -27,44 +30,51 @@ export function createWorkspaceChangeMonitor(
 	if (!rootDir || !existsSync(rootDir)) return null;
 	const root = resolve(rootDir);
 	const pending = new Map<string, "change" | "rename">();
+	let overflowTruncated = false;
 	let context: { toolCallId: string; toolName: string } | null = null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let closed = false;
 
-	const flush = () => {
+	const flushAsync = async () => {
 		if (timer) clearTimeout(timer);
 		timer = null;
 		if (pending.size === 0 || !context) return;
+		const activeContext = context;
 		const entries = Array.from(pending.entries());
+		const wasTruncated = overflowTruncated || entries.length > MAX_WORKSPACE_CHANGE_EVENTS;
 		pending.clear();
+		overflowTruncated = false;
 		const changes: WorkspaceFileChange[] = [];
 		for (const [path, eventType] of entries.slice(0, MAX_WORKSPACE_CHANGE_EVENTS)) {
 			const fullPath = resolve(root, path);
-			if (existsSync(fullPath)) {
-				try {
-					if (!statSync(fullPath).isFile()) continue;
-				} catch {
-					continue;
-				}
+			try {
+				const info = await stat(fullPath);
+				if (!info.isFile()) continue;
 				changes.push({ path, change: eventType === "rename" ? "created" : "modified" });
-			} else {
-				changes.push({ path, change: "deleted" });
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+					changes.push({ path, change: "deleted" });
+				}
 			}
 		}
-		if (changes.length > 0) {
-			publish({
-				type: "workspace_change",
-				...context,
-				changes,
-				truncated: entries.length > MAX_WORKSPACE_CHANGE_EVENTS,
-			});
+		if (changes.length > 0 && !closed) {
+			try {
+				publish({
+					type: "workspace_change",
+					...activeContext,
+					changes,
+					truncated: wasTruncated,
+				});
+			} catch (err) {
+				logger.warn({ err }, "failed to publish workspace_change event");
+			}
 		}
 	};
 
 	const scheduleFlush = () => {
 		if (!context || closed) return;
 		if (timer) clearTimeout(timer);
-		timer = setTimeout(flush, WORKSPACE_CHANGE_SETTLE_MS);
+		timer = setTimeout(() => { void flushAsync(); }, WORKSPACE_CHANGE_SETTLE_MS);
 	};
 
 	let watcher: ReturnType<typeof watch>;
@@ -76,27 +86,53 @@ export function createWorkspaceChangeMonitor(
 			if (!relativePath || relativePath.startsWith("..") || isAbsolute(relativePath)) return;
 			const normalizedPath = relativePath.replaceAll("\\", "/");
 			if (normalizedPath.split("/").some((part) => WORKSPACE_IGNORES.has(part))) return;
-			pending.set(normalizedPath, eventType);
+			if (!pending.has(normalizedPath) && pending.size >= MAX_PENDING_WORKSPACE_CHANGES) {
+				overflowTruncated = true;
+			} else {
+				pending.set(normalizedPath, eventType);
+			}
 			scheduleFlush();
 		});
 	} catch (err) {
-		logger.warn({ err, root }, "workspace file monitoring unavailable");
+		logger.warn({ err }, "workspace file monitoring unavailable");
 		return null;
 	}
 
 	watcher.on("error", (err) => {
-		logger.warn({ err, root }, "workspace file monitor failed");
+		logger.warn({ err }, "workspace file monitor failed");
+		closed = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		try {
+			watcher.close();
+		} catch { /* ignore */ }
 	});
 
 	return {
+		noteToolStart() {
+			// Clear previous tool attribution so changes made by the next tool are not misattributed.
+			context = null;
+		},
 		noteToolEnd(toolCallId, toolName) {
 			context = { toolCallId, toolName };
 			scheduleFlush();
 		},
 		close() {
+			if (closed) return;
 			closed = true;
-			flush();
-			watcher.close();
+			if (timer) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			try {
+				pending.clear();
+			} finally {
+				try {
+					watcher.close();
+				} catch { /* ignore */ }
+			}
 		},
 	};
 }

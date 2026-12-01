@@ -66,7 +66,8 @@ function compactDeltaEvents(events: SessionTraceEvent[]): SessionTraceEvent[] {
 		const prev = out[out.length - 1];
 		const prevField = prev?.event?.type ? DELTA_FIELDS[prev.event.type as string] : undefined;
 		if (
-			field && prev && prevField === field
+			field && prev && prev.event?.type === type && prevField === field
+			&& prev.event?.contentIndex === item.event?.contentIndex
 			&& (type !== "tool_call_delta" || prev.event?.toolCallId === item.event?.toolCallId)
 			&& typeof prev.event?.[prevField!] === "string"
 			&& typeof item.event?.[field] === "string"

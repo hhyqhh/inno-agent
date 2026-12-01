@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 export interface SliderOption<Value extends string> {
 	value: Value;
@@ -63,9 +63,18 @@ export function Slider<Value extends string>({
 	// The thumb holds the dragged position until the committed value arrives,
 	// so it does not snap back while a save is pending.
 	const [preview, setPreview] = useState<Value | null>(null);
+	const wasBusyRef = useRef(busy);
 	useEffect(() => {
 		if (preview !== null && preview === value) setPreview(null);
 	}, [preview, value]);
+	useEffect(() => {
+		// If a save finishes (busy: true -> false) without updating `value`, reset
+		// the optimistic preview so the thumb reflects the persisted stop.
+		if (wasBusyRef.current && !busy && preview !== null && preview !== value) {
+			setPreview(null);
+		}
+		wasBusyRef.current = busy;
+	}, [busy, preview, value]);
 	useEffect(() => {
 		setPreview(null);
 	}, [optionsKey]);
@@ -171,6 +180,7 @@ export function Slider<Value extends string>({
 				}}
 				onPointerUp={(event) => commit(Number(event.currentTarget.value))}
 				onChange={(event) => {
+					if (inert) return;
 					const next = options[Number(event.currentTarget.value)]?.value;
 					if (!next) return;
 					setPreview(next);

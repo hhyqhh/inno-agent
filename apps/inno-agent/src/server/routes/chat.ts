@@ -788,7 +788,13 @@ export async function handleChatRoutes(
 		res.on("error", cleanupStreamResponse);
 
 		let workspaceChangeMonitor: ReturnType<typeof createWorkspaceChangeMonitor> = null;
-		const closeWorkspaceChangeMonitor = () => workspaceChangeMonitor?.close();
+		const closeWorkspaceChangeMonitor = () => {
+			try {
+				workspaceChangeMonitor?.close();
+			} catch (err) {
+				logger.warn({ err }, "failed to close workspace change monitor");
+			}
+		};
 
 		// Track whether the model API surfaced an error this turn. The PI SDK
 		// does NOT throw on model API errors (e.g. HTTP 413 from an over-long
@@ -821,6 +827,7 @@ export async function handleChatRoutes(
 					break;
 				}
 				case "tool_execution_start":
+					workspaceChangeMonitor?.noteToolStart?.();
 					logger.info(
 						{ toolName: event.toolName, toolCallId: event.toolCallId },
 						"tool call started: %s", event.toolName,

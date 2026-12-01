@@ -80,9 +80,10 @@ export async function readWorkspaceTree(
 	dir: string,
 	depth = 0,
 	seen: ReadonlySet<string> = new Set(),
+	resolvedRoot?: string,
 ): Promise<WorkspaceTreeNode[]> {
 	if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
-	const realRoot = canonicalTreeRoot(rootDir);
+	const realRoot = resolvedRoot ?? canonicalTreeRoot(rootDir);
 	let entries: Dirent<string>[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
@@ -118,7 +119,7 @@ export async function readWorkspaceTree(
 			}
 			const withinRoot = isWithin(realRoot, real);
 			node.children = withinRoot && !seen.has(real)
-				? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]))
+				? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]), realRoot)
 				: [];
 		}
 		return node;

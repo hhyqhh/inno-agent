@@ -297,8 +297,8 @@ export async function promptWithNativeImageFallback(
 	} catch (error) {
 		thrownError = error;
 	}
-	let errorMessage = thrownError instanceof Error
-		? thrownError.message
+	let errorMessage = thrownError !== undefined
+		? (thrownError instanceof Error ? thrownError.message : String(thrownError))
 		: lastAssistantError(session);
 
 	if (
@@ -322,8 +322,8 @@ export async function promptWithNativeImageFallback(
 		} catch (error) {
 			thrownError = error;
 		}
-		errorMessage = thrownError instanceof Error
-			? thrownError.message
+		errorMessage = thrownError !== undefined
+			? (thrownError instanceof Error ? thrownError.message : String(thrownError))
 			: lastAssistantError(session);
 		if (!errorMessage) return;
 	}

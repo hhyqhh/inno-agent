@@ -55,7 +55,9 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 		};
 		isolate(document.body);
 		dialog.show();
-		const focusTarget = dialog.querySelector<HTMLElement>("[autofocus], [data-autofocus], button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+		const focusTarget = dialog.querySelector<HTMLElement>(
+			"[autofocus]:not(:disabled), [data-autofocus]:not(:disabled), button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
+		);
 		(focusTarget ?? dialog).focus();
 		const escape = (event: KeyboardEvent) => {
 			if (event.key === "Escape" && !event.defaultPrevented && !Array.from(document.querySelectorAll("dialog[open]")).some((node) => node !== dialog && !node.contains(dialog))) {
@@ -70,9 +72,16 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			if (previousFocus instanceof HTMLElement) focusWithoutTooltip(previousFocus);
 		};
 	}, [scoped]);
+	const backdropPointerDownRef = useRef(false);
 	const dialogElement = <dialog ref={ref} aria-label={label} aria-modal={true} tabIndex={-1} className={className}
 		onCancel={(event) => { event.preventDefault(); onClose(); }}
-		onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+		onPointerDown={(event) => { backdropPointerDownRef.current = event.target === event.currentTarget; }}
+		onClick={(event) => {
+			// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses the dialog.
+			const startedOnBackdrop = backdropPointerDownRef.current;
+			backdropPointerDownRef.current = false;
+			if (event.target === event.currentTarget && (startedOnBackdrop || event.detail === 0)) onClose();
+		}}>
 		{children}
 	</dialog>;
 	return scoped ? dialogElement : createPortal(dialogElement, document.body);

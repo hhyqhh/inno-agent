@@ -553,9 +553,6 @@ export function createInnoExtension(
 			logger.warn(
 				{
 					toolName: event.toolName,
-					requestedPath,
-					resolvedPath: check.resolvedPath,
-					workspaceDir,
 					reason: check.reason,
 				},
 				"blocked file mutation outside active workspace",
@@ -589,8 +586,11 @@ export function createInnoExtension(
 					const text = Array.isArray(event.content)
 						? event.content.map((c) => (c as { text?: string }).text ?? "").join(" ").slice(0, 500)
 						: String(event.content ?? "").slice(0, 500);
+					const inputKeys = event.input && typeof event.input === "object"
+						? Object.keys(event.input as Record<string, unknown>)
+						: undefined;
 					logger.warn(
-						{ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input },
+						{ toolName: event.toolName, toolCallId: event.toolCallId, inputKeys },
 						"Tool call failed: %s — %s",
 						event.toolName,
 						text || "(no error text)",

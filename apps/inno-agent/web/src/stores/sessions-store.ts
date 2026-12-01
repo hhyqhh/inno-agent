@@ -574,6 +574,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		const result = await deleteSession(id);
 		this._messageCache.delete(id);
 		this._pendingQuestionCache.delete(id);
+		chatStore.acknowledgeSessionCompletion?.(id);
 		this.sessions = this.sessions.filter((session) => session.id !== id);
 		if (this.currentSessionId === id) {
 			if (result.newActiveId) {

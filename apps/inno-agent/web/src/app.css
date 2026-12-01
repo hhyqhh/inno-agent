@@ -9,13 +9,6 @@
 @import "remark-github-blockquote-alert/alert.css";
 @import "tailwindcss";
 @import "./themes.css";
-
-@source "../../../../node_modules/streamdown/dist/*.js";
-@source "../../../../node_modules/@streamdown/code/dist/*.js";
-@source "../../../../node_modules/@streamdown/math/dist/*.js";
-@source "../../../../node_modules/@streamdown/mermaid/dist/*.js";
-@source "../../../../node_modules/@streamdown/cjk/dist/*.js";
-
 @import "./styles/base.css";
 @import "./styles/markdown.css";
 @import "./styles/layout.css";
@@ -27,3 +20,9 @@
 @import "./styles/workspace.css";
 @import "./styles/smart-input.css";
 @import "./styles/search.css";
+
+@source "../../../../node_modules/streamdown/dist/*.js";
+@source "../../../../node_modules/@streamdown/code/dist/*.js";
+@source "../../../../node_modules/@streamdown/math/dist/*.js";
+@source "../../../../node_modules/@streamdown/mermaid/dist/*.js";
+@source "../../../../node_modules/@streamdown/cjk/dist/*.js";

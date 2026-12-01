@@ -432,7 +432,18 @@ export async function handleSettingsRoutes(
 		let apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
 		const providerId = typeof body.providerId === "string" ? body.providerId.trim() : "";
 		if ((!apiKey || apiKey.startsWith("****")) && providerId) {
-			apiKey = config.providers?.[providerId]?.apiKey ?? "";
+			const stored = config.providers?.[providerId];
+			// Only reuse the stored secret when probing the same origin, so editing
+			// baseUrl to an untrusted host cannot exfiltrate an existing API key.
+			let sameOrigin = false;
+			if (stored?.baseUrl && baseUrl) {
+				try {
+					sameOrigin = new URL(stored.baseUrl).origin === new URL(baseUrl).origin;
+				} catch {
+					sameOrigin = false;
+				}
+			}
+			if (sameOrigin) apiKey = stored?.apiKey ?? "";
 		}
 		try {
 			const result = await probeProviderModels({ baseUrl, apiKey, api });

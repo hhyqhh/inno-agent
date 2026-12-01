@@ -129,9 +129,15 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 		const snapshot: Hold = { key, node, pointer: event.pointerId, x: event.clientX, y: event.clientY, active: false, timer: 0 };
 		suppressClick.current = false;
 		snapshot.timer = window.setTimeout(() => {
+			try {
+				node.setPointerCapture(snapshot.pointer);
+			} catch {
+				// Pointer may already have been cancelled/released before the 500ms hold fired.
+				clearHold();
+				return;
+			}
 			snapshot.active = true;
 			suppressClick.current = true;
-			node.setPointerCapture(snapshot.pointer);
 			setDrag(key);
 		}, 500);
 		hold.current = snapshot;

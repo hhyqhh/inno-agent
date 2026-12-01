@@ -36,6 +36,12 @@ import {
 	updateSmartCompactPreset,
 } from "../../agent/smart-compact-extension.js";
 import {
+	applyLiteratureReviewSettingsPatch,
+	getLiteratureReviewSettingsView,
+	probeLiteratureReviewConnections,
+	type LiteratureReviewSettingsPatch,
+} from "../../agent/literature-review-config.js";
+import {
 	deleteManagedServer,
 	getMcpOverview,
 	setManagedServerDisabled,
@@ -159,6 +165,9 @@ function buildSafeSettings(config: InnoConfig) {
 		// Enablement lives in Inno config; threshold presets live in the global
 		// Pi file that Smart Compact actually reads.
 		smartCompact: getSmartCompactSettingsView(config),
+		// Overrides the raw config block so embedding/Semantic Scholar secrets
+		// are never exposed by the top-level spread above.
+		literatureReview: getLiteratureReviewSettingsView(config),
 	};
 }
 
@@ -700,6 +709,31 @@ export async function handleSettingsRoutes(
 		save(saveConfig(paths.configPath, config));
 		syncConfig(config);
 		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// --- Literature review settings. Extension registration is restart-scoped;
+	// model and embedding changes therefore take effect on the next restart. ---
+	if (method === "POST" && url === "/api/settings/literature-review/test") {
+		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+		try {
+			json(res, 200, await probeLiteratureReviewConnections(config, body));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
+	if (method === "PUT" && url === "/api/settings/literature-review") {
+		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+		try {
+			const next = applyLiteratureReviewSettingsPatch(config, body);
+			save(saveConfig(paths.configPath, next));
+			syncConfig(config);
+			json(res, 200, getLiteratureReviewSettingsView(config));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
 		return true;
 	}
 

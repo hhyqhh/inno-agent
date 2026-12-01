@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { InnoSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
+import type { InnoSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -90,6 +90,20 @@ export async function saveCodemodeSettings(enabled: boolean): Promise<InnoSettin
 export async function saveSmartCompactSettings(patch: SmartCompactSettingsPatch): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/smart-compact", {
 		method: "PUT",
+		body: JSON.stringify(patch),
+	});
+}
+
+export async function saveLiteratureReviewSettings(patch: LiteratureReviewSettingsPatch): Promise<LiteratureReviewSettings> {
+	return apiFetch<LiteratureReviewSettings>("/api/settings/literature-review", {
+		method: "PUT",
+		body: JSON.stringify(patch),
+	});
+}
+
+export async function probeLiteratureReviewSettings(patch: LiteratureReviewSettingsPatch): Promise<LiteratureReviewProbeResult> {
+	return apiFetch<LiteratureReviewProbeResult>("/api/settings/literature-review/test", {
+		method: "POST",
 		body: JSON.stringify(patch),
 	});
 }

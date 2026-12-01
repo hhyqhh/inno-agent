@@ -47,6 +47,7 @@ Inno Agent 是服务于单个学习者的长期学习伙伴。它把长期学习
 - 🧩 **技能系统 + 内容中心**——从远程 hub(GitHub 仓库或自建 bundle 服务)浏览、导入技能与预设。
 - ✏️ **对话分支编辑**——重新编辑已发送的纯文本 Web 消息，并从该节点重新生成后续对话；旧分支不会进入当前模型上下文。
 - 🔌 **可插拔模型供应商**——任意 `openai-completions` 或 `anthropic-messages` 端点(Anthropic、OpenAI、DeepSeek、Ollama、本地模型),UI 内实时切换。
+- 📚 **文献检索与论文精读(可选)**——多源论文检索、开放获取 PDF、引文追踪与带页码引用的 PDF 问答。复用已配置聊天模型和远程 OpenAI-compatible embedding 服务，不依赖 Ollama。见[配置指南](./docs/LITERATURE_REVIEW.md)。
 - 🌍 **国际化与主题**——中/英文界面,四套主题。
 - 🛡️ **可选系统级沙箱**——通过 [pi-sandbox](https://github.com/carderne/pi-sandbox) 管控 bash/文件操作;可选 `pi-subagents` 子代理。
 - 🖥️ **电脑控制(桌面端)**——桌面应用可通过 [`pi-computer-use`](https://github.com/injaneity/pi-computer-use) 查看并操作本机屏幕(无障碍树优先);服务器部署默认关闭。见[电脑控制](#电脑控制-computer-use)。
@@ -164,6 +165,10 @@ CLI 与 server 都通过 `apps/inno-agent/src/runtime.ts` 解析路径。优先�
   ```
 
 - **线上部署**——保持默认(不设置 `INNO_DESKTOP`)即为关闭。
+
+### 文献检索与论文精读
+
+在 **设置 → 集成 → 文献检索与论文精读** 中启用后，agent 可使用多源论文检索、开放获取下载与论文综述工具。PDF 问答需要配置 OpenAI-compatible embedding 服务；未配置时仍可使用检索和下载，且不会自动安装或调用 Ollama。该集成要求 Node.js 22.19+，保存后重启生效。配置与隐私说明见 [docs/LITERATURE_REVIEW.md](./docs/LITERATURE_REVIEW.md)。
 
 ### 内容中心(Content Hub)
 

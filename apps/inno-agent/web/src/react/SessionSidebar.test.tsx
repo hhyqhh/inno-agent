@@ -21,12 +21,19 @@ vi.mock("./WorkspaceBrowser.js", () => ({
 		</article>
 	),
 }));
+vi.mock("./notebook/NotebookSidebar.js", () => ({
+	NotebookSidebar: ({ onSelectPage }: { onSelectPage?: (path: string) => void }) => (
+		<article aria-label="Sidebar notebook">
+			<button onClick={() => onSelectPage?.("concepts/demo.md")}>Open note</button>
+		</article>
+	),
+}));
 
-function Layout({ onPreviewFile = vi.fn(), onResizingChange }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void }) {
+function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 0 }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void; previewOpenDelay?: number }) {
 	const collapsed = useStoreSnapshot(appStore, () => appStore.sidebarCollapsed);
 	return (
 		<InnoDndProvider>
-			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} chatContent={<div>Chat</div>} />
+			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
 		</InnoDndProvider>
 	);
 }
@@ -80,8 +87,61 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "nav.notebook" }));
 		expect(appStore.page).toBe("notebook");
-		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
+		// Keep the chat/files segment expanded while the pointer stays on the rail
+		// so the clicked notebook button does not jump upward under the cursor.
+		expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		const notebookPanel = container.querySelector("#notebook-sidebar-panel")!;
+		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
+		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
+		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-rail")!);
+		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "nav.skills" }));
+		expect(appStore.page).toBe("skills");
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
+	});
+
+	it("pins the notebook sidebar and overlays chat preview without unmounting the pinned panel", async () => {
+		appStore.page = "skills";
+		const { container } = render(<Layout />);
+		const chatPanel = container.querySelector("#session-sidebar-panel")!;
+		expect(chatPanel.getAttribute("aria-hidden")).toBe("true");
+
+		const notebookButton = screen.getByRole("button", { name: "nav.notebook" });
+		fireEvent.pointerEnter(notebookButton);
+		await screen.findByRole("article", { name: "Sidebar notebook" });
+		const notebookPanel = container.querySelector("#notebook-sidebar-panel")!;
+		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
+		expect(notebookPanel.classList.contains("is-preview")).toBe(true);
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
+
+		fireEvent.click(screen.getByRole("button", { name: "Open note" }));
+		expect(appStore.page).toBe("notebook");
+		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
+
+		// Hovering chat while notebook sidebar is pinned overlays chat preview without hiding notebook panel.
+		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
+		expect(chatPanel.classList.contains("is-preview")).toBe(true);
+		expect(chatPanel.getAttribute("aria-hidden")).toBe("false");
+		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
+
+		act(() => appStore.setSidebarCollapsed(true));
+		fireEvent.pointerEnter(notebookButton);
+		expect(notebookPanel.classList.contains("is-preview")).toBe(true);
+		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
+
+		vi.useFakeTimers();
+		fireEvent.pointerLeave(notebookButton);
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
+		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
+
+		// Double-clicking a collapsed sidebar rail icon expands the sidebar directly.
+		fireEvent.doubleClick(notebookButton);
+		expect(appStore.sidebarCollapsed).toBe(false);
 	});
 
 	it("previews both views on another page and keeps the existing delayed close across the segment and panel", async () => {
@@ -236,7 +296,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("keeps a preview open throughout resizing and resumes delayed closing after release", () => {
-		appStore.page = "notebook";
+		appStore.page = "skills";
 		const { container } = render(<Layout />);
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
@@ -250,7 +310,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		pointer(window, "pointerup", 380);
 		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
-		expect(appStore.page).toBe("notebook");
+		expect(appStore.page).toBe("skills");
 		expect(appStore.sidebarCollapsed).toBe(false);
 	});
 
@@ -749,5 +809,28 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 		expect(container.querySelector('[data-session-id="temp-8"]')).toBeTruthy();
 		expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+	});
+
+	it("indents workspace group sessions while keeping temporary chats and flat sessions view unindented", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		workspacesStore.workspaces = [
+			{ id: "ws-1", name: "Math", relPath: "ws-1", isTemp: false, sessionIds: ["s-ws"], createdAt: timestamp, updatedAt: timestamp },
+		];
+		workspaceStore.activeWorkspaceId = "ws-1";
+		sessionsStore.sessions = [
+			makeSession("s-ws", "Workspace chat", timestamp, { workspaceId: "ws-1" }),
+			makeSession("s-temp", "Temporary chat", timestamp),
+		];
+
+		const { container } = render(<Layout />);
+		const wsCard = container.querySelector('[data-sidebar-list-view="workspaces"] [data-session-id="s-ws"]');
+		const tempCard = container.querySelector('[data-sidebar-list-view="workspaces"] [data-session-id="s-temp"]');
+		expect(wsCard?.closest(".inno-sidebar-group-sessions")).toBeTruthy();
+		expect(tempCard?.closest(".inno-sidebar-group-sessions")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.switchToSessions" }));
+		const flatCard = container.querySelector('[data-sidebar-list-view="sessions"] [data-session-id="s-ws"]');
+		expect(flatCard).toBeTruthy();
+		expect(flatCard?.closest(".inno-sidebar-group-sessions")).toBeNull();
 	});
 });

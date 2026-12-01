@@ -282,6 +282,10 @@
 /* Fit controls to the chat column, not the window. Keep the normal single
    row at the 560px chat minimum; forcing full-width groups there added an
    unnecessary second row. Long model names yield space before controls wrap. */
+.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+	flex-shrink: 0;
+}
+
 .inno-composer--conversation .inno-composer-toolbar > div:last-child {
 	min-width: 0;
 	flex-shrink: 1;
@@ -289,7 +293,7 @@
 
 .inno-composer--conversation .inno-composer-model-trigger {
 	min-width: 0;
-	max-width: clamp(80px, 30cqi, 200px);
+	max-width: 100%;
 	flex-shrink: 1;
 }
 
@@ -310,7 +314,34 @@
 	}
 }
 
+/* Keep the welcome subrow on a single line across narrow desktop widths by
+   tightening spacing and letting workspace/model labels shrink with ellipsis
+   before falling back to wrapping in very tight split panes. */
 @container (max-width: 560px) {
+	.inno-composer-subrow {
+		gap: 6px;
+	}
+
+	.inno-composer-subrow .inno-composer-subrow-control {
+		padding: 0 10px;
+	}
+
+	.inno-composer-subrow > .flex-1 {
+		min-width: 0;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher,
+	.inno-composer-subrow > .inno-composer-model-trigger {
+		min-width: 0;
+		flex-shrink: 1;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher .inno-workspace-switcher-trigger {
+		max-width: 100%;
+	}
+}
+
+@container (max-width: 380px) {
 	.inno-composer-subrow {
 		flex-wrap: wrap;
 	}
@@ -320,8 +351,6 @@
 	}
 
 	.inno-composer-subrow > .inno-composer-model-trigger {
-		min-width: 0;
 		max-width: 100%;
-		margin-left: auto;
 	}
 }

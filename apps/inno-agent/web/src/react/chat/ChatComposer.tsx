@@ -11,7 +11,7 @@ import {
 	Tooltip,
 } from "../ui/index.js";
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { X, ArrowUp, Square, RotateCcw, Image, ScrollText, CornerDownLeft, Plus, HardDriveUpload } from "lucide-react";
+import { X, ArrowUp, Square, RotateCcw, ScrollText, CornerDownLeft, Plus, HardDriveUpload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileName } from "../FileName.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
@@ -421,18 +421,6 @@ export function ChatComposer({
 				<div className="inno-composer-toolbar flex shrink-0 items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-2">
 						{renderAttachMenu()}
-						<IconButton
-							variant="ghost"
-							size="md"
-							shape="pill"
-							className="inno-composer-action"
-							title={modelState.currentModelSupportsNativeImages ? t("chat.attachImage") : t("chat.attachImageViaOcr")}
-							aria-label={modelState.currentModelSupportsNativeImages ? t("chat.attachImage") : t("chat.attachImageViaOcr")}
-							disabled={chatIsSending || isUploading}
-							onClick={() => imageInputRef.current?.click()}
-						>
-							<Image size={16} />
-						</IconButton>
 						{conversationMode ? permissionControl : null}
 					</div>
 					<div className="flex shrink-0 items-center gap-1">

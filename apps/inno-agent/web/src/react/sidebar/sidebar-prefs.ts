@@ -92,15 +92,53 @@ export function readPinnedWorkspaceIds(): string[] {
 	}
 }
 
-export function formatTime(iso: string): string {
+const MINUTE_MS = 60_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
+export function formatTime(
+	iso: string,
+	t?: (key: string, options?: Record<string, unknown>) => string,
+	nowMs = Date.now(),
+): string {
 	try {
 		const date = new Date(iso);
-		const now = new Date();
-		const isToday = date.toDateString() === now.toDateString();
-		if (isToday) {
+		const timestamp = date.getTime();
+		if (Number.isNaN(timestamp)) return iso;
+		const now = new Date(nowMs);
+		if (date.toDateString() === now.toDateString()) {
 			return date.toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 		}
-		return date.toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+		const diffMs = Math.max(0, nowMs - timestamp);
+		if (diffMs < MINUTE_MS) {
+			return t ? t("sidebar.timeJustNow") : "刚刚";
+		}
+		if (diffMs < HOUR_MS) {
+			const count = Math.floor(diffMs / MINUTE_MS);
+			return t ? t("sidebar.timeMinutesAgo", { count }) : `${count}分钟前`;
+		}
+		if (diffMs < DAY_MS) {
+			const count = Math.floor(diffMs / HOUR_MS);
+			return t ? t("sidebar.timeHoursAgo", { count }) : `${count}小时前`;
+		}
+		const count = Math.floor(diffMs / DAY_MS);
+		return t ? t("sidebar.timeDaysAgo", { count }) : `${count}天前`;
+	} catch {
+		return iso;
+	}
+}
+
+export function formatFullTime(iso: string, locale = "zh-CN"): string {
+	try {
+		const date = new Date(iso);
+		if (Number.isNaN(date.getTime())) return iso;
+		return date.toLocaleString(locale, {
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+			hour: "2-digit",
+			minute: "2-digit",
+		});
 	} catch {
 		return iso;
 	}

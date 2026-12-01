@@ -81,7 +81,7 @@ inno-app-shell {
 }
 
 .app-layout--desktop.app-layout--sidebar-collapsed,
-.app-layout--desktop:not(.app-layout--chat) {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) {
 	--sidebar-w: var(--sidebar-rail-w);
 }
 
@@ -140,27 +140,27 @@ inno-app-shell {
 }
 
 /* Feature pages share the desktop shell's outer gutter and panel standards. */
-.app-layout--desktop:not(.app-layout--chat) .inno-feature-page {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-feature-page {
 	background: var(--inno-desktop-base-bg);
 }
 
 /* Let the feature panel's left shadow extend over the icon rail, like the
    desktop chat card. The page surface starts at the rail edge, so only its
    shadow crosses into that area. */
-.app-layout--desktop:not(.app-layout--chat) > .inno-desktop-sidebar {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) > .inno-desktop-sidebar {
 	z-index: auto;
 }
 
-.app-layout--desktop:not(.app-layout--chat) .inno-desktop-sidebar-panel {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-desktop-sidebar-panel {
 	z-index: 5;
 }
 
-.app-layout--desktop:not(.app-layout--chat) > .inno-feature-page {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) > .inno-feature-page {
 	overflow: visible;
 	z-index: 4;
 }
 
-.app-layout--desktop:not(.app-layout--chat) .inno-feature-page-panel {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-feature-page-panel {
 	position: absolute;
 	inset: calc(var(--inno-window-chrome-height) + 2px) 3px 3px 0;
 	box-sizing: border-box;
@@ -170,30 +170,35 @@ inno-app-shell {
 	overflow: hidden;
 }
 
-.app-layout--desktop:not(.app-layout--chat) .inno-feature-page-scroll {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-feature-page-scroll {
 	min-height: 0;
 	flex: 1 1 auto;
 	overflow-y: auto;
 }
 
-/* The session list and conversation share one rounded card. The navigation
+/* The session/notebook list and main content share one rounded card. The navigation
    rail stays outside the card, as in the desktop chat layout reference. */
+.app-layout--desktop.app-layout--notebook,
 .app-layout--desktop.app-layout--chat {
 	--inno-desktop-card-border: var(--inno-border);
 	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2 + 5px);
 }
 
+.app-layout--desktop.app-layout--notebook::before,
 .app-layout--desktop.app-layout--chat::before {
 	display: none;
 }
 
-/* The Electron chat toolbar owns the top 40px across all three columns. */
+/* The Electron toolbar owns the top 40px across all columns. */
+.app-layout--desktop.app-layout--notebook > .inno-desktop-sidebar,
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
 .app-layout--desktop.app-layout--chat > .inno-desktop-sidebar,
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell {
 	top: var(--inno-window-chrome-height);
 }
 
-/* The icon rail stays outside the shared chat card. */
+/* The icon rail stays outside the shared card. */
+.app-layout--desktop.app-layout--notebook > .inno-desktop-sidebar,
 .app-layout--desktop.app-layout--chat > .inno-desktop-sidebar {
 	position: absolute;
 	z-index: auto;
@@ -205,15 +210,18 @@ inno-app-shell {
 	background: transparent;
 }
 
+:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--notebook,
 :root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat {
 	--inno-desktop-card-border: #e5e9f0;
 	--inno-chat-bg: #ffffff;
 }
 
+.app-layout--desktop.app-layout--notebook .inno-sidebar-scope,
 .app-layout--desktop.app-layout--chat .inno-sidebar-scope {
 	border-right: 0;
 }
 
+.app-layout--desktop.app-layout--notebook .inno-sidebar-header,
 .app-layout--desktop.app-layout--chat .inno-sidebar-header {
 	/* The pinned panel starts 4px below the rail. An 8px inset centers the
 	   28px header controls on the rail's first 36px message button. */
@@ -241,26 +249,34 @@ inno-app-shell {
 	user-select: text;
 }
 
-/* Keep the Electron chat in a neutral light palette, scoped so browser and
-   non-chat layouts retain their existing colors. */
-:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-sidebar,
-:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-chat-history {
-    --inno-sidebar-bg: #f8fafd;
-	--inno-sidebar-active: #e8e8e8;
+/* Keep the Electron desktop sidebar & hover preview in one unified neutral light
+   palette across every page (chat, notebook, skills, learner, jobs). */
+:root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar,
+:root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-chat-history {
+	--inno-sidebar-bg: #f8fafd;
+	--inno-sidebar-expanded-bg: #f8fafd;
+	--inno-sidebar-preview-bg: #f8fafd;
+	--inno-sidebar-active: #eaeff7;
 	--inno-surface: #ffffff;
-	--inno-surface-muted: #f2f2f2;
+	--inno-surface-muted: #eef2f8;
 	--inno-surface-raised: #ffffff;
-	--inno-chip-bg: #f2f2f2;
+	--inno-chip-bg: #eef2f8;
 	--inno-border: #e5e9f0;
-    --inno-desktop-rail-bg: #f8fafd;
+	--inno-desktop-rail-bg: #f8fafd;
 }
 
+.app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel,
 .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel {
 	z-index: 2;
 }
 
-:root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel {
-    border-color: var(--inno-desktop-card-border, var(--inno-border));
+.app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel.is-preview,
+.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel.is-preview {
+	z-index: 6;
+}
+
+:root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar-panel {
+	border-color: var(--inno-desktop-card-border, var(--inno-border));
 }
 
 .inno-sidebar-scope .inno-sidebar-workspace-header:hover {
@@ -334,12 +350,10 @@ inno-app-shell {
 	justify-content: space-between;
 	padding: calc(var(--inno-window-chrome-height) + 8px) 8px 10px;
 	background: var(--inno-desktop-rail-bg, var(--inno-sidebar-bg));
+	contain: layout style;
 }
 
-.app-layout--desktop.app-layout--chat .inno-desktop-sidebar-rail {
-	z-index: 0;
-}
-
+.app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-rail,
 .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-rail {
 	inset: 0 auto 0 0;
 	z-index: 0;
@@ -357,6 +371,7 @@ inno-app-shell {
 }
 
 .inno-desktop-sidebar-segment {
+	display: flex;
 	-webkit-app-region: no-drag;
 }
 
@@ -388,7 +403,7 @@ inno-app-shell {
 	justify-content: center;
 	padding: 0;
 	border: 0;
-	border-radius: 10px;
+	border-radius: 999px;
 	background: transparent;
 	color: var(--inno-text-muted);
 	line-height: 0;
@@ -398,9 +413,41 @@ inno-app-shell {
 	transition: background-color 120ms ease, color 120ms ease;
 }
 
-.inno-desktop-sidebar-rail-button:hover,
-.inno-desktop-sidebar-rail-button[aria-current="page"] {
-	background: var(--inno-sidebar-active);
+.inno-desktop-sidebar-rail-button:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-desktop-sidebar-rail-button[aria-current="page"],
+.inno-desktop-sidebar-rail-button[aria-current="page"]:hover {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+/* Accent blue active state for the chat/files rail segment only when chat is the active page. */
+.inno-desktop-sidebar-segment[data-rail-active="true"] .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-desktop-sidebar-segment[data-rail-active="true"] .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"]:hover {
+	color: var(--inno-accent);
+}
+
+.inno-desktop-sidebar-segment[data-rail-active="true"] .inno-ui-segmented-control--rail[data-option-count="1"] .inno-ui-segmented-control__option[aria-checked="true"] {
+	background: var(--inno-accent-soft);
+}
+
+/* When another page is active and chat is not being previewed, mute the chat/files
+   segment indicator so it does not compete with the active page's blue highlight.
+   When hovering to preview chat/files, restore the crisp sliding indicator. */
+.inno-desktop-sidebar-segment:not([data-rail-active="true"]):not([data-rail-preview="true"]) .inno-ui-segmented-control--rail::before {
+	opacity: 0;
+}
+
+.inno-desktop-sidebar-segment:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option,
+.inno-desktop-sidebar-segment:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"] {
+	color: var(--inno-text-muted);
+}
+
+.inno-desktop-sidebar-segment[data-rail-preview="true"]:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-desktop-sidebar-segment:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option:hover:not(:disabled) {
 	color: var(--inno-text);
 }
 
@@ -447,6 +494,7 @@ inno-app-shell {
 	flex: 0 0 calc(var(--sidebar-content-w, 246px) - 2px);
 	width: calc(var(--sidebar-content-w, 246px) - 2px);
 	min-width: calc(var(--sidebar-content-w, 246px) - 2px);
+	transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
 }
 
 .inno-desktop-sidebar-panel.is-visible:not(.is-preview) {
@@ -456,6 +504,7 @@ inno-app-shell {
 	transition-delay: 0s;
 }
 
+.app-layout--desktop.app-layout--notebook.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned,
 .app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned {
 	position: fixed;
 	top: calc(var(--inno-window-chrome-height) + 3px);
@@ -479,11 +528,13 @@ inno-app-shell {
 		visibility 0s linear var(--inno-dur-modal);
 }
 
+.app-layout--desktop.app-layout--notebook.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible,
 .app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible {
 	transition-delay: 0s;
 }
 
-/* On collapse, clip the sidebar surface while the chat grid track grows. */
+/* On collapse, clip the sidebar surface while the main grid track grows. */
+.app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel.is-pinned.is-collapsing,
 .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel.is-pinned.is-collapsing {
 	position: fixed;
 	top: calc(var(--inno-window-chrome-height) + 3px);
@@ -502,7 +553,9 @@ inno-app-shell {
 		border-right-color 120ms ease-out;
 }
 
-/* Fade the preview as one surface, with only a small horizontal drift. */
+/* Fade the preview as one GPU-composited surface, with only a small horizontal
+   drift. Avoid animating geometry/shadow properties so hovering over another
+   rail item overlays smoothly on top of any pinned sidebar without frame drops. */
 .inno-desktop-sidebar-panel.is-preview {
 	position: fixed;
 	inset: calc(var(--inno-window-chrome-height) + 6px) auto 6px calc(var(--sidebar-rail-w, 52px) + 4px);
@@ -514,14 +567,13 @@ inno-app-shell {
 	visibility: hidden;
 	pointer-events: none;
 	transform: translate3d(-8px, 0, 0);
+	will-change: opacity, transform;
+	contain: layout style;
 	transition:
-		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		bottom var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		left var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		opacity var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
 		transform var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
+		background-color 180ms ease,
+		border-color 180ms ease,
 		visibility 0s linear var(--inno-dur-modal);
 }
 
@@ -561,7 +613,8 @@ inno-app-shell {
 }
 
 /* One shell owns the outer clipping and radius. The rail sits beside it while
-   the history pane and chat occupy its two grid tracks. */
+   the sidebar track and main surface occupy its two grid tracks. */
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell {
 	box-sizing: border-box;
 	position: absolute;
@@ -589,8 +642,27 @@ inno-app-shell {
 	width: auto;
 }
 
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-collapsed,
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-collapsed {
 	grid-template-columns: 0 minmax(0, 1fr);
+}
+
+/* While the sidebar grid track animates, keep inner chat/workspace widths
+   locked synchronously to 100% of the 1fr track instead of lagging behind
+   with a second 220ms width transition. */
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-sidebar-grid-transitioning,
+.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-sidebar-grid-transitioning {
+	--inno-workspace-width-duration: 0s;
+}
+
+.inno-desktop-notebook-content {
+	grid-column: 2;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--inno-chat-bg);
 }
 
 .inno-desktop-chat-history {
@@ -700,6 +772,7 @@ inno-app-shell {
 .workspace-resizing .inno-window-chrome-preview-terminal,
 .workspace-resizing .inno-window-chrome-preview-tabs,
 .workspace-resizing .inno-conversation-header-actions,
+.workspace-resizing .app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
 .workspace-resizing .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell,
 .workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header,
 :is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-collapsed) :is(
@@ -978,6 +1051,32 @@ inno-app-shell {
 	user-select: none;
 }
 
+.inno-window-chrome-page-header {
+	position: absolute;
+	inset: 0 0 auto;
+	box-sizing: border-box;
+	height: var(--inno-window-chrome-height);
+	background: var(--inno-window-chrome-bg, var(--inno-desktop-base-bg));
+	pointer-events: none;
+	z-index: 0;
+	-webkit-app-region: drag;
+}
+
+.inno-window-chrome-page-title {
+	margin-left: 8px;
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: var(--inno-window-chrome-control-size);
+	color: var(--inno-text);
+	white-space: nowrap;
+	-webkit-app-region: drag;
+}
+
+.app-layout--desktop.app-layout--notebook .inno-window-chrome-bar {
+	width: auto;
+	min-width: calc(var(--inno-window-chrome-control-size) * 3);
+}
+
 .app-layout--desktop.app-layout--chat .inno-window-chrome-bar {
 	width: calc(var(--inno-window-chrome-control-size) * 3);
 }
@@ -990,7 +1089,7 @@ inno-app-shell {
 	padding-left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 4 + 16px);
 }
 
-.app-layout--desktop:not(.app-layout--chat) .inno-window-chrome-bar {
+.app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-window-chrome-bar {
 	width: calc(var(--inno-window-chrome-control-size) * 2);
 }
 

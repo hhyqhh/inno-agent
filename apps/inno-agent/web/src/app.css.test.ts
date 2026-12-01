@@ -104,9 +104,12 @@ describe("fullscreen preview toolbar layout", () => {
 		const css = await readAppCss();
 		const rule = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).find(([, selectors, body]) =>
 			selectors.includes(".inno-ui-resizing-columns .inno-desktop-sidebar-panel") && body.includes("transition: none"));
+		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-desktop-chat-content");
+		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-desktop-workbench > .workspace-panel--merged");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-preview-tabs");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-divider");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header");
+		expect(css).toContain(".inno-desktop-chat-shell.is-sidebar-grid-transitioning");
 	});
 
 	it("keeps toolbar and body geometry synchronous throughout native window resizing", async () => {

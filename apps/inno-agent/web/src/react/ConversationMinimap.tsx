@@ -35,8 +35,77 @@ interface TurnPosition {
 	contentTop: number;
 }
 
-const MAX_VISIBLE_TURNS = 11;
+const MIN_VISIBLE_SLOTS = 7;
+const MAX_VISIBLE_SLOTS = 25;
+const TRACK_VERTICAL_INSET = 72;
 const MARKER_GAP = 10;
+const WHEEL_STEP_PX = 28;
+
+type MinimapSlot =
+	| { kind: "turn"; key: string; turn: ConversationTurn }
+	| { kind: "ellipsis"; key: "leading-ellipsis" | "trailing-ellipsis"; hiddenCount: number };
+
+function computeVisibleSlotBudget(trackHeight: number): number {
+	if (trackHeight <= 0) return MIN_VISIBLE_SLOTS;
+	const usableHeight = Math.max(0, trackHeight - TRACK_VERTICAL_INSET * 2);
+	const slots = Math.floor(usableHeight / MARKER_GAP) + 1;
+	return Math.max(MIN_VISIBLE_SLOTS, Math.min(MAX_VISIBLE_SLOTS, slots));
+}
+
+function getWindowCenterBounds(turnCount: number, maxSlots: number): { min: number; max: number } {
+	if (turnCount <= maxSlots) return { min: 0, max: Math.max(0, turnCount - 1) };
+	const midCount = Math.max(3, maxSlots - 4);
+	const halfMid = Math.floor(midCount / 2);
+	// Center values below `min` all map to the pinned-start window; values above
+	// `max` all map to the pinned-end window. Clamping wheel scrolling to this
+	// range prevents dead-zone scrolling past either end.
+	const min = 2 + halfMid;
+	const max = turnCount - 2 - midCount + halfMid;
+	return min <= max ? { min, max } : { min: 0, max: turnCount - 1 };
+}
+
+function buildVisibleSlots(turns: ConversationTurn[], maxSlots: number, focusOffset: number): MinimapSlot[] {
+	const count = turns.length;
+	if (count <= maxSlots) {
+		return turns.map((turn) => ({ kind: "turn", key: turn.id, turn }));
+	}
+
+	const clampedFocus = Math.max(0, Math.min(count - 1, focusOffset));
+	const edgeCount = maxSlots - 2; // 1 pinned anchor + 1 ellipsis on the far side
+	const midCount = maxSlots - 4; // 2 pinned anchors + 2 ellipses
+	const midStart = clampedFocus - Math.floor(midCount / 2);
+
+	// Near start: keep turns[0..edgeCount-1], ellipsis, and pinned last turn.
+	if (midStart <= 2) {
+		const head = turns.slice(0, edgeCount);
+		return [
+			...head.map((turn): MinimapSlot => ({ kind: "turn", key: turn.id, turn })),
+			{ kind: "ellipsis", key: "trailing-ellipsis", hiddenCount: count - edgeCount - 1 },
+			{ kind: "turn", key: turns[count - 1].id, turn: turns[count - 1] },
+		];
+	}
+
+	// Near end: keep pinned first turn, ellipsis, and turns[count-edgeCount..count-1].
+	if (midStart + midCount >= count - 2) {
+		const tailStart = count - edgeCount;
+		const tail = turns.slice(tailStart);
+		return [
+			{ kind: "turn", key: turns[0].id, turn: turns[0] },
+			{ kind: "ellipsis", key: "leading-ellipsis", hiddenCount: tailStart - 1 },
+			...tail.map((turn): MinimapSlot => ({ kind: "turn", key: turn.id, turn })),
+		];
+	}
+
+	// Middle: keep pinned first & last turns with ellipses on both sides.
+	const middle = turns.slice(midStart, midStart + midCount);
+	return [
+		{ kind: "turn", key: turns[0].id, turn: turns[0] },
+		{ kind: "ellipsis", key: "leading-ellipsis", hiddenCount: midStart - 1 },
+		...middle.map((turn): MinimapSlot => ({ kind: "turn", key: turn.id, turn })),
+		{ kind: "ellipsis", key: "trailing-ellipsis", hiddenCount: count - 1 - (midStart + midCount) },
+		{ kind: "turn", key: turns[count - 1].id, turn: turns[count - 1] },
+	];
+}
 
 const TOOL_PATH_KEYS = new Set([
 	"path",
@@ -151,23 +220,33 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 	const frameRef = useRef<number | null>(null);
 	const scrollFrameRef = useRef<number | null>(null);
 	const hideTimerRef = useRef<number | null>(null);
+	const wheelDeltaRef = useRef(0);
 	const [trackHeight, setTrackHeight] = useState(0);
 	const [hasOverflow, setHasOverflow] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+	const [wheelFocusOffset, setWheelFocusOffset] = useState<number | null>(null);
 	const turns = useMemo(() => allTurns.slice(firstVisibleTurn), [allTurns, firstVisibleTurn]);
-	const visibleTurns = useMemo(() => {
-		if (turns.length <= MAX_VISIBLE_TURNS) return turns;
-		const focusIndex = (hoveredIndex ?? activeIndex) - firstVisibleTurn;
-		const halfWindow = Math.floor(MAX_VISIBLE_TURNS / 2);
-		const start = Math.max(0, Math.min(turns.length - MAX_VISIBLE_TURNS, focusIndex - halfWindow));
-		return turns.slice(start, start + MAX_VISIBLE_TURNS);
-	}, [activeIndex, firstVisibleTurn, hoveredIndex, turns]);
-	const markerYByTurnIndex = useMemo(() => {
-		const stackSpan = Math.max(0, (visibleTurns.length - 1) * MARKER_GAP);
+	const maxVisibleSlots = useMemo(() => computeVisibleSlotBudget(trackHeight), [trackHeight]);
+	const windowFocusOffset = wheelFocusOffset ?? Math.max(0, activeIndex - firstVisibleTurn);
+	const visibleSlots = useMemo(
+		() => buildVisibleSlots(turns, maxVisibleSlots, windowFocusOffset),
+		[maxVisibleSlots, turns, windowFocusOffset],
+	);
+	const slotYByKey = useMemo(() => {
+		const stackSpan = Math.max(0, (visibleSlots.length - 1) * MARKER_GAP);
 		const firstY = trackHeight / 2 - stackSpan / 2;
-		return new Map(visibleTurns.map((turn, index) => [turn.index, firstY + index * MARKER_GAP]));
-	}, [trackHeight, visibleTurns]);
+		return new Map(visibleSlots.map((slot, index) => [slot.key, firstY + index * MARKER_GAP]));
+	}, [trackHeight, visibleSlots]);
+	const markerYByTurnIndex = useMemo(() => {
+		const map = new Map<number, number>();
+		for (const slot of visibleSlots) {
+			if (slot.kind !== "turn") continue;
+			const y = slotYByKey.get(slot.key);
+			if (y !== undefined) map.set(slot.turn.index, y);
+		}
+		return map;
+	}, [slotYByKey, visibleSlots]);
 
 	const updateActiveTurn = useCallback(() => {
 		const scrollElement = scrollContainerRef.current;
@@ -236,6 +315,8 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		if (!scrollElement || !trackElement) return;
 
 		const handleScroll = () => {
+			setWheelFocusOffset(null);
+			wheelDeltaRef.current = 0;
 			if (scrollFrameRef.current !== null) return;
 			if (typeof requestAnimationFrame !== "function") {
 				updateActiveTurn();
@@ -276,6 +357,37 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
 	}, []);
 
+	useEffect(() => {
+		const trackElement = trackRef.current;
+		if (!trackElement || turns.length <= maxVisibleSlots) {
+			wheelDeltaRef.current = 0;
+			return;
+		}
+
+		const handleWheel = (event: WheelEvent) => {
+			if (event.deltaY === 0) return;
+			event.preventDefault();
+			event.stopPropagation();
+
+			wheelDeltaRef.current += event.deltaY;
+			const steps = Math.trunc(wheelDeltaRef.current / WHEEL_STEP_PX);
+			if (steps === 0) return;
+			wheelDeltaRef.current -= steps * WHEEL_STEP_PX;
+
+			const bounds = getWindowCenterBounds(turns.length, maxVisibleSlots);
+			setWheelFocusOffset((previous) => {
+				const base = previous ?? Math.max(bounds.min, Math.min(bounds.max, activeIndex - firstVisibleTurn));
+				return Math.max(bounds.min, Math.min(bounds.max, base + steps));
+			});
+			setHoveredIndex(null);
+		};
+
+		trackElement.addEventListener("wheel", handleWheel, { passive: false });
+		return () => {
+			trackElement.removeEventListener("wheel", handleWheel);
+		};
+	}, [activeIndex, firstVisibleTurn, maxVisibleSlots, turns.length]);
+
 	const keepPreviewOpen = useCallback(() => {
 		if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
 		hideTimerRef.current = null;
@@ -288,7 +400,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 	const schedulePreviewClose = useCallback(() => {
 		keepPreviewOpen();
-		hideTimerRef.current = window.setTimeout(() => setHoveredIndex(null), 90);
+		hideTimerRef.current = window.setTimeout(() => {
+			setHoveredIndex(null);
+			setWheelFocusOffset(null);
+			wheelDeltaRef.current = 0;
+		}, 90);
 	}, [keepPreviewOpen]);
 
 	const jumpToTurn = useCallback((turn: ConversationTurn) => {
@@ -304,6 +420,8 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			behavior: reduceMotion || firstVisibleTurn > 0 ? "auto" : "smooth",
 		});
 		setActiveIndex(turn.index);
+		setWheelFocusOffset(null);
+		wheelDeltaRef.current = 0;
 	}, [firstVisibleTurn, onNavigateStart, reduceMotion, scrollContainerRef]);
 
 	if (turns.length < 2) return null;
@@ -341,23 +459,49 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			aria-label={t("chat.minimap.navigation")}
 			aria-hidden={hasOverflow ? undefined : true}
 		>
-			<div ref={trackRef} className="pointer-events-auto relative h-full w-full">
+			<div ref={trackRef} className="pointer-events-auto relative h-full w-full" onMouseLeave={schedulePreviewClose}>
 				<AnimatePresence initial={false}>
-				{trackHeight > 0 ? visibleTurns.map((turn) => {
-					const markerY = markerYByTurnIndex.get(turn.index) ?? trackHeight / 2;
+				{trackHeight > 0 ? visibleSlots.map((slot) => {
+					const markerY = slotYByKey.get(slot.key) ?? trackHeight / 2;
+					if (slot.kind === "ellipsis") {
+						return (
+							<motion.div
+								key={slot.key}
+								aria-hidden="true"
+								data-minimap-ellipsis={slot.key}
+								className="pointer-events-none absolute left-1.5 flex h-2.5 w-5 -translate-y-1/2 items-center gap-[2px] pl-0.5"
+								initial={reduceMotion ? false : { top: markerY, opacity: 0 }}
+								animate={{ top: markerY, opacity: 0.55 }}
+								exit={{ opacity: 0 }}
+								transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38, mass: 0.45 }}
+							>
+								<span className="h-[2px] w-[2px] rounded-full bg-[var(--inno-text-subtle)]" />
+								<span className="h-[2px] w-[2px] rounded-full bg-[var(--inno-text-subtle)]" />
+								<span className="h-[2px] w-[2px] rounded-full bg-[var(--inno-text-subtle)]" />
+							</motion.div>
+						);
+					}
+					const { turn } = slot;
 					const current = turn.index === activeIndex;
 					const hovered = turn.index === hoveredIndex;
-					const highlighted = hovered;
+					const baseWidth = markerWidth(turn);
+					const tickWidth = hovered
+						? Math.min(20, baseWidth + 2)
+						: current
+							? Math.min(20, baseWidth + 1)
+							: baseWidth;
+					const tickColor = hovered || current ? "var(--inno-accent)" : "var(--inno-border-strong)";
+					const tickOpacity = hovered ? 1 : current ? 0.86 : 0.62;
 					return (
 						<motion.button
-							key={turn.id}
+							key={slot.key}
 							type="button"
 							className="group absolute left-1.5 flex h-2.5 w-9 -translate-y-1/2 items-center rounded-sm outline-none"
 							// Include `top` in `initial` so newly mounted markers start at their
 							// target `markerY` instead of interpolating from `top: auto` (0px).
 							initial={reduceMotion ? false : { top: markerY, opacity: 0, x: -6 }}
 							animate={{ top: markerY, opacity: 1, x: 0 }}
-							exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -4 }}
+							exit={reduceMotion ? { opacity: 0, pointerEvents: "none" } : { opacity: 0, x: -4, pointerEvents: "none" }}
 							transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38, mass: 0.45 }}
 							aria-label={t("chat.minimap.jumpToTurn", { count: turn.index + 1, title: plainPreview(turn.userMessage?.content ?? "", 60) })}
 							aria-current={current ? "location" : undefined}
@@ -370,9 +514,9 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							<motion.span
 								className="block h-[3px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)]"
 								animate={{
-									width: highlighted ? Math.min(20, markerWidth(turn) + 2) : markerWidth(turn),
-									backgroundColor: highlighted ? "var(--inno-accent)" : "var(--inno-border-strong)",
-									opacity: highlighted ? 1 : 0.62,
+									width: tickWidth,
+									backgroundColor: tickColor,
+									opacity: tickOpacity,
 								}}
 								transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 34, mass: 0.45 }}
 							/>

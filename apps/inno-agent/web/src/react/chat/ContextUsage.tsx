@@ -30,6 +30,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	const skipNextFocusHint = useRef(false);
 	const id = useId();
 	const [position, setPosition] = useState({ left: 8, top: 8, maxHeight: 480, width: 336 });
+	const [side, setSide] = useState<"top" | "bottom">("top");
 	const percent = data?.status === "ready" ? data.percent : null;
 	const known = percent !== null && percent !== undefined && data?.tokens !== null;
 	const percentage = known ? `${percent.toFixed(1)}%` : "—";
@@ -80,9 +81,11 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			const above = rect.top - height - 10;
 			const maxLeft = viewportLeft + viewportWidth - width - 8;
 			const left = open ? rect.right - width : rect.left + (rect.width - width) / 2;
+			const placedAbove = above >= viewportTop + 8;
+			setSide(placedAbove ? "top" : "bottom");
 			setPosition({
 				left: Math.max(viewportLeft + 8, Math.min(left, maxLeft)),
-				top: Math.max(viewportTop + 8, Math.min(above >= viewportTop + 8 ? above : rect.bottom + 10, maxTop)),
+				top: Math.max(viewportTop + 8, Math.min(placedAbove ? above : rect.bottom + 10, maxTop)),
 				width, maxHeight,
 			});
 		};
@@ -139,7 +142,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 					strokeWidth="2.5" strokeLinecap="round" pathLength="100" strokeDasharray={`${fill} 100`} transform="rotate(-90 12 12)" opacity={fill ? 1 : 0} />
 			</svg>
 		</button>
-		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-context-panel" style={position}>
+		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface inno-context-panel" data-side={side} style={position}>
 			<div className="inno-context-header"><h3 id={`${id}-title`}>{t("contextUsage.title")}</h3>
 				<button ref={closeButton} type="button" className="inno-context-close" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></button>
 			</div>

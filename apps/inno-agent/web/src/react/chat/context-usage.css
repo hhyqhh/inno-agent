@@ -13,10 +13,14 @@
 }
 .inno-context-panel, .inno-context-tooltip {
 	position: fixed; z-index: 180; box-sizing: border-box; overflow: auto;
-	border: 1px solid var(--inno-border); background: var(--inno-surface); color: var(--inno-text);
-	box-shadow: 0 8px 36px rgb(0 0 0 / 9%), 0 2px 6px rgb(0 0 0 / 3%);
 }
-.inno-context-panel { padding: 20px; border-radius: 20px; }
+.inno-context-panel {
+	padding: 20px;
+	transform-origin: bottom right;
+}
+.inno-context-panel[data-side="bottom"] {
+	transform-origin: top right;
+}
 .inno-context-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .inno-context-header h3 { margin: 0; font-size: 14px; font-weight: 500; }
 .inno-context-close { width: 28px; height: 28px; margin-right: -6px; }
@@ -36,5 +40,11 @@
 .inno-context-color-mcp { background: #27c4d8; }
 .inno-context-color-skills { background: #5383ff; }
 .inno-context-note { margin: 16px 0 0; font-size: 11px; line-height: 1.6; color: var(--inno-text-muted); }
-.inno-context-tooltip { padding: 9px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45; text-align: center; white-space: pre-line; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .inno-context-trigger, .inno-context-close { transition: none; } }
+.inno-context-tooltip {
+	border: 1px solid var(--inno-border); background: var(--inno-surface); color: var(--inno-text);
+	box-shadow: var(--inno-shadow-soft);
+	padding: 9px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45; text-align: center; white-space: pre-line; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.inno-context-trigger, .inno-context-close { transition: none; }
+}

@@ -28,7 +28,7 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		await expect(ensureWindowForPanel("right", 640, "half")).resolves.toBe("unavailable");
 	});
 
-	it("uses the shared resized width when making room to reopen the sidebar", async () => {
+	it("uses the shared resized width and expands rightward first when making room to reopen the sidebar", async () => {
 		mocks.appStore.sidebarCollapsed = true;
 		mocks.appStore.sidebarWidth = 400;
 		const windowMock = { innerWidth: 960, innoDesktop: { expandWindowWidth: vi.fn(async (_side: string, width: number) => {
@@ -37,7 +37,7 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		}) } };
 		vi.stubGlobal("window", windowMock);
 		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
-		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("left", 52);
+		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("right", 52);
 	});
 
 	it("grows the minimum desktop window by the requested file-preview width", async () => {
@@ -142,5 +142,30 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		vi.stubGlobal("window", viewport);
 		await expect(ensureWindowForPanel("right", 768, "half", { preserveRightEdge: true })).resolves.toBe("unavailable");
 		expect(viewport.innoDesktop.expandWindowWidth).not.toHaveBeenCalled();
+	});
+
+	it("prefers rightward expansion when right room suffices, otherwise expands toward the roomier side", async () => {
+		mocks.appStore.sidebarCollapsed = true;
+		const viewport = {
+			innerWidth: 612,
+			innoDesktop: {
+				// Right room (300) is smaller than left room (500) but suffices for 246px -> expand right.
+				getWindowWidthCapacity: vi.fn<(side: "left" | "right") => Promise<number>>(async (side) => side === "left" ? 500 : 300),
+				expandWindowWidth: vi.fn(async (_side: "left" | "right", width: number) => {
+					viewport.innerWidth += width;
+					return true;
+				}),
+			},
+		};
+		vi.stubGlobal("window", viewport);
+		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
+		expect(viewport.innoDesktop.expandWindowWidth).toHaveBeenCalledExactlyOnceWith("right", 246);
+
+		// Right room (120) cannot fit 246px and left room (400) is larger -> expand left.
+		viewport.innerWidth = 612;
+		viewport.innoDesktop.expandWindowWidth.mockClear();
+		viewport.innoDesktop.getWindowWidthCapacity.mockImplementation(async (side: "left" | "right") => side === "left" ? 400 : 120);
+		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
+		expect(viewport.innoDesktop.expandWindowWidth).toHaveBeenCalledExactlyOnceWith("left", 246);
 	});
 });

@@ -8,6 +8,8 @@ interface DesktopWindowChromeProps {
 	showSidebarControl: boolean;
 	showNewChatControl: boolean;
 	showChatHeader: boolean;
+	showPageDragHeader?: boolean;
+	pageTitle?: string;
 	hasOpenConversation?: boolean;
 	isDesktopWindow: boolean;
 	sidebarCollapsed: boolean;
@@ -46,6 +48,8 @@ export function DesktopWindowChrome({
 	showSidebarControl,
 	showNewChatControl,
 	showChatHeader,
+	showPageDragHeader = false,
+	pageTitle,
 	hasOpenConversation = false,
 	isDesktopWindow,
 	sidebarCollapsed,
@@ -83,6 +87,8 @@ export function DesktopWindowChrome({
 					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
 					<div className="inno-window-chrome-divider" aria-hidden="true" />
 				</>
+			) : isDesktopWindow && showPageDragHeader ? (
+				<div className="inno-window-chrome-page-header" aria-hidden="true" />
 			) : null}
 			{showNavigationControls || showSidebarToggle ? (
 				<div className="inno-window-chrome-bar">
@@ -120,6 +126,9 @@ export function DesktopWindowChrome({
 								<SquarePen size={15} />
 							</button>
 						</Tooltip>
+					) : null}
+					{isDesktopWindow && pageTitle ? (
+						<span className="inno-window-chrome-page-title">{pageTitle}</span>
 					) : null}
 				</div>
 			) : null}

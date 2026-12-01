@@ -128,6 +128,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 								key={mode}
 								value={mode}
 								disabled={state.isSaving}
+								className={mode === "yolo" ? "is-perm-full" : undefined}
 								icon={<Icon size={15} />}
 								label={t(`settings.permissions.modes.${mode}`)}
 								description={t(`settings.permissions.modeDesc.${mode}`)}

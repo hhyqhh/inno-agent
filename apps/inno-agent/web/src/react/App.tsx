@@ -41,6 +41,7 @@ import {
 
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
 const FeaturePage = lazy(() => import("./FeaturePage.js").then((module) => ({ default: module.FeaturePage })));
+const Notebook = lazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
 const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ default: module.SearchPanel })));
 
 let initializationPromise: Promise<void> | null = null;
@@ -453,6 +454,8 @@ function MainApp() {
 	// a chat-only surface. Its mode/width state is preserved (not mutated) so
 	// returning to chat restores the exact previous layout.
 	const chatVisible = app.page === "chat";
+	const notebookVisible = app.page === "notebook";
+	const desktopSidebarPage = chatVisible || notebookVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspacePanel = <WorkspacePanel
 		mode={app.workspaceMode}
@@ -471,7 +474,7 @@ function MainApp() {
 			<DesktopWindowResizeHandles disabled={isMacFullScreen} />
 			<InnoDndProvider>
 				<div
-					className={`app-layout app-layout--${isDesktopWindow ? "desktop" : "browser"}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+					className={`app-layout app-layout--${isDesktopWindow ? "desktop" : "browser"}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""}${notebookVisible ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 					style={{
 						"--inno-workspace-width": `${app.workspaceWidth}px`,
 						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
@@ -488,8 +491,11 @@ function MainApp() {
 						chatContent={isDesktopWindow && chatVisible
 							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 							: undefined}
+						notebookContent={isDesktopWindow && notebookVisible
+							? <Suspense fallback={null}><Notebook desktopManagedSidebar /></Suspense>
+							: undefined}
 					/>
-					{isDesktopWindow && chatVisible ? null : chatVisible ? (
+					{isDesktopWindow && desktopSidebarPage ? null : chatVisible ? (
 						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
 						<Suspense fallback={null}>
@@ -499,9 +505,11 @@ function MainApp() {
 					{chatVisible && !isDesktopWindow ? workspacePanel : null}
 					<DesktopWindowChrome
 						showWorkspaceControl={chatVisible}
-						showSidebarControl={chatVisible}
+						showSidebarControl={desktopSidebarPage}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
+						showPageDragHeader={isDesktopWindow && notebookVisible}
+						pageTitle={isDesktopWindow && notebookVisible && app.sidebarCollapsed ? t("notebook.title") : undefined}
 						hasOpenConversation={hasOpenConversation}
 						isDesktopWindow={isDesktopWindow}
 						terminalControl={desktopTerminalControl}

@@ -599,7 +599,9 @@
 	font-weight: var(--inno-font-weight-medium);
 }
 
-.inno-composer-thinking-value[data-max="true"] .inno-ui-rolling-label__item {
+/* Apply gradient text clip on the inner static text node rather than the
+   animated wrapper to avoid Chromium composited-layer blank text glitches. */
+.inno-composer-thinking-value[data-max="true"] .inno-ui-rolling-label__text {
 	background: linear-gradient(
 		90deg,
 		var(--inno-slider-fill) 0%,
@@ -608,6 +610,7 @@
 	background-clip: text;
 	-webkit-background-clip: text;
 	color: transparent;
+	-webkit-text-fill-color: transparent;
 }
 
 .inno-composer-model-manage {
@@ -644,13 +647,11 @@
 }
 
 
-/* Center label text with the Beta badge on one flex line so the badge never
-   shifts the button content off the container's vertical center. */
+/* Keep block layout so text-overflow: ellipsis from workspace.css takes effect
+   when the trigger shrinks in narrow composer subrows. */
 .inno-workspace-switcher-label {
-	display: inline-flex;
+	display: block;
 	min-width: 0;
-	align-items: center;
-	gap: 4px;
 }
 
 .inno-smart-beta {

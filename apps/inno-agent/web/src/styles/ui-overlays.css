@@ -14,11 +14,33 @@
 	background: var(--inno-background);
 	box-shadow: var(--inno-shadow-soft);
 	color: var(--inno-text);
+	--inno-popover-shift-x: 0px;
+	--inno-popover-shift-y: 6px;
 	animation: inno-popover-enter var(--inno-dur-ui) var(--inno-ease-out);
 }
 
+.inno-popover-surface[data-side="top"] {
+	--inno-popover-shift-x: 0px;
+	--inno-popover-shift-y: 6px;
+}
+
+.inno-popover-surface[data-side="bottom"] {
+	--inno-popover-shift-x: 0px;
+	--inno-popover-shift-y: -6px;
+}
+
+.inno-popover-surface[data-side="left"] {
+	--inno-popover-shift-x: 6px;
+	--inno-popover-shift-y: 0px;
+}
+
+.inno-popover-surface[data-side="right"] {
+	--inno-popover-shift-x: -6px;
+	--inno-popover-shift-y: 0px;
+}
+
 .inno-popover-surface[data-state="closed"] {
-	animation: inno-popover-exit var(--inno-dur-ui) var(--inno-ease-out) both;
+	animation: inno-popover-exit var(--inno-dur-fast) var(--inno-ease-out) both;
 }
 
 .inno-tooltip-content {
@@ -138,6 +160,15 @@
 	padding: 6px;
 }
 
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full,
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full[data-state="checked"],
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full[data-highlighted]:not([data-disabled]),
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full .inno-ui-menu-choice-icon,
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full[data-state="checked"] .inno-ui-menu-choice-icon,
+.inno-permission-menu .inno-ui-menu-choice.is-perm-full[data-state="checked"] .inno-ui-menu-item-indicator {
+	color: var(--inno-danger);
+}
+
 .inno-permission-menu-note {
 	margin: 5px 2px 1px;
 	color: var(--inno-text-subtle);
@@ -228,7 +259,7 @@
 
 .inno-ui-menu-choice {
 	min-height: 46px;
-	align-items: flex-start;
+	align-items: center;
 	gap: 9px;
 	padding: 6px 10px;
 }
@@ -265,7 +296,6 @@
 
 .inno-ui-menu-choice .inno-ui-menu-item-indicator {
 	position: static;
-	margin-top: 2px;
 	margin-left: auto;
 	flex: 0 0 auto;
 }
@@ -685,6 +715,8 @@
 .inno-ui-resizing-columns .app-layout--desktop > .inno-desktop-sidebar,
 .inno-ui-resizing-columns .app-layout--desktop > .inno-desktop-chat-shell,
 .inno-ui-resizing-columns .inno-desktop-sidebar-panel,
+.inno-ui-resizing-columns .inno-desktop-chat-content,
+.inno-ui-resizing-columns .inno-desktop-workbench > .workspace-panel--merged,
 .inno-ui-resizing-columns .inno-window-chrome-preview-tabs,
 .inno-ui-resizing-columns .inno-window-chrome-divider,
 .inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header {
@@ -695,18 +727,22 @@
 @keyframes inno-popover-enter {
 	from {
 		opacity: 0;
+		transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)) scale(0.96);
 	}
 	to {
 		opacity: 1;
+		transform: translate(0, 0) scale(1);
 	}
 }
 
 @keyframes inno-popover-exit {
 	from {
 		opacity: 1;
+		transform: translate(0, 0) scale(1);
 	}
 	to {
 		opacity: 0;
+		transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)) scale(0.97);
 	}
 }
 
@@ -732,6 +768,7 @@
 	.inno-ui-resize-handle::after {
 		transition: none;
 	}
+	.inno-popover-surface,
 	.inno-tooltip-content {
 		animation-duration: 0.001ms;
 	}

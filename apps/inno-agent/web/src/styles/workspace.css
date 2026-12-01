@@ -529,7 +529,18 @@
 
 .inno-notebook-filter-button {
 	padding: 0 8px;
-	font-size: 12px;
+	font-size: 11.5px;
+	font-weight: 500;
+}
+
+.inno-notebook-filter-button--idle {
+	color: var(--inno-text-muted);
+	background: color-mix(in srgb, var(--inno-surface-muted) 65%, transparent);
+}
+
+.inno-notebook-filter-button--idle:hover:not(:disabled) {
+	color: var(--inno-text);
+	background: var(--inno-surface-muted);
 }
 
 .inno-danger-button.inno-ui-icon-button {

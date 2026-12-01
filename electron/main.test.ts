@@ -60,7 +60,7 @@ vi.mock("electron", async () => {
 		app: { getFileIcon: mocks.fileIcon, isPackaged: false, commandLine: { appendSwitch: vi.fn() }, isReady: () => true,
 			whenReady: () => new Promise(() => {}), on: (name: string, fn: (...args: any[]) => void) => mocks.appHandlers.set(name, fn) },
 		nativeTheme: Object.defineProperty(Object.assign(new EventEmitter(), { themeSource: "system" }), "shouldUseDarkColors", { get() { return this.themeSource === "dark" || (this.themeSource === "system" && mocks.systemDark); } }),
-		BrowserWindow: Window, WebContentsView: View, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: {}, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }) },
+		BrowserWindow: Window, WebContentsView: View, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: {}, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
 		ipcMain: {
 			handle: (name: string, fn: (...args: any[]) => unknown) => mocks.handlers.set(name, fn),
 			on: (name: string, fn: (...args: any[]) => void) => mocks.listeners.set(name, fn),
@@ -236,6 +236,19 @@ describe("desktop search IPC", () => {
 		expect(setTheme({ sender: main.webContents }, "light")).toBe("light");
 		expect(nativeTheme.themeSource).toBe("light");
 		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#f8fafd");
+	});
+
+	it("uses native animation for both rightward and leftward window expansion", () => {
+		const main = mocks.windows[0];
+		const expand = mocks.handlers.get("inno-expand-window-width")!;
+		main.bounds = { x: 100, y: 100, width: 612, height: 800 };
+		expect(expand({ sender: main.webContents }, { side: "right", additionalWidth: 200 })).toBe(true);
+		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 100, y: 100, width: 812, height: 800 }, true);
+
+		main.setBounds.mockClear();
+		main.bounds = { x: 500, y: 100, width: 612, height: 800 };
+		expect(expand({ sender: main.webContents }, { side: "left", additionalWidth: 246 })).toBe(true);
+		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 254, y: 100, width: 858, height: 800 }, true);
 	});
 
 	it("follows OS appearance updates for native surfaces and rejects foreign theme changes", () => {

@@ -116,24 +116,6 @@
       pointer-events: none;
     }
 
-    .inno-badge-sheen {
-      position: absolute;
-      inset: -35%;
-      background: linear-gradient(
-        105deg,
-        transparent 38%,
-        rgba(255, 255, 255, 0.11) 49%,
-        rgba(165, 180, 252, 0.14) 52%,
-        transparent 62%
-      );
-      transform: translateX(-115%);
-      pointer-events: none;
-    }
-
-    body.is-playing .inno-badge-sheen {
-      animation: inno-sheen-sweep 0.68s cubic-bezier(0.22, 1, 0.36, 1) 0.18s forwards;
-    }
-
     .inno-badge-glow {
       position: absolute;
       width: 78px;
@@ -247,15 +229,6 @@
       }
     }
 
-    @keyframes inno-sheen-sweep {
-      0% {
-        transform: translateX(-115%);
-      }
-      100% {
-        transform: translateX(115%);
-      }
-    }
-
     @keyframes inno-draw-path {
       to {
         stroke-dashoffset: 0;
@@ -336,9 +309,6 @@
         transform: none !important;
         animation: none !important;
       }
-      .inno-badge-sheen {
-        display: none;
-      }
       .inno-badge-glow {
         opacity: 0.72 !important;
         animation: none !important;
@@ -367,7 +337,6 @@
     <div class="inno-startup-lockup">
       <div class="inno-badge-shell">
         <div class="inno-badge-glow" aria-hidden="true"></div>
-        <div class="inno-badge-sheen" aria-hidden="true"></div>
         <svg
           class="inno-badge-svg"
           viewBox="0 0 64 64"

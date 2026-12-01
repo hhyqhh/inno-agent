@@ -95,7 +95,7 @@ export function ModelPicker({
 					disabled={triggerDisabled}
 				>
 					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : null}
-					<span className="max-w-[32vw] truncate whitespace-nowrap md:max-w-none">{triggerLabel}</span>
+					<span className="min-w-0 max-w-[32vw] truncate whitespace-nowrap md:max-w-none">{triggerLabel}</span>
 					<motion.span className="inline-flex shrink-0" animate={{ rotate: open ? 180 : 0 }} transition={uiTransition}>
 						<ChevronDown size={13} aria-hidden="true" />
 					</motion.span>

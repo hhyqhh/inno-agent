@@ -30,7 +30,7 @@ function waitForViewportWidth(minWidth: number): Promise<boolean> {
 	});
 }
 
-async function expandRightPanelWindow(requiredWidth: number, additionalWidth: number, preserveRightEdge: boolean): Promise<boolean> {
+async function expandPanelWindow(requiredWidth: number, additionalWidth: number, preserveRightEdge: boolean): Promise<boolean> {
 	if (typeof window === "undefined") return false;
 	const expandWindowWidth = window.innoDesktop?.expandWindowWidth;
 	if (!expandWindowWidth) return false;
@@ -47,12 +47,20 @@ async function expandRightPanelWindow(requiredWidth: number, additionalWidth: nu
 	]);
 	let remainingWidth = additionalWidth;
 
-	// Opening a panel can use either side. A splitter release must keep the
-	// right edge fixed: growing right by the same amount as the panel cancelled
-	// the splitter's leftward move and left the body at its old screen position.
+	// Unified policy for both left and right panels:
+	// 1. If the right side alone can fit the needed growth, prefer growing
+	//    rightward (fixed x, single-edge width growth) to avoid macOS top-left
+	//    surface anchoring wobble.
+	// 2. Otherwise, expand toward whichever side has more room first, then
+	//    borrow from the other side if needed.
+	// Only preserveRightEdge restricts expansion to the left side.
 	const expansions: ReadonlyArray<readonly [WindowExpansionSide, number]> = preserveRightEdge
 		? [["left", leftCapacity]]
-		: [["right", rightCapacity], ["left", leftCapacity]];
+		: rightCapacity >= additionalWidth
+			? [["right", rightCapacity]]
+			: leftCapacity > rightCapacity
+				? [["left", leftCapacity], ["right", rightCapacity]]
+				: [["right", rightCapacity], ["left", leftCapacity]];
 	for (const [expansionSide, capacity] of expansions) {
 		if (remainingWidth <= 0) break;
 		const expansionWidth = Math.min(remainingWidth, Math.max(0, Math.round(capacity)));
@@ -103,12 +111,7 @@ export async function ensureWindowForPanel(
 
 	pendingExpansion = side;
 	try {
-		const expanded = side === "right"
-			? await expandRightPanelWindow(requiredWidth, additionalWidth, options.preserveRightEdge === true)
-			: typeof window !== "undefined" && window.innoDesktop?.expandWindowWidth
-				? await window.innoDesktop.expandWindowWidth(side, additionalWidth)
-					&& await waitForViewportWidth(requiredWidth)
-				: false;
+		const expanded = await expandPanelWindow(requiredWidth, additionalWidth, options.preserveRightEdge === true);
 		if (!expanded) return "unavailable";
 		return "ready";
 	} catch {

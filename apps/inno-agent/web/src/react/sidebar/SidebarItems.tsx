@@ -27,12 +27,14 @@ import {
 	IconButton,
 	Input,
 	Spinner,
+	Tooltip,
 	type ContextMenuItem,
 } from "../ui/index.js";
 import { getLongPressHandlers } from "../ui/long-press.js";
 import {
 	channelClass,
 	channelLabel,
+	formatFullTime,
 	formatTime,
 	menuPosition,
 	type SessionLiveStatus,
@@ -50,6 +52,7 @@ export function menuLabel(icon: ReactNode, label: string) {
 }
 
 export interface DesktopSidebarPreviewProps {
+	id?: string;
 	label: string;
 	panelRef: RefObject<HTMLElement | null>;
 	isPreview: boolean;
@@ -66,6 +69,7 @@ export interface DesktopSidebarPreviewProps {
 }
 
 export function DesktopSidebarPreview({
+	id = "session-sidebar-panel",
 	label,
 	panelRef,
 	isPreview,
@@ -83,7 +87,7 @@ export function DesktopSidebarPreview({
 	return (
 		<section
 			ref={panelRef}
-			id="session-sidebar-panel"
+			id={id}
 			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}`}
 			aria-label={label}
 			aria-hidden={!visible}
@@ -125,6 +129,7 @@ function SessionTitleRow({
 	onEditSave: () => void;
 	onEditCancel: () => void;
 }) {
+	const { t, i18n } = useTranslation();
 	const {
 		titleViewportRef,
 		titleMeasureRef,
@@ -133,6 +138,8 @@ function SessionTitleRow({
 		marqueeShift,
 		titleMarqueeDuration,
 	} = titleState;
+	const relativeTime = formatTime(session.updatedAt, t);
+	const fullTime = formatFullTime(session.updatedAt, i18n.language);
 
 	return (
 		<div className="flex min-w-0 items-start gap-1.5">
@@ -168,7 +175,9 @@ function SessionTitleRow({
 					</span>
 				</div>
 			)}
-			<span className="inno-sidebar-meta shrink-0 pt-0.5 tabular-nums text-[var(--inno-text-subtle)]">{formatTime(session.updatedAt)}</span>
+			<Tooltip label={fullTime} side="top" align="end">
+				<span className="inno-sidebar-meta shrink-0 pt-0.5 tabular-nums text-[var(--inno-text-subtle)]">{relativeTime}</span>
+			</Tooltip>
 		</div>
 	);
 }
@@ -285,10 +294,10 @@ export function GroupHeader({
 			onBlurCapture={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
 			}}
-			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg px-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity ${canDrag ? "cursor-grab active:cursor-grabbing" : ""} ${dragging ? "opacity-45" : ""}`}
+			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity ${canDrag ? "cursor-grab active:cursor-grabbing" : ""} ${dragging ? "opacity-45" : ""}`}
 		>
 			<button
-				className="inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-2 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+				className="inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
 				aria-label={t(collapsed ? "sidebar.expand" : "sidebar.collapse")}
 				aria-expanded={!collapsed}
 				onClick={() => {
@@ -533,7 +542,7 @@ export const SessionCard = memo(function SessionCard({
 	return (
 		<div
 			data-session-id={session.id}
-			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150 ${cardBorderClass}`}
+			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-1.5 py-[5px] text-left transition-all duration-150 ${cardBorderClass}`}
 			role="button"
 			tabIndex={0}
 			onMouseEnter={() => setHovered(true)}
@@ -562,7 +571,7 @@ export const SessionCard = memo(function SessionCard({
 				onEditCancel={onEditCancel}
 			/>
 
-			<div className="mt-1 flex min-w-0 items-center justify-between gap-1">
+			<div className="mt-0.5 flex min-w-0 items-center justify-between gap-1">
 				{workspaceBadge ? (
 					<div className="flex min-w-0 flex-1 items-center">
 						<span

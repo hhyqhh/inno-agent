@@ -6,6 +6,7 @@ import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import { Button, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
 import { SettingsSection } from "./primitives.js";
+import { LiteratureReviewSettingsCard } from "./LiteratureReviewSettings.js";
 
 /* ---------- Content Hub (source for skill library + presets) ---------- */
 
@@ -538,6 +539,7 @@ export function IntegrationsSettings({ settings }: { settings: InnoSettings }) {
 			<OcrSettings settings={settings} />
 			<TavilySettings settings={settings} />
 			<WebResearchSettings />
+			<LiteratureReviewSettingsCard settings={settings} />
 		</SettingsSection>
 	);
 }

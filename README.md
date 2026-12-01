@@ -57,6 +57,7 @@ These constraints keep the memory layers, scheduler, and channels simple enough 
 - 🧩 **Skill system + content hub** — browse and import skills/presets from a remote hub (GitHub repo or self-hosted bundle service).
 - ✏️ **Conversation branch editing** — edit a previously sent plain-text Web message and regenerate from that point without keeping the abandoned branch in the active model context.
 - 🔌 **Pluggable providers** — any `openai-completions` or `anthropic-messages` endpoint (Anthropic, OpenAI, DeepSeek, Ollama, local models); switch models live in the UI.
+- 📚 **Literature review (optional)** — multi-source paper search, open-access PDFs, citation tracking, and grounded PDF Q&A with page-level citations. Uses your configured chat model plus a remote OpenAI-compatible embeddings service; no Ollama dependency. See [the setup guide](./docs/LITERATURE_REVIEW.md) (中文).
 - 🌍 **i18n & themes** — Chinese/English UI, four themes.
 - 🎬 **Session replay showcase** — export any real session (button or CLI) and replay it in a standalone site built from the real product UI, with streaming messages, workspace/notebook/profile panels, and generated artifacts.
 - 🛡️ **Optional OS-level sandbox** — gate bash/file operations via [pi-sandbox](https://github.com/carderne/pi-sandbox); optional subagents via `pi-subagents`.
@@ -179,6 +180,10 @@ The desktop app ships with GUI computer control (via [`@injaneity/pi-computer-us
   ```
 
 - **Online deployments** — leave it unset (no `INNO_DESKTOP`) and the feature stays off.
+
+### Literature Review
+
+Enable **Settings → Integrations → Literature Search & Paper Reading** to register multi-source paper search, open-access selection, and grounded synthesis tools. PDF Q&A requires an OpenAI-compatible embeddings endpoint; without it, search and downloads remain available and no Ollama fallback is installed. The integration requires Node.js 22.19+ and applies after restart. See [docs/LITERATURE_REVIEW.md](./docs/LITERATURE_REVIEW.md) for configuration and privacy details (中文).
 
 ### Content Hub
 

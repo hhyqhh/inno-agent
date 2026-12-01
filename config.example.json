@@ -73,10 +73,22 @@
 		"model": "PaddleOCR-VL-1.6",
 		"baseUrl": "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
 	},
+	"literatureReview": {
+		"chatProvider": "",
+		"chatModel": "",
+		"embedding": {
+			"baseUrl": "",
+			"apiKey": "",
+			"model": ""
+		},
+		"semanticScholarApiKey": "",
+		"mailto": ""
+	},
 	"plugins": {
 		"todo": { "enabled": true },
 		"webAccess": { "enabled": true },
 		"smartCompact": { "enabled": true },
+		"literatureReview": { "enabled": false },
 		"codemode": { "enabled": false }
 	}
 }

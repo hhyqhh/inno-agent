@@ -576,7 +576,16 @@ function LiveTraceBody({ content, animate = true }: { content: string; animate?:
 		if (!el) return;
 		heightWatermarkRef.current = 0;
 		el.style.minHeight = "";
-		const observer = new ResizeObserver(() => {
+		let measuredWidth: number | undefined;
+		const observer = new ResizeObserver(([entry]) => {
+			if (!entry || entry.contentRect.width <= 0) return;
+			// The watermark only protects reparses at the same line width. A
+			// narrow window's height must not become empty space after widening.
+			if (entry.contentRect.width !== measuredWidth) {
+				measuredWidth = entry.contentRect.width;
+				heightWatermarkRef.current = 0;
+				el.style.minHeight = "";
+			}
 			const height = el.offsetHeight;
 			if (height > heightWatermarkRef.current) heightWatermarkRef.current = height;
 			const minHeight = `${heightWatermarkRef.current}px`;

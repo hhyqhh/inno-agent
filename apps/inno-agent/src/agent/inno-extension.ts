@@ -262,9 +262,22 @@ export async function buildLinkedWorkspaceSkillsSection(
 						parentPort.postMessage(workerData.dirs.flatMap(dir => loadSkillsFromDir({ dir, source: "path" }).skills));
 					}).catch(error => { throw error; });
 				`, { eval: true, execArgv: [], workerData: { dirs, sdk } });
-				worker.once("message", resolve);
-				worker.once("error", reject);
-				worker.once("exit", (code) => reject(new Error(`Skill discovery worker exited with code ${code}`)));
+				let settled = false;
+				const finish = (fn: () => void) => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					void worker.terminate().catch(() => {});
+					fn();
+				};
+				// Bound worker startup/walk time so a stuck worker can never deadlock the session queue.
+				const timer = setTimeout(() => {
+					finish(() => reject(new Error("Skill discovery worker timed out")));
+				}, 5_000);
+				timer.unref?.();
+				worker.once("message", (result: Skill[]) => finish(() => resolve(result)));
+				worker.once("error", (err) => finish(() => reject(err)));
+				worker.once("exit", (code) => finish(() => reject(new Error(`Skill discovery worker exited with code ${code}`))));
 			});
 			if (linkedSkillsCache.size >= LINKED_SKILLS_CACHE_MAX && !linkedSkillsCache.has(cacheKey)) {
 				const oldestKey = linkedSkillsCache.keys().next().value;
@@ -280,8 +293,8 @@ export async function buildLinkedWorkspaceSkillsSection(
 		});
 		const block = formatSkillsForPrompt(mergedSkills);
 		return block.trim() ? `# 关联工作区私有技能（只读参考）\n${block}` : "";
-	} catch {
-		logger.warn("failed to discover linked workspace skills");
+	} catch (err) {
+		logger.warn({ err }, "failed to discover linked workspace skills");
 		return "";
 	}
 }

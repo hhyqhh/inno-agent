@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { settingsStore } from "../../stores/settings-store.js";
@@ -137,6 +137,21 @@ function AddModelDialog({
 	const [formError, setFormError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [makeDefault, setMakeDefault] = useState(!isEditMode && Object.keys(providers).length === 0);
+	const probeGenRef = useRef(0);
+	const probeAbortRef = useRef<AbortController | null>(null);
+	const manualIdsRef = useRef<Set<string>>(new Set());
+
+	const cancelProbe = () => {
+		probeGenRef.current += 1;
+		probeAbortRef.current?.abort();
+		probeAbortRef.current = null;
+		setProbing(false);
+	};
+
+	useEffect(() => () => {
+		probeGenRef.current += 1;
+		probeAbortRef.current?.abort();
+	}, []);
 
 	const providerKey = (isEditMode ? editProviderId : conn?.providerId.trim()) ?? "";
 	const existingModels = providers[providerKey]?.models ?? [];
@@ -170,6 +185,8 @@ function AddModelDialog({
 	}, [candidates, modelQuery]);
 
 	function selectPreset(p: ProviderPreset) {
+		cancelProbe();
+		manualIdsRef.current.clear();
 		const known = catalogForProvider(p.id);
 		const existing = new Set((providers[p.id]?.models ?? []).map((m) => m.id));
 		setPreset(p);
@@ -187,6 +204,8 @@ function AddModelDialog({
 	}
 
 	function back() {
+		cancelProbe();
+		manualIdsRef.current.clear();
 		setPreset(null);
 		setConn(null);
 		setFormError(null);
@@ -211,6 +230,7 @@ function AddModelDialog({
 	function addManual() {
 		const id = manualId.trim();
 		if (!id || !preset) return;
+		manualIdsRef.current.add(id);
 		if (!candidates.some((m) => m.id === id)) {
 			const meta = inferModelMetadata(id, preset.id);
 			setExtra((prev) => [...prev, { id, name: meta.recommendedName ?? id, ...meta }]);
@@ -222,6 +242,11 @@ function AddModelDialog({
 	/** Doubles as a connection test: success proves the key and endpoint work. */
 	async function handleProbe() {
 		if (!conn || !preset) return;
+		cancelProbe();
+		const gen = probeGenRef.current;
+		const controller = new AbortController();
+		probeAbortRef.current = controller;
+		const targetPresetId = preset.id;
 		setProbing(true);
 		setProbeInfo(null);
 		try {
@@ -231,25 +256,34 @@ function AddModelDialog({
 				apiKey: conn.apiKey,
 				providerId: existing?.apiKey ? providerKey : undefined,
 				api: conn.api,
-			});
+			}, controller.signal);
+			if (probeGenRef.current !== gen || controller.signal.aborted) return;
 			const ids = [...new Set(result.models.map((id) => id.trim()).filter(Boolean))];
 			setExtra((prev) => {
 				const prevMap = new Map(prev.map((m) => [m.id, m]));
 				const probed = ids.map((id) => {
 					const stored = prevMap.get(id);
 					if (stored) return stored;
-					const meta = inferModelMetadata(id, preset.id);
+					const meta = inferModelMetadata(id, targetPresetId);
 					return { id, name: meta.recommendedName ?? id, ...meta };
 				});
-				if (!isEditMode) return probed;
 				const probedIds = new Set(ids);
-				return [...prev.filter((m) => !probedIds.has(m.id)), ...probed];
+				if (isEditMode) {
+					return [...prev.filter((m) => !probedIds.has(m.id)), ...probed];
+				}
+				// Preserve manually added custom models so selected counts stay consistent.
+				const keptManual = prev.filter((m) => !probedIds.has(m.id) && manualIdsRef.current.has(m.id));
+				return [...keptManual, ...probed];
 			});
 			setProbeInfo({ ok: true, text: t("settings.wizard.probeOk", { count: ids.length, defaultValue: "连接成功，发现 {{count}} 个模型" }) });
 		} catch (err) {
+			if (probeGenRef.current !== gen || controller.signal.aborted) return;
 			setProbeInfo({ ok: false, text: err instanceof Error ? err.message : String(err) });
 		} finally {
-			setProbing(false);
+			if (probeGenRef.current === gen) {
+				probeAbortRef.current = null;
+				setProbing(false);
+			}
 		}
 	}
 

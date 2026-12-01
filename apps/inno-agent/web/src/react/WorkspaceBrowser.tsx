@@ -1438,7 +1438,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 						    of the whole window; it sits outside the hidden editor layer so
 						    it stays visible when the editor tab is backgrounded. */}
 						{wordLeaveConfirm ? (
-							<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setWordLeaveConfirm(null)}>
+							<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => { if (!wordSaving) setWordLeaveConfirm(null); }}>
 								<ConfirmCard
 									className="inno-word-confirm-card"
 									icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
@@ -1446,7 +1446,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 									description={t("wordEditor.closeMessage")}
 									actions={
 										<>
-											<PromptButton variant="secondary" onClick={() => setWordLeaveConfirm(null)}>
+											<PromptButton variant="secondary" disabled={wordSaving} onClick={() => setWordLeaveConfirm(null)}>
 												{t("wordEditor.continueEditing")}
 											</PromptButton>
 											<PromptButton variant="secondary" disabled={wordSaving} onClick={() => void finishWordLeave("discard", wordLeaveConfirm.tabKey)}>

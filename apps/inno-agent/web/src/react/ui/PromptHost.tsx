@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -124,17 +124,45 @@ export function PromptHost() {
 	}, []);
 
 	const current = queue[0] ?? null;
+	const overlayRef = useRef<HTMLDivElement | null>(null);
 
 	useEffect(() => {
 		if (!current) return;
+		const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const container = overlayRef.current;
+		const focusables = () => Array.from(
+			container?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [],
+		);
+		focusables().at(-1)?.focus();
+
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
+				// Capture phase + stopImmediatePropagation prevents Escape from also
+				// closing an underlying scoped <Dialog> beneath PromptHost.
 				event.preventDefault();
+				event.stopImmediatePropagation();
 				settleCurrent(false);
+				return;
+			}
+			if (event.key === "Tab") {
+				const list = focusables();
+				if (list.length === 0) return;
+				const first = list[0];
+				const last = list[list.length - 1];
+				if (event.shiftKey && document.activeElement === first) {
+					event.preventDefault();
+					last.focus();
+				} else if (!event.shiftKey && document.activeElement === last) {
+					event.preventDefault();
+					first.focus();
+				}
 			}
 		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			previousFocus?.focus?.();
+		};
 	}, [current]);
 
 	if (!current || typeof document === "undefined") return null;
@@ -149,6 +177,7 @@ export function PromptHost() {
 
 	return createPortal(
 		<div
+			ref={overlayRef}
 			className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4"
 			onClick={() => settleCurrent(false)}
 		>

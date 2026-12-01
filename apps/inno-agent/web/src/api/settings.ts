@@ -47,10 +47,11 @@ export interface ProbeModelsRequest {
 	api?: string;
 }
 
-export async function probeProviderModels(payload: ProbeModelsRequest): Promise<{ models: string[] }> {
+export async function probeProviderModels(payload: ProbeModelsRequest, signal?: AbortSignal): Promise<{ models: string[] }> {
 	return apiFetch<{ models: string[] }>("/api/settings/providers/probe-models", {
 		method: "POST",
 		body: JSON.stringify(payload),
+		signal,
 	});
 }
 

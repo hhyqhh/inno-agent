@@ -46,4 +46,22 @@ describe("PromptHost", () => {
 		await expect(done).resolves.toBeUndefined();
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
+
+	it("captures Escape before underlying dialogs and moves focus into the prompt", async () => {
+		const outerEsc = vi.fn();
+		window.addEventListener("keydown", outerEsc);
+		try {
+			render(<PromptHost />);
+			let pending!: Promise<boolean>;
+			act(() => {
+				pending = promptConfirm({ message: "Proceed?" });
+			});
+			expect(document.activeElement?.tagName).toBe("BUTTON");
+			fireEvent.keyDown(window, { key: "Escape" });
+			await expect(pending).resolves.toBe(false);
+			expect(outerEsc).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("keydown", outerEsc);
+		}
+	});
 });

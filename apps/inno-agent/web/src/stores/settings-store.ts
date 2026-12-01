@@ -97,6 +97,8 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to save provider";
 			this.emit("change", undefined);
+			// Propagate so callers (AddProviderWizard / ModelEditForm) keep the form open on failure.
+			throw err;
 		} finally {
 			this.isSavingProvider = false;
 			this.emit("change", undefined);

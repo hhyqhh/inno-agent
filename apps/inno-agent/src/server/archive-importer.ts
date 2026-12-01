@@ -1,15 +1,19 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { logger } from "../logger.js";
 import { parseSkillFrontmatter } from "../shared/skill-frontmatter.js";
 import { readTextAsync, writeTextAsync } from "../storage/file-store.js";
-import { slugifySkillName } from "../utils/file-helpers.js";
+import { safeJoinReal, slugifySkillName } from "../utils/file-helpers.js";
 import type { WorkspaceMeta, WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
 const execFileAsync = promisify(execFile);
+const ZIP_EXEC_TIMEOUT_MS = 60_000;
+const ZIP_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const MAX_ARCHIVE_FILES = 5_000;
+const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024;
 
 /**
  * Async skill-package and workspace-archive importers extracted from server.ts.
@@ -35,15 +39,45 @@ export function ensureSkillDocument(content: string, fallbackName: string): { na
 	};
 }
 
+async function assertExtractedTreeSafeAsync(
+	dir: string,
+	totals: { files: number; bytes: number } = { files: 0, bytes: 0 },
+): Promise<void> {
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		if (entry.name === "__MACOSX" || entry.name === ".DS_Store") continue;
+		const fullPath = join(dir, entry.name);
+		const info = await lstat(fullPath);
+		// Reject symlinks in extracted archives so neither skills nor workspaces can
+		// point outside their containment root or expose host files.
+		if (info.isSymbolicLink()) {
+			throw new Error(`Unsafe archive entry: symbolic links are not allowed (${entry.name})`);
+		}
+		if (info.isDirectory()) {
+			await assertExtractedTreeSafeAsync(fullPath, totals);
+		} else if (info.isFile()) {
+			totals.files += 1;
+			totals.bytes += info.size;
+			if (totals.files > MAX_ARCHIVE_FILES) {
+				throw new Error(`Archive exceeds maximum file count (${MAX_ARCHIVE_FILES})`);
+			}
+			if (totals.bytes > MAX_ARCHIVE_BYTES) {
+				throw new Error(`Archive exceeds maximum extracted size (${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB)`);
+			}
+		}
+	}
+}
+
 async function copyDirectoryContentsAsync(sourceDir: string, targetDir: string): Promise<void> {
 	await mkdir(targetDir, { recursive: true });
 	for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
 		if (entry.name === "__MACOSX" || entry.name === ".DS_Store") continue;
 		const source = join(sourceDir, entry.name);
 		const target = join(targetDir, entry.name);
-		if (entry.isDirectory()) {
-			await cp(source, target, { recursive: true });
-		} else if (entry.isFile()) {
+		const info = await lstat(source);
+		if (info.isSymbolicLink()) continue;
+		if (info.isDirectory()) {
+			await copyDirectoryContentsAsync(source, target);
+		} else if (info.isFile()) {
 			await cp(source, target);
 		}
 	}
@@ -67,13 +101,14 @@ async function findSkillFileAsync(dir: string): Promise<string | null> {
 }
 
 async function validateZipEntriesAsync(zipPath: string): Promise<void> {
+	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES };
 	if (process.platform === "win32") {
 		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
 			`$zip = [System.IO.Compression.ZipFile]::OpenRead('${zipPath.replace(/'/g, "''")}'); ` +
 			`try { $zip.Entries | ForEach-Object { $_.FullName } } finally { $zip.Dispose() }`;
 		let stdout: string;
 		try {
-			({ stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" }));
+			({ stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions));
 		} catch (err) {
 			const stderr = (err as { stderr?: string }).stderr;
 			throw new Error((stderr || "").trim() || "Unable to inspect zip file");
@@ -81,7 +116,7 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 		for (const rawLine of stdout.split(/\r?\n/)) {
 			const entry = rawLine.trim();
 			if (!entry) continue;
-			if (entry.startsWith("/") || entry.startsWith("\\") || entry.includes("..")) {
+			if (entry.startsWith("/") || entry.startsWith("\\") || /^[A-Za-z]:/.test(entry) || entry.includes("..")) {
 				throw new Error(`Unsafe zip entry path: ${entry}`);
 			}
 		}
@@ -89,7 +124,7 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 	}
 	let stdout: string;
 	try {
-		({ stdout } = await execFileAsync("/usr/bin/unzip", ["-Z1", zipPath], { encoding: "utf-8" }));
+		({ stdout } = await execFileAsync("/usr/bin/unzip", ["-Z1", zipPath], execOptions));
 	} catch (err) {
 		const stderr = (err as { stderr?: string }).stderr;
 		throw new Error((stderr || "").trim() || "Unable to inspect zip file");
@@ -97,19 +132,20 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 	for (const rawLine of stdout.split("\n")) {
 		const entry = rawLine.trim();
 		if (!entry) continue;
-		if (entry.startsWith("/") || entry.includes("..") || entry.includes("\\")) {
+		if (entry.startsWith("/") || /^[A-Za-z]:/.test(entry) || entry.includes("..") || entry.includes("\\")) {
 			throw new Error(`Unsafe zip entry path: ${entry}`);
 		}
 	}
 }
 
 async function extractZipAsync(zipPath: string, extractDir: string, errorMessage: string): Promise<void> {
+	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES };
 	if (process.platform === "win32") {
 		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
 			`[System.IO.Compression.ZipFile]::ExtractToDirectory(` +
 			`'${zipPath.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`;
 		try {
-			await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
+			await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions);
 		} catch (err) {
 			const stderr = (err as { stderr?: string }).stderr;
 			throw new Error((stderr || "").trim() || errorMessage);
@@ -117,7 +153,7 @@ async function extractZipAsync(zipPath: string, extractDir: string, errorMessage
 		return;
 	}
 	try {
-		await execFileAsync("/usr/bin/unzip", ["-qq", "-o", zipPath, "-d", extractDir], { encoding: "utf-8" });
+		await execFileAsync("/usr/bin/unzip", ["-qq", "-o", zipPath, "-d", extractDir], execOptions);
 	} catch (err) {
 		const stderr = (err as { stderr?: string }).stderr;
 		throw new Error((stderr || "").trim() || errorMessage);
@@ -129,13 +165,17 @@ export async function installSkillFromExtractedDir(
 	fallbackName: string,
 	targetRoot: string,
 ): Promise<{ name: string; filePath: string }> {
+	await assertExtractedTreeSafeAsync(extractDir);
 	const skillFile = await findSkillFileAsync(extractDir);
 	if (!skillFile) {
 		throw new Error("Skill package must contain a SKILL.md file");
 	}
 	const skillRoot = dirname(skillFile);
 	const skill = ensureSkillDocument(await readTextAsync(skillFile), fallbackName);
-	const targetDir = join(targetRoot, skill.name);
+	const targetDir = safeJoinReal(targetRoot, skill.name);
+	if (!targetDir) {
+		throw new Error(`Unsafe skill target name: ${skill.name}`);
+	}
 	await rm(targetDir, { recursive: true, force: true });
 	await copyDirectoryContentsAsync(skillRoot, targetDir);
 	const targetFile = join(targetDir, "SKILL.md");
@@ -170,7 +210,10 @@ export async function installSkillMarkdown(
 	targetRoot: string,
 ): Promise<{ name: string; filePath: string }> {
 	const skill = ensureSkillDocument(data.toString("utf-8"), basename(fileName, extname(fileName)));
-	const skillDir = join(targetRoot, skill.name);
+	const skillDir = safeJoinReal(targetRoot, skill.name);
+	if (!skillDir) {
+		throw new Error(`Unsafe skill target name: ${skill.name}`);
+	}
 	await rm(skillDir, { recursive: true, force: true });
 	await mkdir(skillDir, { recursive: true });
 	const targetFile = join(skillDir, "SKILL.md");
@@ -231,6 +274,7 @@ export async function importWorkspaceZip(
 	try {
 		await validateZipEntriesAsync(zipPath);
 		await extractZipAsync(zipPath, extractDir, "Unable to unzip workspace archive");
+		await assertExtractedTreeSafeAsync(extractDir);
 
 		const contentRoot = await findWorkspaceContentRootAsync(extractDir);
 		if (!contentRoot) {
@@ -254,11 +298,17 @@ export async function importWorkspaceZip(
 			|| (contentRoot !== extractDir ? basename(contentRoot).trim() : "")
 			|| fallbackName;
 		const ws = workspaceRegistry.createWorkspace({ name: wsName });
-		const destDir = workspaceRegistry.resolveWorkspaceDir(ws.id);
-		if (!destDir) {
-			throw new Error(`Failed to resolve workspace dir for ${ws.id}`);
+		try {
+			const destDir = workspaceRegistry.resolveWorkspaceDir(ws.id);
+			if (!destDir) {
+				throw new Error(`Failed to resolve workspace dir for ${ws.id}`);
+			}
+			await copyWorkspaceImportContentsAsync(contentRoot, destDir);
+		} catch (err) {
+			// Roll back the newly registered workspace if file copy fails so no orphan entry remains.
+			workspaceRegistry.deleteWorkspace(ws.id, { removeFiles: true });
+			throw err;
 		}
-		await copyWorkspaceImportContentsAsync(contentRoot, destDir);
 		logger.info({ workspaceId: ws.id, fileName }, "imported workspace from zip archive");
 		return ws;
 	} finally {

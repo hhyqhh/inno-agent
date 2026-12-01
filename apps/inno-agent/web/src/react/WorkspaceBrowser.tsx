@@ -795,7 +795,10 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	// confirmation; clean sessions may close, and the unmount watcher ends them.
 	// The office (pptx/xlsx) edit session joins the same veto path.
 	useEffect(() => {
-		workspaceStore.wordEditCloseGuard = (tabKey) => {
+		// Only the preview pane owns Word/Office editor sessions; a mounted sidebar
+		// instance must never overwrite or clear the shared close guard.
+		if (isSidebar) return;
+		const guard = (tabKey: string) => {
 			const session = wordSessionsRef.current.find((current) => previewTabKey({ path: current.file.path, workspaceId: current.workspaceId }) === tabKey);
 			if (session && wordEditorRefs.current.get(tabKey)?.isDirty()) {
 				setWordLeaveConfirm({ tabKey, name: session.file.name });
@@ -804,8 +807,13 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 			if (officeEditorRefs.current.get(tabKey)?.requestCloseTab()) return true;
 			return false;
 		};
-		return () => { workspaceStore.wordEditCloseGuard = null; };
-	}, [hasWordSessions]);
+		workspaceStore.wordEditCloseGuard = guard;
+		return () => {
+			if (workspaceStore.wordEditCloseGuard === guard) {
+				workspaceStore.wordEditCloseGuard = null;
+			}
+		};
+	}, [isSidebar]);
 
 	useEffect(() => {
 		const endOrphanedOffice = () => setOfficeSessions((sessions) => {

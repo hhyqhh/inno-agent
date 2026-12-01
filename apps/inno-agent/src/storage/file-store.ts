@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 
 type FileStoreWarnLogger = (contextOrMessage: Record<string, unknown> | string, message?: string) => void;
 
@@ -264,7 +265,14 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 export function scheduleJsonWrite<T>(filePath: string, data: T): Promise<void> {
 	pendingJsonWrites.set(filePath, data);
 	const existing = activeJsonWrites.get(filePath);
-	if (existing) return existing;
+	// When an explicit write or drain is already in flight, wait until the
+	// follow-up drain persists this newer snapshot as well.
+	if (existing) {
+		return existing.then(
+			() => flushJsonWrite(filePath),
+			() => flushJsonWrite(filePath),
+		);
+	}
 	return drainScheduledJsonWrite(filePath);
 }
 
@@ -299,12 +307,17 @@ export async function flushAllJsonWrites(): Promise<void> {
 	}
 }
 
-/** Atomic async text write (tmp + rename) for non-blocking request paths. */
+/** Atomic async text write (unique tmp + rename) for non-blocking request paths. */
 export async function writeTextAsync(filePath: string, content: string): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
-	const temporaryPath = filePath + ".tmp";
-	await writeFile(temporaryPath, content, "utf-8");
-	await rename(temporaryPath, filePath);
+	const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		await writeFile(temporaryPath, content, "utf-8");
+		await rename(temporaryPath, filePath);
+	} catch (err) {
+		await unlink(temporaryPath).catch(() => {});
+		throw err;
+	}
 }
 
 export async function readJsonlAsync<T>(filePath: string): Promise<T[]> {

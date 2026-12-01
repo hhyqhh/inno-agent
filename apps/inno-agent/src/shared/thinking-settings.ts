@@ -2,6 +2,9 @@ import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+/** The level the SDK starts from when a reasoning model has no configured level. */
+export const DEFAULT_CHAT_THINKING_LEVEL: ModelThinkingLevel = "medium";
+
 export function parseThinkingLevel(value: unknown): ModelThinkingLevel | undefined {
 	if (value === undefined) return undefined;
 	if (!THINKING_LEVELS.includes(value as ModelThinkingLevel)) throw new Error("Invalid thinkingLevel");

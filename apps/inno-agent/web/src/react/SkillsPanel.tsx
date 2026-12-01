@@ -72,7 +72,8 @@ function langFromName(name: string): string {
 }
 
 function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
-  return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts allow-same-origin" srcDoc={file.content ?? ""} title={file.name} />;
+  // Omit allow-same-origin so untrusted skill HTML cannot access window.top or app APIs.
+  return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={file.content ?? ""} title={file.name} />;
 }
 
 /* ---------- File Preview ---------- */

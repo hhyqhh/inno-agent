@@ -90,6 +90,29 @@ describe("desktop search IPC", () => {
 		return mocks.windows[1];
 	};
 
+	it("blocks untrusted frames, executable paths, and foreign navigations", async () => {
+		const main = mocks.windows[0];
+		const mainFrame = { url: "http://localhost:3000/" };
+		main.webContents.mainFrame = mainFrame;
+
+		const openPath = mocks.handlers.get("inno-open-path")!;
+		// Rejects executable extensions, relative paths, subframes, and foreign origins.
+		expect(await openPath({ sender: main.webContents, senderFrame: mainFrame }, "/Applications/Calculator.app")).toBe("Blocked path");
+		expect(await openPath({ sender: main.webContents, senderFrame: mainFrame }, "/tmp/run.command")).toBe("Blocked path");
+		expect(await openPath({ sender: main.webContents, senderFrame: mainFrame }, "relative/report.pdf")).toBe("Blocked path");
+		expect(await openPath({ sender: main.webContents, senderFrame: { url: "http://localhost:3000/" } }, "/tmp/report.pdf")).toBe("Blocked path");
+		expect(await openPath({ sender: main.webContents, senderFrame: mainFrame }, "/tmp/report.pdf")).toBe("");
+		expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith("/tmp/report.pdf");
+
+		// Foreign navigations are prevented while local origin navigations pass.
+		const foreignNav = { preventDefault: vi.fn() };
+		main.webContents.emit("will-navigate", foreignNav, "https://evil.example/phish");
+		expect(foreignNav.preventDefault).toHaveBeenCalledOnce();
+		const localNav = { preventDefault: vi.fn() };
+		main.webContents.emit("will-navigate", localNav, "http://localhost:3000/chat");
+		expect(localNav.preventDefault).not.toHaveBeenCalled();
+	});
+
 	it("opens the original file resolved in its owner workspace", async () => {
 		const fetchFile = vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: "/workspace/owner/report.docx" }) }));
 		vi.stubGlobal("fetch", fetchFile);

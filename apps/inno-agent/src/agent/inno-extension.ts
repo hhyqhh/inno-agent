@@ -46,7 +46,7 @@ import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
 import { INNO_SYSTEM_PROMPT, ONBOARDING_GUIDE, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
 import { syncProvidersForSubagents } from "./provider-sync.js";
 import { toSdkModel } from "./model-registration.js";
-import { resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
 import { questionBridge } from "./question-bridge.js";
 import { logger } from "../logger.js";
 import type { ChannelRegistry } from "../channels/channel.js";
@@ -330,11 +330,13 @@ export function createInnoExtension(
 
 		pi.on("session_start", async (_event, ctx) => {
 			if (!ctx.model) return;
-			const chatLevel = resolveChatThinkingLevel(configHolder.current, ctx.model);
+			const chatLevel = resolveChatThinkingLevel(configHolder.current, ctx.model)
+				?? (ctx.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 		});
 		pi.on("model_select", async (event) => {
-			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model);
+			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model)
+				?? (event.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 			const cfg = configHolder.current;
 			if (!cfg.providers[event.model.provider]) return;

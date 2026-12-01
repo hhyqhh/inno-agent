@@ -13,6 +13,8 @@ import { ensureDir } from "./storage/file-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
 import { installProcessFallbacks } from "./utils/process-fallback.js";
+// Register the scheduled-job executor so `run_scheduled_job` works in CLI mode too.
+import "./scheduler/job-runner.js";
 import { logger } from "./logger.js";
 
 // Set process title

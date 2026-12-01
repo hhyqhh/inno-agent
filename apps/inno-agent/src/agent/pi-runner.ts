@@ -29,7 +29,7 @@ import { toSdkModel } from "./model-registration.js";
 import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
 import { loadSmartCompactExtension, isSmartCompactLoaded } from "./smart-compact-extension.js";
-import { resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
 import {
 	eventErrorMessage,
@@ -674,13 +674,13 @@ export async function switchModel(provider: string, modelId: string): Promise<vo
 		throw new Error(`Model ${provider}/${modelId} not found`);
 	}
 	await _runtime.session.setModel(model);
-	const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
+	// Reset to the SDK default when switching to a reasoning model without a configured level,
+	// so a previous model's explicit off/max level does not leak across model switches.
+	const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model)
+		?? (model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 	if (chatLevel !== undefined) _runtime.session.setThinkingLevel(chatLevel);
 	logger.info({ provider, modelId }, "Model switched");
 }
-
-/** The level the SDK starts from when a model has no configured level. */
-const SDK_DEFAULT_THINKING_LEVEL = "medium" as const;
 
 /**
  * Apply a model's configured chat thinking level to the active runtime.
@@ -691,7 +691,7 @@ const SDK_DEFAULT_THINKING_LEVEL = "medium" as const;
 export function applyChatThinkingLevel(provider: string, modelId: string): void {
 	const session = getSessionIfInitialized();
 	if (!session?.model || session.model.provider !== provider || session.model.id !== modelId || !_configHolder) return;
-	const chatLevel = resolveChatThinkingLevel(_configHolder.current, session.model) ?? SDK_DEFAULT_THINKING_LEVEL;
+	const chatLevel = resolveChatThinkingLevel(_configHolder.current, session.model) ?? DEFAULT_CHAT_THINKING_LEVEL;
 	session.setThinkingLevel(chatLevel);
 }
 

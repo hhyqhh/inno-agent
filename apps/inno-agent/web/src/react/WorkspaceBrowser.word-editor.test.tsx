@@ -306,4 +306,20 @@ describe("Inline Word editor workspace ownership", () => {
 		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["report.docx", "other.docx"]);
 		expect(lifecycle.unmount).not.toHaveBeenCalled();
 	});
+
+	it("does not let a mounted or unmounted sidebar instance overwrite the preview close guard", async () => {
+		function PreviewOnly() { return <WorkspaceBrowser variant="preview" dndManager={useDragDropManager()} />; }
+		function SidebarOnly() { return <WorkspaceBrowser variant="sidebar" dndManager={useDragDropManager()} />; }
+
+		render(<InnoDndProvider><PreviewOnly /></InnoDndProvider>);
+		await openEditorFor("report.docx", "owner");
+		lifecycle.isDirty.mockReturnValue(true);
+
+		const sidebarRender = render(<InnoDndProvider><SidebarOnly /></InnoDndProvider>);
+		sidebarRender.unmount();
+
+		act(() => { workspaceStore.closePreview(previewTabKey({ path: "report.docx", workspaceId: "owner" })); });
+		expect(screen.getByRole("dialog", { name: "wordEditor.closeTitle" })).toBeTruthy();
+		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["report.docx", "other.docx"]);
+	});
 });

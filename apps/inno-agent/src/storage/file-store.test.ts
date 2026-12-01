@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendJsonl, flushAllJsonWrites, flushJsonWrite, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, scheduleJsonWrite, writeJson, writeJsonAsync } from "./file-store.js";
+import { appendJsonl, flushAllJsonWrites, flushJsonWrite, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, scheduleJsonWrite, writeJson, writeJsonAsync, writeTextAsync } from "./file-store.js";
 
 let dir: string;
 
@@ -139,5 +139,23 @@ describe("serialized async JSON writes", () => {
 		await flushAllJsonWrites();
 		expect(await readJsonAsync(file, null)).toEqual({ step: 3 });
 		expect(readdirSync(dir)).toEqual(["concurrent.json"]);
+	});
+
+	it("awaits the follow-up drain when scheduleJsonWrite runs during an active writeJsonAsync", async () => {
+		const file = join(dir, "followup.json");
+		const explicit = writeJsonAsync(file, { version: 1 });
+		const scheduled = scheduleJsonWrite(file, { version: 2 });
+		await Promise.all([explicit, scheduled]);
+		expect(await readJsonAsync(file, null)).toEqual({ version: 2 });
+	});
+
+	it("handles concurrent writeTextAsync calls on the same file without .tmp collisions", async () => {
+		const file = join(dir, "concurrent.txt");
+		await Promise.all(
+			Array.from({ length: 12 }, (_, idx) => writeTextAsync(file, `payload-${idx}`)),
+		);
+		const content = await readTextAsync(file);
+		expect(content).toMatch(/^payload-\d+$/);
+		expect(readdirSync(dir)).toEqual(["concurrent.txt"]);
 	});
 });

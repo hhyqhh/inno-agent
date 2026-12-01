@@ -4,9 +4,9 @@ import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeI
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
-import { join, dirname, isAbsolute } from "node:path";
+import { join, dirname, extname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // macOS 上避免未签名 app 触发钥匙串权限弹窗
 app.commandLine.appendSwitch("use-mock-keychain");
@@ -156,20 +156,58 @@ function isCloseDialogCopy(value) {
     && typeof buttons.cancel === "string";
 }
 
+const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
+  ".app", ".command", ".sh", ".bash", ".zsh", ".exe", ".bat", ".cmd", ".com",
+  ".msi", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".scr", ".lnk",
+  ".pkg", ".dmg", ".workflow", ".scpt", ".applescript", ".desktop", ".appimage",
+]);
+
+function isTrustedLocalOrigin(urlString) {
+  try {
+    const parsed = new URL(urlString);
+    return parsed.origin === `http://localhost:${serverPort}` || parsed.origin === `http://127.0.0.1:${serverPort}`;
+  } catch {
+    return false;
+  }
+}
+
+// Guard privileged desktop IPC so subframes (e.g. preview iframes) or foreign origins cannot invoke it.
+function isTrustedMainFrame(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) return false;
+  const mainFrame = mainWindow.webContents.mainFrame;
+  if (mainFrame && event.senderFrame !== mainFrame) return false;
+  if (event.senderFrame && typeof event.senderFrame.url === "string" && event.senderFrame.url) {
+    if (!isTrustedLocalOrigin(event.senderFrame.url)) return false;
+  }
+  return true;
+}
+
+function isSafeOpenPath(filePath) {
+  if (typeof filePath !== "string" || filePath.length === 0 || filePath.includes("\0") || !isAbsolute(filePath)) {
+    return false;
+  }
+  return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(filePath).toLowerCase());
+}
+
+function blockUntrustedNavigation(webContents, allowLoadingFile = false) {
+  const loadingUrl = allowLoadingFile ? pathToFileURL(join(__dirname, "loading.html")).href : null;
+  webContents.on("will-navigate", (event, targetUrl) => {
+    if (isTrustedLocalOrigin(targetUrl)) return;
+    if (loadingUrl && targetUrl.startsWith(loadingUrl)) return;
+    event.preventDefault();
+  });
+}
+
 ipcMain.handle("inno-open-path", (event, path) => {
-  if (typeof path !== "string"
-    || path.length === 0
-    || !mainWindow
-    || mainWindow.isDestroyed()
-    || event.sender !== mainWindow.webContents) {
-    return "";
+  if (!isTrustedMainFrame(event) || !isSafeOpenPath(path)) {
+    return "Blocked path";
   }
   return shell.openPath(path);
 });
 
 // All native actions resolve the original file in its owning workspace.
 function isWorkspaceFileRequest(event, request) {
-  return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+  return isTrustedMainFrame(event)
     && !!request && typeof request.path === "string" && !!request.path
     && (request.workspaceId == null || typeof request.workspaceId === "string");
 }
@@ -223,12 +261,12 @@ ipcMain.handle("inno-reveal-workspace-file", async (event, request) => {
 });
 
 ipcMain.handle("inno-is-full-screen", (event) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+  if (!isTrustedMainFrame(event)) return false;
   return mainWindow.isFullScreen();
 });
 
-ipcMain.on("inno-close-dialog-copy", (_event, copy) => {
-  if (!isCloseDialogCopy(copy)) return;
+ipcMain.on("inno-close-dialog-copy", (event, copy) => {
+  if (!isTrustedMainFrame(event) || !isCloseDialogCopy(copy)) return;
   closeDialogCopy = {
     title: copy.title,
     message: copy.message,
@@ -243,7 +281,7 @@ ipcMain.on("inno-close-dialog-copy", (_event, copy) => {
 });
 
 ipcMain.on("inno-close-response", async (event, payload) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (!isTrustedMainFrame(event)) return;
   isCloseDialogOpen = false;
   if (!payload || typeof payload !== "object") return;
   const { action, remember } = payload;
@@ -311,10 +349,12 @@ function openSearchWindow(theme = "light") {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       preload: join(__dirname, "preload.cjs"),
       zoomFactor: 1,
     },
   });
+  blockUntrustedNavigation(searchWindow.webContents);
   const searchWindowUrl = new URL(`http://localhost:${serverPort}/`);
   searchWindowUrl.searchParams.set("window", "search");
   if (process.platform === "darwin") searchWindowUrl.searchParams.set("macTitlebar", "1");
@@ -336,7 +376,7 @@ function openSearchWindow(theme = "light") {
 }
 
 ipcMain.handle("inno-open-search-window", (event, theme) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  if (!isTrustedMainFrame(event)) return false;
   openSearchWindow(theme === "dark" ? "dark" : "light");
   return true;
 });
@@ -528,8 +568,10 @@ function attachLoadingView(win, { deferShow = false } = {}) {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
+  blockUntrustedNavigation(loadingView.webContents, true);
   loadingView.setBackgroundColor("#00000000");
   win.contentView.addChildView(loadingView);
   syncLoadingViewBounds();
@@ -724,10 +766,12 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       preload: join(__dirname, "preload.cjs"),
       zoomFactor: 1,
     },
   });
+  blockUntrustedNavigation(mainWindow.webContents, true);
 
   mainWindow.on("enter-full-screen", () => {
     windowResize = null;

@@ -161,7 +161,17 @@ export interface InnoSettings {
 	smartCompact?: SmartCompactSettings;
 	smartInput?: SmartInputSettings;
 	mcp?: { enabled: boolean };
-	ui?: { theme: string; closeBehavior: WindowCloseBehavior; mathSingleDollar: boolean };
+	ui?: {
+		theme: string;
+		closeBehavior: WindowCloseBehavior;
+		mathSingleDollar: boolean;
+		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
+		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;
+		sidebarState?: {
+			collapsedGroups?: string[];
+			collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
+		};
+	};
 }
 
 /* ---------- Web research (pi-web-access: web_research / source_check / fetch_content) ---------- */

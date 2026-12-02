@@ -14,7 +14,7 @@ import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { loadConfig, type InnoConfig } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { ensureDir, flushAllJsonWrites, readJson, readJsonAsync, readText, scheduleJsonWrite, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
+import { ensureDir, flushAllJsonWrites, readJson, readJsonAsync, readText, scheduleJsonUpdate, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
 import {
 	createNewSession,
 	getCurrentSessionId,
@@ -345,6 +345,8 @@ function ensureAgentReady(): Promise<void> {
 			extensionDeps: {
 				workspaceRegistry,
 				runRecordStore,
+				jobStore,
+				checkInStore,
 				getCurrentSessionId,
 				recordChannelInteraction: (channel) => recordCurrentSessionChannel(channel as SessionChannel),
 				onSkillsChanged: scheduleSkillsReload,
@@ -417,10 +419,19 @@ function ensureAgentReady(): Promise<void> {
 			channelRegistry,
 			checkInStore,
 			// Deferred auto-execution always runs in a fresh, scheduler-born
-			// conversation so it never lands in the user's active chat.
-			createSession: async () => {
+			// conversation bound to the job's configured workspace (or default).
+			createSession: async (job) => {
+				const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
+				if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
+					throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
+				}
 				try {
 					const id = await createNewSession({});
+					const targetWorkspaceId = requestedWorkspaceId
+						|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : "");
+					if (targetWorkspaceId) {
+						workspaceRegistry.bindSession(id, targetWorkspaceId);
+					}
 					recordCurrentSessionChannel("scheduler", id, { setOriginIfEmpty: true });
 					const sessionPath = sessionFileFromId(paths.sessionDir, id);
 					return sessionPath && existsSync(sessionPath) ? sessionPath : null;
@@ -722,19 +733,37 @@ function readSessionTopicMetadata(): SessionTopicMetadata {
 }
 
 function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
-	const metadata = { ...readSessionTopicMetadata() };
-	metadata[id] = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
+	const entry = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
+	const metadata = { ...readSessionTopicMetadata(), [id]: entry };
 	topicMetadataCache = metadata;
-	void scheduleJsonWrite(sessionTopicMetadataPath(), metadata);
+	// Merge onto latest on-disk meta.json before persisting so concurrent
+	// server instances cannot overwrite each other's session topics.
+	void scheduleJsonUpdate<SessionTopicMetadata>(
+		sessionTopicMetadataPath(),
+		{},
+		(disk) => ({ ...disk, [id]: entry }),
+		(merged) => { topicMetadataCache = merged; },
+	);
 }
 
 function deleteSessionTopic(id: string): void {
 	const metadata = readSessionTopicMetadata();
-	if (!(id in metadata)) return;
-	const next = { ...metadata };
-	delete next[id];
-	topicMetadataCache = next;
-	void scheduleJsonWrite(sessionTopicMetadataPath(), next);
+	if (id in metadata) {
+		const next = { ...metadata };
+		delete next[id];
+		topicMetadataCache = next;
+	}
+	void scheduleJsonUpdate<SessionTopicMetadata>(
+		sessionTopicMetadataPath(),
+		{},
+		(disk) => {
+			if (!(id in disk)) return disk;
+			const next = { ...disk };
+			delete next[id];
+			return next;
+		},
+		(merged) => { topicMetadataCache = merged; },
+	);
 }
 
 function parseSessionFile(filePath: string): ParsedSession | null {
@@ -802,11 +831,22 @@ function readSessionChannelMetadata(): SessionChannelMetadata {
 
 function deleteSessionChannel(id: string): void {
 	const metadata = readSessionChannelMetadata();
-	if (!(id in metadata)) return;
-	const next = { ...metadata };
-	delete next[id];
-	channelMetadataCache = next;
-	void scheduleJsonWrite(sessionChannelMetadataPath(), next);
+	if (id in metadata) {
+		const next = { ...metadata };
+		delete next[id];
+		channelMetadataCache = next;
+	}
+	void scheduleJsonUpdate<SessionChannelMetadata>(
+		sessionChannelMetadataPath(),
+		{},
+		(disk) => {
+			if (!(id in disk)) return disk;
+			const next = { ...disk };
+			delete next[id];
+			return next;
+		},
+		(merged) => { channelMetadataCache = merged; },
+	);
 }
 
 function recordCurrentSessionChannel(
@@ -819,18 +859,27 @@ function recordCurrentSessionChannel(
 		return sessionFile ? basename(sessionFile) : "";
 	})();
 	if (!id) return;
-	const metadata = { ...readSessionChannelMetadata() };
-	const prev = metadata[id];
-	metadata[id] = {
+	const updatedAt = new Date().toISOString();
+	const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 		channels: mergeChannels(prev?.channels ?? [], [channel]),
 		// origin is the immutable birthplace of the session: set once and never
 		// overwritten. Interaction tagging (e.g. a web session pushing a file to
 		// feishu) must NOT change origin, so it omits setOriginIfEmpty.
 		origin: prev?.origin ?? (options?.setOriginIfEmpty ? channel : undefined),
-		updatedAt: new Date().toISOString(),
-	};
+		updatedAt,
+	});
+	const metadata = { ...readSessionChannelMetadata() };
+	metadata[id] = mergeEntry(metadata[id]);
 	channelMetadataCache = metadata;
-	void scheduleJsonWrite(sessionChannelMetadataPath(), metadata);
+	// Merge onto latest on-disk channels.json before persisting so a stale
+	// in-memory cache (e.g. from another server process) cannot wipe newer
+	// session origins and cause them to fall back to "cli".
+	void scheduleJsonUpdate<SessionChannelMetadata>(
+		sessionChannelMetadataPath(),
+		{},
+		(disk) => ({ ...disk, [id]: mergeEntry(disk[id]) }),
+		(merged) => { channelMetadataCache = merged; },
+	);
 }
 
 /**
@@ -840,15 +889,21 @@ function recordCurrentSessionChannel(
  */
 function recordJobRunSession(sessionId: string): void {
 	if (!sessionId) return;
-	const metadata = { ...readSessionChannelMetadata() };
-	const prev = metadata[sessionId];
-	metadata[sessionId] = {
+	const updatedAt = new Date().toISOString();
+	const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 		channels: mergeChannels(prev?.channels ?? [], ["scheduler"]),
-		origin: "scheduler",
-		updatedAt: new Date().toISOString(),
-	};
+		origin: "scheduler" as SessionChannel,
+		updatedAt,
+	});
+	const metadata = { ...readSessionChannelMetadata() };
+	metadata[sessionId] = mergeEntry(metadata[sessionId]);
 	channelMetadataCache = metadata;
-	void scheduleJsonWrite(sessionChannelMetadataPath(), metadata);
+	void scheduleJsonUpdate<SessionChannelMetadata>(
+		sessionChannelMetadataPath(),
+		{},
+		(disk) => ({ ...disk, [sessionId]: mergeEntry(disk[sessionId]) }),
+		(merged) => { channelMetadataCache = merged; },
+	);
 }
 
 function cleanGeneratedTopic(raw: string): string {
@@ -1053,7 +1108,7 @@ async function runQueueOpWithTimeout<T>(
 
 const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	// --- Check-ins API ---
-	checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore }),
+	checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore, jobStore }),
 
 	// --- Jobs CRUD (extracted to server/routes/jobs.ts) ---
 	jobs: (req, res, method, url) => handleJobsRoutes(req, res, method, url, {
@@ -1064,6 +1119,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 			const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
 			return sessionPath && existsSync(sessionPath) ? sessionPath : null;
 		},
+		workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
 		recordJobRunSession,
 		abortJobRun: async (sessionId) => {
 			const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);

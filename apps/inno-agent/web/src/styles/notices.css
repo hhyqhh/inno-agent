@@ -6,7 +6,7 @@
 
 .inno-notice-host {
 	position: fixed;
-	top: 14px;
+	top: calc(var(--inno-window-chrome-height, 0px) + 12px);
 	left: 50%;
 	transform: translateX(-50%);
 	z-index: 110;

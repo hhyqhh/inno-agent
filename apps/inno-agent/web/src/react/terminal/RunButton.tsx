@@ -1,6 +1,8 @@
 import { Play } from "lucide-react";
 import { useCallback } from "react";
+import { appStore } from "../../stores/app-store.js";
 import { terminalStore } from "../../stores/terminal-store.js";
+import { workspaceStore } from "../../stores/workspace-store.js";
 import { Tooltip } from "../ui/index.js";
 
 function defaultCommand(relPath: string): string | null {
@@ -22,8 +24,13 @@ export function RunButton({ filePath, className }: RunButtonProps) {
 	const command = defaultCommand(filePath);
 	const handleClick = useCallback(() => {
 		if (!command) return;
-		terminalStore.setOpen(true);
-		terminalStore.runCommand(command, filePath);
+		if (appStore.workspaceMode !== "collapsed") {
+			terminalStore.runCommand(command, filePath, undefined, "docked");
+			workspaceStore.setActiveSurface("terminal");
+		} else {
+			terminalStore.setOpen(true);
+			terminalStore.runCommand(command, filePath, undefined, "drawer");
+		}
 	}, [command, filePath]);
 
 	if (!command) return null;

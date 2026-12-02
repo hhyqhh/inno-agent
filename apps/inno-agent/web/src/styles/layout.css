@@ -537,7 +537,9 @@ inno-app-shell {
 	z-index: 1;
 	box-sizing: border-box;
 	width: var(--sidebar-content-w, 246px);
-	overflow: hidden;
+	/* Keep outer overflow visible so the outward-offset ResizeHandle stays hittable
+	   without overlapping the sidebar scrollbar; .inno-sidebar-scope clips content. */
+	overflow: visible;
 	contain: layout style;
 	border: 1px solid var(--inno-desktop-card-border, var(--inno-border));
 	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
@@ -560,6 +562,7 @@ inno-app-shell {
    during collapse/expand. This prevents labels and controls from reflowing. */
 .inno-desktop-sidebar-panel > .inno-sidebar-scope {
 	box-sizing: border-box;
+	border-radius: inherit;
 	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
 	flex: 0 0 calc(var(--sidebar-content-w, 246px) - 2px);
 	width: calc(var(--sidebar-content-w, 246px) - 2px);
@@ -587,7 +590,9 @@ inno-app-shell {
 	border-width: 1px;
 	border-bottom-color: var(--inno-desktop-card-border, var(--inno-border));
 	border-radius: 15px 0 0 15px;
-	clip-path: inset(0 0 0 0);
+	/* Negative right inset preserves the clip-path transition to is-collapsing
+	   while leaving room for the outward-offset ResizeHandle hit target. */
+	clip-path: inset(0 -8px 0 0);
 	box-shadow: none;
 	transition:
 		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
@@ -909,7 +914,7 @@ inno-app-shell {
 	min-width: max(0px, calc(var(--workspace-w) - 3px));
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-preview-terminal {
-	right: calc(100% - var(--inno-expanding-split-left) + 8px);
+	right: calc(100% - var(--inno-expanding-split-left) + 7px);
 	transition: none;
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-preview-tabs {
@@ -917,11 +922,11 @@ inno-app-shell {
 	transition: none;
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-conversation-header-actions {
-	right: calc(100% - var(--inno-expanding-split-left) + 46px);
+	right: calc(100% - var(--inno-expanding-split-left) + 45px);
 	transition: none;
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="right"] .inno-window-chrome-chat-header > .inno-conversation-header {
-	padding-right: calc(100% - var(--inno-expanding-split-left) + 86px);
+	padding-right: calc(100% - var(--inno-expanding-split-left) + 85px);
 	transition: none;
 }
 
@@ -1453,8 +1458,9 @@ inno-app-shell {
 .inno-window-chrome-preview-tabs {
 	position: absolute;
 	top: var(--inno-window-chrome-control-top);
-	/* Match the drag strip's divider offset so releasing needs no 1px tween. */
-	left: calc(100% - var(--workspace-w) + 11px);
+	/* Account for chat-shell's 1px right border so the -11px divider aligns
+	   pixel-for-pixel with .workspace-panel--merged's left border below. */
+	left: calc(100% - var(--workspace-w) + 10px);
 	right: calc(16px + var(--inno-window-chrome-control-size) * 2 + 12px);
 	z-index: 1;
 	height: var(--inno-window-chrome-control-size);
@@ -1726,9 +1732,15 @@ inno-app-shell {
 	height: 100%;
 	min-width: 0;
 	align-items: center;
+	gap: 4px;
 	overflow-x: hidden;
 	overflow-y: hidden;
 	scrollbar-width: none;
+}
+
+.inno-workspace-vertical-trigger.is-open {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
 }
 
 .inno-workspace-tabs-strip {
@@ -1742,6 +1754,384 @@ inno-app-shell {
 
 .inno-workspace-tabs-strip::-webkit-scrollbar {
 	display: none;
+}
+
+.inno-workspace-tabs-strip.has-fade-left {
+	mask-image: linear-gradient(to right, transparent 0, black 22px, black 100%);
+	-webkit-mask-image: linear-gradient(to right, transparent 0, black 22px, black 100%);
+}
+
+.inno-workspace-tabs-strip.has-fade-right {
+	mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+}
+
+.inno-workspace-tabs-strip.has-fade-left.has-fade-right {
+	mask-image: linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%);
+}
+
+/* Pure ZCode-style ghost tabs: zero border/shadow box, clean tonal states */
+.inno-workspace-tabs-strip.inno-ui-tabs--browser {
+	height: 100%;
+	align-items: center;
+	gap: 2px;
+	margin: 0;
+	padding: 0 2px;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger {
+	position: relative;
+	height: 26px;
+	min-height: 26px;
+	margin: 0;
+	border: 0 !important;
+	border-radius: 6px;
+	background: transparent !important;
+	color: var(--inno-text-subtle);
+	font-size: 12.5px;
+	font-weight: 400;
+	letter-spacing: -0.005em;
+	padding: 0 24px 0 9px;
+	box-shadow: none !important;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:not(.inno-ui-tabs__trigger--closable) {
+	padding-right: 10px;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--inno-text) 5%, transparent) !important;
+	color: var(--inno-text);
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"] {
+	background: color-mix(in srgb, var(--inno-text) 8%, transparent) !important;
+	color: var(--inno-text);
+	font-weight: 500;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--inno-text) 10.5%, transparent) !important;
+	color: var(--inno-text);
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__label {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__label > svg {
+	flex: 0 0 auto;
+	flex-shrink: 0;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__close {
+	position: absolute;
+	right: 5px;
+	top: 50%;
+	transform: translateY(-50%);
+	opacity: 0;
+	pointer-events: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__close:hover {
+	background: color-mix(in srgb, var(--inno-text) 10%, transparent);
+	color: var(--inno-text);
+}
+
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover .inno-ui-tabs__close,
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"] .inno-ui-tabs__close,
+.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:focus-within .inno-ui-tabs__close {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+/* Refined floating BtwPanel surface */
+.inno-btw-floating-card {
+	border-radius: 16px;
+	background: var(--inno-chat-bg);
+	border: 1px solid color-mix(in srgb, var(--inno-border-strong) 72%, transparent);
+	box-shadow:
+		0 16px 40px -10px rgba(15, 23, 42, 0.16),
+		0 4px 14px -4px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="dark"] .inno-btw-floating-card {
+	box-shadow:
+		0 18px 46px -8px rgba(0, 0, 0, 0.56),
+		0 4px 16px -4px rgba(0, 0, 0, 0.36);
+}
+
+.inno-btw-floating-header {
+	background: color-mix(in srgb, var(--inno-surface-raised) 82%, var(--inno-chat-bg));
+	border-bottom: 1px solid color-mix(in srgb, var(--inno-border) 65%, transparent);
+}
+
+.inno-btw-drag-pill {
+	position: absolute;
+	top: 5px;
+	left: 50%;
+	width: 28px;
+	height: 3px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text-subtle) 28%, transparent);
+	transform: translateX(-50%);
+	pointer-events: none;
+	transition: background-color 140ms ease, width 140ms ease;
+}
+
+.inno-btw-floating-header:hover .inno-btw-drag-pill {
+	width: 36px;
+	background: color-mix(in srgb, var(--inno-text-subtle) 48%, transparent);
+}
+
+/* Main-chat-aligned single-frame composer for BtwPanel */
+.inno-btw-composer {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	border-radius: 16px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+	padding: 10px 12px 8px;
+	box-shadow: var(--inno-shadow-composer);
+	transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.inno-btw-composer--floating {
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+	border-radius: 14px;
+	background: var(--inno-surface-muted);
+	border-color: color-mix(in srgb, var(--inno-border) 80%, transparent);
+	padding: 6px 6px 6px 12px;
+	box-shadow: none;
+}
+
+.inno-btw-composer--floating:focus-within {
+	background: var(--inno-surface);
+	border-color: var(--inno-border-strong);
+}
+
+.inno-btw-composer--floating .inno-btw-composer-input {
+	min-height: 22px;
+	line-height: 1.5;
+}
+
+.inno-btw-composer--docked {
+	border-radius: 22px;
+	padding: 14px 16px 10px;
+	gap: 8px;
+}
+
+.inno-btw-composer:focus-within {
+	border-color: var(--inno-border-strong);
+}
+
+.inno-btw-composer-input {
+	width: 100%;
+	max-height: 112px;
+	min-height: 24px;
+	resize: none;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	font-size: var(--text-sm);
+	line-height: 1.55;
+	color: var(--inno-text);
+	outline: none;
+}
+
+.inno-btw-composer--docked .inno-btw-composer-input {
+	min-height: 44px;
+	max-height: 160px;
+	font-size: 15px;
+	line-height: 1.65;
+}
+
+.inno-btw-composer-input::placeholder {
+	color: var(--inno-text-subtle);
+}
+
+/* Subtle translucent corner menu trigger for docked BtwPanel */
+.inno-btw-docked-more {
+	border: 1px solid color-mix(in srgb, var(--inno-border) 75%, transparent);
+	background: color-mix(in srgb, var(--inno-surface) 85%, transparent);
+	backdrop-filter: blur(8px);
+	opacity: 0.72;
+	cursor: pointer;
+}
+
+.inno-btw-docked-more:hover,
+.inno-btw-docked-more:focus-visible,
+.inno-btw-docked-more.is-open {
+	opacity: 1;
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-vertical-popover {
+	position: fixed;
+	z-index: 60;
+	display: flex;
+	width: 272px;
+	max-height: min(460px, 70vh);
+	flex-direction: column;
+	overflow: hidden;
+	border-radius: 12px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-background);
+	box-shadow: var(--inno-shadow-panel);
+	transform-origin: top left;
+}
+
+.inno-workspace-vertical-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border-bottom: 1px solid var(--inno-border);
+	padding: 9px 12px;
+}
+
+.inno-workspace-vertical-search-input {
+	min-width: 0;
+	flex: 1 1 auto;
+	border: 0;
+	background: transparent;
+	font-size: 13px;
+	font-weight: 400;
+	color: var(--inno-text);
+	outline: none;
+}
+
+.inno-workspace-vertical-search-input::placeholder {
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-vertical-count {
+	display: inline-flex;
+	height: 18px;
+	min-width: 18px;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface-raised);
+	padding: 0 5px;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-vertical-list {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.inno-workspace-vertical-group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.inno-workspace-vertical-group-label {
+	padding: 2px 10px 4px;
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.02em;
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-vertical-item {
+	position: relative;
+	display: flex;
+	height: 32px;
+	align-items: center;
+	gap: 8px;
+	border-radius: 7px;
+	padding: 0 8px 0 10px;
+	font-size: 13px;
+	font-weight: 400;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.inno-workspace-vertical-item:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-vertical-item.is-active {
+	background: color-mix(in srgb, var(--inno-text) 7%, transparent);
+	color: var(--inno-text);
+	font-weight: 500;
+}
+
+.inno-workspace-vertical-close {
+	display: inline-flex;
+	height: 20px;
+	width: 20px;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	color: var(--inno-text-subtle);
+	opacity: 0;
+	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.inno-workspace-vertical-item:hover .inno-workspace-vertical-close,
+.inno-workspace-vertical-item.is-active .inno-workspace-vertical-close {
+	opacity: 1;
+}
+
+.inno-workspace-vertical-close:hover {
+	background: var(--inno-border);
+	color: var(--inno-text);
+}
+
+.inno-workspace-vertical-footer {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	border-top: 1px solid var(--inno-border);
+	padding: 6px;
+}
+
+.inno-workspace-vertical-action {
+	display: inline-flex;
+	height: 30px;
+	flex: 1 1 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border-radius: 7px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.inno-workspace-vertical-action:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
 }
 
 .inno-workspace-tab-dirty {

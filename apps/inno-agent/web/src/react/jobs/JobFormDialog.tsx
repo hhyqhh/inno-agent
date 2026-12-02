@@ -1,9 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import type { ScheduledJob, TaskType } from "../../types/jobs.js";
+import { requiresCheckIn, type ScheduledJob, type TaskType } from "../../types/jobs.js";
+import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { Button, Checkbox, IconButton, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Textarea } from "../ui/index.js";
 import { ScheduleEditor } from "./ScheduleEditor.js";
-import { scheduleToCron, type ScheduleSpec } from "../../lib/schedule.js";
+import { scheduleToCron, type Frequency, type ScheduleSpec } from "../../lib/schedule.js";
+
+const DEFAULT_WORKSPACE_SENTINEL = "__default__";
 
 const TASK_TYPE_IDS: TaskType[] = [
 	"daily_review",
@@ -16,11 +19,21 @@ const TASK_TYPE_IDS: TaskType[] = [
 	"custom_prompt",
 ];
 
-const QUICK_PRESETS: Array<{ label: string; name: string; taskType: TaskType; hour: number; minute: number; prompt: string }> = [
+const QUICK_PRESETS: Array<{
+	label: string;
+	name: string;
+	taskType: TaskType;
+	frequency: Frequency;
+	weekdays?: number[];
+	hour: number;
+	minute: number;
+	prompt: string;
+}> = [
 	{
 		label: "每日学习复习",
 		name: "每日学习复习",
 		taskType: "daily_review",
+		frequency: "daily",
 		hour: 8,
 		minute: 30,
 		prompt: "汇总昨日笔记中的核心概念，生成 5 道自测题。",
@@ -29,6 +42,7 @@ const QUICK_PRESETS: Array<{ label: string; name: string; taskType: TaskType; ho
 		label: "知识图谱更新",
 		name: "知识图谱增量更新",
 		taskType: "graphify_update",
+		frequency: "daily",
 		hour: 21,
 		minute: 0,
 		prompt: "扫描今日新增文档与对话沉淀，增量更新知识图谱节点与关联。",
@@ -37,6 +51,8 @@ const QUICK_PRESETS: Array<{ label: string; name: string; taskType: TaskType; ho
 		label: "每周复盘周报",
 		name: "每周学习复盘周报",
 		taskType: "weekly_summary",
+		frequency: "weekly",
+		weekdays: [0],
 		hour: 20,
 		minute: 0,
 		prompt: "总结本周学习进展、攻克难点与下周建议。",
@@ -45,6 +61,7 @@ const QUICK_PRESETS: Array<{ label: string; name: string; taskType: TaskType; ho
 		label: "未打卡提醒",
 		name: "晚间未打卡提醒",
 		taskType: "check_in_reminder",
+		frequency: "daily",
 		hour: 21,
 		minute: 30,
 		prompt: "检查今日学习打卡状态，若未完成则发送温和提醒。",
@@ -55,6 +72,7 @@ export interface JobFormState {
 	name: string;
 	schedule: ScheduleSpec;
 	taskType: TaskType;
+	workspaceId: string;
 	prompt: string;
 	enabled: boolean;
 }
@@ -63,6 +81,7 @@ interface JobFormDialogProps {
 	open: boolean;
 	editingJob: ScheduledJob | null;
 	form: JobFormState;
+	workspaces: WorkspaceMeta[];
 	previewLabel: string;
 	formError: string | null;
 	isSaving: boolean;
@@ -75,6 +94,7 @@ export function JobFormDialog({
 	open,
 	editingJob,
 	form,
+	workspaces,
 	previewLabel,
 	formError,
 	isSaving,
@@ -86,6 +106,11 @@ export function JobFormDialog({
 	if (!open) return null;
 
 	const previewCron = scheduleToCron(form.schedule);
+	const isLearningTask = requiresCheckIn(form.taskType);
+	const missingConfiguredWorkspace = Boolean(form.workspaceId) && !workspaces.some((ws) => ws.id === form.workspaceId);
+	const selectWorkspaceValue = !form.workspaceId || missingConfiguredWorkspace
+		? DEFAULT_WORKSPACE_SENTINEL
+		: form.workspaceId;
 
 	return (
 		<div
@@ -125,7 +150,8 @@ export function JobFormDialog({
 												prompt: preset.prompt,
 												schedule: {
 													...form.schedule,
-													frequency: "daily",
+													frequency: preset.frequency,
+													weekdays: preset.weekdays ?? form.schedule.weekdays,
 													hour: preset.hour,
 													minute: preset.minute,
 												},
@@ -174,7 +200,42 @@ export function JobFormDialog({
 								))}
 							</SelectContent>
 						</Select>
+						<span className="mt-1 block text-xs text-[var(--inno-text-subtle)]">
+							{isLearningTask ? "该类型计入每日学习打卡，完成后自动记录打卡进度。" : "该类型仅用于提醒推送，不计入每日学习打卡。"}
+						</span>
 					</label>
+
+					{isLearningTask ? (
+						<label className="block text-sm">
+							<span className="mb-1 block text-xs font-medium text-[var(--inno-text-muted)]">执行工作区</span>
+							<Select
+								value={selectWorkspaceValue}
+								onValueChange={(value) =>
+									onChange({
+										...form,
+										workspaceId: value === DEFAULT_WORKSPACE_SENTINEL ? "" : value,
+									})
+								}
+							>
+								<SelectTrigger className="min-h-9 w-full text-sm"><SelectValue /></SelectTrigger>
+								<SelectContent>
+									<SelectOption value={DEFAULT_WORKSPACE_SENTINEL} label="跟随当前 / 默认工作区" />
+									{workspaces.map((ws) => (
+										<SelectOption key={ws.id} value={ws.id} label={ws.name} />
+									))}
+								</SelectContent>
+							</Select>
+							{missingConfiguredWorkspace ? (
+								<span className="mt-1 block text-xs text-[var(--inno-danger)]">
+									原绑定工作区已不存在，请重新选择工作区后再保存。
+								</span>
+							) : (
+								<span className="mt-1 block text-xs text-[var(--inno-text-subtle)]">
+									定时自动执行和手动运行都会在该工作区的新对话中进行。
+								</span>
+							)}
+						</label>
+					) : null}
 
 					<label className="block text-sm">
 						<span className="mb-1 block text-xs font-medium text-[var(--inno-text-muted)]">{t("jobs.form.prompt")}</span>

@@ -1,5 +1,8 @@
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { JobRunRecord } from "../../types/jobs.js";
 import { Spinner } from "../ui/Spinner.js";
+import { JobRunDetailDialog } from "./JobRunDetailDialog.js";
 
 interface JobRunHistoryListProps {
 	runs: JobRunRecord[];
@@ -27,6 +30,8 @@ function formatDuration(ms?: number): string {
 }
 
 export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
+	const [selectedRun, setSelectedRun] = useState<JobRunRecord | null>(null);
+
 	if (isLoading && runs.length === 0) {
 		return (
 			<div className="flex items-center justify-center rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-12 text-xs text-[var(--inno-text-subtle)]">
@@ -45,49 +50,59 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 	}
 
 	return (
-		<div className="divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)]">
-			{runs.map((run) => {
-				const dotColor = run.status === "success"
-					? "bg-[var(--inno-success)]"
-					: run.status === "error"
-						? "bg-[var(--inno-danger)]"
-						: run.status === "running"
-							? "bg-[var(--inno-accent)]"
-							: "bg-[var(--inno-text-subtle)]";
-				const statusLabel = run.status === "success"
-					? "成功"
-					: run.status === "error"
-						? "失败"
-						: run.status === "running"
-							? "运行中"
-							: "已跳过";
-				const triggerLabel = run.trigger === "manual" ? "手动" : run.trigger === "api" ? "API" : "定时";
-				const detail = run.error || run.outputPreview;
+		<>
+			<div className="divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)]">
+				{runs.map((run) => {
+					const dotColor = run.status === "success"
+						? "bg-[var(--inno-success)]"
+						: run.status === "error"
+							? "bg-[var(--inno-danger)]"
+							: run.status === "running"
+								? "bg-[var(--inno-accent)]"
+								: "bg-[var(--inno-text-subtle)]";
+					const statusLabel = run.status === "success"
+						? "成功"
+						: run.status === "error"
+							? "失败"
+							: run.status === "running"
+								? "运行中"
+								: "已跳过";
+					const triggerLabel = run.trigger === "manual" ? "手动" : run.trigger === "api" ? "API" : "定时";
+					const detail = run.error || run.outputPreview;
 
-				return (
-					<div key={run.id} className="space-y-1 px-4 py-3">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<div className="flex min-w-0 items-center gap-2">
-								<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
-								<span className="truncate text-sm font-medium text-[var(--inno-text)]">{run.jobName}</span>
-								<span className="shrink-0 text-xs text-[var(--inno-text-subtle)]">
-									{statusLabel} · {triggerLabel}
-								</span>
+					return (
+						<button
+							key={run.id}
+							type="button"
+							onClick={() => setSelectedRun(run)}
+							className="group block w-full cursor-pointer space-y-1 px-4 py-3 text-left transition-colors hover:bg-[var(--inno-surface-raised)]"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div className="flex min-w-0 items-center gap-2">
+									<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+									<span className="truncate text-sm font-medium text-[var(--inno-text)]">{run.jobName}</span>
+									<span className="shrink-0 text-xs text-[var(--inno-text-subtle)]">
+										{statusLabel} · {triggerLabel}
+									</span>
+								</div>
+								<div className="flex shrink-0 items-center gap-3 text-xs tabular-nums text-[var(--inno-text-subtle)]">
+									{run.pushedToChannel ? <span>{run.pushedToChannel}</span> : null}
+									<span>{formatDuration(run.durationMs)}</span>
+									<span>{formatRunTime(run.startedAt)}</span>
+									<ChevronRight size={14} className="text-[var(--inno-text-subtle)] opacity-50 transition-opacity group-hover:opacity-100" />
+								</div>
 							</div>
-							<div className="flex shrink-0 items-center gap-3 text-xs tabular-nums text-[var(--inno-text-subtle)]">
-								{run.pushedToChannel ? <span>{run.pushedToChannel}</span> : null}
-								<span>{formatDuration(run.durationMs)}</span>
-								<span>{formatRunTime(run.startedAt)}</span>
-							</div>
-						</div>
-						{detail ? (
-							<p className={`line-clamp-2 pl-3.5 text-xs ${run.error ? "text-[var(--inno-danger)]" : "text-[var(--inno-text-muted)]"}`}>
-								{detail}
-							</p>
-						) : null}
-					</div>
-				);
-			})}
-		</div>
+							{detail ? (
+								<p className={`line-clamp-2 pl-3.5 pr-5 text-xs ${run.error ? "text-[var(--inno-danger)]" : "text-[var(--inno-text-muted)]"}`}>
+									{detail}
+								</p>
+							) : null}
+						</button>
+					);
+				})}
+			</div>
+
+			<JobRunDetailDialog run={selectedRun} onClose={() => setSelectedRun(null)} />
+		</>
 	);
 }

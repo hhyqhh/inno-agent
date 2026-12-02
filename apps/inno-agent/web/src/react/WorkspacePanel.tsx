@@ -19,6 +19,8 @@ import {
 	getTabTriggerId,
 } from "./ui/index.js";
 import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
+import { BtwDockedPanel } from "./BtwPanel.js";
+import { TerminalDockedPanel } from "./terminal/TerminalDrawer.js";
 import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 
 interface WorkspacePanelProps {
@@ -278,7 +280,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		chrome?.style.removeProperty("--inno-drag-plate-width");
 	}, []);
 
-	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen, !merged);
+	const terminalOpen = useStoreSnapshot(
+		terminalStore,
+		() => terminalStore.drawerOpen || (workspaceStore.activeSurface === "terminal" && terminalStore.dockedTabs.length > 0),
+		!merged,
+	);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
 	const isPptxTab = typeof activePreview === "string" && /\.pptx?(?:$|[?#])/i.test(activePreview);
 	const workspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
@@ -481,10 +487,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 
 	// Keep the workspace browser mounted after its first open. Collapsing the
 	// panel should hide it, not restart its tree/preview lifecycle on reopen.
+	// Do not auto-open a start page here: start pages are only opened when the
+	// user explicitly opens an empty workspace or clicks "+".
 	useEffect(() => {
 		if (mode !== "collapsed") setHasOpenedWorkspace(true);
-		if (mode !== "collapsed" && !showFileTree && !workspaceStore.previewTabs.length && !workspaceStore.streamingPreview) workspaceStore.openStartPage();
-	}, [mode, showFileTree, workspaceId]);
+	}, [mode]);
 
 	const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
 		if (event.button !== 0 || resizeStartRef.current) return;
@@ -715,7 +722,15 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 							title={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-label={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-pressed={terminalOpen}
-							onClick={() => terminalStore.setOpen(!terminalOpen)}
+							onClick={() => {
+								if (mode === "collapsed") {
+									if (terminalStore.drawerOpen) terminalStore.setOpen(false);
+									else terminalStore.openInDrawer();
+								} else {
+									terminalStore.openInWorkspace();
+									workspaceStore.setActiveSurface("terminal");
+								}
+							}}
 						>
 							<TerminalIcon size={15} strokeWidth={1.8} />
 						</IconButton>
@@ -743,11 +758,17 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				style={settledWidth !== null ? { width: settledWidth } : undefined}
 			>
 				{shouldMountContent ? (
-					<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent}>
-						<Suspense fallback={<WorkspaceContentFallback />}>
-							<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
-						</Suspense>
-					</WorkspaceContentErrorBoundary>
+					activeSurface === "btw" ? (
+						<BtwDockedPanel />
+					) : activeSurface === "terminal" ? (
+						<TerminalDockedPanel />
+					) : (
+						<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent}>
+							<Suspense fallback={<WorkspaceContentFallback />}>
+								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
+							</Suspense>
+						</WorkspaceContentErrorBoundary>
+					)
 				) : null}
 			</TabPanel>
 		</aside>

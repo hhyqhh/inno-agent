@@ -340,6 +340,8 @@
 	"nav": {
 		"primary": "Primary navigation",
 		"chat": "Chat",
+		"chatLongPressHome": "Chat · Hold for home",
+		"returnHome": "Return home",
 		"files": "Files",
 		"sidebarViews": "Messages and files",
 		"newChat": "New chat",
@@ -386,6 +388,14 @@
 			"refresh": "Refresh",
 			"relayout": "Re-layout",
 			"show": "Show:",
+			"filterButton": "Filter",
+			"filterSummary": "Show {{visible}}/{{total}}",
+			"filterTitle": "Node types",
+			"communityCount": "{{count}} communities",
+			"nodeConnections": "{{count}} links",
+			"doubleClickHint": "Double-click node to open",
+			"zoomIn": "Zoom in",
+			"zoomOut": "Zoom out",
 			"empty": "No graph data yet."
 		},
 		"editor": {
@@ -408,11 +418,38 @@
 			"emptyCollapsed": "Expand the sidebar to pick a page, or click a node in the graph.",
 			"selectFromGraph": "Select a node in the graph",
 			"openInNotebook": "Open page",
-			"backToGraph": "Back to graph"
+			"backToGraph": "View in graph",
+			"relatedPages": "Connected notes",
+			"unsaved": "Unsaved",
+			"saved": "Saved",
+			"unsavedConfirm": "You have unsaved changes. Discard them?",
+			"loadError": "Failed to load note"
 		},
 		"reviews": {
 			"title": "Reviews",
-			"empty": "No pending review items."
+			"empty": "No pending review items.",
+			"noMatches": "No review items match the current filter.",
+			"searchPlaceholder": "Search reviews…",
+			"handleInChat": "Resolve with AI",
+			"chatPrompt": "Please help resolve this notebook review item ({{action}}):\n- Type: {{type}}\n- Title: {{title}}\n- Description: {{description}}\n- Related pages: {{pages}}",
+			"options": {
+				"createPage": "Create page",
+				"skip": "Skip",
+				"merge": "Merge",
+				"keep": "Keep",
+				"update": "Update",
+				"ignore": "Ignore",
+				"approve": "Approve",
+				"dismiss": "Dismiss"
+			},
+			"types": {
+				"all": "All",
+				"contradiction": "Contradiction",
+				"duplicate": "Duplicate",
+				"missing-page": "Missing page",
+				"suggestion": "Suggestion",
+				"confirm": "Confirm"
+			}
 		},
 		"delete": {
 			"button": "Delete",
@@ -449,6 +486,8 @@
 		},
 		"contested": "contested",
 		"noPages": "No wiki pages",
+		"noMatchingPages": "No matching pages",
+		"clearFilters": "Clear filters",
 		"selectPage": "Select a page to preview"
 	},
 	"preview": {
@@ -646,6 +685,30 @@
 	"profile": {
 		"title": "Learner Profile",
 		"windowTitle": "Learner Profile",
+		"recentRecords": "Recent records",
+		"tabs": {
+			"today": "Today",
+			"profile": "Knowledge & Profile"
+		},
+		"kpi": {
+			"avgProficiency": "Avg. proficiency",
+			"avgProficiencyHint": "Average proficiency across tracked concepts. Concepts at 80%+ count as mastered.",
+			"masteredCount": "{{mastered}}/{{total}} mastered",
+			"dueReview": "Due today",
+			"dueReviewSub": "Prioritize review",
+			"dueReviewEmpty": "All caught up",
+			"openPitfalls": "Open pitfalls",
+			"openPitfallsSub": "Needs practice",
+			"openPitfallsEmpty": "Looking good",
+			"activeGoals": "Active goals",
+			"totalGoals": "{{total}} total goals",
+			"noGoalsSub": "Click New goal to add"
+		},
+		"actions": {
+			"startReview": "Start review",
+			"reviewShort": "Review",
+			"startRepair": "Fix now"
+		},
 		"resetPanelOrder": "Restore default order",
 		"resizePanel": "Resize the {{name}} panel",
 		"subtitle": "Built from conversations and learning events; editable.",
@@ -660,12 +723,12 @@
 			"preferences": "Preferences"
 		},
 		"overview": {
-			"overallMastery": "Overall",
-			"byDomain": "Strength by domain (click to filter)",
-			"viewAll": "View all",
-			"todayFocus": "Suggested for today",
+			"overallMastery": "Avg. proficiency",
+			"byDomain": "By domain",
+			"viewAll": "Clear filter",
+			"todayFocus": "Due for review today",
 			"focusCount": "{{count}} items",
-			"focusEmpty": "You're all caught up—no overdue reviews or open pitfalls.",
+			"focusEmpty": "You're all caught up—no concepts due for review today.",
 			"reviewTag": "Review",
 			"pitfallTag": "Pitfall",
 			"activeGoalsInline": "{{count}} active goals",
@@ -675,6 +738,11 @@
 		"summary": {
 			"placeholder": "Describe your current learning stage, background, or focus…",
 			"empty": "No learning summary yet. Click Edit to add one, or let the agent build it from your sessions.",
+			"emptyCompact": "No learning summary yet. Let AI draft one from your current learning profile.",
+			"generateAction": "Generate with AI",
+			"regenerate": "Regenerate",
+			"generating": "Generating…",
+			"manualEdit": "Write manually",
 			"activeGoals": "Active goals",
 			"concepts": "Concepts tracked",
 			"dueReviews": "Due for review",
@@ -683,6 +751,10 @@
 		"goals": {
 			"addNew": "New goal",
 			"newTitle": "New learning goal",
+			"editTitle": "Edit learning goal",
+			"moreActions": "More actions",
+			"pause": "Pause goal",
+			"resume": "Resume goal",
 			"newSubtitle": "Set a clear direction so the agent can help you make steady progress",
 			"newGoalDefault": "New goal",
 			"addFailed": "Failed to add: {{message}}",
@@ -741,10 +813,13 @@
 			"due": "Review due",
 			"dueNow": "Due now",
 			"diagnosis": "Diagnosis",
+			"noDiagnosis": "No diagnosis notes yet. Click Edit notes below to add one.",
 			"diagnosisPlaceholder": "Notes about current understanding…",
 			"nextActions": "Next steps",
 			"nextActionsPlaceholder": "One per line…",
 			"editNotes": "Edit notes",
+			"showMore": "Show {{count}} more",
+			"collapse": "Collapse",
 			"masteryState": {
 				"mastered": "Mastered",
 				"consolidating": "Consolidating",
@@ -755,6 +830,8 @@
 			"empty": "No pitfalls tracked yet.",
 			"openCount": "{{count}} open",
 			"allResolved": "All resolved",
+			"filterOpen": "Open",
+			"filterAll": "All",
 			"description": "Description",
 			"severity": "Severity",
 			"status": "Status",
@@ -941,6 +1018,13 @@
 		},
 		"filterCategory": "Category",
 		"filterAll": "All",
+		"hideInstalled": "Hide installed",
+		"featuredTitle": "Featured",
+		"featuredSubtitle": "Popular picks ready to use in one click",
+		"shuffleFeatured": "Shuffle",
+		"viewAllInCategory": "View all {{count}}",
+		"viewDetailHint": "View details",
+		"justInstalled": "Installed",
 		"mineEmpty": "No skills enabled yet",
 		"mineEmptyDesc": "Enable skills in “All Skills”, or import new ones from the “Library”"
 	},
@@ -1849,10 +1933,22 @@
 	},
 	"terminal": {
 		"title": "Terminal",
+		"tabLabel": "Terminal {{number}}",
+		"newTab": "New terminal",
+		"closeTab": "Close {{name}}",
 		"expand": "Expand terminal",
 		"collapse": "Collapse terminal",
-		"history": "History",
+		"clear": "Clear output",
+		"history": "Run history",
+		"backToTerminal": "Back to terminal",
 		"restart": "Restart terminal",
+		"dockToWorkspace": "Dock to workspace",
+		"moveToDrawer": "Move to bottom drawer",
+		"expandHeight": "Expand height",
+		"restoreHeight": "Restore height",
+		"resize": "Drag to resize terminal",
+		"copyPath": "Click to copy path",
+		"copiedPath": "Path copied",
 		"noSession": "Open or create a conversation first",
 		"status": {
 			"idle": "Not connected",

@@ -45,10 +45,13 @@ export async function handlePracticeRoutes(
 		const requestedWs = typeof body.workspaceId === "string" && body.workspaceId.trim()
 			? body.workspaceId.trim()
 			: workspaceRegistry.getSessionWorkspaceId(sessionId);
+		const clientTabId = typeof body.clientTabId === "string" && body.clientTabId.trim()
+			? body.clientTabId.trim()
+			: undefined;
 		const cols = typeof body.cols === "number" ? body.cols : 100;
 		const rows = typeof body.rows === "number" ? body.rows : 24;
 		try {
-			const ts = terminalManager.create({ sessionId, workspaceId: requestedWs, cols, rows });
+			const ts = terminalManager.create({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
 			json(res, 201, { id: ts.id, sessionId: ts.sessionId, workspaceId: ts.workspaceId, cwd: ts.cwd, status: "ready" });
 		} catch (err) {
 			logger.error({ err }, "failed to create terminal session");

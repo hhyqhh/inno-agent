@@ -143,7 +143,7 @@ describe("Workspace preview tab activation", () => {
 		expect(screen.getByRole("tab", { name: "Conversation" })).toBe(conversation);
 		expect(measure.mock.contexts.some((node) => node === plus || (node instanceof Node && strip.contains(node)))).toBe(false);
 	});
-	it("collapses only when closing the final start page", () => {
+	it("collapses the workspace when closing the last tab without opening a start page", () => {
 		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		workspaceStore.openStartPage();
 		render(<WorkspacePreviewTabs />);
@@ -151,10 +151,8 @@ describe("Workspace preview tab activation", () => {
 		expect(collapse).not.toHaveBeenCalled();
 		expect(workspaceStore.previewTabs).toHaveLength(2);
 		fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts" }), { key: "Delete" });
-		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
-		expect(workspaceStore.activePreviewPath != null && isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(collapse).not.toHaveBeenCalled();
-		fireEvent.keyDown(screen.getByRole("tab", { name: "workspaceStart.tab" }), { key: "Delete" });
+		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
 		expect(collapse).toHaveBeenCalledWith("collapsed");
 		expect(workspaceStore.previewTabs).toEqual([]);
 	});
@@ -212,12 +210,14 @@ describe("Workspace preview tab context menu", () => {
 		expect(workspaceStore.activePreviewPath).toBe("a.ts");
 	});
 
-	it("closes all tabs from the context menu", () => {
+	it("closes all tabs from the context menu and collapses the workspace", () => {
+		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "c.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(1);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activePreviewPath).toBeNull();
+		expect(collapse).toHaveBeenCalledWith("collapsed");
 	});
 
 	it("offers only close-all over the streaming tab without touching file tabs", () => {

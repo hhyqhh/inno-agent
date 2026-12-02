@@ -78,7 +78,6 @@ export const PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH = join(
 export const INNO_WEB_AUTHORIZER_NAME = "inno-web";
 
 const MANAGED_DEFAULT = {
-	yoloMode: false,
 	authorizerChain: [INNO_WEB_AUTHORIZER_NAME],
 	permission: {
 		"*": "allow",
@@ -140,11 +139,16 @@ const MANAGED_DEFAULT = {
 export type ManagedPermissionPolicy = typeof MANAGED_DEFAULT;
 
 /**
- * Build the managed policy for a mode. "auto" flips bash's wildcard to allow
- * (the read-only allowlist becomes redundant but harmless; the deny entries
- * still win over "*"). "yolo" sets yoloMode, which rewrites every ask to
- * allow inside the plugin — deny rules are never rewritten. All modes share
- * the same hard-deny floor.
+ * Build the managed policy for a mode.
+ * - "default": asks on unlisted bash commands and computer-use side effects.
+ * - "auto": flips bash's wildcard to allow (the read-only allowlist becomes
+ *   redundant but harmless; the deny entries still win over "*") while keeping
+ *   computer-use side effects on ask.
+ * - "yolo": flips every managed ask surface (bash wildcard + computer-use side
+ *   effects) to allow. `@gotgenes/pi-permission-system` retired the file-level
+ *   `yoloMode` key, so we express full access explicitly in policy rules (and
+ *   the `inno-web` authorizer auto-allows any synthetic asks in yolo mode).
+ * All modes share the same hard-deny floor.
  */
 export function buildPermissionPolicy(mode: PermissionPolicyMode): ManagedPermissionPolicy {
 	if (mode === "auto") {
@@ -157,7 +161,17 @@ export function buildPermissionPolicy(mode: PermissionPolicyMode): ManagedPermis
 		};
 	}
 	if (mode === "yolo") {
-		return { ...MANAGED_DEFAULT, yoloMode: true };
+		return {
+			...MANAGED_DEFAULT,
+			permission: {
+				...MANAGED_DEFAULT.permission,
+				bash: { ...MANAGED_DEFAULT.permission.bash, "*": "allow" },
+				act_ui: "allow",
+				launch_browser: "allow",
+				navigate_browser: "allow",
+				evaluate_browser: "allow",
+			},
+		};
 	}
 	return MANAGED_DEFAULT;
 }

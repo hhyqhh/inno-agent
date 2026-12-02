@@ -167,12 +167,14 @@
     }
 
     .inno-stroke-a-bridge {
-      stroke-dasharray: 20;
-      stroke-dashoffset: 20;
+      transform-box: fill-box;
+      transform-origin: center bottom;
+      opacity: 0;
+      transform: translateY(3px) scale(0.45);
     }
 
     body.is-playing .inno-stroke-a-bridge {
-      animation: inno-draw-path 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.38s forwards;
+      animation: inno-triangle-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.38s forwards;
     }
 
     .inno-spark {
@@ -232,6 +234,17 @@
     @keyframes inno-draw-path {
       to {
         stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes inno-triangle-pop {
+      0% {
+        opacity: 0;
+        transform: translateY(3px) scale(0.45);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
       }
     }
 
@@ -314,11 +327,11 @@
         animation: none !important;
       }
       .inno-stroke-i,
-      .inno-stroke-a-wing,
-      .inno-stroke-a-bridge {
+      .inno-stroke-a-wing {
         stroke-dashoffset: 0 !important;
         animation: none !important;
       }
+      .inno-stroke-a-bridge,
       .inno-spark {
         opacity: 1 !important;
         transform: none !important;
@@ -354,7 +367,7 @@
               <stop offset="52%" stop-color="#7B6CFF" />
               <stop offset="100%" stop-color="#C4B5FD" />
             </linearGradient>
-            <linearGradient id="inno-bridge-grad" x1="30" y1="39" x2="46" y2="35" gradientUnits="userSpaceOnUse">
+            <linearGradient id="inno-bridge-grad" x1="31" y1="48" x2="44" y2="38" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#85A6FF" />
               <stop offset="100%" stop-color="#B8A9FF" />
             </linearGradient>
@@ -380,13 +393,11 @@
             stroke-linecap="round"
             stroke-linejoin="round"
           />
-          <!-- A 腹部能量弧桥 -->
+          <!-- A 下方负空间实心三角 -->
           <path
             class="inno-stroke-a-bridge"
-            d="M30.7 38.9Q38.3 35.1 45.4 38.9"
-            stroke="url(#inno-bridge-grad)"
-            stroke-width="3.6"
-            stroke-linecap="round"
+            d="M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z"
+            fill="url(#inno-bridge-grad)"
           />
           <!-- AI 四芒星芒 -->
           <path

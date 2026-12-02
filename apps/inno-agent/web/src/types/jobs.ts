@@ -39,6 +39,7 @@ export interface ScheduledJob {
 	/** Absolute instant for an explicitly dated one-time reminder. */
 	runAt?: string | null;
 	delivery?: "in_app";
+	workspaceId?: string | null;
 	timezone: string;
 	enabled: boolean;
 	channel?: string;

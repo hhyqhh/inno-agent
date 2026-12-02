@@ -2,7 +2,8 @@ import { forwardRef, useEffect, useImperativeHandle } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDragDropManager } from "react-dnd";
-import { workspaceStore, previewTabKey, isStartTab, isStartTabKey } from "../stores/workspace-store.js";
+import { appStore } from "../stores/app-store.js";
+import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
@@ -197,7 +198,8 @@ describe("Inline Word editor workspace ownership", () => {
 		expect(lifecycle.unmount).toHaveBeenCalledOnce();
 	});
 
-	it("closing the last file tab via save-and-close returns to a start page, not an empty pane", async () => {
+	it("closing the last file tab via save-and-close collapses the workspace without opening a start page", async () => {
+		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		const file: WorkspaceFileDetail = { path: "report.docx", name: "report.docx", kind: "office", format: "docx", mimeType: "", size: 100, updatedAt: "now" };
 		workspaceStore.previewTabs = [{ path: file.path, name: file.name, workspaceId: "owner", file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 1 }];
 		workspaceStore.activePreviewPath = previewTabKey({ path: file.path, workspaceId: "owner" });
@@ -208,13 +210,11 @@ describe("Inline Word editor workspace ownership", () => {
 		lifecycle.save.mockResolvedValue(true);
 		act(() => { workspaceStore.closePreview(previewTabKey({ path: file.path, workspaceId: "owner" })); });
 		fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
-		await waitFor(() => expect(workspaceStore.previewTabs).toHaveLength(1));
-		expect(isStartTab(workspaceStore.previewTabs[0])).toBe(true);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		await waitFor(() => expect(workspaceStore.previewTabs).toHaveLength(0));
+		expect(workspaceStore.activePreviewPath).toBeNull();
+		expect(collapse).toHaveBeenCalledWith("collapsed");
 		expect(lifecycle.save).toHaveBeenCalledWith("owner:report.docx");
 		expect(lifecycle.unmount).toHaveBeenCalledOnce();
-		// The pane must show start-page content instead of an empty body.
-		await waitFor(() => expect(document.querySelector(".inno-workspace-preview-pane")?.textContent).not.toBe(""));
 	});
 
 	const openEditorFor = async (path: string, workspaceId: string) => {

@@ -194,4 +194,60 @@ describe("CheckInStore daily plan", () => {
 		const occurrence = checkInStore.getTodayPlan(TODAY).jobs[0].occurrences[0];
 		expect(occurrence.occurrenceId).toBe(occurrenceIdFor(job.id, occurrence.scheduledAt));
 	});
+
+	it("does not count a day as checked in when every planned slot was skipped", () => {
+		const job = createJob({ name: "only task" });
+		const [occurrence] = checkInStore.getTodayPlan(TODAY).jobs.find((entry) => entry.jobId === job.id)!.occurrences;
+
+		checkInStore.recordOccurrence({
+			...occurrence,
+			status: "skipped",
+			runId: "skip-only",
+			finishedAt: TODAY.toISOString(),
+		});
+
+		const status = checkInStore.status(TODAY);
+		expect(status.dayStatus).toBe("no_tasks");
+		expect(status.todayCheckedIn).toBe(false);
+		expect(status.requiredCount).toBe(0);
+		expect(status.completedCount).toBe(0);
+		expect(status.skippedCount).toBe(1);
+		expect(status.totalCount).toBe(0);
+		expect(status.currentStreak).toBe(0);
+		expect(checkInStore.list()).toHaveLength(0);
+	});
+
+	it("removes invalidated today check-in record so it does not resurface after midnight", () => {
+		createJob({ name: "first" });
+		completeOccurrence(checkInStore.getTodayPlan(TODAY).jobs[0].occurrences[0]);
+		expect(checkInStore.status(TODAY).todayCheckedIn).toBe(true);
+		expect(checkInStore.list()).toHaveLength(1);
+
+		// Adding another required job today invalidates today's completion.
+		createJob({ name: "second", cron: "0 18 * * *" });
+		expect(checkInStore.status(TODAY).todayCheckedIn).toBe(false);
+		expect(checkInStore.list()).toHaveLength(0);
+
+		// Next day: yesterday must not be counted as checked-in.
+		const tomorrow = new Date("2026-09-11T02:00:00.000Z");
+		const nextStatus = checkInStore.status(tomorrow);
+		expect(nextStatus.totalCount).toBe(0);
+		expect(nextStatus.currentStreak).toBe(0);
+	});
+
+	it("promotes a handoff reservation into an execution claim without blocking the stream start", () => {
+		const occId = "job_1:2026-09-10T01:00:00.000Z";
+		expect(checkInStore.isOccurrenceClaimed(occId)).toBe(false);
+		expect(checkInStore.reserveOccurrence(occId, 30_000)).toBe(true);
+		// Scheduler tick sees the slot as claimed during the handoff window.
+		expect(checkInStore.isOccurrenceClaimed(occId)).toBe(true);
+		// Second reservation is rejected.
+		expect(checkInStore.reserveOccurrence(occId, 30_000)).toBe(false);
+		// Stream start promotes the reservation to an active execution claim.
+		expect(checkInStore.claimOccurrence(occId)).toBe(true);
+		// Concurrent execution attempt is rejected.
+		expect(checkInStore.claimOccurrence(occId)).toBe(false);
+		checkInStore.releaseOccurrenceClaim(occId);
+		expect(checkInStore.isOccurrenceClaimed(occId)).toBe(false);
+	});
 });

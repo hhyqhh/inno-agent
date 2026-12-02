@@ -1,15 +1,20 @@
-import { motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { FileCode2, FileText, Image, LoaderCircle, Plus, Sparkles, FolderOpen, MessageSquare } from "lucide-react";
-import { workspaceStore, WORKSPACE_CONVERSATION_TAB, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
+import { FileCode2, FileText, FolderOpen, Image, List, LoaderCircle, MessageCircleQuestion, MessageSquare, Plus, Search, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
+import { workspaceStore, btwTabKey, isBtwTabKey, btwTabIdFromKey, terminalTabKey, isTerminalTabKey, terminalTabIdFromKey, WORKSPACE_CONVERSATION_TAB, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
+import { btwStore } from "../stores/btw-store.js";
+import { terminalStore } from "../stores/terminal-store.js";
+import { TERMINAL_STATUS_DOT, fallbackWorkspaceAfterTerminalLeaves } from "./terminal/TerminalDrawer.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { getConversationTitle } from "./chat/conversation-title.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { ContextMenu, IconButton, Tabs, focusWithoutTooltip, getTabTriggerId, type ContextMenuItem, useUITransition } from "./ui/index.js";
+import { ContextMenu, IconButton, Input, Tabs, focusWithoutTooltip, getTabTriggerId, type ContextMenuItem, useUITransition } from "./ui/index.js";
 
 export const WORKSPACE_PREVIEW_TABS_ID = "workspace-previews";
 export const STREAMING_PREVIEW_TAB = "__generated-preview__";
@@ -17,33 +22,199 @@ export const STREAMING_PREVIEW_TAB = "__generated-preview__";
 export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean }) {
 	const { t } = useTranslation();
 	const transition = useUITransition("layout");
+	const reducedMotion = useReducedMotion();
 	const root = useRef<HTMLDivElement>(null);
+	const verticalTriggerRef = useRef<HTMLButtonElement>(null);
+	const verticalPopoverRef = useRef<HTMLDivElement>(null);
 	const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+	const [verticalOpen, setVerticalOpen] = useState(false);
+	const [verticalQuery, setVerticalQuery] = useState("");
+	const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 44, left: 12 });
+	const [scrollFade, setScrollFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 	const state = useStoreSnapshot(workspaceStore, () => ({ tabs: workspaceStore.previewTabs, active: workspaceStore.activePreviewPath, stream: workspaceStore.streamingPreview, surface: workspaceStore.activeSurface }));
 	const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
 	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
 	const session = useStoreSnapshot(sessionsStore, () => ({ id: sessionsStore.currentSessionId, welcome: sessionsStore.isWelcomeView, meta: sessionsStore.sessions.find((item) => item.id === sessionsStore.currentSessionId), opening: sessionsStore.openingSessionId }));
+	const btwState = useStoreSnapshot(btwStore, () => {
+		const dockedTabs = btwStore.dockedTabsFor(sessionsStore.currentSessionId);
+		const currentActive = btwStore.activeTabFor(sessionsStore.currentSessionId)?.id ?? null;
+		const activeDockedId = dockedTabs.some((tab) => tab.id === currentActive)
+			? currentActive
+			: (dockedTabs[0]?.id ?? null);
+		return {
+			docked: btwStore.docked,
+			tabs: dockedTabs,
+			activeTabId: activeDockedId,
+		};
+	});
+	const terminalState = useStoreSnapshot(terminalStore, () => ({
+		tabs: terminalStore.dockedTabs,
+		activeTabId: terminalStore.activeDockedTab?.id ?? null,
+	}));
 	const messages = useStoreSnapshot(chatStore, () => chatStore.messages);
 	const hasConversation = Boolean(session.id) && !session.welcome;
 	const conversationTab = mode === "full" && hasConversation;
+	const dockedBtwTabs = btwState.docked && hasConversation ? btwState.tabs : [];
+	const btwTabVisible = dockedBtwTabs.length > 0;
+	const dockedTerminalTabs = terminalState.tabs;
+	const terminalTabVisible = dockedTerminalTabs.length > 0;
 	const title = getConversationTitle(messages, session.meta?.name, session.meta?.hasTopic === true || session.opening === session.id, t("nav.newChat"));
-	const value = conversationTab && state.surface === "conversation" ? WORKSPACE_CONVERSATION_TAB : state.stream ? STREAMING_PREVIEW_TAB : state.active ?? "";
+	const value = conversationTab && state.surface === "conversation"
+		? WORKSPACE_CONVERSATION_TAB
+		: btwTabVisible && state.surface === "btw" && btwState.activeTabId
+			? btwTabKey(btwState.activeTabId)
+			: terminalTabVisible && state.surface === "terminal" && terminalState.activeTabId
+				? terminalTabKey(terminalState.activeTabId)
+				: state.stream
+					? STREAMING_PREVIEW_TAB
+					: state.active ?? "";
+	const btwTabTitle = (tab: (typeof dockedBtwTabs)[number]) => {
+		const firstQ = tab.exchanges[0]?.question?.trim();
+		if (firstQ) return firstQ.length > 14 ? `${firstQ.slice(0, 14)}…` : firstQ;
+		return t("btw.tabLabel", { number: tab.number });
+	};
+	const terminalTabTitle = (tab: (typeof dockedTerminalTabs)[number]) => t("terminal.tabLabel", { number: tab.number });
 	useEffect(() => {
-		if (mode !== "full" || !hasConversation) workspaceStore.setActiveSurface("preview");
-	}, [mode, hasConversation]);
+		if (state.surface === "conversation" && (mode !== "full" || !hasConversation)) {
+			workspaceStore.setActiveSurface("preview");
+		}
+		if (state.surface === "btw" && !btwTabVisible) {
+			workspaceStore.setActiveSurface("preview");
+		}
+		if (state.surface === "terminal" && !terminalTabVisible) {
+			workspaceStore.setActiveSurface("preview");
+		}
+	}, [mode, hasConversation, btwTabVisible, terminalTabVisible, state.surface]);
 	useEffect(() => {
-		root.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-	}, [value, state.tabs.length]);
+		const strip = root.current?.querySelector<HTMLElement>(".inno-workspace-tabs-strip");
+		const activeEl = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+		// Use inline: "center" so clicking the leftmost/rightmost visible tab
+		// reveals adjacent off-screen tabs instead of stranding the user at the edge.
+		activeEl?.scrollIntoView?.({
+			block: "nearest",
+			inline: "center",
+			behavior: reducedMotion ? "auto" : "smooth",
+		});
+	}, [value, state.tabs.length, btwTabVisible, reducedMotion]);
+	useEffect(() => {
+		const strip = root.current?.querySelector<HTMLElement>(".inno-workspace-tabs-strip");
+		if (!strip) return;
+		const updateFade = () => {
+			const left = strip.scrollLeft > 2;
+			const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
+			setScrollFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+		};
+		const onWheel = (event: WheelEvent) => {
+			if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+			if (strip.scrollWidth <= strip.clientWidth) return;
+			event.preventDefault();
+			strip.scrollLeft += event.deltaY;
+			updateFade();
+		};
+		updateFade();
+		strip.addEventListener("scroll", updateFade, { passive: true });
+		strip.addEventListener("wheel", onWheel, { passive: false });
+		window.addEventListener("resize", updateFade);
+		return () => {
+			strip.removeEventListener("scroll", updateFade);
+			strip.removeEventListener("wheel", onWheel);
+			window.removeEventListener("resize", updateFade);
+		};
+	}, [state.tabs.length, btwTabVisible, value]);
+	useEffect(() => {
+		if (!verticalOpen) return;
+		const updatePosition = () => {
+			const rect = verticalTriggerRef.current?.getBoundingClientRect();
+			if (!rect) return;
+			const maxLeft = Math.max(8, window.innerWidth - 280);
+			setPopoverPos({
+				top: Math.round(rect.bottom + 6),
+				left: Math.min(Math.round(rect.left), maxLeft),
+			});
+		};
+		updatePosition();
+		const onPointerDown = (event: globalThis.MouseEvent) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (verticalPopoverRef.current?.contains(target) || verticalTriggerRef.current?.contains(target)) return;
+			setVerticalOpen(false);
+		};
+		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setVerticalOpen(false);
+				verticalTriggerRef.current?.focus();
+			}
+		};
+		window.addEventListener("resize", updatePosition);
+		document.addEventListener("mousedown", onPointerDown);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("resize", updatePosition);
+			document.removeEventListener("mousedown", onPointerDown);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [verticalOpen]);
+	const closeBtwTab = (tabId: string) => {
+		if (!session.id) return;
+		btwStore.closeTab(session.id, tabId);
+		if (btwStore.dockedTabsFor(session.id).length === 0) {
+			if (!btwStore.floatingTabId) btwStore.setDocked(false, session.id);
+		}
+		// Collapse the workspace if this was the last remaining tab across all surfaces.
+		reconcileWorkspaceAfterTabRemoved(session.id);
+	};
+	const openNewBtwInWorkspace = () => {
+		if (!session.id) return;
+		btwStore.createTab(session.id);
+		btwStore.setDocked(true, session.id);
+		workspaceStore.setActiveSurface("btw");
+		setVerticalOpen(false);
+	};
+	const closeTerminalTab = (tabId: string) => {
+		void terminalStore.closeTab(tabId).then(() => {
+			fallbackWorkspaceAfterTerminalLeaves(session.id);
+		});
+	};
+	const openNewTerminalInWorkspace = () => {
+		terminalStore.createTab("docked");
+		workspaceStore.setActiveSurface("terminal");
+		setVerticalOpen(false);
+	};
+	const selectTabValue = (path: string) => {
+		if (path === WORKSPACE_CONVERSATION_TAB) { workspaceStore.setActiveSurface("conversation"); return; }
+		if (isBtwTabKey(path)) {
+			if (session.id) btwStore.selectTab(session.id, btwTabIdFromKey(path));
+			workspaceStore.setActiveSurface("btw");
+			return;
+		}
+		if (isTerminalTabKey(path)) {
+			terminalStore.selectTab(terminalTabIdFromKey(path));
+			workspaceStore.setActiveSurface("terminal");
+			return;
+		}
+		if (path === STREAMING_PREVIEW_TAB) { workspaceStore.setActiveSurface("preview"); return; }
+		if (isStartTabKey(path)) { workspaceStore.activatePreview(path); return; }
+		// Switching loaded tabs keeps their previews stable. Explicit file
+		// opens use selectFile to revalidate content after external writes.
+		const tab = workspaceStore.previewTabs.find((tab) => previewTabKey(tab) === path);
+		if (tab?.file) workspaceStore.activatePreview(path);
+		else if (tab) void workspaceStore.selectFile(tab.path, undefined, tab.workspaceId ?? null);
+	};
 	const close = (path: string) => {
 		workspaceStore.closePreview(path);
-		if (!workspaceStore.previewTabs.length && !workspaceStore.streamingPreview) {
-			// Only closing the final start page collapses the panel. Closing the
-			// final file returns to a useful start page, preserving the split view.
-			if (isStartTabKey(path)) appStore.setWorkspaceMode("collapsed");
-			else workspaceStore.openStartPage();
-		}
+		// Closing the last tab collapses the workspace instead of opening a start page.
+		reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null);
 		requestAnimationFrame(() => {
-			const next = appStore.workspaceMode === "full" && hasConversation && workspaceStore.activeSurface === "conversation" ? WORKSPACE_CONVERSATION_TAB : workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath;
+			const activeBtw = hasConversation && workspaceStore.activeSurface === "btw"
+				? (btwStore.dockedTabsFor(session.id).find((tab) => tab.id === btwStore.activeTabFor(session.id)?.id) ?? btwStore.dockedTabsFor(session.id)[0])
+				: null;
+			const next = appStore.workspaceMode === "full" && hasConversation && workspaceStore.activeSurface === "conversation"
+				? WORKSPACE_CONVERSATION_TAB
+				: activeBtw
+					? btwTabKey(activeBtw.id)
+					: workspaceStore.streamingPreview
+						? STREAMING_PREVIEW_TAB
+						: workspaceStore.activePreviewPath;
 			focusWithoutTooltip(next ? document.getElementById(getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, next))
 				: document.querySelector<HTMLElement>(".inno-window-chrome-workspace-button"));
 		});
@@ -57,7 +228,13 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 		if (!ctxMenu) return [];
 		const items: ContextMenuItem[] = [];
 		if (ctxMenu.path === STREAMING_PREVIEW_TAB) {
-			items.push({ label: t("files.closePreview", { name: state.stream?.title ?? "" }), onSelect: () => workspaceStore.clearStreamingPreview() });
+			items.push({
+				label: t("files.closePreview", { name: state.stream?.title ?? "" }),
+				onSelect: () => {
+					workspaceStore.clearStreamingPreview();
+					reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null);
+				},
+			});
 		} else {
 			const tab = state.tabs.find((item) => previewTabKey(item) === ctxMenu.path);
 			if (!tab) return [];
@@ -67,40 +244,57 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 			if (index < state.tabs.length - 1) items.push({ label: t("files.closeTabsToRight"), onSelect: () => workspaceStore.closePreviewsToRight(previewTabKey(tab)) });
 		}
 		if (state.tabs.length > 0) items.push({ label: t("files.closeAllTabs"), onSelect: () => {
-			const onlyStartPage = state.tabs.length === 1 && isStartTab(state.tabs[0]);
 			workspaceStore.closeAllPreviews();
-			if (!workspaceStore.streamingPreview) {
-				if (onlyStartPage) appStore.setWorkspaceMode("collapsed");
-				else workspaceStore.openStartPage();
-			}
+			reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null);
 		} });
 		return items;
 	};
+	const normalizedQuery = verticalQuery.trim().toLowerCase();
+	const filteredBtwTabs = dockedBtwTabs.filter((tab) => {
+		if (!normalizedQuery) return true;
+		return btwTabTitle(tab).toLowerCase().includes(normalizedQuery) || t("btw.title").toLowerCase().includes(normalizedQuery);
+	});
+	const filteredTerminalTabs = dockedTerminalTabs.filter((tab) => {
+		if (!normalizedQuery) return true;
+		return terminalTabTitle(tab).toLowerCase().includes(normalizedQuery)
+			|| t("terminal.title").toLowerCase().includes(normalizedQuery)
+			|| (tab.cwd?.toLowerCase().includes(normalizedQuery) ?? false);
+	});
+	const filteredFileTabs = state.tabs.filter((tab) => {
+		if (!normalizedQuery) return true;
+		const name = isStartTab(tab) ? t("workspaceStart.tab") : tab.name;
+		return name.toLowerCase().includes(normalizedQuery) || tab.path.toLowerCase().includes(normalizedQuery);
+	});
+	const totalOpenTabs = state.tabs.length + dockedBtwTabs.length + dockedTerminalTabs.length + (state.stream ? 1 : 0);
+
 	return (
 		<div className="inno-workspace-tabs" ref={root}>
+			<IconButton
+				ref={verticalTriggerRef}
+				size="xs"
+				className={`inno-workspace-vertical-trigger shrink-0 ${verticalOpen ? "is-open" : ""}`}
+				title="展开所有标签页"
+				aria-label="展开所有标签页"
+				aria-expanded={verticalOpen}
+				aria-haspopup="dialog"
+				onClick={() => setVerticalOpen((prev) => !prev)}
+			>
+				<List size={15} strokeWidth={1.8} />
+			</IconButton>
 			<Tabs
-				className="inno-workspace-tabs-strip"
+				className={`inno-workspace-tabs-strip${scrollFade.left ? " has-fade-left" : ""}${scrollFade.right ? " has-fade-right" : ""}`}
 				id={WORKSPACE_PREVIEW_TABS_ID}
 				ariaLabel={t("files.previewTabs")}
 				variant="browser"
 				value={value}
-				onValueChange={(path) => {
-					if (path === WORKSPACE_CONVERSATION_TAB) { workspaceStore.setActiveSurface("conversation"); return; }
-					if (path === STREAMING_PREVIEW_TAB) { workspaceStore.setActiveSurface("preview"); return; }
-					if (isStartTabKey(path)) { workspaceStore.activatePreview(path); return; }
-					// Switching loaded tabs keeps their previews stable. Explicit file
-					// opens use selectFile to revalidate content after external writes.
-					const tab = workspaceStore.previewTabs.find((tab) => previewTabKey(tab) === path);
-					if (tab?.file) workspaceStore.activatePreview(path);
-					else if (tab) void workspaceStore.selectFile(tab.path, undefined, tab.workspaceId ?? null);
-				}}
+				onValueChange={selectTabValue}
 				items={[
 					...(conversationTab ? [{
 						value: WORKSPACE_CONVERSATION_TAB,
 						ariaLabel: title,
 						title: `${t("nav.chat")} · ${title}`,
 						label: <>
-							<MessageSquare size={14} />
+							<MessageSquare size={14} strokeWidth={1.75} />
 							{/* The CSS track carries the tab button. Project only its title
 							    on mode changes so a sidebar move cannot offset the tab. */}
 							<motion.span layout={resizing ? false : "position"} layoutId={resizing ? undefined : "inno-conversation-title"} layoutDependency={mode} transition={transition} className="truncate">{title}</motion.span>
@@ -108,6 +302,32 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 						panelId: "workspace-conversation-panel",
 						className: "inno-workspace-conversation-tab",
 					}] : []),
+					...dockedBtwTabs.map((tab) => {
+						const key = btwTabKey(tab.id);
+						const labelText = btwTabTitle(tab);
+						return {
+							value: key,
+							ariaLabel: labelText,
+							title: `${t("btw.title")} · ${labelText}`,
+							label: <><MessageCircleQuestion size={14} strokeWidth={1.8} className="text-[var(--inno-accent)]" /><span className="truncate">{labelText}</span></>,
+							close: { label: t("files.closePreview", { name: labelText }), onClose: () => closeBtwTab(tab.id) },
+						};
+					}),
+					...dockedTerminalTabs.map((tab) => {
+						const key = terminalTabKey(tab.id);
+						const labelText = terminalTabTitle(tab);
+						return {
+							value: key,
+							ariaLabel: labelText,
+							title: tab.cwd ? `${labelText} · ${tab.cwd}` : labelText,
+							label: <>
+								<span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${TERMINAL_STATUS_DOT[tab.status]}`} />
+								<TerminalIcon size={14} strokeWidth={1.8} className="shrink-0 text-[var(--inno-text-muted)]" />
+								<span className="truncate">{labelText}</span>
+							</>,
+							close: { label: t("terminal.closeTab", { name: labelText }), onClose: () => closeTerminalTab(tab.id) },
+						};
+					}),
 					...state.tabs.map((tab) => {
 						const isStart = isStartTab(tab);
 						const name = isStart ? t("workspaceStart.tab") : tab.name;
@@ -120,15 +340,171 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 							value: key,
 							ariaLabel: duplicateName ? `${name} · ${workspaceName}` : name,
 							title: isStart ? name : `${workspaceName} / ${tab.path}`,
-							label: <>{isStart ? <FolderOpen size={14} /> : <Icon size={14} className={tab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
+							label: <>{isStart ? <FolderOpen size={14} strokeWidth={1.75} /> : <Icon size={14} strokeWidth={1.75} className={tab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
 							close: { label: t("files.closePreview", { name }), onClose: () => close(key) },
 							onContextMenu: (event: MouseEvent) => openMenu(event, key),
 						};
 					}),
-					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => workspaceStore.clearStreamingPreview() }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),
+					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => { workspaceStore.clearStreamingPreview(); reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null); } }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),
 				]}
 			/>
-			<IconButton size="xs" className="shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => workspaceStore.newStartPage()}><Plus size={16} /></IconButton>
+			<IconButton size="xs" className="shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => workspaceStore.newStartPage()}><Plus size={15} strokeWidth={1.8} /></IconButton>
+			{typeof document !== "undefined" ? createPortal(
+				<AnimatePresence>
+					{verticalOpen ? (
+						<motion.div
+							ref={verticalPopoverRef}
+							role="dialog"
+							aria-label="打开的标签页"
+							className="inno-workspace-vertical-popover"
+							style={{ top: popoverPos.top, left: popoverPos.left }}
+							initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -6, scale: 0.98 }}
+							animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+							exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+							transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.2, 0, 0, 1] }}
+						>
+							<div className="inno-workspace-vertical-search">
+								<Search size={13} strokeWidth={1.8} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+								<input
+									type="text"
+									className="inno-workspace-vertical-search-input"
+									value={verticalQuery}
+									onChange={(event) => setVerticalQuery(event.target.value)}
+									placeholder="搜索打开的标签页..."
+									aria-label="筛选标签"
+								/>
+								<span className="inno-workspace-vertical-count">{totalOpenTabs}</span>
+							</div>
+							<div className="inno-workspace-vertical-list">
+								{filteredBtwTabs.length > 0 ? (
+									<div className="inno-workspace-vertical-group">
+										<div className="inno-workspace-vertical-group-label">{t("btw.title")}</div>
+										{filteredBtwTabs.map((tab) => {
+											const key = btwTabKey(tab.id);
+											const labelText = btwTabTitle(tab);
+											return (
+												<div
+													key={key}
+													role="button"
+													tabIndex={0}
+													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
+													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
+												>
+													<MessageCircleQuestion size={14} strokeWidth={1.75} className="shrink-0 text-[var(--inno-accent)]" />
+													<span className="min-w-0 flex-1 truncate">{labelText}</span>
+													<button
+														type="button"
+														className="inno-workspace-vertical-close"
+														aria-label={t("files.closePreview", { name: labelText })}
+														onClick={(event) => { event.stopPropagation(); closeBtwTab(tab.id); }}
+													>
+														<X size={12} />
+													</button>
+												</div>
+											);
+										})}
+									</div>
+								) : null}
+								{filteredFileTabs.length > 0 ? (
+									<div className="inno-workspace-vertical-group">
+										<div className="inno-workspace-vertical-group-label">文件与页面</div>
+										{filteredFileTabs.map((tab) => {
+											const isStart = isStartTab(tab);
+											const name = isStart ? t("workspaceStart.tab") : tab.name;
+											const Icon = tab.isLoading ? LoaderCircle : /\.(png|jpe?g|gif|webp|svg)$/i.test(tab.name) ? Image : /\.(tsx?|jsx?|py|json|css|sh|yaml|sql)$/i.test(tab.name) ? FileCode2 : FileText;
+											const key = previewTabKey(tab);
+											return (
+												<div
+													key={key}
+													role="button"
+													tabIndex={0}
+													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
+													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
+												>
+													{isStart ? <FolderOpen size={14} strokeWidth={1.75} className="shrink-0 text-[var(--inno-text-subtle)]" /> : <Icon size={14} strokeWidth={1.75} className={`shrink-0 text-[var(--inno-text-subtle)] ${tab.isLoading ? "animate-spin" : ""}`} />}
+													<span className="min-w-0 flex-1 truncate">{name}</span>
+													<button
+														type="button"
+														className="inno-workspace-vertical-close"
+														aria-label={t("files.closePreview", { name })}
+														onClick={(event) => { event.stopPropagation(); close(key); }}
+													>
+														<X size={12} />
+													</button>
+												</div>
+											);
+										})}
+									</div>
+								) : null}
+								{filteredTerminalTabs.length > 0 ? (
+									<div className="inno-workspace-vertical-group">
+										<div className="inno-workspace-vertical-group-label">{t("terminal.title")}</div>
+										{filteredTerminalTabs.map((tab) => {
+											const key = terminalTabKey(tab.id);
+											const labelText = terminalTabTitle(tab);
+											return (
+												<div
+													key={key}
+													role="button"
+													tabIndex={0}
+													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
+													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
+												>
+													<TerminalIcon size={14} strokeWidth={1.75} className="shrink-0 text-[var(--inno-text-subtle)]" />
+													<span className="min-w-0 flex-1 truncate">{labelText}</span>
+													<button
+														type="button"
+														className="inno-workspace-vertical-close"
+														aria-label={t("terminal.closeTab", { name: labelText })}
+														onClick={(event) => { event.stopPropagation(); closeTerminalTab(tab.id); }}
+													>
+														<X size={12} />
+													</button>
+												</div>
+											);
+										})}
+									</div>
+								) : null}
+								{filteredBtwTabs.length === 0 && filteredTerminalTabs.length === 0 && filteredFileTabs.length === 0 ? (
+									<div className="py-6 text-center text-xs text-[var(--inno-text-subtle)]">没有匹配的标签页</div>
+								) : null}
+							</div>
+							<div className="inno-workspace-vertical-footer">
+								{hasConversation ? (
+									<button
+										type="button"
+										className="inno-workspace-vertical-action"
+										onClick={openNewBtwInWorkspace}
+									>
+										<MessageCircleQuestion size={13} strokeWidth={1.8} className="text-[var(--inno-accent)]" />
+										<span>新建{t("btw.title")}</span>
+									</button>
+								) : null}
+								<button
+									type="button"
+									className="inno-workspace-vertical-action"
+									onClick={openNewTerminalInWorkspace}
+								>
+									<TerminalIcon size={13} strokeWidth={1.8} />
+									<span>{t("terminal.newTab")}</span>
+								</button>
+								<button
+									type="button"
+									className="inno-workspace-vertical-action"
+									onClick={() => { workspaceStore.newStartPage(); setVerticalOpen(false); }}
+								>
+									<Plus size={13} strokeWidth={1.8} />
+									<span>新建起始页</span>
+								</button>
+							</div>
+						</motion.div>
+					) : null}
+				</AnimatePresence>,
+				document.body,
+			) : null}
 			{ctxMenu && <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={menuItems()} onClose={() => setCtxMenu(null)} />}
 		</div>
 	);

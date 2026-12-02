@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendJsonl, flushAllJsonWrites, flushJsonWrite, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, scheduleJsonWrite, writeJson, writeJsonAsync, writeTextAsync } from "./file-store.js";
+import { appendJsonl, flushAllJsonWrites, flushJsonWrite, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, scheduleJsonUpdate, scheduleJsonWrite, writeJson, writeJsonAsync, writeTextAsync } from "./file-store.js";
 
 let dir: string;
 
@@ -157,5 +157,36 @@ describe("serialized async JSON writes", () => {
 		const content = await readTextAsync(file);
 		expect(content).toMatch(/^payload-\d+$/);
 		expect(readdirSync(dir)).toEqual(["concurrent.txt"]);
+	});
+
+	it("merges scheduleJsonUpdate onto the latest on-disk JSON so external process writes are preserved", async () => {
+		const file = join(dir, "channels.json");
+		// Simulate another process having already written s1 and s2 to disk.
+		writeJson(file, {
+			s1: { channels: ["web"], origin: "web" },
+			s2: { channels: ["scheduler"], origin: "scheduler" },
+		});
+		let persisted: Record<string, unknown> | undefined;
+		void scheduleJsonUpdate<Record<string, unknown>>(
+			file,
+			{},
+			(disk) => ({ ...disk, s3: { channels: ["scheduler"], origin: "scheduler" } }),
+			(merged) => { persisted = merged; },
+		);
+		void scheduleJsonUpdate<Record<string, unknown>>(
+			file,
+			{},
+			(disk) => ({ ...disk, s4: { channels: ["web"], origin: "web" } }),
+		);
+		await flushJsonWrite(file);
+		const expected = {
+			s1: { channels: ["web"], origin: "web" },
+			s2: { channels: ["scheduler"], origin: "scheduler" },
+			s3: { channels: ["scheduler"], origin: "scheduler" },
+			s4: { channels: ["web"], origin: "web" },
+		};
+		expect(await readJsonAsync(file, {})).toEqual(expected);
+		expect(persisted).toEqual(expected);
+		expect(readdirSync(dir)).toEqual(["channels.json"]);
 	});
 });

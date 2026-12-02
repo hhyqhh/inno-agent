@@ -797,6 +797,9 @@
 	position: relative;
 	width: 100%;
 	height: 30px;
+	/* Avoid `contain: paint` here because the thumb and max-stop track glow
+	   intentionally paint box-shadows outside the slider's 100% × 30px box. */
+	contain: layout style;
 }
 
 .inno-ui-slider[data-disabled="true"] {
@@ -820,6 +823,7 @@
 	position: absolute;
 	inset: 5px 0;
 	overflow: hidden;
+	contain: layout style paint;
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--inno-text) 10%, transparent);
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--inno-text) 10%, transparent);
@@ -834,12 +838,13 @@
 
 .inno-ui-slider__fill {
 	position: absolute;
-	inset: 0 auto 0 0;
+	inset: 0;
 	overflow: hidden;
 	border-radius: 999px;
 	background: var(--inno-slider-fill);
+	will-change: transform;
 	transition:
-		width var(--inno-dur-fast) var(--inno-ease-out),
+		transform var(--inno-dur-fast) var(--inno-ease-out),
 		opacity var(--inno-dur-fast) var(--inno-ease-out);
 }
 
@@ -993,9 +998,18 @@
 	opacity: 1;
 }
 
+/* Full-travel lane (width = track - thumb) translates by progress% on the compositor. */
+.inno-ui-slider__thumb-lane {
+	position: absolute;
+	inset: 3px 24px 3px 0;
+	will-change: transform;
+	transition: transform var(--inno-dur-fast) var(--inno-ease-out);
+}
+
 .inno-ui-slider__thumb {
 	position: absolute;
-	top: 3px;
+	top: 0;
+	left: 0;
 	width: 24px;
 	height: 24px;
 	border-radius: 999px;
@@ -1003,9 +1017,7 @@
 	box-shadow:
 		0 1px 3px color-mix(in srgb, var(--inno-text) 24%, transparent),
 		0 0 0 0.5px color-mix(in srgb, var(--inno-text) 10%, transparent);
-	transition:
-		left var(--inno-dur-fast) var(--inno-ease-out),
-		box-shadow var(--inno-dur-modal) var(--inno-ease-out);
+	transition: box-shadow var(--inno-dur-modal) var(--inno-ease-out);
 }
 
 .inno-ui-slider[data-max="true"] .inno-ui-slider__thumb {
@@ -1076,6 +1088,7 @@
 		animation: none;
 	}
 
+	.inno-ui-slider__thumb-lane,
 	.inno-ui-slider__thumb,
 	.inno-ui-slider__fill,
 	.inno-ui-slider__fill::before,

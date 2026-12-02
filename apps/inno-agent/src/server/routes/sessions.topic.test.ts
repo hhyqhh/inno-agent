@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TOPIC_UPGRADE_MESSAGE_THRESHOLD, type SessionSummary } from "../session-model.js";
-import { withRecordedTopic } from "./sessions.js";
+import { withRecordedChannels, withRecordedTopic } from "./sessions.js";
 
 function summary(overrides: Partial<SessionSummary> = {}): SessionSummary {
 	return {
@@ -52,5 +52,36 @@ describe("withRecordedTopic", () => {
 			s1: { topic: "my title", updatedAt: "2026-09-15T00:00:00.000Z" },
 		});
 		expect(result.topicPendingUpgrade).toBe(false);
+	});
+});
+
+describe("withRecordedChannels", () => {
+	it("infers web instead of cli when metadata is missing for a session bound to a non-CLI workspace", () => {
+		const result = withRecordedChannels(summary({ channels: [] }), {}, "preset-ai4math-optimization");
+		expect(result.channels).toEqual(["web"]);
+		expect(result.origin).toBe("web");
+	});
+
+	it("keeps cli fallback for unbound or channel-cli sessions when metadata is missing", () => {
+		const unbound = withRecordedChannels(summary({ channels: [] }), {});
+		expect(unbound.origin).toBe("cli");
+		const cliWs = withRecordedChannels(summary({ channels: [] }), {}, "channel-cli");
+		expect(cliWs.origin).toBe("cli");
+	});
+
+	it("infers channel from dedicated channel workspace when metadata is missing", () => {
+		const result = withRecordedChannels(summary({ channels: [] }), {}, "channel-feishu");
+		expect(result.channels).toEqual(["feishu"]);
+		expect(result.origin).toBe("feishu");
+	});
+
+	it("prefers explicit channels.json metadata over workspace fallback", () => {
+		const result = withRecordedChannels(
+			summary({ channels: [] }),
+			{ s1: { channels: ["scheduler"], origin: "scheduler", updatedAt: "2026-12-02T09:52:06.000Z" } },
+			"preset-ai4math-optimization",
+		);
+		expect(result.channels).toEqual(["scheduler"]);
+		expect(result.origin).toBe("scheduler");
 	});
 });

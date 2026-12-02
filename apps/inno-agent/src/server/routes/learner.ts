@@ -80,6 +80,64 @@ export async function handleLearnerRoutes(
 		return true;
 	}
 
+	if (method === "POST" && url === "/api/learner/profile/summary/generate") {
+		if (!ctx.completePromptOnce) {
+			json(res, 503, { error: "AI 辅助生成暂不可用" });
+			return true;
+		}
+		const profile = loadProfile(paths.learnerDataDir);
+		const activeGoals = profile.goals
+			.filter((g) => g.status === "active")
+			.slice(0, 5)
+			.map((g) => g.title);
+		const sortedKnowledge = [...profile.knowledge_states].sort((a, b) => b.mastery - a.mastery);
+		const strongConcepts = sortedKnowledge
+			.filter((k) => k.mastery >= 0.6)
+			.slice(0, 4)
+			.map((k) => `${k.concept_name}(${Math.round(k.mastery * 100)}%)`);
+		const weakConcepts = sortedKnowledge
+			.filter((k) => k.mastery < 0.5)
+			.slice(0, 4)
+			.map((k) => `${k.concept_name}(${Math.round(k.mastery * 100)}%)`);
+		const openMisconceptions = profile.misconceptions
+			.filter((m) => m.status === "active" || m.status === "repairing")
+			.slice(0, 3)
+			.map((m) => m.description);
+		const prefParts = [
+			...profile.preferences.explanation_style,
+			...profile.preferences.practice_style,
+			...profile.preferences.feedback_tone,
+		];
+		const hasSignal =
+			activeGoals.length > 0 ||
+			profile.knowledge_states.length > 0 ||
+			openMisconceptions.length > 0 ||
+			prefParts.length > 0;
+		if (!hasSignal) {
+			json(res, 400, { error: "画像数据还较少，请先设定学习目标或在对话中积累一些学习记录" });
+			return true;
+		}
+		const prompt = `请根据以下学习者画像数据，用自然流畅的中文写一段 2~3 句、总长 70~140 字的“关于我的学习”个人学习简介（第一人称“我”或客观简洁风格均可，不要使用列表、标题或 Markdown 符号）。
+
+活跃目标：${activeGoals.length > 0 ? activeGoals.join("、") : "暂无"}
+较熟练的概念：${strongConcepts.length > 0 ? strongConcepts.join("、") : "暂无"}
+待加强的概念：${weakConcepts.length > 0 ? weakConcepts.join("、") : "暂无"}
+近期易错点：${openMisconceptions.length > 0 ? openMisconceptions.join("；") : "暂无"}
+学习偏好：${prefParts.length > 0 ? prefParts.join("、") : "暂无"}
+
+要求：
+- 只输出简介正文，不要加引号、前缀或解释
+- 准确反映当前学习重点、强弱项与偏好的学习方式，不要编造未提供的信息`;
+		try {
+			const raw = await ctx.completePromptOnce(prompt, 512, 20_000, "lowest");
+			const summary = raw.trim().replace(/^["“]|["”]$/g, "").trim();
+			json(res, 200, { summary });
+		} catch (err) {
+			json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
 	if (method === "POST" && url === "/api/learner/profile/goals/suggest-criteria") {
 		const body = await readBody(req) as { title?: unknown; type?: unknown };
 		const title = typeof body.title === "string" ? body.title.trim() : "";

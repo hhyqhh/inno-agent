@@ -281,7 +281,7 @@ export function GroupHeader({
 			onBlurCapture={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
 			}}
-			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
+			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-0 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
 		>
 			<button
 				data-panel-drag-activator={dragHandleRef ? true : undefined}

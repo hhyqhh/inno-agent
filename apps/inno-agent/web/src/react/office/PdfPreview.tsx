@@ -110,7 +110,8 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		};
 		scrollContainer.addEventListener("wheel", wheelZoom, { passive: false });
 		// Keep URL loading so PDF.js can range-fetch large converted documents.
-		const task = getDocument({ url, useSystemFonts: true, isEvalSupported: false });
+		// pdfjs-dist v6 removed isEvalSupported (eval is disabled by default).
+		const task = getDocument({ url, useSystemFonts: true });
 		void task.promise.then(async (document) => {
 			if (disposed) return;
 			setPdfDocument(document);

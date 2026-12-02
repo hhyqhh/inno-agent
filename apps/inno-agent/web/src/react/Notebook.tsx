@@ -1,11 +1,18 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { Network, FileText, PanelLeftClose, PanelLeftOpen, ClipboardCheck } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { appStore } from "../stores/app-store.js";
 import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app-layout.js";
-import { notebookStore } from "../stores/notebook-store.js";
+import { notebookStore, type NotebookView } from "../stores/notebook-store.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { getTabTriggerId, IconButton, ResizeHandle, TabPanel, Tabs } from "./ui/index.js";
+import {
+	IconButton,
+	promptConfirm,
+	ResizeHandle,
+	TabPanel,
+	Tooltip,
+	workbenchPageTabClass,
+} from "./ui/index.js";
 import { GraphView } from "./notebook/GraphView.js";
 import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
 import { PageView } from "./notebook/PageView.js";
@@ -26,6 +33,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
+	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
 	const sidebarState = useStoreSnapshot(appStore, () => ({
 		sidebarWidth: appStore.sidebarWidth,
 		sidebarCollapsed: appStore.sidebarCollapsed,
@@ -36,7 +44,17 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		view: notebookStore.view,
 		currentPagePath: notebookStore.currentPage?.path ?? null,
 		reviews: notebookStore.reviews,
+		isEditing: notebookStore.isEditing,
 	}));
+
+	// Keep GraphView mounted once visited so switching sub-tabs inside Notebook
+	// does not destroy and recreate Cytoscape every time.
+	const [hasVisitedGraph, setHasVisitedGraph] = useState(() => state.view === "graph");
+	useEffect(() => {
+		if (state.view === "graph" && !hasVisitedGraph) {
+			setHasVisitedGraph(true);
+		}
+	}, [state.view, hasVisitedGraph]);
 
 	useEffect(() => {
 		void notebookStore.loadAll();
@@ -52,66 +70,113 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		return () => narrowScreen.removeEventListener("change", closeSidebarOnNarrowScreen);
 	}, [desktopManagedSidebar]);
 
+	async function switchView(next: NotebookView) {
+		if (next === state.view) return;
+		if (notebookStore.hasUnsavedChanges) {
+			const ok = await promptConfirm({
+				message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃并离开吗？"),
+				confirmLabel: t("common.confirm", "确定"),
+				danger: true,
+			});
+			if (!ok) return;
+			notebookStore.cancelEditing();
+		}
+		notebookStore.setView(next);
+	}
+
+	const tabs: Array<{ value: NotebookView; label: string; count?: number }> = [
+		{ value: "page", label: t("notebook.view.page") },
+		{ value: "graph", label: t("notebook.view.graph") },
+		{ value: "reviews", label: t("notebook.reviews.title"), count: state.reviews.length },
+	];
+
 	const toggleSidebar = () => {
 		if (desktopManagedSidebar) {
 			appStore.toggleSidebar();
 		} else {
-			setSidebarOpen((v) => !v);
+			setSidebarOpen((prev) => !prev);
 		}
 	};
 
 	const mainSection = (
 		<section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
-			<div className="@container flex h-10 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] px-3">
-				<IconButton
-					size="xs"
-					className="shrink-0"
-					onClick={toggleSidebar}
-					title={isSidebarCollapsed ? t("common.expandSidebar", "Expand sidebar") : t("common.collapseSidebar", "Collapse sidebar")}
-					aria-label={isSidebarCollapsed ? t("common.expandSidebar", "Expand sidebar") : t("common.collapseSidebar", "Collapse sidebar")}
-				>
-					{isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-				</IconButton>
-				<Tabs
-					id="notebook-view"
-					className="inno-notebook-tabs"
-					value={state.view}
-					onValueChange={(view) => notebookStore.setView(view)}
-					ariaLabel={t("notebook.view.label")}
-					size="sm"
-					items={[
-						{
-							value: "page",
-							ariaLabel: t("notebook.view.page"),
-							title: t("notebook.view.page"),
-							label: <><FileText size={14} /><span className="hidden @[360px]:inline">{t("notebook.view.page")}</span></>,
-						},
-						{
-							value: "graph",
-							ariaLabel: t("notebook.view.graph"),
-							title: t("notebook.view.graph"),
-							label: <><Network size={14} /><span className="hidden @[360px]:inline">{t("notebook.view.graph")}</span></>,
-						},
-						{
-							value: "reviews",
-							ariaLabel: t("notebook.reviews.title"),
-							title: t("notebook.reviews.title"),
-							label: <><ClipboardCheck size={14} /><span className="hidden @[360px]:inline">{t("notebook.reviews.title")}</span>{state.reviews.length > 0 ? <span className="text-[10px]">{state.reviews.length}</span> : null}</>,
-						},
-					]}
+			{/* Topbar aligned with WorkbenchPage (SkillsPanel / JobsPanel): text-base tabs, feathered bottom edge */}
+			<div className="relative z-20 flex min-h-[52px] shrink-0 items-center justify-between gap-4 bg-[var(--inno-chat-bg)] px-5">
+				<div className="flex min-w-0 items-center gap-3">
+					<Tooltip
+						label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
+						side="bottom"
+					>
+						<IconButton
+							size="xs"
+							shape="pill"
+							className="shrink-0"
+							onClick={toggleSidebar}
+							aria-label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
+						>
+							{isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+						</IconButton>
+					</Tooltip>
+
+					<div role="tablist" aria-label={t("notebook.view.label")} className="flex items-center gap-6">
+						{tabs.map((tab) => {
+							const active = state.view === tab.value;
+							return (
+								<button
+									key={tab.value}
+									id={`notebook-tab-${tab.value}`}
+									type="button"
+									role="tab"
+									aria-selected={active}
+									aria-controls="notebook-view-panel"
+									onClick={() => void switchView(tab.value)}
+									className={`${workbenchPageTabClass(active)} inline-flex items-center gap-1.5`}
+								>
+									<span>{tab.label}</span>
+									{tab.count && tab.count > 0 ? (
+										<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-xs font-medium tabular-nums text-[var(--inno-text-muted)]">
+											{tab.count}
+										</span>
+									) : null}
+								</button>
+							);
+						})}
+					</div>
+				</div>
+
+				{/* Right-aligned contextual actions portaled by active view (PageView / GraphView) */}
+				<div
+					ref={setHeaderActionsHost}
+					className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2.5"
 				/>
-				<div className="ml-auto truncate pl-2 text-xs text-[var(--inno-text-subtle)]">{state.currentPagePath ?? ""}</div>
+
+				{/* Pure soft downward feathering fade — hidden in Markdown edit mode so the editor toolbar stays crisp */}
+				{!(state.view === "page" && state.isEditing) ? (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-x-0 top-full h-6"
+						style={{
+							background: "linear-gradient(to bottom, var(--inno-chat-bg) 0%, color-mix(in srgb, var(--inno-chat-bg) 72%, transparent) 40%, transparent 100%)",
+						}}
+					/>
+				) : null}
 			</div>
+
 			<TabPanel
 				id="notebook-view-panel"
-				labelledBy={getTabTriggerId("notebook-view", state.view)}
-				className={`min-h-0 flex-1 ${state.view === "graph" ? "overflow-hidden" : "inno-stable-scroll overflow-auto"}`}
+				labelledBy={`notebook-tab-${state.view}`}
+				className="relative min-h-0 flex-1 overflow-hidden"
 			>
-				{state.view === "graph"
-					? <GraphView />
-					: state.view === "reviews"
-						? <ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
-						: <PageView sidebarCollapsed={isSidebarCollapsed} />}
+				{hasVisitedGraph ? (
+					<div className={state.view === "graph" ? "h-full w-full" : "hidden"}>
+						<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
+					</div>
+				) : null}
+				{state.view === "reviews" ? (
+					<ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
+				) : state.view === "page" ? (
+					<PageView sidebarCollapsed={isSidebarCollapsed} headerActionsHost={headerActionsHost} />
+				) : null}
 			</TabPanel>
 		</section>
 	);
@@ -132,14 +197,15 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 			<aside
 				aria-label={t("notebook.title")}
 				aria-hidden={!sidebarOpen}
-				className={`relative flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(280px,82vw)] max-md:shadow-[var(--inno-shadow-soft)] ${sidebarOpen ? "opacity-100" : "pointer-events-none border-r-0 opacity-0 max-md:hidden"}`}
+				className={`relative flex h-full min-h-0 flex-col border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(280px,82vw)] max-md:shadow-[var(--inno-shadow-soft)] ${sidebarOpen ? "overflow-visible opacity-100" : "pointer-events-none overflow-hidden border-r-0 opacity-0 max-md:hidden"}`}
 			>
 				<div
-					className="h-full min-h-0"
+					className="h-full min-h-0 overflow-hidden"
 					style={{ width: `${sidebarWidth}px`, minWidth: `${sidebarWidth}px` }}
 				>
 					<NotebookSidebar
 						showCollapseButton
+						visible={sidebarOpen}
 						onCollapse={() => setSidebarOpen(false)}
 						onSelectPage={() => {
 							if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {

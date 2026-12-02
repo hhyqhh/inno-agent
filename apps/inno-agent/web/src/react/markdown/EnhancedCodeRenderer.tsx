@@ -16,7 +16,9 @@ import { code as codeHighlighter, type HighlightResult } from "@streamdown/code"
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
+import { appStore } from "../../stores/app-store.js";
 import { terminalStore } from "../../stores/terminal-store.js";
+import { workspaceStore } from "../../stores/workspace-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
 	MarkdownFullscreenDialog,
@@ -49,7 +51,12 @@ function runPython(source: string): void {
 	// one-liner: the server rejects commands over 4096 chars, which any
 	// realistic snippet exceeds after base64 inflation. The server writes the
 	// file into the terminal's cwd before starting the run.
-	terminalStore.runCommand("python model_reply.py", "model_reply.py", source);
+	if (appStore.workspaceMode !== "collapsed") {
+		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "docked");
+		workspaceStore.setActiveSurface("terminal");
+	} else {
+		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "drawer");
+	}
 }
 
 function trimTrailingNewlines(source: string): string {

@@ -8,7 +8,7 @@ import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { Button, Dialog, IconButton, Switch } from "../ui/index.js";
 import { WorkingLogo } from "../chat/WorkingLogo.js";
-import { SkillCategoryIcon, tileToneFor } from "./SkillRow.js";
+import { SkillBadge } from "./SkillGlyph.js";
 import "@earendil-works/pi-web-ui";
 
 export function SkillDetailModal({
@@ -74,7 +74,6 @@ export function SkillDetailModal({
 	const friendlyName = getFriendlySkillName(target.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(target.name, i18n.language, displayCopy) || t("skills.noDescription");
 	const category = target.category ?? "";
-	const tone = tileToneFor(category);
 	const cleanedMarkdown = rawMarkdown ? stripSkillFrontmatter(rawMarkdown) : "";
 	const version = rawMarkdown ? extractSkillVersion(rawMarkdown) : null;
 	const updatedLabel = skill?.updatedAt
@@ -99,12 +98,7 @@ export function SkillDetailModal({
 				{/* Header */}
 				<div className="flex items-start justify-between gap-3 px-6 pb-3 pt-5">
 					<div className="flex min-w-0 items-center gap-3">
-						<span
-							className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-							style={{ background: tone.bg, color: tone.fg }}
-						>
-							<SkillCategoryIcon category={category} size={18} />
-						</span>
+						<SkillBadge name={target.name} category={category} size="md" />
 						<div className="min-w-0">
 							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={target.name}>
 								{friendlyName}

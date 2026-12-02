@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, BellRing, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
+import { AlertTriangle, BellRing, ChevronRight, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
 import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
 import { splitContentByBindings } from "../../utils/attachment-render.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
@@ -18,7 +18,7 @@ import { FileTypeIcon } from "../FileTypeIcon.js";
 import { skillMessageFromContent } from "./skill-message-collapse.js";
 import { parseAgentCommandMessage, type AgentCommandMessage } from "./agent-command-message.js";
 import { PopoverSurface } from "../ui/PopoverSurface.js";
-import { IconButton, Tooltip } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
 import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
 
@@ -28,6 +28,65 @@ import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceSt
 
 const LONG_ASSISTANT_CHARS = 6000;
 const LONG_ASSISTANT_LINES = 140;
+
+function parseBtwBroughtBackContent(content: string): { question: string; answer: string } | null {
+	if (!content.startsWith("📌 旁注问答")) return null;
+	const match = content.match(/\nQ:\s*([\s\S]*?)\n\nA:\s*([\s\S]*)$/);
+	if (!match) return { question: "", answer: content.replace(/^📌 旁注问答[^\n]*\n*/, "").trim() };
+	return { question: match[1].trim(), answer: match[2].trim() };
+}
+
+function BtwBroughtBackRecord({ content, time, animateEntry }: { content: string; time: string; animateEntry: boolean }) {
+	const [open, setOpen] = useState(false);
+	const parsed = parseBtwBroughtBackContent(content);
+	const question = parsed?.question ?? "";
+	const answer = parsed?.answer ?? content;
+
+	return (
+		<motion.div
+			className="-mt-3 mb-2 flex justify-end"
+			initial={animateEntry ? { opacity: 0, y: 4 } : false}
+			animate={{ opacity: 1, y: 0 }}
+			transition={{ duration: 0.18, ease: "easeOut" }}
+		>
+			<Popover open={open} onOpenChange={setOpen}>
+				<PopoverTrigger asChild>
+					<button
+						type="button"
+						className="inline-flex w-fit max-w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--inno-surface-muted)]"
+					>
+						<MessageCircleQuestion size={14} strokeWidth={1.85} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
+						<span className="shrink-0 font-medium text-[var(--inno-text)]">已从随便问问带入</span>
+						{time ? (
+							<span className="ml-1 shrink-0 tabular-nums text-[var(--inno-text-subtle)]">{time}</span>
+						) : null}
+						<ChevronRight
+							size={13}
+							aria-hidden="true"
+							className={`shrink-0 text-[var(--inno-text-subtle)] transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+						/>
+					</button>
+				</PopoverTrigger>
+				<PopoverContent align="end" sideOffset={6} className="w-[min(90vw,28rem)] max-h-[60vh] overflow-y-auto p-3.5">
+					<div className="space-y-3 text-sm">
+						{question ? (
+							<div className="flex flex-col gap-1">
+								<span className="text-xs font-medium text-[var(--inno-text-subtle)]">提问</span>
+								<div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text)]">{question}</div>
+							</div>
+						) : null}
+						<div className="flex flex-col gap-1">
+							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">回答</span>
+							<div className="text-sm leading-relaxed text-[var(--inno-text)]">
+								<MarkdownArtifact content={answer} compact />
+							</div>
+						</div>
+					</div>
+				</PopoverContent>
+			</Popover>
+		</motion.div>
+	);
+}
 
 type RecordedMessageStreamSegment =
 	| { kind: "thinking"; text: string }
@@ -756,6 +815,9 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			) : null}
 		</>
 	) : null;
+	if (!isStreaming && !message.error && !hasCancelledQuestions && (message.notificationKind === "btw" || message.content.startsWith("📌 旁注问答"))) {
+		return <BtwBroughtBackRecord content={message.content} time={messageTime} animateEntry={animateEntry} />;
+	}
 	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
 		return (
 			<motion.div

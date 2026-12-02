@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Settings2, Star } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { findPreset } from "../settings/provider-presets.js";
-import { MenuOption, Popover, PopoverContent, PopoverTrigger, RollingLabel, Separator, Slider, useUITransition } from "../ui/index.js";
+import { MenuOption, Popover, PopoverContent, PopoverTrigger, RollingLabel, Separator, Slider, type SliderOption, useUITransition } from "../ui/index.js";
 import { ModelProviderIcon } from "./ModelProviderIcon.js";
 import { effectiveThinkingLevel, thinkingLevelText, thinkingSliderOptions } from "./thinking-level.js";
 
@@ -23,6 +23,89 @@ export interface ModelPickerProps {
 	/** Model switches are locked, e.g. while a turn is streaming. */
 	locked: boolean;
 	onOpenSettings: () => void;
+}
+
+interface ThinkingLevelSectionProps {
+	currentModel: InnoModelInfo;
+	selectedKey: string;
+	thinkingOptions: readonly SliderOption<InnoThinkingLevel>[];
+	currentLevel: InnoThinkingLevel;
+	open: boolean;
+	locked: boolean;
+	busy: boolean;
+	onThinkingLevelChange: (level: InnoThinkingLevel | null) => void;
+	sectionTransition: Transition;
+}
+
+/**
+ * Isolated thinking-level section so live slider preview updates never re-render
+ * the model list above it.
+ */
+function ThinkingLevelSection({
+	currentModel,
+	selectedKey,
+	thinkingOptions,
+	currentLevel,
+	open,
+	locked,
+	busy,
+	onThinkingLevelChange,
+	sectionTransition,
+}: ThinkingLevelSectionProps) {
+	const { t } = useTranslation();
+	// Track live drag/keyboard previews so the rolling label updates immediately before commit.
+	const [previewLevel, setPreviewLevel] = useState<InnoThinkingLevel | null>(null);
+	useEffect(() => {
+		setPreviewLevel(null);
+	}, [selectedKey, currentLevel, open]);
+	const displayLevel = previewLevel ?? currentLevel;
+	const isMaxThinking =
+		thinkingOptions.length > 1 &&
+		displayLevel === thinkingOptions[thinkingOptions.length - 1]?.value;
+	const commitThinkingLevel = (level: InnoThinkingLevel) => {
+		if (level === currentModel.chatThinkingLevel) {
+			setPreviewLevel(null);
+			return;
+		}
+		setPreviewLevel(level);
+		// Landing back on the model's default level clears the chat-level override.
+		onThinkingLevelChange(level === currentModel.thinkingLevel ? null : level);
+	};
+
+	return (
+		<motion.div
+			className="inno-composer-thinking-collapse"
+			initial={{ height: 0, opacity: 0 }}
+			animate={{ height: "auto", opacity: 1 }}
+			exit={{ height: 0, opacity: 0 }}
+			transition={sectionTransition}
+		>
+			<Separator decorative={false} className="inno-composer-model-separator" />
+			<div className="inno-composer-thinking" data-testid="composer-thinking">
+				<div className="inno-composer-thinking-heading">
+					<span className="inno-composer-thinking-title">{t("chat.thinkingLevel")}</span>
+					<span
+						className="inno-composer-thinking-value"
+						data-testid="composer-thinking-value"
+						data-max={isMaxThinking && !locked ? "true" : undefined}
+					>
+						<RollingLabel label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)} />
+					</span>
+				</div>
+				{thinkingOptions.length > 1 ? (
+					<Slider
+						aria-label={t("chat.thinkingLevel")}
+						options={thinkingOptions}
+						value={currentLevel}
+						onValueChange={setPreviewLevel}
+						onValueCommit={commitThinkingLevel}
+						disabled={locked}
+						busy={busy}
+					/>
+				) : null}
+			</div>
+		</motion.div>
+	);
 }
 
 /**
@@ -61,29 +144,7 @@ export function ModelPicker({
 
 	const thinkingOptions = currentModel ? thinkingSliderOptions(t, currentModel) : null;
 	const currentLevel = currentModel ? effectiveThinkingLevel(currentModel, activeThinkingLevel) : undefined;
-	const thinkingDisabled = locked;
 	const thinkingBusy = isSavingThinkingLevel || isSavingModel;
-	// Track live drag/keyboard previews so the rolling label updates immediately before commit.
-	const [previewLevel, setPreviewLevel] = useState<InnoThinkingLevel | null>(null);
-	useEffect(() => {
-		setPreviewLevel(null);
-	}, [selectedKey, currentLevel, open]);
-	const displayLevel = previewLevel ?? currentLevel;
-	const isMaxThinking = Boolean(
-		thinkingOptions &&
-			thinkingOptions.length > 1 &&
-			displayLevel &&
-			displayLevel === thinkingOptions[thinkingOptions.length - 1]?.value,
-	);
-	const commitThinkingLevel = (level: InnoThinkingLevel) => {
-		if (!currentModel || level === currentModel.chatThinkingLevel) {
-			setPreviewLevel(null);
-			return;
-		}
-		setPreviewLevel(level);
-		// Landing back on the model's default level clears the chat-level override.
-		onThinkingLevelChange(level === currentModel.thinkingLevel ? null : level);
-	};
 
 	return (
 		<Popover open={open && models.length > 0} onOpenChange={onOpenChange}>
@@ -131,40 +192,19 @@ export function ModelPicker({
 					})}
 				</div>
 				<AnimatePresence initial={false}>
-					{thinkingOptions && currentLevel && displayLevel ? (
-						<motion.div
+					{currentModel && thinkingOptions && currentLevel ? (
+						<ThinkingLevelSection
 							key="thinking-section"
-							className="inno-composer-thinking-collapse"
-							initial={{ height: 0, opacity: 0 }}
-							animate={{ height: "auto", opacity: 1 }}
-							exit={{ height: 0, opacity: 0 }}
-							transition={sectionTransition}
-						>
-							<Separator decorative={false} className="inno-composer-model-separator" />
-							<div className="inno-composer-thinking" data-testid="composer-thinking">
-								<div className="inno-composer-thinking-heading">
-									<span className="inno-composer-thinking-title">{t("chat.thinkingLevel")}</span>
-									<span
-										className="inno-composer-thinking-value"
-										data-testid="composer-thinking-value"
-										data-max={isMaxThinking && !thinkingDisabled ? "true" : undefined}
-									>
-										<RollingLabel label={thinkingLevelText(t, displayLevel, currentModel?.thinkingLabels)} />
-									</span>
-								</div>
-								{thinkingOptions.length > 1 ? (
-									<Slider
-										aria-label={t("chat.thinkingLevel")}
-										options={thinkingOptions}
-										value={currentLevel}
-										onValueChange={setPreviewLevel}
-										onValueCommit={commitThinkingLevel}
-										disabled={thinkingDisabled}
-										busy={thinkingBusy}
-									/>
-								) : null}
-							</div>
-						</motion.div>
+							currentModel={currentModel}
+							selectedKey={selectedKey}
+							thinkingOptions={thinkingOptions}
+							currentLevel={currentLevel}
+							open={open}
+							locked={locked}
+							busy={thinkingBusy}
+							onThinkingLevelChange={onThinkingLevelChange}
+							sectionTransition={sectionTransition}
+						/>
 					) : null}
 				</AnimatePresence>
 				<Separator decorative={false} className="inno-composer-model-separator" />

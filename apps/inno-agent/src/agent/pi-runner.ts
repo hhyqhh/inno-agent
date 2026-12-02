@@ -757,10 +757,10 @@ export function appendAssistantNotification(text: string, model = "scheduler"): 
  * session switch and append share one queue slot so a concurrent chat turn
  * cannot switch the singleton runtime between those two operations.
  */
-export function appendAssistantNotificationInSession(sessionPath: string, text: string): Promise<void> {
+export function appendAssistantNotificationInSession(sessionPath: string, text: string, model = "scheduler"): Promise<void> {
 	return enqueue(async () => {
 		await switchToSession(sessionPath);
-		appendAssistantNotification(text);
+		appendAssistantNotification(text, model);
 	});
 }
 
@@ -1356,6 +1356,13 @@ export async function completePromptOnce(prompt: string, maxTokens = 64, timeout
  *
  * Returns "" on any failure (best-effort; the route maps that to a 502).
  */
+export interface SideQuestionResult {
+	answer: string;
+	thinking?: string;
+	startedAt: string;
+	finishedAt: string;
+}
+
 export async function completeSideQuestion(input: {
 	contextDigest: string;
 	thread: Array<{ question: string; answer: string }>;
@@ -1363,15 +1370,27 @@ export async function completeSideQuestion(input: {
 	maxTokens?: number;
 	timeoutMs?: number;
 	signal?: AbortSignal;
-}): Promise<string> {
-	if (!_runtime) return "";
-	if (input.signal?.aborted) return "";
+}): Promise<string | SideQuestionResult> {
+	return completeSideQuestionDetailed(input);
+}
+
+export async function completeSideQuestionDetailed(input: {
+	contextDigest: string;
+	thread: Array<{ question: string; answer: string }>;
+	question: string;
+	maxTokens?: number;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+}): Promise<SideQuestionResult> {
+	const startedAt = new Date().toISOString();
+	if (!_runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
+	if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 	const session = _runtime.session;
 	const model = session.model;
-	if (!model) return "";
+	if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 	const auth = await registryOf(session).getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) return "";
+	if (!auth.ok || !auth.apiKey) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 	const timeoutMs = input.timeoutMs ?? 60_000;
 	const controller = new AbortController();
@@ -1434,18 +1453,29 @@ export async function completeSideQuestion(input: {
 
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
 			logger.warn({ errorMessage: response.errorMessage, stopReason: response.stopReason }, "completeSideQuestion received error stopReason");
-			return "";
+			return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		}
-		return response.content
+		const answer = response.content
 			.filter((item): item is { type: "text"; text: string } => item.type === "text")
 			.map((item) => item.text)
 			.join("\n")
 			.trim();
+		const thinking = response.content
+			.filter((item): item is { type: "thinking"; thinking: string } => item.type === "thinking" && typeof (item as { thinking?: unknown }).thinking === "string")
+			.map((item) => item.thinking)
+			.join("\n\n")
+			.trim();
+		return {
+			answer,
+			...(thinking ? { thinking } : {}),
+			startedAt,
+			finishedAt: new Date().toISOString(),
+		};
 	} catch (err) {
 		if (!controller.signal.aborted) {
 			logger.warn({ err, elapsedMs: Date.now() - promptStartTime }, "completeSideQuestion failed (non-fatal)");
 		}
-		return "";
+		return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 	} finally {
 		clearTimeout(timer);
 		input.signal?.removeEventListener("abort", abortFromCaller);

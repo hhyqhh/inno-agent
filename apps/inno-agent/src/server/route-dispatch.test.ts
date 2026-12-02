@@ -1,7 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { createRouteDispatcher, requiresAgent, type RouteHandlers } from "./route-dispatch.js";
 
@@ -31,25 +30,23 @@ function makeHandlers() {
 	} satisfies RouteHandlers;
 }
 
+// TypeScript 7 (tsgo) no longer ships a JS AST Compiler API; extract /api/ literals and anchored regexes directly.
 function routePatterns(file: string): string[] {
-	const source = ts.createSourceFile(file, readFileSync(join(routesDir, file), "utf8"), ts.ScriptTarget.Latest, true);
+	const text = readFileSync(join(routesDir, file), "utf8");
 	const patterns = new Set<string>();
-	const visit = (node: ts.Node): void => {
-		if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text.startsWith("/api/")) {
-			patterns.add(node.text);
-		} else if (ts.isTemplateExpression(node) && node.head.text.startsWith("/api/")) {
-			patterns.add(node.head.text + node.templateSpans.map((span) => "route-probe" + span.literal.text).join(""));
-		} else if (ts.isRegularExpressionLiteral(node)) {
-			// The settings model-delete route uses an anchored regex instead of
-			// matchRoute. Replace its variable path segments with a concrete ID.
-			const pattern = node.text.slice(1, node.text.lastIndexOf("/")).replaceAll("\\/", "/");
-			if (pattern.startsWith("^/api/")) {
-				patterns.add(pattern.replace(/^\^|\$$/g, "").replaceAll("[^/]+", "route-probe"));
-			}
-		}
-		ts.forEachChild(node, visit);
-	};
-	visit(source);
+	// Quoted string literals ("/api/..." or '/api/...')
+	for (const match of text.matchAll(/(["'])(\/api\/[^"'\\]*)\1/g)) {
+		patterns.add(match[2]);
+	}
+	// Template literals (`/api/...${expr}...`)
+	for (const match of text.matchAll(/`(\/api\/[^`]*)`/g)) {
+		patterns.add(match[1].replace(/\$\{[^}]+\}/g, "route-probe"));
+	}
+	// Anchored regex literals (/^\/api\/.../)
+	for (const match of text.matchAll(/\/(\^\\\/api\\\/(?:[^/\n\\]|\\.)+)\//g)) {
+		const pattern = match[1].replaceAll("\\/", "/");
+		patterns.add(pattern.replace(/^\^|\$$/g, "").replaceAll("[^/]+", "route-probe"));
+	}
 	return [...patterns].map((pattern) => pattern.replace(/:[A-Za-z]\w*/g, "route-probe"));
 }
 

@@ -133,19 +133,19 @@
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "^4.1.7",
-		"@testing-library/dom": "^10.4.1",
-		"@testing-library/react": "^16.3.2",
-		"@types/node": "^24.3.0",
-		"concurrently": "^9.2.1",
-		"electron": "^44.7.0",
-		"electron-builder": "^26.8.1",
-		"jsdom": "^30.0.1",
+		"@testing-library/dom": "^10.4.2",
+		"@testing-library/react": "^16.3.3",
+		"@types/node": "^26.6.11",
+		"concurrently": "^10.0.7",
+		"electron": "^45.5.0",
+		"electron-builder": "^26.18.0",
+		"jsdom": "^31.0.1",
 		"shx": "^0.4.0",
 		"tailwindcss": "^4.1.7",
-		"tsx": "^4.20.3",
-		"typescript": "^5.9.2",
-		"vite": "^6.3.5",
-		"vitest": "^3.2.4",
+		"tsx": "^4.23.15",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2",
 		"xlsx": "file:./vendor/xlsx-0.20.3.tgz"
 	},
 	"overrides": {
@@ -156,6 +156,7 @@
 		"gaxios": {
 			"rimraf": "6.1.2"
 		},
+		"typebox": "^1.4.7",
 		"xlsx": "$xlsx"
 	}
 }

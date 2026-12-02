@@ -11,7 +11,9 @@ interface CheckInDayDetailProps {
 	todayStatus: CheckInStatus | null;
 	historyDay?: CheckInHistoryDay;
 	runningOccurrenceId: string | null;
+	skippingOccurrenceId?: string | null;
 	onRunOccurrence: (occurrence: CheckInOccurrence) => void;
+	onSkipOccurrence?: (occurrence: CheckInOccurrence) => void;
 }
 
 function formatTime(iso: string, timezone: string): string {
@@ -41,7 +43,9 @@ export function CheckInDayDetail({
 	todayStatus,
 	historyDay,
 	runningOccurrenceId,
+	skippingOccurrenceId,
 	onRunOccurrence,
+	onSkipOccurrence,
 }: CheckInDayDetailProps) {
 	const isToday = selectedDate === today;
 
@@ -49,7 +53,7 @@ export function CheckInDayDetail({
 		const occurrences = todayStatus.jobs.flatMap((job) => job.occurrences);
 		const completed = todayStatus.dayStatus === "completed";
 		const summaryText = todayStatus.dayStatus === "no_tasks"
-			? "今日暂无必做学习任务"
+			? ""
 			: completed
 				? "已完成今日打卡"
 				: "进行中";
@@ -59,9 +63,11 @@ export function CheckInDayDetail({
 				<div className="mb-2.5 flex items-center justify-between gap-3">
 					<div className="flex items-center gap-2 text-xs">
 						<span className="text-sm font-semibold text-[var(--inno-text)]">{selectedDate}（今天）</span>
-						<span className={completed ? "text-[var(--inno-success)]" : "text-[var(--inno-text-subtle)]"}>
-							{summaryText}
-						</span>
+						{summaryText ? (
+							<span className={completed ? "text-[var(--inno-success)]" : "text-[var(--inno-text-subtle)]"}>
+								{summaryText}
+							</span>
+						) : null}
 					</div>
 					{todayStatus.dayStatus !== "no_tasks" ? (
 						<CheckInProgressRing
@@ -73,50 +79,71 @@ export function CheckInDayDetail({
 				</div>
 
 				{occurrences.length === 0 ? (
-					<div className="py-1 text-xs text-[var(--inno-text-subtle)]">今日暂无必做学习任务</div>
+					<div className="py-1 text-xs text-[var(--inno-text-subtle)]">今日暂无必做学习任务，可点击右上角「新建」添加学习计划。</div>
 				) : (
 					<div className="flex flex-col gap-1">
 						{occurrences.map((occ) => {
 							const isRunning = runningOccurrenceId === occ.occurrenceId;
+							const isSkipping = skippingOccurrenceId === occ.occurrenceId;
+							const isBusy = Boolean(runningOccurrenceId || skippingOccurrenceId);
 							const canRun = occ.status === "pending" || occ.status === "error";
 							return (
 								<div
 									key={occ.occurrenceId}
-									className="flex items-center justify-between gap-3 rounded-lg bg-[var(--inno-surface-muted)] px-2.5 py-2 text-xs"
+									className="flex flex-col gap-1 rounded-lg bg-[var(--inno-surface-muted)] px-2.5 py-2 text-xs"
 								>
-									<div className="flex min-w-0 items-center gap-2.5">
-										<StatusIcon status={occ.status} />
-										<span className="shrink-0 font-mono tabular-nums text-[var(--inno-text-subtle)]">
-											{formatTime(occ.scheduledAt, timezone)}
-										</span>
-										<span className="truncate font-medium text-[var(--inno-text)]">{occ.jobName}</span>
-									</div>
+									<div className="flex items-center justify-between gap-3">
+										<div className="flex min-w-0 items-center gap-2.5">
+											<StatusIcon status={occ.status} />
+											<span className="shrink-0 font-mono tabular-nums text-[var(--inno-text-subtle)]">
+												{formatTime(occ.scheduledAt, timezone)}
+											</span>
+											<span className="truncate font-medium text-[var(--inno-text)]">{occ.jobName}</span>
+										</div>
 
-									<div className="flex shrink-0 items-center gap-2">
-										{occ.status === "success" ? (
-											<span className="text-[var(--inno-success)]">已完成</span>
-										) : occ.status === "skipped" ? (
-											<span className="text-[var(--inno-text-subtle)]">已跳过</span>
-										) : (
-											<>
-												<span className={occ.status === "error" ? "text-[var(--inno-danger)]" : "text-[var(--inno-text-subtle)]"}>
-													{occ.status === "error" ? "执行失败" : "待执行"}
-												</span>
-												{canRun ? (
-													<Button
-														variant="secondary"
-														size="compact"
-														disabled={Boolean(runningOccurrenceId)}
-														onClick={() => onRunOccurrence(occ)}
-														className="h-6 whitespace-nowrap px-2 text-xs"
-													>
-														{isRunning ? <Spinner size={12} /> : null}
-														<span>{isRunning ? "运行中" : occ.status === "error" ? "重试" : "立即执行"}</span>
-													</Button>
-												) : null}
-											</>
-										)}
+										<div className="flex shrink-0 items-center gap-2">
+											{occ.status === "success" ? (
+												<span className="text-[var(--inno-success)]">已完成</span>
+											) : occ.status === "skipped" ? (
+												<span className="text-[var(--inno-text-subtle)]">已跳过</span>
+											) : (
+												<>
+													<span className={occ.status === "error" ? "text-[var(--inno-danger)]" : "text-[var(--inno-text-subtle)]"}>
+														{occ.status === "error" ? "执行失败" : "待执行"}
+													</span>
+													{canRun ? (
+														<>
+															{onSkipOccurrence ? (
+																<Button
+																	variant="ghost"
+																	size="compact"
+																	disabled={isBusy}
+																	onClick={() => onSkipOccurrence(occ)}
+																	className="h-6 whitespace-nowrap px-2 text-xs"
+																>
+																	{isSkipping ? <Spinner size={12} /> : null}
+																	<span>跳过</span>
+																</Button>
+															) : null}
+															<Button
+																variant="secondary"
+																size="compact"
+																disabled={isBusy}
+																onClick={() => onRunOccurrence(occ)}
+																className="h-6 whitespace-nowrap px-2 text-xs"
+															>
+																{isRunning ? <Spinner size={12} /> : null}
+																<span>{isRunning ? "运行中" : occ.status === "error" ? "重试" : "立即执行"}</span>
+															</Button>
+														</>
+													) : null}
+												</>
+											)}
+										</div>
 									</div>
+									{occ.status === "error" && occ.error ? (
+										<div className="pl-6 text-xs text-[var(--inno-danger)]">{occ.error}</div>
+									) : null}
 								</div>
 							);
 						})}

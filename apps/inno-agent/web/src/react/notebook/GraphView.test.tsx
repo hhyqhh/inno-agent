@@ -151,4 +151,34 @@ describe("graph viewport interactions", () => {
 		expect(node.style("color")).toBe(labelColor);
 		expect(node.numericStyle("min-zoomed-font-size")).toBe(10);
 	});
+
+	it("selects a node on single tap without leaving graph, and opens page on dbltap", () => {
+		const selectPageSpy = vi.spyOn(notebookStore, "selectPage").mockResolvedValue();
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		act(() => cy.getElementById("a").emit("tap"));
+		expect(notebookStore.selectedNodeId).toBe("a");
+		expect(selectPageSpy).not.toHaveBeenCalled();
+		expect(screen.getByText("Page A")).toBeTruthy();
+
+		act(() => cy.getElementById("a").emit("dbltap"));
+		expect(selectPageSpy).toHaveBeenCalledWith("a");
+	});
+
+	it("keeps query nodes visible by default and preserves search highlight after mouseout", () => {
+		notebookStore.nodes = [
+			...notebookStore.nodes,
+			{ id: "q1", title: "Research Question", type: "query", tags: ["research"], community: 0 },
+		];
+		notebookStore.searchQuery = "Research";
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		expect(cy.getElementById("q1").hasClass("hidden")).toBe(false);
+		expect(cy.getElementById("q1").hasClass("hl")).toBe(true);
+
+		act(() => cy.getElementById("a").emit("mouseover"));
+		act(() => cy.getElementById("a").emit("mouseout"));
+		expect(cy.getElementById("q1").hasClass("hl")).toBe(true);
+		expect(cy.getElementById("a").hasClass("dim")).toBe(true);
+	});
 });

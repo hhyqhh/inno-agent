@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDragDropManager } from "react-dnd";
@@ -309,5 +310,11 @@ describe("Sidebar workspace browser", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete?" })).toBeNull());
 		expect(deleteItem).not.toHaveBeenCalled();
+	});
+
+	it("overrides react-arborist min-width:max-content so long filenames truncate instead of triggering horizontal scroll", async () => {
+		const css = await readFile("apps/inno-agent/web/src/styles/workspace.css", "utf8");
+		expect(css).toMatch(/\.inno-workspace-tree-pane \[role="treeitem"\]\s*\{[^}]*min-width:\s*0\s*!important;/);
+		expect(css).toMatch(/\.inno-workspace-tree-pane \[role="tree"\] > div\s*\{[^}]*overflow-x:\s*hidden\s*!important;/);
 	});
 });

@@ -189,13 +189,17 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				channels.add("web");
 				entryChannel = entryChannel ?? "web";
 			}
-			if ((apiField === "inno-background" && modelField !== "compaction") || modelField === "scheduler") {
+			const rawMsgText = msgObj ? textFromContent(msgObj.content) : "";
+			const isBtwNotification = apiField === "inno-background" && (modelField === "btw" || rawMsgText.startsWith("📌 旁注问答"));
+			if ((apiField === "inno-background" && modelField !== "compaction" && !isBtwNotification) || (modelField === "scheduler" && !isBtwNotification)) {
 				channels.add("scheduler");
 				entryChannel = entryChannel ?? "scheduler";
 			}
-			const notificationKind = apiField === "inno-background"
-				? (modelField === "compaction" ? "compaction" : modelField === "scheduler" ? "scheduler" : undefined)
-				: undefined;
+			const notificationKind = isBtwNotification
+				? "btw"
+				: apiField === "inno-background"
+					? (modelField === "compaction" ? "compaction" : modelField === "scheduler" ? "scheduler" : undefined)
+					: undefined;
 
 			if (!msgObj) continue;
 			if (timestamp) lastMessageAt = timestamp;
@@ -222,6 +226,9 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 			}
 
 			if (role === "assistant") {
+				// Standalone background notifications (btw, compaction, scheduler) must
+				// never merge into an unfinished preceding assistant message.
+				if (notificationKind) finalizeAssistant();
 				const pending = ensureAssistant(ts, typeof entry.id === "string" ? entry.id : undefined);
 				if (entryChannel && !pending.channel) pending.channel = entryChannel;
 				if (notificationKind && !pending.notificationKind) pending.notificationKind = notificationKind;
@@ -256,7 +263,7 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				}
 				pending.timestamp = ts;
 				if (typeof message.stopReason === "string") pending.stopReason = message.stopReason;
-				if (typeof message.stopReason === "string" && message.stopReason !== "toolUse") {
+				if (notificationKind || (typeof message.stopReason === "string" && message.stopReason !== "toolUse")) {
 					finalizeAssistant();
 				}
 				continue;

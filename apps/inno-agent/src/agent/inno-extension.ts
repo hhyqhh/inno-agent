@@ -82,6 +82,9 @@ export {
 export interface InnoExtensionDeps {
 	workspaceRegistry?: WorkspaceRegistry;
 	runRecordStore?: RunRecordStore;
+	/** Shared server-owned stores so agent tools share locks and state with HTTP/scheduler. */
+	jobStore?: JobStore;
+	checkInStore?: CheckInStore;
 	getCurrentSessionId?: () => string;
 	/** Tag the active session as having interacted with a channel (file send, etc.). */
 	recordChannelInteraction?: (channel: ChannelName) => void;
@@ -411,9 +414,10 @@ export function createInnoExtension(
 			},
 		});
 
-		// 3. Register scheduler tools
-		const jobStore = new JobStore(paths.jobsDir, configHolder.current.scheduler?.timezone);
-		const checkInStore = new CheckInStore(paths.dataDir, configHolder.current.scheduler?.timezone, jobStore);
+		// 3. Register scheduler tools (reuse server-owned stores when provided so
+		// claims, deferred-run locks and job mutation chains stay unified).
+		const jobStore = deps?.jobStore ?? new JobStore(paths.jobsDir, configHolder.current.scheduler?.timezone);
+		const checkInStore = deps?.checkInStore ?? new CheckInStore(paths.dataDir, configHolder.current.scheduler?.timezone, jobStore);
 		const schedulerTools = createSchedulerTools(jobStore, channelRegistry, checkInStore);
 		for (const tool of schedulerTools) {
 			pi.registerTool(tool);
@@ -663,7 +667,9 @@ export function createInnoExtension(
 				// injects when past snippets clear the relevance threshold, so
 				// unrelated turns stay clean. Skipped entirely when the user has
 				// turned L3 recall off in settings.
-				if (isL3Enabled()) {
+				// pi-coding-agent@1.7+ BeforeAgentStartEvent is a union of user/custom events;
+				// only user events carry a `prompt` string for L3 recall.
+				if (isL3Enabled() && "prompt" in event && event.prompt) {
 					try {
 						let currentSessionId = "";
 						const sessionFile = ctx.sessionManager.getSessionFile?.();
@@ -944,12 +950,14 @@ export function createInnoExtension(
 				}
 				const serviceMod = (await jitiPerm.import(permServiceEntry)) as Record<string, unknown>;
 				const getPermissionsService = serviceMod.getPermissionsService as
-					| ((sessionId: string | null) => {
-							registerAuthorizer: (
-								name: string,
-								authorize: (details: PermissionAskDetails) => Promise<{ kind: string; reason?: string }>,
-							) => () => void;
-					  })
+					| ((sessionId: string | null) =>
+							| {
+									registerAuthorizer: (
+										name: string,
+										authorize: (details: PermissionAskDetails) => Promise<{ kind: string; reason?: string }>,
+									) => () => void;
+							  }
+							| undefined)
 					| undefined;
 				if (typeof getPermissionsService !== "function") {
 					throw new Error("getPermissionsService export not found");
@@ -963,9 +971,18 @@ export function createInnoExtension(
 						const sessionId = (data as { sessionId?: string | null } | null)?.sessionId ?? null;
 						if (wiredSessions.has(sessionId)) return;
 						const service = getPermissionsService(sessionId);
-						service.registerAuthorizer(INNO_WEB_AUTHORIZER_NAME, (details: PermissionAskDetails) =>
-							permissionBridge.authorize(details),
-						);
+						if (!service) return;
+						service.registerAuthorizer(INNO_WEB_AUTHORIZER_NAME, (details: PermissionAskDetails) => {
+							// `@gotgenes/pi-permission-system` retired the config `yoloMode`
+							// key and can still raise synthetic asks (e.g. parser sentinels or
+							// wrapper floors) even when policy rules are set to allow. Short-
+							// circuit to allow in "yolo" (full access) mode — hard-deny rules
+							// are evaluated by the plugin before the authorizer chain runs.
+							if (configHolder.current.plugins?.permissionSystem?.mode === "yolo") {
+								return Promise.resolve({ kind: "allow" });
+							}
+							return permissionBridge.authorize(details);
+						});
 						wiredSessions.add(sessionId);
 					} catch (err) {
 						logger.warn({ err }, "Failed to register inno-web permission authorizer");

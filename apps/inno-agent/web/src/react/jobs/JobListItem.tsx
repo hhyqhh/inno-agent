@@ -8,6 +8,8 @@ import { Spinner } from "../ui/Spinner.js";
 interface JobListItemProps {
 	job: ScheduledJob;
 	humanSchedule: string;
+	workspaceLabel?: string;
+	workspaceMissing?: boolean;
 	todayPlanJob?: CheckInJobStatus;
 	isRunning: boolean;
 	onRun: (job: ScheduledJob) => void;
@@ -34,6 +36,8 @@ function formatShortDate(iso?: string): string {
 export function JobListItem({
 	job,
 	humanSchedule,
+	workspaceLabel,
+	workspaceMissing,
 	todayPlanJob,
 	isRunning,
 	onRun,
@@ -78,6 +82,13 @@ export function JobListItem({
 					<span>{humanSchedule}</span>
 					<code className="font-mono text-xs">{job.cron}</code>
 					<span>下次：{job.enabled ? (job.nextRunAt ? formatShortDate(job.nextRunAt) : "-") : "已暂停"}</span>
+					{isLearning ? (
+						workspaceMissing ? (
+							<span className="text-[var(--inno-danger)]">工作区：已删除（需重新选择）</span>
+						) : (
+							<span>工作区：{workspaceLabel || "默认工作区"}</span>
+						)
+					) : null}
 					{job.channel ? <span>推送：{job.channel}</span> : null}
 					<span className="inline-flex items-center gap-1.5">
 						<span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />

@@ -25,7 +25,7 @@ describe("startup badge shell and handoff", () => {
 			expect(html).toContain("prefers-reduced-motion: reduce");
 			expect(html).toContain("M13.1 46.9Q20.2 33.4 27.0 19.1");
 			expect(html).toContain("M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9");
-			expect(html).toContain("M30.7 38.9Q38.3 35.1 45.4 38.9");
+			expect(html).toContain("M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z");
 			expect(html).toContain('stop-color="#85A6FF"');
 			expect(html).toContain('stop-color="#B8A9FF"');
 			expect(html).toContain("M50.5 10.2L52.0 14.2L56.0 15.7L52.0 17.2L50.5 21.2L49.0 17.2L45.0 15.7L49.0 14.2L50.5 10.2Z");

@@ -9,6 +9,8 @@ import { Button, IconButton, Tooltip } from "../ui/index.js";
 interface RunsPanelProps {
 	sessionId: string;
 	onClose(): void;
+	/** When rendered inside the terminal container, omit the duplicate header bar. */
+	embedded?: boolean;
 }
 
 function statusBadge(code: number | null | undefined, incompleteLabel: string): { text: string; cls: string } {
@@ -29,7 +31,7 @@ function formatTime(iso: string): string {
 	return d.toLocaleTimeString();
 }
 
-export function RunsPanel({ sessionId, onClose }: RunsPanelProps) {
+export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelProps) {
 	const { t } = useTranslation();
 	const [runs, setRuns] = useState<RunRecord[]>([]);
 	const [loading, setLoading] = useState(false);
@@ -81,33 +83,35 @@ export function RunsPanel({ sessionId, onClose }: RunsPanelProps) {
 	}, [detail, t]);
 
 	return (
-		<div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--inno-surface)] text-[var(--inno-text)]">
-			<div className="flex h-8 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-chrome)] px-2 text-xs text-[var(--inno-text-muted)]">
-				<span className="font-medium text-[var(--inno-text)]">{t("terminal.runs.title")}</span>
-				<span className="text-[11px] text-[var(--inno-text-subtle)]">{t("terminal.runs.count", { count: runs.length })}</span>
-				<IconButton
-					size="xs"
-					aria-label={t("common.refresh")}
-					title={t("common.refresh")}
-					onClick={() => void load()}
-					disabled={loading}
-					className="ml-auto"
-				>
-					<RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-				</IconButton>
-				<IconButton
-					size="xs"
-					aria-label={t("common.close")}
-					title={t("common.close")}
-					onClick={onClose}
-				>
-					<X size={12} />
-				</IconButton>
-			</div>
+		<div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--inno-terminal-bg,var(--inno-surface))] text-[var(--inno-text)]">
+			{!embedded ? (
+				<div className="flex h-9 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-chrome)] px-2.5 text-xs text-[var(--inno-text-muted)]">
+					<span className="font-medium text-[var(--inno-text)]">{t("terminal.runs.title")}</span>
+					<span className="text-xs text-[var(--inno-text-subtle)]">{t("terminal.runs.count", { count: runs.length })}</span>
+					<IconButton
+						size="xs"
+						aria-label={t("common.refresh")}
+						title={t("common.refresh")}
+						onClick={() => void load()}
+						disabled={loading}
+						className="ml-auto"
+					>
+						<RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+					</IconButton>
+					<IconButton
+						size="xs"
+						aria-label={t("common.close")}
+						title={t("common.close")}
+						onClick={onClose}
+					>
+						<X size={14} />
+					</IconButton>
+				</div>
+			) : null}
 
 			<div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] divide-x divide-[var(--inno-border)]">
 				{/* List */}
-				<div className="min-h-0 overflow-y-auto bg-[var(--inno-workspace-bg)]">
+				<div className="min-h-0 overflow-y-auto bg-[var(--inno-terminal-bg,var(--inno-workspace-bg))]">
 					{runs.length === 0 && !loading ? (
 						<div className="p-3 text-center text-xs text-[var(--inno-text-subtle)]">{t("terminal.runs.empty")}</div>
 					) : null}

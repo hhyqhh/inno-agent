@@ -4,6 +4,7 @@ import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
 import { AlertTriangle, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
 import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api/workspace.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
@@ -724,9 +725,8 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		closeWordSession(tabKey);
 		setWordLeaveConfirm(null);
 		workspaceStore.closePreview(tabKey);
-		// Closing the last file tab returns to a start page instead of an empty
-		// pane — the same fallback the tab strip's close button applies.
-		if (!workspaceStore.previewTabs.length && !workspaceStore.streamingPreview) workspaceStore.openStartPage();
+		// Closing the last file tab collapses the workspace instead of opening a start page.
+		reconcileWorkspaceAfterTabRemoved();
 	}, [closeWordSession]);
 
 	const startOfficeEdit = useCallback((file: WorkspaceFileDetail, workspaceId: string | null) => {
@@ -873,9 +873,10 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	}, [boundWorkspaceId, state.activeWorkspaceId]);
 
 	// The session is fixed to one workspace; show its name (no switcher).
+	// When no workspace is explicitly selected on cold start, the server serves the temp workspace.
 	const activeWorkspaceName = useMemo(() => {
 		const id = state.activeWorkspaceId ?? boundWorkspaceId;
-		if (!id) return "";
+		if (!id) return wsState.list.find((w) => w.isTemp)?.name ?? "";
 		const ws = wsState.list.find((w) => w.id === id);
 		return ws?.name ?? id;
 	}, [state.activeWorkspaceId, boundWorkspaceId, wsState.list]);
@@ -1305,7 +1306,6 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 									data={arboristData}
 									width={treeWidth}
 									height={treeHeight}
-									dndManager={dndManager}
 									indent={16}
 									rowHeight={isSidebar ? 36 : 28}
 									// The virtual list owns its scroll extent, including room to clear the 24px fade.

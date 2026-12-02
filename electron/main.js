@@ -870,6 +870,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
       : {
           backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
           ...(process.platform === "win32" ? {
+            icon: join(__dirname, "assets", "app-icon.png"),
             titleBarStyle: "hidden",
             titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#171717" : "#f8fafd", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
             autoHideMenuBar: true,
@@ -1095,9 +1096,26 @@ async function startServer(onReady) {
   }, 500);
 }
 
+function createTrayIcon() {
+  if (process.platform === "darwin") {
+    const icon = nativeImage.createFromPath(join(__dirname, "assets", "trayTemplate.png"));
+    if (!icon.isEmpty()) {
+      icon.setTemplateImage(true);
+      return icon;
+    }
+    return nativeImage.createEmpty();
+  }
+  const icon = nativeImage.createFromPath(join(__dirname, "assets", "app-icon.png"));
+  return icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 16, height: 16 });
+}
+
 // ── 应用生命周期 ──────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
-  tray = new Tray(nativeImage.createEmpty());
+  if (process.platform === "darwin" && app.dock) {
+    const dockIcon = nativeImage.createFromPath(join(__dirname, "assets", "app-icon.png"));
+    if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+  }
+  tray = new Tray(createTrayIcon());
   tray.setToolTip("Inno Agent");
   tray.setContextMenu(
     Menu.buildFromTemplate([

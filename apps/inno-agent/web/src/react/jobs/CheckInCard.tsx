@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getCheckInHistory, getCheckInStatus } from "../../api/checkins.js";
+import { getCheckInHistory, getCheckInStatus, skipOccurrence } from "../../api/checkins.js";
 import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../types/checkins.js";
 import { jobsStore } from "../../stores/jobs-store.js";
 import { findJobById, runJobInConversation } from "./runJobInConversation.js";
@@ -42,8 +42,10 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 	const [mode, setMode] = useState<CheckInFilterMode>("all");
 	const [selectedDate, setSelectedDate] = useState<string>(localTodayKey);
 	const [runningOccurrenceId, setRunningOccurrenceId] = useState<string | null>(null);
+	const [skippingOccurrenceId, setSkippingOccurrenceId] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const lastDayStatus = useRef<CheckInStatus["dayStatus"] | null>(null);
+	const lastTodayRef = useRef<string>(localTodayKey());
 
 	const applyStatus = useCallback((next: CheckInStatus): void => {
 		if (lastDayStatus.current !== null && lastDayStatus.current !== "completed" && next.dayStatus === "completed") {
@@ -55,9 +57,11 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			});
 		}
 		lastDayStatus.current = next.dayStatus;
+		const prevToday = lastTodayRef.current;
+		lastTodayRef.current = next.today;
 		onStatusChange?.(next);
 		setStatus(next);
-		setSelectedDate((prev) => prev || next.today);
+		setSelectedDate((prev) => (!prev || prev === prevToday ? next.today : prev));
 	}, [onStatusChange, t]);
 
 	const refresh = useCallback(async (): Promise<void> => {
@@ -79,7 +83,12 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 	useEffect(() => {
 		void refresh();
 		const timer = setInterval(() => void refresh(), 15_000);
-		const unsubscribe = jobsStore.on("change", () => void refresh());
+		const unsubscribe = jobsStore.on("change", () => {
+			// Skip the transient loading-start emission so a single jobsStore.load()
+			// does not trigger two redundant check-in fetches.
+			if (jobsStore.isLoading) return;
+			void refresh();
+		});
 		return () => {
 			clearInterval(timer);
 			unsubscribe();
@@ -135,13 +144,32 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 		}
 	}
 
-	const headerStatusText = !status
+	async function handleSkipOccurrence(occurrence: CheckInOccurrence): Promise<void> {
+		if (runningOccurrenceId || skippingOccurrenceId) return;
+		setSkippingOccurrenceId(occurrence.occurrenceId);
+		setError(null);
+		try {
+			await skipOccurrence(occurrence.occurrenceId, { manual: true });
+			pushNotice({
+				id: `checkin-skipped:${occurrence.occurrenceId}`,
+				tone: "neutral",
+				title: `已跳过今日「${occurrence.jobName}」`,
+				duration: 2400,
+			});
+			await refresh();
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+			await refresh();
+		} finally {
+			setSkippingOccurrenceId(null);
+		}
+	}
+
+	const headerStatusText = !status || status.dayStatus === "no_tasks"
 		? ""
-		: status.dayStatus === "no_tasks"
-			? t("jobs.checkIn.noTasks")
-			: status.todayCheckedIn
-				? `今日已打卡（${status.completedCount}/${status.requiredCount}）`
-				: `今日已完成 ${status.completedCount}/${status.requiredCount} 项必做任务`;
+		: status.todayCheckedIn
+			? `今日已打卡（${status.completedCount}/${status.requiredCount}）`
+			: `今日已完成 ${status.completedCount}/${status.requiredCount} 项必做任务`;
 
 	return (
 		<section
@@ -238,7 +266,9 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 						todayStatus={status}
 						historyDay={historyByDate.get(selectedDate)}
 						runningOccurrenceId={runningOccurrenceId}
+						skippingOccurrenceId={skippingOccurrenceId}
 						onRunOccurrence={(occ) => void runOccurrence(occ)}
+						onSkipOccurrence={(occ) => void handleSkipOccurrence(occ)}
 					/>
 				</>
 			)}

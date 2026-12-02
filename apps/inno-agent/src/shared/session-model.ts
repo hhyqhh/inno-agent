@@ -42,9 +42,9 @@ export interface SessionMessageSummary {
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledSessionQuestion[];
 	channel?: SessionChannel;
-	/** Distinguishes background-appended notifications (in-app scheduled reminders
-	 *  or manual context compaction receipts) from normal assistant replies. */
-	notificationKind?: "scheduler" | "compaction";
+	/** Distinguishes background-appended notifications (in-app scheduled reminders,
+	 *  manual context compaction receipts, or brought-back btw Q/A notes) from normal assistant replies. */
+	notificationKind?: "scheduler" | "compaction" | "btw";
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured chat attachments (bubble bindings + loose files) merged in
 	 * from the attachments sidecar; not stored in the session JSONL itself. */

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SegmentedControl, Tabs } from "./Tabs.js";
 import { renderWithTooltipProvider } from "../test-utils.js";
@@ -67,4 +67,88 @@ it("excludes collapsed rail options from keyboard navigation and hover until reo
 	fireEvent.keyDown(messages, { key: "ArrowDown" });
 	expect(document.activeElement).toBe(hiddenFiles);
 	expect(onValueChange).toHaveBeenLastCalledWith("files");
+});
+
+it("morphs to longPressLabel after 150ms, fires onLongPress at threshold, and suppresses the trailing click", () => {
+	vi.useFakeTimers();
+	try {
+		const onValueChange = vi.fn();
+		const onLongPress = vi.fn();
+		render(
+			<SegmentedControl
+				value="messages"
+				ariaLabel="Sidebar views"
+				onValueChange={onValueChange}
+				items={[
+					{ value: "messages", label: "Chat", longPressLabel: "Home", onLongPress, longPressMs: 550 },
+					{ value: "files", label: "Files" },
+				]}
+			/>,
+		);
+		const button = screen.getByRole("radio", { name: "Chat" });
+		const stack = button.querySelector(".inno-ui-segmented-control__label-stack");
+		expect(stack?.getAttribute("data-show-hint")).toBeNull();
+
+		fireEvent.pointerDown(button, { button: 0 });
+		act(() => { vi.advanceTimersByTime(150); });
+		expect(button.getAttribute("data-long-press-hint")).toBe("true");
+		expect(stack?.getAttribute("data-show-hint")).toBe("true");
+		expect(onLongPress).not.toHaveBeenCalled();
+
+		act(() => { vi.advanceTimersByTime(400); });
+		expect(onLongPress).toHaveBeenCalledTimes(1);
+		expect(button.getAttribute("data-long-press-hint")).toBeNull();
+
+		fireEvent.pointerUp(button);
+		fireEvent.click(button);
+		expect(onValueChange).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("cancels long-press on early release or pointer leave and supports resting showLongPressLabel", () => {
+	vi.useFakeTimers();
+	try {
+		const onValueChange = vi.fn();
+		const onLongPress = vi.fn();
+		const { rerender } = render(
+			<SegmentedControl
+				value="messages"
+				ariaLabel="Sidebar views"
+				onValueChange={onValueChange}
+				items={[
+					{ value: "messages", label: "Chat", longPressLabel: "Home", onLongPress, longPressMs: 550 },
+					{ value: "files", label: "Files" },
+				]}
+			/>,
+		);
+		const button = screen.getByRole("radio", { name: "Chat" });
+		fireEvent.pointerDown(button, { button: 0 });
+		act(() => { vi.advanceTimersByTime(200); });
+		fireEvent.pointerLeave(button);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(onLongPress).not.toHaveBeenCalled();
+		expect(button.getAttribute("data-long-press-hint")).toBeNull();
+
+		fireEvent.click(button);
+		expect(onValueChange).toHaveBeenCalledWith("messages");
+
+		rerender(
+			<SegmentedControl
+				value="messages"
+				ariaLabel="Sidebar views"
+				onValueChange={onValueChange}
+				items={[
+					{ value: "messages", label: "Chat", longPressLabel: "Home", showLongPressLabel: true },
+					{ value: "files", label: "Files" },
+				]}
+			/>,
+		);
+		const stack = button.querySelector(".inno-ui-segmented-control__label-stack");
+		expect(stack?.getAttribute("data-show-hint")).toBe("true");
+		expect(button.getAttribute("data-long-press-hint")).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
 });

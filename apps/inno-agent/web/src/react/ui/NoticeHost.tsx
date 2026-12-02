@@ -484,6 +484,8 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 export function NoticeHost() {
 	const { t } = useTranslation();
 	const [, setVersion] = useState(0);
+	const [anchorStyle, setAnchorStyle] = useState<{ left: number; top: number; maxWidth: number } | null>(null);
+	const hasItems = items.length > 0;
 
 	useEffect(() => {
 		const listener = () => setVersion((v) => v + 1);
@@ -492,6 +494,42 @@ export function NoticeHost() {
 			listeners.delete(listener);
 		};
 	}, []);
+
+	// Anchor below the top chrome bar and centered over the active chat pane when
+	// visible; automatically fall back to top-center on full-workspace / feature pages.
+	useEffect(() => {
+		if (!hasItems || typeof document === "undefined" || typeof window === "undefined") {
+			setAnchorStyle(null);
+			return;
+		}
+		const measure = () => {
+			const chatEl = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
+			if (!chatEl) {
+				setAnchorStyle(null);
+				return;
+			}
+			const rect = chatEl.getBoundingClientRect();
+			const style = window.getComputedStyle(chatEl);
+			if (rect.width < 320 || rect.height < 120 || style.visibility === "hidden" || style.display === "none") {
+				setAnchorStyle(null);
+				return;
+			}
+			setAnchorStyle({
+				left: Math.round(rect.left + rect.width / 2),
+				top: Math.max(8, Math.round(rect.top + 6)),
+				maxWidth: Math.min(560, Math.max(280, Math.round(rect.width - 24))),
+			});
+		};
+		measure();
+		const chatEl = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
+		const observer = typeof ResizeObserver !== "undefined" && chatEl ? new ResizeObserver(measure) : null;
+		if (observer && chatEl) observer.observe(chatEl);
+		window.addEventListener("resize", measure);
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener("resize", measure);
+		};
+	}, [hasItems]);
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -504,13 +542,17 @@ export function NoticeHost() {
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, []);
 
-	if (items.length === 0 || typeof document === "undefined") return null;
+	if (!hasItems || typeof document === "undefined") return null;
 
 	const visible = expandOverflow ? items : items.slice(0, MAX_VISIBLE);
 	const hiddenCount = items.length - visible.length;
 
 	return createPortal(
-		<div className="inno-notice-host" aria-live="polite">
+		<div
+			className="inno-notice-host"
+			aria-live="polite"
+			style={anchorStyle ? { left: `${anchorStyle.left}px`, top: `${anchorStyle.top}px`, width: `${anchorStyle.maxWidth}px` } : undefined}
+		>
 			{visible.map((item) => (
 				<NoticeCard key={item.uid} item={item} />
 			))}

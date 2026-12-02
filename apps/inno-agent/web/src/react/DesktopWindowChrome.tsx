@@ -10,6 +10,7 @@ interface DesktopWindowChromeProps {
 	showChatHeader: boolean;
 	showPageDragHeader?: boolean;
 	pageTitle?: string;
+	pageTitleCount?: number;
 	hasOpenConversation?: boolean;
 	workbenchLayout: boolean;
 	sidebarCollapsed: boolean;
@@ -51,6 +52,7 @@ export function DesktopWindowChrome({
 	showChatHeader,
 	showPageDragHeader = false,
 	pageTitle,
+	pageTitleCount,
 	hasOpenConversation = false,
 	workbenchLayout,
 	sidebarCollapsed,
@@ -128,7 +130,14 @@ export function DesktopWindowChrome({
 						</Tooltip>
 					) : null}
 					{workbenchLayout && pageTitle ? (
-						<span className="inno-window-chrome-page-title">{pageTitle}</span>
+						<span className="inno-window-chrome-page-title inline-flex items-center gap-1.5">
+							<span>{pageTitle}</span>
+							{pageTitleCount && pageTitleCount > 0 ? (
+								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-xs font-medium tabular-nums text-[var(--inno-text-muted)]">
+									{pageTitleCount}
+								</span>
+							) : null}
+						</span>
 					) : null}
 				</div>
 			) : null}

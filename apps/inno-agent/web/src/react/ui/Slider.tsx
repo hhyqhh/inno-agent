@@ -85,23 +85,48 @@ export function Slider<Value extends string>({
 	const atMin = index === 0;
 	const atMax = count > 1 && index === count - 1;
 	const [hovered, setHovered] = useState<number | null>(null);
+	const hoveredRef = useRef<number | null>(null);
+	const draggingRef = useRef(false);
+	const rectRef = useRef<{ left: number; width: number } | null>(null);
+
+	const updateHovered = (next: number | null) => {
+		if (hoveredRef.current === next) return;
+		hoveredRef.current = next;
+		setHovered(next);
+	};
 
 	const commit = (nextIndex: number) => {
 		const option = options[nextIndex];
 		if (!inert && option && option.value !== value) onValueCommit(option.value);
 	};
 
+	const handlePointerEnter = (event: PointerEvent<HTMLInputElement>) => {
+		if (inert || count < 2 || event.pointerType === "touch") return;
+		const { left, width } = event.currentTarget.getBoundingClientRect();
+		rectRef.current = { left, width };
+	};
+
 	const handlePointerMove = (event: PointerEvent<HTMLInputElement>) => {
-		if (inert || count < 2 || event.pointerType === "touch") {
-			setHovered(null);
+		// Skip stop-dot hover computation while dragging to avoid layout thrashing and extra renders.
+		if (inert || count < 2 || event.pointerType === "touch" || draggingRef.current || event.buttons !== 0) {
+			updateHovered(null);
 			return;
 		}
-		// The native range covers the dots, so hover is resolved from pointer x.
-		const rect = event.currentTarget.getBoundingClientRect();
+		// Cache rect on pointerenter so hovering never triggers forced synchronous layout per move.
+		let rect = rectRef.current;
+		if (!rect) {
+			const measured = event.currentTarget.getBoundingClientRect();
+			rect = { left: measured.left, width: measured.width };
+			rectRef.current = rect;
+		}
 		const travel = rect.width - THUMB_SIZE;
+		if (travel <= 0) {
+			updateHovered(null);
+			return;
+		}
 		const nextIndex = Math.round(((event.clientX - rect.left - THUMB_SIZE / 2) / travel) * (count - 1));
 		const center = rect.left + THUMB_SIZE / 2 + (travel * nextIndex) / (count - 1);
-		setHovered(Math.abs(event.clientX - center) <= 10 ? nextIndex : null);
+		updateHovered(Math.abs(event.clientX - center) <= 10 ? nextIndex : null);
 	};
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -119,12 +144,17 @@ export function Slider<Value extends string>({
 			    glides smoothly between positions instead of remounting and replaying from 0. */}
 			<div className="inno-ui-slider__visual" aria-hidden="true">
 				<div className="inno-ui-slider__track">
-					{/* Collapse fill to 0 at the leftmost stop so anti-aliased fill edges never bleed around the white thumb. */}
+					{/* Shift a full-width fill via GPU-composited translate3d so sliding never triggers layout;
+					    translate fully out at the leftmost stop so anti-aliased edges never bleed around the thumb. */}
 					<div
 						className="inno-ui-slider__fill"
 						data-empty={atMin || undefined}
 						data-max={atMax || undefined}
-						style={{ width: atMin ? "0px" : `calc(${THUMB_SIZE / 2}px + (100% - ${THUMB_SIZE}px) * ${progress / 100})` }}
+						style={{
+							transform: atMin
+								? "translate3d(-100%, 0, 0)"
+								: `translate3d(calc((100% - ${THUMB_SIZE}px) * ${progress / 100 - 1} - ${THUMB_SIZE / 2}px), 0, 0)`,
+						}}
 					>
 						{atMax && !disabled ? (
 							<div className="inno-ui-slider__bubbles">
@@ -155,7 +185,12 @@ export function Slider<Value extends string>({
 						/>
 					))}
 				</div>
-				<span className="inno-ui-slider__thumb" style={{ left: `calc((100% - ${THUMB_SIZE}px) * ${progress / 100})` }} />
+				<div
+					className="inno-ui-slider__thumb-lane"
+					style={{ transform: `translate3d(${progress}%, 0, 0)` }}
+				>
+					<span className="inno-ui-slider__thumb" />
+				</div>
 			</div>
 			<input
 				type="range"
@@ -167,18 +202,36 @@ export function Slider<Value extends string>({
 				aria-label={ariaLabel}
 				aria-valuetext={current?.label ?? ""}
 				aria-disabled={inert || undefined}
+				onPointerEnter={handlePointerEnter}
 				onPointerDown={(event) => {
 					// Blocking the default keeps a disabled/busy slider from moving; the event must still bubble so an open popover dismisses on the same click.
-					if (inert) event.preventDefault();
+					if (inert) {
+						event.preventDefault();
+						return;
+					}
+					draggingRef.current = true;
+					updateHovered(null);
 				}}
 				onPointerMove={handlePointerMove}
-				onPointerLeave={() => setHovered(null)}
+				onPointerLeave={() => {
+					rectRef.current = null;
+					updateHovered(null);
+				}}
+				onPointerCancel={() => {
+					draggingRef.current = false;
+				}}
+				onLostPointerCapture={() => {
+					draggingRef.current = false;
+				}}
 				onKeyDown={handleKeyDown}
 				// A missing or first-stop value does not always fire change on Home, so the key release confirms it.
 				onKeyUp={(event) => {
 					if (NAVIGATION_KEYS.has(event.key)) commit(Number(event.currentTarget.value));
 				}}
-				onPointerUp={(event) => commit(Number(event.currentTarget.value))}
+				onPointerUp={(event) => {
+					draggingRef.current = false;
+					commit(Number(event.currentTarget.value));
+				}}
 				onChange={(event) => {
 					if (inert) return;
 					const next = options[Number(event.currentTarget.value)]?.value;

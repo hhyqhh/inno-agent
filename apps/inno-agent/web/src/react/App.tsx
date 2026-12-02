@@ -13,11 +13,13 @@ import { workspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
+import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import { notebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
+import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -118,8 +120,14 @@ function MainApp() {
 	}, [app.page, clearSearchTarget, currentSessionId, searchTarget]);
 	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
 	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && currentSessionId !== null;
-	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
-	// The terminal toggle belongs beside "随便问问" in the chat title row.
+	const terminalUi = useStoreSnapshot(terminalStore, () => ({
+		drawerOpen: terminalStore.drawerOpen,
+		dockedCount: terminalStore.dockedTabs.length,
+	}));
+	const terminalWorkspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
+	const terminalOpen = terminalUi.drawerOpen || (app.workspaceMode !== "collapsed" && terminalWorkspaceSurface === "terminal" && terminalUi.dockedCount > 0);
+	// The terminal toggle belongs beside "随便问问" in the chat title row,
+	// mirroring "随便问问": drawer when workspace is collapsed, docked tab when workspace is open.
 	const desktopTerminalControl = workbenchLayout && app.page === "chat" ? (
 		<Tooltip label={t(terminalOpen ? "terminal.collapse" : "terminal.expand")} side="bottom">
 			<button
@@ -127,7 +135,15 @@ function MainApp() {
 				className={`inno-window-chrome-button inno-window-chrome-terminal-button ${terminalOpen ? "is-active" : ""}`}
 				aria-label={t(terminalOpen ? "terminal.collapse" : "terminal.expand") ?? ""}
 				aria-pressed={terminalOpen}
-				onClick={() => terminalStore.setOpen(!terminalOpen)}
+				onClick={() => {
+					if (appStore.workspaceMode === "collapsed") {
+						if (terminalStore.drawerOpen) terminalStore.setOpen(false);
+						else terminalStore.openInDrawer();
+					} else {
+						terminalStore.openInWorkspace();
+						workspaceStore.setActiveSurface("terminal");
+					}
+				}}
 			>
 				<TerminalIcon size={15} strokeWidth={1.8} />
 			</button>
@@ -325,10 +341,11 @@ function MainApp() {
 	}, [isDesktopWindow]);
 
 
-	const beginRightWindowExpansion = useCallback((requestedWidth: number, targetMode: WorkspaceMode, openStartPage: boolean, targetViewportWidth: number, additionalWidth: number): boolean => {
+	const beginRightWindowExpansion = useCallback((requestedWidth: number, targetMode: WorkspaceMode, ensureOpenSurface: boolean, targetViewportWidth: number, additionalWidth: number): boolean => {
 		const nextWorkspaceWidth = Math.max(appStore.workspaceWidth, requestedWidth);
 		const effectiveMode = targetMode === "full" ? "half" : targetMode;
-		const reservedWidth = Math.max(0, getEffectiveWorkspaceWidth(nextWorkspaceWidth, effectiveMode) - 3);
+		const effectiveWorkspaceWidth = getEffectiveWorkspaceWidth(nextWorkspaceWidth, effectiveMode);
+		const reservedWidth = Math.max(0, effectiveWorkspaceWidth - 3);
 		// Only reveal during native window expansion when the expansion covers
 		// the full workspace panel. For intermediate window widths, switching to
 		// split mode before expansion finishes would squeeze chat into a narrow
@@ -340,14 +357,16 @@ function MainApp() {
 		const chatWidth = workbenchRect
 			? workbenchRect.width
 			: Math.max(0, window.innerWidth - fallbackLeft - 3);
-		const splitLeft = workbenchRect
-			? workbenchRect.left + chatWidth
-			: fallbackLeft + chatWidth;
+		// Match the post-expansion divider line (100% - var(--workspace-w) - 1px
+		// for chat-shell's 1px right border) so top toolbar controls align pixel-
+		// for-pixel with the splitter below and never shift when expansion ends.
+		const splitLeft = Math.max(0, targetViewportWidth - effectiveWorkspaceWidth - 1);
 		flushSync(() => {
 			if (appStore.workspaceWidth < requestedWidth) {
 				appStore.setWorkspaceWidth(requestedWidth, targetViewportWidth);
 			}
-			if (openStartPage) workspaceStore.openStartPage();
+			// Only open a start page when the user explicitly opens an empty workspace.
+			if (ensureOpenSurface) ensureWorkspaceOpenSurface();
 			appStore.setWorkspaceMode(targetMode, targetViewportWidth);
 			setWindowExpanding({ side: "right", chatWidth, splitLeft });
 		});
@@ -515,10 +534,12 @@ function MainApp() {
 	}, [openSidebar]);
 
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
-		// A new maximize/restore action starts with the existing file preview;
-		// conversation selection belongs only to the current fullscreen view.
-		workspaceStore.setActiveSurface("preview");
 		if (mode === "collapsed" || app.workspaceMode !== "collapsed") {
+			// A new maximize/restore action leaves the fullscreen-only conversation
+			// tab without discarding an active docked terminal or btw surface.
+			if (workspaceStore.activeSurface === "conversation") {
+				workspaceStore.setActiveSurface("preview");
+			}
 			appStore.setWorkspaceMode(mode);
 			return;
 		}
@@ -544,11 +565,9 @@ function MainApp() {
 			// collapses it if (and only if) that is what makes the panel fit, and
 			// otherwise leaves the layout untouched instead of collapsing for nothing.
 			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-			// Browser tabs stay mounted when the panel closes. Reopen the
-			// selected file (and its draft) when there is already a tab.
-			if (isDesktopWindow || (!workspaceStore.previewTabs.length && !workspaceStore.streamingPreview)) {
-				workspaceStore.openStartPage();
-			}
+			// Only open a start page when the workspace has no open tabs of any kind;
+			// otherwise restore the existing files/btw/terminal tabs directly.
+			ensureWorkspaceOpenSurface();
 			appStore.setWorkspaceMode(mode);
 			// The layout fitter can refuse the split when the viewport is too
 			// narrow; a clickable button that silently does nothing is worse than
@@ -581,6 +600,11 @@ function MainApp() {
 	// returning to chat restores the exact previous layout.
 	const chatVisible = app.page === "chat";
 	const notebookVisible = app.page === "notebook";
+	const notebookPageCount = useStoreSnapshot(
+		notebookStore,
+		() => notebookStore.pages.length,
+		workbenchLayout && notebookVisible,
+	);
 	const desktopSidebarPage = chatVisible || notebookVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface, !isDesktopWindow);
@@ -643,7 +667,8 @@ function MainApp() {
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
 						showPageDragHeader={workbenchLayout && notebookVisible}
-						pageTitle={workbenchLayout && notebookVisible && app.sidebarCollapsed ? t("notebook.title") : undefined}
+						pageTitle={workbenchLayout && notebookVisible ? t("notebook.title") : undefined}
+						pageTitleCount={workbenchLayout && notebookVisible && notebookPageCount > 0 ? notebookPageCount : undefined}
 						hasOpenConversation={hasOpenConversation}
 						terminalControl={desktopTerminalControl}
 						workspaceTabs={workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined}
@@ -684,6 +709,7 @@ function MainApp() {
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
 			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
 			<DesktopCloseConfirmModal />
+			<ScheduledRunBanner />
 			<NoticeHost />
 			<PromptHost />
 		</LayoutGroup>

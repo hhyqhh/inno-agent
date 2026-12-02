@@ -8,6 +8,9 @@ export interface BtwThreadTurn {
 
 export interface BtwExchange extends BtwThreadTurn {
 	id: string;
+	thinking?: string;
+	startedAt?: string;
+	finishedAt?: string;
 	status: "pending" | "done" | "error";
 	/** Set when status is "error" (network/completion failure). */
 	error?: string;
@@ -41,4 +44,5 @@ export interface BtwStateResponse {
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
+	docked?: boolean;
 }

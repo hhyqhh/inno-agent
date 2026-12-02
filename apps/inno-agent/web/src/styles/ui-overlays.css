@@ -659,7 +659,8 @@
 	align-self: stretch;
 }
 
-/* An inset hit target remains reachable inside a clipped or rounded panel. */
+/* Extend the vertical splitter outward past the panel border so its hit target
+   never overlaps the sidebar's 8px vertical scrollbar track. */
 .inno-ui-resize-handle {
 	position: absolute;
 	z-index: 3;
@@ -670,9 +671,9 @@
 
 .inno-ui-resize-handle[data-orientation="vertical"] {
 	top: 0;
-	right: 0;
+	right: -6px;
 	bottom: 0;
-	width: 8px;
+	width: 7px;
 	background: transparent;
 	outline: none;
 	cursor: col-resize;
@@ -700,7 +701,7 @@
 .inno-ui-resize-handle::after {
 	position: absolute;
 	top: 0;
-	right: 1px;
+	left: 0;
 	bottom: 0;
 	width: 1px;
 	opacity: 0;

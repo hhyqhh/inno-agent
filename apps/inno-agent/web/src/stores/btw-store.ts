@@ -87,12 +87,30 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 
 	panelOpen = false;
 	minimized = false;
+	docked = false;
+	/** At most one btw tab floats at a time; popping another tab out returns the previous one to the right workspace tabs. */
+	floatingTabId: string | null = null;
 	windowGeometry = defaultWindowGeometry();
 	windowInitialized = false;
 	activeSessionId: string | null = null;
 
+	/** True when the floating draggable btw window should be visible. */
 	get isVisible(): boolean {
-		return this.panelOpen && !this.minimized && Boolean(this.activeTabFor(this.activeSessionId));
+		const targetId = this.floatingTabId ?? (!this.docked ? this.activeTabFor(this.activeSessionId)?.id ?? null : null);
+		return Boolean(targetId && this.panelOpen && !this.minimized && this.tabFor(this.activeSessionId, targetId));
+	}
+
+	floatingTabFor(sessionId: string | null | undefined): BtwTabState | null {
+		if (!sessionId) return null;
+		if (this.floatingTabId) return this.tabFor(sessionId, this.floatingTabId);
+		return !this.docked ? this.activeTabFor(sessionId) : null;
+	}
+
+	dockedTabsFor(sessionId: string | null | undefined): BtwTabState[] {
+		const tabs = this.tabsFor(sessionId);
+		if (!this.docked && !this.floatingTabId) return [];
+		const floatingId = this.floatingTabId;
+		return floatingId ? tabs.filter((tab) => tab.id !== floatingId) : tabs;
 	}
 
 	get draft(): string {
@@ -162,6 +180,9 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 					this.windowGeometry = { ...remote.window };
 					this.windowInitialized = true;
 				}
+				if (typeof remote.docked === "boolean") {
+					this.docked = remote.docked;
+				}
 				this.hydrationFailures.delete(sessionId);
 				this.hydratedSessions.add(sessionId);
 			} catch (err) {
@@ -197,8 +218,54 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			return;
 		}
 		if (this.tabsFor(sessionId).length === 0) this.createTab(sessionId);
+		const active = this.activeTabFor(sessionId);
+		if (!this.docked && active) this.floatingTabId = active.id;
 		this.panelOpen = true;
 		this.minimized = false;
+		this.emit("change", undefined);
+		this.schedulePersist(sessionId, 0);
+	}
+
+	/** Open "随便问问" as a floating window (used when the right workspace is collapsed). */
+	async openFloating(sessionId: string | null): Promise<void> {
+		if (!sessionId) return;
+		this.activeSessionId = sessionId;
+		await this.hydrateSession(sessionId);
+		if (this.activeSessionId !== sessionId) return;
+		if (this.hydrationFailures.has(sessionId)) {
+			this.docked = false;
+			this.panelOpen = true;
+			this.minimized = false;
+			this.emit("change", undefined);
+			return;
+		}
+		if (this.tabsFor(sessionId).length === 0) this.createTab(sessionId);
+		const target = this.floatingTabFor(sessionId) ?? this.activeTabFor(sessionId) ?? this.tabsFor(sessionId)[0] ?? null;
+		this.floatingTabId = target?.id ?? null;
+		this.panelOpen = true;
+		this.minimized = false;
+		this.emit("change", undefined);
+		this.schedulePersist(sessionId, 0);
+	}
+
+	/** Open "随便问问" inside the right workspace tab bar (used when the workspace is already open). */
+	async openInWorkspace(sessionId: string | null): Promise<void> {
+		if (!sessionId) return;
+		this.activeSessionId = sessionId;
+		await this.hydrateSession(sessionId);
+		if (this.activeSessionId !== sessionId) return;
+		if (this.hydrationFailures.has(sessionId)) {
+			this.docked = true;
+			this.floatingTabId = null;
+			this.emit("change", undefined);
+			return;
+		}
+		if (this.tabsFor(sessionId).length === 0) this.createTab(sessionId);
+		this.docked = true;
+		if (this.dockedTabsFor(sessionId).length === 0) {
+			// If the only existing tab was floating, dock it into the workspace.
+			this.floatingTabId = null;
+		}
 		this.emit("change", undefined);
 		this.schedulePersist(sessionId, 0);
 	}
@@ -272,6 +339,57 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		this.flushPersistence();
 	}
 
+	setDocked(docked: boolean, sessionId = this.activeSessionId): void {
+		if (docked) {
+			this.docked = true;
+			this.floatingTabId = null;
+		} else {
+			const target = this.activeTabFor(sessionId) ?? this.tabsFor(sessionId)[0] ?? null;
+			this.floatingTabId = target?.id ?? null;
+			this.panelOpen = true;
+			this.minimized = false;
+			if (!this.docked && !target) this.docked = false;
+		}
+		this.emit("change", undefined);
+		this.schedulePersist(sessionId, 0);
+	}
+
+	/** Pop a specific tab into the single floating window slot; any previously
+	 *  floating tab automatically returns to the right workspace tab bar. */
+	floatTab(tabId: string, sessionId = this.activeSessionId): void {
+		if (!sessionId || !this.tabFor(sessionId, tabId)) return;
+		const previousFloating = this.floatingTabId;
+		this.docked = true;
+		this.floatingTabId = tabId;
+		this.panelOpen = true;
+		this.minimized = false;
+		const current = this.sessions.get(sessionId);
+		if (current && current.activeTabId === tabId) {
+			const fallbackDocked = (previousFloating && previousFloating !== tabId && this.tabFor(sessionId, previousFloating))
+				? previousFloating
+				: (current.tabs.find((tab) => tab.id !== tabId)?.id ?? current.activeTabId);
+			this.sessions.set(sessionId, { ...current, activeTabId: fallbackDocked });
+		}
+		this.emit("change", undefined);
+		this.schedulePersist(sessionId, 0);
+	}
+
+	/** Dock the currently floating tab back into the right workspace tab bar and activate it. */
+	dockFloatingTab(sessionId = this.activeSessionId): string | null {
+		const tabId = this.floatingTabId ?? this.activeTabFor(sessionId)?.id ?? null;
+		this.docked = true;
+		this.floatingTabId = null;
+		if (sessionId && tabId) {
+			const current = this.sessions.get(sessionId);
+			if (current && current.tabs.some((tab) => tab.id === tabId)) {
+				this.sessions.set(sessionId, { ...current, activeTabId: tabId });
+			}
+		}
+		this.emit("change", undefined);
+		this.schedulePersist(sessionId, 0);
+		return tabId;
+	}
+
 	async ask(sessionId: string, tabIdOrQuestion: string, maybeQuestion?: string): Promise<void> {
 		const tabId = maybeQuestion ? tabIdOrQuestion : this.activeTabFor(sessionId)?.id ?? this.createTab(sessionId);
 		if (!tabId) return;
@@ -280,10 +398,12 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		const tab = this.tabFor(sessionId, tabId);
 		if (!sessionId || !tab || !trimmed || tab.exchanges.some((exchange) => exchange.status === "pending")) return;
 
+		const startedAt = new Date().toISOString();
 		const exchange: BtwExchange = {
 			id: createId("btw-exchange"),
 			question: trimmed,
 			answer: "",
+			startedAt,
 			status: "pending",
 		};
 		this.updateTab(sessionId, tabId, (current) => ({
@@ -299,9 +419,16 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		const controller = new AbortController();
 		this.requestControllers.set(exchange.id, controller);
 		try {
-			const answer = await askBtw(sessionId, trimmed, asThread(tab), controller.signal);
+			const raw = await askBtw(sessionId, trimmed, asThread(tab), controller.signal);
+			const res = typeof raw === "string" ? { answer: raw } : raw;
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchange.id)) return;
-			this.updateExchange(sessionId, tabId, exchange.id, { status: "done", answer });
+			this.updateExchange(sessionId, tabId, exchange.id, {
+				status: "done",
+				answer: res.answer,
+				...(res.thinking ? { thinking: res.thinking } : {}),
+				startedAt: res.startedAt ?? startedAt,
+				finishedAt: res.finishedAt ?? new Date().toISOString(),
+			});
 		} catch (err) {
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchange.id)) return;
 			this.updateExchange(sessionId, tabId, exchange.id, {
@@ -321,16 +448,24 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		if (!exchange || exchange.status !== "error") return;
 		const tab = this.tabFor(sessionId, tabId);
 		if (!tab) return;
-		this.updateExchange(sessionId, tabId, exchangeId, { status: "pending", error: undefined });
+		const startedAt = new Date().toISOString();
+		this.updateExchange(sessionId, tabId, exchangeId, { status: "pending", error: undefined, thinking: undefined, startedAt, finishedAt: undefined });
 		const controller = new AbortController();
 		this.requestControllers.set(exchangeId, controller);
 		try {
 			const retryHistory = tab.exchanges
 				.filter((item) => item.status === "done" && item.id !== exchangeId)
 				.map((item) => ({ question: item.question, answer: item.answer }));
-			const answer = await askBtw(sessionId, exchange.question, retryHistory, controller.signal);
+			const raw = await askBtw(sessionId, exchange.question, retryHistory, controller.signal);
+			const res = typeof raw === "string" ? { answer: raw } : raw;
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
-			this.updateExchange(sessionId, tabId, exchangeId, { status: "done", answer });
+			this.updateExchange(sessionId, tabId, exchangeId, {
+				status: "done",
+				answer: res.answer,
+				...(res.thinking ? { thinking: res.thinking } : {}),
+				startedAt: res.startedAt ?? startedAt,
+				finishedAt: res.finishedAt ?? new Date().toISOString(),
+			});
 		} catch (err) {
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, {
@@ -366,9 +501,13 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 				? (tabs[index]?.id ?? tabs[index - 1]?.id ?? tabs[0].id)
 				: current.activeTabId);
 		this.sessions.set(sessionId, { ...current, tabs, activeTabId: nextActive });
+		if (this.floatingTabId === tabId) {
+			this.floatingTabId = null;
+		}
 		if (tabs.length === 0) {
 			this.panelOpen = false;
 			this.minimized = false;
+			this.floatingTabId = null;
 		}
 		this.emit("change", undefined);
 		this.flushPersistence(sessionId);
@@ -441,6 +580,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			window: { ...this.windowGeometry },
 			windowInitialized: this.windowInitialized,
 			minimized: this.minimized,
+			docked: this.docked,
 		};
 		this.persistQueue = this.persistQueue
 			.catch(() => undefined)

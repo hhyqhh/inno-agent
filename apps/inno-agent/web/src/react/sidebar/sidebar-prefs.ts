@@ -1,4 +1,7 @@
 import type { SessionChannel, SessionMeta } from "../../api/sessions.js";
+import { saveSidebarState } from "../../api/settings.js";
+
+export const SIDEBAR_STATE_HYDRATED_EVENT = "inno:sidebar-state-hydrated";
 
 /**
  * Sidebar persistence keys, localStorage readers, formatting helpers, and
@@ -114,13 +117,15 @@ export function readCollapsedGroups(): Set<string> | null {
 	}
 }
 
-export function writeCollapsedGroups(ids: Set<string>): void {
+export function writeCollapsedGroups(ids: Set<string>, syncRemote = true): void {
 	if (typeof window === "undefined") return;
+	const list = [...ids];
 	try {
-		window.localStorage.setItem(SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...ids]));
+		window.localStorage.setItem(SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify(list));
 	} catch {
 		// Ignore storage quota / privacy mode errors.
 	}
+	if (syncRemote) void saveSidebarState({ collapsedGroups: list }).catch(() => {});
 }
 
 export function readCollapsedSections(): SidebarCollapsedSections {
@@ -141,12 +146,38 @@ export function readCollapsedSections(): SidebarCollapsedSections {
 	}
 }
 
-export function writeCollapsedSections(sections: SidebarCollapsedSections): void {
+export function writeCollapsedSections(sections: SidebarCollapsedSections, syncRemote = true): void {
 	if (typeof window === "undefined") return;
 	try {
 		window.localStorage.setItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY, JSON.stringify(sections));
 	} catch {
 		// Ignore storage quota / privacy mode errors.
+	}
+	if (syncRemote) void saveSidebarState({ collapsedSections: sections }).catch(() => {});
+}
+
+/** Sync sidebar collapse state from backend settings on startup; migrate local cache if backend has none. */
+export function hydrateSidebarState(serverState: {
+	collapsedGroups?: string[];
+	collapsedSections?: SidebarCollapsedSections;
+} | undefined): void {
+	if (typeof window === "undefined") return;
+	let changed = false;
+	if (Array.isArray(serverState?.collapsedGroups)) {
+		writeCollapsedGroups(new Set(serverState.collapsedGroups), false);
+		changed = true;
+	} else {
+		const localGroups = readCollapsedGroups();
+		if (localGroups !== null) void saveSidebarState({ collapsedGroups: [...localGroups] }).catch(() => {});
+	}
+	if (serverState?.collapsedSections) {
+		writeCollapsedSections(serverState.collapsedSections, false);
+		changed = true;
+	} else if (window.localStorage.getItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY) !== null) {
+		void saveSidebarState({ collapsedSections: readCollapsedSections() }).catch(() => {});
+	}
+	if (changed) {
+		window.dispatchEvent(new CustomEvent(SIDEBAR_STATE_HYDRATED_EVENT));
 	}
 }
 
@@ -156,7 +187,7 @@ const DAY_MS = 86_400_000;
 
 export function formatTime(
 	iso: string,
-	t?: (key: string, options?: Record<string, unknown>) => string,
+	t?: import("i18next").TFunction | ((key: string, options?: Record<string, unknown>) => string),
 	nowMs = Date.now(),
 ): string {
 	try {

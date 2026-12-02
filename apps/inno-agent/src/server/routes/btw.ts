@@ -106,6 +106,9 @@ function parseExchange(raw: unknown): BtwExchangeState | null {
 		id: raw.id,
 		question: raw.question,
 		answer: raw.answer,
+		...(typeof raw.thinking === "string" && raw.thinking ? { thinking: raw.thinking } : {}),
+		...(typeof raw.startedAt === "string" && raw.startedAt ? { startedAt: raw.startedAt } : {}),
+		...(typeof raw.finishedAt === "string" && raw.finishedAt ? { finishedAt: raw.finishedAt } : {}),
 		status: raw.status,
 		...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
 		...(raw.broughtBack === true ? { broughtBack: true } : {}),
@@ -150,6 +153,7 @@ function parseStatePayload(raw: unknown): BtwStateResponse | null {
 		window: { x: window.x, y: window.y, width: window.width, height: window.height },
 		windowInitialized: raw.windowInitialized,
 		minimized: raw.minimized,
+		...(typeof raw.docked === "boolean" ? { docked: raw.docked } : {}),
 	};
 }
 
@@ -233,13 +237,20 @@ export async function handleBtwRoutes(
 		const digest = parsed ? buildBtwContextDigest(parsed.messages) : "";
 		const requestAbort = attachAbortSignal(req, res);
 		try {
-			const answer = await completeSideQuestion({ contextDigest: digest, thread, question, signal: requestAbort.signal });
+			const raw = await completeSideQuestion({ contextDigest: digest, thread, question, signal: requestAbort.signal });
 			if (requestAbort.signal.aborted) return true;
-			if (!answer) {
+			const detailed: { answer: string; thinking?: string; startedAt?: string; finishedAt?: string } =
+				typeof raw === "string" ? { answer: raw } : raw;
+			if (!detailed?.answer) {
 				json(res, 502, { error: "Side question completion failed or timed out" });
 				return true;
 			}
-			json(res, 200, { answer });
+			json(res, 200, {
+				answer: detailed.answer,
+				...(detailed.thinking ? { thinking: detailed.thinking } : {}),
+				...(detailed.startedAt ? { startedAt: detailed.startedAt } : {}),
+				...(detailed.finishedAt ? { finishedAt: detailed.finishedAt } : {}),
+			});
 			return true;
 		} finally {
 			requestAbort.cleanup();
@@ -261,7 +272,7 @@ export async function handleBtwRoutes(
 			return true;
 		}
 		try {
-			await appendAssistantNotificationInSession(sessionPath, formatBtwForSession(question, answer));
+			await appendAssistantNotificationInSession(sessionPath, formatBtwForSession(question, answer), "btw");
 		} catch (err) {
 			logger.warn({ err, sessionId }, "btw bring-back failed");
 			json(res, 500, { error: "Failed to append the note to the session" });

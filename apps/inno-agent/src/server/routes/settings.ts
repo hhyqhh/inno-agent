@@ -15,6 +15,9 @@ import {
 	isComputerUseEnabled,
 	normalizeContentHubConfig,
 	normalizeSmartInputConfig,
+	normalizeHomeShortcuts,
+	normalizeRecentFiles,
+	normalizeSidebarState,
 	normalizeUiConfig,
 	saveConfig,
 	setChatThinkingLevel,
@@ -928,6 +931,59 @@ export async function handleSettingsRoutes(
 		config.ui = {
 			...normalizeUiConfig(config.ui),
 			mathSingleDollar: body.mathSingleDollar,
+		};
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/home-shortcuts — persist pinned home shortcut cards across Electron/web restarts
+	if (method === "PUT" && url === "/api/settings/home-shortcuts") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		if (!Array.isArray(body.cards)) {
+			json(res, 400, { error: "cards must be an array" });
+			return true;
+		}
+		config.ui = {
+			...normalizeUiConfig(config.ui),
+			homeShortcuts: normalizeHomeShortcuts(body.cards),
+		};
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/recent-files — persist workspace start-page recent file history
+	if (method === "PUT" && url === "/api/settings/recent-files") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		if (!Array.isArray(body.recentFiles)) {
+			json(res, 400, { error: "recentFiles must be an array" });
+			return true;
+		}
+		config.ui = {
+			...normalizeUiConfig(config.ui),
+			recentFiles: normalizeRecentFiles(body.recentFiles),
+		};
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/sidebar-state — persist session sidebar expand/collapse state
+	if (method === "PUT" && url === "/api/settings/sidebar-state") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const patch = normalizeSidebarState(body);
+		if (!patch) {
+			json(res, 400, { error: "sidebarState patch must include collapsedGroups or collapsedSections" });
+			return true;
+		}
+		const currentUi = normalizeUiConfig(config.ui);
+		config.ui = {
+			...currentUi,
+			sidebarState: {
+				...currentUi.sidebarState,
+				...patch,
+			},
 		};
 		save(saveConfig(paths.configPath, config));
 		json(res, 200, buildSafeSettings(config));

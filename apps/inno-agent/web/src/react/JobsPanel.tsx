@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { jobsStore } from "../stores/jobs-store.js";
+import { workspaceStore } from "../stores/workspace-store.js";
+import { workspacesStore } from "../stores/workspaces-store.js";
 import { listJobRuns } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
 import type { CheckInStatus } from "../types/checkins.js";
@@ -10,6 +12,7 @@ import { Spinner } from "./ui/Spinner.js";
 import {
 	Button,
 	IconButton,
+	promptConfirm,
 	Skeleton,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
@@ -39,6 +42,7 @@ const defaultForm: JobFormState = {
 	name: "",
 	schedule: { ...DEFAULT_SCHEDULE },
 	taskType: "custom_prompt",
+	workspaceId: "",
 	prompt: "",
 	enabled: true,
 };
@@ -82,6 +86,12 @@ export function JobsPanel() {
 		runningJobId: jobsStore.runningJobId,
 	}));
 
+	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.nonTemp);
+	const workspaceNameById = useMemo(
+		() => new Map(workspaces.map((ws) => [ws.id, ws.name])),
+		[workspaces],
+	);
+
 	const humanI18n = useMemo(
 		() => ({
 			daily: (time: string) => t("jobs.humanCron.daily", { time }),
@@ -109,6 +119,7 @@ export function JobsPanel() {
 
 	useEffect(() => {
 		void jobsStore.load();
+		if (!workspacesStore.hasLoaded) void workspacesStore.load();
 		void loadRuns();
 		const intent = jobsStore.takeReminderEditor();
 		if (!intent) return;
@@ -126,7 +137,15 @@ export function JobsPanel() {
 	function openNewForm(reminder = false) {
 		setEditingJob(null);
 		setNewReminder(reminder);
-		setForm(reminder ? { ...defaultForm, taskType: "push_reminder" } : defaultForm);
+		const activeWsId = workspaceStore.activeWorkspaceId ?? "";
+		const defaultWorkspaceId = !reminder && workspacesStore.nonTemp.some((ws) => ws.id === activeWsId)
+			? activeWsId
+			: "";
+		setForm(
+			reminder
+				? { ...defaultForm, taskType: "push_reminder", workspaceId: "" }
+				: { ...defaultForm, workspaceId: defaultWorkspaceId },
+		);
 		setFormError(null);
 		setShowForm(true);
 	}
@@ -140,6 +159,7 @@ export function JobsPanel() {
 				? { ...cronToSchedule(job.cron), date: localJobDate(job.runAt, job.timezone) }
 				: cronToSchedule(job.cron),
 			taskType: job.taskType,
+			workspaceId: job.workspaceId ?? "",
 			prompt: job.prompt,
 			enabled: job.enabled,
 		});
@@ -171,6 +191,11 @@ export function JobsPanel() {
 		}
 		const isReminder = !requiresCheckIn(form.taskType);
 		const scheduledDate = isReminder && form.schedule.frequency === "once" ? form.schedule.date : undefined;
+		const workspaceId = isReminder ? "" : form.workspaceId.trim();
+		if (workspaceId && !workspaces.some((ws) => ws.id === workspaceId)) {
+			setFormError("原绑定工作区已不存在，请重新选择工作区后再保存。");
+			return;
+		}
 		setFormError(null);
 		setIsSaving(true);
 		try {
@@ -179,6 +204,7 @@ export function JobsPanel() {
 					name: form.name,
 					cron,
 					taskType: form.taskType,
+					workspaceId: workspaceId || null,
 					prompt: form.prompt || (isReminder ? form.name : ""),
 					enabled: form.enabled,
 					...(scheduledDate !== undefined || editingJob.runAt ? { scheduledDate: scheduledDate ?? null } : {}),
@@ -189,6 +215,7 @@ export function JobsPanel() {
 					cron,
 					timezone: newReminder ? Intl.DateTimeFormat().resolvedOptions().timeZone : "Asia/Shanghai",
 					...(newReminder && isReminder ? { delivery: "in_app" as const } : {}),
+					...(workspaceId ? { workspaceId } : {}),
 					scheduledDate,
 					taskType: form.taskType,
 					prompt: form.prompt || (isReminder ? form.name : ""),
@@ -208,6 +235,16 @@ export function JobsPanel() {
 	async function handleRunJob(job: ScheduledJob): Promise<void> {
 		await runJobInConversation(job, t);
 		void loadRuns();
+	}
+
+	async function handleDeleteJob(job: ScheduledJob): Promise<void> {
+		const confirmed = await promptConfirm({
+			message: `确定删除定时任务「${job.name}」吗？删除后将不再按计划触发。`,
+			confirmLabel: t("jobs.actions.delete"),
+			danger: true,
+		});
+		if (!confirmed) return;
+		await jobsStore.remove(job.id);
 	}
 
 	function handleRefreshAll() {
@@ -374,17 +411,21 @@ export function JobsPanel() {
 										const todayPlanJob = requiresCheckIn(job.taskType)
 											? checkInStatus?.jobs.find((entry) => entry.jobId === job.id)
 											: undefined;
+										const workspaceLabel = job.workspaceId ? workspaceNameById.get(job.workspaceId) : undefined;
+										const workspaceMissing = Boolean(job.workspaceId) && workspacesStore.hasLoaded && !workspaceLabel;
 										return (
 											<JobListItem
 												key={job.id}
 												job={job}
 												humanSchedule={humanSchedule}
+												workspaceLabel={workspaceLabel}
+												workspaceMissing={workspaceMissing}
 												todayPlanJob={todayPlanJob}
 												isRunning={state.runningJobId === job.id}
 												onRun={(target) => void handleRunJob(target)}
 												onEdit={openEditForm}
 												onToggle={(target, enabled) => void jobsStore.update(target.id, { enabled })}
-												onDelete={(target) => void jobsStore.remove(target.id)}
+												onDelete={(target) => void handleDeleteJob(target)}
 											/>
 										);
 									})
@@ -400,6 +441,7 @@ export function JobsPanel() {
 					open={showForm}
 					editingJob={editingJob}
 					form={form}
+					workspaces={workspaces}
 					previewLabel={previewLabel}
 					formError={formError}
 					isSaving={isSaving}

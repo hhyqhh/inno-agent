@@ -340,6 +340,8 @@
 	"nav": {
 		"primary": "主导航",
 		"chat": "对话",
+		"chatLongPressHome": "对话 · 长按返回主页",
+		"returnHome": "返回主页",
 		"files": "文件",
 		"sidebarViews": "消息与文件",
 		"newChat": "新建会话",
@@ -386,6 +388,14 @@
 			"refresh": "刷新图谱",
 			"relayout": "重新布局",
 			"show": "显示：",
+			"filterButton": "筛选",
+			"filterSummary": "显示 {{visible}}/{{total}} 类",
+			"filterTitle": "节点类型",
+			"communityCount": "{{count}} 个社区",
+			"nodeConnections": "{{count}} 条连接",
+			"doubleClickHint": "双击节点也可打开",
+			"zoomIn": "放大",
+			"zoomOut": "缩小",
 			"empty": "暂无图数据，先去聊天里收集一些资料吧。"
 		},
 		"editor": {
@@ -408,11 +418,38 @@
 			"emptyCollapsed": "展开侧边栏选择一个页面，或在图中点击一个节点开始阅读。",
 			"selectFromGraph": "在图中选择节点查看",
 			"openInNotebook": "在笔记本中查看",
-			"backToGraph": "返回图谱"
+			"backToGraph": "在图谱中查看",
+			"relatedPages": "图谱关联笔记",
+			"unsaved": "未保存",
+			"saved": "已同步",
+			"unsavedConfirm": "当前笔记有未保存的修改，确定放弃吗？",
+			"loadError": "加载笔记失败"
 		},
 		"reviews": {
 			"title": "待审阅",
-			"empty": "暂无待审阅事项。"
+			"empty": "暂无待审阅事项。",
+			"noMatches": "当前筛选条件下暂无待审阅事项。",
+			"searchPlaceholder": "搜索待审阅…",
+			"handleInChat": "交由 AI 处理",
+			"chatPrompt": "请帮我处理笔记本中的这条待审阅事项（{{action}}）：\n- 类型：{{type}}\n- 标题：{{title}}\n- 说明：{{description}}\n- 相关页面：{{pages}}",
+			"options": {
+				"createPage": "创建页面",
+				"skip": "跳过",
+				"merge": "合并",
+				"keep": "保留",
+				"update": "更新",
+				"ignore": "忽略",
+				"approve": "采纳",
+				"dismiss": "关闭"
+			},
+			"types": {
+				"all": "全部",
+				"contradiction": "内容冲突",
+				"duplicate": "重复条目",
+				"missing-page": "待补页面",
+				"suggestion": "优化建议",
+				"confirm": "待确认"
+			}
 		},
 		"delete": {
 			"button": "删除",
@@ -449,6 +486,8 @@
 		},
 		"contested": "存在争议",
 		"noPages": "暂无 wiki 页面",
+		"noMatchingPages": "当前筛选条件下暂无笔记",
+		"clearFilters": "清空筛选",
 		"selectPage": "选择一个页面进行预览"
 	},
 	"preview": {
@@ -646,6 +685,30 @@
 	"profile": {
 		"title": "学习画像",
 		"windowTitle": "学习者画像",
+		"recentRecords": "最近记录",
+		"tabs": {
+			"today": "今日学习",
+			"profile": "知识与画像"
+		},
+		"kpi": {
+			"avgProficiency": "平均熟练度",
+			"avgProficiencyHint": "所有已追踪概念的平均熟练度；单项达到 80% 计为已掌握。",
+			"masteredCount": "已掌握 {{mastered}}/{{total}} 概念",
+			"dueReview": "今日待复习",
+			"dueReviewSub": "建议优先巩固",
+			"dueReviewEmpty": "暂无到期概念",
+			"openPitfalls": "待修复易错点",
+			"openPitfallsSub": "需针对性练习",
+			"openPitfallsEmpty": "状态良好",
+			"activeGoals": "进行中目标",
+			"totalGoals": "共 {{total}} 个目标",
+			"noGoalsSub": "点击右上角新建目标"
+		},
+		"actions": {
+			"startReview": "开始复习",
+			"reviewShort": "去复习",
+			"startRepair": "去纠正"
+		},
 		"resetPanelOrder": "恢复默认排序",
 		"resizePanel": "调整{{name}}面板的高度",
 		"subtitle": "由对话与学习事件自动累积，可手动编辑",
@@ -660,12 +723,12 @@
 			"preferences": "学习偏好"
 		},
 		"overview": {
-			"overallMastery": "整体掌握",
-			"byDomain": "按领域看强弱（点选筛选）",
-			"viewAll": "查看全部",
-			"todayFocus": "今天建议先看",
+			"overallMastery": "平均熟练度",
+			"byDomain": "按领域分布",
+			"viewAll": "清除筛选",
+			"todayFocus": "今日待复习",
 			"focusCount": "{{count}} 项",
-			"focusEmpty": "状态不错，当前没有到期复习或待纠正项。",
+			"focusEmpty": "状态不错，今天没有到期的复习概念。",
 			"reviewTag": "复习",
 			"pitfallTag": "易错",
 			"activeGoalsInline": "正在推进 {{count}} 个目标",
@@ -675,6 +738,11 @@
 		"summary": {
 			"placeholder": "写下你当前的学习阶段、背景或关注方向…",
 			"empty": "暂未生成学习简介，点击右上角「编辑」补充，或在对话中让 AI 自动沉淀。",
+			"emptyCompact": "暂未生成学习简介，可基于当前学习记录让 AI 自动总结。",
+			"generateAction": "AI 一键生成",
+			"regenerate": "重新生成",
+			"generating": "生成中…",
+			"manualEdit": "手动填写",
 			"activeGoals": "活跃目标",
 			"concepts": "已追踪概念",
 			"dueReviews": "待复习概念",
@@ -683,6 +751,10 @@
 		"goals": {
 			"addNew": "新建目标",
 			"newTitle": "新建学习目标",
+			"editTitle": "编辑学习目标",
+			"moreActions": "更多操作",
+			"pause": "暂停目标",
+			"resume": "恢复进行中",
 			"newSubtitle": "写下想攻克的方向，AI 会在对话中持续帮你推进",
 			"newGoalDefault": "新目标",
 			"addFailed": "新增失败：{{message}}",
@@ -741,10 +813,13 @@
 			"due": "复习到期",
 			"dueNow": "该复习了",
 			"diagnosis": "诊断",
+			"noDiagnosis": "暂无诊断记录，可点击下方「编辑诊断与建议」补充。",
 			"diagnosisPlaceholder": "对当前掌握程度的诊断…",
 			"nextActions": "下一步建议",
 			"nextActionsPlaceholder": "每行一条…",
 			"editNotes": "编辑诊断与建议",
+			"showMore": "展开其余 {{count}} 项",
+			"collapse": "收起",
 			"masteryState": {
 				"mastered": "已掌握",
 				"consolidating": "巩固中",
@@ -755,6 +830,8 @@
 			"empty": "暂未发现易错点，保持得不错。",
 			"openCount": "{{count}} 个待纠正",
 			"allResolved": "已全部纠正",
+			"filterOpen": "待处理",
+			"filterAll": "全部",
 			"description": "描述",
 			"severity": "严重度",
 			"status": "状态",
@@ -941,6 +1018,13 @@
 		},
 		"filterCategory": "分类",
 		"filterAll": "全部",
+		"hideInstalled": "隐藏已安装",
+		"featuredTitle": "精选推荐",
+		"featuredSubtitle": "高频实用，一键导入即可上手",
+		"shuffleFeatured": "换一批",
+		"viewAllInCategory": "查看全部 {{count}} 项",
+		"viewDetailHint": "查看详情",
+		"justInstalled": "安装成功",
 		"mineEmpty": "还没有启用的技能",
 		"mineEmptyDesc": "在「所有技能」中启用技能，或从「技能库」导入新技能"
 	},
@@ -1849,10 +1933,22 @@
 	},
 	"terminal": {
 		"title": "终端",
+		"tabLabel": "终端 {{number}}",
+		"newTab": "新建终端",
+		"closeTab": "关闭 {{name}}",
 		"expand": "展开终端",
 		"collapse": "收起终端",
-		"history": "历史",
+		"clear": "清空输出",
+		"history": "运行历史",
+		"backToTerminal": "返回终端",
 		"restart": "重启终端",
+		"dockToWorkspace": "停靠到右侧工作区",
+		"moveToDrawer": "移到底部抽屉",
+		"expandHeight": "放大终端高度",
+		"restoreHeight": "恢复默认高度",
+		"resize": "拖动调整终端高度",
+		"copyPath": "点击复制路径",
+		"copiedPath": "已复制路径",
 		"noSession": "请先打开或新建一个会话",
 		"status": {
 			"idle": "未连接",

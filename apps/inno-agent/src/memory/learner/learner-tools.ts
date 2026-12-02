@@ -1,6 +1,12 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+
+// pi-ai@1.7+ StringEnum returns @earendil-works/pi-schema Schema<T> instead of TypeBox TUnsafe<T>,
+// which breaks TypeBox Static<> inference inside Type.Object(). Keep a TypeBox-typed helper.
+const StringEnum = <T extends readonly string[]>(
+	values: T,
+	options?: { description?: string; default?: T[number] },
+) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
 import { loadEvents, loadProfile, saveProfile } from "./profile-store.js";
 import { recordEventAndUpdateProfile } from "./profile-store.js";
 import { buildContextPack } from "./context-pack.js";
@@ -70,10 +76,10 @@ const MisconceptionSchema = Type.Object({
 });
 
 const PreferencesSchema = Type.Object({
-	explanation_style: Type.Optional(Type.Array(Type.String(), { description: "e.g. example_first, code_first, theory_first" })),
-	practice_style: Type.Optional(Type.Array(Type.String(), { description: "e.g. small_steps, immediate_feedback" })),
-	feedback_tone: Type.Optional(Type.Array(Type.String(), { description: "e.g. direct, encouraging, socratic" })),
-	avoid: Type.Optional(Type.Array(Type.String(), { description: "Things to avoid in teaching" })),
+	explanation_style: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (example_first, code_first, theory_first, visual, step_by_step, concise) or concise user-language phrases" })),
+	practice_style: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (small_steps, bite_sized_units, immediate_feedback, spaced_repetition, project_based) or concise user-language phrases" })),
+	feedback_tone: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (direct, encouraging, socratic, gentle) or concise user-language phrases" })),
+	avoid: Type.Optional(Type.Array(Type.String(), { description: "Things to avoid in teaching; prefer concise user-language phrases (e.g. 中文短语) instead of ad-hoc snake_case" })),
 });
 
 // ============================================================================

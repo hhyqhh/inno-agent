@@ -151,18 +151,39 @@ export type InnoCloseBehavior = "ask" | "hide" | "quit";
 
 /**
  * Permission policy template selected via the settings UI. "default" asks on
- * bash commands outside the read-only allowlist; "auto" auto-approves all
- * bash; "yolo" auto-approves every surface (the plugin's yoloMode rewrites
- * ask → allow). All three keep the hard-deny floor (destructive commands,
- * credential paths) — yoloMode cannot rewrite a deny.
+ * bash commands outside the read-only allowlist and computer-use side effects;
+ * "auto" auto-approves all bash; "yolo" auto-approves every ask surface (both
+ * in the generated policy rules and in the `inno-web` authorizer chain link).
+ * All three keep the hard-deny floor (destructive commands, credential paths),
+ * which the plugin enforces before any authorizer runs.
  */
 export type PermissionPolicyMode = "default" | "auto" | "yolo";
+
+export interface InnoHomeShortcutCard {
+	key: string;
+	size: "standard" | "wide";
+}
+
+export interface InnoRecentWorkspaceFile {
+	workspaceId: string | null;
+	path: string;
+	name: string;
+	openedAt: number;
+}
+
+export interface InnoSidebarState {
+	collapsedGroups?: string[];
+	collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
+}
 
 export interface InnoUiConfig {
 	theme: string;
 	closeBehavior: InnoCloseBehavior;
 	/** Allow $...$ inline math. Disabled by default so currency stays plain text. */
 	mathSingleDollar: boolean;
+	homeShortcuts?: InnoHomeShortcutCard[];
+	recentFiles?: InnoRecentWorkspaceFile[];
+	sidebarState?: InnoSidebarState;
 }
 
 /**
@@ -523,12 +544,89 @@ export function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig>
 	return { timezone };
 }
 
+export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
+	if (!Array.isArray(raw)) return [];
+	const keys = new Set<string>();
+	const result: InnoHomeShortcutCard[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Record<string, unknown>;
+		const key = rec.key;
+		const size = rec.size;
+		if (
+			typeof key !== "string"
+			|| !/^(reminders|(?:workspace|reminder):.+)$/.test(key)
+			|| (size !== "standard" && size !== "wide")
+			|| keys.has(key)
+		) continue;
+		keys.add(key);
+		result.push({ key, size });
+	}
+	return result;
+}
+
+export function normalizeRecentFiles(raw: unknown): InnoRecentWorkspaceFile[] {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<string>();
+	const result: InnoRecentWorkspaceFile[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Record<string, unknown>;
+		const workspaceId = rec.workspaceId;
+		const path = rec.path;
+		const name = rec.name;
+		const openedAt = rec.openedAt;
+		if (
+			(workspaceId !== null && typeof workspaceId !== "string")
+			|| typeof path !== "string" || path.length === 0
+			|| path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.split(/[\\/]/).includes("..")
+			|| typeof name !== "string"
+			|| typeof openedAt !== "number" || !Number.isFinite(openedAt)
+		) continue;
+		const dedupeKey = `${workspaceId ?? ""}::${path}`;
+		if (seen.has(dedupeKey)) continue;
+		seen.add(dedupeKey);
+		result.push({ workspaceId, path, name, openedAt });
+		if (result.length >= 40) break;
+	}
+	return result;
+}
+
+export function normalizeSidebarState(raw: unknown): InnoSidebarState | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const rec = raw as Record<string, unknown>;
+	const out: InnoSidebarState = {};
+	if (Array.isArray(rec.collapsedGroups)) {
+		out.collapsedGroups = [...new Set(rec.collapsedGroups.filter((id): id is string => typeof id === "string"))];
+	}
+	if (rec.collapsedSections && typeof rec.collapsedSections === "object") {
+		const sec = rec.collapsedSections as Record<string, unknown>;
+		out.collapsedSections = {
+			pinned: sec.pinned === true,
+			projects: sec.projects === true,
+			recent: sec.recent === true,
+		};
+	}
+	return out.collapsedGroups !== undefined || out.collapsedSections !== undefined ? out : undefined;
+}
+
 export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUiConfig {
 	const theme = typeof ui?.theme === "string" && ui.theme.trim() ? ui.theme.trim() : "light";
 	const closeBehavior: InnoCloseBehavior = ui?.closeBehavior === "hide" || ui?.closeBehavior === "quit"
 		? ui.closeBehavior
 		: "ask";
-	return { theme, closeBehavior, mathSingleDollar: ui?.mathSingleDollar === true };
+	const normalized: InnoUiConfig = { theme, closeBehavior, mathSingleDollar: ui?.mathSingleDollar === true };
+	if (Array.isArray(ui?.homeShortcuts)) {
+		normalized.homeShortcuts = normalizeHomeShortcuts(ui.homeShortcuts);
+	}
+	if (Array.isArray(ui?.recentFiles)) {
+		normalized.recentFiles = normalizeRecentFiles(ui.recentFiles);
+	}
+	const sidebarState = normalizeSidebarState(ui?.sidebarState);
+	if (sidebarState) {
+		normalized.sidebarState = sidebarState;
+	}
+	return normalized;
 }
 
 /**

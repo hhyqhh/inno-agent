@@ -255,7 +255,29 @@ function deriveOrigin(meta: { channels: SessionChannel[]; origin?: SessionChanne
 	return nonWeb ?? "web";
 }
 
-function withRecordedChannels(summary: SessionSummary, metadata: SessionChannelMetadata): SessionSummary {
+function fallbackChannelFromWorkspace(boundWorkspaceId?: string): SessionChannel {
+	if (!boundWorkspaceId || boundWorkspaceId === "channel-cli") return "cli";
+	if (boundWorkspaceId === "channel-feishu") return "feishu";
+	if (boundWorkspaceId === "channel-wechat") return "wechat";
+	if (boundWorkspaceId === "channel-qq") return "qq";
+	// Terminal CLI sessions never touch workspaceRegistry.bindSession(), so any
+	// session explicitly bound to a non-CLI workspace (user/preset/tmp) did not
+	// originate from CLI; fall back to "web" when channels.json lacks an entry.
+	return "web";
+}
+
+function boundWorkspaceIdFor(workspaceRegistry: WorkspaceRegistry, sessionId: string): string | undefined {
+	return workspaceRegistry.isSessionBound(sessionId)
+		? workspaceRegistry.getSessionWorkspaceId(sessionId)
+		: undefined;
+}
+
+/** Exported for tests — pure merge of a listing summary with recorded channel metadata. */
+export function withRecordedChannels(
+	summary: SessionSummary,
+	metadata: SessionChannelMetadata,
+	boundWorkspaceId?: string,
+): SessionSummary {
 	const meta = metadata[summary.id];
 	const explicit = meta?.channels ?? [];
 	if (explicit.length > 0) {
@@ -264,9 +286,9 @@ function withRecordedChannels(summary: SessionSummary, metadata: SessionChannelM
 		const contentChannels = summary.channels; // may be [] if nothing detected from JSONL
 		return { ...summary, channels: mergeChannels(contentChannels, explicit), origin: deriveOrigin(meta) };
 	}
-	// No explicit metadata — use content-detected channels, or fall back to "cli"
-	// for legacy sessions that predate channel tracking.
-	const channels = summary.channels.length > 0 ? summary.channels : ["cli" as SessionChannel];
+	// No explicit metadata — use content-detected channels, or infer from explicit
+	// workspace binding before falling back to "cli" for unbound legacy sessions.
+	const channels = summary.channels.length > 0 ? summary.channels : [fallbackChannelFromWorkspace(boundWorkspaceId)];
 	return {
 		...summary,
 		channels,
@@ -394,7 +416,7 @@ export async function handleSessionsRoutes(
 		});
 		const sessions = rawSummaries
 			.filter((summary): summary is SessionSummary => Boolean(summary))
-			.map((summary) => withRecordedChannels(summary, channelMetadata))
+			.map((summary) => withRecordedChannels(summary, channelMetadata, boundWorkspaceIdFor(workspaceRegistry, summary.id)))
 			.map((summary) => bindCliSessionWorkspace(workspaceRegistry, summary))
 			.map((summary) => withRecordedTopic(summary, topicMetadata))
 			.map((summary) => {
@@ -442,7 +464,7 @@ export async function handleSessionsRoutes(
 			return true;
 		}
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, readSessionChannelMetadata()),
+			withRecordedChannels(parsed.summary, readSessionChannelMetadata(), boundWorkspaceIdFor(workspaceRegistry, parsed.summary.id)),
 			readSessionTopicMetadata(),
 		);
 		const md = sessionToMarkdown(summary, parsed.messages);
@@ -530,7 +552,7 @@ export async function handleSessionsRoutes(
 		const sessionId = basename(sessionPath);
 		const questions = (await readSessionQuestionMetadata())[sessionId];
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, channelMetadata),
+			withRecordedChannels(parsed.summary, channelMetadata, boundWorkspaceIdFor(workspaceRegistry, sessionId)),
 			topicMetadata,
 		);
 		json(res, 200, {
@@ -571,7 +593,7 @@ export async function handleSessionsRoutes(
 			return true;
 		}
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, readSessionChannelMetadata()),
+			withRecordedChannels(parsed.summary, readSessionChannelMetadata(), boundWorkspaceIdFor(workspaceRegistry, parsed.summary.id)),
 			readSessionTopicMetadata(),
 		);
 		json(res, 200, summary);
@@ -645,7 +667,7 @@ export async function handleSessionsRoutes(
 		const topic = await generateSessionTopic(parsed.summary, parsed.messages);
 		writeSessionTopic(basename(sessionPath), topic, true, { upgraded: true });
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, readSessionChannelMetadata()),
+			withRecordedChannels(parsed.summary, readSessionChannelMetadata(), boundWorkspaceIdFor(workspaceRegistry, parsed.summary.id)),
 			readSessionTopicMetadata(),
 		);
 		json(res, 200, summary);

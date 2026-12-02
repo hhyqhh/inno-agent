@@ -37,7 +37,6 @@ import { useStoreSnapshot } from "./hooks.js";
 import { ChatComposer } from "./chat/ChatComposer.js";
 import { ContextUsage } from "./chat/ContextUsage.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
-import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatUploadChips } from "./chat/ChatUploadChips.js";
 import { HomeShortcuts } from "./home/HomeShortcuts.js";
@@ -1708,7 +1707,17 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 					className={`inno-conversation-btw-control flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50 ${btwPanelOpen ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : ""}`}
 					aria-label={t("btw.title")}
 					aria-expanded={btwPanelOpen}
-					onClick={() => void btwStore.openOrRestore(sessions.currentSessionId)}
+					onClick={() => {
+						const sid = sessions.currentSessionId;
+						if (!sid) return;
+						if (appStore.workspaceMode === "collapsed") {
+							void btwStore.openFloating(sid);
+						} else {
+							void btwStore.openInWorkspace(sid).then(() => {
+								workspaceStore.setActiveSurface("btw");
+							});
+						}
+					}}
 				>
 					<MessageCircleQuestion size={16} />
 				</button>
@@ -1743,7 +1752,6 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		/>
 	) : null;
 
-	const scheduledRunBanner = useMemo(() => <ScheduledRunBanner />, []);
 	const btwPanelNode = useMemo(() => <BtwPanel />, []);
 
 	if (isWelcome) {
@@ -1751,7 +1759,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			<>
 			{smartOverlayNode}
 			<ChatWelcome
-				topOverlay={<>{scheduledRunBanner}{queuePanel}</>}
+				topOverlay={queuePanel}
 				questionHint={questionHint}
 				busyBlocker={busyBlocker}
 				composer={renderComposer(t("chat.welcomePlaceholder"))}
@@ -1794,7 +1802,6 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			sessionId={sessions.currentSessionId}
 			searchTarget={searchTarget?.sessionId === sessions.currentSessionId ? searchTarget : null}
 			onSearchTargetHandled={onSearchTargetHandled}
-			topOverlay={scheduledRunBanner}
 			queuePanel={queuePanel}
 			// Job-run conversations carry the full job prompt as the user turn —
 			// collapse it to its first line so it doesn't drown the conversation.

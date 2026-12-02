@@ -35,6 +35,11 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		activity: workspaceStore.activity, activityError: workspaceStore.activityError,
 	}));
 	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
+	useEffect(() => {
+		if (!workspaceStore.tree && !workspaceStore.isLoadingTree) {
+			void workspaceStore.loadTree();
+		}
+	}, [state.workspaceId]);
 	useEffect(() => { void workspaceStore.loadActivity(); }, [state.workspaceId, state.tree]);
 	useEffect(() => { setExpanded(false); }, [state.workspaceId, query, scope, kind, aiOnly]);
 	const workspaceName = (id: string | null) => id === null ? t("workspace.tempWorkspaceLabel")

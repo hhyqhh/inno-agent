@@ -2,6 +2,7 @@ import type { ChannelRegistry } from "../channels/channel.js";
 import type { CheckInStore } from "../checkins/check-in-store.js";
 import { logger } from "../logger.js";
 import { executeJob, pushThroughDefaultChannel } from "./job-runner.js";
+import { registerDeferredRunHooks } from "./scheduler-tools.js";
 import type { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 
@@ -22,7 +23,7 @@ export interface DeferredRunWiring {
 	channelRegistry: ChannelRegistry;
 	checkInStore?: CheckInStore;
 	/** Create the conversation the auto-executed run will live in. */
-	createSession: () => Promise<string | null>;
+	createSession: (job: ScheduledJob) => Promise<string | null>;
 }
 
 const wiring: { current: DeferredRunWiring | null } = { current: null };
@@ -49,6 +50,21 @@ export function cancelDeferredRun(occurrenceId: string): DeferredRun | undefined
 	clearTimeout(run.timer);
 	logger.info({ jobId: run.jobId, occurrenceId }, "Deferred scheduled run cancelled");
 	return run;
+}
+
+/** Cancel every pending deferred run belonging to a deleted/disabled/rescheduled job. */
+export function cancelDeferredRunsForJob(jobId: string): number {
+	let count = 0;
+	for (const [occurrenceId, run] of [...pending.entries()]) {
+		if (run.jobId !== jobId) continue;
+		pending.delete(occurrenceId);
+		clearTimeout(run.timer);
+		count++;
+	}
+	if (count > 0) {
+		logger.info({ jobId, count }, "Cancelled deferred scheduled runs for job");
+	}
+	return count;
 }
 
 /**
@@ -94,34 +110,107 @@ export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurr
 async function autoExecute(job: ScheduledJob, scheduledAt: string, occurrenceId: string): Promise<void> {
 	const cfg = wiring.current;
 	if (!cfg) return;
+	// Re-read the live job so a job deleted or disabled during the grace period
+	// never executes from a stale snapshot.
+	const liveJob = cfg.jobStore.get(job.id);
+	if (!liveJob || !liveJob.enabled) {
+		logger.info({ jobId: job.id, occurrenceId }, "Deferred run aborted: job deleted or disabled");
+		return;
+	}
 	// The user may have settled the slot manually while the timer ran.
 	if (cfg.checkInStore) {
-		const occurrence = cfg.checkInStore.getOccurrence(job.id, occurrenceId);
+		const occurrence = cfg.checkInStore.getOccurrence(liveJob.id, occurrenceId);
 		if (occurrence && (occurrence.status === "success" || occurrence.status === "skipped")) {
-			logger.info({ jobId: job.id, occurrenceId, status: occurrence.status }, "Deferred run obsolete: slot already settled");
+			logger.info({ jobId: liveJob.id, occurrenceId, status: occurrence.status }, "Deferred run obsolete: slot already settled");
+			return;
+		}
+		// Claim the slot before executing so a concurrent manual run cannot
+		// double-execute the same occurrence while headless auto-execution is in flight.
+		if (!cfg.checkInStore.claimOccurrence(occurrenceId)) {
+			logger.info({ jobId: liveJob.id, occurrenceId }, "Deferred run aborted: slot already claimed");
 			return;
 		}
 	}
 	executing.add(occurrenceId);
 	try {
-		const sessionPath = await cfg.createSession();
-		if (!sessionPath) {
-			logger.error({ jobId: job.id, occurrenceId }, "Deferred run aborted: could not create session");
+		let sessionPath: string | null = null;
+		try {
+			sessionPath = await cfg.createSession(liveJob);
+		} catch (sessionErr) {
+			const error = sessionErr instanceof Error ? sessionErr.message : String(sessionErr);
+			logger.error({ err: sessionErr, jobId: liveJob.id, occurrenceId }, "Deferred run aborted: session creation failed");
+			const finishedAt = new Date().toISOString();
+			const runId = `run_ws_${Date.now().toString(36)}`;
+			cfg.jobStore.appendRun({
+				id: runId,
+				jobId: liveJob.id,
+				jobName: liveJob.name,
+				occurrenceId,
+				scheduledAt,
+				status: "error",
+				startedAt: finishedAt,
+				finishedAt,
+				durationMs: 0,
+				error,
+				trigger: "scheduled",
+			});
+			cfg.checkInStore?.recordOccurrence({
+				occurrenceId,
+				jobId: liveJob.id,
+				scheduledAt,
+				status: "error",
+				runId,
+				finishedAt,
+				error,
+			});
+			await cfg.jobStore.mutate(liveJob.id, (current) => ({
+				lastRunAt: finishedAt,
+				lastStatus: "error",
+				lastError: error,
+				runCount: current.runCount + 1,
+				failureCount: current.failureCount + 1,
+			}));
+			if (liveJob.delivery !== "in_app") {
+				await pushThroughDefaultChannel(
+					cfg.channelRegistry,
+					`❌ 定时任务执行失败\n\n任务：${liveJob.name}\n原因：${error}`,
+					{ jobId: liveJob.id, runId },
+					{
+						tone: "danger",
+						title: `❌ 定时任务「${liveJob.name}」执行失败`,
+						body: `原因：${error}`,
+						footerLeft: "触发方式：定时计划",
+						footerRight: "请检查工作区配置后重试",
+					},
+				);
+			}
+			cfg.checkInStore?.releaseOccurrenceClaim(occurrenceId);
 			return;
 		}
-		const result = await executeJob(job, cfg.jobStore, cfg.channelRegistry, "scheduled", cfg.checkInStore, {
+		if (!sessionPath) {
+			logger.error({ jobId: liveJob.id, occurrenceId }, "Deferred run aborted: could not create session");
+			cfg.checkInStore?.releaseOccurrenceClaim(occurrenceId);
+			return;
+		}
+		const result = await executeJob(liveJob, cfg.jobStore, cfg.channelRegistry, "scheduled", cfg.checkInStore, {
 			sessionPath,
 			scheduledAt,
 			occurrenceId,
 		});
-		logger.info({ jobId: job.id, occurrenceId, runId: result.runId, success: result.success }, "Deferred scheduled run auto-executed");
+		logger.info({ jobId: liveJob.id, occurrenceId, runId: result.runId, success: result.success }, "Deferred scheduled run auto-executed");
 		// A fulfilled slot stays claimed; a failed one is released so the
 		// check-in card can retry it.
 		if (!result.success) cfg.checkInStore?.releaseOccurrenceClaim(occurrenceId);
 	} catch (err) {
-		logger.error({ err, jobId: job.id, occurrenceId }, "Deferred scheduled run failed");
+		logger.error({ err, jobId: liveJob.id, occurrenceId }, "Deferred scheduled run failed");
 		cfg.checkInStore?.releaseOccurrenceClaim(occurrenceId);
 	} finally {
 		executing.delete(occurrenceId);
 	}
 }
+
+registerDeferredRunHooks({
+	cancelDeferredRun,
+	cancelDeferredRunsForJob,
+	isDeferredExecuting,
+});

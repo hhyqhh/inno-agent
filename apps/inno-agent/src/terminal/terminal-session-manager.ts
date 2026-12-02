@@ -7,6 +7,8 @@ import { logger } from "../logger.js";
 export interface TerminalCreateInput {
 	sessionId: string;
 	workspaceId: string;
+	/** Optional client tab id so one session can own multiple independent PTYs. */
+	clientTabId?: string;
 	cols?: number;
 	rows?: number;
 }
@@ -14,6 +16,7 @@ export interface TerminalCreateInput {
 export interface TerminalSession {
 	id: string;
 	sessionId: string;
+	clientTabId: string;
 	workspaceId: string;
 	cwd: string;
 	pty: PtySession;
@@ -44,15 +47,19 @@ function escapeRegex(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Upper bound of concurrent PTYs per inno session to prevent runaway shell leaks. */
+const MAX_TERMINALS_PER_SESSION = 8;
+
 /**
- * Manages live PTY sessions keyed by the inno session id (jsonl filename).
+ * Manages live PTY sessions keyed by (innoSessionId, clientTabId).
  *
- * Each inno session gets at most one terminal session at a time.
- * Re-creating for the same inno session kills the previous pty so we don't
- * leak shells when the web UI reconnects.
+ * Each tab slot gets at most one live PTY at a time: re-creating for the same
+ * (sessionId, clientTabId) kills the previous PTY so reconnects never leak
+ * shells, while distinct tabs under the same session can run concurrently.
  */
 export class TerminalSessionManager {
-	private byInnoSession = new Map<string, TerminalSession>();
+	private bySlotKey = new Map<string, TerminalSession>();
+	private bySessionIds = new Map<string, Set<string>>();
 	private byTerminalId = new Map<string, TerminalSession>();
 
 	constructor(
@@ -60,13 +67,25 @@ export class TerminalSessionManager {
 		private readonly runs: RunRecordStore,
 	) {}
 
+	private slotKey(sessionId: string, clientTabId: string): string {
+		return `${sessionId}::${clientTabId}`;
+	}
+
 	create(input: TerminalCreateInput): TerminalSession {
 		const cwd = this.registry.resolveWorkspaceDir(input.workspaceId);
 		if (!cwd) throw new Error(`Workspace not found: ${input.workspaceId}`);
 
-		// Kill any pre-existing terminal for this inno session.
-		const previous = this.byInnoSession.get(input.sessionId);
+		const clientTabId = input.clientTabId?.trim() || "default";
+		const key = this.slotKey(input.sessionId, clientTabId);
+
+		// Kill any pre-existing terminal in the exact same tab slot.
+		const previous = this.bySlotKey.get(key);
 		if (previous) this.close(previous.id);
+
+		const existingIds = this.bySessionIds.get(input.sessionId);
+		if (existingIds && existingIds.size >= MAX_TERMINALS_PER_SESSION) {
+			throw new Error(`Too many open terminals for session (max ${MAX_TERMINALS_PER_SESSION})`);
+		}
 
 		const pty = localPtyBackend.create({
 			cwd,
@@ -82,6 +101,7 @@ export class TerminalSessionManager {
 		const ts: TerminalSession = {
 			id: pty.id,
 			sessionId: input.sessionId,
+			clientTabId,
 			workspaceId: input.workspaceId,
 			cwd,
 			pty,
@@ -89,13 +109,18 @@ export class TerminalSessionManager {
 			sentinelBuffer: "",
 			sentinelDone: false,
 		};
-		this.byInnoSession.set(input.sessionId, ts);
+		this.bySlotKey.set(key, ts);
 		this.byTerminalId.set(ts.id, ts);
+		let sessionSet = this.bySessionIds.get(input.sessionId);
+		if (!sessionSet) {
+			sessionSet = new Set();
+			this.bySessionIds.set(input.sessionId, sessionSet);
+		}
+		sessionSet.add(ts.id);
 
 		pty.onExit(() => {
 			// Auto-cleanup when the shell process dies on its own.
-			this.byInnoSession.delete(input.sessionId);
-			this.byTerminalId.delete(ts.id);
+			this.unlink(ts);
 		});
 
 		return ts;
@@ -106,15 +131,33 @@ export class TerminalSessionManager {
 	}
 
 	getByInnoSession(sessionId: string): TerminalSession | undefined {
-		return this.byInnoSession.get(sessionId);
+		const ids = this.bySessionIds.get(sessionId);
+		if (!ids) return undefined;
+		for (const id of ids) {
+			const ts = this.byTerminalId.get(id);
+			if (ts) return ts;
+		}
+		return undefined;
 	}
 
 	close(id: string): void {
 		const ts = this.byTerminalId.get(id);
 		if (!ts) return;
 		try { ts.pty.kill(); } catch (err) { logger.warn({ err }, "pty kill failed (process already dead)"); /* already dead */ }
-		this.byTerminalId.delete(id);
-		this.byInnoSession.delete(ts.sessionId);
+		this.unlink(ts);
+	}
+
+	private unlink(ts: TerminalSession): void {
+		this.byTerminalId.delete(ts.id);
+		const key = this.slotKey(ts.sessionId, ts.clientTabId);
+		if (this.bySlotKey.get(key)?.id === ts.id) {
+			this.bySlotKey.delete(key);
+		}
+		const sessionSet = this.bySessionIds.get(ts.sessionId);
+		if (sessionSet) {
+			sessionSet.delete(ts.id);
+			if (sessionSet.size === 0) this.bySessionIds.delete(ts.sessionId);
+		}
 	}
 
 	closeAll(): void {

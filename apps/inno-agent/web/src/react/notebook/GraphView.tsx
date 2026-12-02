@@ -1,45 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Scan, Focus, Shuffle, RefreshCw, Network, Tag } from "lucide-react";
-import { Spinner } from "../ui/Spinner.js";
+import { Check, ChevronDown, Filter, Focus, Minus, Network, Plus, RefreshCw, Scan, Shuffle, Tag, X } from "lucide-react";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { ForceSimulation, type SimLink, type SimNode } from "./force-simulation.js";
 import { focusDefaultGraph } from "./graph-viewport.js";
 import type { WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
 import { notebookStore } from "../../stores/notebook-store.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { Button, SegmentedControl } from "../ui/index.js";
+import {
+	Button,
+	IconButton,
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+	Spinner,
+	Tooltip,
+} from "../ui/index.js";
+import {
+	ALL_GRAPH_CATEGORIES,
+	COMMUNITY_COLORS,
+	DEFAULT_VISIBLE_GRAPH_CATEGORIES,
+	getTypeBadgeStyle,
+	graphCategory,
+	TYPE_COLORS,
+	type GraphNodeCategory,
+} from "./wiki-type-meta.js";
 
-type NodeCategory = "source" | "entity" | "concept" | "comparison" | "synthesis" | "analysis" | "tag";
 type GraphColorMode = "type" | "community";
-const ALL_CATEGORIES: NodeCategory[] = ["source", "entity", "concept", "comparison", "synthesis", "analysis", "tag"];
-const DEFAULT_VISIBLE: NodeCategory[] = ["source", "entity", "concept", "comparison", "synthesis", "analysis"];
-
-const TYPE_COLORS: Record<string, string> = {
-	source: "#4b8ef0",
-	"source-summary": "#4b8ef0",
-	entity: "#3dba6f",
-	concept: "#e8993a",
-	comparison: "#2aa9a1",
-	synthesis: "#9b5de5",
-	analysis: "#9b5de5",
-	tag: "#8b949e",
-};
-
-function graphCategory(type: string): NodeCategory {
-	return type === "source-summary" ? "source" : (type as NodeCategory);
-}
-
-const COMMUNITY_COLORS = [
-	"#4b8ef0",
-	"#3dba6f",
-	"#e8993a",
-	"#9b5de5",
-	"#ef6b73",
-	"#2aa9a1",
-	"#d6a328",
-	"#db6fa8",
-];
 
 function communityColor(node: WikiGraphNode): string {
 	if (node.type === "tag") return TYPE_COLORS.tag;
@@ -59,8 +47,8 @@ function deduplicateEdges(edges: WikiGraphEdge[]): WikiGraphEdge[] {
 	return [...byPair.values()];
 }
 
-function truncateLabel(label: string, maxLength = 20): string {
-	return label.length <= maxLength ? label : `${label.slice(0, maxLength - 3)}...`;
+function truncateLabel(label: string, maxLength = 16): string {
+	return label.length <= maxLength ? label : `${label.slice(0, maxLength - 1)}…`;
 }
 
 /**
@@ -81,12 +69,13 @@ interface GraphTheme {
 function readGraphTheme(): GraphTheme {
 	const cs = getComputedStyle(document.documentElement);
 	const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+	const canvasBg = v("--inno-chat-bg", v("--inno-background", "#ffffff"));
 	return {
 		labelColor: v("--inno-text-muted", "#5f6368"),
-		textOutline: v("--inno-card-bg", "#ffffff"),
-		nodeBorder: v("--inno-card-bg", "#ffffff"),
-		edgeColor: v("--inno-border-strong", "#cbd5e1"),
-		tagEdgeColor: v("--inno-border", "#e2e8f0"),
+		textOutline: canvasBg,
+		nodeBorder: canvasBg,
+		edgeColor: v("--inno-text-subtle", "#64748b"),
+		tagEdgeColor: v("--inno-border-strong", "#94a3b8"),
 		accent: v("--inno-accent", "#2563eb"),
 		hl: v("--inno-warning", "#f59e0b"),
 	};
@@ -105,17 +94,17 @@ function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
 				// a cloud of tiny labels. Hover/selection still reveals the title.
 				"min-zoomed-font-size": 10,
 				"text-wrap": "ellipsis",
-				"text-max-width": "144px",
+				"text-max-width": "132px",
 				"text-margin-y": 5,
 				"text-valign": "bottom",
 				"text-halign": "center",
-				"text-outline-width": 2,
+				"text-outline-width": 2.5,
 				"text-outline-color": theme.textOutline,
-				"text-outline-opacity": 0.9,
+				"text-outline-opacity": 0.92,
 				width: "data(size)" as unknown as number,
 				height: "data(size)" as unknown as number,
 				"border-color": theme.nodeBorder,
-				"border-width": 1,
+				"border-width": 1.5,
 				"overlay-opacity": 0,
 				"transition-property": "opacity, border-color, border-width",
 				"transition-duration": 150,
@@ -129,12 +118,12 @@ function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
 				label: "data(fullLabel)",
 				"min-zoomed-font-size": 0,
 				"text-wrap": "wrap",
-				"text-max-width": "240px",
+				"text-max-width": "220px",
 			},
 		},
 		{
 			selector: "node.dim",
-			style: { opacity: 0.15 },
+			style: { opacity: 0.16 },
 		},
 		{
 			selector: "node.hl",
@@ -149,7 +138,7 @@ function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
 				label: "data(fullLabel)",
 				"min-zoomed-font-size": 0,
 				"text-wrap": "wrap",
-				"text-max-width": "240px",
+				"text-max-width": "220px",
 			},
 		},
 		{
@@ -169,7 +158,7 @@ function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
 		},
 		{
 			selector: "edge[edgeType = 'tag']",
-			style: { "line-color": theme.tagEdgeColor, "line-style": "dashed", opacity: 0.16 },
+			style: { "line-color": theme.tagEdgeColor, "line-style": "dashed", opacity: 0.24 },
 		},
 		{
 			selector: "edge.dim",
@@ -177,7 +166,7 @@ function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
 		},
 		{
 			selector: "edge.hl",
-			style: { "line-color": theme.accent, width: 2, opacity: 1 },
+			style: { "line-color": theme.accent, width: 2.2, opacity: 0.92 },
 		},
 	];
 }
@@ -200,7 +189,7 @@ function buildCommunitySeedPositions(nodes: WikiGraphNode[]): Map<string, { x: n
 		const centerX = (groupIndex % columns) * 540;
 		const centerY = Math.floor(groupIndex / columns) * 440;
 		group.sort((a, b) => a.id.localeCompare(b.id)).forEach((node, nodeIndex) => {
-			const radius = nodeIndex === 0 ? 0 : 44 + Math.sqrt(nodeIndex) * 25;
+			const radius = nodeIndex === 0 ? 0 : 48 + Math.sqrt(nodeIndex) * 28;
 			const angle = nodeIndex * goldenAngle;
 			positions.set(node.id, {
 				x: centerX + Math.cos(angle) * radius,
@@ -240,23 +229,22 @@ function buildElements(nodes: WikiGraphNode[], edges: WikiGraphEdge[]): ElementD
 	const els: ElementDefinition[] = nodes.map((n) => {
 		const nodeDegree = degree.get(n.id) ?? n.degree ?? 0;
 		const fullLabel = n.title || n.id;
-		// Labelling every source clutters the readable default scale. Keep hubs
-		// and analysis titles, and reveal other names only on hover/selection.
 		const showLabel = n.type === "analysis" || nodeDegree >= labelThreshold
 			|| communityHubs.get(n.community ?? 0)?.id === n.id;
 		const seed = seedPositions.get(n.id) ?? { x: 0, y: 0 };
+		const category = graphCategory(n.type);
 		return {
 			data: {
 				id: n.id,
 				label: showLabel ? truncateLabel(fullLabel) : "",
 				fullLabel,
-					type: graphCategory(n.type),
-					typeColor: TYPE_COLORS[graphCategory(n.type)] ?? TYPE_COLORS.tag,
+				type: category,
+				typeColor: TYPE_COLORS[category] ?? TYPE_COLORS.tag,
 				communityColor: communityColor(n),
-					color: TYPE_COLORS[graphCategory(n.type)] ?? TYPE_COLORS.tag,
+				color: TYPE_COLORS[category] ?? TYPE_COLORS.tag,
 				community: n.community ?? 0,
 				degree: nodeDegree,
-				size: 9 + Math.min(20, Math.sqrt(nodeDegree) * 3.5),
+				size: 10 + Math.min(20, Math.sqrt(nodeDegree) * 3.5),
 				seedX: seed.x,
 				seedY: seed.y,
 			},
@@ -268,8 +256,9 @@ function buildElements(nodes: WikiGraphNode[], edges: WikiGraphEdge[]): ElementD
 		const normalizedWeight = e.type === "tag" ? 0 : Math.min(1, (e.weight ?? 1) / maxWeight);
 		const sameCommunity = e.type === "link"
 			&& nodeCommunities.get(e.source) === nodeCommunities.get(e.target);
-		const baseOpacity = e.type === "tag" ? 0.1 : 0.04 + Math.pow(normalizedWeight, 1.4) * 0.56;
-		const communityEdgeOpacity = sameCommunity ? baseOpacity : Math.max(0.035, baseOpacity * 0.6);
+		// Keep edges clearly readable on both light and dark canvases (previous 0.035 opacity + 0.15px width was invisible).
+		const baseOpacity = e.type === "tag" ? 0.2 : 0.28 + Math.pow(normalizedWeight, 1.2) * 0.4;
+		const communityEdgeOpacity = sameCommunity ? baseOpacity : Math.max(0.15, baseOpacity * 0.55);
 		const endpoints = e.type === "link" ? [e.source, e.target].sort() : [e.source, e.target];
 		els.push({
 			data: {
@@ -280,7 +269,7 @@ function buildElements(nodes: WikiGraphNode[], edges: WikiGraphEdge[]): ElementD
 				weight: e.weight ?? 1,
 				normalizedWeight,
 				sameCommunity,
-				edgeWidth: e.type === "tag" ? 0.25 : 0.15 + Math.pow(normalizedWeight, 1.3) * 0.95,
+				edgeWidth: e.type === "tag" ? 0.85 : 0.95 + Math.pow(normalizedWeight, 1.2) * 1.35,
 				edgeOpacity: communityEdgeOpacity,
 				communityEdgeOpacity,
 				typeEdgeOpacity: baseOpacity,
@@ -290,11 +279,6 @@ function buildElements(nodes: WikiGraphNode[], edges: WikiGraphEdge[]): ElementD
 	return els;
 }
 
-/**
- * Rebuild the live simulation from the currently visible elements, keeping
- * each node's on-screen position. Returns cytoscape nodes aligned index-for-
- * index with the simulation's nodes so ticks can write positions back cheaply.
- */
 function syncSimulation(cy: Core, sim: ForceSimulation, mode: GraphColorMode): cytoscape.NodeSingular[] {
 	const cyNodes: cytoscape.NodeSingular[] = [];
 	const simNodes: SimNode[] = [];
@@ -331,14 +315,12 @@ function syncSimulation(cy: Core, sim: ForceSimulation, mode: GraphColorMode): c
 		});
 	});
 	const links: SimLink[] = rawLinks.map((link) => {
-		// d3-force-style: hubs get weaker per-link springs so they stay put
-		// while leaves swing around them.
 		const minDegree = Math.max(1, Math.min(degree.get(link.source) ?? 1, degree.get(link.target) ?? 1));
 		const strength = Math.min(0.42, (link.tag ? 0.18 : 0.62) / minDegree + 0.035);
 		return {
 			source: link.source,
 			target: link.target,
-			length: link.tag ? 280 : 150 + (1 - link.weight) * 105,
+			length: link.tag ? 280 : 155 + (1 - link.weight) * 105,
 			strength,
 		};
 	});
@@ -361,24 +343,47 @@ function applySimPositions(cy: Core, sim: ForceSimulation, cyNodes: cytoscape.No
 	cy.batch(() => {
 		for (let i = 0; i < cyNodes.length; i++) {
 			const simNode = sim.getNode(cyNodes[i].id());
-			// Grabbed/fixed nodes are positioned by cytoscape's own drag handling.
 			if (!simNode || simNode.fixed) continue;
 			cyNodes[i].position({ x: simNode.x, y: simNode.y });
 		}
 	});
 }
 
-export function GraphView() {
+function applySearchHighlight(cy: Core, searchQuery: string, highlight: Set<string>): void {
+	cy.elements().removeClass("dim").removeClass("hl").removeClass("focus");
+	if (!searchQuery || highlight.size === 0) return;
+	cy.nodes(":visible").forEach((n) => {
+		if (highlight.has(n.id())) {
+			n.addClass("hl");
+		} else {
+			n.addClass("dim");
+		}
+	});
+	cy.edges(":visible").addClass("dim");
+}
+
+export interface GraphViewProps {
+	/** When false (another Notebook tab is active), pause rAF ticks without destroying Cytoscape. */
+	active?: boolean;
+	/** Optional host element inside Notebook's topbar to portal graph controls into. */
+	headerActionsHost?: HTMLDivElement | null;
+}
+
+export function GraphView({ active = true, headerActionsHost = null }: GraphViewProps = {}) {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(notebookStore, () => ({
-		nodes: notebookStore.nodes,
-		edges: notebookStore.edges,
-		isLoading: notebookStore.isLoadingGraph,
-		selectedNodeId: notebookStore.selectedNodeId,
-		searchQuery: notebookStore.searchQuery,
-		highlight: notebookStore.highlightSet,
-		communities: notebookStore.communities,
-	}));
+	const state = useStoreSnapshot(
+		notebookStore,
+		() => ({
+			nodes: notebookStore.nodes,
+			edges: notebookStore.edges,
+			isLoading: notebookStore.isLoadingGraph,
+			selectedNodeId: notebookStore.selectedNodeId,
+			searchQuery: notebookStore.searchQuery,
+			highlight: notebookStore.highlightSet,
+			communities: notebookStore.communities,
+		}),
+		active,
+	);
 
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const cyRef = useRef<Core | null>(null);
@@ -387,16 +392,19 @@ export function GraphView() {
 	const simNodesRef = useRef<cytoscape.NodeSingular[]>([]);
 	const rafRef = useRef<number | null>(null);
 	const pendingDefaultViewRef = useRef(false);
+	const activeRef = useRef(active);
+	activeRef.current = active;
 	const selectedNodeIdRef = useRef(state.selectedNodeId);
 	selectedNodeIdRef.current = state.selectedNodeId;
+	const searchRef = useRef({ query: state.searchQuery, highlight: state.highlight });
+	searchRef.current = { query: state.searchQuery, highlight: state.highlight };
 
-	const [visibleCategories, setVisibleCategories] = useState<Set<NodeCategory>>(
-		() => new Set(DEFAULT_VISIBLE),
+	const [visibleCategories, setVisibleCategories] = useState<Set<GraphNodeCategory>>(
+		() => new Set(DEFAULT_VISIBLE_GRAPH_CATEGORIES),
 	);
 	const [colorMode, setColorMode] = useState<GraphColorMode>("community");
-	const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
-	const toggleCategory = useCallback((category: NodeCategory) => {
+	const toggleCategory = useCallback((category: GraphNodeCategory) => {
 		setVisibleCategories((prev) => {
 			const next = new Set(prev);
 			if (next.has(category)) next.delete(category);
@@ -418,8 +426,6 @@ export function GraphView() {
 			style: cyStyle(readGraphTheme()),
 		});
 
-		// Re-read CSS variables and restyle when the theme flips (data-theme /
-		// .dark on <html>), without rebuilding the graph or the simulation.
 		const themeObserver = new MutationObserver(() => {
 			cy.style().fromJson(cyStyle(readGraphTheme())).update();
 		});
@@ -428,8 +434,15 @@ export function GraphView() {
 			attributeFilter: ["data-theme", "class"],
 		});
 
-		// Touch devices have no hover; tap becomes the neighborhood-highlight
-		// gesture (used below for tag nodes, which stay in graph view).
+		const resizeObserver = typeof ResizeObserver !== "undefined"
+			? new ResizeObserver(() => {
+				if (activeRef.current && cyRef.current) {
+					cyRef.current.resize();
+				}
+			})
+			: null;
+		resizeObserver?.observe(containerRef.current);
+
 		const coarsePointer = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 		const highlightNeighborhood = (node: cytoscape.NodeSingular) => {
 			cy.elements().removeClass("hl").removeClass("focus");
@@ -438,53 +451,46 @@ export function GraphView() {
 			const neighborhood = node.openNeighborhood().filter(":visible");
 			neighborhood.removeClass("dim").addClass("hl");
 		};
-		const clearHighlight = () => {
-			cy.elements().removeClass("dim").removeClass("hl").removeClass("focus");
+		const restoreBaselineHighlight = () => {
+			applySearchHighlight(cy, searchRef.current.query, searchRef.current.highlight);
 		};
-		// Only renderer gestures cancel the pending camera update. Listening to
-		// generic pan/zoom would also cancel our own programmatic viewport changes.
+
 		cy.on("dragpan scrollzoom pinchzoom tapstart grab", () => {
 			pendingDefaultViewRef.current = false;
 		});
 
+		// Single click selects the node and keeps the user in the graph so they can
+		// inspect neighbors/tags in the preview card. Double-click opens the page.
 		cy.on("tap", "node", (evt) => {
 			const id = evt.target.id() as string;
-			const node = state.nodes.find((n) => n.id === id);
-			if (!node) return;
-			if (node.type === "tag") {
-				notebookStore.selectNode(id);
-				// Touch has no hover: let the tap also light up the neighborhood
-				// (tag selection stays in graph view, so the highlight is visible).
-				if (coarsePointer) highlightNeighborhood(evt.target as cytoscape.NodeSingular);
-				return;
-			}
+			notebookStore.selectNode(id);
+			if (coarsePointer) highlightNeighborhood(evt.target as cytoscape.NodeSingular);
+		});
+		cy.on("dbltap", "node", (evt) => {
+			const id = evt.target.id() as string;
+			const node = notebookStore.nodes.find((n) => n.id === id);
+			if (!node || node.type === "tag") return;
 			void notebookStore.selectPage(id);
 		});
 		cy.on("tap", (evt) => {
 			if (evt.target === cy) {
 				notebookStore.selectNode(null);
-				clearHighlight();
+				restoreBaselineHighlight();
 			}
 		});
 		cy.on("mouseover", "node", (evt) => {
-			const node = evt.target;
-			setHoveredNodeId(node.id());
-			highlightNeighborhood(node);
+			highlightNeighborhood(evt.target as cytoscape.NodeSingular);
 		});
 		cy.on("mouseout", "node", () => {
-			setHoveredNodeId(null);
-			clearHighlight();
+			restoreBaselineHighlight();
 		});
 
 		const sim = simRef.current!;
 		const startTicking = () => {
-			if (rafRef.current !== null) return;
+			if (rafRef.current !== null || !activeRef.current) return;
 			const frame = () => {
-				if (!cyRef.current || !sim.running) {
-					// Seed communities are widely spaced, then the force layout
-					// contracts them. Fit the settled subject once, unless the user
-					// has already taken control of the camera.
-					if (cyRef.current && pendingDefaultViewRef.current) {
+				if (!cyRef.current || !activeRef.current || !sim.running) {
+					if (cyRef.current && activeRef.current && pendingDefaultViewRef.current && !sim.running) {
 						pendingDefaultViewRef.current = false;
 						focusDefaultGraph(cy, selectedNodeIdRef.current);
 					}
@@ -493,16 +499,17 @@ export function GraphView() {
 				}
 				sim.tick();
 				applySimPositions(cy, sim, simNodesRef.current);
+				// Keep the viewport gently following the settling subject so the
+				// final recenter on cooldown does not visibly teleport/jump.
+				if (pendingDefaultViewRef.current) {
+					focusDefaultGraph(cy, selectedNodeIdRef.current);
+				}
 				rafRef.current = requestAnimationFrame(frame);
 			};
 			rafRef.current = requestAnimationFrame(frame);
 		};
 		cy.scratch("innoStartTicking", startTicking);
 
-		// Obsidian-style drag: the grabbed node is pinned to the pointer while
-		// the simulation keeps running, so springs pull neighbours along and
-		// repulsion shoulders bystanders out of the way. Reheat only once the
-		// pointer actually moves — a plain click should not shake the graph.
 		let dragging = false;
 		cy.on("grab", "node", (evt) => {
 			const simNode = sim.getNode((evt.target as cytoscape.NodeSingular).id());
@@ -541,6 +548,7 @@ export function GraphView() {
 		cyRef.current = cy;
 		return () => {
 			themeObserver.disconnect();
+			resizeObserver?.disconnect();
 			if (rafRef.current !== null) {
 				cancelAnimationFrame(rafRef.current);
 				rafRef.current = null;
@@ -551,10 +559,25 @@ export function GraphView() {
 			cy.destroy();
 			cyRef.current = null;
 		};
-	}, [elements]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [elements]);
 
-	// Keep presentation and layout changes in one effect. Separate mode and
-	// visibility effects would each rebuild the simulation when the graph mounts.
+	// Pause rAF when tab is hidden; resize and resume when tab becomes visible again.
+	useEffect(() => {
+		const cy = cyRef.current;
+		if (!cy) return;
+		if (!active) {
+			if (rafRef.current !== null) {
+				cancelAnimationFrame(rafRef.current);
+				rafRef.current = null;
+			}
+			return;
+		}
+		cy.resize();
+		if (simRef.current?.running) {
+			(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
+		}
+	}, [active]);
+
 	useEffect(() => {
 		const cy = cyRef.current;
 		const sim = simRef.current;
@@ -567,7 +590,7 @@ export function GraphView() {
 				edge.data("edgeOpacity", edge.data(colorMode === "community" ? "communityEdgeOpacity" : "typeEdgeOpacity"));
 			});
 			cy.nodes().forEach((node) => {
-				const type = (node.data("type") as NodeCategory) ?? "entity";
+				const type = (node.data("type") as GraphNodeCategory) ?? "entity";
 				node.toggleClass("hidden", !visibleCategories.has(type));
 			});
 			cy.edges().forEach((edge) => {
@@ -588,7 +611,6 @@ export function GraphView() {
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}, [colorMode, elements, visibleCategories]);
 
-	// React to selection from outside (e.g. clicking the list)
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
@@ -606,20 +628,10 @@ export function GraphView() {
 		}
 	}, [state.selectedNodeId]);
 
-	// React to search query → dim non-matches
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
-		cy.elements().removeClass("dim").removeClass("hl").removeClass("focus");
-		if (!state.searchQuery || state.highlight.size === 0) return;
-		cy.nodes(":visible").forEach((n) => {
-			if (state.highlight.has(n.id())) {
-				n.addClass("hl");
-			} else {
-				n.addClass("dim");
-			}
-		});
-		cy.edges(":visible").addClass("dim");
+		applySearchHighlight(cy, state.searchQuery, state.highlight);
 	}, [state.searchQuery, state.highlight]);
 
 	function fit() {
@@ -632,6 +644,17 @@ export function GraphView() {
 		if (!cy) return;
 		focusDefaultGraph(cy, state.selectedNodeId);
 		pendingDefaultViewRef.current = Boolean(simRef.current?.running);
+	}
+
+	function zoomBy(factor: number) {
+		const cy = cyRef.current;
+		if (!cy) return;
+		pendingDefaultViewRef.current = false;
+		const nextZoom = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor));
+		cy.zoom({
+			level: nextZoom,
+			renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+		});
 	}
 
 	function reLayout() {
@@ -652,6 +675,15 @@ export function GraphView() {
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}
 
+	const categoryCounts = useMemo(() => {
+		const counts: Record<string, number> = {};
+		for (const node of state.nodes) {
+			const cat = graphCategory(node.type);
+			counts[cat] = (counts[cat] ?? 0) + 1;
+		}
+		return counts;
+	}, [state.nodes]);
+
 	const visibleNodeCount = useMemo(
 		() => state.nodes.filter((n) => visibleCategories.has(graphCategory(n.type))).length,
 		[state.nodes, visibleCategories],
@@ -668,118 +700,302 @@ export function GraphView() {
 		[state.nodes, state.selectedNodeId],
 	);
 
-	const hoveredNode = useMemo(
-		() => (hoveredNodeId ? state.nodes.find((n) => n.id === hoveredNodeId) ?? null : null),
-		[state.nodes, hoveredNodeId],
+	const selectedDegree = useMemo(() => {
+		if (!selectedNode) return 0;
+		return state.edges.filter((e) => e.source === selectedNode.id || e.target === selectedNode.id).length;
+	}, [selectedNode, state.edges]);
+
+	const isDefaultFilter = useMemo(
+		() => visibleCategories.size === DEFAULT_VISIBLE_GRAPH_CATEGORIES.length
+			&& DEFAULT_VISIBLE_GRAPH_CATEGORIES.every((cat) => visibleCategories.has(cat)),
+		[visibleCategories],
 	);
 
-	const displayNode = hoveredNode ?? selectedNode;
+	const graphHeaderControls = (
+		<>
+			<div className="hidden items-center gap-1.5 text-xs tabular-nums text-[var(--inno-text-subtle)] lg:flex">
+				<span>{t("notebook.subtitle", { nodes: visibleNodeCount, edges: visibleEdgeCount })}</span>
+				{colorMode === "community" && state.communities ? (
+					<Tooltip
+						label={t("notebook.graph.communityStats", {
+							count: state.communities.count,
+							modularity: state.communities.modularity.toFixed(3),
+						})}
+					>
+						<span className="cursor-default">
+							· {t("notebook.graph.communityCount", { count: state.communities.count, defaultValue: `${state.communities.count} 个社区` })}
+						</span>
+					</Tooltip>
+				) : null}
+			</div>
+
+			<div
+				role="radiogroup"
+				aria-label={t("notebook.graph.colorMode")}
+				className="flex items-center gap-0.5 rounded-full bg-[var(--inno-surface-muted)] p-0.5 text-xs"
+			>
+				{(
+					[
+						{ value: "community" as const, label: t("notebook.graph.colorCommunity"), icon: <Network size={12} /> },
+						{ value: "type" as const, label: t("notebook.graph.colorType"), icon: <Tag size={12} /> },
+					]
+				).map((opt) => {
+					const isSelected = colorMode === opt.value;
+					return (
+						<button
+							key={opt.value}
+							type="button"
+							role="radio"
+							aria-checked={isSelected}
+							onClick={() => setColorMode(opt.value)}
+							className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors ${
+								isSelected
+									? "bg-[var(--inno-surface)] font-medium text-[var(--inno-text)]"
+									: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+							}`}
+						>
+							{opt.icon}
+							<span>{opt.label}</span>
+						</button>
+					);
+				})}
+			</div>
+
+			<Popover>
+				<PopoverTrigger asChild>
+					<button
+						type="button"
+						className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--inno-surface-muted)] px-3 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+					>
+						<Filter size={12} className="text-[var(--inno-text-subtle)]" />
+						<span>{t("notebook.graph.filterButton", "筛选")}</span>
+						{!isDefaultFilter ? (
+							<span className="rounded-full bg-[var(--inno-surface)] px-1.5 py-px text-xs font-medium tabular-nums text-[var(--inno-text)]">
+								{visibleCategories.size}
+							</span>
+						) : null}
+						<ChevronDown size={12} className="text-[var(--inno-text-subtle)]" />
+					</button>
+				</PopoverTrigger>
+				<PopoverContent align="end" className="w-52 p-1.5">
+					<div className="flex items-center justify-between px-2.5 pt-1 pb-1.5 text-xs">
+						<span className="font-medium text-[var(--inno-text-subtle)]">
+							{t("notebook.graph.filterTitle", "节点类型")}
+						</span>
+						{!isDefaultFilter ? (
+							<button
+								type="button"
+								className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+								onClick={() => setVisibleCategories(new Set(DEFAULT_VISIBLE_GRAPH_CATEGORIES))}
+							>
+								{t("common.reset", "重置")}
+							</button>
+						) : null}
+					</div>
+					<div className="space-y-0.5">
+						{ALL_GRAPH_CATEGORIES.map((cat) => {
+							const isChecked = visibleCategories.has(cat);
+							const count = categoryCounts[cat] ?? 0;
+							const isEmpty = count === 0;
+							return (
+								<button
+									key={cat}
+									type="button"
+									role="menuitemcheckbox"
+									aria-checked={isChecked}
+									onClick={() => toggleCategory(cat)}
+									className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-[var(--inno-surface-muted)] ${
+										isChecked
+											? "text-[var(--inno-text)]"
+											: "text-[var(--inno-text-subtle)]"
+									} ${isEmpty ? "opacity-55" : ""}`}
+								>
+									<span className="flex items-center gap-2">
+										<span
+											aria-hidden="true"
+											className="inline-block h-2 w-2 shrink-0 rounded-full"
+											style={{ backgroundColor: TYPE_COLORS[cat], opacity: isChecked ? 1 : 0.35 }}
+										/>
+										<span className={isChecked ? "font-medium" : "font-normal"}>
+											{t(`notebook.types.${cat}`)}
+										</span>
+									</span>
+									<span className="flex items-center gap-2 tabular-nums text-[var(--inno-text-subtle)]">
+										<span>{count}</span>
+										<Check
+											size={13}
+											className={isChecked ? "text-[var(--inno-text)] opacity-100" : "opacity-0"}
+										/>
+									</span>
+								</button>
+							);
+						})}
+					</div>
+				</PopoverContent>
+			</Popover>
+		</>
+	);
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col overflow-hidden">
-			<div className="@container flex w-full min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">
-				<Button variant="secondary" size="xs" className="shrink-0" aria-label={t("notebook.graph.resetView")} onClick={resetView} title={t("notebook.graph.resetView")}>
-					<Focus size={14} />
-					<span className="hidden @[1050px]:inline">{t("notebook.graph.resetView")}</span>
-				</Button>
-				<Button variant="secondary" size="xs" className="shrink-0" aria-label={t("notebook.graph.fit")} onClick={fit} title={t("notebook.graph.fit")}>
-					<Scan size={14} />
-					<span className="hidden @[1050px]:inline">{t("notebook.graph.fit")}</span>
-				</Button>
-				<Button variant="secondary" size="xs" className="shrink-0" aria-label={t("notebook.graph.relayout")} onClick={reLayout} title={t("notebook.graph.relayout")}>
-					<Shuffle size={14} />
-					<span className="hidden @[1050px]:inline">{t("notebook.graph.relayout")}</span>
-				</Button>
-				<Button variant="secondary" size="xs" className="shrink-0" aria-label={t("notebook.graph.refresh")} onClick={() => void notebookStore.loadGraph()} title={t("notebook.graph.refresh")}>
-					<RefreshCw size={14} />
-					<span className="hidden @[1050px]:inline">{t("notebook.graph.refresh")}</span>
-				</Button>
-				<div className="mx-1 h-4 w-px bg-[var(--inno-surface-muted)]" />
-				<SegmentedControl
-					value={colorMode}
-					onValueChange={setColorMode}
-					ariaLabel={t("notebook.graph.colorMode")}
-					items={[
-						{ value: "type", ariaLabel: t("notebook.graph.colorType"), title: t("notebook.graph.colorType"), label: <><Tag size={13} /><span className="hidden @[900px]:inline">{t("notebook.graph.colorType")}</span></> },
-						{ value: "community", ariaLabel: t("notebook.graph.colorCommunity"), title: t("notebook.graph.colorCommunity"), label: <><Network size={13} /><span className="hidden @[900px]:inline">{t("notebook.graph.colorCommunity")}</span></> },
-					]}
-				/>
-				<div className="mx-1 h-4 w-px bg-[var(--inno-surface-muted)]" />
-				<span className="text-[var(--inno-text-subtle)]">{t("notebook.graph.show")}</span>
-				{ALL_CATEGORIES.map((cat) => {
-					const active = visibleCategories.has(cat);
-					const color = TYPE_COLORS[cat];
-					return (
-						<Button
-							key={cat}
-							variant={active ? "primary" : "secondary"}
-							size="xs"
-							shape="pill"
-							aria-pressed={active}
-							onClick={() => toggleCategory(cat)}
-							className="inno-filter-button inno-graph-category-filter shrink-0"
-							title={t(`notebook.types.${cat}`)}
-						>
-							<span
-								aria-hidden="true"
-								className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-								style={{ backgroundColor: color, opacity: active ? 1 : 0.4 }}
-							/>
-							<span className={`hidden @[1050px]:inline ${active ? "" : "line-through"}`}>{t(`notebook.types.${cat}`)}</span>
-						</Button>
-					);
-				})}
-				<div className="ml-auto hidden shrink-0 text-right @[900px]:block">
-					<div>{t("notebook.subtitle", { nodes: visibleNodeCount, edges: visibleEdgeCount })}</div>
-					{colorMode === "community" && state.communities ? (
-						<div className="text-[var(--inno-text-subtle)]">
-							{t("notebook.graph.communityStats", {
-								count: state.communities.count,
-								modularity: state.communities.modularity.toFixed(3),
-							})}
-						</div>
-					) : null}
+			{active && headerActionsHost ? createPortal(graphHeaderControls, headerActionsHost) : null}
+
+			{/* Full-bleed canvas stage */}
+			<div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--inno-chat-bg)]">
+				<div ref={containerRef} className="h-full w-full" />
+
+				{/* Fallback inline controls when GraphView is rendered standalone without headerActionsHost */}
+				{!headerActionsHost ? (
+					<div className="absolute top-3.5 left-5 right-5 z-10 flex flex-wrap items-center justify-between gap-2">
+						{graphHeaderControls}
+					</div>
+				) : null}
+
+				{/* Floating bottom-left viewport controls */}
+				<div className="absolute bottom-4 left-5 z-10 flex items-center gap-1 rounded-full border border-[var(--inno-border)] bg-[var(--inno-background)] p-1 shadow-[var(--inno-shadow-soft)]">
+					<Button
+						variant="ghost"
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.resetView")}
+						title={t("notebook.graph.resetView")}
+						onClick={resetView}
+					>
+						<Focus size={13} />
+						<span className="hidden sm:inline">{t("notebook.graph.resetView")}</span>
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.fit")}
+						title={t("notebook.graph.fit")}
+						onClick={fit}
+					>
+						<Scan size={13} />
+						<span className="hidden sm:inline">{t("notebook.graph.fit")}</span>
+					</Button>
+					<IconButton
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.relayout")}
+						title={t("notebook.graph.relayout")}
+						onClick={reLayout}
+					>
+						<Shuffle size={13} />
+					</IconButton>
+					<IconButton
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.refresh")}
+						title={t("notebook.graph.refresh")}
+						onClick={() => void notebookStore.loadGraph()}
+					>
+						<RefreshCw size={13} />
+					</IconButton>
+					<div className="mx-0.5 h-4 w-px bg-[var(--inno-border)]" />
+					<IconButton
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.zoomOut", "缩小")}
+						title={t("notebook.graph.zoomOut", "缩小")}
+						onClick={() => zoomBy(0.8)}
+					>
+						<Minus size={13} />
+					</IconButton>
+					<IconButton
+						size="xs"
+						shape="pill"
+						aria-label={t("notebook.graph.zoomIn", "放大")}
+						title={t("notebook.graph.zoomIn", "放大")}
+						onClick={() => zoomBy(1.25)}
+					>
+						<Plus size={13} />
+					</IconButton>
 				</div>
-			</div>
-			<div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden bg-[var(--inno-card-bg)]">
-				{displayNode ? (
-					<div className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5 text-xs">
-						<span
-							className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-							style={{
-								backgroundColor: colorMode === "community"
-									? communityColor(displayNode)
-									: TYPE_COLORS[displayNode.type] ?? TYPE_COLORS.tag,
-							}}
-						/>
-						<span className="truncate font-medium text-[var(--inno-text)]">{displayNode.title || displayNode.id}</span>
-						<span className="text-[var(--inno-text-subtle)]">{t(`notebook.types.${displayNode.type}`)}</span>
-						{displayNode.tags.length > 0 ? (
-							<span className="truncate text-[var(--inno-text-subtle)]">
-								{displayNode.tags.map((tag) => `#${tag}`).join(" ")}
-							</span>
-						) : null}
-						{displayNode.type !== "tag" ? (
-							<Button
-								variant="primary"
-								size="xs"
-								className="ml-auto shrink-0"
-								onClick={() => void notebookStore.selectPage(displayNode.id)}
+
+				{/* Persistent bottom-right node preview card (click to select, dblclick or button to open) */}
+				{selectedNode ? (
+					<div className="absolute right-5 bottom-4 z-20 w-[296px] max-w-[calc(100%-2.5rem)] rounded-xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-3.5 shadow-[var(--inno-shadow-soft)]">
+						<div className="flex items-start justify-between gap-2">
+							<div className="flex min-w-0 items-center gap-2">
+								<span
+									aria-hidden="true"
+									className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+									style={{
+										backgroundColor: colorMode === "community"
+											? communityColor(selectedNode)
+											: TYPE_COLORS[graphCategory(selectedNode.type)] ?? TYPE_COLORS.tag,
+									}}
+								/>
+								<div className="truncate text-sm font-semibold text-[var(--inno-text)]">
+									{selectedNode.title || selectedNode.id}
+								</div>
+							</div>
+							<IconButton
+								size="compact"
+								shape="pill"
+								aria-label={t("common.close", "关闭")}
+								title={t("common.close", "关闭")}
+								onClick={() => notebookStore.selectNode(null)}
 							>
-								{t("notebook.inspector.openPage")}
-							</Button>
+								<X size={12} />
+							</IconButton>
+						</div>
+
+						<div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+							<span
+								className="rounded-md px-1.5 py-0.5 font-medium"
+								style={getTypeBadgeStyle(selectedNode.type)}
+							>
+								{t(`notebook.types.${selectedNode.type}`, { defaultValue: selectedNode.type })}
+							</span>
+							<span className="tabular-nums text-[var(--inno-text-subtle)]">
+								{t("notebook.graph.nodeConnections", { count: selectedDegree, defaultValue: `${selectedDegree} 条连接` })}
+							</span>
+						</div>
+
+						{selectedNode.tags.length > 0 ? (
+							<div className="mt-2 flex flex-wrap gap-1">
+								{selectedNode.tags.slice(0, 6).map((tag) => (
+									<span
+										key={tag}
+										className="rounded-full bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)]"
+									>
+										#{tag}
+									</span>
+								))}
+							</div>
+						) : null}
+
+						{selectedNode.type !== "tag" ? (
+							<div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--inno-border)] pt-2.5">
+								<span className="text-xs text-[var(--inno-text-subtle)]">
+									{t("notebook.graph.doubleClickHint", "双击节点也可打开")}
+								</span>
+								<Button
+									variant="primary"
+									size="xs"
+									shape="pill"
+									className="shrink-0"
+									onClick={() => void notebookStore.selectPage(selectedNode.id)}
+								>
+									{t("notebook.inspector.openPage")}
+								</Button>
+							</div>
 						) : null}
 					</div>
 				) : null}
 			</div>
+
 			{state.isLoading ? (
-				<div className="absolute inset-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-card-bg)_55%,transparent)] text-sm text-[var(--inno-text-muted)]">
+				<div className="absolute inset-0 z-30 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-chat-bg)_55%,transparent)] text-sm text-[var(--inno-text-muted)]">
 					<Spinner size={16} className="mr-2" />
 					{t("common.loading")}
 				</div>
 			) : null}
 			{!state.isLoading && state.nodes.length === 0 ? (
-				<div className="absolute inset-0 flex items-center justify-center text-sm text-[var(--inno-text-muted)]">
+				<div className="absolute inset-0 z-10 flex items-center justify-center text-sm text-[var(--inno-text-muted)]">
 					{t("notebook.graph.empty")}
 				</div>
 			) : null}

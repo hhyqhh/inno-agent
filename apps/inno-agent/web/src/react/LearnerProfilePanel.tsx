@@ -1,8 +1,6 @@
-import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
-import { isSortable, useSortable } from "@dnd-kit/react/sortable";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { History, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { History, Plus, RefreshCw } from "lucide-react";
 import { learnerStore } from "../stores/learner-store.js";
 import type { GoalType } from "../types/learner.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -14,47 +12,16 @@ import {
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
+	workbenchPageTabClass,
 } from "./ui/index.js";
-import { formatDate, splitProfileSummary } from "./learner/profile-utils.js";
-import { LearnerKpiStrip, MasteryCard, TodayFocusCard } from "./learner/OverviewStrip.js";
-import {
-	learnerMainPanelIds,
-	learnerSidePanelIds,
-	readLearnerMainOrder,
-	readLearnerSideOrder,
-	saveLearnerMainOrder,
-	saveLearnerSideOrder,
-	type LearnerMainPanelId,
-	type LearnerPanelId,
-	type LearnerSidePanelId,
-} from "./learner/learner-panel-layout.js";
-import { panelDragSensors } from "./ui/PanelDrag.js";
+import { formatDate, isReviewDue, splitProfileSummary } from "./learner/profile-utils.js";
+import { LearnerKpiStrip, TodayFocusCard, type LearnerKpiAction } from "./learner/OverviewStrip.js";
 import { KnowledgeCard } from "./learner/KnowledgeCard.js";
 import { GoalsCard, NewGoalDialog } from "./learner/GoalsCard.js";
 import { BioCard, MisconceptionsCard, PreferencesCard } from "./learner/ProfileSidebarCards.js";
 import { RecentRecordsDialog } from "./learner/RecentRecordsDialog.js";
 
-function SortablePanel({ id, index, children }: {
-	id: LearnerPanelId;
-	index: number;
-	children: ReactNode;
-}) {
-	const { ref, isDragging } = useSortable({ id, index, data: { wholeCard: true } });
-	return (
-		<div
-			ref={ref}
-			data-learner-panel={id}
-			data-dragging={isDragging || undefined}
-			className={`min-w-0 rounded-xl transition-shadow ${
-				isDragging
-					? "relative z-20 cursor-grabbing shadow-xl ring-2 ring-[var(--inno-accent)]"
-					: ""
-			}`}
-		>
-			{children}
-		</div>
-	);
-}
+type LearnerTab = "today" | "profile";
 
 export function LearnerProfilePanel() {
 	const { t } = useTranslation();
@@ -65,47 +32,12 @@ export function LearnerProfilePanel() {
 		error: learnerStore.error,
 	}));
 
+	const [activeTab, setActiveTab] = useState<LearnerTab>("today");
 	const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
 	const [expandedConceptId, setExpandedConceptId] = useState<string | null>(null);
 	const [expandedMisconceptionId, setExpandedMisconceptionId] = useState<string | null>(null);
 	const [showGoalDialog, setShowGoalDialog] = useState(false);
 	const [showRecordsDialog, setShowRecordsDialog] = useState(false);
-	const [mainOrder, setMainOrder] = useState(readLearnerMainOrder);
-	const [sideOrder, setSideOrder] = useState(readLearnerSideOrder);
-
-	const isDefaultOrder =
-		mainOrder.every((id, index) => id === learnerMainPanelIds[index]) &&
-		sideOrder.every((id, index) => id === learnerSidePanelIds[index]);
-
-	function updateMainOrder(next: LearnerMainPanelId[]) {
-		setMainOrder(next);
-		saveLearnerMainOrder(next);
-	}
-
-	function updateSideOrder(next: LearnerSidePanelId[]) {
-		setSideOrder(next);
-		saveLearnerSideOrder(next);
-	}
-
-	function resetPanelOrder() {
-		updateMainOrder([...learnerMainPanelIds]);
-		updateSideOrder([...learnerSidePanelIds]);
-	}
-
-	function reorderColumn<T extends LearnerPanelId>(
-		order: T[],
-		update: (next: T[]) => void,
-	) {
-		return ({ operation: { source }, canceled }: DragEndEvent) => {
-			if (canceled || !isSortable(source)) return;
-			const { initialIndex, index } = source;
-			if (initialIndex === index || order[initialIndex] !== source.id || !order[index]) return;
-			const next = [...order];
-			const [moved] = next.splice(initialIndex, 1);
-			next.splice(index, 0, moved);
-			update(next);
-		};
-	}
 
 	useEffect(() => {
 		void learnerStore.load();
@@ -116,25 +48,46 @@ export function LearnerProfilePanel() {
 		[state.profile?.profile_summary],
 	);
 
+	const profile = state.profile;
+
+	const todayTaskCount = useMemo(() => {
+		if (!profile) return 0;
+		const due = profile.knowledge_states.filter((k) => isReviewDue(k.review_due_at)).length;
+		const pitfalls = profile.misconceptions.filter(
+			(m) => m.status === "active" || m.status === "repairing",
+		).length;
+		return due + pitfalls;
+	}, [profile]);
+
 	function scrollToSelector(selector: string) {
 		requestAnimationFrame(() => {
-			document.querySelector<HTMLElement>(selector)?.scrollIntoView({ behavior: "smooth", block: "center" });
+			document
+				.querySelector<HTMLElement>(selector)
+				?.scrollIntoView({ behavior: "smooth", block: "center" });
 		});
 	}
 
-	function handleJumpPanel(panel: "knowledge" | "goals" | "misconceptions") {
-		scrollToSelector(`[data-learner-panel="${panel}"]`);
+	function handleKpiAction(action: LearnerKpiAction) {
+		if (action === "knowledge") {
+			setActiveTab("profile");
+			scrollToSelector('[data-learner-section="knowledge"]');
+			return;
+		}
+		setActiveTab("today");
+		if (action === "review") {
+			scrollToSelector('[data-learner-section="today-focus"]');
+		} else if (action === "misconceptions") {
+			scrollToSelector('[data-learner-section="misconceptions"]');
+		} else if (action === "goals") {
+			scrollToSelector('[data-learner-section="goals"]');
+		}
 	}
 
-	function handleFocusConcept(conceptId: string) {
+	function handleInspectConcept(conceptId: string) {
 		setSelectedDomain(null);
 		setExpandedConceptId(conceptId);
+		setActiveTab("profile");
 		scrollToSelector(`[data-concept-id="${CSS.escape(conceptId)}"]`);
-	}
-
-	function handleFocusMisconception(misconceptionId: string) {
-		setExpandedMisconceptionId(misconceptionId);
-		scrollToSelector(`[data-misconception-id="${CSS.escape(misconceptionId)}"]`);
 	}
 
 	async function handleAddGoal(input: {
@@ -152,56 +105,51 @@ export function LearnerProfilePanel() {
 		});
 	}
 
-	const profile = state.profile;
-	const mainPanels: Record<LearnerMainPanelId, ReactNode> | null = profile ? {
-		knowledge: (
-			<KnowledgeCard knowledge={profile.knowledge_states} selectedDomain={selectedDomain}
-				onClearDomain={() => setSelectedDomain(null)} expandedId={expandedConceptId}
-				onToggleExpand={(id) => setExpandedConceptId((prev) => prev === id ? null : id)} />
-		),
-		goals: <GoalsCard goals={profile.goals} />,
-		misconceptions: (
-			<MisconceptionsCard
-				items={profile.misconceptions}
-				expandedId={expandedMisconceptionId}
-				onToggleExpand={(id) => setExpandedMisconceptionId((prev) => (prev === id ? null : id))}
-			/>
-		),
-	} : null;
-
-	const sidePanels: Record<LearnerSidePanelId, ReactNode> | null = profile ? {
-		summary: (
-			<BioCard bio={bio} rawRecordLines={rawRecordLines} isSaving={state.isSaving} />
-		),
-		preferences: (
-			<PreferencesCard preferences={profile.preferences} isSaving={state.isSaving} />
-		),
-	} : null;
-
 	return (
 		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
 			<div className={WORKBENCH_PAGE_CONTAINER_CLASS}>
+				{/* Topbar aligned with SkillsPanel / JobsPanel: lightweight text-base tabs + right action group */}
 				<header className={WORKBENCH_PAGE_TOPBAR_CLASS}>
-					<div className="flex flex-wrap items-baseline gap-3">
-						<h1 className="py-1.5 text-base font-semibold text-[var(--inno-text)]">
-							{t("profile.title")}
-						</h1>
-						{state.profile ? (
-							<span className="text-xs text-[var(--inno-text-subtle)]">
+					<div className="flex flex-wrap items-center gap-6">
+						<div role="tablist" aria-label={t("profile.title")} className="flex items-center gap-6">
+							<button
+								id="learner-tab-today"
+								type="button"
+								role="tab"
+								aria-selected={activeTab === "today"}
+								aria-controls="learner-tabpanel-today"
+								onClick={() => setActiveTab("today")}
+								className={workbenchPageTabClass(activeTab === "today")}
+							>
+								{todayTaskCount > 0
+									? `${t("profile.tabs.today")} ${todayTaskCount}`
+									: t("profile.tabs.today")}
+							</button>
+							<button
+								id="learner-tab-profile"
+								type="button"
+								role="tab"
+								aria-selected={activeTab === "profile"}
+								aria-controls="learner-tabpanel-profile"
+								onClick={() => setActiveTab("profile")}
+								className={workbenchPageTabClass(activeTab === "profile")}
+							>
+								{profile && profile.knowledge_states.length > 0
+									? `${t("profile.tabs.profile")} ${profile.knowledge_states.length}`
+									: t("profile.tabs.profile")}
+							</button>
+						</div>
+						{profile ? (
+							<span className="hidden text-xs text-[var(--inno-text-subtle)] sm:inline">
 								{t("profile.version", {
-									version: state.profile.version,
-									updated: formatDate(state.profile.updated_at),
+									version: profile.version,
+									updated: formatDate(profile.updated_at),
 								})}
 							</span>
 						) : null}
 					</div>
+
 					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
-						{state.profile && !isDefaultOrder ? (
-							<Button variant="ghost" size="sm" shape="pill" onClick={resetPanelOrder}>
-								<RotateCcw size={14} />
-								{t("profile.resetPanelOrder")}
-							</Button>
-						) : null}
 						<IconButton
 							size="sm"
 							shape="pill"
@@ -218,7 +166,7 @@ export function LearnerProfilePanel() {
 							onClick={() => setShowRecordsDialog(true)}
 						>
 							<History size={14} />
-							<span>最近记录</span>
+							<span>{t("profile.recentRecords")}</span>
 							{records.length > 0 ? (
 								<span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--inno-surface-muted)] px-1 text-xs leading-none tabular-nums text-[var(--inno-text-muted)]">
 									{records.length}
@@ -237,11 +185,11 @@ export function LearnerProfilePanel() {
 					</div>
 				</header>
 
-				{state.isLoading && !state.profile ? (
+				{state.isLoading && !profile ? (
 					<div className="space-y-5" role="status" aria-busy="true">
-						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+						<div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:grid-cols-4">
 							{Array.from({ length: 4 }).map((_, index) => (
-								<div key={index} className="space-y-2.5 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
+								<div key={index} className="space-y-2">
 									<Skeleton className="h-3 w-20" />
 									<Skeleton className="h-6 w-16" />
 									<Skeleton className="h-3 w-24" />
@@ -269,55 +217,71 @@ export function LearnerProfilePanel() {
 					</div>
 				) : null}
 
-				{profile && mainPanels && sidePanels ? (
-					<>
-						<LearnerKpiStrip
-							knowledge={profile.knowledge_states}
-							goals={profile.goals}
-							misconceptions={profile.misconceptions}
-							onJumpPanel={handleJumpPanel}
-						/>
+				{profile ? (
+					activeTab === "today" ? (
+						<div
+							id="learner-tabpanel-today"
+							role="tabpanel"
+							aria-labelledby="learner-tab-today"
+							className="space-y-5"
+						>
+							<LearnerKpiStrip
+								knowledge={profile.knowledge_states}
+								goals={profile.goals}
+								misconceptions={profile.misconceptions}
+								onAction={handleKpiAction}
+							/>
 
-						<div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-							<div className="lg:col-span-7 flex flex-col [&>section]:flex-1">
-								<MasteryCard
-									knowledge={profile.knowledge_states}
-									selectedDomain={selectedDomain}
-									onToggleDomain={setSelectedDomain}
-								/>
-							</div>
-							<div className="lg:col-span-5 flex flex-col [&>section]:flex-1">
-								<TodayFocusCard
-									knowledge={profile.knowledge_states}
-									goals={profile.goals}
-									misconceptions={profile.misconceptions}
-									onFocusConcept={handleFocusConcept}
-									onFocusMisconception={handleFocusMisconception}
-								/>
+							<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+								<div className="space-y-5 lg:col-span-7">
+									<TodayFocusCard
+										knowledge={profile.knowledge_states}
+										onInspectConcept={handleInspectConcept}
+									/>
+									<MisconceptionsCard
+										items={profile.misconceptions}
+										knowledge={profile.knowledge_states}
+										expandedId={expandedMisconceptionId}
+										onToggleExpand={(id) =>
+											setExpandedMisconceptionId((prev) => (prev === id ? null : id))
+										}
+									/>
+								</div>
+								<div className="space-y-5 lg:col-span-5">
+									<GoalsCard
+										goals={profile.goals}
+										onCreateNew={() => setShowGoalDialog(true)}
+									/>
+								</div>
 							</div>
 						</div>
+					) : (
+						<div
+							id="learner-tabpanel-profile"
+							role="tabpanel"
+							aria-labelledby="learner-tab-profile"
+							className="space-y-5"
+						>
+							<KnowledgeCard
+								knowledge={profile.knowledge_states}
+								selectedDomain={selectedDomain}
+								onSelectDomain={setSelectedDomain}
+								expandedId={expandedConceptId}
+								onToggleExpand={(id) =>
+									setExpandedConceptId((prev) => (prev === id ? null : id))
+								}
+							/>
 
-						<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-							<div className="lg:col-span-7 flex flex-col gap-5">
-								<DragDropProvider sensors={panelDragSensors} onDragEnd={reorderColumn(mainOrder, updateMainOrder)}>
-									{mainOrder.map((id, index) => (
-										<SortablePanel key={id} id={id} index={index}>
-											{mainPanels[id]}
-										</SortablePanel>
-									))}
-								</DragDropProvider>
-							</div>
-							<div className="lg:col-span-5 flex flex-col gap-5">
-								<DragDropProvider sensors={panelDragSensors} onDragEnd={reorderColumn(sideOrder, updateSideOrder)}>
-									{sideOrder.map((id, index) => (
-										<SortablePanel key={id} id={id} index={index}>
-											{sidePanels[id]}
-										</SortablePanel>
-									))}
-								</DragDropProvider>
+							<div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+								<div className="flex flex-col lg:col-span-5 [&>section]:flex-1">
+									<BioCard bio={bio} rawRecordLines={rawRecordLines} isSaving={state.isSaving} />
+								</div>
+								<div className="flex flex-col lg:col-span-7 [&>section]:flex-1">
+									<PreferencesCard preferences={profile.preferences} isSaving={state.isSaving} />
+								</div>
 							</div>
 						</div>
-					</>
+					)
 				) : null}
 
 				{showGoalDialog ? (

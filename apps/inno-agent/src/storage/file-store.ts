@@ -188,14 +188,26 @@ export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promi
 	}
 }
 
+type PendingJsonUpdate = {
+	defaultValue: unknown;
+	updater: (current: unknown) => unknown;
+	onPersisted?: (next: unknown) => void;
+};
+
 const pendingJsonWrites = new Map<string, unknown>();
+const pendingJsonUpdates = new Map<string, PendingJsonUpdate[]>();
 const activeJsonWrites = new Map<string, Promise<void>>();
 
 async function writeJsonPayloadAtomic(filePath: string, payload: string): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
-	const temporaryPath = `${filePath}.tmp`;
-	await writeFile(temporaryPath, payload, "utf-8");
-	await rename(temporaryPath, filePath);
+	const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		await writeFile(temporaryPath, payload, "utf-8");
+		await rename(temporaryPath, filePath);
+	} catch (err) {
+		await unlink(temporaryPath).catch(() => {});
+		throw err;
+	}
 }
 
 /**
@@ -204,8 +216,9 @@ async function writeJsonPayloadAtomic(filePath: string, payload: string): Promis
  */
 export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void> {
 	const previous = activeJsonWrites.get(filePath);
-	// Drop any older queued snapshot since this explicit write supersedes it.
+	// Drop any older queued snapshot/patch since this explicit write supersedes it.
 	pendingJsonWrites.delete(filePath);
+	pendingJsonUpdates.delete(filePath);
 	const payload = JSON.stringify(data, null, 2) + "\n";
 	let current!: Promise<void>;
 	current = (async () => {
@@ -225,7 +238,7 @@ export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void
 		if (activeJsonWrites.get(filePath) === current) {
 			activeJsonWrites.delete(filePath);
 		}
-		if (pendingJsonWrites.has(filePath) && !activeJsonWrites.has(filePath)) {
+		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
 			void drainScheduledJsonWrite(filePath);
 		}
 	}
@@ -236,20 +249,43 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 	drain = (async () => {
 		// Yield one microtask so bursts of synchronous mutations coalesce into a single write.
 		await Promise.resolve();
-		while (pendingJsonWrites.has(filePath)) {
-			const nextData = pendingJsonWrites.get(filePath);
-			pendingJsonWrites.delete(filePath);
-			try {
-				await writeJsonPayloadAtomic(filePath, JSON.stringify(nextData, null, 2) + "\n");
-			} catch (err) {
-				warnLogger({ err, filePath }, "failed to persist JSON file");
+		while (pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
+			if (pendingJsonWrites.has(filePath)) {
+				const nextData = pendingJsonWrites.get(filePath);
+				pendingJsonWrites.delete(filePath);
+				try {
+					await writeJsonPayloadAtomic(filePath, JSON.stringify(nextData, null, 2) + "\n");
+				} catch (err) {
+					warnLogger({ err, filePath }, "failed to persist JSON file");
+				}
+			}
+			const updates = pendingJsonUpdates.get(filePath);
+			if (updates && updates.length > 0) {
+				pendingJsonUpdates.delete(filePath);
+				try {
+					// Re-read the latest on-disk JSON before applying queued key-level
+					// updates so a stale in-memory cache in one process cannot wipe
+					// entries written concurrently by another process sharing dataDir.
+					let current = await readJsonAsync(filePath, updates[0].defaultValue);
+					for (const item of updates) {
+						current = item.updater(current);
+					}
+					await writeJsonPayloadAtomic(filePath, JSON.stringify(current, null, 2) + "\n");
+					if (!pendingJsonWrites.has(filePath) && !pendingJsonUpdates.has(filePath)) {
+						for (const item of updates) {
+							item.onPersisted?.(current);
+						}
+					}
+				} catch (err) {
+					warnLogger({ err, filePath }, "failed to persist JSON file");
+				}
 			}
 		}
 	})().finally(() => {
 		if (activeJsonWrites.get(filePath) === drain) {
 			activeJsonWrites.delete(filePath);
 		}
-		if (pendingJsonWrites.has(filePath) && !activeJsonWrites.has(filePath)) {
+		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
 			void drainScheduledJsonWrite(filePath);
 		}
 	});
@@ -276,9 +312,37 @@ export function scheduleJsonWrite<T>(filePath: string, data: T): Promise<void> {
 	return drainScheduledJsonWrite(filePath);
 }
 
+/**
+ * Schedule a serialized read-modify-write async JSON update. Unlike
+ * `scheduleJsonWrite`, queued updaters are applied on top of the latest on-disk
+ * JSON right before persisting so another process's entries are preserved.
+ */
+export function scheduleJsonUpdate<T>(
+	filePath: string,
+	defaultValue: T,
+	updater: (current: T) => T,
+	onPersisted?: (next: T) => void,
+): Promise<void> {
+	const queue = pendingJsonUpdates.get(filePath) ?? [];
+	queue.push({
+		defaultValue,
+		updater: updater as (current: unknown) => unknown,
+		onPersisted: onPersisted as ((next: unknown) => void) | undefined,
+	});
+	pendingJsonUpdates.set(filePath, queue);
+	const existing = activeJsonWrites.get(filePath);
+	if (existing) {
+		return existing.then(
+			() => flushJsonWrite(filePath),
+			() => flushJsonWrite(filePath),
+		);
+	}
+	return drainScheduledJsonWrite(filePath);
+}
+
 /** Wait until all queued/in-flight async JSON writes for `filePath` finish. */
 export async function flushJsonWrite(filePath: string): Promise<void> {
-	while (activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath)) {
+	while (activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
 		const active = activeJsonWrites.get(filePath);
 		if (active) {
 			try {
@@ -286,7 +350,7 @@ export async function flushJsonWrite(filePath: string): Promise<void> {
 			} catch {
 				// Errors from writeJsonAsync are surfaced to its direct caller.
 			}
-		} else if (pendingJsonWrites.has(filePath)) {
+		} else if (pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
 			await drainScheduledJsonWrite(filePath);
 		}
 	}
@@ -294,11 +358,12 @@ export async function flushJsonWrite(filePath: string): Promise<void> {
 
 /** Wait until all queued/in-flight async JSON writes across the process finish. */
 export async function flushAllJsonWrites(): Promise<void> {
-	while (activeJsonWrites.size > 0 || pendingJsonWrites.size > 0) {
+	while (activeJsonWrites.size > 0 || pendingJsonWrites.size > 0 || pendingJsonUpdates.size > 0) {
 		if (activeJsonWrites.size > 0) {
 			await Promise.allSettled([...activeJsonWrites.values()]);
 		} else {
-			for (const filePath of [...pendingJsonWrites.keys()]) {
+			const pendingPaths = new Set([...pendingJsonWrites.keys(), ...pendingJsonUpdates.keys()]);
+			for (const filePath of pendingPaths) {
 				if (!activeJsonWrites.has(filePath)) {
 					void drainScheduledJsonWrite(filePath);
 				}

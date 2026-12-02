@@ -78,8 +78,42 @@ describe("Slider", () => {
 		fireEvent.change(range(), { target: { value: "0" } });
 		const fill = document.querySelector<HTMLElement>(".inno-ui-slider__fill");
 		expect(fill?.getAttribute("data-empty")).toBe("true");
-		expect(fill?.style.width).toBe("0px");
+		expect(fill?.style.transform).toBe("translate3d(-100%, 0px, 0px)");
 		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBeNull();
+	});
+
+	it("caches bounding rect on pointer enter and skips hover measurement while dragging", () => {
+		render(<Harness />);
+		const input = range();
+		const rectSpy = vi.spyOn(input, "getBoundingClientRect").mockReturnValue({
+			left: 0,
+			right: 224,
+			top: 0,
+			bottom: 30,
+			width: 224,
+			height: 30,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		});
+
+		fireEvent.pointerEnter(input, { pointerType: "mouse" });
+		expect(rectSpy).toHaveBeenCalledTimes(1);
+
+		// Hovering across stops reuses the cached rect without forcing layout.
+		fireEvent.pointerMove(input, { clientX: 112, pointerType: "mouse", buttons: 0 });
+		fireEvent.pointerMove(input, { clientX: 212, pointerType: "mouse", buttons: 0 });
+		expect(rectSpy).toHaveBeenCalledTimes(1);
+		expect(document.querySelectorAll(".inno-ui-slider__stop")[2]?.getAttribute("data-hovered")).toBe("true");
+
+		// Dragging clears hover state and does not re-measure layout.
+		fireEvent.pointerDown(input, { pointerType: "mouse", buttons: 1 });
+		fireEvent.pointerMove(input, { clientX: 112, pointerType: "mouse", buttons: 1 });
+		expect(rectSpy).toHaveBeenCalledTimes(1);
+		expect(document.querySelector('.inno-ui-slider__stop[data-hovered="true"]')).toBeNull();
+
+		fireEvent.pointerUp(input, { pointerType: "mouse" });
+		rectSpy.mockRestore();
 	});
 
 	it("keeps the visual layer mounted and avoids falling back to index 0 when options change", () => {

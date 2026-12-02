@@ -504,7 +504,13 @@ export const ChatConversation = memo(function ChatConversation({
 			const cancelledQuestions: CancelledQuestion[] = [];
 			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
 				const message = chat.messages[index];
-				if (message?.role === "assistant") assistantIndexes.push(index);
+				// Background notifications (btw brought-back notes, compaction dividers,
+				// scheduler reminders) are standalone items and must never be folded into
+				// the main assistant turn's trace owner via coveredAssistantIndexes.
+				const isStandaloneNotification = Boolean(
+					message?.notificationKind || message?.content?.startsWith("📌 旁注问答"),
+				);
+				if (message?.role === "assistant" && !isStandaloneNotification) assistantIndexes.push(index);
 				if (message?.cancelledQuestions) cancelledQuestions.push(...message.cancelledQuestions);
 			}
 			const traceCandidates = assistantIndexes.filter((index) => {

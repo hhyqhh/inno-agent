@@ -23,10 +23,10 @@ export function getPendingRuns(): Promise<PendingRun[]> {
 	return apiFetch<PendingRun[]>("/api/checkins/pending-runs");
 }
 
-export async function skipOccurrence(occurrenceId: string): Promise<void> {
+export async function skipOccurrence(occurrenceId: string, options?: { manual?: boolean }): Promise<void> {
 	await apiFetch("/api/checkins/skip", {
 		method: "POST",
-		body: JSON.stringify({ occurrenceId }),
+		body: JSON.stringify({ occurrenceId, ...(options?.manual ? { manual: true } : {}) }),
 	});
 }
 

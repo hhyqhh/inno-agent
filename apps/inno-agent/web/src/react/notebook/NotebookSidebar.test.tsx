@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notebookStore } from "../../stores/notebook-store.js";
 import type { WikiPageSummary } from "../../types/wiki.js";
@@ -87,5 +87,24 @@ describe("NotebookSidebar", () => {
 		fireEvent.click(screen.getByText("讲评优先级分档"));
 		expect(notebookStore.selectPage).toHaveBeenCalledWith("analysis/priority.md");
 		expect(onSelectPage).toHaveBeenCalledWith("analysis/priority.md");
+	});
+
+	it("scrolls the selected node into view when selection changes in graph view", () => {
+		notebookStore.view = "graph";
+		render(<NotebookSidebar />);
+		const row = document.querySelector<HTMLElement>('[data-notebook-page="concepts/traffic.md"]');
+		expect(row).toBeTruthy();
+		const scrollIntoView = vi.fn();
+		row!.scrollIntoView = scrollIntoView;
+
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			cb(0);
+			return 1;
+		});
+		act(() => {
+			notebookStore.selectNode("concepts/traffic.md");
+		});
+		expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+		rafSpy.mockRestore();
 	});
 });

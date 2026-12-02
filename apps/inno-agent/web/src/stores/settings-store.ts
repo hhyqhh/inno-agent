@@ -1,4 +1,7 @@
 import { EventEmitter } from "./event-emitter.js";
+import { homeShortcutsStore } from "./home-shortcuts-store.js";
+import { workspaceStore } from "./workspace-store.js";
+import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
 import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveMarkdownSettings, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
 import type { InnoThinkingLevel, WindowCloseBehavior, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
@@ -35,6 +38,9 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		this.emit("change", undefined);
 		try {
 			this.settings = await getSettings();
+			homeShortcutsStore.hydrate(this.settings?.ui?.homeShortcuts);
+			workspaceStore.hydrateRecentFiles(this.settings?.ui?.recentFiles);
+			hydrateSidebarState(this.settings?.ui?.sidebarState);
 		} catch (err) {
 			this.settings = null;
 			this.error = err instanceof Error ? err.message : "Failed to load settings";

@@ -210,3 +210,55 @@ describe("terminalStore app resume", () => {
 		expect(sockets.length).toBe(socketCount);
 	});
 });
+
+describe("terminalStore multi-tab & per-tab docking", () => {
+	it("docks and undocks individual tabs independently while preserving other drawer tabs", async () => {
+		const tab1 = terminalStore.createTab("drawer")!;
+		const tab2 = terminalStore.createTab("drawer")!;
+		expect(terminalStore.drawerTabs.map((t) => t.id)).toEqual([tab1, tab2]);
+		expect(terminalStore.drawerOpen).toBe(true);
+
+		// Dock only tab2 into the workspace; tab1 stays in the bottom drawer.
+		expect(terminalStore.dockTab(tab2)).toBe(true);
+		expect(terminalStore.dockedTabs.map((t) => t.id)).toEqual([tab2]);
+		expect(terminalStore.drawerTabs.map((t) => t.id)).toEqual([tab1]);
+		expect(terminalStore.drawerOpen).toBe(true);
+		expect(terminalStore.activeDrawerTab?.id).toBe(tab1);
+		expect(terminalStore.activeDockedTab?.id).toBe(tab2);
+
+		// Dock tab1 too — drawer collapses automatically when empty.
+		expect(terminalStore.dockTab(tab1)).toBe(true);
+		expect(terminalStore.drawerTabs).toEqual([]);
+		expect(terminalStore.drawerOpen).toBe(false);
+		expect(terminalStore.dockedTabs.map((t) => t.id)).toEqual([tab1, tab2]);
+
+		// Undock tab2 back to the drawer; tab1 stays docked.
+		expect(terminalStore.undockTab(tab2)).toBe(true);
+		expect(terminalStore.drawerOpen).toBe(true);
+		expect(terminalStore.activeDrawerTab?.id).toBe(tab2);
+		expect(terminalStore.dockedTabs.map((t) => t.id)).toEqual([tab1]);
+		expect(terminalStore.activeDockedTab?.id).toBe(tab1);
+	});
+
+	it("retains output buffer per tab across dock/undock and clears cleanly", async () => {
+		const tab1 = terminalStore.createTab("drawer")!;
+		const tab2 = terminalStore.createTab("docked")!;
+		await terminalStore.connectTab(tab1, "session-1", "workspace-1");
+		const ws1 = currentSocket;
+		await terminalStore.connectTab(tab2, "session-1", "workspace-1");
+		const ws2 = currentSocket;
+
+		ws1.onmessage?.({ data: JSON.stringify({ type: "ready", cwd: "/workspace" }) });
+		ws2.onmessage?.({ data: JSON.stringify({ type: "ready", cwd: "/workspace" }) });
+		ws1.onmessage?.({ data: JSON.stringify({ type: "output", data: "hello from tab 1\r\n" }) });
+		ws2.onmessage?.({ data: JSON.stringify({ type: "output", data: "hello from tab 2\r\n" }) });
+
+		terminalStore.dockTab(tab1);
+		expect(terminalStore.getBuffer(tab1)).toBe("hello from tab 1\r\n");
+		expect(terminalStore.getBuffer(tab2)).toBe("hello from tab 2\r\n");
+
+		terminalStore.clearTab(tab1);
+		expect(terminalStore.getBuffer(tab1)).toBe("");
+		expect(terminalStore.getBuffer(tab2)).toBe("hello from tab 2\r\n");
+	});
+});

@@ -10,6 +10,9 @@ export interface BtwExchangeState {
 	id: string;
 	question: string;
 	answer: string;
+	thinking?: string;
+	startedAt?: string;
+	finishedAt?: string;
 	status: BtwExchangeStatus;
 	error?: string;
 	broughtBack?: boolean;
@@ -41,6 +44,7 @@ export interface BtwPersistedState {
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
+	docked?: boolean;
 	sessions: Record<string, BtwSessionState>;
 }
 
@@ -49,6 +53,7 @@ export interface BtwStateResponse {
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
+	docked?: boolean;
 }
 
 const DEFAULT_WINDOW: BtwWindowGeometry = {
@@ -98,6 +103,9 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 		id,
 		question,
 		answer,
+		...(typeof item.thinking === "string" && item.thinking ? { thinking: item.thinking } : {}),
+		...(typeof item.startedAt === "string" && item.startedAt ? { startedAt: item.startedAt } : {}),
+		...(typeof item.finishedAt === "string" && item.finishedAt ? { finishedAt: item.finishedAt } : {}),
 		status: interrupted ? "error" : status,
 		...(typeof item.error === "string" && item.error ? { error: item.error } : {}),
 		...(interrupted ? { error: BTW_INTERRUPTED_ERROR } : {}),
@@ -164,6 +172,7 @@ function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedStat
 		},
 		windowInitialized: item.windowInitialized === true,
 		minimized: item.minimized === true,
+		docked: item.docked === true,
 		sessions,
 	};
 }
@@ -190,6 +199,7 @@ export function readBtwState(dataDir: string, sessionId: string): BtwStateRespon
 		window: { ...state.window },
 		windowInitialized: state.windowInitialized,
 		minimized: state.minimized,
+		...(state.docked === true ? { docked: true } : {}),
 	};
 }
 
@@ -205,6 +215,7 @@ export function writeBtwState(dataDir: string, sessionId: string, input: BtwStat
 		},
 		windowInitialized: input.windowInitialized === true,
 		minimized: input.minimized === true,
+		docked: input.docked === true,
 		sessions: {
 			...state.sessions,
 			[sessionId]: normalizeSession(input.session, false),

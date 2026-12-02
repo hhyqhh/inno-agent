@@ -42,10 +42,10 @@ let parserInstance: LiteParse | null = null;
 async function getParser(): Promise<LiteParse> {
 	if (!parserInstance) {
 		const { LiteParse: LiteParseClass } = await import("@llamaindex/liteparse");
+		// @llamaindex/liteparse@2+ removed preciseBoundingBox and the trailing quiet boolean arg.
 		parserInstance = new LiteParseClass({
 			ocrEnabled: false,
 			outputFormat: "text",
-			preciseBoundingBox: false,
 		});
 	}
 	return parserInstance;
@@ -86,7 +86,7 @@ export async function parseDocument(filePath: string): Promise<ParsedDocumentRes
 	let result: ParseResult;
 
 	try {
-		result = await parser.parse(resolved, true);
+		result = await parser.parse(resolved);
 	} catch (err) {
 		throw new DocumentParseError(
 			`解析失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -122,7 +122,7 @@ export async function screenshotDocument(filePath: string, pageNumbers?: number[
 	const parser = await getParser();
 
 	try {
-		return await parser.screenshot(resolved, pageNumbers, true);
+		return await parser.screenshot(resolved, pageNumbers);
 	} catch (err) {
 		throw new DocumentParseError(
 			`截图生成失败: ${err instanceof Error ? err.message : String(err)}`,

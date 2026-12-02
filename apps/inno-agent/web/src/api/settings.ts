@@ -194,6 +194,32 @@ export async function saveMarkdownSettings(mathSingleDollar: boolean): Promise<I
 	});
 }
 
+export async function saveHomeShortcuts(cards: Array<{ key: string; size: "standard" | "wide" }>): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/home-shortcuts", {
+		method: "PUT",
+		body: JSON.stringify({ cards }),
+	});
+}
+
+export async function saveRecentFiles(
+	recentFiles: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>,
+): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/recent-files", {
+		method: "PUT",
+		body: JSON.stringify({ recentFiles }),
+	});
+}
+
+export async function saveSidebarState(patch: {
+	collapsedGroups?: string[];
+	collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
+}): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/sidebar-state", {
+		method: "PUT",
+		body: JSON.stringify(patch),
+	});
+}
+
 export async function feishuQrRegister(): Promise<{ deviceCode: string; qrUrl: string; expiresIn: number; interval: number }> {
 	return apiFetch<{ deviceCode: string; qrUrl: string; expiresIn: number; interval: number }>("/api/channels/feishu/qr-register", {
 		method: "POST",

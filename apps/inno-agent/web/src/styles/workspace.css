@@ -415,6 +415,19 @@
 	padding-block-end: var(--inno-scroll-bottom-fade-size);
 }
 
+/* react-arborist sets inline `min-width: max-content` on every `[role="treeitem"]`
+   row (row-container.tsx), which defeats FileName's ellipsis truncation and makes
+   react-window's `overflow: auto` outer list render a horizontal scrollbar whenever
+   a filename + size exceeds the pane width. Constrain rows to the viewport width so
+   filenames truncate cleanly and suppress horizontal scrolling. */
+.inno-workspace-tree-pane [role="treeitem"] {
+	min-width: 0 !important;
+}
+
+.inno-workspace-tree-pane [role="tree"] > div {
+	overflow-x: hidden !important;
+}
+
 .inno-sidebar-file-row {
 	display: flex;
 	height: 100%;

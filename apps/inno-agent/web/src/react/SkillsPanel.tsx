@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps } from "react-arborist";
-import { RefreshCw, Upload, Trash2, ChevronLeft, File, FileText, FileType, Folder, FolderOpen, Globe, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Check, FileCode2, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, MessageSquarePlus } from "lucide-react";
+import { RefreshCw, Upload, Trash2, ChevronLeft, ChevronRight, File, FileText, FileType, Folder, FolderOpen, Globe, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Check, FileCode2, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, MessageSquarePlus, EyeOff } from "lucide-react";
 import { skillsStore } from "../stores/skills-store.js";
 import { appStore } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
@@ -28,7 +28,9 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	IconButton,
+	Input,
 	pushNotice,
+	RollingLabel,
 	Skeleton,
 	Switch,
 	TabPanel,
@@ -39,7 +41,9 @@ import {
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
 } from "./ui/index.js";
-import { InstalledSkillRow, LibrarySkillRow, SkillCategoryIcon, tileToneFor } from "./skills/SkillRow.js";
+import { InstalledSkillRow, LibrarySkillRow } from "./skills/SkillRow.js";
+import { SkillBadge } from "./skills/SkillGlyph.js";
+import { FeaturedSkillsShowcase } from "./skills/FeaturedSkillsShowcase.js";
 import { stripSkillFrontmatter } from "../utils/skill-markdown.js";
 import { SkillDetailModal } from "./skills/SkillDetailModal.js";
 import { SkillScenarioModal } from "./skills/SkillScenarioModal.js";
@@ -288,7 +292,6 @@ function SkillDetail({
 	const friendlyName = getFriendlySkillName(skill.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language, displayCopy) || t("skills.noDescription");
 	const category = skill.category ?? "";
-	const tone = tileToneFor(category);
 	const treeContainerRef = useRef<HTMLDivElement>(null);
 	const [treeHeight, setTreeHeight] = useState(400);
 	const [treeWidth, setTreeWidth] = useState(220);
@@ -355,12 +358,7 @@ function SkillDetail({
 					>
 						<ChevronLeft size={16} />
 					</IconButton>
-					<span
-						className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-						style={{ background: tone.bg, color: tone.fg }}
-					>
-						<SkillCategoryIcon category={category} size={18} />
-					</span>
+					<SkillBadge name={skill.name} category={category} size="md" />
 					<div className="min-w-0 flex-1">
 						<div className="truncate text-base font-semibold text-[var(--inno-text)]" title={skill.name}>
 							{friendlyName}
@@ -423,7 +421,6 @@ function SkillDetail({
 								data={arboristData}
 								width={treeWidth}
 								height={treeHeight}
-								dndManager={dndManager}
 								indent={16}
 								rowHeight={30}
 								openByDefault
@@ -452,6 +449,52 @@ function SkillDetail({
 type SkillsTab = "mine" | "library";
 type LibrarySort = "default" | "name";
 
+const ALL_VIEW_GROUP_LIMIT = 6;
+const FEATURED_COUNT = 3;
+
+function shuffleArray<T>(items: T[]): T[] {
+	const copy = [...items];
+	for (let i = copy.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[copy[i], copy[j]] = [copy[j], copy[i]];
+	}
+	return copy;
+}
+
+/**
+ * Picks 3 featured skill names, preferring items from distinct categories
+ * and avoiding the previous batch when shuffling.
+ */
+function pickFeaturedNames(library: SkillLibraryItem[], exclude: Set<string>, randomize: boolean): string[] {
+	if (library.length < 6) return [];
+	const candidates = library.filter((item) => !exclude.has(item.name));
+	const primaryPool = randomize ? shuffleArray(candidates) : candidates;
+	const fallbackPool = randomize ? shuffleArray(library) : library;
+
+	const picked: SkillLibraryItem[] = [];
+	const usedNames = new Set<string>();
+	const usedCategories = new Set<string>();
+
+	const takePass = (pool: SkillLibraryItem[], requireDistinctCategory: boolean) => {
+		for (const item of pool) {
+			if (picked.length >= FEATURED_COUNT) return;
+			if (usedNames.has(item.name)) continue;
+			const cat = item.category?.trim() ?? "";
+			if (requireDistinctCategory && usedCategories.has(cat)) continue;
+			picked.push(item);
+			usedNames.add(item.name);
+			usedCategories.add(cat);
+		}
+	};
+
+	takePass(primaryPool, true);
+	takePass(primaryPool, false);
+	takePass(fallbackPool, true);
+	takePass(fallbackPool, false);
+
+	return picked.map((item) => item.name);
+}
+
 export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 	const { t, i18n } = useTranslation();
 	const uploadRef = useRef<HTMLInputElement | null>(null);
@@ -469,11 +512,14 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 		importing: skillsStore.importing,
 		notice: skillsStore.notice,
 	}));
-	const [tab, setTab] = useState<SkillsTab>("mine");
+	// Default to the first tab ("library") so opening the Skills Warehouse lands on the library instead of "My Skills".
+	const [tab, setTab] = useState<SkillsTab>("library");
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
 	const [librarySort, setLibrarySort] = useState<LibrarySort>("default");
+	const [hideInstalled, setHideInstalled] = useState(false);
+	const [featuredNames, setFeaturedNames] = useState<string[]>([]);
 	const [isStartingGenerator, setIsStartingGenerator] = useState(false);
 	const [previewInstalledName, setPreviewInstalledName] = useState<string | null>(null);
 	const [previewLibraryName, setPreviewLibraryName] = useState<string | null>(null);
@@ -491,6 +537,19 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 	useEffect(() => {
 		if (searchOpen) searchInputRef.current?.focus();
 	}, [searchOpen]);
+
+	useEffect(() => {
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+			const target = event.target as HTMLElement | null;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+			event.preventDefault();
+			setSearchOpen(true);
+			requestAnimationFrame(() => searchInputRef.current?.focus());
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, []);
 
 	useEffect(() => {
 		if (!state.notice) return;
@@ -540,21 +599,59 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 	const scenarioSkill = scenarioSkillName ? state.skills.find((s) => s.name === scenarioSkillName) ?? null : null;
 	const pendingDeleteSkill = pendingDeleteName ? state.skills.find((s) => s.name === pendingDeleteName) ?? null : null;
 
+	const installedNames = useMemo(() => new Set(state.skills.map((s) => s.name)), [state.skills]);
+	const hasInstalledInLibrary = useMemo(() => state.library.some((item) => item.installed), [state.library]);
+
+	useEffect(() => {
+		if (state.library.length < 6) {
+			setFeaturedNames([]);
+			return;
+		}
+		setFeaturedNames((prev) => {
+			const available = new Set(state.library.map((item) => item.name));
+			const validPrev = prev.filter((name) => available.has(name));
+			if (validPrev.length === FEATURED_COUNT) return prev;
+			return pickFeaturedNames(state.library, new Set(), false);
+		});
+	}, [state.library]);
+
+	const featuredEntries = useMemo(() => {
+		if (featuredNames.length < FEATURED_COUNT) return [];
+		const byName = new Map(state.library.map((item) => [item.name, item]));
+		const uncategorized = t("skills.uncategorized");
+		return featuredNames
+			.map((name) => byName.get(name))
+			.filter((item): item is SkillLibraryItem => Boolean(item))
+			.map((item) => {
+				const cat = item.category?.trim() || uncategorized;
+				return {
+					item,
+					category: cat,
+					categoryLabel: cat === uncategorized ? cat : t(`categories.${cat}`, cat),
+				};
+			});
+	}, [featuredNames, state.library, t]);
+
+	function handleShuffleFeatured() {
+		setFeaturedNames((prev) => pickFeaturedNames(state.library, new Set(prev), true));
+	}
+
 	const uncategorizedLabel = t("skills.uncategorized");
 	const sourceItems = useMemo<(SkillInfo | SkillLibraryItem)[]>(() => {
 		if (tab === "library") {
+			const filtered = hideInstalled ? state.library.filter((item) => !item.installed) : state.library;
 			if (librarySort === "name") {
-				return [...state.library].sort((a, b) =>
+				return [...filtered].sort((a, b) =>
 					getFriendlySkillName(a.name, i18n.language, state.displayCopies[a.name]).localeCompare(
 						getFriendlySkillName(b.name, i18n.language, state.displayCopies[b.name]),
 						i18n.language,
 					),
 				);
 			}
-			return state.library;
+			return filtered;
 		}
 		return state.skills;
-	}, [tab, state.skills, state.library, librarySort, i18n.language, state.displayCopies]);
+	}, [tab, state.skills, state.library, librarySort, hideInstalled, i18n.language, state.displayCopies]);
 
 	const groups = useMemo(
 		() => groupByCategory(
@@ -661,9 +758,7 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 					>
 						{(["library", "mine"] as SkillsTab[]).map((key) => {
 							const active = tab === key;
-							const label = key === "mine" && state.skills.length > 0
-								? `${t(`skills.tabs.${key}`)} ${state.skills.length}`
-								: t(`skills.tabs.${key}`);
+							const showMineCount = key === "mine" && state.skills.length > 0;
 							return (
 								<button
 									key={key}
@@ -673,15 +768,78 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 									aria-selected={active}
 									aria-controls="skills-source-panel"
 									onClick={() => switchTab(key)}
-									className={workbenchPageTabClass(active)}
+									className={`${workbenchPageTabClass(active)} inline-flex items-center gap-1.5`}
 								>
-									{label}
+									<span>{t(`skills.tabs.${key}`)}</span>
+									{showMineCount ? (
+										<RollingLabel
+											label={String(state.skills.length)}
+											className="text-sm font-medium text-[var(--inno-text-subtle)] tabular-nums"
+										/>
+									) : null}
 								</button>
 							);
 						})}
 					</div>
 
 					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
+						<div className="flex items-center">
+							<div
+								className={`${WORKBENCH_PAGE_SEARCH_CLASS} mr-0 w-[220px] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)] ${
+									searchOpen ? "flex" : "hidden sm:flex"
+								}`}
+							>
+								<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+								<Input
+									ref={searchInputRef}
+									type="text"
+									variant="bare"
+									size="sm"
+									value={query}
+									onChange={(e) => setQuery(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Escape") {
+											if (query) setQuery("");
+											else {
+												setSearchOpen(false);
+												searchInputRef.current?.blur();
+											}
+										}
+									}}
+									placeholder={t("skills.searchPlaceholder")}
+									aria-label={t("skills.searchPlaceholder", "搜索技能")}
+									className="h-full min-w-0 flex-1 text-xs"
+								/>
+								{query ? (
+									<IconButton
+										size="compact"
+										aria-label={t("common.clear", "Clear")}
+										title={t("common.clear", "Clear")}
+										onClick={() => setQuery("")}
+									>
+										<X size={12} />
+									</IconButton>
+								) : (
+									<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
+										/
+									</kbd>
+								)}
+							</div>
+							{!searchOpen ? (
+								<span className="sm:hidden">
+									<IconButton
+										size="sm"
+										shape="pill"
+										aria-label={t("skills.searchPlaceholder", "搜索技能")}
+										title={t("skills.searchPlaceholder", "搜索技能")}
+										onClick={() => setSearchOpen(true)}
+									>
+										<Search size={15} />
+									</IconButton>
+								</span>
+							) : null}
+						</div>
+
 						<IconButton
 							size="sm"
 							shape="pill"
@@ -691,43 +849,6 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 						>
 							<RefreshCw size={15} />
 						</IconButton>
-
-						<div className="flex items-center">
-							{searchOpen ? (
-								<div className={WORKBENCH_PAGE_SEARCH_CLASS}>
-									<input
-										ref={searchInputRef}
-										type="text"
-										value={query}
-										onChange={(e) => setQuery(e.target.value)}
-										placeholder={t("skills.searchPlaceholder")}
-										className="min-w-0 flex-1 bg-transparent text-xs text-[var(--inno-text)] placeholder:text-[var(--inno-text-subtle)] focus:outline-none"
-									/>
-									{query ? (
-										<IconButton
-											size="compact"
-											aria-label={t("common.clear", "Clear")}
-											title={t("common.clear", "Clear")}
-											onClick={() => setQuery("")}
-										>
-											<X size={12} />
-										</IconButton>
-									) : null}
-								</div>
-							) : null}
-							<IconButton
-								size="sm"
-								shape="pill"
-								aria-label={t("skills.searchPlaceholder", "搜索技能")}
-								title={t("skills.searchPlaceholder", "搜索技能")}
-								onClick={() => {
-									if (searchOpen && !query) setSearchOpen(false);
-									else setSearchOpen(true);
-								}}
-							>
-								<Search size={15} />
-							</IconButton>
-						</div>
 
 						<input ref={uploadRef} type="file" className="hidden" accept=".zip,application/zip,.md,text/markdown,text/plain" onChange={handleUpload} />
 
@@ -779,46 +900,67 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 					id="skills-source-panel"
 					labelledBy={`skills-source-tab-${tab}`}
 				>
-					{/* Category filter pills + sort pill */}
-					{groups.length > 1 || categoryFilter ? (
+					{/* Category filter pills + right filter/sort controls */}
+					{groups.length > 1 || categoryFilter || (isLibraryTab && hasInstalledInLibrary) ? (
 						<div className="mb-5 flex flex-wrap items-center justify-between gap-2 py-1">
-							<div className="flex flex-wrap items-center gap-1">
-								<Button
-									variant={categoryFilter === null ? "secondary" : "ghost"}
-									size="xs"
-									shape="pill"
-									className={`shrink-0 ${categoryFilter === null ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
-									aria-pressed={categoryFilter === null}
-									onClick={() => setCategoryFilter(null)}
-								>
-									{t("skills.filterAll")}
-								</Button>
-								{groups.map(([cat]) => (
-									<Button
-										key={cat}
-										variant={categoryFilter === cat ? "secondary" : "ghost"}
-										size="xs"
-										shape="pill"
-										className={`shrink-0 ${categoryFilter === cat ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
-										aria-pressed={categoryFilter === cat}
-										onClick={() => setCategoryFilter(cat)}
-									>
-										{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}
-									</Button>
-								))}
+							<div className="flex flex-wrap items-center gap-1.5">
+								{groups.length > 1 || categoryFilter ? (
+									<>
+										<Button
+											variant={categoryFilter === null ? "secondary" : "ghost"}
+											size="xs"
+											shape="pill"
+											className={`shrink-0 ${categoryFilter === null ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+											aria-pressed={categoryFilter === null}
+											onClick={() => setCategoryFilter(null)}
+										>
+											<span>{t("skills.filterAll")}</span>
+											<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{totalMatched}</span>
+										</Button>
+										{groups.map(([cat, catItems]) => (
+											<Button
+												key={cat}
+												variant={categoryFilter === cat ? "secondary" : "ghost"}
+												size="xs"
+												shape="pill"
+												className={`shrink-0 ${categoryFilter === cat ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+												aria-pressed={categoryFilter === cat}
+												onClick={() => setCategoryFilter(cat)}
+											>
+												<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
+												<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{catItems.length}</span>
+											</Button>
+										))}
+									</>
+								) : null}
 							</div>
 
 							{isLibraryTab ? (
-								<Button
-									variant="secondary"
-									size="xs"
-									shape="pill"
-									className="shrink-0"
-									onClick={() => setLibrarySort((prev) => (prev === "default" ? "name" : "default"))}
-								>
-									<ArrowUpDown size={12} />
-									<span>{librarySort === "default" ? t("skills.sortDefault", "默认") : t("skills.sortName", "名称")}</span>
-								</Button>
+								<div className="flex shrink-0 items-center gap-1.5">
+									{hasInstalledInLibrary ? (
+										<Button
+											variant={hideInstalled ? "secondary" : "ghost"}
+											size="xs"
+											shape="pill"
+											className={`shrink-0 ${hideInstalled ? "!font-medium text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+											aria-pressed={hideInstalled}
+											onClick={() => setHideInstalled((prev) => !prev)}
+										>
+											<EyeOff size={12} />
+											<span>{t("skills.hideInstalled", "隐藏已安装")}</span>
+										</Button>
+									) : null}
+									<Button
+										variant="secondary"
+										size="xs"
+										shape="pill"
+										className="shrink-0"
+										onClick={() => setLibrarySort((prev) => (prev === "default" ? "name" : "default"))}
+									>
+										<ArrowUpDown size={12} />
+										<span>{librarySort === "default" ? t("skills.sortDefault", "默认") : t("skills.sortName", "名称")}</span>
+									</Button>
+								</div>
 							) : null}
 						</div>
 					) : null}
@@ -833,13 +975,14 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 					{(isLibraryTab ? state.isLoadingLibrary : state.isLoading) ? (
 						<div className="space-y-4" role="status" aria-busy="true">
 							<Skeleton className="h-3.5 w-20" />
-							<div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+							<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 								{Array.from({ length: 6 }).map((_, index) => (
-									<div key={index} className="flex items-center gap-3.5 rounded-xl px-2 py-2.5">
-										<Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+									<div key={index} className="flex items-start gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-3.5">
+										<Skeleton className="mt-0.5 h-9 w-9 shrink-0 rounded-lg" />
 										<div className="min-w-0 flex-1 space-y-2">
-											<Skeleton className="h-4 w-36" />
-											<Skeleton className="h-3 w-5/6" />
+											<Skeleton className="h-4 w-32" />
+											<Skeleton className="h-3 w-full" />
+											<Skeleton className="h-3 w-2/3" />
 										</div>
 									</div>
 								))}
@@ -861,41 +1004,76 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 					) : totalMatched === 0 ? (
 						<div className="py-16 text-center text-sm text-[var(--inno-text-muted)]">{t("skills.noResults")}</div>
 					) : (
-						visibleGroups.map(([category, items]) => (
-							<div key={category} className="mb-7">
-								<div className="mb-2 mt-1 flex items-baseline gap-2 px-1">
-									<span className="text-xs font-medium text-[var(--inno-text-subtle)]">
-										{category === uncategorizedLabel ? category : t(`categories.${category}`, category)}
-									</span>
-									<span className="text-xs text-[var(--inno-text-subtle)]">· {items.length}</span>
-								</div>
-								<div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-1 md:grid-cols-2">
-									{isLibraryTab
-										? (items as SkillLibraryItem[]).map((item) => (
-												<LibrarySkillRow
-													key={item.name}
-													item={item}
-													displayCopy={state.displayCopies[item.name]}
-													category={category}
-													isImporting={state.importing.has(item.name)}
-													onOpen={() => setPreviewLibraryName(item.name)}
-													onImport={() => void skillsStore.importFromLibrary(item.name)}
-												/>
-											))
-										: (items as SkillInfo[]).map((skill) => (
-												<InstalledSkillRow
-													key={skill.name}
-													skill={skill}
-													displayCopy={state.displayCopies[skill.name]}
-													category={category}
-													onOpen={() => setPreviewInstalledName(skill.name)}
-													onUse={() => setScenarioSkillName(skill.name)}
-													onRemove={() => setPendingDeleteName(skill.name)}
-												/>
-											))}
-								</div>
-							</div>
-						))
+						<>
+							{isLibraryTab && categoryFilter === null && !query.trim() && !hideInstalled && featuredEntries.length === FEATURED_COUNT ? (
+								<FeaturedSkillsShowcase
+									entries={featuredEntries}
+									displayCopies={state.displayCopies}
+									importing={state.importing}
+									installedNames={installedNames}
+									canShuffle={state.library.length > FEATURED_COUNT}
+									onShuffle={handleShuffleFeatured}
+									onOpen={(name) => setPreviewLibraryName(name)}
+									onImport={(name) => void skillsStore.importFromLibrary(name)}
+									onUse={(name) => setScenarioSkillName(name)}
+								/>
+							) : null}
+
+							{visibleGroups.map(([category, items]) => {
+								const canCollapse = categoryFilter === null && !query.trim() && items.length > ALL_VIEW_GROUP_LIMIT;
+								const displayedItems = canCollapse ? items.slice(0, ALL_VIEW_GROUP_LIMIT) : items;
+								return (
+									<div key={category} className="mb-7">
+										<div className="mb-2.5 mt-1 flex items-center justify-between gap-2 px-0.5">
+											<div className="flex items-baseline gap-2">
+												<span className="text-xs font-medium text-[var(--inno-text-subtle)]">
+													{category === uncategorizedLabel ? category : t(`categories.${category}`, category)}
+												</span>
+												<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">· {items.length}</span>
+											</div>
+											{canCollapse ? (
+												<Button
+													variant="ghost"
+													size="compact"
+													shape="pill"
+													className="text-xs font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+													onClick={() => setCategoryFilter(category)}
+												>
+													<span>{t("skills.viewAllInCategory", { count: items.length, defaultValue: `查看全部 ${items.length} 项` })}</span>
+													<ChevronRight size={13} />
+												</Button>
+											) : null}
+										</div>
+										<div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
+											{isLibraryTab
+												? (displayedItems as SkillLibraryItem[]).map((item) => (
+														<LibrarySkillRow
+															key={item.name}
+															item={item}
+															displayCopy={state.displayCopies[item.name]}
+															category={category}
+															isImporting={state.importing.has(item.name)}
+															onOpen={() => setPreviewLibraryName(item.name)}
+															onImport={() => void skillsStore.importFromLibrary(item.name)}
+															onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
+														/>
+													))
+												: (displayedItems as SkillInfo[]).map((skill) => (
+														<InstalledSkillRow
+															key={skill.name}
+															skill={skill}
+															displayCopy={state.displayCopies[skill.name]}
+															category={category}
+															onOpen={() => setPreviewInstalledName(skill.name)}
+															onUse={() => setScenarioSkillName(skill.name)}
+															onRemove={() => setPendingDeleteName(skill.name)}
+														/>
+													))}
+										</div>
+									</div>
+								);
+							})}
+						</>
 					)}
 				</TabPanel>
 			</div>

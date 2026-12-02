@@ -237,8 +237,11 @@ export class CheckInStore {
 		const completedCount = occurrences.filter((occurrence) => occurrence.status === "success").length;
 		const skippedCount = occurrences.filter((occurrence) => occurrence.status === "skipped").length;
 		const failedCount = occurrences.filter((occurrence) => occurrence.status === "error").length;
-		const remainingCount = occurrences.length - completedCount - skippedCount;
-		const dayStatus: CheckInDayStatus = occurrences.length === 0
+		const requiredCount = occurrences.length - skippedCount;
+		const remainingCount = requiredCount - completedCount;
+		// When every planned slot today was skipped (requiredCount === 0), the
+		// day has no completed learning work and must not be marked checked-in.
+		const dayStatus: CheckInDayStatus = occurrences.length === 0 || requiredCount === 0
 			? "no_tasks"
 			: remainingCount === 0
 				? "completed"
@@ -263,6 +266,13 @@ export class CheckInStore {
 				records = [...records.filter((record) => record.date !== plan.today), todayRecord];
 				writeJson(this.filePath, records);
 			}
+		} else if (todayRecord && todayRecord.completedOccurrenceIds.length > 0) {
+			// Task-driven check-in for today became invalidated (e.g. a new learning
+			// job was added today); remove the stale persisted record so it cannot
+			// resurface as a completed day after midnight.
+			records = records.filter((record) => record.date !== plan.today);
+			todayRecord = undefined;
+			writeJson(this.filePath, records);
 		}
 
 		const validDates = records
@@ -295,26 +305,51 @@ export class CheckInStore {
 	}
 
 	private claimedOccurrences = new Set<string>();
+	/** Short-lived handoff locks from POST /api/checkins/claim until the stream starts. */
+	private reservedOccurrences = new Map<string, number>();
+
+	private pruneExpiredReservations(nowMs: number = Date.now()): void {
+		for (const [id, expiresAt] of this.reservedOccurrences) {
+			if (expiresAt <= nowMs) this.reservedOccurrences.delete(id);
+		}
+	}
+
+	/**
+	 * Hold a short-lived handoff lock after cancelling the deferred timer so
+	 * the 5s scheduler tick cannot re-arm the same slot while the client
+	 * creates its conversation and opens the run stream.
+	 */
+	reserveOccurrence(occurrenceId: string, ttlMs = 30_000): boolean {
+		const nowMs = Date.now();
+		this.pruneExpiredReservations(nowMs);
+		if (this.claimedOccurrences.has(occurrenceId)) return false;
+		if (this.reservedOccurrences.has(occurrenceId)) return false;
+		this.reservedOccurrences.set(occurrenceId, nowMs + ttlMs);
+		return true;
+	}
 
 	/**
 	 * Reserve a slot for execution so cron re-fires, the deferred
 	 * auto-execution and manual starts cannot double-run the same slot.
-	 * The claim is held while the run is in flight (and after it succeeded —
-	 * a fulfilled slot never re-runs); a failed attempt releases it so the
-	 * user can retry from the check-in card.
+	 * A short-lived handoff reservation from /api/checkins/claim is promoted
+	 * to an active execution claim here.
 	 */
 	claimOccurrence(occurrenceId: string): boolean {
+		this.pruneExpiredReservations();
 		if (this.claimedOccurrences.has(occurrenceId)) return false;
+		this.reservedOccurrences.delete(occurrenceId);
 		this.claimedOccurrences.add(occurrenceId);
 		return true;
 	}
 
 	releaseOccurrenceClaim(occurrenceId: string): void {
 		this.claimedOccurrences.delete(occurrenceId);
+		this.reservedOccurrences.delete(occurrenceId);
 	}
 
 	isOccurrenceClaimed(occurrenceId: string): boolean {
-		return this.claimedOccurrences.has(occurrenceId);
+		this.pruneExpiredReservations();
+		return this.claimedOccurrences.has(occurrenceId) || this.reservedOccurrences.has(occurrenceId);
 	}
 
 	/**

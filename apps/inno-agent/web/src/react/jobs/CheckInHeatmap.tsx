@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { CheckInHistoryDay } from "../../types/checkins.js";
+import { Tooltip } from "../ui/index.js";
 
 export type CheckInRange = "7d" | "30d" | "1y";
 export type CheckInFilterMode = "all" | "checkin";
@@ -36,15 +37,42 @@ function formatDateKey(date: Date): string {
 	return `${y}-${m}-${d}`;
 }
 
-function computeLevel(day: CheckInHistoryDay | undefined, mode: CheckInFilterMode, isToday: boolean): 0 | 1 | 2 | 3 | 4 {
+function computeLevel(day: CheckInHistoryDay | undefined, mode: CheckInFilterMode): 0 | 1 | 2 | 3 | 4 {
 	if (!day) return 0;
-	if (mode === "checkin" && !day.checkedIn && !isToday) return 0;
+	if (mode === "checkin" && !day.checkedIn) return 0;
 	const count = day.completedCount;
 	if (count <= 0) return 0;
 	if (day.checkedIn && count >= 3) return 4;
 	if (day.checkedIn && count >= 2) return 3;
 	if (count >= 2) return 2;
 	return 1;
+}
+
+function formatCellTooltip(cell: GridCell, today: string): { label: string; description: string } {
+	const isToday = cell.key === today;
+	const label = isToday ? `${cell.key}（今天）` : cell.key;
+	const count = cell.day?.completedCount ?? 0;
+	const total = cell.day?.totalCount ?? 0;
+	const checkedIn = Boolean(cell.day?.checkedIn);
+	if (checkedIn) {
+		return {
+			label,
+			description: total > 0 ? `已打卡 · 完成 ${count}/${total} 项` : "已打卡",
+		};
+	}
+	if (isToday) {
+		return {
+			label,
+			description: total > 0 ? `进行中 · 已完成 ${count}/${total} 项` : "今日暂无必做学习任务",
+		};
+	}
+	if (count > 0) {
+		return {
+			label,
+			description: total > 0 ? `部分完成 · ${count}/${total} 项` : `已完成 ${count} 次执行`,
+		};
+	}
+	return { label, description: "未打卡" };
 }
 
 function cellLevelStyle(level: 0 | 1 | 2 | 3 | 4): string {
@@ -73,11 +101,14 @@ export function CheckInHeatmap({
 	const todayDate = useMemo(() => parseDateKey(today), [today]);
 
 	const yearWeeks = useMemo(() => {
-		const yearStart = new Date(todayDate);
-		yearStart.setDate(todayDate.getDate() - 363);
-		const pad = (yearStart.getDay() + 6) % 7;
-		const gridStart = new Date(yearStart);
-		gridStart.setDate(yearStart.getDate() - pad);
+		// Anchor the right edge to the Sunday of the current week so `today` is
+		// always inside the final column instead of being clipped off when the
+		// week starts mid-window.
+		const todayWeekdayOffset = (todayDate.getDay() + 6) % 7; // Mon=0 .. Sun=6
+		const currentWeekMonday = new Date(todayDate);
+		currentWeekMonday.setDate(todayDate.getDate() - todayWeekdayOffset);
+		const gridStart = new Date(currentWeekMonday);
+		gridStart.setDate(currentWeekMonday.getDate() - 51 * 7);
 
 		const weeks: GridCell[][] = [];
 		for (let w = 0; w < 52; w++) {
@@ -93,7 +124,7 @@ export function CheckInHeatmap({
 					date: cur,
 					isFuture,
 					day,
-					level: isFuture ? 0 : computeLevel(day, mode, key === today),
+					level: isFuture ? 0 : computeLevel(day, mode),
 				});
 			}
 			weeks.push(col);
@@ -116,7 +147,7 @@ export function CheckInHeatmap({
 				date: cur,
 				isFuture: false,
 				day,
-				level: computeLevel(day, mode, key === today),
+				level: computeLevel(day, mode),
 			});
 		}
 		return cells;
@@ -134,7 +165,7 @@ export function CheckInHeatmap({
 				date: cur,
 				isFuture: false,
 				day,
-				level: computeLevel(day, mode, key === today),
+				level: computeLevel(day, mode),
 			});
 		}
 		return cells;
@@ -147,9 +178,10 @@ export function CheckInHeatmap({
 					const isSelected = cell.key === selectedDate;
 					const isToday = cell.key === today;
 					const count = cell.day?.completedCount ?? 0;
+					const total = cell.day?.totalCount ?? 0;
 					const checkedIn = Boolean(cell.day?.checkedIn);
 					const statusLabel = isToday
-						? checkedIn ? "已打卡" : "进行中"
+						? checkedIn ? "已打卡" : total === 0 ? "无任务" : "进行中"
 						: checkedIn ? "已打卡" : count > 0 ? "部分完成" : "未打卡";
 
 					return (
@@ -200,20 +232,22 @@ export function CheckInHeatmap({
 						const count = cell.day?.completedCount ?? 0;
 						const onDarkFill = cell.level >= 3;
 
+						const tip = formatCellTooltip(cell, today);
 						return (
-							<button
-								key={cell.key}
-								type="button"
-								onClick={() => onSelectDate(cell.key)}
-								className={`flex h-10 cursor-pointer items-center justify-between rounded-lg px-2 text-xs transition-colors ${cellLevelStyle(cell.level)} ${
-									isSelected ? "ring-1.5 ring-[var(--inno-accent)] ring-offset-1 ring-offset-[var(--inno-surface)]" : ""
-								} ${onDarkFill ? "text-white" : "text-[var(--inno-text)]"}`}
-							>
-								<span className="font-medium tabular-nums">
-									{isToday ? "今天" : `${cell.date.getMonth() + 1}/${cell.date.getDate()}`}
-								</span>
-								{count > 0 ? <span className="tabular-nums opacity-85">{count}次</span> : null}
-							</button>
+							<Tooltip key={cell.key} label={tip.label} description={tip.description} side="top">
+								<button
+									type="button"
+									onClick={() => onSelectDate(cell.key)}
+									className={`flex h-10 cursor-pointer items-center justify-between rounded-lg px-2 text-xs transition-colors ${cellLevelStyle(cell.level)} ${
+										isSelected ? "ring-1.5 ring-[var(--inno-accent)] ring-offset-1 ring-offset-[var(--inno-surface)]" : ""
+									} ${onDarkFill ? "text-white" : "text-[var(--inno-text)]"}`}
+								>
+									<span className="font-medium tabular-nums">
+										{isToday ? "今天" : `${cell.date.getMonth() + 1}/${cell.date.getDate()}`}
+									</span>
+									{count > 0 ? <span className="tabular-nums opacity-85">{count}次</span> : null}
+								</button>
+							</Tooltip>
 						);
 					})}
 				</div>
@@ -231,18 +265,29 @@ export function CheckInHeatmap({
 						<div key={wIdx} className="flex flex-col gap-[3px]">
 							{col.map((cell) => {
 								const isSelected = cell.key === selectedDate;
-								const count = cell.day?.completedCount ?? 0;
+								if (cell.isFuture) {
+									return (
+										<button
+											key={cell.key}
+											type="button"
+											disabled
+											aria-label={cell.key}
+											className={`aspect-square w-full rounded-[3px] transition-opacity ${cellLevelStyle(cell.level)} cursor-default opacity-35`}
+										/>
+									);
+								}
+								const tip = formatCellTooltip(cell, today);
 								return (
-									<button
-										key={cell.key}
-										type="button"
-										disabled={cell.isFuture}
-										title={cell.isFuture ? cell.key : `${cell.key} · ${count} 次执行`}
-										onClick={() => onSelectDate(cell.key)}
-										className={`aspect-square w-full rounded-[3px] transition-opacity ${cellLevelStyle(cell.level)} ${
-											cell.isFuture ? "cursor-default opacity-35" : "cursor-pointer hover:ring-1 hover:ring-[var(--inno-text-subtle)]"
-										} ${isSelected ? "ring-1.5 ring-[var(--inno-accent)] ring-offset-1 ring-offset-[var(--inno-surface)]" : ""}`}
-									/>
+									<Tooltip key={cell.key} label={tip.label} description={tip.description} side="top">
+										<button
+											type="button"
+											aria-label={`${tip.label} ${tip.description}`}
+											onClick={() => onSelectDate(cell.key)}
+											className={`aspect-square w-full rounded-[3px] transition-opacity ${cellLevelStyle(cell.level)} cursor-pointer hover:ring-1 hover:ring-[var(--inno-text-subtle)] ${
+												isSelected ? "ring-1.5 ring-[var(--inno-accent)] ring-offset-1 ring-offset-[var(--inno-surface)]" : ""
+											}`}
+										/>
+									</Tooltip>
 								);
 							})}
 						</div>

@@ -3,10 +3,13 @@ import { chatStore } from "../../stores/chat-store.js";
 import { jobsStore } from "../../stores/jobs-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
+import { workspacesStore } from "../../stores/workspaces-store.js";
+import { pushNotice } from "../ui/index.js";
+import type { TFunction } from "i18next";
 import { getCheckInStatus } from "../../api/checkins.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
+type Translate = TFunction | ((key: string, vars?: Record<string, unknown>) => string);
 
 /** True when today's plan already settled this slot (success or skipped). */
 async function isSlotSettled(jobId: string, occurrenceId: string): Promise<boolean> {
@@ -36,7 +39,27 @@ export async function findJobById(jobId: string): Promise<ScheduledJob | undefin
  * keeping the finalized timeline and the composer unlocked the whole time.
  */
 export async function runJobInConversation(job: ScheduledJob, t: Translate, occurrenceId?: string): Promise<void> {
+	let targetSessionId: string | null = null;
 	try {
+		// Validate explicit workspace binding BEFORE creating any session or
+		// switching pages so a deleted workspace surfaces a clear error toast.
+		const configuredWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
+		if (configuredWorkspaceId) {
+			if (!workspacesStore.hasLoaded) {
+				await workspacesStore.load();
+			}
+			if (!workspacesStore.getById(configuredWorkspaceId)) {
+				pushNotice({
+					id: `job-missing-workspace:${job.id}`,
+					tone: "danger",
+					title: `无法执行「${job.name}」`,
+					description: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。",
+					duration: 5000,
+				});
+				return;
+			}
+		}
+
 		// Slot-bound run: if today's plan already settled this slot, do nothing
 		// at all — no conversation, no bubble, no result message.
 		if (occurrenceId) {
@@ -44,9 +67,10 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			if (settled) return;
 		}
 		const preselectedWorkspaceId = sessionsStore.preselectedWorkspaceId;
-		const workspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
+		const fallbackWorkspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
+		const workspaceId = configuredWorkspaceId || fallbackWorkspaceId;
 		await sessionsStore.createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
-		const targetSessionId = sessionsStore.currentSessionId;
+		targetSessionId = sessionsStore.currentSessionId;
 		if (!targetSessionId) throw new Error(t("jobs.errors.sessionCreateFailed"));
 		// The jobs page is a separate app route. Selecting the new session is
 		// not enough to render its conversation, so return to ChatCenter before
@@ -96,10 +120,28 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		void sessionsStore.refresh();
 	} catch (err) {
 		const raw = err instanceof Error ? err.message : String(err);
-		// Lost the race: the server settled the slot between our pre-check and
-		// the stream start. Roll the optimistic bubble back silently.
-		if (/no longer pending|no longer available|already being handled/i.test(raw)) {
+		// Lost the race or workspace deleted server-side: roll back the optimistic
+		// bubble and delete the empty orphan session so it doesn't pollute the sidebar.
+		if (/no longer pending|no longer available|already being handled|auto-execution already started/i.test(raw)) {
 			chatStore.discardJobStream();
+			if (targetSessionId) {
+				await sessionsStore.deleteSession(targetSessionId).catch(() => {});
+			}
+			void sessionsStore.refresh();
+			return;
+		}
+		if (/工作区已不存在/.test(raw)) {
+			chatStore.discardJobStream();
+			if (targetSessionId) {
+				await sessionsStore.deleteSession(targetSessionId).catch(() => {});
+			}
+			pushNotice({
+				id: `job-missing-workspace:${job.id}`,
+				tone: "danger",
+				title: `无法执行「${job.name}」`,
+				description: raw,
+				duration: 5000,
+			});
 			void sessionsStore.refresh();
 			return;
 		}

@@ -12,6 +12,13 @@ export async function patchLearnerProfile(patch: { profile_summary?: string; pre
 	});
 }
 
+export async function generateLearnerSummary(): Promise<string> {
+	const res = await apiFetch<{ summary: string }>("/api/learner/profile/summary/generate", {
+		method: "POST",
+	});
+	return typeof res.summary === "string" ? res.summary.trim() : "";
+}
+
 export async function suggestGoalCriteria(title: string, type: LearningGoal["type"]): Promise<string[]> {
 	const res = await apiFetch<{ criteria: string[] }>("/api/learner/profile/goals/suggest-criteria", {
 		method: "POST",

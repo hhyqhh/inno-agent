@@ -7,6 +7,7 @@ import { IconButton } from "./ui/index.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
+import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { appStore } from "../stores/app-store.js";
 import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
@@ -49,7 +50,13 @@ function Layout({ desktop = true, workbench = desktop, terminal = false }: { des
 				onNewChat={vi.fn()}
 				onNavigateBack={vi.fn()}
 				onNavigateForward={vi.fn()}
-				onToggleWorkspace={() => setMode((current) => current === "collapsed" ? "half" : "collapsed")}
+				onToggleWorkspace={() => setMode((current) => {
+					if (current === "collapsed") {
+						if (workbench) ensureWorkspaceOpenSurface();
+						return "half";
+					}
+					return "collapsed";
+				})}
 				workspaceMode={mode}
 				workspaceFullLabel="workspace.full"
 				workspaceRestoreLabel="workspace.half"

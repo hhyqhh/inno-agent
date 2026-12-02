@@ -183,7 +183,8 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	async importFromLibrary(name: string) {
 		if (this.importing.has(name)) return;
-		this.importing.add(name);
+		// Replace the Set reference so useStoreSnapshot's shallow equality sees importing state changes.
+		this.importing = new Set([...this.importing, name]);
 		this.libraryError = null;
 		this.emit("change", undefined);
 		try {
@@ -196,7 +197,9 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 		} catch (err) {
 			this.libraryError = err instanceof Error ? err.message : "Failed to import skill";
 		} finally {
-			this.importing.delete(name);
+			const next = new Set(this.importing);
+			next.delete(name);
+			this.importing = next;
 			this.emit("change", undefined);
 		}
 	}

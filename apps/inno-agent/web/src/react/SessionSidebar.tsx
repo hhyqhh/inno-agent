@@ -78,6 +78,7 @@ import {
 	readWorkspaceSort,
 	SESSIONS_PAGE_SIZE,
 	SIDEBAR_LIST_MODE_STORAGE_KEY,
+	SIDEBAR_STATE_HYDRATED_EVENT,
 	WORKSPACE_CUSTOM_ORDER_STORAGE_KEY,
 	WORKSPACE_SORT_STORAGE_KEY,
 	writeCollapsedGroups,
@@ -185,6 +186,21 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 	const [sidebarListMode, setSidebarListMode] = useState<SidebarListMode>(readSidebarListMode);
 	const [hasOpenedFlatSessions, setHasOpenedFlatSessions] = useState(() => readSidebarListMode() === "sessions");
 	const [recentSectionCollapsed, setRecentSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.recent);
+	useEffect(() => {
+		const onHydrated = () => {
+			const groups = readCollapsedGroups();
+			if (groups !== null) {
+				groupExpansionInitialized.current = true;
+				setCollapsedGroups(groups);
+			}
+			const sections = readCollapsedSections();
+			setPinnedSectionCollapsed(sections.pinned);
+			setProjectSectionCollapsed(sections.projects);
+			setRecentSectionCollapsed(sections.recent);
+		};
+		window.addEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+		return () => window.removeEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+	}, []);
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const [sessionListScrolled, setSessionListScrolled] = useState(false);
@@ -1254,7 +1270,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 						: moveCustomWorkspace(group.id, customIndex + 1)}
 				/>
 				<Collapsible open={!isGroupCollapsed} duration="ui">
-					<div className="inno-sidebar-group-sessions relative pl-[19px] pr-1">
+					<div className="inno-sidebar-group-sessions relative pl-[19px]">
 						{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
 						{group.section === "projects" && group.sessions.length > visibleCount ? (
 							<button
@@ -1412,7 +1428,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 	const compactNewChatSectionSpacing = workbenchSidebar;
 	const projectSection = (
 			<section aria-label={t("sidebar.projects")}>
-			<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+			<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 				<button
 					type="button"
 					className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
@@ -1582,7 +1598,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 							{([
 								pinnedGroups.length > 0 ? (
 									<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 											<button
 												type="button"
 												className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
@@ -1616,7 +1632,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 								) : null,
 								<Fragment key="projects">{projectSection}</Fragment>,
 								<section key="recent" aria-label={t("sidebar.recent")}>
-									<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+									<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 										{recentSessions.length > 0 ? (
 											<button
 												type="button"
@@ -1664,7 +1680,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 								</section>,
 								groups.some((group) => group.section === "channels") ? (
 									<section key="channels" aria-label={t("sidebar.channels")}>
-										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
+										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 											<span className="text-sm">{t("sidebar.channels")}</span>
 										</div>
 										<div className="mt-0.5">
@@ -1741,10 +1757,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 		</Suspense>
 	);
 	const isHomePage = page === "chat" && state.isWelcome;
+	const chatLongPressHint = !isHomePage ? t("nav.chatLongPressHome") : undefined;
+	const returnHomeHint = !isHomePage ? t("nav.returnHome") : undefined;
 	const sidebarViewOptions = [
 		{
 			value: "messages" as const,
 			label: t("nav.chat"),
+			title: chatLongPressHint,
+			longPressHintTitle: returnHomeHint,
 			onLongPress: isHomePage ? undefined : forceReturnHome,
 			longPressLabel: isHomePage ? undefined : <Home size={14} strokeWidth={1.85} />,
 		},
@@ -1792,16 +1812,21 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 							ariaLabel={t("nav.sidebarViews")}
 							onValueChange={selectSidebarView}
 							onValuePreview={canPreviewChat ? previewSidebarView : undefined}
+							tooltipSide="right"
+							tooltipSideOffset={8}
+							suppressTooltip={chatPreviewOpen}
 							items={[
 								{
 									value: "messages",
 									label: <MessageSquareText size={18} strokeWidth={1.85} />,
 									longPressLabel: <Home size={18} strokeWidth={1.85} />,
 									showLongPressLabel: isHomePage,
+									title: isHomePage ? t("nav.chat") : t("nav.chatLongPressHome"),
+									longPressHintTitle: returnHomeHint,
 									ariaLabel: t("nav.chat"),
 									onLongPress: isHomePage ? undefined : forceReturnHome,
 								},
-								{ value: "files", label: <Folder size={18} strokeWidth={1.85} />, ariaLabel: t("nav.files") },
+								{ value: "files", label: <Folder size={18} strokeWidth={1.85} />, title: t("nav.files"), ariaLabel: t("nav.files") },
 							]}
 						/>
 					</div>
@@ -1923,7 +1948,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 					>
 						<div className="inno-sidebar-view">
 							<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
-								<DesktopNotebookSidebar onSelectPage={openNotebookPageFromSidebar} />
+								<DesktopNotebookSidebar visible={notebookPanelVisible} onSelectPage={openNotebookPageFromSidebar} />
 							</Suspense>
 						</div>
 					</DesktopSidebarPreview>

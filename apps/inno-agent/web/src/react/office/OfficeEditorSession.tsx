@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
 import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 import { Button, ConfirmCard, Dialog, PromptButton, Spinner } from "../ui/index.js";
@@ -93,7 +94,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
         setLeave(null);
         if (target === "tab") {
             workspaceStore.closePreview(key);
-            if (!workspaceStore.previewTabs.length) workspaceStore.openStartPage();
+            reconcileWorkspaceAfterTabRemoved();
         }
         onClose();
     };

@@ -15,6 +15,8 @@ export interface TabItem<Value extends string> {
 	onLongPress?: () => void;
 	/** Optional visual replacement shown after holding briefly (150ms) before long-press fires. */
 	longPressLabel?: ReactNode;
+	/** Optional tooltip label shown while holding past the 150ms hint threshold. */
+	longPressHintTitle?: string;
 	/** Keep `longPressLabel` visible as the resting icon so state transitions morph smoothly. */
 	showLongPressLabel?: boolean;
 	longPressMs?: number;
@@ -194,6 +196,10 @@ export type SegmentedControlProps<Value extends string> = SelectableControlProps
 	collapsed?: boolean;
 	/** Preview an option without committing navigation or a persistent selection. */
 	onValuePreview?: (value: Value) => void;
+	tooltipSide?: "top" | "right" | "bottom" | "left";
+	tooltipSideOffset?: number;
+	/** Hide resting hover tooltips (e.g. while a rail preview popover is open). */
+	suppressTooltip?: boolean;
 };
 
 /** Single-choice control with radio semantics and arrow-key selection. */
@@ -206,6 +212,9 @@ export function SegmentedControl<Value extends string>({
 	orientation = "horizontal",
 	collapsed = false,
 	onValuePreview,
+	tooltipSide,
+	tooltipSideOffset,
+	suppressTooltip = false,
 	className = "",
 }: SegmentedControlProps<Value>) {
 	const buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -312,7 +321,20 @@ export function SegmentedControl<Value extends string>({
 						) : item.label}
 					</button>
 				);
-				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title}>{option}</Tooltip> : option;
+				const tooltipLabel = isLongPressHint && item.longPressHintTitle ? item.longPressHintTitle : item.title;
+				// Keep Tooltip mounted when an option collapses so React reuses the button DOM node for exit transitions.
+				const tooltipOpen = collapsedOption
+					? false
+					: isLongPressHint && item.longPressHintTitle
+						? true
+						: suppressTooltip
+							? false
+							: undefined;
+				return tooltipLabel && !item.disabled ? (
+					<Tooltip key={item.value} label={tooltipLabel} side={tooltipSide} sideOffset={tooltipSideOffset} open={tooltipOpen}>
+						{option}
+					</Tooltip>
+				) : option;
 			})}
 		</div>
 	);

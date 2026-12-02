@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Sparkles, X } from "lucide-react";
 import { triggerDownload } from "../../api/workspace.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
@@ -349,7 +350,10 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 							size="xs"
 							title={t("preview.streamingClose", "关闭生成预览")}
 							aria-label={t("preview.streamingClose", "关闭生成预览")}
-							onClick={() => workspaceStore.clearStreamingPreview(preview.id)}
+							onClick={() => {
+								workspaceStore.clearStreamingPreview(preview.id);
+								reconcileWorkspaceAfterTabRemoved();
+							}}
 						>
 							<X size={14} />
 						</IconButton>

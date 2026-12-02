@@ -133,7 +133,7 @@ export function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
 		if (reason) return reason;
 	}
 	if (step.kind === "system" && step.summary?.trim() && isDiagnosticSummary(step.summary)) return step.title;
-	return step.titleKey ? t(step.titleKey, step.title, step.titleParams) : step.title;
+	return step.titleKey ? t(step.titleKey, step.title, step.titleParams ?? {}) : step.title;
 }
 
 export function toolSummary(step: ChatTraceStep, t: TFunction): string {

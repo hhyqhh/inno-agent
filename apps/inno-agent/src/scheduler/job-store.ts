@@ -195,6 +195,7 @@ export class JobStore {
 			cron: job.cron ?? "0 9 * * *",
 			runAt: job.runAt,
 			delivery: job.delivery,
+			workspaceId: job.workspaceId ?? undefined,
 			timezone,
 			enabled,
 			channel: job.channel,

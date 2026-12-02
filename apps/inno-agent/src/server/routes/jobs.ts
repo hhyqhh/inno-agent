@@ -10,7 +10,7 @@ import { isLearningJob, type CheckInStore } from "../../checkins/check-in-store.
 import { logger } from "../../logger.js";
 import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
-import { cancelDeferredRun, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
+import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
 
 type JobRunStreamEvent =
 	| { type: "job_state"; status: "queued" | "running" }
@@ -127,6 +127,8 @@ export interface JobsRouteContext {
 	channelRegistry: ChannelRegistry;
 	checkInStore?: CheckInStore;
 	resolveSessionPath?: (sessionId: string) => string | null;
+	/** Verify that a job's configured workspace still exists before saving or running. */
+	workspaceExists?: (workspaceId: string) => boolean;
 	/** Tag the target session as scheduler-born so the sidebar badges it. */
 	recordJobRunSession?: (sessionId: string) => void;
 	/** Abort the in-flight manual job run streaming into this session. */
@@ -179,12 +181,17 @@ export async function handleJobsRoutes(
 			json(res, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
 			return true;
 		}
+		const normalizedWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+		if (normalizedWorkspaceId && ctx.workspaceExists && !ctx.workspaceExists(normalizedWorkspaceId)) {
+			json(res, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
+			return true;
+		}
 		const runAt = reminderRunAt(scheduledDate, body, jobStore.defaultTimezone);
 		if (scheduledDate != null && !runAt) {
 			json(res, 400, { error: "A future date matching the reminder schedule is required" });
 			return true;
 		}
-		const job = jobStore.create({ ...body, runAt });
+		const job = jobStore.create({ ...body, workspaceId: normalizedWorkspaceId || undefined, runAt });
 		json(res, 201, job);
 		return true;
 	}
@@ -217,13 +224,17 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Job not found" });
 			return true;
 		}
+		if (job.workspaceId && ctx.workspaceExists && !ctx.workspaceExists(job.workspaceId)) {
+			json(res, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
+			return true;
+		}
 		const body = await readBody(req) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		if (!sessionId) {
 			json(res, 400, { error: "sessionId is required for streaming job runs" });
 			return true;
 		}
-		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
+		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		// Resolve the target session BEFORE claiming the slot: a 404 here must
 		// not leak the claim, which would wedge the occurrence (auto-exec is
 		// blocked by isOccurrenceClaimed, manual retries 409) until restart.
@@ -232,25 +243,29 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
-		if (occurrenceId) {
-			// A manual run takes over a fired-but-waiting slot: cancel its
-			// deferred auto-execution and reserve the slot so cron re-fires
-			// or another start cannot double-run it.
-			cancelDeferredRun(occurrenceId);
-			if (isDeferredExecuting(occurrenceId)) {
+		// Resolve the slot even when the caller omits occurrenceId (e.g. "Run"
+		// from the job list) so we still cancel any pending deferred timer and
+		// acquire the per-slot execution lock instead of double-running.
+		const effectiveOccurrenceId = explicitOccurrenceId
+			|| (isLearningJob(job) && ctx.checkInStore ? ctx.checkInStore.resolveOccurrence(job.id)?.occurrenceId ?? "" : "");
+		let claimedOccurrenceId = "";
+		if (effectiveOccurrenceId) {
+			cancelDeferredRun(effectiveOccurrenceId);
+			if (isDeferredExecuting(effectiveOccurrenceId)) {
 				json(res, 409, { error: "This slot's auto-execution already started." });
 				return true;
 			}
 			if (isLearningJob(job) && ctx.checkInStore) {
-				if (!ctx.checkInStore.claimOccurrence(occurrenceId)) {
+				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
 					json(res, 409, { error: "This slot is already being handled." });
 					return true;
 				}
-				if (!ctx.checkInStore.resolveOccurrence(job.id, occurrenceId)) {
-					ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
+				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
+					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
 					json(res, 409, { error: "Learning schedule slot is no longer pending." });
 					return true;
 				}
+				claimedOccurrenceId = effectiveOccurrenceId;
 			}
 		}
 		ctx.recordJobRunSession?.(sessionId);
@@ -326,7 +341,7 @@ export async function handleJobsRoutes(
 				ctx.checkInStore,
 				{
 					sessionPath,
-					occurrenceId: occurrenceId || undefined,
+					occurrenceId: effectiveOccurrenceId || undefined,
 					onEvent: (event) => {
 						const normalized = jobStreamEventFromAgent(event);
 						if (normalized && !writeJobStreamEvent(res, normalized)) disconnected = true;
@@ -336,11 +351,11 @@ export async function handleJobsRoutes(
 			logger.info({ jobId: job.id, sessionId, runId: result.runId, success: result.success }, "Manual job run stream finished");
 			// A fulfilled slot keeps its claim; a failed one is released so the
 			// check-in card can retry it.
-			if (occurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(occurrenceId);
+			if (claimedOccurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
 			if (!disconnected) writeJobStreamEvent(res, { type: "job_result", result });
 		} catch (err) {
 			logger.error({ err, jobId: job.id, sessionId }, "Manual job run stream failed");
-			if (occurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(occurrenceId);
+			if (claimedOccurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
 			if (!disconnected) {
 				writeJobStreamEvent(res, { type: "error", message: err instanceof Error ? err.message : String(err) });
 			}
@@ -359,36 +374,56 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Job not found" });
 			return true;
 		}
+		if (job.workspaceId && ctx.workspaceExists && !ctx.workspaceExists(job.workspaceId)) {
+			json(res, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
+			return true;
+		}
 		const body = await readBody(req) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
+		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		const sessionPath = sessionId ? ctx.resolveSessionPath?.(sessionId) : undefined;
 		if (sessionId && !sessionPath) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
-		if (sessionId) ctx.recordJobRunSession?.(sessionId);
-		if (occurrenceId && isLearningJob(job) && ctx.checkInStore) {
-			if (!ctx.checkInStore.claimOccurrence(occurrenceId)) {
-				json(res, 409, { error: "This slot is already being handled." });
+		const effectiveOccurrenceId = explicitOccurrenceId
+			|| (isLearningJob(job) && ctx.checkInStore ? ctx.checkInStore.resolveOccurrence(job.id)?.occurrenceId ?? "" : "");
+		let claimedOccurrenceId = "";
+		if (effectiveOccurrenceId) {
+			cancelDeferredRun(effectiveOccurrenceId);
+			if (isDeferredExecuting(effectiveOccurrenceId)) {
+				json(res, 409, { error: "This slot's auto-execution already started." });
 				return true;
 			}
-			if (!ctx.checkInStore.resolveOccurrence(job.id, occurrenceId)) {
-				ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
-				json(res, 409, { error: "Learning schedule slot is no longer pending." });
-				return true;
+			if (isLearningJob(job) && ctx.checkInStore) {
+				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
+					json(res, 409, { error: "This slot is already being handled." });
+					return true;
+				}
+				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
+					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
+					json(res, 409, { error: "Learning schedule slot is no longer pending." });
+					return true;
+				}
+				claimedOccurrenceId = effectiveOccurrenceId;
 			}
 		}
-		const result = await executeJob(
-			job,
-			jobStore,
-			channelRegistry,
-			"api",
-			ctx.checkInStore,
-			sessionPath || occurrenceId ? { sessionPath: sessionPath || undefined, occurrenceId: occurrenceId || undefined } : undefined,
-		);
-		if (occurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(occurrenceId);
-		json(res, 200, result);
+		if (sessionId) ctx.recordJobRunSession?.(sessionId);
+		try {
+			const result = await executeJob(
+				job,
+				jobStore,
+				channelRegistry,
+				"api",
+				ctx.checkInStore,
+				sessionPath || effectiveOccurrenceId ? { sessionPath: sessionPath || undefined, occurrenceId: effectiveOccurrenceId || undefined } : undefined,
+			);
+			if (claimedOccurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			json(res, 200, result);
+		} catch (err) {
+			if (claimedOccurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			throw err;
+		}
 		return true;
 	}
 
@@ -427,10 +462,21 @@ export async function handleJobsRoutes(
 			json(res, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
 			return true;
 		}
+		if ("workspaceId" in body) {
+			const normalizedWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+			if (normalizedWorkspaceId && ctx.workspaceExists && !ctx.workspaceExists(normalizedWorkspaceId)) {
+				json(res, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
+				return true;
+			}
+			patch.workspaceId = normalizedWorkspaceId || undefined;
+		}
 		const updated = jobStore.update(patchMatch.id, patch);
 		if (!updated) {
 			json(res, 404, { error: "Job not found" });
 			return true;
+		}
+		if (!updated.enabled || patch.cron !== undefined || patch.timezone !== undefined || patch.taskType !== undefined) {
+			cancelDeferredRunsForJob(patchMatch.id);
 		}
 		json(res, 200, updated);
 		return true;
@@ -443,6 +489,7 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Job not found" });
 			return true;
 		}
+		cancelDeferredRunsForJob(deleteMatch.id);
 		json(res, 204, null);
 		return true;
 	}

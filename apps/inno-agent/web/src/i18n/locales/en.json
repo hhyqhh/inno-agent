@@ -348,6 +348,7 @@
 		"workbench": "Workbench",
 		"notebook": "Notebook",
 		"skills": "Skill Store",
+		"plugins": "Plugins",
 		"learner": "Learner Profile",
 		"jobs": "Jobs",
 		"workspaces": "Workspaces",
@@ -524,9 +525,16 @@
 		"pptxCount": "{{count}} slides",
 		"pptxSlide": "Slide {{n}}",
 		"pptxFailed": "Failed to render presentation",
+		"pptxScrollView": "Scroll view",
+		"pptxSingleView": "Single slide",
+		"pptxUseLegacySvg": "Fallback view",
 		"docxLoading": "Rendering document...",
 		"docxFailed": "Failed to render document",
 		"wordOpening": "Opening document…",
+		"wordPdfView": "PDF view",
+		"wordFastView": "Fast preview",
+		"wordSwitchToPdf": "Switch to LibreOffice PDF view",
+		"wordSwitchToFast": "Switch back to fast preview",
 		"wordEngineMissing": "LibreOffice was not found. Install LibreOffice or configure its engine path, then retry.",
 		"wordEngineIncompatible": "This document engine has a Chinese line-spacing defect. Update LibreOffice to 26.8.1 or later and restart the app.",
 		"wordBusy": "Document conversion is busy. Please retry shortly.",
@@ -981,6 +989,160 @@
 			"startedReceipt": "Started \"{{name}}\" in a new conversation",
 			"autoStartedReceipt": "Countdown finished — running \"{{name}}\"",
 			"skippedReceipt": "Skipped this scheduled slot"
+		}
+	},
+	"plugins": {
+		"title": "Plugins",
+		"tabs": {
+			"label": "Plugin filter",
+			"all": "All Plugins",
+			"enabled": "Enabled"
+		},
+		"searchPlaceholder": "Search plugins",
+		"refresh": "Refresh plugin status",
+		"backToMarket": "Back to Plugins",
+		"enabled": "Enabled",
+		"disabled": "Disabled",
+		"restartHint": "Changes saved. Restart the server or reopen the app to take effect.",
+		"restartToast": "Saved. Takes effect after restart.",
+		"emptySearch": "No matching plugins",
+		"emptyEnabled": "No enabled plugins",
+		"categories": {
+			"office": "Documents & Office",
+			"agent": "Agent Capabilities"
+		},
+		"runtime": {
+			"local-engine": "Local Engine",
+			"builtin-editor": "Built-in Editor",
+			"agent-extension": "Agent Extension"
+		},
+		"activation": {
+			"immediate": "Immediate",
+			"restart": "Restart required"
+		},
+		"status": {
+			"ready": "Ready",
+			"notInstalled": "Not installed",
+			"incompatible": "Incompatible",
+			"restartRequired": "Restart"
+		},
+		"actions": {
+			"setup": "Setup",
+			"enable": "Enable",
+			"disable": "Disable",
+			"uninstall": "Uninstall"
+		},
+		"uninstall": {
+			"officeTitle": "Uninstall or disable {{name}}",
+			"officeConfiguredDesc": "You can remove the custom soffice path and disable this plugin. To uninstall LibreOffice from your OS completely, run the command below:",
+			"officeSystemDesc": "This app does not delete system-installed software. You can disable this plugin here, or uninstall LibreOffice on {{platform}} with:",
+			"removePathAndDisable": "Remove path & disable",
+			"officeRemovedToast": "Removed custom path and disabled plugin",
+			"officeManagedDesc": "Remove the app-managed LibreOffice installation? This frees ~500–800 MB of disk space and you can reinstall anytime.",
+			"deleteManaged": "Uninstall LibreOffice",
+			"officeManagedRemovedToast": "Uninstalled app-managed LibreOffice",
+			"builtinTitle": "Disable built-in plugin “{{name}}”",
+			"builtinDesc": "“{{name}}” is bundled with the app and cannot be deleted from disk. You can disable it to turn off its capabilities and UI entry, and re-enable it anytime."
+		},
+		"capabilities": {
+			"tools": "Agent Tools",
+			"surfaces": "Interactive Surfaces"
+		},
+		"surfaces": {
+			"word-high-fidelity-preview": "High-fidelity paginated Word / Office preview",
+			"docx-inline-editor": "Inline Word (.docx) workspace editor",
+			"xlsx-inline-editor": "Inline spreadsheet (.xlsx) workspace editor",
+			"pptx-inline-editor": "Inline presentation (.pptx) workspace editor"
+		},
+		"info": {
+			"title": "Source & Info",
+			"project": "Project",
+			"author": "Author",
+			"website": "Website",
+			"license": "License",
+			"version": "Version",
+			"category": "Category",
+			"runtime": "Runtime",
+			"activation": "Activation"
+		},
+		"officeEngine": {
+			"envTitle": "Runtime & Installation Check",
+			"recheck": "Re-check",
+			"statusAvailable": "LibreOffice engine is ready",
+			"statusIncompatible": "Incompatible version detected (26.8.0)",
+			"statusMissing": "LibreOffice not detected",
+			"sourceLabel": "Source",
+			"source": {
+				"env": "Environment variable (INNO_LIBREOFFICE_PATH)",
+				"configured": "Custom configured path",
+				"managed": "Installed in app",
+				"bundled": "Bundled with app",
+				"staged": "Local development vendor dir",
+				"system": "System installation",
+				"path": "System PATH",
+				"none": "Not detected"
+			},
+			"pythonLabel": "Python UNO Bridge",
+			"pythonReady": "Available (atomic document edits enabled)",
+			"pythonUnavailable": "Unavailable (PDF preview conversion only)",
+			"detectedPath": "Active binary path",
+			"incompatibleHint": "LibreOffice 26.8.0 has a known CJK line-spacing regression (tdf#171275) and is blocked automatically. Upgrade to 26.8.1 or newer and re-check.",
+			"installGuideTitle": "Installation Guide ({{platform}})",
+			"officialDownload": "Official Download",
+			"installGuideDesc": "Run the command below in your terminal to install LibreOffice, then click Re-check above.",
+			"manualPathTitle": "Custom soffice path",
+			"manualPathDesc": "If LibreOffice is installed in a custom directory, enter the full path to the soffice executable. The version will be verified before saving.",
+			"verifyAndSave": "Verify & Save",
+			"resetAuto": "Use Auto-Detect",
+			"pathEmpty": "Enter the full path to the soffice executable",
+			"pathSaved": "LibreOffice path verified and saved",
+			"pathInvalid": "No valid LibreOffice executable found at that path",
+			"pathReset": "Restored automatic detection",
+			"autoInstallTitle": "Download & Install LibreOffice {{version}}",
+			"autoInstallDesc": "Downloads from the official release mirror into an isolated app folder without touching system software.",
+			"oneClickInstall": "Install",
+			"retryInstall": "Retry Install",
+			"cancelInstall": "Cancel",
+			"cancelledToast": "Installation cancelled",
+			"stages": {
+				"downloading": "Downloading package…",
+				"extracting": "Extracting LibreOffice…",
+				"configuring": "Configuring runtime…",
+				"verifying": "Verifying engine…",
+				"done": "Installed"
+			}
+		},
+		"items": {
+			"office-engine": {
+				"name": "LibreOffice Engine",
+				"desc": "High-fidelity Word/Office preview plus Agent document creation and editing.",
+				"detailDesc": "Uses local LibreOffice and the UNO bridge to render high-fidelity paginated PDF previews and expose office_* tools for document creation, atomic editing, and visual layout checks."
+			},
+			"word-editor": {
+				"name": "Word Editor",
+				"desc": "Edit and save Word (.docx) documents directly inside the workspace.",
+				"detailDesc": "Built-in browser DOCX editor (EigenPal) for one-click inline editing from the workspace preview pane. Disable to keep preview only."
+			},
+			"xlsx-editor": {
+				"name": "Spreadsheet Editor",
+				"desc": "Edit, recalculate, and save Excel (.xlsx) workbooks in the workspace.",
+				"detailDesc": "Built-in IronCalc Rust/WASM spreadsheet engine with formula recalculation and native export. Disable to keep preview only."
+			},
+			"pptx-editor": {
+				"name": "Presentation Editor",
+				"desc": "Edit and save PowerPoint (.pptx) slide decks in the workspace.",
+				"detailDesc": "Built-in embedded slide editor (PPTist) for layout editing and export. Disable to keep preview only."
+			},
+			"computer-use": {
+				"name": "Computer Use",
+				"desc": "Allow the Agent to observe and control the local screen and browser.",
+				"detailDesc": "Allows the Agent to inspect and interact with the local desktop (click, type, window and browser control). On macOS, grant Accessibility and Screen Recording to pi-computer-use.app."
+			},
+			"codemode": {
+				"name": "Codemode",
+				"desc": "Let the Agent run sandboxed JavaScript to batch tool calls.",
+				"detailDesc": "Enables the QuickJS sandbox so the Agent can batch multiple tool calls in a single script while keeping intermediate results out of context."
+			}
 		}
 	},
 	"skills": {

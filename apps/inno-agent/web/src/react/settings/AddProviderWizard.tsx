@@ -656,7 +656,7 @@ export function AddProviderWizard({ providers }: { providers: Record<string, Inn
 	const [open, setOpen] = useState(false);
 	return (
 		<>
-			<Button size="sm" variant="primary" onClick={() => setOpen(true)}>
+			<Button size="sm" variant="primary" shape="pill" onClick={() => setOpen(true)}>
 				<Plus size={13} />{t("settings.wizard.title", "添加模型")}
 			</Button>
 			{open ? <AddModelDialog providers={providers} onClose={() => setOpen(false)} /> : null}

@@ -1,130 +1,126 @@
-/** Export the complete current Univer workbook through ExcelJS. */
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { excelJsToUniver, univerSnapshotToXlsxBytes, type UniverWorkbookData } from "./univer-xlsx.js";
+/** Inline XLSX editing with IronCalc (Rust/WASM engine + React workbook UI). */
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { darkThemeVariables, init as initWorkbookWasm, IronCalc } from "@ironcalc/workbook";
+import "@ironcalc/workbook/style.css";
+import initXlsxWasm, { Model as XlsxModel } from "@ironcalc/wasm-xlsx";
+import { themeStore } from "../../stores/theme-store.js";
+import { useStoreSnapshot } from "../hooks.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
-interface UniverHandles {
-	save: () => Promise<UniverWorkbookData | null>;
-	dispose: () => void;
+let wasmReadyPromise: Promise<void> | null = null;
+function ensureIronCalcReady(): Promise<void> {
+	wasmReadyPromise ??= Promise.all([initWorkbookWasm(), initXlsxWasm()])
+		.then(() => undefined)
+		.catch((err) => {
+			// Clear cached rejection so a transient load error does not poison retries.
+			wasmReadyPromise = null;
+			throw err;
+		});
+	return wasmReadyPromise;
 }
 
-const XlsxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function XlsxEditor({ file, onReadyChange, onInteract }, ref) {
-	const { i18n } = useTranslation();
-	// Locale changes must not recreate the engine and discard its draft.
-	const language = useRef(i18n.language).current;
+const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(function XlsxEditor({ file, onReadyChange, onInteract }, ref) {
+	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
+	const hostRef = useRef<HTMLDivElement | null>(null);
+	const modelRef = useRef<XlsxModel | null>(null);
+	const sourceRef = useRef<Uint8Array | null>(null);
 	const callbacks = useRef({ onReadyChange, onInteract });
 	callbacks.current = { onReadyChange, onInteract };
-	const source = useRef<{ bytes: Uint8Array; baseline: UniverWorkbookData } | null>(null);
-	const hostRef = useRef<HTMLDivElement | null>(null);
-	const handlesRef = useRef<UniverHandles | null>(null);
+
+	const [model, setModel] = useState<XlsxModel | null>(null);
 	const [error, setError] = useState("");
 
 	useEffect(() => {
 		let cancelled = false;
-		callbacks.current.onReadyChange?.(false);
+		const abort = new AbortController();
 		setError("");
-		(async () => {
+		setModel(null);
+		modelRef.current = null;
+		sourceRef.current = null;
+		callbacks.current.onReadyChange?.(false);
+
+		void (async () => {
 			try {
-				const res = await fetch(file.url ?? "");
+				if (!file.url) throw new Error("Workbook URL is missing");
+				const [res] = await Promise.all([
+					fetch(file.url, { signal: abort.signal }),
+					ensureIronCalcReady(),
+				]);
 				if (!res.ok) throw new Error(`Failed to load workbook (${res.status})`);
 				const buf = await res.arrayBuffer();
-				const exceljsModule = await import("exceljs");
-				const ExcelJS = exceljsModule.default ?? exceljsModule;
-				const wb = new ExcelJS.Workbook();
-				await wb.xlsx.load(buf);
-				const snapshot = excelJsToUniver(wb, file.name);
-
-				const { createUniver, LocaleType, UniverInstanceType, CommandType } = await import("@univerjs/presets");
-				const { UniverSheetsCorePreset } = await import("@univerjs/preset-sheets-core");
-				const localeKey = language.startsWith("zh") ? LocaleType.ZH_CN : LocaleType.EN_US;
-				const localePack = localeKey === LocaleType.ZH_CN
-					? (await import("@univerjs/preset-sheets-core/locales/zh-CN")).default
-					: (await import("@univerjs/preset-sheets-core/locales/en-US")).default;
-				await import("@univerjs/preset-sheets-core/lib/index.css");
-				if (cancelled || !hostRef.current) return;
-
-				const { univer, univerAPI } = createUniver({
-					locale: localeKey,
-					locales: { [localeKey]: localePack },
-					presets: [
-						UniverSheetsCorePreset({
-							container: hostRef.current,
-						}),
-					],
-				});
-				univer.createUnit(UniverInstanceType.UNIVER_SHEET, snapshot as never);
-				// Theme changes update the mounted engine and retain its draft.
-				const syncTheme = () => univerAPI.toggleDarkMode(document.documentElement.dataset.theme === "dark");
-				syncTheme();
-				const themeObserver = new MutationObserver(syncTheme);
-				themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-                source.current = { bytes: new Uint8Array(buf), baseline: structuredClone(snapshot) };
-                let committing = false;
-                // The old pre-command filter cancelled formatting, paste and
-                // structural edits even though ExcelJS can export the model.
-				// Unit creation is complete; immediately track subsequent sheet edits.
-				// A timer here discarded real edits made just after opening a workbook.
-				const dirtyDisposable = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (eventParams) => {
-					const isUserMutation = eventParams.type === CommandType.MUTATION
-						&& eventParams.id.startsWith("sheet.mutation.")
-						&& !committing;
-					if (isUserMutation) callbacks.current.onInteract?.();
-				});
-				// Document mutations also populate the formula bar and reset its
-				// editor on commit. Only visible cell-input changes dirty the draft;
-				// finalizing that same input during Save is not another user edit.
-				const editDisposable = univerAPI.addEvent(univerAPI.Event.SheetEditChanging, () => {
-					if (!committing) callbacks.current.onInteract?.();
-				});
-				handlesRef.current = {
-					save: async () => {
-						const workbook = univerAPI.getActiveWorkbook();
-						// Commit the active cell before taking the snapshot so Cmd+S
-                        // includes the last character without needing Enter.
-                        committing = true;
-                        try { await workbook?.endEditingAsync?.(true); } finally { committing = false; }
-                        return (workbook?.save() ?? null) as UniverWorkbookData | null;
-					},
-					dispose: () => {
-						themeObserver.disconnect();
-						dirtyDisposable.dispose();
-						editDisposable.dispose();
-						try { univerAPI.dispose(); } catch { /* best effort */ }
-						try { univer.dispose(); } catch { /* best effort */ }
-					},
-				};
-				if (!cancelled) callbacks.current.onReadyChange?.(true);
+				if (cancelled) return;
+				const bytes = new Uint8Array(buf);
+				const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+				const loaded = XlsxModel.fromXlsx(bytes, file.name, "en", tz, "en");
+				// Drain any initial load queue so only subsequent user edits mark dirty.
+				loaded.flushSendQueue();
+				if (cancelled) {
+					loaded.free();
+					return;
+				}
+				sourceRef.current = bytes;
+				modelRef.current = loaded;
+				setModel(loaded);
+				callbacks.current.onReadyChange?.(true);
 			} catch (err) {
-				if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+				if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
+					setError(err instanceof Error ? err.message : String(err));
+				}
 			}
 		})();
+
 		return () => {
 			cancelled = true;
-			handlesRef.current?.dispose();
-			handlesRef.current = null;
-			source.current = null;
+			abort.abort();
+			const active = modelRef.current;
+			modelRef.current = null;
+			sourceRef.current = null;
+			if (active) active.free();
 		};
-	}, [file.url, file.name, language]);
+	}, [file.url, file.name]);
+
+	// IronCalc does not expose an onChange prop, and its UI never drains
+	// `flushSendQueue()`. Poll after user gestures to detect genuine mutations
+	// without firing on plain selection or scroll.
+	const checkMutations = () => {
+		const active = modelRef.current;
+		if (!active) return;
+		const queue = active.flushSendQueue();
+		if (queue.length > 0) callbacks.current.onInteract?.();
+	};
 
 	useImperativeHandle(ref, () => ({
 		getSourceBytes: () => {
-			if (!source.current) throw new Error("No original workbook");
-			return source.current.bytes;
+			if (!sourceRef.current) throw new Error("No original workbook");
+			return sourceRef.current;
 		},
 		exportBytes: async () => {
-			const snapshot = await handlesRef.current?.save();
-			if (!snapshot || !source.current) throw new Error("No workbook snapshot");
-			return univerSnapshotToXlsxBytes(snapshot, file.name, source.current);
+			if (!modelRef.current) throw new Error("Editor is not ready");
+			return modelRef.current.toXlsx();
 		},
-	}), [file.path, file.url, file.name]);
+	}), []);
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
+		<div
+			ref={hostRef}
+			data-xlsx-viewport
+			className="flex h-full min-h-0 flex-col"
+			onKeyUp={checkMutations}
+			onPointerUp={checkMutations}
+			onPaste={() => queueMicrotask(checkMutations)}
+		>
 			{error ? <div role="alert" className="border-b border-[var(--inno-border)] px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-			<div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
+			{model ? (
+				<div className="relative min-h-0 flex-1 overflow-hidden">
+					<IronCalc
+						model={model as unknown as Parameters<typeof IronCalc>[0]["model"]}
+						themeVariables={theme === "dark" ? darkThemeVariables : undefined}
+						rootContainer={hostRef.current}
+					/>
+				</div>
+			) : null}
 		</div>
 	);
-});
+}));
 
 export default XlsxEditor;

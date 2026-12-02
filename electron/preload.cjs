@@ -145,4 +145,27 @@ contextBridge.exposeInMainWorld("innoDesktop", {
   notifyStartupReady() {
     ipcRenderer.send("inno-startup-ready");
   },
+  getUpdateState() {
+    return ipcRenderer.invoke("inno-update-get-state");
+  },
+  checkForUpdates(options) {
+    const safe = options && typeof options === "object" && typeof options.skipUpdateCheck === "boolean"
+      ? { skipUpdateCheck: options.skipUpdateCheck }
+      : {};
+    return ipcRenderer.invoke("inno-update-check", safe);
+  },
+  downloadUpdate() {
+    return ipcRenderer.invoke("inno-update-download");
+  },
+  installUpdate() {
+    return ipcRenderer.invoke("inno-update-install");
+  },
+  onUpdateState(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, state) => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on("inno-update-state", listener);
+    return () => ipcRenderer.removeListener("inno-update-state", listener);
+  },
 });

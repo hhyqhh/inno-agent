@@ -33,6 +33,7 @@ import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
 import { manualThinkingLevelMap, parseThinkingLevel } from "../../shared/thinking-settings.js";
 import { logger } from "../../logger.js";
+import { checkLatestVersion } from "../version-check.js";
 import {
 	getWebAccessSettingsView,
 	updateWebAccessSettings,
@@ -934,6 +935,30 @@ export async function handleSettingsRoutes(
 		};
 		save(saveConfig(paths.configPath, config));
 		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/update-preferences — persist developer skip-update-check preference
+	if (method === "PUT" && url === "/api/settings/update-preferences") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		if (typeof body.skipUpdateCheck !== "boolean") {
+			json(res, 400, { error: "skipUpdateCheck must be a boolean" });
+			return true;
+		}
+		config.ui = normalizeUiConfig({
+			...normalizeUiConfig(config.ui),
+			skipUpdateCheck: body.skipUpdateCheck,
+		});
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// GET /api/version/check — lightweight version check against GitHub Releases (respects developer skip flag)
+	if (method === "GET" && (url === "/api/version/check" || url.startsWith("/api/version/check?"))) {
+		const skipUpdateCheck = normalizeUiConfig(config.ui).skipUpdateCheck === true;
+		const result = await checkLatestVersion({ skipUpdateCheck });
+		json(res, 200, result);
 		return true;
 	}
 

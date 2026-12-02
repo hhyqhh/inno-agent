@@ -16,6 +16,7 @@ function makeHandlers() {
 		jobs: vi.fn<RouteHandlers["jobs"]>().mockResolvedValue(false),
 		channels: vi.fn<RouteHandlers["channels"]>().mockResolvedValue(false),
 		skills: vi.fn<RouteHandlers["skills"]>().mockResolvedValue(false),
+		plugins: vi.fn<RouteHandlers["plugins"]>().mockResolvedValue(false),
 		sessions: vi.fn<RouteHandlers["sessions"]>().mockResolvedValue(false),
 		search: vi.fn<RouteHandlers["search"]>().mockResolvedValue(false),
 		wiki: vi.fn<RouteHandlers["wiki"]>().mockResolvedValue(false),

@@ -9,7 +9,7 @@ import { syncNavigationHistory } from "./navigation-history.js";
  */
 export type RightPanelTab = "preview";
 /** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
-export type AppPage = "chat" | "notebook" | "skills" | "learner" | "jobs";
+export type AppPage = "chat" | "notebook" | "skills" | "plugins" | "learner" | "jobs";
 export type { WorkspaceMode };
 export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "channels" | "mcp" | "about";
 
@@ -17,7 +17,7 @@ interface AppStoreEvents {
 	change: void;
 }
 
-const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "learner", "jobs"];
+const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "plugins", "learner", "jobs"];
 
 /**
  * Legacy `?tab=` deep links that now resolve to full pages instead of right
@@ -29,6 +29,7 @@ const TAB_TO_PAGE: Record<string, AppPage> = {
 	wiki: "notebook",
 	graph: "notebook",
 	skills: "skills",
+	plugins: "plugins",
 	profile: "learner",
 	jobs: "jobs",
 };

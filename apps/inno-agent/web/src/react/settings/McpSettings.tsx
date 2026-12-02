@@ -7,7 +7,7 @@ import { useStoreSnapshot } from "../hooks.js";
 import type { InnoSettings } from "../../types/settings.js";
 import type { McpServerEntry, McpServerView, McpServerRuntimeStatus } from "../../types/mcp.js";
 import { Button, IconButton, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Textarea, Tooltip } from "../ui/index.js";
-import { SettingsSection, SettingsCard, SettingsRow } from "./primitives.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 
 /* ---------- Master switch ---------- */
 
@@ -186,12 +186,12 @@ function ServerForm({
 		: form.name.trim().length > 0 && (form.transport === "stdio" ? form.command.trim().length > 0 : form.url.trim().length > 0);
 
 	return (
-		<div className="grid gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/35 p-3.5">
+		<div className="grid gap-3 rounded-xl bg-[var(--inno-settings-card-bg)] p-4">
 			<div className="flex items-center justify-between gap-2">
-				<h5 className="text-sm font-medium text-[var(--inno-text)]">
+				<h5 className="text-sm font-semibold text-[var(--inno-text)]">
 					{editing ? t("settings.mcp.editServer") : t("settings.mcp.addServer")}
 				</h5>
-				<Button variant="ghost" size="xs" onClick={toggleJsonMode}>
+				<Button variant="ghost" size="xs" shape="pill" onClick={toggleJsonMode}>
 					{form.jsonMode ? t("settings.mcp.formMode") : t("settings.mcp.jsonMode")}
 				</Button>
 			</div>
@@ -302,6 +302,8 @@ function ServerForm({
 			<div className="flex min-w-0 flex-wrap items-center gap-2">
 				<Button
 					variant="primary"
+					size="xs"
+					shape="pill"
 					disabled={saving || !canSave}
 					onClick={() => void handleSave()}
 					className="shrink-0"
@@ -310,6 +312,8 @@ function ServerForm({
 				</Button>
 				<Button
 					variant="secondary"
+					size="xs"
+					shape="pill"
 					disabled={saving}
 					onClick={onDone}
 					className="shrink-0"
@@ -370,7 +374,7 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 	}
 
 	return (
-		<div className="flex items-start justify-between gap-3 rounded-md border border-[var(--inno-border)] px-3 py-2.5">
+		<div className="group flex items-center justify-between gap-4">
 			<div className="min-w-0 flex-1">
 				<div className="flex flex-wrap items-center gap-2">
 					{runtimeStatus ? (
@@ -382,28 +386,29 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 						</Tooltip>
 					) : null}
 					<span className="text-sm font-medium text-[var(--inno-text)]">{view.name}</span>
-					<span className="rounded border border-[var(--inno-border)] px-1.5 py-0.5 text-xs uppercase text-[var(--inno-text-subtle)]">
+					<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]">
 						{view.transport}
 					</span>
 					{runtimeStatus ? (
-						<span className="text-xs text-[var(--inno-text-muted)]">
+						<span className="text-xs text-[var(--inno-text-subtle)]">
 							{t(`settings.mcp.status.${runtimeStatus}`)}
 							{view.status && view.status.toolCount > 0 ? ` · ${t("settings.mcp.toolCount", { count: view.status.toolCount })}` : ""}
 						</span>
 					) : null}
 				</div>
-				<p className="mt-1 break-all text-xs leading-relaxed text-[var(--inno-text-subtle)]">{serverSummary(view)}</p>
+				<p className="mt-1 truncate font-mono text-xs text-[var(--inno-text-subtle)]">{serverSummary(view)}</p>
 				{!view.source.editable ? (
 					<p className="mt-0.5 break-all text-xs text-[var(--inno-text-subtle)]">
 						{t("settings.mcp.externalSource")}: {view.source.path}
 					</p>
 				) : null}
 				{confirmDelete ? (
-					<div className="mt-2 flex flex-wrap items-center gap-2">
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
 						<span className="text-xs text-[var(--inno-danger)]">{t("settings.mcp.deleteConfirm", { name: view.name })}</span>
 						<Button
 							variant="danger"
 							size="xs"
+							shape="pill"
 							disabled={busy}
 							onClick={() => void handleDelete()}
 						>
@@ -412,6 +417,7 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 						<Button
 							variant="secondary"
 							size="xs"
+							shape="pill"
 							disabled={busy}
 							onClick={() => setConfirmDelete(false)}
 						>
@@ -425,6 +431,8 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 					<>
 						<IconButton
 							size="xs"
+							shape="pill"
+							className="text-[var(--inno-text-subtle)] opacity-70 transition-opacity hover:opacity-100 group-hover:opacity-100"
 							aria-label={t("common.edit")}
 							title={t("common.edit")}
 							onClick={onEdit}
@@ -434,6 +442,8 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 						<IconButton
 							variant="danger"
 							size="xs"
+							shape="pill"
+							className="opacity-70 transition-opacity hover:opacity-100 group-hover:opacity-100"
 							aria-label={t("common.delete")}
 							title={t("common.delete")}
 							onClick={() => setConfirmDelete(true)}
@@ -464,50 +474,66 @@ function McpServersCard() {
 	const servers = overview?.servers ?? [];
 
 	return (
-		<SettingsCard>
-			<div className="mb-3 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h4 className="text-sm font-medium text-[var(--inno-text)]">{t("settings.mcp.serversTitle")}</h4>
-					<p className="mt-1 break-all text-sm text-[var(--inno-text-muted)]">
-						{t("settings.mcp.serversDesc")}
-					</p>
-					{overview ? (
-						<p className="mt-1 break-all text-xs text-[var(--inno-text-subtle)]">{overview.configPath}</p>
-					) : null}
-				</div>
+		<SettingsGroup
+			title={t("settings.mcp.serversTitle")}
+			description={t("settings.mcp.serversDesc")}
+			action={
 				<Button
 					variant="primary"
+					size="xs"
+					shape="pill"
 					onClick={() => setFormOpen({ ...EMPTY_FORM })}
-					className="shrink-0"
 				>
 					<Plus size={13} />
 					{t("settings.mcp.addServer")}
 				</Button>
-			</div>
-
+			}
+		>
 			{overview?.configError ? (
-				<p className="mb-3 text-xs text-[var(--inno-danger)]">{t("settings.mcp.configError", { error: overview.configError })}</p>
+				<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--inno-danger)]">
+					{t("settings.mcp.configError", { error: overview.configError })}
+				</div>
 			) : null}
-			{error ? <p className="mb-3 text-xs text-[var(--inno-danger)]">{error}</p> : null}
+			{error ? (
+				<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--inno-danger)]">
+					{error}
+				</div>
+			) : null}
 
-			<div className="grid gap-2">
-				{formOpen && !formOpen.name ? (
+			{formOpen && !formOpen.name ? (
+				<SettingsCard padded={false}>
 					<ServerForm initial={formOpen} onDone={() => setFormOpen(null)} />
-				) : null}
-				{servers.map((view) =>
-					formOpen?.name === view.name ? (
-						<ServerForm key={view.name} initial={formOpen} onDone={() => setFormOpen(null)} />
-					) : (
-						<ServerRow key={`${view.source.kind}:${view.name}`} view={view} onEdit={() => setFormOpen(formFromServer(view))} />
-					),
-				)}
-				{!isLoading && servers.length === 0 && !formOpen ? (
-					<p className="py-4 text-center text-xs text-[var(--inno-text-subtle)]">{t("settings.mcp.empty")}</p>
-				) : null}
-			</div>
+				</SettingsCard>
+			) : null}
 
-			<p className="mt-3 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{t("settings.mcp.footerHint")}</p>
-		</SettingsCard>
+			{servers.length > 0 ? (
+				<SettingsCard divided>
+					{servers.map((view) =>
+						formOpen?.name === view.name ? (
+							<div key={view.name} className="!p-0">
+								<ServerForm initial={formOpen} onDone={() => setFormOpen(null)} />
+							</div>
+						) : (
+							<ServerRow key={`${view.source.kind}:${view.name}`} view={view} onEdit={() => setFormOpen(formFromServer(view))} />
+						),
+					)}
+				</SettingsCard>
+			) : !isLoading && !formOpen ? (
+				<SettingsCard className="py-8 text-center">
+					<p className="text-xs text-[var(--inno-text-subtle)]">{t("settings.mcp.empty")}</p>
+				</SettingsCard>
+			) : null}
+
+			<div className="grid gap-1.5 rounded-2xl bg-[var(--inno-settings-card-bg)]/60 px-5 py-3.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+				{overview?.configPath ? (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+						<span className="shrink-0 font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.configFile", "配置文件")}</span>
+						<span className="min-w-0 break-all font-mono">{overview.configPath}</span>
+					</div>
+				) : null}
+				<p>{t("settings.mcp.footerHint")}</p>
+			</div>
+		</SettingsGroup>
 	);
 }
 

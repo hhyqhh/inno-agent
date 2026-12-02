@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -171,6 +171,17 @@ export async function saveContentHubSettings(payload: ContentHubPayload): Promis
 		method: "PUT",
 		body: JSON.stringify(payload),
 	});
+}
+
+export async function saveUpdatePreferences(skipUpdateCheck: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/update-preferences", {
+		method: "PUT",
+		body: JSON.stringify({ skipUpdateCheck }),
+	});
+}
+
+export async function checkAppVersion(): Promise<AppUpdateState> {
+	return apiFetch<AppUpdateState>("/api/version/check");
 }
 
 export async function saveThemeSettings(theme: string): Promise<InnoSettings> {

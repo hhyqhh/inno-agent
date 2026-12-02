@@ -1,28 +1,59 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Download, ExternalLink, RotateCw, CheckCircle2 } from "lucide-react";
 import { getWikiStats } from "../../api/wiki.js";
+import { checkAppVersion } from "../../api/settings.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import type { WikiStats } from "../../types/wiki.js";
+import type { AppUpdateState } from "../../types/settings.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { Button } from "../ui/index.js";
-import { SettingsSection, SettingsCard, SettingsStatusBadge } from "./primitives.js";
+import { Button, Switch } from "../ui/index.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsStatusBadge } from "./primitives.js";
 import { formatBytes } from "./shared.js";
 import packageJson from "../../../package.json";
+
+const RELEASES_URL = "https://github.com/hhyqhh/inno-agent/releases";
 
 export function AboutSettings() {
 	const { t } = useTranslation();
 	const [healthOk, setHealthOk] = useState(false);
 	const [wikiStats, setWikiStats] = useState<WikiStats | null>(null);
+	const [updateState, setUpdateState] = useState<AppUpdateState>({
+		status: "idle",
+		currentVersion: packageJson.version,
+		latestVersion: null,
+		releaseUrl: RELEASES_URL,
+		canAutoInstall: false,
+	});
 	const state = useStoreSnapshot(settingsStore, () => ({
 		settings: settingsStore.settings,
 		isLoading: settingsStore.isLoading,
+		isSavingUpdatePrefs: settingsStore.isSavingUpdatePrefs,
 		error: settingsStore.error,
 	}));
+
+	const skipUpdateCheck = state.settings?.ui?.skipUpdateCheck === true;
 
 	useEffect(() => {
 		void fetch("/api/health").then((res) => setHealthOk(res.ok)).catch(() => setHealthOk(false));
 		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
+	}, []);
+
+	// Sync live updater state when running inside Electron desktop.
+	useEffect(() => {
+		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		if (!desktop?.getUpdateState || !desktop?.onUpdateState) return;
+		let active = true;
+		void desktop.getUpdateState().then((initial) => {
+			if (active && initial) setUpdateState(initial);
+		}).catch(() => undefined);
+		const unsubscribe = desktop.onUpdateState((next) => {
+			if (active) setUpdateState(next);
+		});
+		return () => {
+			active = false;
+			unsubscribe();
+		};
 	}, []);
 
 	function handleRefresh() {
@@ -31,56 +62,277 @@ export function AboutSettings() {
 		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}
 
+	async function handleCheckUpdates() {
+		if (skipUpdateCheck) {
+			setUpdateState((prev) => ({
+				...prev,
+				status: "skipped",
+				skipped: true,
+				error: null,
+			}));
+			return;
+		}
+		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		setUpdateState((prev) => ({ ...prev, status: "checking", error: null }));
+		try {
+			if (desktop?.checkForUpdates) {
+				const next = await desktop.checkForUpdates({ skipUpdateCheck: false });
+				if (next) setUpdateState(next);
+				return;
+			}
+			const next = await checkAppVersion();
+			setUpdateState({ ...next, canAutoInstall: false });
+		} catch (err) {
+			setUpdateState((prev) => ({
+				...prev,
+				status: "error",
+				error: err instanceof Error ? err.message : t("settings.update.checkFailed", "检查更新失败"),
+			}));
+		}
+	}
+
+	async function handleDownloadUpdate() {
+		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		if (!desktop?.downloadUpdate) return;
+		const next = await desktop.downloadUpdate();
+		if (next) setUpdateState(next);
+	}
+
+	async function handleInstallUpdate() {
+		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		if (!desktop?.installUpdate) return;
+		await desktop.installUpdate();
+	}
+
+	function handleToggleSkipUpdates(enabled: boolean) {
+		void settingsStore.saveSkipUpdateCheck(enabled).then(() => {
+			if (enabled) {
+				setUpdateState((prev) => ({ ...prev, status: "skipped", skipped: true, error: null }));
+			} else if (updateState.status === "skipped") {
+				setUpdateState((prev) => ({ ...prev, status: "idle", skipped: false, error: null }));
+			}
+		}).catch(() => undefined);
+	}
+
+	const updateDescription = (() => {
+		if (skipUpdateCheck || updateState.status === "skipped") {
+			return t("settings.update.skippedDesc", "已开启开发者模式，当前跳过所有更新检查");
+		}
+		switch (updateState.status) {
+			case "checking":
+				return t("settings.update.checkingDesc", "正在从 GitHub Releases 检查最新版本…");
+			case "available":
+				return t("settings.update.availableDesc", "发现新版本 v{{version}}，可下载更新", {
+					version: updateState.latestVersion ?? "",
+				});
+			case "not-available":
+				return t("settings.update.upToDateDesc", "当前已是最新版本 (v{{version}})", {
+					version: updateState.currentVersion || packageJson.version,
+				});
+			case "downloading":
+				return t("settings.update.downloadingDesc", "正在下载更新… {{percent}}%", {
+					percent: updateState.progress ?? 0,
+				});
+			case "downloaded":
+				return t("settings.update.downloadedDesc", "新版本 v{{version}} 已下载完成，重启应用即可安装", {
+					version: updateState.latestVersion ?? "",
+				});
+			case "error":
+				return t("settings.update.errorDesc", "检查失败：{{error}}", {
+					error: updateState.error ?? "Network error",
+				});
+			default:
+				return t("settings.update.idleDesc", "当前版本 v{{version}} · 发布源 GitHub Releases", {
+					version: packageJson.version,
+				});
+		}
+	})();
+
+	const updateControl = (() => {
+		if (updateState.status === "downloading") {
+			return (
+				<span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--inno-accent-soft)] px-3 text-xs font-medium tabular-nums text-[var(--inno-accent)]">
+					<RefreshCw size={12} className="animate-spin" />
+					{updateState.progress ?? 0}%
+				</span>
+			);
+		}
+		if (updateState.status === "downloaded") {
+			return (
+				<Button variant="primary" size="xs" shape="pill" onClick={() => void handleInstallUpdate()}>
+					<RotateCw size={13} />
+					{t("settings.update.installNow", "重启并安装")}
+				</Button>
+			);
+		}
+		if (updateState.status === "available") {
+			return (
+				<div className="flex flex-wrap items-center gap-2">
+					{updateState.canAutoInstall ? (
+						<Button variant="primary" size="xs" shape="pill" onClick={() => void handleDownloadUpdate()}>
+							<Download size={13} />
+							{t("settings.update.download", "下载更新")}
+						</Button>
+					) : (
+						<a
+							href={updateState.releaseUrl || RELEASES_URL}
+							target="_blank"
+							rel="noreferrer"
+							className="inno-ui-button inno-ui-button--primary inno-ui-button--xs inno-ui-button--pill"
+						>
+							{t("settings.update.goDownload", "前往下载")}
+							<ExternalLink size={12} />
+						</a>
+					)}
+					{updateState.canAutoInstall ? (
+						<a
+							href={updateState.releaseUrl || RELEASES_URL}
+							target="_blank"
+							rel="noreferrer"
+							className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-control-bg)] hover:text-[var(--inno-text)]"
+						>
+							{t("settings.update.releaseNotes", "详情")}
+							<ExternalLink size={12} />
+						</a>
+					) : null}
+				</div>
+			);
+		}
+		return (
+			<Button
+				variant="secondary"
+				size="xs"
+				shape="pill"
+				disabled={skipUpdateCheck || updateState.status === "checking"}
+				onClick={() => void handleCheckUpdates()}
+			>
+				{updateState.status === "checking" ? (
+					<RefreshCw size={13} className="animate-spin" />
+				) : updateState.status === "not-available" ? (
+					<CheckCircle2 size={13} className="text-[var(--inno-success)]" />
+				) : null}
+				{updateState.status === "checking"
+					? t("settings.update.checking", "检查中…")
+					: t("settings.update.check", "检查更新")}
+			</Button>
+		);
+	})();
+
 	return (
 		<SettingsSection
 			title={t("settings.tabs.about")}
-			description={t("settings.sections.about.desc", "服务状态与存储统计")}
-			action={
-				<Button variant="secondary" size="xs" disabled={state.isLoading} onClick={handleRefresh}>
+			description={t("settings.sections.about.desc", "服务状态、版本更新与存储统计")}
+		>
+			<SettingsCard className="flex flex-wrap items-center justify-between gap-4">
+				<div className="flex min-w-0 items-center gap-3.5">
+					<span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--inno-settings-control-bg)] text-sm font-bold tracking-tight text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">
+						IA
+					</span>
+					<div className="min-w-0">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="text-base font-semibold tracking-tight text-[var(--inno-text)]">InnoAgent</span>
+							<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 font-mono text-xs font-medium text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
+								v{packageJson.version}
+							</span>
+							<SettingsStatusBadge tone={healthOk ? "success" : "danger"} dot>
+								{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
+							</SettingsStatusBadge>
+						</div>
+						<p className="mt-0.5 text-xs text-[var(--inno-text-subtle)]">
+							{t("settings.sections.about.desc", "服务状态、版本更新与存储统计")}
+						</p>
+					</div>
+				</div>
+				<Button variant="secondary" size="xs" shape="pill" disabled={state.isLoading} onClick={handleRefresh}>
 					<RefreshCw size={13} className={state.isLoading ? "animate-spin" : ""} />
 					{t("settings.refresh")}
 				</Button>
-			}
-		>
-			<SettingsCard className="grid gap-3.5">
-				<div className="flex items-center justify-between gap-2">
-					<h3 className="text-sm font-medium text-[var(--inno-text)]">{t("settings.aboutOverview", "运行概览")}</h3>
-					<SettingsStatusBadge tone={healthOk ? "success" : "danger"} dot>
-						{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
-					</SettingsStatusBadge>
-				</div>
-
-				{state.error ? (
-					<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
-						{state.error}
-					</div>
-				) : null}
-
-				<div className="grid grid-cols-1 gap-3 min-[30rem]:grid-cols-2">
-					<div className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/55 p-3.5">
-						<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.version")}</div>
-						<div className="mt-1 font-mono text-sm font-medium text-[var(--inno-text)]">v{packageJson.version}</div>
-					</div>
-					<div className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/55 p-3.5">
-						<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.server")}</div>
-						<div className={`mt-1 text-sm font-medium ${healthOk ? "text-[var(--inno-success)]" : "text-[var(--inno-danger)]"}`}>
-							{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
-						</div>
-					</div>
-					<div className="min-w-0 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/55 p-3.5">
-						<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.defaultModel")}</div>
-						<div className="mt-1 font-mono text-sm font-medium text-[var(--inno-text)] [overflow-wrap:anywhere]">
-							{state.settings ? `${state.settings.defaultProvider}/${state.settings.defaultModel}` : "-"}
-						</div>
-					</div>
-					<div className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/55 p-3.5">
-						<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.wiki")}</div>
-						<div className="mt-1 text-sm font-medium text-[var(--inno-text)]">
-							{wikiStats ? t("settings.stats.wikiStat", { count: wikiStats.pageCount, size: formatBytes(wikiStats.totalSize) }) : "-"}
-						</div>
-					</div>
-				</div>
 			</SettingsCard>
+
+			<SettingsGroup title={t("settings.update.groupTitle", "软件更新")}>
+				<SettingsCard divided>
+					<div className="grid gap-2.5">
+						<SettingsRow
+							label={
+								<span className="inline-flex items-center gap-2">
+									{t("settings.update.title", "版本更新")}
+									{updateState.status === "available" && updateState.latestVersion ? (
+										<SettingsStatusBadge tone="accent">
+											v{updateState.latestVersion}
+										</SettingsStatusBadge>
+									) : updateState.status === "downloaded" ? (
+										<SettingsStatusBadge tone="success" dot>
+											{t("settings.update.readyBadge", "已就绪")}
+										</SettingsStatusBadge>
+									) : null}
+								</span>
+							}
+							description={updateDescription}
+							control={updateControl}
+						/>
+						{updateState.status === "downloading" ? (
+							<div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--inno-settings-divider)]">
+								<div
+									className="h-full rounded-full bg-[var(--inno-switch-on)] transition-all duration-150"
+									style={{ width: `${Math.max(4, Math.min(100, updateState.progress ?? 0))}%` }}
+								/>
+							</div>
+						) : null}
+					</div>
+					<SettingsRow
+						label={t("settings.update.devSkipTitle", "开发者模式：不检查更新")}
+						description={t("settings.update.devSkipDesc", "本地开发调试时开启此选项，将跳过所有远程版本检查请求")}
+						control={
+							<Switch
+								checked={skipUpdateCheck}
+								disabled={!state.settings || state.isSavingUpdatePrefs}
+								aria-label={t("settings.update.devSkipTitle", "开发者模式：不检查更新")}
+								onChange={handleToggleSkipUpdates}
+							/>
+						}
+					/>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.aboutOverview", "运行概览")}>
+				<SettingsCard className="grid gap-4">
+					{state.error ? (
+						<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--inno-danger)]">
+							{state.error}
+						</div>
+					) : null}
+
+					<div className="grid grid-cols-1 gap-x-6 gap-y-5 min-[30rem]:grid-cols-3">
+						<div className="min-w-0">
+							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.version")}</div>
+							<div className="mt-1.5 font-mono text-lg font-semibold tabular-nums tracking-tight text-[var(--inno-text)]">
+								v{packageJson.version}
+							</div>
+						</div>
+						<div className="min-w-0">
+							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.server")}</div>
+							<div className={`mt-1.5 text-lg font-semibold tracking-tight ${healthOk ? "text-[var(--inno-success)]" : "text-[var(--inno-danger)]"}`}>
+								{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
+							</div>
+						</div>
+						<div className="min-w-0">
+							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.wiki")}</div>
+							<div className="mt-1.5 text-lg font-semibold tabular-nums tracking-tight text-[var(--inno-text)]">
+								{wikiStats ? t("settings.stats.wikiStat", { count: wikiStats.pageCount, size: formatBytes(wikiStats.totalSize) }) : "-"}
+							</div>
+						</div>
+					</div>
+
+					<div className="relative pt-4 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.defaultModel")}</span>
+							<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-3 py-1 font-mono text-xs font-medium text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)] [overflow-wrap:anywhere]">
+								{state.settings ? `${state.settings.defaultProvider}/${state.settings.defaultModel}` : "-"}
+							</span>
+						</div>
+					</div>
+				</SettingsCard>
+			</SettingsGroup>
 		</SettingsSection>
 	);
 }

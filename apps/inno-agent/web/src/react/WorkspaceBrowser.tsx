@@ -10,6 +10,7 @@ import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { appStore } from "../stores/app-store.js";
+import { settingsStore } from "../stores/settings-store.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
 import { RunButton } from "./terminal/RunButton.js";
 import type { WorkspaceFileDetail, WorkspaceFileKind } from "../types/workspace.js";
@@ -113,6 +114,11 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
 		workspaceId: workspaceStore.activeWorkspaceId,
 	}));
+	const officeEditorPlugins = useStoreSnapshot(settingsStore, () => ({
+		wordEnabled: settingsStore.settings?.plugins?.wordEditor?.enabled !== false,
+		xlsxEnabled: settingsStore.settings?.plugins?.xlsxEditor?.enabled !== false,
+		pptxEnabled: settingsStore.settings?.plugins?.pptxEditor?.enabled !== false,
+	}));
 
 	const canEdit = state.file != null && isEditable(state.file.kind);
 
@@ -181,10 +187,10 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
 					}}
 				/> : null}
-				{state.file?.format === "docx" ? <Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
+				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
 					<Pencil size={14} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 				</Button> : null}
-				{state.file?.format === "pptx" || state.file?.format === "xlsx" ? (
+				{(state.file?.format === "pptx" && officeEditorPlugins.pptxEnabled) || (state.file?.format === "xlsx" && officeEditorPlugins.xlsxEnabled) ? (
 					<Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
 						<Pencil size={14} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 					</Button>

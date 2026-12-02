@@ -14,7 +14,7 @@ export interface WorkspaceTree extends WorkspaceTreeNode {
 }
 
 export interface WorkspaceActivity {
-	files: Array<{ path: string; lastSeenAt: string }>;
+	files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>;
 	trackingIncomplete: boolean;
 }
 

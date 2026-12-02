@@ -116,7 +116,7 @@
 		"recent": "最近文件",
 		"fileCount": "{{count}} 个文件",
 		"fileType": "文件类型",
-		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片" },
+		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片", "code": "代码" },
 		"today": "今天",
 		"yesterday": "昨天",
 		"earlier": "更早",
@@ -348,6 +348,7 @@
 		"workbench": "工作台",
 		"notebook": "笔记本",
 		"skills": "技能仓库",
+		"plugins": "插件市场",
 		"learner": "学习者画像",
 		"jobs": "定时任务",
 		"workspaces": "工作区",
@@ -524,9 +525,16 @@
 		"pptxCount": "共 {{count}} 页",
 		"pptxSlide": "第 {{n}} 页",
 		"pptxFailed": "演示文稿渲染失败",
+		"pptxScrollView": "连续滚动",
+		"pptxSingleView": "单页翻页",
+		"pptxUseLegacySvg": "兼容模式",
 		"docxLoading": "正在渲染文档…",
 		"docxFailed": "文档渲染失败",
 		"wordOpening": "正在打开文档…",
+		"wordPdfView": "PDF 视图",
+		"wordFastView": "快速预览",
+		"wordSwitchToPdf": "切换为 LibreOffice PDF 视图",
+		"wordSwitchToFast": "切换回快速预览",
 		"wordEngineMissing": "未找到 LibreOffice 文档引擎，请安装 LibreOffice 或配置引擎路径后重试。",
 		"wordEngineIncompatible": "当前文档引擎存在中文行距问题，请升级 LibreOffice 至 26.8.1 或更新版本并重启应用。",
 		"wordBusy": "文档转换繁忙，请稍后重试。",
@@ -981,6 +989,160 @@
 			"startedReceipt": "已开启新对话执行「{{name}}」",
 			"autoStartedReceipt": "倒计时结束，已自动开始执行「{{name}}」",
 			"skippedReceipt": "已跳过本次学习计划时段"
+		}
+	},
+	"plugins": {
+		"title": "插件市场",
+		"tabs": {
+			"label": "插件筛选",
+			"all": "全部插件",
+			"enabled": "已启用"
+		},
+		"searchPlaceholder": "搜索插件",
+		"refresh": "刷新插件状态",
+		"backToMarket": "返回插件市场",
+		"enabled": "已启用",
+		"disabled": "已停用",
+		"restartHint": "启用状态已保存，重启服务或重新打开应用后生效。",
+		"restartToast": "已保存，重启后生效",
+		"emptySearch": "没有匹配的插件",
+		"emptyEnabled": "当前没有已启用的插件",
+		"categories": {
+			"office": "文档与办公",
+			"agent": "Agent 能力"
+		},
+		"runtime": {
+			"local-engine": "本地引擎",
+			"builtin-editor": "内置编辑器",
+			"agent-extension": "Agent 扩展"
+		},
+		"activation": {
+			"immediate": "立即生效",
+			"restart": "重启后生效"
+		},
+		"status": {
+			"ready": "已就绪",
+			"notInstalled": "未安装",
+			"incompatible": "不兼容",
+			"restartRequired": "需重启"
+		},
+		"actions": {
+			"setup": "安装配置",
+			"enable": "启用",
+			"disable": "停用",
+			"uninstall": "卸载"
+		},
+		"uninstall": {
+			"officeTitle": "卸载或停用 {{name}}",
+			"officeConfiguredDesc": "你可以移除已保存的自定义 soffice 路径并停用该插件；如需从操作系统彻底卸载 LibreOffice，请在终端执行下方命令：",
+			"officeSystemDesc": "应用不会擅自删除系统级软件。你可以在此停用该插件；如需从 {{platform}} 彻底卸载 LibreOffice，请在终端执行：",
+			"removePathAndDisable": "移除路径并停用",
+			"officeRemovedToast": "已移除自定义路径并停用插件",
+			"officeManagedDesc": "确定要删除应用内安装的 LibreOffice 吗？删除后将释放约 500–800 MB 磁盘空间，之后随时可以再次一键安装。",
+			"deleteManaged": "卸载 LibreOffice",
+			"officeManagedRemovedToast": "已卸载应用内 LibreOffice",
+			"builtinTitle": "停用内置插件「{{name}}」",
+			"builtinDesc": "「{{name}}」随应用内置打包，无法从磁盘单独删除。你可以停用它以关闭对应能力与界面入口，随时可重新启用。"
+		},
+		"capabilities": {
+			"tools": "Agent 工具",
+			"surfaces": "交互界面"
+		},
+		"surfaces": {
+			"word-high-fidelity-preview": "Word / Office 高保真分页预览",
+			"docx-inline-editor": "工作区 Word（.docx）内联编辑器",
+			"xlsx-inline-editor": "工作区电子表格（.xlsx）内联编辑器",
+			"pptx-inline-editor": "工作区演示文稿（.pptx）内联编辑器"
+		},
+		"info": {
+			"title": "来源与信息",
+			"project": "来源项目",
+			"author": "作者 / 组织",
+			"website": "项目网站",
+			"license": "开源协议",
+			"version": "版本",
+			"category": "类别",
+			"runtime": "运行形态",
+			"activation": "生效方式"
+		},
+		"officeEngine": {
+			"envTitle": "运行环境与安装检测",
+			"recheck": "重新检测",
+			"statusAvailable": "LibreOffice 引擎已就绪",
+			"statusIncompatible": "检测到不兼容版本（26.8.0）",
+			"statusMissing": "未检测到 LibreOffice",
+			"sourceLabel": "来源",
+			"source": {
+				"env": "环境变量（INNO_LIBREOFFICE_PATH）",
+				"configured": "手动配置路径",
+				"managed": "应用内一键安装",
+				"bundled": "随应用内置",
+				"staged": "本地开发目录",
+				"system": "系统默认安装",
+				"path": "系统 PATH",
+				"none": "未检测到"
+			},
+			"pythonLabel": "Python UNO 桥接",
+			"pythonReady": "可用（支持文档原子编辑）",
+			"pythonUnavailable": "不可用（仅支持 PDF 预览转换）",
+			"detectedPath": "当前生效路径",
+			"incompatibleHint": "LibreOffice 26.8.0 存在中文行距排版回归问题（tdf#171275），系统已自动拦截。请升级至 26.8.1 或更高版本后重新检测。",
+			"installGuideTitle": "安装指引（{{platform}}）",
+			"officialDownload": "前往官网下载",
+			"installGuideDesc": "在终端运行以下命令安装 LibreOffice，安装完成后点击上方「重新检测」即可自动识别。",
+			"manualPathTitle": "手动指定 soffice 路径",
+			"manualPathDesc": "如果你将 LibreOffice 安装在自定义目录，可以直接填入 soffice 可执行文件路径，系统会先校验版本再保存。",
+			"verifyAndSave": "校验并保存",
+			"resetAuto": "恢复自动检测",
+			"pathEmpty": "请输入 soffice 可执行文件的完整路径",
+			"pathSaved": "LibreOffice 路径已验证并保存",
+			"pathInvalid": "未在该路径找到可用的 LibreOffice",
+			"pathReset": "已恢复自动检测",
+			"autoInstallTitle": "一键下载并安装 LibreOffice {{version}}",
+			"autoInstallDesc": "自动从官方源下载并安装到应用独立目录，不影响系统现有软件，安装后可直接卸载。",
+			"oneClickInstall": "一键安装",
+			"retryInstall": "重新安装",
+			"cancelInstall": "取消安装",
+			"cancelledToast": "已取消安装",
+			"stages": {
+				"downloading": "正在下载安装包…",
+				"extracting": "正在解压安装…",
+				"configuring": "正在配置运行环境…",
+				"verifying": "正在校验引擎…",
+				"done": "安装完成"
+			}
+		},
+		"items": {
+			"office-engine": {
+				"name": "LibreOffice 文档引擎",
+				"desc": "提供高保真 Word/Office 预览以及 Agent 文档生成与原子编辑能力。",
+				"detailDesc": "基于本机 LibreOffice 与 UNO 桥接，为工作区提供高保真分页 PDF 预览，并为 Agent 注册 office_* 文档创建、原子编辑与排版渲染检查工具。"
+			},
+			"word-editor": {
+				"name": "Word 文档编辑",
+				"desc": "在工作区直接编辑与保存 Word（.docx）文档，无需外部办公软件。",
+				"detailDesc": "内置浏览器端 DOCX 编辑引擎（EigenPal），支持在工作区预览栏一键切入编辑模式，保留原格式并直接写回工作区。关闭后仅保留预览。"
+			},
+			"xlsx-editor": {
+				"name": "电子表格编辑",
+				"desc": "在工作区直接编辑、计算与保存 Excel（.xlsx）电子表格。",
+				"detailDesc": "内置 IronCalc Rust/WASM 电子表格引擎，支持公式重算、单元格编辑与原生导出保存。关闭后仅保留预览。"
+			},
+			"pptx-editor": {
+				"name": "演示文档编辑",
+				"desc": "在工作区直接编辑与保存 PowerPoint（.pptx）演示文稿。",
+				"detailDesc": "内置嵌入式幻灯片编辑器（PPTist），支持页面排版修改与导出保存。关闭后仅保留预览。"
+			},
+			"computer-use": {
+				"name": "电脑控制",
+				"desc": "允许 Agent 查看并操作本机屏幕、窗口与浏览器界面。",
+				"detailDesc": "允许 Agent 查看并操作本机屏幕（点击、输入、窗口与浏览器控制）。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。"
+			},
+			"codemode": {
+				"name": "代码模式（Codemode）",
+				"desc": "允许 Agent 编写 JavaScript 脚本在沙盒中批量调用工具。",
+				"detailDesc": "启用 QuickJS 沙盒，允许 Agent 编写脚本一次批量调用多个工具，仅将脚本输出返回上下文，适合批量处理资料与文件。"
+			}
 		}
 	},
 	"skills": {

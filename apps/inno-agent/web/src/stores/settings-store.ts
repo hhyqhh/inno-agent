@@ -2,7 +2,7 @@ import { EventEmitter } from "./event-emitter.js";
 import { homeShortcutsStore } from "./home-shortcuts-store.js";
 import { workspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
-import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveMarkdownSettings, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
+import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveMarkdownSettings, saveUpdatePreferences, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
 import type { InnoThinkingLevel, WindowCloseBehavior, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
 
@@ -30,6 +30,7 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	isSavingMcp = false;
 	isSavingCloseBehavior = false;
 	isSavingMarkdown = false;
+	isSavingUpdatePrefs = false;
 	error: string | null = null;
 
 	async load(): Promise<void> {
@@ -298,6 +299,22 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 			throw err;
 		} finally {
 			this.isSavingMarkdown = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveSkipUpdateCheck(skipUpdateCheck: boolean): Promise<void> {
+		this.isSavingUpdatePrefs = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveUpdatePreferences(skipUpdateCheck);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save update preferences";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingUpdatePrefs = false;
 			this.emit("change", undefined);
 		}
 	}

@@ -114,6 +114,18 @@
 	--inno-slider-fill: var(--inno-accent);
 	--inno-slider-fill-max: var(--inno-brand-2);
 	--inno-slider-thumb: #ffffff;
+	--inno-switch-on: var(--inno-accent);
+	--inno-switch-off: rgba(31, 31, 31, 0.16);
+
+	/* Settings modal surface hierarchy */
+	--inno-settings-bg: #ffffff;
+	--inno-settings-card-bg: #f7f7f8;
+	--inno-settings-card-hover: #f1f1f3;
+	--inno-settings-control-bg: #ffffff;
+	--inno-settings-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+	--inno-settings-divider: rgba(0, 0, 0, 0.055);
+	--inno-settings-nav-active: #f1f1f2;
+	--inno-settings-nav-hover: #f6f6f7;
 
 	color: var(--inno-text);
 	background: var(--inno-background);

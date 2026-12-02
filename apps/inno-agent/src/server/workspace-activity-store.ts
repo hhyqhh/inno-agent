@@ -60,23 +60,26 @@ export function resetWorkspaceActivityStoreForTests(): void {
  * A recorded write describes tool activity, not proof of successful generation.
  */
 export async function listWorkspaceWriteActivity(dataDir: string, workspaceId: string): Promise<{
-	files: Array<{ path: string; lastSeenAt: string }>;
+	files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>;
 	trackingIncomplete: boolean;
 }> {
 	const metadataPath = await resolveContainedPathAsync(dataDir, "sessions/workspace-activity.json");
 	const disk = cache?.dataDir === dataDir ? cache.metadata : metadataPath ? await readJsonAsync<WorkspaceActivityMetadata>(metadataPath, {}) : {};
 	// Prefer a live write if the owner initialized while the async read was pending.
 	const metadata = cache?.dataDir === dataDir ? cache.metadata : disk;
-	const files = new Map<string, { path: string; lastSeenAt: string }>();
+	const files = new Map<string, { path: string; lastSeenAt: string; sessionId?: string }>();
 	let trackingIncomplete = false;
-	for (const session of Object.values(metadata)) {
+	for (const [sessionKey, session] of Object.entries(metadata)) {
 		const entries = session.files?.filter((file) => file.workspaceId === workspaceId) ?? [];
 		if (entries.length && session.trackingIncomplete) trackingIncomplete = true;
 		for (const file of entries) {
 			if ((file.access !== "write" && file.access !== "read_write") || !Number.isFinite(Date.parse(file.lastSeenAt))) continue;
 			if (!file.path || file.path.startsWith("/") || /^[A-Za-z]:/.test(file.path) || file.path.split(/[\\/]/).includes("..")) continue;
 			const previous = files.get(file.path);
-			if (!previous || Date.parse(file.lastSeenAt) > Date.parse(previous.lastSeenAt)) files.set(file.path, { path: file.path, lastSeenAt: file.lastSeenAt });
+			const sessionId = file.sessionId || sessionKey || undefined;
+			if (!previous || Date.parse(file.lastSeenAt) > Date.parse(previous.lastSeenAt)) {
+				files.set(file.path, { path: file.path, lastSeenAt: file.lastSeenAt, ...(sessionId ? { sessionId } : {}) });
+			}
 		}
 	}
 	return { files: [...files.values()].sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt)).slice(0, 40), trackingIncomplete };

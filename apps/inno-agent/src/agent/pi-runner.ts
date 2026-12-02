@@ -1370,6 +1370,9 @@ export async function completeSideQuestion(input: {
 	maxTokens?: number;
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	modelOverride?: { provider: string; id: string };
+	thinkingLevelOverride?: import("@earendil-works/pi-ai").ModelThinkingLevel;
+	systemPromptOverride?: string;
 }): Promise<string | SideQuestionResult> {
 	return completeSideQuestionDetailed(input);
 }
@@ -1381,15 +1384,21 @@ export async function completeSideQuestionDetailed(input: {
 	maxTokens?: number;
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	modelOverride?: { provider: string; id: string };
+	thinkingLevelOverride?: import("@earendil-works/pi-ai").ModelThinkingLevel;
+	systemPromptOverride?: string;
 }): Promise<SideQuestionResult> {
 	const startedAt = new Date().toISOString();
 	if (!_runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 	if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 	const session = _runtime.session;
-	const model = session.model;
+	const registry = registryOf(session);
+	const model = input.modelOverride
+		? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
+		: session.model;
 	if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
-	const auth = await registryOf(session).getApiKeyAndHeaders(model);
+	const auth = await registry.getApiKeyAndHeaders(model);
 	if (!auth.ok || !auth.apiKey) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 	const timeoutMs = input.timeoutMs ?? 60_000;
@@ -1429,10 +1438,13 @@ export async function completeSideQuestionDetailed(input: {
 			timestamp: Date.now(),
 		});
 
-		// The side answer is conversation content, so it runs at the chat level.
-		const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
+		// The side answer is conversation content, so it runs at the chat level
+		// unless this btw tab explicitly picked its own local thinking level.
+		const chatLevel = input.thinkingLevelOverride !== undefined
+			? input.thinkingLevelOverride
+			: resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
 		const context = {
-			systemPrompt: [
+			systemPrompt: input.systemPromptOverride ?? [
 				"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
 				"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
 				"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",

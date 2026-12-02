@@ -1,7 +1,9 @@
 import { join } from "node:path";
 import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
+import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 
 export const BTW_STATE_VERSION = 1 as const;
+export const GLOBAL_BTW_SESSION_ID = "__global__";
 export const BTW_INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 
 export type BtwExchangeStatus = "pending" | "done" | "error";
@@ -16,6 +18,8 @@ export interface BtwExchangeState {
 	status: BtwExchangeStatus;
 	error?: string;
 	broughtBack?: boolean;
+	traceSteps?: BtwTraceStepState[];
+	refs?: BtwReference[];
 }
 
 export interface BtwTabState {
@@ -24,6 +28,10 @@ export interface BtwTabState {
 	draft: string;
 	scrollTop: number;
 	exchanges: BtwExchangeState[];
+	scope?: "session" | "global";
+	investigate?: boolean;
+	modelOverride?: { provider: string; id: string } | null;
+	thinkingLevelOverride?: string | null;
 }
 
 export interface BtwSessionState {
@@ -110,6 +118,8 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 		...(typeof item.error === "string" && item.error ? { error: item.error } : {}),
 		...(interrupted ? { error: BTW_INTERRUPTED_ERROR } : {}),
 		...(item.broughtBack === true ? { broughtBack: true } : {}),
+		...(Array.isArray(item.traceSteps) && item.traceSteps.length > 0 ? { traceSteps: item.traceSteps as BtwTraceStepState[] } : {}),
+		...(Array.isArray(item.refs) && item.refs.length > 0 ? { refs: item.refs as BtwReference[] } : {}),
 	};
 }
 
@@ -120,6 +130,10 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 	const number = finiteNumber(item.number, 0);
 	if (!id || number < 1) return null;
 	const rawExchanges = Array.isArray(item.exchanges) ? item.exchanges : [];
+	const rawModel = item.modelOverride && typeof item.modelOverride === "object" ? item.modelOverride as Record<string, unknown> : null;
+	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
+		? { provider: rawModel.provider, id: rawModel.id }
+		: undefined;
 	return {
 		id,
 		number: Math.floor(number),
@@ -128,6 +142,10 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 		exchanges: rawExchanges
 			.map((exchange) => normalizeExchange(exchange, restorePending))
 			.filter((exchange): exchange is BtwExchangeState => exchange !== null),
+		...(item.scope === "global" || item.scope === "session" ? { scope: item.scope } : {}),
+		...(typeof item.investigate === "boolean" ? { investigate: item.investigate } : {}),
+		...(modelOverride ? { modelOverride } : {}),
+		...(typeof item.thinkingLevelOverride === "string" && item.thinkingLevelOverride ? { thinkingLevelOverride: item.thinkingLevelOverride } : {}),
 	};
 }
 

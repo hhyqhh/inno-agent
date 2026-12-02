@@ -89,6 +89,30 @@ export interface ChannelsSettingsPayload {
 	};
 }
 
+export type AppUpdateStatus =
+	| "idle"
+	| "checking"
+	| "available"
+	| "not-available"
+	| "downloading"
+	| "downloaded"
+	| "error"
+	| "skipped";
+
+export interface AppUpdateState {
+	status: AppUpdateStatus;
+	currentVersion: string;
+	latestVersion: string | null;
+	releaseUrl: string;
+	releaseNotes?: string | null;
+	progress?: number | null;
+	error?: string | null;
+	canAutoInstall?: boolean;
+	isDev?: boolean;
+	hasUpdate?: boolean;
+	skipped?: boolean;
+}
+
 export type WindowCloseBehavior = "ask" | "hide" | "quit";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
@@ -148,6 +172,10 @@ export interface InnoSettings {
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
 		codemode?: { enabled?: boolean };
+		officeEngine?: { enabled?: boolean; path?: string };
+		wordEditor?: { enabled?: boolean };
+		xlsxEditor?: { enabled?: boolean };
+		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
 	};
 	/** Effective computer-use state from the backend (resolves the
@@ -165,6 +193,7 @@ export interface InnoSettings {
 		theme: string;
 		closeBehavior: WindowCloseBehavior;
 		mathSingleDollar: boolean;
+		skipUpdateCheck?: boolean;
 		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
 		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;
 		sidebarState?: {

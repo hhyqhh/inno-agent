@@ -665,13 +665,12 @@
 	display: inline-flex;
 	align-items: center;
 	margin-left: 2px;
-	padding: 1.5px 7px;
+	padding: 2px 7px;
 	border-radius: 999px;
-	border: 1px solid color-mix(in srgb, var(--inno-accent) 18%, transparent);
-	background: color-mix(in srgb, var(--inno-accent) 7%, transparent);
-	color: var(--inno-text-muted);
+	background: color-mix(in srgb, var(--inno-accent) 9%, transparent);
+	color: var(--inno-accent);
 	font-size: 10px;
-	font-weight: 500;
+	font-weight: 600;
 	line-height: 1;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;

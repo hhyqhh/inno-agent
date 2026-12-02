@@ -286,7 +286,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		!merged,
 	);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
-	const isPptxTab = typeof activePreview === "string" && /\.pptx?(?:$|[?#])/i.test(activePreview);
 	const workspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
 	const conversationActive = merged && mode === "full" && activeSurface === "conversation";
@@ -607,7 +606,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			const currentWidth = panelRef.current?.querySelector<HTMLElement>(".inno-ui-tab-panel")?.getBoundingClientRect().width;
 			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, width - (merged ? 3 : 0)));
 		} else if (mode === "full" || previousMode === "full") {
-			if ((isPptxTab || panel?.querySelector(ACTIVE_PPTX_VIEWPORT)) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+			if (panel?.querySelector(ACTIVE_PPTX_VIEWPORT) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
 				// PPTist resizes its canvas for each iframe width change. Keep the
 				// fullscreen content width while the workbench clips the moving panel.
 				const fullWidth = (merged ? panel?.parentElement?.getBoundingClientRect().width ?? 0
@@ -680,12 +679,12 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		const layout = panel?.closest<HTMLElement>(".app-layout");
 		if (!layout) return;
 		const isSplit = mode === "half" || mode === "quarter";
-		const instant = isSplit && !animateWidth && (isPptxTab || Boolean(panel?.querySelector(ACTIVE_PPTX_VIEWPORT)));
+		const instant = isSplit && !animateWidth && Boolean(panel?.querySelector(ACTIVE_PPTX_VIEWPORT));
 		layout.toggleAttribute("data-pptx-instant-width", instant);
 		return () => {
 			layout.removeAttribute("data-pptx-instant-width");
 		};
-	}, [activePreview, animateWidth, isPptxTab, mode]);
+	}, [activePreview, animateWidth, mode]);
 
 	return (
 		<aside ref={panelRef} id="workspace-preview" data-state={collapsed ? "closed" : "open"} data-animate-width={animateWidth ? "" : undefined} aria-hidden={collapsed || conversationActive || undefined} inert={collapsed || conversationActive || undefined} className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${isResizing ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>

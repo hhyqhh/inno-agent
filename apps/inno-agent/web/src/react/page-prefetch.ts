@@ -2,6 +2,7 @@ import type { AppPage } from "../stores/app-store.js";
 import { jobsStore } from "../stores/jobs-store.js";
 import { learnerStore } from "../stores/learner-store.js";
 import { notebookStore } from "../stores/notebook-store.js";
+import { pluginsStore } from "../stores/plugins-store.js";
 import { skillsStore } from "../stores/skills-store.js";
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
@@ -10,6 +11,7 @@ export type PreloadableModuleId = FeaturePageId | "settings" | "search";
 const MODULE_LOADERS: Record<PreloadableModuleId, () => Promise<unknown>> = {
 	notebook: () => import("./Notebook.js"),
 	skills: () => import("./SkillsPanel.js"),
+	plugins: () => import("./PluginsPanel.js"),
 	learner: () => import("./LearnerProfilePanel.js"),
 	jobs: () => import("./JobsPanel.js"),
 	settings: () => import("./settings/SettingsOverlay.js"),
@@ -49,6 +51,11 @@ export function prefetchPage(page: FeaturePageId): void {
 				void skillsStore.load();
 			}
 			break;
+		case "plugins":
+			if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
+				void pluginsStore.load();
+			}
+			break;
 		case "learner":
 			if (!learnerStore.hasLoaded && !learnerStore.isLoading) {
 				void learnerStore.load();
@@ -73,6 +80,7 @@ export function scheduleIdlePagePreload(): () => void {
 	const targets: PreloadableModuleId[] = [
 		"notebook",
 		"skills",
+		"plugins",
 		"learner",
 		"jobs",
 		"settings",

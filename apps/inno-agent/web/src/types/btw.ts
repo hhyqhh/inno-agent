@@ -1,9 +1,20 @@
+import type { ChatTraceStep } from "./chat.js";
+import type { InnoThinkingLevel } from "./settings.js";
+
 /** Side-question data lives beside the main conversation and never enters the
  * main transcript unless the learner explicitly brings an exchange back. */
 
 export interface BtwThreadTurn {
 	question: string;
 	answer: string;
+}
+
+export interface BtwReference {
+	type: "file" | "session";
+	label: string;
+	path?: string;
+	workspaceId?: string | null;
+	sessionId?: string;
 }
 
 export interface BtwExchange extends BtwThreadTurn {
@@ -16,6 +27,10 @@ export interface BtwExchange extends BtwThreadTurn {
 	error?: string;
 	/** True once this exchange has been brought back into the main session. */
 	broughtBack?: boolean;
+	/** Read-only global investigation steps rendered by AgentTraceTimeline. */
+	traceSteps?: ChatTraceStep[];
+	/** Clickable file/session references returned by read-only investigation. */
+	refs?: BtwReference[];
 }
 
 export interface BtwTabState {
@@ -24,6 +39,10 @@ export interface BtwTabState {
 	draft: string;
 	scrollTop: number;
 	exchanges: BtwExchange[];
+	scope?: "session" | "global";
+	investigate?: boolean;
+	modelOverride?: { provider: string; id: string } | null;
+	thinkingLevelOverride?: InnoThinkingLevel | null;
 }
 
 export interface BtwSessionState {

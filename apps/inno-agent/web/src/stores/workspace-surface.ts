@@ -1,12 +1,13 @@
 import { appStore } from "./app-store.js";
-import { btwStore } from "./btw-store.js";
+import { btwStore, resolveBtwSessionId } from "./btw-store.js";
 import { sessionsStore } from "./sessions-store.js";
 import { terminalStore } from "./terminal-store.js";
 import { workspaceStore } from "./workspace-store.js";
 
 function getWorkspaceSurfaceAvailability(sessionId: string | null = sessionsStore.currentSessionId) {
 	const hasFiles = workspaceStore.previewTabs.length > 0 || Boolean(workspaceStore.streamingPreview);
-	const hasBtw = Boolean(sessionId) && btwStore.docked && btwStore.dockedTabsFor(sessionId).length > 0;
+	const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+	const hasBtw = btwStore.docked && btwStore.dockedTabsFor(btwSessionId).length > 0;
 	const hasTerminal = terminalStore.dockedTabs.length > 0;
 	return { hasFiles, hasBtw, hasTerminal };
 }

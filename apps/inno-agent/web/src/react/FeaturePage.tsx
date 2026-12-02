@@ -8,12 +8,14 @@ const Notebook = lazy(() => import("./Notebook.js").then((mod) => ({ default: mo
 const JobsPanel = lazy(() => import("./JobsPanel.js").then((mod) => ({ default: mod.JobsPanel })));
 const LearnerProfilePanel = lazy(() => import("./LearnerProfilePanel.js").then((mod) => ({ default: mod.LearnerProfilePanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel.js").then((mod) => ({ default: mod.SkillsPanel })));
+const PluginsPanel = lazy(() => import("./PluginsPanel.js").then((mod) => ({ default: mod.PluginsPanel })));
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
 
 const PAGE_TITLE_KEYS: Record<FeaturePageId, string> = {
 	notebook: "notebook.title",
 	skills: "skills.title",
+	plugins: "plugins.title",
 	learner: "profile.title",
 	jobs: "jobs.title",
 };
@@ -21,6 +23,7 @@ const PAGE_TITLE_KEYS: Record<FeaturePageId, string> = {
 export function PageSkeleton({ page }: { page: FeaturePageId }) {
 	switch (page) {
 		case "skills":
+		case "plugins":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
 					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
@@ -157,6 +160,8 @@ function PageContent({ page }: { page: FeaturePageId }) {
 			return <Notebook />;
 		case "skills":
 			return <SkillsPanel dndManager={dndManager} />;
+		case "plugins":
+			return <PluginsPanel />;
 		case "learner":
 			return <LearnerProfilePanel />;
 		case "jobs":

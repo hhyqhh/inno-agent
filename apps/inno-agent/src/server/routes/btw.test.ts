@@ -195,6 +195,34 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "q" }), res as ServerResponse, "POST", "/api/btw/ask", ctx);
 		expect(res.statusCode).toBe(502);
 	});
+
+	it("supports __global__ side questions with local model and thinking level overrides", async () => {
+		mockedComplete.mockResolvedValue({
+			answer: "全局回答",
+			startedAt: "2026-12-02T00:00:00Z",
+			finishedAt: "2026-12-02T00:00:01Z",
+		});
+		const stateRes = fakeRes();
+		await handleBtwRoutes(fakeReq({}), stateRes as ServerResponse, "GET", "/api/btw/state/__global__", ctx);
+		expect(stateRes.statusCode).toBe(200);
+
+		const askRes = fakeRes();
+		await handleBtwRoutes(fakeReq({
+			sessionId: "__global__",
+			question: "你好",
+			thread: [],
+			investigate: true,
+			modelOverride: { provider: "google", id: "gemini-2.5-pro" },
+			thinkingLevelOverride: "high",
+		}), askRes as ServerResponse, "POST", "/api/btw/ask", ctx);
+		expect(askRes.statusCode).toBe(200);
+		expect(askRes.body()).toMatchObject({ answer: "全局回答" });
+		expect(mockedComplete).toHaveBeenCalledWith(expect.objectContaining({
+			question: "你好",
+			modelOverride: { provider: "google", id: "gemini-2.5-pro" },
+			thinkingLevelOverride: "high",
+		}));
+	});
 });
 
 describe("handleBtwRoutes /api/btw/bring-back", () => {

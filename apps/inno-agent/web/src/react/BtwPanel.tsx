@@ -1,18 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowUp, Check, CornerUpLeft, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowUp, Check, CornerUpLeft, FileText, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { appStore } from "../stores/app-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
-import { btwStore } from "../stores/btw-store.js";
+import { btwStore, GLOBAL_BTW_SESSION_ID, resolveBtwSessionId } from "../stores/btw-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { settingsStore } from "../stores/settings-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { AgentTraceTimeline } from "./chat/AgentTraceTimeline.js";
+import { ModelPicker } from "./chat/ModelPicker.js";
 import {
 	ConfirmCard,
 	DropdownMenu,
@@ -56,6 +58,9 @@ function buildBtwTraceSteps(exchange: BtwExchange): ChatTraceStep[] {
 			startedAt: startedAtMs,
 		});
 		return steps;
+	}
+	if (exchange.traceSteps?.length) {
+		steps.push(...exchange.traceSteps);
 	}
 	if (exchange.thinking) {
 		steps.push({
@@ -124,15 +129,20 @@ export function BtwDockedPanel() {
 function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const isDocked = mode === "docked";
 	const { t } = useTranslation();
-	const sessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const mainSession = useStoreSnapshot(sessionsStore, () => ({
+		id: sessionsStore.currentSessionId,
+		welcome: sessionsStore.isWelcomeView,
+	}));
+	const hasRealSession = Boolean(mainSession.id) && !mainSession.welcome;
+	const sessionId = resolveBtwSessionId(mainSession.id, mainSession.welcome);
 	const btw = useStoreSnapshot(btwStore, () => {
-		const session = btwStore.sessionFor(sessionsStore.currentSessionId);
+		const session = btwStore.sessionFor(sessionId);
 		const activeTab = isDocked
-			? (btwStore.dockedTabsFor(sessionsStore.currentSessionId).find((tab) => tab.id === session.activeTabId)
-				?? btwStore.dockedTabsFor(sessionsStore.currentSessionId)[0]
+			? (btwStore.dockedTabsFor(sessionId).find((tab) => tab.id === session.activeTabId)
+				?? btwStore.dockedTabsFor(sessionId)[0]
 				?? null)
-			: btwStore.floatingTabFor(sessionsStore.currentSessionId);
-		const boundToCurrent = btwStore.activeSessionId === sessionsStore.currentSessionId;
+			: btwStore.floatingTabFor(sessionId);
+		const boundToCurrent = btwStore.activeSessionId === sessionId;
 		return {
 			visible: isDocked
 				? (btwStore.docked && boundToCurrent && Boolean(activeTab))
@@ -140,7 +150,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			// Initial state load failed: show a recovery card instead of tabs so a
 			// fabricated empty state can never overwrite the persisted history.
 			loadError: boundToCurrent && (isDocked ? btwStore.docked : (btwStore.panelOpen && !btwStore.minimized))
-				? btwStore.hydrationErrorFor(sessionsStore.currentSessionId)
+				? btwStore.hydrationErrorFor(sessionId)
 				: null,
 			tabs: session.tabs,
 			activeTab,
@@ -148,9 +158,30 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			windowInitialized: btwStore.windowInitialized,
 		};
 	});
+	const modelState = useStoreSnapshot(settingsStore, () => {
+		const settings = settingsStore.settings;
+		const models = settings?.availableModels ?? settings?.configuredModels ?? [];
+		return {
+			models,
+			defaultProvider: settings?.defaultProvider ?? "",
+			defaultModel: settings?.defaultModel ?? "",
+			activeThinkingLevel: settings?.activeThinkingLevel,
+		};
+	});
+	const modelOptions = useMemo(() => {
+		const seen = new Set<string>();
+		return modelState.models.filter((model) => {
+			const key = `${model.provider}:${model.id}`;
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		});
+	}, [modelState.models]);
 	const [bringingBackId, setBringingBackId] = useState<string | null>(null);
+	const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
 	const [confirmingTabId, setConfirmingTabId] = useState<string | null>(null);
 	const [dockedMenuOpen, setDockedMenuOpen] = useState(false);
+	const [modelPickerOpen, setModelPickerOpen] = useState(false);
 	const [exitIntent, setExitIntent] = useState<"minimize" | "dock">("minimize");
 	const windowRef = useRef<HTMLDivElement | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -436,8 +467,50 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!sessionId || !activeTab) return;
 		const question = activeTab.draft.trim();
 		if (!question || pending) return;
-		void btwStore.ask(sessionId, activeTab.id, question);
+		void btwStore.ask(sessionId, activeTab.id, question, workspaceStore.activeWorkspaceId);
 	};
+
+	const saveExchangeAsNote = async (exchange: BtwExchange) => {
+		if (savingNoteId) return;
+		setSavingNoteId(exchange.id);
+		try {
+			const slug = exchange.question.trim().replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 24) || "note";
+			const fileName = `问问笔记-${slug}-${Date.now().toString().slice(-4)}.md`;
+			await workspaceStore.createItem("", fileName, "file");
+			await workspaceStore.selectFile(fileName, undefined, workspaceStore.activeWorkspaceId);
+			const markdown = `# ${exchange.question.trim()}\n\n${exchange.answer.trim()}\n`;
+			workspaceStore.startEditing();
+			workspaceStore.updateEditBuffer(markdown);
+			await workspaceStore.saveFile();
+			pushNotice({
+				id: "btw-save-note",
+				tone: "success",
+				title: "已存为工作区笔记",
+				description: fileName,
+				duration: 3200,
+			});
+		} catch (err) {
+			pushNotice({
+				id: "btw-save-note-error",
+				tone: "danger",
+				title: "保存笔记失败",
+				description: err instanceof Error ? err.message : "请稍后重试",
+				duration: 3600,
+			});
+		} finally {
+			setSavingNoteId(null);
+		}
+	};
+
+	const localModel = useMemo(() => {
+		const override = activeTab?.modelOverride;
+		const base = override
+			? modelOptions.find((model) => model.provider === override.provider && model.id === override.id)
+			: modelOptions.find((model) => model.provider === modelState.defaultProvider && model.id === modelState.defaultModel);
+		if (!base) return undefined;
+		if (!activeTab?.thinkingLevelOverride) return base;
+		return { ...base, chatThinkingLevel: activeTab.thinkingLevelOverride };
+	}, [activeTab?.modelOverride, activeTab?.thinkingLevelOverride, modelOptions, modelState.defaultModel, modelState.defaultProvider]);
 
 	const bringBack = (exchange: BtwExchange) => {
 		if (!sessionId || bringingBackId || !activeTab) return;
@@ -669,7 +742,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 									</span>
 								) : (
 									<>
-										{exchange.thinking ? (
+										{exchange.thinking || exchange.traceSteps?.length ? (
 											<AgentTraceTimeline
 												steps={traceSteps}
 												startedAt={exchange.startedAt}
@@ -680,26 +753,57 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 										) : (
 											<MarkdownArtifact content={exchange.answer} />
 										)}
-										<div className="mt-2.5 flex items-center justify-start gap-2">
-											{exchange.broughtBack ? (
-												<span className="inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
-													<Check size={13} aria-hidden="true" />
-													{t("btw.broughtBack")}
-												</span>
-											) : (
-												<Tooltip label={t("btw.bringBackHint")}>
+										{exchange.refs?.length ? (
+											<div className="mt-2 flex flex-wrap items-center gap-1.5">
+												{exchange.refs.map((ref, idx) => (
 													<button
+														key={`${ref.type}-${ref.path ?? ref.sessionId ?? idx}`}
 														type="button"
-														className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
-														disabled={bringingBackId !== null}
-														title={bringingBackId !== null ? t("btw.bringBackHint") : undefined}
-														onClick={() => bringBack(exchange)}
+														className="inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-sidebar-active)] hover:text-[var(--inno-text)]"
+														onClick={() => {
+															if (ref.type === "file" && ref.path) {
+																void workspaceStore.selectFile(ref.path, undefined, ref.workspaceId ?? null);
+															} else if (ref.type === "session" && ref.sessionId) {
+																void sessionsStore.openSession(ref.sessionId);
+															}
+														}}
 													>
-														{bringingBackId === exchange.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
-														{t("btw.bringBack")}
+														<span className="truncate">{ref.type === "session" ? `↗ ${ref.label}` : ref.label}</span>
 													</button>
-												</Tooltip>
-											)}
+												))}
+											</div>
+										) : null}
+										<div className="mt-2.5 flex flex-wrap items-center justify-start gap-2">
+											{hasRealSession && sessionId !== GLOBAL_BTW_SESSION_ID ? (
+												exchange.broughtBack ? (
+													<span className="inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
+														<Check size={13} aria-hidden="true" />
+														{t("btw.broughtBack")}
+													</span>
+												) : (
+													<Tooltip label={t("btw.bringBackHint")}>
+														<button
+															type="button"
+															className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
+															disabled={bringingBackId !== null}
+															title={bringingBackId !== null ? t("btw.bringBackHint") : undefined}
+															onClick={() => bringBack(exchange)}
+														>
+															{bringingBackId === exchange.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
+															{t("btw.bringBack")}
+														</button>
+													</Tooltip>
+												)
+											) : null}
+											<button
+												type="button"
+												className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
+												disabled={savingNoteId !== null}
+												onClick={() => { void saveExchangeAsNote(exchange); }}
+											>
+												{savingNoteId === exchange.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+												<span>{t("btw.saveAsNote", "存为笔记")}</span>
+											</button>
 										</div>
 									</>
 								)}
@@ -723,19 +827,51 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							onKeyDown={handleKeyDown}
 						/>
 						<div className="flex items-center justify-between gap-2 pt-0.5">
-							<span className="truncate text-xs text-[var(--inno-text-subtle)]">{t("btw.subtitle")}</span>
-							<Tooltip label={t("btw.send")}>
-								<button
-									type="button"
-									className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
-									aria-label={t("btw.send")}
-									disabled={!activeTab.draft.trim() || pending}
-									title={!activeTab.draft.trim() || pending ? t("btw.send") : undefined}
-									onClick={send}
-								>
-									{pending ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.2} />}
-								</button>
-							</Tooltip>
+							<button
+								type="button"
+								className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+								title={t("btw.investigateHint", "开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件")}
+								onClick={() => btwStore.setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
+							>
+								{activeTab.investigate ? t("btw.investigateOn", "全局调查（只读）") : t("btw.investigateOff", "纯快问")}
+							</button>
+							<div className="flex items-center gap-1">
+								{modelOptions.length > 0 ? (
+									<ModelPicker
+										models={modelOptions}
+										currentModel={localModel}
+										activeThinkingLevel={activeTab.thinkingLevelOverride ?? modelState.activeThinkingLevel}
+										open={modelPickerOpen}
+										onOpenChange={setModelPickerOpen}
+										onSelect={(model) => {
+											// Scoped strictly to this btw tab — never mutates the main conversation model.
+											btwStore.setTabModelOverride(sessionId, activeTab.id, { provider: model.provider, id: model.id });
+										}}
+										onThinkingLevelChange={(level) => {
+											btwStore.setTabThinkingLevelOverride(sessionId, activeTab.id, level);
+										}}
+										isSavingModel={false}
+										isSavingThinkingLevel={false}
+										locked={pending}
+										onOpenSettings={() => {
+											setModelPickerOpen(false);
+											appStore.openSettings("models");
+										}}
+									/>
+								) : null}
+								<Tooltip label={t("btw.send")}>
+									<button
+										type="button"
+										className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+										aria-label={t("btw.send")}
+										disabled={!activeTab.draft.trim() || pending}
+										title={!activeTab.draft.trim() || pending ? t("btw.send") : undefined}
+										onClick={send}
+									>
+										{pending ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.2} />}
+									</button>
+								</Tooltip>
+							</div>
 						</div>
 					</div>
 				) : (

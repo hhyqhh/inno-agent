@@ -18,14 +18,14 @@ export function SettingsSection({ title, description, action, children }: {
 }) {
 	return (
 		<section className="pb-6">
-			<div className={`flex flex-wrap items-start justify-between gap-3 ${action ? "pr-10 max-md:pr-0" : ""}`}>
+			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
-					<h2 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">{title}</h2>
-					{description ? <p className="mt-1 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{description}</p> : null}
+					<h2 className="text-xl font-semibold tracking-tight text-[var(--inno-text)]">{title}</h2>
+					{description ? <p className="mt-1.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{description}</p> : null}
 				</div>
 				{action ? <div className="shrink-0">{action}</div> : null}
 			</div>
-			<div className="mt-5 grid gap-5">{children}</div>
+			<div className="mt-7 grid gap-6">{children}</div>
 		</section>
 	);
 }
@@ -39,15 +39,15 @@ export function SettingsGroup({ title, description, action, children }: {
 	return (
 		<div className="grid gap-2.5">
 			{title || action ? (
-				<div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
-					<div className="min-w-0">
+				<div className="flex items-start justify-between gap-4 px-0.5 max-sm:flex-wrap">
+					<div className="min-w-0 flex-1">
 						{title ? (
-							<h3 className="text-xs font-semibold tracking-wide text-[var(--inno-text-muted)]">
+							<h3 className="text-sm font-semibold text-[var(--inno-text)]">
 								{title}
 							</h3>
 						) : null}
 						{description ? (
-							<p className="mt-0.5 text-xs text-[var(--inno-text-subtle)]">{description}</p>
+							<p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{description}</p>
 						) : null}
 					</div>
 					{action ? <div className="shrink-0">{action}</div> : null}
@@ -58,13 +58,15 @@ export function SettingsGroup({ title, description, action, children }: {
 	);
 }
 
-export function SettingsCard({ children, divided = false, className = "" }: {
+export function SettingsCard({ children, divided = false, padded = true, className = "" }: {
 	children: ReactNode;
 	divided?: boolean;
+	padded?: boolean;
 	className?: string;
 }) {
+	const layoutCls = divided ? "inno-settings-card-divided" : padded ? "p-5" : "";
 	return (
-		<div className={`rounded-xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)] ${divided ? "divide-y divide-[var(--inno-border)] *:px-4 *:py-3.5" : "p-4"} ${className}`}>
+		<div className={`inno-settings-card rounded-2xl bg-[var(--inno-settings-card-bg)] ${layoutCls} ${className}`}>
 			{children}
 		</div>
 	);
@@ -139,14 +141,14 @@ export function SettingsCollapsibleCard({
 	children: ReactNode;
 }) {
 	return (
-		<SettingsCard className="min-w-0 overflow-hidden p-0">
+		<SettingsCard padded={false} className="min-w-0 overflow-hidden">
 			<button
 				type="button"
 				aria-expanded={open}
-				className="inno-settings-card-toggle flex w-full min-w-0 items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--inno-surface-muted)]/45"
+				className="inno-settings-card-toggle flex w-full min-w-0 items-start gap-3.5 px-5 py-4 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
 				onClick={onToggle}
 			>
-				<span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--inno-surface-muted)] text-[var(--inno-text)]">
+				<span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">
 					{icon}
 				</span>
 				<div className="min-w-0 flex-1">
@@ -155,7 +157,7 @@ export function SettingsCollapsibleCard({
 						{badge}
 					</div>
 					{description ? (
-						<p className="mt-1 max-w-full break-words text-xs leading-relaxed text-[var(--inno-text-muted)]">
+						<p className="mt-1 max-w-full break-words text-xs leading-relaxed text-[var(--inno-text-subtle)]">
 							{description}
 						</p>
 					) : null}
@@ -167,15 +169,21 @@ export function SettingsCollapsibleCard({
 				</div>
 				<ChevronDown
 					size={15}
-					className={`mt-1.5 shrink-0 text-[var(--inno-text-subtle)] transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+					className={`mt-1.5 shrink-0 text-[var(--inno-text-subtle)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
 				/>
 			</button>
 
-			{open ? (
-				<div className="border-t border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/25 px-4 py-3.5">
-					{children}
+			<div
+				className="inno-settings-collapse"
+				data-open={open ? "true" : "false"}
+				aria-hidden={!open}
+			>
+				<div className="inno-settings-collapse-inner">
+					<div className="relative px-5 py-4 before:pointer-events-none before:absolute before:inset-x-5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
+						{children}
+					</div>
 				</div>
-			) : null}
+			</div>
 		</SettingsCard>
 	);
 }

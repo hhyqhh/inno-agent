@@ -288,10 +288,12 @@ export function TerminalDrawer() {
 		})();
 	}, [activeTab]);
 
+	const effectiveSessionId = sess.currentSessionId || `workspace:${ws.activeWorkspaceId ?? "temp"}`;
+
 	const restartActive = useCallback(async () => {
-		if (!sess.currentSessionId || !activeTab) return;
-		await terminalStore.restartTab(activeTab.id, sess.currentSessionId, ws.activeWorkspaceId ?? undefined);
-	}, [activeTab, sess.currentSessionId, ws.activeWorkspaceId]);
+		if (!activeTab) return;
+		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
@@ -382,7 +384,7 @@ export function TerminalDrawer() {
 				)}
 
 				<div className="ml-auto flex shrink-0 items-center gap-0.5">
-					{sess.currentSessionId && activeTab && !showHistory ? (
+					{activeTab && !showHistory ? (
 						<>
 							<IconButton
 								size="xs"
@@ -442,30 +444,24 @@ export function TerminalDrawer() {
 				className="flex min-h-0 flex-col max-md:h-[38dvh]"
 				style={{ height: `${drawerHeight}px` }}
 			>
-				{sess.currentSessionId ? (
-					showHistory ? (
-						<div className="min-h-0 flex-1">
-							<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
-						</div>
-					) : activeTab ? (
-						<div className="flex min-h-0 flex-1 flex-col">
-							<TouchKeyBar tabId={activeTab.id} />
-							<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
-								<TerminalView
-									key={`${activeTab.id}:${sess.currentSessionId}:${ws.activeWorkspaceId ?? "default"}`}
-									tabId={activeTab.id}
-									innoSessionId={sess.currentSessionId}
-									workspaceId={ws.activeWorkspaceId ?? undefined}
-								/>
-							</Suspense>
-							<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
-						</div>
-					) : null
-				) : (
-					<div className="flex flex-1 items-center justify-center text-xs text-[var(--inno-text-muted)]">
-						{t("terminal.noSession")}
+				{showHistory && sess.currentSessionId ? (
+					<div className="min-h-0 flex-1">
+						<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
 					</div>
-				)}
+				) : activeTab ? (
+					<div className="flex min-h-0 flex-1 flex-col">
+						<TouchKeyBar tabId={activeTab.id} />
+						<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+							<TerminalView
+								key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+								tabId={activeTab.id}
+								innoSessionId={effectiveSessionId}
+								workspaceId={ws.activeWorkspaceId ?? undefined}
+							/>
+						</Suspense>
+						<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
+					</div>
+				) : null}
 			</div>
 		</Collapsible>
 	);
@@ -508,10 +504,12 @@ export function TerminalDockedPanel() {
 		fallbackWorkspaceAfterTerminalLeaves(sess.currentSessionId);
 	}, [activeTab, sess.currentSessionId]);
 
+	const effectiveSessionId = sess.currentSessionId || `workspace:${ws.activeWorkspaceId ?? "temp"}`;
+
 	const restartActive = useCallback(async () => {
-		if (!sess.currentSessionId || !activeTab) return;
-		await terminalStore.restartTab(activeTab.id, sess.currentSessionId, ws.activeWorkspaceId ?? undefined);
-	}, [activeTab, sess.currentSessionId, ws.activeWorkspaceId]);
+		if (!activeTab) return;
+		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
@@ -558,7 +556,7 @@ export function TerminalDockedPanel() {
 					>
 						<Plus size={14} />
 					</IconButton>
-					{sess.currentSessionId && activeTab && !showHistory ? (
+					{activeTab && !showHistory ? (
 						<>
 							<IconButton
 								size="xs"
@@ -598,30 +596,24 @@ export function TerminalDockedPanel() {
 				</div>
 			</div>
 
-			{sess.currentSessionId ? (
-				showHistory ? (
-					<div className="min-h-0 flex-1">
-						<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
-					</div>
-				) : activeTab ? (
-					<div className="flex min-h-0 flex-1 flex-col">
-						<TouchKeyBar tabId={activeTab.id} />
-						<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
-							<TerminalView
-								key={`${activeTab.id}:${sess.currentSessionId}:${ws.activeWorkspaceId ?? "default"}`}
-								tabId={activeTab.id}
-								innoSessionId={sess.currentSessionId}
-								workspaceId={ws.activeWorkspaceId ?? undefined}
-							/>
-						</Suspense>
-						<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
-					</div>
-				) : null
-			) : (
-				<div className="flex flex-1 items-center justify-center text-xs text-[var(--inno-text-muted)]">
-					{t("terminal.noSession")}
+			{showHistory && sess.currentSessionId ? (
+				<div className="min-h-0 flex-1">
+					<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
 				</div>
-			)}
+			) : activeTab ? (
+				<div className="flex min-h-0 flex-1 flex-col">
+					<TouchKeyBar tabId={activeTab.id} />
+					<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+						<TerminalView
+							key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+							tabId={activeTab.id}
+							innoSessionId={effectiveSessionId}
+							workspaceId={ws.activeWorkspaceId ?? undefined}
+						/>
+					</Suspense>
+					<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
+				</div>
+			) : null}
 		</div>
 	);
 }

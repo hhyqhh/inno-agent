@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 type RouteHandler = (req: IncomingMessage, res: ServerResponse, method: string, url: string) => Promise<boolean>;
 
 export type RouteHandlers = Record<
-	| "checkins" | "jobs" | "channels" | "skills" | "sessions" | "search" | "wiki" | "learner"
+	| "checkins" | "jobs" | "channels" | "skills" | "plugins" | "sessions" | "search" | "wiki" | "learner"
 	| "workspaces" | "presets" | "practice" | "settings" | "commands" | "btw" | "chat",
 	RouteHandler
 >;
@@ -16,6 +16,7 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		{ prefix: "/api/bridge", handler: handlers.channels },
 		{ prefix: "/api/skills", handler: handlers.skills },
 		{ prefix: "/api/skill-library", handler: handlers.skills },
+		{ prefix: "/api/plugins", handler: handlers.plugins },
 		{ prefix: "/api/sessions", handler: handlers.sessions },
 		// Keep the WIP unified-search route reachable after the prefix-dispatch merge.
 		{ prefix: "/api/search", handler: handlers.search },
@@ -32,6 +33,7 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		{ prefix: "/api/terminal", handler: handlers.practice },
 		{ prefix: "/api/runs", handler: handlers.practice },
 		{ prefix: "/api/settings", handler: handlers.settings },
+		{ prefix: "/api/version", handler: handlers.settings },
 		{ prefix: "/api/mcp", handler: handlers.settings },
 		{ prefix: "/api/commands", handler: handlers.commands },
 		{ prefix: "/api/btw", handler: handlers.btw },

@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { transform } from "esbuild";
 
-const CHUNK = "/@docx-editor.dev/core/dist/chunk-GWM3AKUD.js";
+const CHUNK = "/@docx-editor.dev/core/dist/chunk-WTE4ZS44.js";
 const MARK = "function innoVmlShape";
 // Compile the small, bounded coordinate parser into the dependency's module.
 // It has no imports; the SVG remains owned by the existing legacy projector.
@@ -21,32 +21,35 @@ const innoVmlTemplates=new WeakMap();
 function innoIndexVmlTemplates(root) {
  let templates=new Map(),pictures=[],pending=[root];
  while(pending.length){let node=pending.pop();
-  if(te(node,de,"shapetype")){let id=S(node,"id");if(id)templates.set(id,templates.has(id)?null:node);}
-  if(te(node,O,"pict"))pictures.push(node);
+  if($(node,Z,"shapetype")){let id=M(node,"id");if(id)templates.set(id,templates.has(id)?null:node);}
+  if($(node,b,"pict"))pictures.push(node);
   if(node.children)for(let child of node.children)if(child.kind!=="textValue")pending.push(child);
  }
  if(templates.size)for(let pict of pictures)innoVmlTemplates.set(pict,templates);
  return root;
 }
+function innoVmlSafeAttrs(e) {
+ return e.attributes.every(a=>{let k=a.localName.toLowerCase();return !k.startsWith("on")&&k!=="href"&&k!=="target";});
+}
 function innoVmlTemplate(e) {
- if(!te(e,de,"shapetype")||!S(e,"path")||!qf(e))return false;
- return Ee(e).every(n=>n.namespaceUri===de&&["stroke","path","formulas","handles"].includes(n.localName)&&
-  (n.localName==="formulas"?Ee(n).every(f=>te(f,de,"f")&&!Ee(f).length):n.localName==="handles"?Ee(n).every(h=>te(h,de,"h")&&!Ee(h).length):!Ee(n).length));
+ if(!$(e,Z,"shapetype")||!M(e,"path")||!innoVmlSafeAttrs(e))return false;
+ return ae(e).every(n=>n.namespaceUri===Z&&["stroke","path","formulas","handles"].includes(n.localName)&&
+  (n.localName==="formulas"?ae(n).every(f=>$(f,Z,"f")&&!ae(f).length):n.localName==="handles"?ae(n).every(h=>$(h,Z,"h")&&!ae(h).length):!ae(n).length));
 }
 function innoVmlShape(e,pict) {
- if(!te(e,de,"shape"))return e;
- let type=S(e,"type"),templates=innoVmlTemplates.get(pict),template=type?(templates?.has(type.slice(1))?templates.get(type.slice(1)):Ee(pict).find(n=>te(n,de,"shapetype")&&"#"+S(n,"id")===type)):undefined;
+ if(!$(e,Z,"shape")||!innoVmlSafeAttrs(e))return e;
+ let type=M(e,"type"),templates=innoVmlTemplates.get(pict),template=type?(templates?.has(type.slice(1))?templates.get(type.slice(1)):ae(pict).find(n=>$(n,Z,"shapetype")&&"#"+M(n,"id")===type)):undefined;
  if(type&&!type.startsWith("#"))return e;
  if(type&&(!template||!innoVmlTemplate(template)))return e;
- let path=S(e,"path")??(template&&S(template,"path"));
+ let path=M(e,"path")??(template&&M(template,"path"));
  if(!path)return e;
  try {
-  const coords=(S(e,"coordsize")??(template&&S(template,"coordsize"))??"21600,21600").split(",").map(Number),origin=(S(e,"coordorigin")??"0,0").split(",").map(Number);
+  const coords=(M(e,"coordsize")??(template&&M(template,"coordsize"))??"21600,21600").split(",").map(Number),origin=(M(e,"coordorigin")??"0,0").split(",").map(Number);
   // coordsize is an arbitrary local scale (the worksheet star is 1152525 by
   // 1038225). Bound finite arithmetic, not the author's choice of units.
   if(coords.length!==2||origin.length!==2||![...coords,...origin].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e12)||coords.some(n=>n<=0))return e;
-  let formulas=Ee(e).find(n=>te(n,de,"formulas"))??(template&&Ee(template).find(n=>te(n,de,"formulas")));
-  let resolve=vmlFormulaResolver(formulas?Ee(formulas).map(n=>S(n,"eqn")??""):[],S(e,"adj")??(template&&S(template,"adj"))??"",coords[0],coords[1]);
+  let formulas=ae(e).find(n=>$(n,Z,"formulas"))??(template&&ae(template).find(n=>$(n,Z,"formulas")));
+  let resolve=vmlFormulaResolver(formulas?ae(formulas).map(n=>M(n,"eqn")??""):[],M(e,"adj")??(template&&M(template,"adj"))??"",coords[0],coords[1]);
   let paths=parseVmlPath(path,resolve);
   return {...e,innoVmlPaths:paths,innoVmlCoords:coords,innoVmlOrigin:origin};
  }catch{return e;}
@@ -55,10 +58,10 @@ function innoVmlPaint(e,t) {
  if(!e.innoVmlPaths)return undefined;
  // Retain upstream paint/style validation. No text, image, links or arbitrary
  // XML is copied into SVG; only finite parsed coordinates and validated colors.
- if(Ee(e).some(n=>n.namespaceUri!==de||!["stroke","fill","path","formulas"].includes(n.localName)||n.localName!=="formulas"&&Ee(n).length))return null;
- let paint=Qf(e);if(!paint)return null;
- let join=S(paint.strokeNode??e,"joinstyle")??"miter";if(!["miter","round","bevel"].includes(join))return null;
- if(paint.strokeNode&&["startarrow","endarrow"].some(k=>![undefined,"none"].includes(S(paint.strokeNode,k))))return null;
+ if(!innoVmlSafeAttrs(e)||ae(e).some(n=>n.namespaceUri!==Z||!["stroke","fill","path","formulas"].includes(n.localName)||n.localName!=="formulas"&&ae(n).length))return null;
+ let paint=Ec(e);if(!paint)return null;
+ let join=M(paint.strokeNode??e,"joinstyle")??"miter";if(!["miter","round","bevel"].includes(join))return null;
+ if(paint.strokeNode&&["startarrow","endarrow"].some(k=>![undefined,"none"].includes(M(paint.strokeNode,k))))return null;
  const [cw,ch]=e.innoVmlCoords,[ox,oy]=e.innoVmlOrigin;
  const point=p=>[t.x+(p[0]-ox)*t.width/cw,t.y+(p[1]-oy)*t.height/ch];
  if(e.innoVmlPaths.some(path=>path.commands.some(c=>c.points.some(p=>point(p).some(n=>!Number.isFinite(n)||Math.abs(n)>1e5)))))return null;
@@ -73,15 +76,15 @@ export async function patchWordEditorVml(code: string, id: string): Promise<stri
 	if (!id.replace(/\\/g, "/").split("?", 1)[0].endsWith(CHUNK)) return null;
 	if (code.includes(MARK)) return code;
 	const replacements: [string, string][] = [
-		["let i=Vl(PV(o[0],new Bl,th(),t.name,\"0\",!1));", "let i=innoIndexVmlTemplates(Vl(PV(o[0],new Bl,th(),t.name,\"0\",!1)));"],
-		["contentType:t.contentType,root:Vl(p)", "contentType:t.contentType,root:innoIndexVmlTemplates(Vl(p))"],
+		["let i=Bd(f$(o[0],new Dd,Jb(),t.name,\"0\",!1));", "let i=innoIndexVmlTemplates(Bd(f$(o[0],new Dd,Jb(),t.name,\"0\",!1)));"],
+		["contentType:t.contentType,root:Bd(r)", "contentType:t.contentType,root:innoIndexVmlTemplates(Bd(r))"],
 		["let i=o[0],a=!!(t??r);", "let i=innoVmlShape(o[0],e),a=!!(t??r);"],
-		["te(ee,de,\"shapetype\")&&!Yf(ee)", "te(ee,de,\"shapetype\")&&!Yf(ee)&&!innoVmlTemplate(ee)"],
-		["(u||[\"rect\",\"roundrect\",\"oval\"].includes(i.localName))?bR", "(u||i.innoVmlPaths||[\"rect\",\"roundrect\",\"oval\"].includes(i.localName))?bR"],
-		["function Uh(e,t,n=t,r=false,o){", "function Uh(e,t,n=t,r=false,o){let innoSvg=innoVmlPaint(e,t);if(innoSvg!==undefined)return innoSvg;"],
+		["$(be,Z,\"shapetype\")&&!yc(be)", "$(be,Z,\"shapetype\")&&!yc(be)&&!innoVmlTemplate(be)"],
+		["(x||k||[\"rect\",\"roundrect\",\"oval\"].includes(i.localName))?c2", "(x||k||i.innoVmlPaths||[\"rect\",\"roundrect\",\"oval\"].includes(i.localName))?c2"],
+		["function I1(e,t,n=t,r=false,o){", "function I1(e,t,n=t,r=false,o){let innoSvg=innoVmlPaint(e,t);if(innoSvg!==undefined)return innoSvg;"],
 	];
 	for (const [before, after] of replacements) {
-		if (code.split(before).length !== 2) throw new Error("EigenPal 2.32.0 VML patch no longer matches; review before upgrading.");
+		if (code.split(before).length !== 2) throw new Error("EigenPal 2.42.0 VML patch no longer matches; review before upgrading.");
 		code = code.replace(before, after);
 	}
 	parser ??= parserSource.then(source => transform(source.replace(/export /g, ""), { loader: "ts", target: "es2022" })).then(result => result.code);

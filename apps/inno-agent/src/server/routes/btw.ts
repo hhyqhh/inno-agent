@@ -1,11 +1,16 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { appendAssistantNotificationInSession, completeSideQuestion } from "../../agent/pi-runner.js";
+import type { RuntimePaths } from "../../runtime.js";
+import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 import { logger } from "../../logger.js";
 import type { SessionMessageSummary } from "../session-model.js";
+import { investigateGlobalContext, type BtwReference, type BtwTraceStepState } from "../btw-investigator.js";
 import {
+	GLOBAL_BTW_SESSION_ID,
 	readBtwState,
 	writeBtwState,
 	type BtwExchangeState,
@@ -19,13 +24,15 @@ import {
  *
  * A btw answer is a stateless side-channel completion (completeSideQuestion):
  * it never touches the session file, never enters the shared prompt queue,
- * and has no tools. The only write path is /api/btw/bring-back, which appends
- * a confirmed Q/A pair to the main session as an assistant notification so
- * the agent can build on it later.
+ * and never performs any write operation. When started from the start page
+ * with `investigate: true`, it may perform strictly read-only global lookups
+ * across workspaces, files, historical sessions, and L2 knowledge.
  */
 
 export interface BtwRouteContext {
 	dataDir: string;
+	paths?: RuntimePaths;
+	workspaceRegistry?: WorkspaceRegistry;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
 	parseSessionFile: (filePath: string) => { messages: SessionMessageSummary[] } | null;
 }
@@ -112,6 +119,8 @@ function parseExchange(raw: unknown): BtwExchangeState | null {
 		status: raw.status,
 		...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
 		...(raw.broughtBack === true ? { broughtBack: true } : {}),
+		...(Array.isArray(raw.traceSteps) && raw.traceSteps.length > 0 ? { traceSteps: raw.traceSteps as BtwTraceStepState[] } : {}),
+		...(Array.isArray(raw.refs) && raw.refs.length > 0 ? { refs: raw.refs as BtwReference[] } : {}),
 	};
 }
 
@@ -120,12 +129,20 @@ function parseTab(raw: unknown): BtwTabState | null {
 	if (typeof raw.draft !== "string" || !finiteNumber(raw.scrollTop) || !Array.isArray(raw.exchanges)) return null;
 	const exchanges = raw.exchanges.map(parseExchange);
 	if (exchanges.some((exchange) => exchange === null)) return null;
+	const rawModel = isRecord(raw.modelOverride) ? raw.modelOverride : null;
+	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
+		? { provider: rawModel.provider, id: rawModel.id }
+		: undefined;
 	return {
 		id: raw.id,
 		number: Math.floor(raw.number),
 		draft: raw.draft,
 		scrollTop: Math.max(0, raw.scrollTop),
 		exchanges: exchanges as BtwExchangeState[],
+		...(raw.scope === "global" || raw.scope === "session" ? { scope: raw.scope } : {}),
+		...(typeof raw.investigate === "boolean" ? { investigate: raw.investigate } : {}),
+		...(modelOverride ? { modelOverride } : {}),
+		...(typeof raw.thinkingLevelOverride === "string" && raw.thinkingLevelOverride ? { thinkingLevelOverride: raw.thinkingLevelOverride } : {}),
 	};
 }
 
@@ -197,7 +214,7 @@ export async function handleBtwRoutes(
 		?? matchRoute("PUT", method, url, "/api/btw/state/:sessionId");
 	if (stateMatch) {
 		const sessionId = stateMatch.sessionId;
-		if (!sessionPathFor(ctx, sessionId)) {
+		if (sessionId !== GLOBAL_BTW_SESSION_ID && !sessionPathFor(ctx, sessionId)) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -220,6 +237,16 @@ export async function handleBtwRoutes(
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
 		const question = typeof body.question === "string" ? body.question.trim() : "";
 		const thread = readThread(body.thread);
+		const investigate = body.investigate === true;
+		const activeWorkspaceId = typeof body.activeWorkspaceId === "string" ? body.activeWorkspaceId : null;
+		const rawModel = isRecord(body.modelOverride) ? body.modelOverride : null;
+		const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
+			? { provider: rawModel.provider, id: rawModel.id }
+			: undefined;
+		const rawThinking = typeof body.thinkingLevelOverride === "string" ? body.thinkingLevelOverride : undefined;
+		const thinkingLevelOverride = rawThinking && ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(rawThinking)
+			? rawThinking as ModelThinkingLevel
+			: undefined;
 		if (!sessionId || !question || !thread) {
 			json(res, 400, { error: "Missing sessionId/question, or malformed thread" });
 			return true;
@@ -228,16 +255,46 @@ export async function handleBtwRoutes(
 			json(res, 400, { error: `question too long (max ${MAX_QUESTION_LEN} chars)` });
 			return true;
 		}
-		const sessionPath = sessionPathFor(ctx, sessionId);
-		if (!sessionPath) {
+		const isGlobal = sessionId === GLOBAL_BTW_SESSION_ID;
+		const sessionPath = isGlobal ? null : sessionPathFor(ctx, sessionId);
+		if (!isGlobal && !sessionPath) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
-		const parsed = ctx.parseSessionFile(sessionPath);
-		const digest = parsed ? buildBtwContextDigest(parsed.messages) : "";
+		const parsed = sessionPath ? ctx.parseSessionFile(sessionPath) : null;
+		const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages) : "";
 		const requestAbort = attachAbortSignal(req, res);
 		try {
-			const raw = await completeSideQuestion({ contextDigest: digest, thread, question, signal: requestAbort.signal });
+			const investigation = investigate && ctx.paths && ctx.workspaceRegistry
+				? await investigateGlobalContext({
+					dataDir: ctx.dataDir,
+					paths: ctx.paths,
+					workspaceRegistry: ctx.workspaceRegistry,
+					question,
+					activeWorkspaceId,
+				})
+				: { contextDigest: "", traceSteps: [], refs: [] };
+			if (requestAbort.signal.aborted) return true;
+			const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
+			const systemPromptOverride = isGlobal || investigate
+				? [
+					"你是 InnoAgent 工作台起始页的全局“随便问问”只读助手，负责帮用户跨工作区查找文件、回溯历史对话、梳理项目材料或直接讨论任何问题。",
+					"规则:",
+					"1. 如果上方提供了系统只读检索到的工作区文件、文件内容、历史对话或知识库片段，优先基于这些真实证据回答，并准确提及文件名或会话名。",
+					"2. 严格只读：绝不编造不存在的文件，也不要声称你修改了文件或执行了写命令。",
+					"3. 如果问题是一般性知识、思路推演或闲聊，直接简洁清晰地回答，不要强行提及检索。",
+					"4. 用中文回答，除非用户用其他语言提问。",
+				].join("\n")
+				: undefined;
+			const raw = await completeSideQuestion({
+				contextDigest: combinedDigest,
+				thread,
+				question,
+				signal: requestAbort.signal,
+				...(modelOverride ? { modelOverride } : {}),
+				...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
+				...(systemPromptOverride ? { systemPromptOverride } : {}),
+			});
 			if (requestAbort.signal.aborted) return true;
 			const detailed: { answer: string; thinking?: string; startedAt?: string; finishedAt?: string } =
 				typeof raw === "string" ? { answer: raw } : raw;
@@ -250,6 +307,8 @@ export async function handleBtwRoutes(
 				...(detailed.thinking ? { thinking: detailed.thinking } : {}),
 				...(detailed.startedAt ? { startedAt: detailed.startedAt } : {}),
 				...(detailed.finishedAt ? { finishedAt: detailed.finishedAt } : {}),
+				...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
+				...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
 			});
 			return true;
 		} finally {

@@ -42,6 +42,18 @@
 	--inno-slider-fill: var(--inno-accent);
 	--inno-slider-fill-max: var(--inno-brand-2);
 	--inno-slider-thumb: #ffffff;
+	--inno-switch-on: var(--inno-accent);
+	--inno-switch-off: rgba(31, 31, 31, 0.16);
+
+	/* Settings modal surface hierarchy (pure white canvas + borderless neutral cards + lifted controls) */
+	--inno-settings-bg: #ffffff;
+	--inno-settings-card-bg: #f7f7f8;
+	--inno-settings-card-hover: #f1f1f3;
+	--inno-settings-control-bg: #ffffff;
+	--inno-settings-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+	--inno-settings-divider: rgba(0, 0, 0, 0.055);
+	--inno-settings-nav-active: #f1f1f2;
+	--inno-settings-nav-hover: #f6f6f7;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #6b93ff;
@@ -97,6 +109,18 @@
 	--inno-slider-fill: #4a86e8;
 	--inno-slider-fill-max: #8b6cf5;
 	--inno-slider-thumb: #ffffff;
+	--inno-switch-on: #4a86e8;
+	--inno-switch-off: rgba(255, 255, 255, 0.18);
+
+	/* Settings modal surface hierarchy */
+	--inno-settings-bg: #1f1f1f;
+	--inno-settings-card-bg: #292929;
+	--inno-settings-card-hover: #323232;
+	--inno-settings-control-bg: #363636;
+	--inno-settings-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+	--inno-settings-divider: rgba(255, 255, 255, 0.075);
+	--inno-settings-nav-active: #2e2e2e;
+	--inno-settings-nav-hover: #272727;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #8ab4f8;

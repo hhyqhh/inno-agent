@@ -64,4 +64,36 @@ describe("SettingsOverlay", () => {
 		expect(screen.getByText("settings.groups.webSearch")).toBeTruthy();
 		expect(screen.getByText("settings.groups.mediaAndContent")).toBeTruthy();
 	});
+
+	it("reveals the sticky header title on scroll and resets when switching tabs", () => {
+		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		settingsStore.settings = {
+			defaultProvider: "openai",
+			defaultModel: "gpt-4o",
+			providers: {},
+			availableModels: [],
+			configuredModels: [],
+			memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+			smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
+			computerUse: { enabled: false, explicit: null, isDesktop: true },
+			codemode: { enabled: false },
+			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+		} as InnoSettings;
+
+		appStore.openSettings("general");
+		const { container } = render(<SettingsOverlay />);
+		const header = container.querySelector(".inno-settings-sticky-bar") as HTMLElement;
+		const scroller = container.querySelector(".inno-centered-scroll") as HTMLElement;
+
+		expect(header.getAttribute("data-scrolled")).toBe("false");
+
+		Object.defineProperty(scroller, "scrollTop", { value: 64, writable: true, configurable: true });
+		fireEvent.scroll(scroller);
+		expect(header.getAttribute("data-scrolled")).toBe("true");
+		expect(header.textContent).toContain("settings.tabs.general");
+
+		fireEvent.click(screen.getByRole("button", { name: "settings.tabs.lab" }));
+		expect(header.getAttribute("data-scrolled")).toBe("false");
+		expect(header.textContent).toContain("settings.tabs.lab");
+	});
 });

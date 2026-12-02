@@ -38,7 +38,7 @@ describe("workspace activity sidecar", () => {
 		record("s2", "w1", "report.md", "write", "2026-10-24T10:00:00Z");
 		record("s1", "w1", "read.md", "read", "2026-10-25T10:00:00Z");
 		record("s3", "w2", "foreign.md", "write", "2026-10-25T10:00:00Z");
-		expect((await listWorkspaceWriteActivity(dir, "w1")).files).toEqual([{ path: "report.md", lastSeenAt: "2026-10-24T10:00:00Z" }]);
+		expect((await listWorkspaceWriteActivity(dir, "w1")).files).toEqual([{ path: "report.md", lastSeenAt: "2026-10-24T10:00:00Z", sessionId: "s2" }]);
 		await flushAllJsonWrites();
 		resetWorkspaceActivityStoreForTests();
 		expect((await listWorkspaceWriteActivity(dir, "w1")).files).toHaveLength(1);

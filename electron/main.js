@@ -1,6 +1,7 @@
 import { desktopMenuTemplate } from "./desktop-menu.js";
 import { listFileApplications, openFileInApplication } from "./open-with.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
+import { createDesktopUpdater } from "./updater.js";
 import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -194,6 +195,36 @@ ipcMain.handle("inno-set-theme-preference", (event, preference) => {
   nativeTheme.themeSource = preference;
   syncWindowBackgrounds();
   return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+});
+
+const desktopUpdater = createDesktopUpdater({
+  app,
+  onStateChange(nextState) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("inno-update-state", nextState);
+    }
+  },
+});
+
+ipcMain.handle("inno-update-get-state", (event) => {
+  if (!isTrustedMainFrame(event)) return null;
+  return desktopUpdater.getState();
+});
+
+ipcMain.handle("inno-update-check", (event, options) => {
+  if (!isTrustedMainFrame(event)) return null;
+  const skipUpdateCheck = Boolean(options && typeof options === "object" && options.skipUpdateCheck === true);
+  return desktopUpdater.checkForUpdates({ skipUpdateCheck });
+});
+
+ipcMain.handle("inno-update-download", (event) => {
+  if (!isTrustedMainFrame(event)) return null;
+  return desktopUpdater.downloadUpdate();
+});
+
+ipcMain.handle("inno-update-install", (event) => {
+  if (!isTrustedMainFrame(event)) return false;
+  return desktopUpdater.installUpdate();
 });
 
 let closeDialogCopy = {

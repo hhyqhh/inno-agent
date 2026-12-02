@@ -24,6 +24,7 @@ const HEAVY_LAZY_CHUNK_PATTERNS = [
 	"cytoscape",
 	"xlsx",
 	"docx-preview",
+	"ooxml",
 ];
 
 function sanitizeUploadName(name: string): string {
@@ -209,6 +210,9 @@ export default defineConfig({
 		precompressStaticAssetsPlugin(),
 		tailwindcss(),
 	],
+	optimizeDeps: {
+		exclude: ["@silurus/ooxml"],
+	},
 	server: {
 		port: 5173,
 		proxy: {

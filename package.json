@@ -41,6 +41,13 @@
 	"build": {
 		"appId": "com.inno.agent",
 		"productName": "Inno Agent",
+		"publish": [
+			{
+				"provider": "github",
+				"owner": "hhyqhh",
+				"repo": "inno-agent"
+			}
+		],
 		"afterPack": "scripts/after-pack.cjs",
 		"directories": {
 			"output": "dist-electron"
@@ -149,6 +156,10 @@
 		"xlsx": "file:./vendor/xlsx-0.20.3.tgz"
 	},
 	"overrides": {
+		"@ironcalc/workbook": {
+			"i18next": "^27.2.10",
+			"react-i18next": "^18.0.3"
+		},
 		"@larksuiteoapi/node-sdk": {
 			"axios": "^1.16.1"
 		},
@@ -158,5 +169,8 @@
 		},
 		"typebox": "^1.4.7",
 		"xlsx": "$xlsx"
+	},
+	"dependencies": {
+		"electron-updater": "^6.8.11"
 	}
 }

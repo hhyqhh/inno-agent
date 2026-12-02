@@ -13,7 +13,7 @@ const checkCls = "flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)
 
 /* ---------- Shared channel building blocks ---------- */
 
-/** Card shell shared by every channel: icon + title + status badge + description, enable Switch on the right. */
+/** Card shell shared by every channel: lifted icon + title + status badge + description, enable Switch on the right. */
 function ChannelCard({ icon, title, desc, badge, enabled, onEnabledChange, children }: {
 	icon: ReactNode;
 	title: string;
@@ -24,66 +24,82 @@ function ChannelCard({ icon, title, desc, badge, enabled, onEnabledChange, child
 	children: ReactNode;
 }) {
 	return (
-		<SettingsCard className="grid gap-3.5">
-			<div className="flex items-start justify-between gap-3">
-				<div className="flex min-w-0 items-start gap-3">
-					<span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--inno-surface-muted)] text-[var(--inno-text)]">{icon}</span>
+		<SettingsCard divided className="overflow-hidden">
+			<div className="flex items-center justify-between gap-4">
+				<div className="flex min-w-0 items-center gap-3.5">
+					<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">
+						{icon}
+					</span>
 					<div className="min-w-0">
 						<div className="flex flex-wrap items-center gap-2">
-							<h4 className="text-sm font-medium text-[var(--inno-text)]">{title}</h4>
+							<h4 className="text-sm font-semibold text-[var(--inno-text)]">{title}</h4>
 							{badge}
 						</div>
-						<p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-muted)]">{desc}</p>
+						<p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{desc}</p>
 					</div>
 				</div>
 				<Switch checked={enabled} aria-label={title} onChange={onEnabledChange} />
 			</div>
-			<div className="grid gap-3 border-t border-[var(--inno-border)] pt-3.5">{children}</div>
+			{children}
 		</SettingsCard>
 	);
 }
 
-/** Connection status row: colored dot icon + state label + optional detail (appId / botId). */
-function ChannelStatusRow({ connected, label, detail }: {
+/** Compact connection & QR action bar — replaces stacked status + dashed empty box with one airy row that expands a clean white QR card only when scanning. */
+function ChannelConnectRow({
+	connected,
+	detail,
+	emptyHint,
+	action,
+	qrContent,
+	error,
+}: {
 	connected: boolean;
-	label: string;
 	detail?: string | null;
+	emptyHint: string;
+	action?: ReactNode;
+	qrContent?: ReactNode;
+	error?: string | null;
 }) {
 	return (
-		<div className="flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/60 px-3 py-2">
-			{connected ? (
-				<>
-					<Wifi size={14} className="shrink-0 text-[var(--inno-success)]" />
-					<span className="text-xs font-medium text-[var(--inno-success)]">{label}</span>
-					{detail ? <span className="ml-1 truncate font-mono text-xs text-[var(--inno-text-subtle)]">{detail}</span> : null}
-				</>
-			) : (
-				<>
-					<WifiOff size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
-					<span className="text-xs text-[var(--inno-text-muted)]">{label}</span>
-				</>
-			)}
+		<div className="grid gap-3.5">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 items-center gap-2 text-xs">
+					{connected ? (
+						<>
+							<Wifi size={14} className="shrink-0 text-[var(--inno-success)]" />
+							<span className="truncate font-mono text-[var(--inno-text-muted)]">{detail || emptyHint}</span>
+						</>
+					) : (
+						<>
+							<WifiOff size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
+							<span className="text-[var(--inno-text-subtle)]">{emptyHint}</span>
+						</>
+					)}
+				</div>
+				{action ? <div className="shrink-0">{action}</div> : null}
+			</div>
+			{qrContent ? (
+				<div className="flex flex-col items-center gap-2.5 rounded-2xl bg-[var(--inno-settings-control-bg)] p-5 shadow-[var(--inno-settings-control-shadow)]">
+					{qrContent}
+				</div>
+			) : null}
+			{error ? (
+				<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div>
+			) : null}
 		</div>
 	);
 }
 
-/** Dashed container hosting the QR code / QR flow status / action button. */
-function QrPanel({ children }: { children: ReactNode }) {
-	return (
-		<div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-[var(--inno-border-strong)] bg-[var(--inno-surface-muted)]/25 p-3.5">
-			{children}
-		</div>
-	);
-}
-
-function QrActionButton({ label, onClick }: { label: string; onClick: () => void }) {
+function QrActionButton({ label, primary = true, onClick }: { label: string; primary?: boolean; onClick: () => void }) {
 	return (
 		<Button
-			variant="primary"
-			size="sm"
+			variant={primary ? "primary" : "secondary"}
+			size="xs"
+			shape="pill"
 			onClick={onClick}
 		>
-			<QrCodeIcon size={14} />
+			<QrCodeIcon size={13} />
 			{label}
 		</Button>
 	);
@@ -183,9 +199,11 @@ function FeishuChannel({ settings, state, onStateChange }: {
 
 	const configured = Boolean(settings.feishu?.appId) || qrState === "confirmed";
 
+	const feishuQrActive = Boolean(qrState);
+
 	return (
 		<ChannelCard
-			icon={<Bird size={15} />}
+			icon={<Bird size={17} />}
 			title={t("settings.channels.feishu.title")}
 			desc={t("settings.channels.feishu.desc")}
 			badge={
@@ -196,43 +214,46 @@ function FeishuChannel({ settings, state, onStateChange }: {
 			enabled={state.enabled}
 			onEnabledChange={(v) => onStateChange({ enabled: v })}
 		>
-			<ChannelStatusRow
+			<ChannelConnectRow
 				connected={configured}
-				label={configured ? t("settings.channels.feishu.configured", "已配置") : t("settings.channels.feishu.notConfigured", "未配置")}
-				detail={settings.feishu?.appId ? `App ID: ${settings.feishu.appId}` : null}
+				detail={settings.feishu?.appId ? `App ID: ${settings.feishu.appId}` : t("settings.channels.feishu.configured", "已配置")}
+				emptyHint={t("settings.channels.feishu.bindHint", "使用飞书扫码快速完成机器人绑定")}
+				action={
+					(!qrState || qrState === "confirmed" || qrState === "expired" || qrState === "denied") ? (
+						<QrActionButton label={t("settings.feishu.qrRegister")} primary={!configured} onClick={startQrRegister} />
+					) : null
+				}
+				qrContent={
+					feishuQrActive ? (
+						qrState === "waitingScan" && qrUrl ? (
+							<>
+								<div className="text-xs font-medium text-[var(--inno-text)]">{t("settings.feishu.qrTitle")}</div>
+								<div className="rounded-xl bg-white p-3">
+									<QRCodeSVG value={qrUrl} size={176} />
+								</div>
+								<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.feishu.qrSubtitle")}</div>
+								<div className="text-xs text-[var(--inno-accent)]">{t("settings.feishu.qrWaiting")}</div>
+							</>
+						) : qrState === "confirmed" ? (
+							<div className="flex items-center gap-1.5 text-xs font-medium text-[var(--inno-success)]">
+								<CheckCircle size={14} />
+								{t("settings.feishu.qrConfirmed")}
+							</div>
+						) : qrState === "expired" ? (
+							<div className="text-xs text-[var(--inno-warning)]">{t("settings.feishu.qrExpired")}</div>
+						) : qrState === "denied" ? (
+							<div className="text-xs text-[var(--inno-danger)]">{t("settings.feishu.qrDenied")}</div>
+						) : qrState === "scanning" ? (
+							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.feishu.qrWaiting")}</div>
+						) : null
+					) : null
+				}
+				error={qrError}
 			/>
 
-			<QrPanel>
-				{qrState === "waitingScan" && qrUrl ? (
-					<>
-						<div className="text-xs font-medium text-[var(--inno-text)]">{t("settings.feishu.qrTitle")}</div>
-						<QRCodeSVG value={qrUrl} size={192} />
-						<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.feishu.qrSubtitle")}</div>
-						<div className="text-xs text-[var(--inno-accent)]">{t("settings.feishu.qrWaiting")}</div>
-					</>
-				) : qrState === "confirmed" ? (
-					<div className="flex items-center gap-1.5 text-xs text-[var(--inno-success)]">
-						<CheckCircle size={14} />
-						{t("settings.feishu.qrConfirmed")}
-					</div>
-				) : qrState === "expired" ? (
-					<div className="text-xs text-[var(--inno-warning)]">{t("settings.feishu.qrExpired")}</div>
-				) : qrState === "denied" ? (
-					<div className="text-xs text-[var(--inno-danger)]">{t("settings.feishu.qrDenied")}</div>
-				) : qrState === "scanning" ? (
-					<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.feishu.qrWaiting")}</div>
-				) : null}
-				{(!qrState || qrState === "confirmed" || qrState === "expired" || qrState === "denied") && (
-					<QrActionButton label={t("settings.feishu.qrRegister")} onClick={startQrRegister} />
-				)}
-				{qrError && (
-					<div className="rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{qrError}</div>
-				)}
-			</QrPanel>
-
-			{state.enabled && (
-				<>
-					<div className="grid grid-cols-2 gap-2">
+			{state.enabled ? (
+				<div className="grid gap-3">
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div>
 							<label className={labelCls}>{t("settings.channels.feishu.appId")}</label>
 							<Input size="sm" value={state.appId} onChange={(e) => onStateChange({ appId: e.target.value })} />
@@ -248,8 +269,8 @@ function FeishuChannel({ settings, state, onStateChange }: {
 						userIds={state.allowedUsers}
 						onUserIdsChange={(v) => onStateChange({ allowedUsers: v })}
 					/>
-				</>
-			)}
+				</div>
+			) : null}
 		</ChannelCard>
 	);
 }
@@ -319,9 +340,11 @@ function WechatChannel({ state, onStateChange }: {
 
 	const connected = wxConnected || qrStatus === "confirmed";
 
+	const wechatQrActive = Boolean(qrStatus);
+
 	return (
 		<ChannelCard
-			icon={<MessageCircle size={15} />}
+			icon={<MessageCircle size={17} />}
 			title={t("settings.channels.wechat.title")}
 			desc={t("settings.channels.wechat.desc")}
 			badge={
@@ -332,51 +355,57 @@ function WechatChannel({ state, onStateChange }: {
 			enabled={state.enabled}
 			onEnabledChange={(v) => onStateChange({ enabled: v })}
 		>
-			<ChannelStatusRow
+			<ChannelConnectRow
 				connected={connected}
-				label={connected ? t("settings.channels.wechat.connected") : t("settings.channels.wechat.disconnected")}
-				detail={connected && wxBotId ? `${t("settings.channels.wechat.botId")}: ${wxBotId}` : null}
+				detail={connected && wxBotId ? `${t("settings.channels.wechat.botId")}: ${wxBotId}` : t("settings.channels.wechat.connected")}
+				emptyHint={t("settings.channels.wechat.loginHint", "使用微信扫码登录后即可通过私聊对话")}
+				action={
+					(!qrStatus || qrStatus === "confirmed" || qrStatus === "expired") ? (
+						<QrActionButton
+							label={connected ? t("settings.channels.wechat.relogin") : t("settings.channels.wechat.scanLogin")}
+							primary={!connected}
+							onClick={() => void startQrLogin()}
+						/>
+					) : null
+				}
+				qrContent={
+					wechatQrActive ? (
+						<>
+							{qrUrl && qrStatus !== "confirmed" && qrStatus !== "expired" ? (
+								<div className="rounded-xl bg-white p-3">
+									<QRCodeSVG value={qrUrl} size={176} level="M" />
+								</div>
+							) : null}
+							{qrStatus === "confirmed" ? (
+								<div className="flex items-center gap-1.5 text-xs font-medium text-[var(--inno-success)]">
+									<CheckCircle size={14} />
+									{t("settings.channels.wechat.confirmed")}
+								</div>
+							) : null}
+							{qrStatus === "expired" ? (
+								<div className="text-xs text-[var(--inno-warning)]">{t("settings.channels.wechat.expired")}</div>
+							) : null}
+							{qrStatus === "scanning" ? (
+								<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.channels.wechat.scanning")}</div>
+							) : null}
+							{qrStatus === "waitingScan" ? (
+								<div className="text-xs text-[var(--inno-text-muted)]">{t("settings.channels.wechat.waitingScan")}</div>
+							) : null}
+							{qrStatus === "scanned" ? (
+								<div className="text-xs text-[var(--inno-accent)]">{t("settings.channels.wechat.scanned")}</div>
+							) : null}
+						</>
+					) : null
+				}
+				error={qrError}
 			/>
 
-			<QrPanel>
-				{qrUrl && qrStatus !== "confirmed" && qrStatus !== "expired" && (
-					<QRCodeSVG value={qrUrl} size={192} level="M" />
-				)}
-				{qrStatus === "confirmed" && (
-					<div className="flex items-center gap-1.5 text-xs text-[var(--inno-success)]">
-						<CheckCircle size={14} />
-						{t("settings.channels.wechat.confirmed")}
-					</div>
-				)}
-				{qrStatus === "expired" && (
-					<div className="text-xs text-[var(--inno-warning)]">{t("settings.channels.wechat.expired")}</div>
-				)}
-				{qrStatus === "scanning" && (
-					<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.channels.wechat.scanning")}</div>
-				)}
-				{qrStatus === "waitingScan" && (
-					<div className="text-xs text-[var(--inno-text-muted)]">{t("settings.channels.wechat.waitingScan")}</div>
-				)}
-				{qrStatus === "scanned" && (
-					<div className="text-xs text-[var(--inno-accent)]">{t("settings.channels.wechat.scanned")}</div>
-				)}
-				{(!qrStatus || qrStatus === "confirmed" || qrStatus === "expired") && (
-					<QrActionButton
-						label={connected ? t("settings.channels.wechat.relogin") : t("settings.channels.wechat.scanLogin")}
-						onClick={() => void startQrLogin()}
-					/>
-				)}
-				{qrError && (
-					<div className="rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{qrError}</div>
-				)}
-			</QrPanel>
-
-			{state.enabled && (
+			{state.enabled ? (
 				<AccessControl
 					userIds={state.allowedUsers}
 					onUserIdsChange={(v) => onStateChange({ allowedUsers: v })}
 				/>
-			)}
+			) : null}
 		</ChannelCard>
 	);
 }
@@ -524,17 +553,18 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 				</div>
 			)}
 
-			<div className="grid justify-items-start gap-2">
-				{formError && <div className="w-full rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{formError}</div>}
-				{saveMsg && <div className="w-full rounded bg-[var(--inno-success-bg)] px-2 py-1 text-xs text-[var(--inno-success)]">{saveMsg}</div>}
+			<div className="flex flex-wrap items-center gap-3">
 				<Button
 					variant="primary"
 					size="sm"
+					shape="pill"
 					disabled={saving}
 					onClick={() => void handleSave()}
 				>
 					{saving ? t("settings.channels.saving") : t("settings.channels.save")}
 				</Button>
+				{saveMsg && <span className="rounded-full bg-[var(--inno-success-bg)] px-3 py-1 text-xs font-medium text-[var(--inno-success)]">{saveMsg}</span>}
+				{formError && <span className="rounded-full bg-[var(--inno-danger-bg)] px-3 py-1 text-xs text-[var(--inno-danger)]">{formError}</span>}
 			</div>
 		</SettingsSection>
 	);

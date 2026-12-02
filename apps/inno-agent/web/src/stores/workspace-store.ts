@@ -166,10 +166,29 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.newStartPage();
 	}
 
-	/** Mint a fresh start-page tab; the "+" button allows repeated start tabs. */
+	/** Mint a fresh start-page tab; the "+" button places it right next to the existing start tab. */
 	newStartPage(): void {
 		const key = `${WORKSPACE_START_TAB}#${++this.startTabSeq}`;
-		this.previewTabs = [...this.previewTabs, { ...emptyFilePreview(), path: key, name: "" }];
+		const nextTab = { ...emptyFilePreview(), path: key, name: "" };
+		const activeIdx = this.activePreviewPath
+			? this.previewTabs.findIndex((tab) => previewTabKey(tab) === this.activePreviewPath && isStartTab(tab))
+			: -1;
+		let insertAfter = activeIdx;
+		if (insertAfter < 0) {
+			for (let i = this.previewTabs.length - 1; i >= 0; i -= 1) {
+				if (isStartTab(this.previewTabs[i]!)) {
+					insertAfter = i;
+					break;
+				}
+			}
+		}
+		if (insertAfter >= 0) {
+			const tabs = [...this.previewTabs];
+			tabs.splice(insertAfter + 1, 0, nextTab);
+			this.previewTabs = tabs;
+		} else {
+			this.previewTabs = [...this.previewTabs, nextTab];
+		}
 		this.activatePreview(key);
 	}
 

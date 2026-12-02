@@ -27,47 +27,185 @@ async function executable(path: string): Promise<boolean> {
 	}
 }
 
-export async function findSoffice(stagedRoot = fileURLToPath(new URL(`../../../../vendor/libreoffice/${process.platform}-${process.arch}/`, import.meta.url))): Promise<string | null> {
+let configuredLibreOfficePath: string | null = null;
+let managedLibreOfficeDir: string | null = null;
+
+export function setConfiguredLibreOfficePath(path?: string | null): void {
+	const trimmed = typeof path === "string" ? path.trim() : "";
+	configuredLibreOfficePath = trimmed || null;
+}
+
+export function getConfiguredLibreOfficePath(): string | null {
+	return configuredLibreOfficePath;
+}
+
+export function setManagedLibreOfficeDir(dir?: string | null): void {
+	const trimmed = typeof dir === "string" ? dir.trim() : "";
+	managedLibreOfficeDir = trimmed || null;
+}
+
+export function getManagedLibreOfficeDir(): string | null {
+	return managedLibreOfficeDir;
+}
+
+export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
+
+export interface OfficeEngineLocation {
+	path: string;
+	source: OfficeEngineSource;
+}
+
+export interface OfficeEngineInspection {
+	status: "available" | "incompatible" | "missing";
+	source: OfficeEngineSource | null;
+	path: string | null;
+	configuredPath: string | null;
+	version: string | null;
+	pythonAvailable: boolean;
+	platform: NodeJS.Platform;
+	reason?: string;
+}
+
+export async function findSofficeWithSource(
+	stagedRoot = fileURLToPath(new URL(`../../../../vendor/libreoffice/${process.platform}-${process.arch}/`, import.meta.url)),
+): Promise<OfficeEngineLocation | null> {
 	const explicit = process.env.INNO_LIBREOFFICE_PATH?.trim();
-	if (explicit && await executable(explicit)) return explicit;
+	if (explicit && await executable(explicit)) return { path: explicit, source: "env" };
+	if (configuredLibreOfficePath && await executable(configuredLibreOfficePath)) {
+		return { path: configuredLibreOfficePath, source: "configured" };
+	}
+	if (managedLibreOfficeDir) {
+		for (const relativePath of ENGINE_PATHS[process.platform] ?? []) {
+			const path = await resolveContainedPathAsync(managedLibreOfficeDir, relativePath);
+			if (path && await executable(path)) return { path, source: "managed" };
+		}
+	}
 	const toolsDir = process.env.INNO_BUNDLED_TOOLS_DIR;
 	if (toolsDir) {
 		for (const relativePath of ENGINE_PATHS[process.platform] ?? []) {
 			const path = await resolveContainedPathAsync(toolsDir, relativePath);
-			if (path && await executable(path)) return path;
+			if (path && await executable(path)) return { path, source: "bundled" };
 		}
 	}
 	// Development previously skipped the staged engine and picked system 26.8.0,
 	// whose CJK grid regression doubled the reported document's line spacing.
 	for (const relativePath of ENGINE_PATHS[process.platform] ?? []) {
 		const path = await resolveContainedPathAsync(stagedRoot, relativePath);
-		if (path && await executable(path)) return path;
+		if (path && await executable(path)) return { path, source: "staged" };
 	}
 	for (const path of SYSTEM_PATHS[process.platform] ?? []) {
-		if (await executable(path)) return path;
+		if (await executable(path)) return { path, source: "system" };
 	}
 	for (const directory of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
 		const path = await resolveContainedPathAsync(directory, process.platform === "win32" ? "soffice.exe" : "soffice");
-		if (path && await executable(path)) return path;
+		if (path && await executable(path)) return { path, source: "path" };
 	}
 	return null;
+}
+
+export async function findSoffice(stagedRoot = fileURLToPath(new URL(`../../../../vendor/libreoffice/${process.platform}-${process.arch}/`, import.meta.url))): Promise<string | null> {
+	const found = await findSofficeWithSource(stagedRoot);
+	return found?.path ?? null;
 }
 
 export interface OfficeEngine { path: string; fingerprint: string; version: string | null }
 const exec = promisify(execFile);
 
-export async function getOfficeEngine(): Promise<OfficeEngine> {
-	const path = await findSoffice();
-	if (!path) throw new Error("WORD_ENGINE_UNAVAILABLE");
+async function probeSofficeVersion(path: string): Promise<{ version: string | null; stdout: string; incompatible: boolean }> {
 	// Windows' GUI launcher does not provide console output for --version.
 	const consolePath = process.platform === "win32" ? await resolveContainedPathAsync(dirname(path), "soffice.com") : null;
 	const { stdout } = await exec(consolePath && await executable(consolePath) ? consolePath : path, ["--version"], { timeout: 10_000, maxBuffer: 16 * 1024, windowsHide: true });
 	// tdf#171275: 26.8.0 adds CJK extra leading even when Word's document
 	// grid already provides it. 26.8.1 fixes CalcAscent's SnapToGrid check.
-	if (/LibreOffice\s+26\.8\.0(?:\.|\s|$)/i.test(stdout)) throw new Error("WORD_ENGINE_INCOMPATIBLE");
+	const incompatible = /LibreOffice\s+26\.8\.0(?:\.|\s|$)/i.test(stdout);
 	const version = stdout.split("\n", 1)[0]?.trim() || null;
+	return { version, stdout, incompatible };
+}
+
+export async function getOfficeEngine(): Promise<OfficeEngine> {
+	const path = await findSoffice();
+	if (!path) throw new Error("WORD_ENGINE_UNAVAILABLE");
+	const { version, stdout, incompatible } = await probeSofficeVersion(path);
+	if (incompatible) throw new Error("WORD_ENGINE_INCOMPATIBLE");
 	const info = await stat(path);
 	return { path, fingerprint: `${path}\0${stdout.trim()}\0${info.size}:${info.mtimeMs}`, version };
+}
+
+/**
+ * Inspect the resolved LibreOffice engine (or a caller-provided candidate path)
+ * for the Plugins UI without throwing on missing or incompatible installs.
+ */
+export async function inspectOfficeEngine(candidatePath?: string): Promise<OfficeEngineInspection> {
+	const trimmedCandidate = typeof candidatePath === "string" ? candidatePath.trim() : "";
+	let location: OfficeEngineLocation | null = null;
+	if (trimmedCandidate) {
+		if (await executable(trimmedCandidate)) {
+			location = { path: trimmedCandidate, source: "configured" };
+		} else {
+			return {
+				status: "missing",
+				source: null,
+				path: null,
+				configuredPath: configuredLibreOfficePath,
+				version: null,
+				pythonAvailable: false,
+				platform: process.platform,
+				reason: "path_not_executable",
+			};
+		}
+	} else {
+		location = await findSofficeWithSource();
+	}
+
+	if (!location) {
+		return {
+			status: "missing",
+			source: null,
+			path: null,
+			configuredPath: configuredLibreOfficePath,
+			version: null,
+			pythonAvailable: false,
+			platform: process.platform,
+			reason: "not_found",
+		};
+	}
+
+	try {
+		const { version, incompatible } = await probeSofficeVersion(location.path);
+		const pythonPath = await findOfficePython(location.path);
+		if (incompatible) {
+			return {
+				status: "incompatible",
+				source: location.source,
+				path: location.path,
+				configuredPath: configuredLibreOfficePath,
+				version,
+				pythonAvailable: Boolean(pythonPath),
+				platform: process.platform,
+				reason: "version_26_8_0_regression",
+			};
+		}
+		return {
+			status: "available",
+			source: location.source,
+			path: location.path,
+			configuredPath: configuredLibreOfficePath,
+			version,
+			pythonAvailable: Boolean(pythonPath),
+			platform: process.platform,
+		};
+	} catch {
+		return {
+			status: "missing",
+			source: location.source,
+			path: location.path,
+			configuredPath: configuredLibreOfficePath,
+			version: null,
+			pythonAvailable: false,
+			platform: process.platform,
+			reason: "probe_failed",
+		};
+	}
 }
 
 /**

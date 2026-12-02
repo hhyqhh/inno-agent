@@ -64,7 +64,7 @@ async function searchWorkspaces(ctx: SearchRouteContext, query: string): Promise
 		}));
 }
 
-async function searchWorkspaceFiles(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchWorkspaceFiles(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
 	const matches: Array<SearchResult & { rank: number }> = [];
 	for (const workspace of await ctx.workspaceRegistry.listWorkspacesAsync()) {
 		const root = await ctx.workspaceRegistry.resolveWorkspaceDirAsync(workspace);
@@ -126,7 +126,7 @@ async function searchWorkspaceFiles(ctx: SearchRouteContext, query: string): Pro
 		.map(({ rank: _rank, ...result }) => result);
 }
 
-async function searchKnowledge(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchKnowledge(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
 	// Read the current pages so edits, short words and literal punctuation use
 	// the same matching rules as conversations, rather than recall tokenization.
 	const results: SearchResult[] = [];
@@ -154,7 +154,7 @@ async function searchKnowledge(ctx: SearchRouteContext, query: string): Promise<
 	return results.sort((a, b) => rankText(b.title, query) - rankText(a.title, query) || a.id.localeCompare(b.id));
 }
 
-async function searchConversations(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchConversations(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
 	// UI keyword search needs complete, current, literal matches. The recall
 	// index ranks token overlaps and refreshes at turn end; its candidate cap
 	// and stale chunks omitted visible messages (including the query "你好").

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
 import { appStore, type SettingsTab } from "../../stores/app-store.js";
@@ -66,10 +66,20 @@ export function SettingsOverlay() {
 		isLoading: settingsStore.isLoading,
 	}));
 
+	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const [isScrolled, setIsScrolled] = useState(false);
+
 	// Revalidate settings each time the overlay opens.
 	useEffect(() => {
 		if (settingsOpen) void settingsStore.load();
 	}, [settingsOpen]);
+
+	// Reset scroll position and sticky header state when switching tabs or reopening.
+	useEffect(() => {
+		if (!settingsOpen) return;
+		if (scrollRef.current) scrollRef.current.scrollTop = 0;
+		setIsScrolled(false);
+	}, [settingsOpen, activeSettingsTab]);
 
 	// ESC closes the overlay.
 	useEffect(() => {
@@ -95,53 +105,56 @@ export function SettingsOverlay() {
 			className="inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
 			onClick={() => appStore.closeSettings()}
 		>
-			{/* 980x680 card with a 216px grouped left nav.
+			{/* 980x680 card with a 220px grouped left nav.
 				Phones go full-screen with a horizontal tab strip; narrow desktops
 				(<=820px, e.g. split screen) collapse the nav to an icon rail. */}
 			<div
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("settings.title")}
-				className="relative flex h-[min(680px,88vh)] w-[min(980px,92vw)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)] shadow-[0_16px_48px_rgba(0,0,0,0.22)] max-md:h-[var(--inno-viewport-height,100dvh)] max-md:w-full max-md:flex-col max-md:rounded-none max-md:border-0"
+				className="inno-settings-dialog relative flex h-[min(680px,88vh)] w-[min(980px,92vw)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[0_20px_60px_rgba(0,0,0,0.18)] max-md:h-[var(--inno-viewport-height,100dvh)] max-md:w-full max-md:flex-col max-md:rounded-none max-md:border-0"
 				onClick={(event) => event.stopPropagation()}
 			>
 				{hasMacWindowControls ? (
 					<div
 						aria-hidden="true"
-						className="hidden h-[var(--inno-window-chrome-height)] shrink-0 bg-[var(--inno-sidebar-bg)] max-md:block"
+						className="hidden h-[var(--inno-window-chrome-height)] shrink-0 bg-[var(--inno-settings-bg)] max-md:block"
 						style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
 					/>
 				) : null}
 
-				<IconButton
-					size="xs"
-					shape="pill"
-					onClick={() => appStore.closeSettings()}
-					aria-label={t("common.close")}
-					title={t("common.close")}
-					className={`absolute right-4 top-4 z-[5] max-md:right-2.5 max-md:h-8 max-md:w-8 max-md:bg-[var(--inno-sidebar-bg)] ${
-						hasMacWindowControls
-							? "max-md:top-[calc(var(--inno-window-chrome-height)+10px)]"
-							: "max-md:top-[calc(10px+env(safe-area-inset-top,0px))]"
-					}`}
-				>
-					<X size={16} />
-				</IconButton>
+				{/* Mobile-only floating close button (wrapped so unlayered .inno-ui-icon-button display:inline-flex cannot override hidden on desktop) */}
+				<div className="hidden max-md:block">
+					<IconButton
+						size="xs"
+						shape="pill"
+						onClick={() => appStore.closeSettings()}
+						aria-label={t("common.close")}
+						title={t("common.close")}
+						className={`absolute right-2.5 z-[5] h-8 w-8 bg-[var(--inno-settings-bg)] ${
+							hasMacWindowControls
+								? "top-[calc(var(--inno-window-chrome-height)+10px)]"
+								: "top-[calc(10px+env(safe-area-inset-top,0px))]"
+						}`}
+					>
+						<X size={16} />
+					</IconButton>
+				</div>
 
-				{/* Left nav — grouped vertical sidebar on desktop, icon rail on narrow desktop, horizontal strip on phones */}
+				{/* Left nav — pure-surface grouped vertical sidebar on desktop, icon rail on narrow desktop, horizontal strip on phones */}
 				<aside
 					aria-label={t("settings.title")}
-					className={`flex w-[216px] shrink-0 flex-col overflow-y-auto border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] px-3 py-5 md:max-[820px]:w-[64px] md:max-[820px]:px-2 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:pb-2 max-md:pr-14 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden ${
+					className={`flex w-[220px] shrink-0 flex-col overflow-y-auto bg-[var(--inno-settings-bg)] px-3.5 py-5 md:max-[820px]:w-[64px] md:max-[820px]:px-2 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-[var(--inno-settings-divider)] max-md:pb-2 max-md:pr-14 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden ${
 						hasMacWindowControls
 							? "max-md:pt-2"
 							: "max-md:pt-[calc(8px+env(safe-area-inset-top,0px))]"
 					}`}
 				>
-					<div className="px-2.5 pb-3 text-sm font-semibold text-[var(--inno-text)] md:max-[820px]:hidden max-md:hidden">
+					<div className="px-3 pb-4 text-sm font-semibold text-[var(--inno-text)] md:max-[820px]:hidden max-md:hidden">
 						{t("settings.title")}
 					</div>
 
-					<nav className="flex flex-col gap-3.5 md:max-[820px]:gap-2 max-md:flex-row max-md:items-center max-md:gap-1">
+					<nav className="flex flex-col md:max-[820px]:gap-2 max-md:flex-row max-md:items-center max-md:gap-1">
 						{NAV_GROUPS.map((group, groupIndex) => (
 							<div
 								key={group.id}
@@ -150,10 +163,10 @@ export function SettingsOverlay() {
 								{groupIndex > 0 ? (
 									<div
 										aria-hidden="true"
-										className="mx-2 mb-1 hidden h-px bg-[var(--inno-border)] md:max-[820px]:block"
+										className="mx-3 my-2.5 h-px bg-[var(--inno-settings-divider)] md:max-[820px]:mx-2 md:max-[820px]:my-1 max-md:hidden"
 									/>
 								) : null}
-								<div className="px-2.5 pb-1 text-xs font-medium text-[var(--inno-text-subtle)] md:max-[820px]:hidden max-md:hidden">
+								<div className="px-3 pb-1.5 text-xs font-medium text-[var(--inno-text-subtle)] md:max-[820px]:hidden max-md:hidden">
 									{t(`settings.navGroups.${group.id}`)}
 								</div>
 								{group.items.map(({ id, icon }) => {
@@ -165,10 +178,10 @@ export function SettingsOverlay() {
 												onClick={() => appStore.setSettingsTab(id)}
 												aria-label={t(`settings.tabs.${id}`)}
 												aria-current={active ? "page" : undefined}
-												className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm transition-colors md:max-[820px]:justify-center ${
+												className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors md:max-[820px]:justify-center md:max-[820px]:rounded-lg md:max-[820px]:px-2 ${
 													active
-														? "bg-[var(--inno-sidebar-active)] font-medium text-[var(--inno-text)]"
-														: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+														? "bg-[var(--inno-settings-nav-active)] font-medium text-[var(--inno-text)]"
+														: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-settings-nav-hover)] hover:text-[var(--inno-text)]"
 												}`}
 											>
 												<span className={active ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)]"}>{icon}</span>
@@ -188,23 +201,57 @@ export function SettingsOverlay() {
 					</nav>
 				</aside>
 
-				{/* Content */}
-				<div className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto px-7 pb-8 pt-6 max-md:px-4 max-md:pb-[calc(32px+env(safe-area-inset-bottom,0px))]">
-					<div className="mx-auto w-full max-w-[700px]">
-						{!settings && isLoading ? (
-							<div className="text-sm text-[var(--inno-text-muted)]">{t("settings.loading")}</div>
-						) : (
-							<>
-								{activeSettingsTab === "general" && <GeneralSettings />}
-								{activeSettingsTab === "lab" && <LabSettings />}
-								{activeSettingsTab === "models" && settings && <ModelsSettings settings={settings} />}
-								{activeSettingsTab === "memory" && settings && <MemorySettings settings={settings} />}
-								{activeSettingsTab === "integrations" && settings && <IntegrationsSettings settings={settings} />}
-								{activeSettingsTab === "channels" && settings && <ChannelsSettings settings={settings} />}
-								{activeSettingsTab === "mcp" && settings && <McpSettings settings={settings} />}
-								{activeSettingsTab === "about" && <AboutSettings />}
-							</>
-						)}
+				{/* Right pane: sticky header bar (reveals compact title + hairline on scroll) + scrollable content */}
+				<div className="flex min-w-0 flex-1 flex-col bg-[var(--inno-settings-bg)]">
+					<header
+						data-scrolled={isScrolled ? "true" : "false"}
+						className="inno-settings-sticky-bar relative flex h-14 shrink-0 items-center px-8 max-md:hidden"
+					>
+						<div className="mx-auto flex w-full max-w-[680px] items-center pr-8">
+							<span
+								aria-hidden={!isScrolled}
+								className={`inno-settings-sticky-title truncate text-sm font-semibold text-[var(--inno-text)] ${
+									isScrolled
+										? "translate-y-0 opacity-100"
+										: "pointer-events-none translate-y-1 opacity-0"
+								}`}
+							>
+								{t(`settings.tabs.${activeSettingsTab}`)}
+							</span>
+						</div>
+						<IconButton
+							size="xs"
+							shape="pill"
+							onClick={() => appStore.closeSettings()}
+							aria-label={t("common.close")}
+							title={t("common.close")}
+							className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+						>
+							<X size={16} />
+						</IconButton>
+					</header>
+
+					<div
+						ref={scrollRef}
+						onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 32)}
+						className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto px-8 pb-10 pt-1 max-md:px-4 max-md:pt-5 max-md:pb-[calc(32px+env(safe-area-inset-bottom,0px))]"
+					>
+						<div className="mx-auto w-full max-w-[680px]">
+							{!settings && isLoading ? (
+								<div className="text-sm text-[var(--inno-text-muted)]">{t("settings.loading")}</div>
+							) : (
+								<>
+									{activeSettingsTab === "general" && <GeneralSettings />}
+									{activeSettingsTab === "lab" && <LabSettings />}
+									{activeSettingsTab === "models" && settings && <ModelsSettings settings={settings} />}
+									{activeSettingsTab === "memory" && settings && <MemorySettings settings={settings} />}
+									{activeSettingsTab === "integrations" && settings && <IntegrationsSettings settings={settings} />}
+									{activeSettingsTab === "channels" && settings && <ChannelsSettings settings={settings} />}
+									{activeSettingsTab === "mcp" && settings && <McpSettings settings={settings} />}
+									{activeSettingsTab === "about" && <AboutSettings />}
+								</>
+							)}
+						</div>
 					</div>
 				</div>
 			</div>

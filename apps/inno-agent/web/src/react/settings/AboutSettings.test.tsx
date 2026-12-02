@@ -1,0 +1,80 @@
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderWithTooltipProvider as render } from "../test-utils.js";
+import { AboutSettings } from "./AboutSettings.js";
+import { settingsStore } from "../../stores/settings-store.js";
+import * as settingsApi from "../../api/settings.js";
+import type { InnoSettings } from "../../types/settings.js";
+
+vi.mock("react-i18next", () => ({
+	useTranslation: () => ({
+		t: (key: string, fallback?: string | Record<string, unknown>) => (typeof fallback === "string" ? fallback : key),
+		i18n: { language: "zh-CN" },
+	}),
+}));
+vi.mock("../../api/wiki.js", () => ({
+	getWikiStats: vi.fn(async () => ({ pageCount: 3, totalSize: 2048 })),
+}));
+
+afterEach(() => {
+	cleanup();
+	settingsStore.settings = null;
+	settingsStore.isSavingUpdatePrefs = false;
+	settingsStore.error = null;
+	delete window.innoDesktop;
+	vi.restoreAllMocks();
+});
+
+function makeSettings(skipUpdateCheck = false): InnoSettings {
+	return {
+		defaultProvider: "deepseek",
+		defaultModel: "deepseek-flash",
+		providers: {},
+		availableModels: [],
+		configuredModels: [],
+		ui: {
+			theme: "light",
+			closeBehavior: "ask",
+			mathSingleDollar: false,
+			skipUpdateCheck,
+		},
+	};
+}
+
+describe("AboutSettings", () => {
+	it("checks updates via web API and renders download link when newer version exists", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
+		vi.spyOn(settingsApi, "checkAppVersion").mockResolvedValue({
+			status: "available",
+			currentVersion: "0.8.0",
+			latestVersion: "0.9.0",
+			hasUpdate: true,
+			releaseUrl: "https://github.com/hhyqhh/inno-agent/releases/tag/v0.9.0",
+		});
+		settingsStore.settings = makeSettings(false);
+
+		render(<AboutSettings />);
+		fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+		await waitFor(() => {
+			expect(screen.getByText("v0.9.0")).toBeTruthy();
+		});
+		const link = screen.getByRole("link", { name: "前往下载" }) as HTMLAnchorElement;
+		expect(link.href).toBe("https://github.com/hhyqhh/inno-agent/releases/tag/v0.9.0");
+	});
+
+	it("disables update checks and persists preference when developer skip toggle is enabled", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
+		const saveSpy = vi.spyOn(settingsStore, "saveSkipUpdateCheck").mockImplementation(async (val) => {
+			settingsStore.settings = makeSettings(val);
+		});
+		settingsStore.settings = makeSettings(false);
+
+		render(<AboutSettings />);
+		const toggle = screen.getByRole("switch", { name: "开发者模式：不检查更新" });
+		expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+		fireEvent.click(toggle);
+		expect(saveSpy).toHaveBeenCalledWith(true);
+	});
+});

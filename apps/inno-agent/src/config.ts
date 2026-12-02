@@ -181,6 +181,8 @@ export interface InnoUiConfig {
 	closeBehavior: InnoCloseBehavior;
 	/** Allow $...$ inline math. Disabled by default so currency stays plain text. */
 	mathSingleDollar: boolean;
+	/** Developer toggle: skip automatic and manual remote update checks. */
+	skipUpdateCheck?: boolean;
 	homeShortcuts?: InnoHomeShortcutCard[];
 	recentFiles?: InnoRecentWorkspaceFile[];
 	sidebarState?: InnoSidebarState;
@@ -359,7 +361,10 @@ export interface InnoConfig {
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
 		codemode?: { enabled?: boolean };
-		officeEngine?: { enabled?: boolean };
+		officeEngine?: { enabled?: boolean; path?: string };
+		wordEditor?: { enabled?: boolean };
+		xlsxEditor?: { enabled?: boolean };
+		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
 	};
 }
@@ -615,7 +620,12 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 	const closeBehavior: InnoCloseBehavior = ui?.closeBehavior === "hide" || ui?.closeBehavior === "quit"
 		? ui.closeBehavior
 		: "ask";
-	const normalized: InnoUiConfig = { theme, closeBehavior, mathSingleDollar: ui?.mathSingleDollar === true };
+	const normalized: InnoUiConfig = {
+		theme,
+		closeBehavior,
+		mathSingleDollar: ui?.mathSingleDollar === true,
+		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),
+	};
 	if (Array.isArray(ui?.homeShortcuts)) {
 		normalized.homeShortcuts = normalizeHomeShortcuts(ui.homeShortcuts);
 	}

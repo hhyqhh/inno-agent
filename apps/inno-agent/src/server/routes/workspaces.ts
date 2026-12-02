@@ -18,6 +18,7 @@ import type { SkillLibraryItem } from "../../content-source/types.js";
 import { logger } from "../../logger.js";
 import { convertPptxToSvg, MAX_PPTX_BYTES } from "../../office/pptx-svg.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
+import { getFileExcerptAsync } from "../../utils/file-excerpt.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { readWorkspaceConfiguration, proposeWorkspaceDraft } from "../../workspace/workspace-draft.js";
 import {
@@ -339,6 +340,36 @@ export async function handleWorkspacesRoutes(
 			if (!res.destroyed && !res.headersSent) {
 				const failure = error instanceof WordPreviewError ? error : new WordPreviewError("WORD_PREVIEW_FAILED", 422, "Unable to preview this Word document.");
 				json(res, failure.status, { error: failure.message, code: failure.code });
+			}
+		}
+		return true;
+	}
+
+	// Lightweight opening excerpt for start-page inspector (text/code + docx/pptx/xlsx;
+	// pure Node async partial reads, no LibreOffice or whole-file loads).
+	if (method === "GET" && url.startsWith("/api/workspace/file-excerpt?")) {
+		const params = new URL(url, "http://localhost").searchParams;
+		const requestedPath = params.get("path") ?? "";
+		const wsId = workspaceIdFromQuery(url);
+		const filePath = safeWorkspacePath(wsId, requestedPath);
+		if (!filePath) {
+			json(res, 404, { error: "Workspace file not found" });
+			return true;
+		}
+		try {
+			const info = await stat(filePath);
+			if (!info.isFile()) {
+				json(res, 404, { error: "Workspace file not found" });
+				return true;
+			}
+			const excerpt = await getFileExcerptAsync(filePath);
+			json(res, 200, excerpt);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+				json(res, 404, { error: "Workspace file not found" });
+			} else {
+				logger.warn({ err }, "failed to extract file excerpt");
+				json(res, 200, { supported: false, excerpt: "" });
 			}
 		}
 		return true;

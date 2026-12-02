@@ -63,6 +63,9 @@ import { handleJobsRoutes } from "./server/routes/jobs.js";
 import { handleCheckInsRoutes } from "./server/routes/checkins.js";
 import { handleSettingsRoutes } from "./server/routes/settings.js";
 import { handleSkillsRoutes } from "./server/routes/skills.js";
+import { capturePluginRuntimeBaseline, handlePluginsRoutes } from "./server/routes/plugins.js";
+import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
+import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
 import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
 import { handleSessionsRoutes } from "./server/routes/sessions.js";
 import { handleSearchRoutes } from "./server/routes/search.js";
@@ -215,6 +218,9 @@ async function ensureBootstrapped(): Promise<void> {
 
 		// ---- config (loaded lazily, not at process start) ----
 		config = loadConfig(paths.configPath);
+		capturePluginRuntimeBaseline(config);
+		setManagedLibreOfficeDir(getManagedLibreOfficeRoot(dataDir));
+		setConfiguredLibreOfficePath(config.plugins?.officeEngine?.path);
 		applyProviderProxyBypass(config);
 
 		// First-run MCP template: seeds <configDir>/mcp-adapter.json with a disabled
@@ -1199,6 +1205,14 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		workspaceRegistry, l2DataDir, terminalManager, runRecordStore,
 	}),
 
+	// --- Plugins API (extracted to server/routes/plugins.ts) ---
+	plugins: (req, res, method, url) => handlePluginsRoutes(req, res, method, url, {
+		paths,
+		getConfig: () => config,
+		setConfig: (next) => { config = next; },
+		scheduleSkillsReload,
+	}),
+
 	// --- Settings + MCP API (extracted to server/routes/settings.ts) ---
 	settings: (req, res, method, url) => handleSettingsRoutes(req, res, method, url, {
 		paths,
@@ -1214,7 +1228,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 
 	// --- Btw side-question API (extracted to server/routes/btw.ts) ---
 	btw: (req, res, method, url) => handleBtwRoutes(req, res, method, url, {
-		dataDir, sessionFileFromId, parseSessionFile,
+		dataDir, paths, workspaceRegistry, sessionFileFromId, parseSessionFile,
 	}),
 
 	// --- Chat API (extracted to server/routes/chat.ts) ---

@@ -8,7 +8,14 @@ import type {
 	BtwThreadTurn,
 	BtwWindowGeometry,
 } from "../types/btw.js";
+import type { InnoThinkingLevel } from "../types/settings.js";
 import { BTW_DEFAULT_HEIGHT, BTW_DEFAULT_WIDTH } from "../utils/btw-window.js";
+
+export const GLOBAL_BTW_SESSION_ID = "__global__";
+
+export function resolveBtwSessionId(sessionId: string | null | undefined, isWelcomeView = false): string {
+	return sessionId && !isWelcomeView ? sessionId : GLOBAL_BTW_SESSION_ID;
+}
 
 interface BtwStoreEvents {
 	change: void;
@@ -285,7 +292,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		this.minimizePanel();
 	}
 
-	createTab(sessionId: string): string | null {
+	createTab(sessionId: string, options?: { scope?: "session" | "global"; investigate?: boolean }): string | null {
 		if (!sessionId) return null;
 		const current = cloneSession(this.sessionFor(sessionId));
 		const tab: BtwTabState = {
@@ -294,6 +301,8 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			draft: "",
 			scrollTop: 0,
 			exchanges: [],
+			...(options?.scope ? { scope: options.scope } : {}),
+			...(typeof options?.investigate === "boolean" ? { investigate: options.investigate } : {}),
 		};
 		current.nextTabNumber += 1;
 		current.tabs.push(tab);
@@ -305,6 +314,50 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		this.emit("change", undefined);
 		this.schedulePersist(sessionId, 0);
 		return tab.id;
+	}
+
+	async openGlobalQuestion(
+		sessionId: string,
+		question: string,
+		options?: { investigate?: boolean; activeWorkspaceId?: string | null },
+	): Promise<string | null> {
+		const targetSessionId = sessionId || GLOBAL_BTW_SESSION_ID;
+		const trimmed = question.trim();
+		if (!trimmed) return null;
+		this.activeSessionId = targetSessionId;
+		await this.hydrateSession(targetSessionId);
+		if (this.hydrationFailures.has(targetSessionId)) {
+			// Still allow starting a fresh local tab if hydration failed only on global key.
+			if (targetSessionId !== GLOBAL_BTW_SESSION_ID) return null;
+			this.hydrationFailures.delete(targetSessionId);
+		}
+		const tabId = this.createTab(targetSessionId, {
+			scope: "global",
+			investigate: options?.investigate ?? true,
+		});
+		if (!tabId) return null;
+		this.docked = true;
+		this.emit("change", undefined);
+		this.schedulePersist(targetSessionId, 0);
+		void this.ask(targetSessionId, tabId, trimmed, options?.activeWorkspaceId);
+		return tabId;
+	}
+
+	setTabInvestigate(sessionId: string, tabId: string, investigate: boolean): void {
+		this.updateTab(sessionId, tabId, (tab) => ({ ...tab, investigate }));
+	}
+
+	setTabModelOverride(sessionId: string, tabId: string, modelOverride: { provider: string; id: string } | null): void {
+		this.updateTab(sessionId, tabId, (tab) => ({
+			...tab,
+			modelOverride,
+			// Reset local thinking override when switching models so incompatible levels are not carried over.
+			thinkingLevelOverride: null,
+		}));
+	}
+
+	setTabThinkingLevelOverride(sessionId: string, tabId: string, thinkingLevelOverride: InnoThinkingLevel | null): void {
+		this.updateTab(sessionId, tabId, (tab) => ({ ...tab, thinkingLevelOverride }));
 	}
 
 	selectTab(sessionId: string, tabId: string): void {
@@ -390,7 +443,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		return tabId;
 	}
 
-	async ask(sessionId: string, tabIdOrQuestion: string, maybeQuestion?: string): Promise<void> {
+	async ask(sessionId: string, tabIdOrQuestion: string, maybeQuestion?: string, activeWorkspaceId?: string | null): Promise<void> {
 		const tabId = maybeQuestion ? tabIdOrQuestion : this.activeTabFor(sessionId)?.id ?? this.createTab(sessionId);
 		if (!tabId) return;
 		const question = maybeQuestion ?? tabIdOrQuestion;
@@ -418,14 +471,27 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 
 		const controller = new AbortController();
 		this.requestControllers.set(exchange.id, controller);
+		const hasAskOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || activeWorkspaceId !== undefined);
+		const askOptions = hasAskOptions
+			? {
+				investigate: tab.investigate === true,
+				activeWorkspaceId,
+				modelOverride: tab.modelOverride ?? undefined,
+				thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
+			}
+			: undefined;
 		try {
-			const raw = await askBtw(sessionId, trimmed, asThread(tab), controller.signal);
+			const raw = askOptions
+				? await askBtw(sessionId, trimmed, asThread(tab), controller.signal, askOptions)
+				: await askBtw(sessionId, trimmed, asThread(tab), controller.signal);
 			const res = typeof raw === "string" ? { answer: raw } : raw;
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchange.id)) return;
 			this.updateExchange(sessionId, tabId, exchange.id, {
 				status: "done",
 				answer: res.answer,
 				...(res.thinking ? { thinking: res.thinking } : {}),
+				...(res.traceSteps?.length ? { traceSteps: res.traceSteps } : {}),
+				...(res.refs?.length ? { refs: res.refs } : {}),
 				startedAt: res.startedAt ?? startedAt,
 				finishedAt: res.finishedAt ?? new Date().toISOString(),
 			});
@@ -449,20 +515,32 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		const tab = this.tabFor(sessionId, tabId);
 		if (!tab) return;
 		const startedAt = new Date().toISOString();
-		this.updateExchange(sessionId, tabId, exchangeId, { status: "pending", error: undefined, thinking: undefined, startedAt, finishedAt: undefined });
+		this.updateExchange(sessionId, tabId, exchangeId, { status: "pending", error: undefined, thinking: undefined, traceSteps: undefined, refs: undefined, startedAt, finishedAt: undefined });
 		const controller = new AbortController();
 		this.requestControllers.set(exchangeId, controller);
+		const hasRetryOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride);
+		const askOptions = hasRetryOptions
+			? {
+				investigate: tab.investigate === true,
+				modelOverride: tab.modelOverride ?? undefined,
+				thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
+			}
+			: undefined;
 		try {
 			const retryHistory = tab.exchanges
 				.filter((item) => item.status === "done" && item.id !== exchangeId)
 				.map((item) => ({ question: item.question, answer: item.answer }));
-			const raw = await askBtw(sessionId, exchange.question, retryHistory, controller.signal);
+			const raw = askOptions
+				? await askBtw(sessionId, exchange.question, retryHistory, controller.signal, askOptions)
+				: await askBtw(sessionId, exchange.question, retryHistory, controller.signal);
 			const res = typeof raw === "string" ? { answer: raw } : raw;
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, {
 				status: "done",
 				answer: res.answer,
 				...(res.thinking ? { thinking: res.thinking } : {}),
+				...(res.traceSteps?.length ? { traceSteps: res.traceSteps } : {}),
+				...(res.refs?.length ? { refs: res.refs } : {}),
 				startedAt: res.startedAt ?? startedAt,
 				finishedAt: res.finishedAt ?? new Date().toISOString(),
 			});

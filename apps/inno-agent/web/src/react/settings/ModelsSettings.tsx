@@ -7,7 +7,7 @@ import { settingsStore } from "../../stores/settings-store.js";
 import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } from "../../types/settings.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { Button, Checkbox, IconButton, Input, promptConfirm, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
-import { SettingsSection } from "./primitives.js";
+import { SettingsSection, SettingsGroup, SettingsCard } from "./primitives.js";
 import { formatTokens, modelKey } from "./shared.js";
 import { AddProviderWizard, EditProviderDialog, ProviderIcon } from "./AddProviderWizard.js";
 import { findPreset } from "./provider-presets.js";
@@ -142,17 +142,17 @@ function ModelEditForm({ model, settings, onClose }: {
 	}
 
 	return (
-		<div className="bg-[var(--inno-surface-muted)]/35 p-4">
-			<div className="mb-3 flex items-center justify-between gap-2">
+		<div className="p-5">
+			<div className="mb-3.5 flex items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
 					{providerPreset?.iconSrc ? (
 						<ProviderIcon providerId={model.provider} size={20} />
 					) : editModelBrandIcon ? (
 						<BrandIcon icon={editModelBrandIcon} size={18} />
 					) : null}
-					<span className="text-sm font-medium text-[var(--inno-text)]">{t("settings.editModel", "编辑模型")}</span>
+					<span className="text-sm font-semibold text-[var(--inno-text)]">{t("settings.editModel", "编辑模型")}</span>
 				</div>
-				<IconButton size="xs" aria-label={t("common.close", "关闭")} title={t("common.close", "关闭")} onClick={onClose}>
+				<IconButton size="xs" shape="pill" aria-label={t("common.close", "关闭")} title={t("common.close", "关闭")} onClick={onClose}>
 					<X size={14} />
 				</IconButton>
 			</div>
@@ -197,7 +197,7 @@ function ModelEditForm({ model, settings, onClose }: {
 				</button>
 			</div>
 			{showAdvanced && (
-				<div className="mt-2.5 grid gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-3">
+				<div className="mt-3 grid gap-3 rounded-xl bg-[var(--inno-settings-control-bg)] p-3.5 shadow-[var(--inno-settings-control-shadow)]">
 					<div>
 						<label className={labelCls}>{t("settings.form.apiType", "API Type")}</label>
 						<Select value={form.api} onValueChange={(api) => setForm({ ...form, api })}>
@@ -219,18 +219,18 @@ function ModelEditForm({ model, settings, onClose }: {
 				</div>
 			)}
 
-			{formError ? <div className="mt-3 rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">{formError}</div> : null}
+			{formError ? <div className="mt-3 rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">{formError}</div> : null}
 
-			<div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-border)] pt-3">
+			<div className="relative mt-4 flex flex-wrap items-center justify-between gap-3 pt-3.5 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
 				<label className="flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]">
 					<Checkbox checked={form.makeDefault} onChange={(e) => setForm({ ...form, makeDefault: e.target.checked })} />
 					{t("settings.form.makeDefault")}
 				</label>
 				<div className="flex items-center gap-2">
-					<Button variant="secondary" size="xs" onClick={onClose}>
+					<Button variant="secondary" size="xs" shape="pill" onClick={onClose}>
 						{t("common.cancel", "取消")}
 					</Button>
-					<Button variant="primary" size="xs" disabled={saving} onClick={() => void handleSave()}>
+					<Button variant="primary" size="xs" shape="pill" disabled={saving} onClick={() => void handleSave()}>
 						{saving ? t("settings.savingProvider") : t("settings.saveProvider")}
 					</Button>
 				</div>
@@ -284,15 +284,15 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 			) : null}
 
 			{groups.size === 0 ? (
-				<div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--inno-border-strong)] bg-[var(--inno-surface-muted)]/35 px-6 py-12 text-center">
-					<div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]">
+				<SettingsCard className="flex flex-col items-center justify-center px-6 py-12 text-center">
+					<div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]">
 						<Cpu size={20} />
 					</div>
 					<p className="text-sm font-medium text-[var(--inno-text)]">{t("settings.modelsEmpty", "尚未配置模型")}</p>
 					<p className="mt-1 text-xs text-[var(--inno-text-subtle)]">{t("settings.modelsEmptyHint", "点击右上角「添加模型」接入模型提供商")}</p>
-				</div>
+				</SettingsCard>
 			) : (
-				<div className="grid gap-3.5">
+				<div className="grid gap-6">
 					{[...groups.entries()].map(([providerId, providerModels]) => {
 						const preset = findPreset(providerId);
 						const providerConfig = settings.providers[providerId];
@@ -301,30 +301,27 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 						const showProviderIdTag = Boolean(preset && (isDuplicatePreset || providerId.toLowerCase() !== preset.id));
 
 						return (
-							<div
+							<SettingsGroup
 								key={providerId}
-								className="overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)]"
-							>
-								{/* Provider group header */}
-								<div className="flex items-center justify-between gap-3 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/55 px-4 py-2.5">
-									<div className="flex min-w-0 items-center gap-2">
-										{preset?.iconSrc ? <ProviderIcon providerId={providerId} size={20} /> : null}
-										<span className="truncate text-sm font-medium text-[var(--inno-text)]">
-											{preset?.name ?? providerId}
-										</span>
+								title={
+									<span className="inline-flex min-w-0 items-center gap-2">
+										{preset?.iconSrc ? <ProviderIcon providerId={providerId} size={18} /> : null}
+										<span className="truncate">{preset?.name ?? providerId}</span>
 										{showProviderIdTag ? (
-											<span className="shrink-0 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--inno-text-subtle)]">
+											<span className="shrink-0 rounded-full bg-[var(--inno-settings-card-bg)] px-2 py-0.5 font-mono text-xs font-normal text-[var(--inno-text-subtle)]">
 												{providerId}
 											</span>
 										) : null}
 										{host && (isDuplicatePreset || !preset) ? (
-											<span className="truncate text-xs text-[var(--inno-text-subtle)]">{host}</span>
+											<span className="truncate font-mono text-xs font-normal text-[var(--inno-text-subtle)]">{host}</span>
 										) : null}
-									</div>
-									<div className="flex shrink-0 items-center gap-1.5">
+									</span>
+								}
+								action={
+									<div className="flex items-center gap-1">
 										{preset?.docsUrl ? (
 											<a
-												className="mr-1.5 inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-accent)]"
+												className="mr-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
 												href={preset.docsUrl}
 												target="_blank"
 												rel="noreferrer"
@@ -335,6 +332,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 										) : null}
 										<IconButton
 											size="xs"
+											shape="pill"
 											title={t("settings.editProvider", "编辑提供方")}
 											aria-label={t("settings.editProvider", "编辑提供方")}
 											onClick={() => setEditingProvider(providerId)}
@@ -344,6 +342,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 										<IconButton
 											variant="danger"
 											size="xs"
+											shape="pill"
 											title={t("settings.deleteProvider", "删除提供方")}
 											aria-label={t("settings.deleteProvider", "删除提供方")}
 											onClick={() => {
@@ -363,10 +362,9 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 											<Trash2 size={13} />
 										</IconButton>
 									</div>
-								</div>
-
-								{/* Model rows */}
-								<div className="divide-y divide-[var(--inno-border)]">
+								}
+							>
+								<SettingsCard divided className="overflow-hidden">
 									{providerModels.map((model) => {
 										const key = modelKey(model);
 										const current = settings.defaultProvider === model.provider && settings.defaultModel === model.id;
@@ -374,12 +372,13 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 
 										if (isEditing) {
 											return (
-												<ModelEditForm
-													key={key}
-													model={model}
-													settings={settings}
-													onClose={() => setEditingModel(null)}
-												/>
+												<div key={key} className="!p-0">
+													<ModelEditForm
+														model={model}
+														settings={settings}
+														onClose={() => setEditingModel(null)}
+													/>
+												</div>
 											);
 										}
 
@@ -388,30 +387,33 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 										return (
 											<div
 												key={key}
-												className={`group relative flex items-center justify-between gap-4 px-4 py-3 transition-colors ${
-													current
-														? "bg-[var(--inno-accent-soft)]/35 before:absolute before:inset-y-2.5 before:left-0 before:w-[3px] before:rounded-r-full before:bg-[var(--inno-accent)]"
-														: "hover:bg-[var(--inno-surface-muted)]/45"
-												}`}
+												className="group flex items-center justify-between gap-4 transition-colors"
 											>
-												<div className="flex min-w-0 flex-1 items-center gap-3">
-													{modelBrandIcon ? (
-														<span className="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+												<div className="flex min-w-0 flex-1 items-center gap-3.5">
+													<span
+														className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]"
+														aria-hidden="true"
+													>
+														{modelBrandIcon ? (
 															<BrandIcon icon={modelBrandIcon} size={18} />
-														</span>
-													) : null}
+														) : preset?.iconSrc ? (
+															<ProviderIcon providerId={providerId} size={18} />
+														) : (
+															<Cpu size={16} />
+														)}
+													</span>
 													<div className="min-w-0 flex-1">
 														<div className="flex flex-wrap items-center gap-1.5">
 															<span className="truncate text-sm font-medium text-[var(--inno-text)]">
 																{model.name || model.id}
 															</span>
 															{model.reasoning ? (
-																<span className="shrink-0 rounded-full bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)]">
+																<span className="shrink-0 rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
 																	{t("settings.form.reasoning")}
 																</span>
 															) : null}
 															{model.input.includes("image") ? (
-																<span className="shrink-0 rounded-full bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)]">
+																<span className="shrink-0 rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
 																	{t("settings.wizard.vision", "视觉")}
 																</span>
 															) : null}
@@ -427,16 +429,18 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 												<div className="flex shrink-0 items-center gap-1.5">
 													<IconButton
 														size="xs"
+														shape="pill"
 														className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
 														title={t("common.edit", "编辑")}
 														aria-label={t("common.edit", "编辑")}
 														onClick={() => setEditingModel(key)}
 													>
-														<Pencil size={14} />
+														<Pencil size={13} />
 													</IconButton>
 													<IconButton
 														variant="danger"
 														size="xs"
+														shape="pill"
 														className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
 														title={t("common.delete", "删除")}
 														aria-label={t("common.delete", "删除")}
@@ -450,10 +454,10 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 															});
 														}}
 													>
-														<Trash2 size={14} />
+														<Trash2 size={13} />
 													</IconButton>
 													{current ? (
-														<span className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2.5 text-xs font-medium text-[var(--inno-accent)]">
+														<span className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-3 text-xs font-medium text-[var(--inno-accent)]">
 															<Check size={12} strokeWidth={2.5} />
 															{t("settings.current")}
 														</span>
@@ -461,6 +465,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 														<Button
 															variant="secondary"
 															size="xs"
+															shape="pill"
 															disabled={isSavingModel}
 															onClick={() => void settingsStore.switchModel(model.provider, model.id)}
 														>
@@ -471,8 +476,8 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 											</div>
 										);
 									})}
-								</div>
-							</div>
+								</SettingsCard>
+							</SettingsGroup>
 						);
 					})}
 				</div>

@@ -4,6 +4,7 @@ import zhCN from "./locales/zh-CN.json";
 import en from "./locales/en.json";
 import type { FileApplications } from "../../../src/shared/desktop-files.js";
 import type { SearchResult } from "../../../src/shared/search.js";
+import type { AppUpdateState } from "../types/settings.js";
 
 const STORAGE_KEY = "inno.locale";
 type SupportedLocale = "zh-CN" | "en";
@@ -46,6 +47,11 @@ type DesktopBridge = {
 	onCloseRequest?(callback: () => void): () => void;
 	respondCloseRequest?(action: "hide" | "quit" | "cancel", remember: boolean): Promise<void> | void;
 	notifyStartupReady?(): void;
+	getUpdateState?(): Promise<AppUpdateState | null>;
+	checkForUpdates?(options?: { skipUpdateCheck?: boolean }): Promise<AppUpdateState | null>;
+	downloadUpdate?(): Promise<AppUpdateState | null>;
+	installUpdate?(): Promise<boolean>;
+	onUpdateState?(callback: (state: AppUpdateState) => void): () => void;
 };
 
 declare global {

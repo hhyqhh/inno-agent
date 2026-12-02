@@ -7,7 +7,7 @@ import { workspaceStore, btwTabKey, isBtwTabKey, btwTabIdFromKey, terminalTabKey
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
-import { btwStore } from "../stores/btw-store.js";
+import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { TERMINAL_STATUS_DOT, fallbackWorkspaceAfterTerminalLeaves } from "./terminal/TerminalDrawer.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -36,12 +36,14 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
 	const session = useStoreSnapshot(sessionsStore, () => ({ id: sessionsStore.currentSessionId, welcome: sessionsStore.isWelcomeView, meta: sessionsStore.sessions.find((item) => item.id === sessionsStore.currentSessionId), opening: sessionsStore.openingSessionId }));
 	const btwState = useStoreSnapshot(btwStore, () => {
-		const dockedTabs = btwStore.dockedTabsFor(sessionsStore.currentSessionId);
-		const currentActive = btwStore.activeTabFor(sessionsStore.currentSessionId)?.id ?? null;
+		const btwSessionId = resolveBtwSessionId(sessionsStore.currentSessionId, sessionsStore.isWelcomeView);
+		const dockedTabs = btwStore.dockedTabsFor(btwSessionId);
+		const currentActive = btwStore.activeTabFor(btwSessionId)?.id ?? null;
 		const activeDockedId = dockedTabs.some((tab) => tab.id === currentActive)
 			? currentActive
 			: (dockedTabs[0]?.id ?? null);
 		return {
+			sessionId: btwSessionId,
 			docked: btwStore.docked,
 			tabs: dockedTabs,
 			activeTabId: activeDockedId,
@@ -54,7 +56,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 	const messages = useStoreSnapshot(chatStore, () => chatStore.messages);
 	const hasConversation = Boolean(session.id) && !session.welcome;
 	const conversationTab = mode === "full" && hasConversation;
-	const dockedBtwTabs = btwState.docked && hasConversation ? btwState.tabs : [];
+	const dockedBtwTabs = btwState.docked ? btwState.tabs : [];
 	const btwTabVisible = dockedBtwTabs.length > 0;
 	const dockedTerminalTabs = terminalState.tabs;
 	const terminalTabVisible = dockedTerminalTabs.length > 0;
@@ -155,18 +157,18 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 		};
 	}, [verticalOpen]);
 	const closeBtwTab = (tabId: string) => {
-		if (!session.id) return;
-		btwStore.closeTab(session.id, tabId);
-		if (btwStore.dockedTabsFor(session.id).length === 0) {
-			if (!btwStore.floatingTabId) btwStore.setDocked(false, session.id);
+		const targetSessionId = btwState.sessionId;
+		btwStore.closeTab(targetSessionId, tabId);
+		if (btwStore.dockedTabsFor(targetSessionId).length === 0) {
+			if (!btwStore.floatingTabId) btwStore.setDocked(false, targetSessionId);
 		}
 		// Collapse the workspace if this was the last remaining tab across all surfaces.
-		reconcileWorkspaceAfterTabRemoved(session.id);
+		reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null);
 	};
 	const openNewBtwInWorkspace = () => {
-		if (!session.id) return;
-		btwStore.createTab(session.id);
-		btwStore.setDocked(true, session.id);
+		const targetSessionId = btwState.sessionId;
+		btwStore.createTab(targetSessionId, hasConversation ? undefined : { scope: "global", investigate: true });
+		btwStore.setDocked(true, targetSessionId);
 		workspaceStore.setActiveSurface("btw");
 		setVerticalOpen(false);
 	};
@@ -183,7 +185,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 	const selectTabValue = (path: string) => {
 		if (path === WORKSPACE_CONVERSATION_TAB) { workspaceStore.setActiveSurface("conversation"); return; }
 		if (isBtwTabKey(path)) {
-			if (session.id) btwStore.selectTab(session.id, btwTabIdFromKey(path));
+			btwStore.selectTab(btwState.sessionId, btwTabIdFromKey(path));
 			workspaceStore.setActiveSurface("btw");
 			return;
 		}
@@ -302,6 +304,23 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 						panelId: "workspace-conversation-panel",
 						className: "inno-workspace-conversation-tab",
 					}] : []),
+					...state.tabs.map((tab) => {
+						const isStart = isStartTab(tab);
+						const name = isStart ? t("workspaceStart.tab") : tab.name;
+						const Icon = tab.isLoading ? LoaderCircle : /\.(png|jpe?g|gif|webp|svg)$/i.test(tab.name) ? Image : /\.(tsx?|jsx?|py|json|css|sh|yaml|sql)$/i.test(tab.name) ? FileCode2 : FileText;
+						const dirty = tab.isEditing && tab.editBuffer !== (tab.file?.content ?? "");
+						const key = previewTabKey(tab);
+						const workspaceName = workspaces.find((workspace) => workspace.id === tab.workspaceId)?.name ?? t("workspace.tempWorkspaceLabel");
+						const duplicateName = state.tabs.some((other) => other !== tab && other.name === tab.name);
+						return {
+							value: key,
+							ariaLabel: duplicateName ? `${name} · ${workspaceName}` : name,
+							title: isStart ? name : `${workspaceName} / ${tab.path}`,
+							label: <>{isStart ? <FolderOpen size={14} strokeWidth={1.75} /> : <Icon size={14} strokeWidth={1.75} className={tab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
+							close: { label: t("files.closePreview", { name }), onClose: () => close(key) },
+							onContextMenu: (event: MouseEvent) => openMenu(event, key),
+						};
+					}),
 					...dockedBtwTabs.map((tab) => {
 						const key = btwTabKey(tab.id);
 						const labelText = btwTabTitle(tab);
@@ -326,23 +345,6 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 								<span className="truncate">{labelText}</span>
 							</>,
 							close: { label: t("terminal.closeTab", { name: labelText }), onClose: () => closeTerminalTab(tab.id) },
-						};
-					}),
-					...state.tabs.map((tab) => {
-						const isStart = isStartTab(tab);
-						const name = isStart ? t("workspaceStart.tab") : tab.name;
-						const Icon = tab.isLoading ? LoaderCircle : /\.(png|jpe?g|gif|webp|svg)$/i.test(tab.name) ? Image : /\.(tsx?|jsx?|py|json|css|sh|yaml|sql)$/i.test(tab.name) ? FileCode2 : FileText;
-						const dirty = tab.isEditing && tab.editBuffer !== (tab.file?.content ?? "");
-						const key = previewTabKey(tab);
-						const workspaceName = workspaces.find((workspace) => workspace.id === tab.workspaceId)?.name ?? t("workspace.tempWorkspaceLabel");
-						const duplicateName = state.tabs.some((other) => other !== tab && other.name === tab.name);
-						return {
-							value: key,
-							ariaLabel: duplicateName ? `${name} · ${workspaceName}` : name,
-							title: isStart ? name : `${workspaceName} / ${tab.path}`,
-							label: <>{isStart ? <FolderOpen size={14} strokeWidth={1.75} /> : <Icon size={14} strokeWidth={1.75} className={tab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
-							close: { label: t("files.closePreview", { name }), onClose: () => close(key) },
-							onContextMenu: (event: MouseEvent) => openMenu(event, key),
 						};
 					}),
 					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => { workspaceStore.clearStreamingPreview(); reconcileWorkspaceAfterTabRemoved(hasConversation ? session.id : null); } }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),

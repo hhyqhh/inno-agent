@@ -4,11 +4,14 @@
  * and two-stage non-clipping exit animation.
  */
 
+/* Center with left/right + margin-inline instead of translateX(-50%) to avoid
+ * half-pixel subpixel offsets that blur CJK text in Chromium/Electron. */
 .inno-notice-host {
 	position: fixed;
 	top: calc(var(--inno-window-chrome-height, 0px) + 12px);
-	left: 50%;
-	transform: translateX(-50%);
+	left: 0;
+	right: 0;
+	margin-inline: auto;
 	z-index: 110;
 	width: min(94vw, 560px);
 	display: flex;
@@ -39,7 +42,6 @@
 .inno-notice-slot.is-collapsing .inno-notice {
 	opacity: 0;
 	transform: translateY(-10px) scale(0.97);
-	filter: blur(2px);
 }
 
 .inno-notice-slot-inner {
@@ -50,6 +52,8 @@
 	justify-content: center;
 }
 
+/* Solid surface without permanent will-change/backdrop-filter preserves native
+ * subpixel text sharpness (and matches design.md overlay surface rules). */
 .inno-notice {
 	pointer-events: auto;
 	position: relative;
@@ -62,17 +66,13 @@
 	max-width: 100%;
 	padding: 9px 12px;
 	border-radius: 12px;
-	background: color-mix(in srgb, var(--inno-surface) 92%, transparent);
-	backdrop-filter: blur(14px);
-	-webkit-backdrop-filter: blur(14px);
+	background: var(--inno-surface);
 	border: 1px solid var(--inno-border);
 	box-shadow: var(--inno-shadow-panel);
 	color: var(--inno-text);
-	will-change: opacity, transform, filter;
 	transition:
 		opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
 		transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-		filter 0.28s cubic-bezier(0.22, 1, 0.36, 1),
 		padding 0.24s ease,
 		border-color 0.2s ease;
 }

@@ -43,7 +43,8 @@ import {
 	ChevronDown,
 	SquarePen,
 	NotebookText,
-	Blocks,
+	WandSparkles,
+	Puzzle,
 	CircleUserRound,
 	Clock,
 	MessageSquare,
@@ -1572,7 +1573,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 				{!workbenchSidebar ? <>
 					<div className="px-3.5 pb-1 pt-3 text-[11px] text-[var(--inno-text-subtle)]">{t("nav.workbench")}</div>
 					<NavItem icon={<NotebookText size={16} strokeWidth={1.85} />} label={t("nav.notebook")} active={page === "notebook"} onClick={() => navigateTo("notebook")} />
-					<NavItem icon={<Blocks size={16} strokeWidth={1.85} />} label={t("nav.skills")} active={page === "skills"} onClick={() => navigateTo("skills")} />
+					<NavItem icon={<WandSparkles size={16} strokeWidth={1.85} />} label={t("nav.skills")} active={page === "skills"} onClick={() => navigateTo("skills")} />
+					<NavItem icon={<Puzzle size={16} strokeWidth={1.85} />} label={t("nav.plugins")} active={page === "plugins"} onClick={() => navigateTo("plugins")} />
 					<NavItem icon={<CircleUserRound size={16} strokeWidth={1.85} />} label={t("nav.learner")} active={page === "learner"} onClick={() => navigateTo("learner")} />
 					<NavItem icon={<Clock size={16} strokeWidth={1.85} />} label={t("nav.jobs")} active={page === "jobs"} onClick={() => navigateTo("jobs")} />
 				</> : null}
@@ -1832,7 +1834,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 					</div>
 					{([
 						["notebook", t("nav.notebook"), <NotebookText size={17} strokeWidth={1.85} />],
-						["skills", t("nav.skills"), <Blocks size={17} strokeWidth={1.85} />],
+						["skills", t("nav.skills"), <WandSparkles size={17} strokeWidth={1.85} />],
+						["plugins", t("nav.plugins"), <Puzzle size={17} strokeWidth={1.85} />],
 						["learner", t("nav.learner"), <CircleUserRound size={17} strokeWidth={1.85} />],
 						["jobs", t("nav.jobs"), <Clock size={17} strokeWidth={1.85} />],
 					] as const).map(([destination, label, icon]) => (

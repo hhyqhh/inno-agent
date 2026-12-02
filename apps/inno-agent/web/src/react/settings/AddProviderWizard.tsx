@@ -4,7 +4,7 @@ import { ArrowLeft, Check, ChevronDown, ExternalLink, Plus, RefreshCw, Search, S
 import { settingsStore } from "../../stores/settings-store.js";
 import { probeProviderModels } from "../../api/settings.js";
 import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from "../../types/settings.js";
-import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
+import { Button, Checkbox, Collapsible, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
 import { formatTokens } from "./shared.js";
 import { PROVIDER_PRESETS, findPreset, type ProviderPreset } from "./provider-presets.js";
 import { BrandIcon } from "./BrandIcon.js";
@@ -396,24 +396,36 @@ function AddModelDialog({
 			</div>
 
 			{/* Body */}
-			<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-				{!preset || !conn ? (
-					<div className="grid gap-4">
-						{/* Soft borderless pill search */}
-						<div className="relative flex items-center rounded-full bg-[var(--inno-settings-card-bg)] px-3.5 py-1 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
+			{!preset || !conn ? (
+				<div className="flex min-h-0 flex-1 flex-col">
+					{/* Pinned borderless pill search bar */}
+					<div className="shrink-0 px-6 pb-3.5 pt-4">
+						<div className="flex h-10 items-center gap-2.5 rounded-full bg-[var(--inno-settings-card-bg)] px-4 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
 							<Search size={15} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 							<Input
 								size="sm"
 								variant="bare"
 								data-autofocus
-								className="w-full px-2.5 text-sm"
+								className="min-w-0 flex-1 text-sm"
 								placeholder={t("settings.wizard.searchProvider", "搜索提供方") ?? ""}
 								value={pickQuery}
 								onChange={(e) => setPickQuery(e.target.value)}
 							/>
+							{pickQuery ? (
+								<button
+									type="button"
+									aria-label={t("common.clear", "清空")}
+									onClick={() => setPickQuery("")}
+									className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-control-bg)] hover:text-[var(--inno-text)]"
+								>
+									<X size={12} />
+								</button>
+							) : null}
 						</div>
+					</div>
 
-						{/* Borderless soft-tinted provider cards */}
+					{/* Scrollable borderless soft-tinted provider cards */}
+					<div className="inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-0.5">
 						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 							{pickList.map((p) => {
 								const count = catalogForProvider(p.id).length;
@@ -422,25 +434,25 @@ function AddModelDialog({
 									<button
 										key={p.id}
 										type="button"
-										className="group flex items-center gap-3.5 rounded-2xl bg-[var(--inno-settings-card-bg)] p-3.5 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
+										className="group flex items-center gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] px-3.5 py-3 text-left transition-all duration-150 hover:bg-[var(--inno-settings-card-hover)]"
 										onClick={() => selectPreset(p)}
 									>
-										<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] shadow-[var(--inno-settings-control-shadow)] transition-transform duration-150 group-hover:scale-[1.03]">
+										<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] shadow-[var(--inno-settings-control-shadow)] transition-transform duration-150 group-hover:scale-[1.04]">
 											<ProviderIcon providerId={p.id} size={24} />
 										</span>
 										<span className="min-w-0 flex-1">
 											<span className="block truncate text-sm font-semibold text-[var(--inno-text)]">{p.name}</span>
 											<span className="mt-0.5 block truncate text-xs text-[var(--inno-text-subtle)]">{p.description}</span>
 										</span>
-										<span className="flex shrink-0 flex-col items-end gap-1 text-right text-xs">
-											{count > 0 ? (
-												<span className="text-[var(--inno-text-subtle)]">
-													{t("settings.wizard.presetCount", { count, defaultValue: "{{count}} 个预置" })}
-												</span>
-											) : null}
+										<span className="flex shrink-0 flex-col items-end justify-center gap-1 text-right text-xs">
 											{added > 0 ? (
 												<span className="rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--inno-success)]">
 													{t("settings.wizard.addedCount", { count: added, defaultValue: "已添加 {{count}}" })}
+												</span>
+											) : null}
+											{count > 0 ? (
+												<span className="text-[11px] tabular-nums text-[var(--inno-text-subtle)]">
+													{t("settings.wizard.presetCount", { count, defaultValue: "{{count}} 个预置" })}
 												</span>
 											) : null}
 										</span>
@@ -454,7 +466,9 @@ function AddModelDialog({
 							) : null}
 						</div>
 					</div>
-				) : (
+				</div>
+			) : (
+				<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
 					<div className="grid gap-5">
 						{/* Credentials & Connection card */}
 						<section className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
@@ -523,41 +537,39 @@ function AddModelDialog({
 									</span>
 								</button>
 
-								<div className="inno-settings-collapse" data-open={showConnection ? "true" : "false"} aria-hidden={!showConnection}>
-									<div className="inno-settings-collapse-inner">
-										<div className="grid gap-3 pt-2">
-											<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
-												<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.baseUrl")}</label>
-												<Input
-													size="sm"
-													variant="bare"
-													className="w-full font-mono text-xs"
-													type="url"
-													placeholder="https://api.example.com/v1"
-													value={conn.baseUrl}
-													onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
-												/>
-											</div>
+								<Collapsible open={showConnection} duration="modal">
+									<div className="grid gap-3 pt-2">
+										<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
+											<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.baseUrl")}</label>
+											<Input
+												size="sm"
+												variant="bare"
+												className="w-full font-mono text-xs"
+												type="url"
+												placeholder="https://api.example.com/v1"
+												value={conn.baseUrl}
+												onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
+											/>
+										</div>
 
-											<div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
-												<span className="text-xs font-medium text-[var(--inno-text-muted)]">
-													{t("settings.wizard.protocol", "接口协议")}
-												</span>
-												<SegmentedControl
-													ariaLabel={t("settings.form.apiType", "API Type")}
-													value={conn.api}
-													onValueChange={(api) => setConn({ ...conn, api })}
-													items={API_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-												/>
-											</div>
+										<div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+											<span className="text-xs font-medium text-[var(--inno-text-muted)]">
+												{t("settings.wizard.protocol", "接口协议")}
+											</span>
+											<SegmentedControl
+												ariaLabel={t("settings.form.apiType", "API Type")}
+												value={conn.api}
+												onValueChange={(api) => setConn({ ...conn, api })}
+												items={API_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+											/>
+										</div>
 
-											<div className="flex flex-wrap items-center gap-5 px-0.5 text-xs text-[var(--inno-text-muted)]">
-												<label className="flex items-center gap-2"><Checkbox checked={conn.authHeader} onChange={(e) => setConn({ ...conn, authHeader: e.target.checked })} />{t("settings.form.authHeader")}</label>
-												<label className="flex items-center gap-2"><Checkbox checked={conn.bypassProxy} onChange={(e) => setConn({ ...conn, bypassProxy: e.target.checked })} />{t("settings.form.bypassProxy")}</label>
-											</div>
+										<div className="flex flex-wrap items-center gap-5 px-0.5 text-xs text-[var(--inno-text-muted)]">
+											<label className="flex items-center gap-2"><Checkbox checked={conn.authHeader} onChange={(e) => setConn({ ...conn, authHeader: e.target.checked })} />{t("settings.form.authHeader")}</label>
+											<label className="flex items-center gap-2"><Checkbox checked={conn.bypassProxy} onChange={(e) => setConn({ ...conn, bypassProxy: e.target.checked })} />{t("settings.form.bypassProxy")}</label>
 										</div>
 									</div>
-								</div>
+								</Collapsible>
 							</div>
 
 							{preset.modelHint ? <p className="px-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{preset.modelHint}</p> : null}
@@ -575,9 +587,9 @@ function AddModelDialog({
 									</span>
 								</div>
 								{candidates.length > 6 ? (
-									<div className="relative flex w-52 items-center rounded-full bg-[var(--inno-settings-card-bg)] px-3 py-0.5">
+									<div className="flex h-8 w-52 items-center gap-2 rounded-full bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
 										<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-										<Input size="sm" variant="bare" className="w-full px-2 text-xs" placeholder={t("settings.wizard.filterModels", "筛选模型") ?? ""} value={modelQuery} onChange={(e) => setModelQuery(e.target.value)} />
+										<Input size="sm" variant="bare" className="min-w-0 flex-1 text-xs" placeholder={t("settings.wizard.filterModels", "筛选模型") ?? ""} value={modelQuery} onChange={(e) => setModelQuery(e.target.value)} />
 									</div>
 								) : null}
 							</div>
@@ -680,8 +692,8 @@ function AddModelDialog({
 							</div>
 						</section>
 					</div>
-				)}
-			</div>
+				</div>
+			)}
 
 			{/* Footer */}
 			{preset && conn ? (

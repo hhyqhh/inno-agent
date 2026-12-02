@@ -423,10 +423,10 @@ export function SmartInputContent() {
 				/>
 				<span className="inno-smart-set-new-hint">{t("settings.smartInput.newRuleHint", "格式可稍后配置")}</span>
 				<span className="flex shrink-0 items-center gap-2">
-					<Button variant="ghost" size="xs" onClick={() => { setNewRule(null); closeExtensionInput(); setError(""); }}>
+					<Button variant="secondary" size="xs" shape="pill" onClick={() => { setNewRule(null); closeExtensionInput(); setError(""); }}>
 						{t("common.cancel", "取消")}
 					</Button>
-					<Button variant="primary" size="xs" disabled={state.isSaving} onClick={commitNewRule}>
+					<Button variant="primary" size="xs" shape="pill" disabled={state.isSaving} onClick={commitNewRule}>
 						{t("common.save", "保存")}
 					</Button>
 				</span>
@@ -484,6 +484,7 @@ export function SmartInputContent() {
 					<Button
 						variant="secondary"
 						size="xs"
+						shape="pill"
 						disabled={state.isSaving || Boolean(newRule)}
 						onClick={() => {
 							closeExtensionInput();

@@ -877,8 +877,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 	}
 	.inno-settings-sticky-title,
 	.inno-settings-sticky-bar,
-	.inno-settings-collapse,
-	.inno-settings-collapse-inner {
+	.inno-settings-dialog .inno-ui-segmented-control__thumb {
 		transition: none;
 	}
 }
@@ -903,31 +902,15 @@ dialog.inno-dialog.inno-search-overlay[open],
 	transition: opacity var(--inno-dur-ui) var(--inno-ease-out), transform var(--inno-dur-ui) var(--inno-ease-out);
 }
 
-/* Smooth height + opacity accordion for SettingsCollapsibleCard */
-.inno-settings-collapse {
-	display: grid;
-	grid-template-rows: 0fr;
-	opacity: 0;
-	transition:
-		grid-template-rows var(--inno-dur-modal) var(--inno-ease-in-out),
-		opacity var(--inno-dur-ui) var(--inno-ease-out);
-}
-
-.inno-settings-collapse[data-open="true"] {
-	grid-template-rows: 1fr;
+/* Keep settings card accordion content visible during height reveal so the
+   outer tinted card never animates as an empty blank rectangle. */
+.inno-settings-card .inno-ui-collapsible {
 	opacity: 1;
+	transition: grid-template-rows var(--inno-dur-modal) var(--inno-ease-out);
 }
 
-.inno-settings-collapse-inner {
-	overflow: hidden;
-	min-height: 0;
-	visibility: hidden;
-	transition: visibility 0s linear var(--inno-dur-modal);
-}
-
-.inno-settings-collapse[data-open="true"] > .inno-settings-collapse-inner {
-	visibility: visible;
-	transition: visibility 0s linear 0s;
+.inno-settings-card .inno-ui-collapsible[data-state="open"] {
+	opacity: 1;
 }
 
 .inno-settings-card-divided > * {
@@ -983,5 +966,58 @@ dialog.inno-dialog.inno-search-overlay[open],
 .inno-settings-dialog .inno-settings-card .inno-ui-button--secondary:hover:not(:disabled) {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-settings-control-bg);
+}
+
+/* Sleek pill SegmentedControl with sliding thumb inside Settings & AddProviderWizard */
+.inno-settings-dialog .inno-ui-segmented-control--default {
+	position: relative;
+	padding: 3px;
+	gap: 2px;
+	border: none;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text) 6%, transparent);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__thumb {
+	position: absolute;
+	top: 3px;
+	bottom: 3px;
+	left: 0;
+	z-index: 0;
+	border-radius: 999px;
+	background: var(--inno-settings-control-bg);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.04);
+	pointer-events: none;
+	transition:
+		transform var(--inno-dur-modal) var(--inno-ease-out),
+		width var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__option {
+	position: relative;
+	z-index: 1;
+	min-height: 28px;
+	padding: 0 14px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: 12px;
+	font-weight: 500;
+	box-shadow: none;
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__option[aria-checked="true"] {
+	border: none;
+	background: var(--inno-settings-control-bg);
+	color: var(--inno-text);
+	font-weight: 600;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-settings-dialog .inno-ui-segmented-control--default[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	background: transparent;
+	box-shadow: none;
 }
 

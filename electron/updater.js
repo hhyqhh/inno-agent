@@ -1,3 +1,9 @@
+import { createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
 const DEFAULT_REPO = "hhyqhh/inno-agent";
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_REPO}/releases`;
 
@@ -36,15 +42,63 @@ function normalizeReleaseNotes(notes) {
   return null;
 }
 
+/** Pick the best matching platform/arch installer asset from a GitHub Release. */
+function pickPlatformAsset(assets, platform = process.platform, arch = process.arch) {
+  if (!Array.isArray(assets) || assets.length === 0) return null;
+  const candidates = assets.filter(
+    (a) => a && typeof a.name === "string" && typeof a.browser_download_url === "string" && !a.name.endsWith(".blockmap"),
+  );
+  if (candidates.length === 0) return null;
+
+  const score = (name) => {
+    const lower = name.toLowerCase();
+    let pts = 0;
+    if (platform === "darwin") {
+      if (lower.endsWith(".dmg")) pts += 100;
+      else if (lower.endsWith(".zip") && (lower.includes("mac") || lower.includes("darwin") || lower.includes("arm64") || lower.includes("x64"))) pts += 80;
+      else return -1;
+      if (arch === "arm64" && (lower.includes("arm64") || lower.includes("aarch64"))) pts += 30;
+      else if (arch === "x64" && (lower.includes("x64") || lower.includes("amd64"))) pts += 30;
+      else if (lower.includes("universal")) pts += 20;
+    } else if (platform === "win32") {
+      if (lower.endsWith(".exe")) pts += 100;
+      else if (lower.endsWith(".msi")) pts += 90;
+      else return -1;
+      if (arch === "arm64" && lower.includes("arm64")) pts += 30;
+      else if (arch === "x64" && (lower.includes("x64") || lower.includes("win"))) pts += 20;
+    } else {
+      if (lower.endsWith(".appimage")) pts += 100;
+      else if (lower.endsWith(".deb")) pts += 80;
+      else return -1;
+      if (arch === "arm64" && (lower.includes("arm64") || lower.includes("aarch64"))) pts += 30;
+      else if (arch === "x64" && (lower.includes("x64") || lower.includes("x86_64"))) pts += 30;
+    }
+    return pts;
+  };
+
+  let best = null;
+  let bestScore = -1;
+  for (const asset of candidates) {
+    const s = score(asset.name);
+    if (s > bestScore) {
+      bestScore = s;
+      best = asset;
+    }
+  }
+  return best;
+}
+
 /**
  * Unified desktop auto-updater controller.
- * - Packaged builds use `electron-updater` (GitHub Releases: hhyqhh/inno-agent)
- *   for in-app download + progress + quitAndInstall.
- * - Unpackaged dev builds fall back to GitHub Releases API for version detection
- *   with `canAutoInstall: false` so developers can verify release checks locally.
+ * - Packaged builds first use `electron-updater` (GitHub Releases: hhyqhh/inno-agent)
+ *   for native in-app download + progress + `quitAndInstall`.
+ * - If a GitHub Release does not yet include `latest-mac.yml`/`latest.yml` (or when
+ *   running unpackaged Electron), falls back to downloading the matching platform
+ *   installer asset directly in-app with live progress, then opens the installer and
+ *   quits cleanly on "重启并安装".
  * - Respects the developer `skipUpdateCheck` preference before touching the network.
  */
-export function createDesktopUpdater({ app, onStateChange }) {
+export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChange }) {
   const currentVersion = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
   const isPackaged = Boolean(app.isPackaged);
   const repo = process.env.INNO_UPDATE_REPO || DEFAULT_REPO;
@@ -58,10 +112,14 @@ export function createDesktopUpdater({ app, onStateChange }) {
     releaseNotes: null,
     progress: null,
     error: null,
-    canAutoInstall: isPackaged,
+    canAutoInstall: true,
     isDev: !isPackaged,
   };
 
+  /** "auto-updater" (native electron-updater) | "installer" (direct GitHub asset download) */
+  let installMode = isPackaged ? "auto-updater" : "installer";
+  let fallbackAsset = null;
+  let downloadedFilePath = null;
   let autoUpdaterPromise = null;
   let wired = false;
 
@@ -90,6 +148,7 @@ export function createDesktopUpdater({ app, onStateChange }) {
           });
 
           updater.on("update-available", (info) => {
+            installMode = "auto-updater";
             const latestVersion = typeof info?.version === "string" ? info.version.replace(/^v/i, "") : null;
             const releaseUrl = latestVersion
               ? `https://github.com/${repo}/releases/tag/v${latestVersion}`
@@ -101,6 +160,7 @@ export function createDesktopUpdater({ app, onStateChange }) {
               releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
               progress: null,
               error: null,
+              canAutoInstall: true,
             });
           });
 
@@ -122,6 +182,7 @@ export function createDesktopUpdater({ app, onStateChange }) {
           });
 
           updater.on("update-downloaded", (info) => {
+            installMode = "auto-updater";
             const latestVersion = typeof info?.version === "string"
               ? info.version.replace(/^v/i, "")
               : state.latestVersion;
@@ -130,15 +191,19 @@ export function createDesktopUpdater({ app, onStateChange }) {
               latestVersion,
               progress: 100,
               error: null,
+              canAutoInstall: true,
             });
           });
 
           updater.on("error", (err) => {
-            setState({
-              status: "error",
-              progress: null,
-              error: err instanceof Error ? err.message : String(err || "Update error"),
-            });
+            // Do not overwrite if we are about to fall back to GitHub API check.
+            if (state.status !== "checking") {
+              setState({
+                status: "error",
+                progress: null,
+                error: err instanceof Error ? err.message : String(err || "Update error"),
+              });
+            }
           });
         }
         return updater;
@@ -176,6 +241,7 @@ export function createDesktopUpdater({ app, onStateChange }) {
         : releasesUrl;
       const releaseNotes = typeof data.body === "string" && data.body.trim() ? data.body.trim() : null;
       if (!latestVersion || compareVersions(latestVersion, currentVersion) <= 0) {
+        fallbackAsset = null;
         return setState({
           status: "not-available",
           latestVersion: latestVersion || currentVersion,
@@ -184,17 +250,77 @@ export function createDesktopUpdater({ app, onStateChange }) {
           error: null,
         });
       }
+      fallbackAsset = pickPlatformAsset(data.assets);
+      installMode = "installer";
       return setState({
         status: "available",
         latestVersion,
         releaseUrl,
         releaseNotes,
         error: null,
+        canAutoInstall: Boolean(fallbackAsset),
       });
     } catch (err) {
       return setState({
         status: "error",
         error: err instanceof Error ? err.message : "Network error",
+      });
+    }
+  }
+
+  async function downloadFallbackAsset() {
+    if (!fallbackAsset?.browser_download_url) {
+      return setState({ status: "error", progress: null, error: "No matching installer asset found for this platform" });
+    }
+    setState({ status: "downloading", progress: 0, error: null });
+    try {
+      const res = await fetch(fallbackAsset.browser_download_url, {
+        headers: { "User-Agent": `inno-agent/${currentVersion}` },
+        redirect: "follow",
+      });
+      if (!res.ok || !res.body) {
+        return setState({ status: "error", progress: null, error: `Download failed (HTTP ${res.status})` });
+      }
+      const total = Number(res.headers.get("content-length") || 0);
+      const updatesDir = join(app.getPath("userData"), "updates");
+      await mkdir(updatesDir, { recursive: true });
+      const safeName = basename(fallbackAsset.name).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const destPath = join(updatesDir, safeName);
+
+      let received = 0;
+      let lastPercent = -1;
+      const reader = res.body.getReader();
+      const nodeStream = new Readable({
+        async read() {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              this.push(null);
+              return;
+            }
+            received += value.byteLength;
+            if (total > 0) {
+              const pct = Math.max(0, Math.min(99, Math.round((received / total) * 100)));
+              if (pct !== lastPercent) {
+                lastPercent = pct;
+                setState({ status: "downloading", progress: pct, error: null });
+              }
+            }
+            this.push(Buffer.from(value));
+          } catch (err) {
+            this.destroy(err instanceof Error ? err : new Error(String(err)));
+          }
+        },
+      });
+
+      await pipeline(nodeStream, createWriteStream(destPath));
+      downloadedFilePath = destPath;
+      return setState({ status: "downloaded", progress: 100, error: null, canAutoInstall: true });
+    } catch (err) {
+      return setState({
+        status: "error",
+        progress: null,
+        error: err instanceof Error ? err.message : String(err || "Download failed"),
       });
     }
   }
@@ -215,36 +341,48 @@ export function createDesktopUpdater({ app, onStateChange }) {
         const updater = await getAutoUpdater();
         await updater.checkForUpdates();
         return state;
-      } catch (err) {
-        return setState({
-          status: "error",
-          progress: null,
-          error: err instanceof Error ? err.message : String(err || "Check failed"),
-        });
+      } catch {
+        // Fallback when GitHub Release doesn't have latest-mac.yml / latest.yml yet.
+        return checkViaGithubApi();
       }
     },
     async downloadUpdate() {
-      if (!isPackaged) return state;
-      try {
-        const updater = await getAutoUpdater();
-        setState({ status: "downloading", progress: 0, error: null });
-        await updater.downloadUpdate();
-        return state;
-      } catch (err) {
-        return setState({
-          status: "error",
-          progress: null,
-          error: err instanceof Error ? err.message : String(err || "Download failed"),
-        });
+      if (installMode === "auto-updater" && isPackaged) {
+        try {
+          const updater = await getAutoUpdater();
+          setState({ status: "downloading", progress: 0, error: null });
+          await updater.downloadUpdate();
+          return state;
+        } catch (err) {
+          return setState({
+            status: "error",
+            progress: null,
+            error: err instanceof Error ? err.message : String(err || "Download failed"),
+          });
+        }
       }
+      return downloadFallbackAsset();
     },
     async installUpdate() {
-      if (!isPackaged || state.status !== "downloaded") return false;
-      const updater = await getAutoUpdater();
-      updater.quitAndInstall(false, true);
-      return true;
+      if (state.status !== "downloaded") return false;
+      onBeforeInstall?.();
+      if (installMode === "auto-updater" && isPackaged) {
+        const updater = await getAutoUpdater();
+        updater.quitAndInstall(false, true);
+        return true;
+      }
+      if (downloadedFilePath && shell?.openPath) {
+        const openErr = await shell.openPath(downloadedFilePath);
+        if (openErr) {
+          setState({ status: "error", error: openErr });
+          return false;
+        }
+        app.quit();
+        return true;
+      }
+      return false;
     },
   };
 }
 
-export { DEFAULT_REPO, DEFAULT_RELEASES_URL };
+export { DEFAULT_REPO, DEFAULT_RELEASES_URL, pickPlatformAsset };

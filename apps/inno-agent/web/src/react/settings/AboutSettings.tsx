@@ -178,7 +178,7 @@ export function AboutSettings() {
 							href={updateState.releaseUrl || RELEASES_URL}
 							target="_blank"
 							rel="noreferrer"
-							className="inno-ui-button inno-ui-button--primary inno-ui-button--xs inno-ui-button--pill"
+							className="inno-ui-button inno-ui-button--xs inno-ui-button--pill inno-primary-button"
 						>
 							{t("settings.update.goDownload", "前往下载")}
 							<ExternalLink size={12} />

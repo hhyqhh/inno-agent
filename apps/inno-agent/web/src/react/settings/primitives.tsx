@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { Collapsible } from "../ui/index.js";
 
 /**
  * Shared layout primitives for the settings overlay. Each settings category
@@ -39,7 +40,7 @@ export function SettingsGroup({ title, description, action, children }: {
 	return (
 		<div className="grid gap-2.5">
 			{title || action ? (
-				<div className="flex items-start justify-between gap-4 px-0.5 max-sm:flex-wrap">
+				<div className="flex items-center justify-between gap-4 px-0.5 max-sm:flex-wrap">
 					<div className="min-w-0 flex-1">
 						{title ? (
 							<h3 className="text-sm font-semibold text-[var(--inno-text)]">
@@ -173,17 +174,11 @@ export function SettingsCollapsibleCard({
 				/>
 			</button>
 
-			<div
-				className="inno-settings-collapse"
-				data-open={open ? "true" : "false"}
-				aria-hidden={!open}
-			>
-				<div className="inno-settings-collapse-inner">
-					<div className="relative px-5 py-4 before:pointer-events-none before:absolute before:inset-x-5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
-						{children}
-					</div>
+			<Collapsible open={open} duration="modal">
+				<div className="relative px-5 py-4 before:pointer-events-none before:absolute before:inset-x-5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
+					{children}
 				</div>
-			</div>
+			</Collapsible>
 		</SettingsCard>
 	);
 }

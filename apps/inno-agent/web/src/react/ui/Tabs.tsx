@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Tooltip } from "./Tooltip.js";
 
@@ -217,11 +217,13 @@ export function SegmentedControl<Value extends string>({
 	suppressTooltip = false,
 	className = "",
 }: SegmentedControlProps<Value>) {
+	const groupRef = useRef<HTMLDivElement | null>(null);
 	const buttons = useRef<Array<HTMLButtonElement | null>>([]);
 	const longPressHintTimerRef = useRef<number | null>(null);
 	const longPressTimerRef = useRef<number | null>(null);
 	const suppressClickValueRef = useRef<Value | null>(null);
 	const [longPressHintValue, setLongPressHintValue] = useState<Value | null>(null);
+	const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
 	const clearLongPress = () => {
 		if (longPressHintTimerRef.current !== null) {
@@ -250,15 +252,50 @@ export function SegmentedControl<Value extends string>({
 	const selectedIndex = visibleItems.findIndex((item) => item.value === value && !item.disabled);
 	const firstEnabledIndex = visibleItems.findIndex((item) => !item.disabled);
 
+	// Measure the active option so CSS can glide the pill thumb smoothly on default horizontal controls.
+	useLayoutEffect(() => {
+		if (variant !== "default" || orientation !== "horizontal" || selectedIndex < 0) {
+			setThumb(null);
+			return;
+		}
+		const measure = () => {
+			const btn = buttons.current[selectedIndex];
+			if (!btn || btn.offsetWidth === 0) {
+				setThumb(null);
+				return;
+			}
+			setThumb((prev) =>
+				prev && prev.left === btn.offsetLeft && prev.width === btn.offsetWidth
+					? prev
+					: { left: btn.offsetLeft, width: btn.offsetWidth },
+			);
+		};
+		measure();
+		const el = groupRef.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [variant, orientation, selectedIndex, items.length]);
+
 	return (
 		<div
+			ref={groupRef}
 			role="radiogroup"
 			aria-label={ariaLabel}
 			aria-orientation={orientation}
 			data-option-count={visibleItems.length}
 			data-selected-index={selectedIndex}
+			data-has-thumb={thumb ? "true" : undefined}
 			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${className ? ` ${className}` : ""}`}
 		>
+			{thumb ? (
+				<span
+					aria-hidden="true"
+					className="inno-ui-segmented-control__thumb"
+					style={{ transform: `translateX(${thumb.left}px)`, width: `${thumb.width}px` }}
+				/>
+			) : null}
 			{items.map((item, index) => {
 				const selected = index === selectedIndex;
 				const collapsedOption = index >= visibleItems.length;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { settingsStore } from "../../stores/settings-store.js";
 import { probeProviderModels } from "../../api/settings.js";
 import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from "../../types/settings.js";
@@ -56,9 +56,9 @@ interface ConnectionForm {
 
 interface TokenOverride { contextWindow: string; maxTokens: string }
 
-const labelCls = "mb-1 block text-xs text-[var(--inno-text-muted)]";
-const chipCls = "rounded bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-xs text-[var(--inno-text-muted)]";
-const accentChipCls = "rounded bg-[var(--inno-accent-soft)] px-1.5 py-0.5 text-xs text-[var(--inno-accent)]";
+const labelCls = "mb-1 block text-xs font-medium text-[var(--inno-text-muted)]";
+const chipCls = "rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]";
+const accentChipCls = "rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]";
 
 function connectionFromPreset(preset: ProviderPreset): ConnectionForm {
 	return {
@@ -350,27 +350,31 @@ function AddModelDialog({
 	return (
 		<Dialog
 			label={t("settings.wizard.title", "添加模型")}
-			className="inno-confirm-dialog w-[720px] max-h-[86vh] flex-col overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-0 text-[var(--inno-text)] shadow-xl open:flex"
+			className="inno-confirm-dialog inno-settings-dialog w-[min(740px,92vw)] max-h-[86vh] flex-col overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] p-0 text-[var(--inno-text)] shadow-[0_20px_60px_rgba(0,0,0,0.2)] open:flex"
 			onClose={() => { if (!saving) onClose(); }}
 		>
 			{/* Header */}
-			<div className="flex items-center justify-between gap-3 border-b border-[var(--inno-border)] px-5 py-3.5">
-				<div className="flex min-w-0 items-center gap-2.5">
+			<div className="flex items-center justify-between gap-3 border-b border-[var(--inno-settings-divider)] px-6 py-4">
+				<div className="flex min-w-0 items-center gap-3">
 					{preset && !isEditMode ? (
-						<IconButton size="xs" aria-label={t("settings.wizard.changePreset", "更换提供方")} title={t("settings.wizard.changePreset", "更换提供方")} onClick={back}>
-							<ArrowLeft size={14} />
+						<IconButton size="xs" shape="pill" aria-label={t("settings.wizard.changePreset", "更换提供方")} title={t("settings.wizard.changePreset", "更换提供方")} onClick={back}>
+							<ArrowLeft size={15} />
 						</IconButton>
 					) : null}
-					{preset && !(isEditMode && isCustom) ? <ProviderIcon providerId={preset.id} size={24} /> : null}
+					{preset && !(isEditMode && isCustom) ? (
+						<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-card-bg)]">
+							<ProviderIcon providerId={preset.id} size={22} />
+						</span>
+					) : null}
 					<div className="min-w-0">
-						<h2 className="truncate text-sm font-medium">
+						<h2 className="truncate text-base font-semibold tracking-tight text-[var(--inno-text)]">
 							{isEditMode
 								? t("settings.editProvider", "编辑提供方")
 								: preset
 									? preset.name
 									: t("settings.wizard.title", "添加模型")}
 						</h2>
-						<p className="truncate text-xs text-[var(--inno-text-subtle)]">
+						<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
 							{isEditMode
 								? (isCustom ? (conn?.baseUrl || editProviderId) : preset?.name)
 								: preset
@@ -381,33 +385,36 @@ function AddModelDialog({
 				</div>
 				<div className="flex shrink-0 items-center gap-2">
 					{preset?.docsUrl ? (
-						<a className="flex items-center gap-0.5 text-xs text-[var(--inno-text-subtle)] hover:text-[var(--inno-accent)]" href={preset.docsUrl} target="_blank" rel="noreferrer">
-							{t("settings.wizard.docs", "文档")} <ExternalLink size={10} />
+						<a className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]" href={preset.docsUrl} target="_blank" rel="noreferrer">
+							{t("settings.wizard.docs", "文档")} <ExternalLink size={11} />
 						</a>
 					) : null}
-					<IconButton size="xs" aria-label={t("common.close", "关闭")} title={t("common.close", "关闭")} onClick={onClose}>
-						<X size={14} />
+					<IconButton size="xs" shape="pill" aria-label={t("common.close", "关闭")} title={t("common.close", "关闭")} onClick={onClose}>
+						<X size={15} />
 					</IconButton>
 				</div>
 			</div>
 
 			{/* Body */}
-			<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+			<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
 				{!preset || !conn ? (
-					<div>
-						<div className="relative mb-3">
-							<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
+					<div className="grid gap-4">
+						{/* Soft borderless pill search */}
+						<div className="relative flex items-center rounded-full bg-[var(--inno-settings-card-bg)] px-3.5 py-1 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
+							<Search size={15} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 							<Input
 								size="sm"
-								hasLeadingAdornment
+								variant="bare"
 								data-autofocus
-								className="w-full"
+								className="w-full px-2.5 text-sm"
 								placeholder={t("settings.wizard.searchProvider", "搜索提供方") ?? ""}
 								value={pickQuery}
 								onChange={(e) => setPickQuery(e.target.value)}
 							/>
 						</div>
-						<div className="grid grid-cols-2 gap-2.5">
+
+						{/* Borderless soft-tinted provider cards */}
+						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 							{pickList.map((p) => {
 								const count = catalogForProvider(p.id).length;
 								const added = providers[p.id] ? providers[p.id].models.length : 0;
@@ -415,45 +422,61 @@ function AddModelDialog({
 									<button
 										key={p.id}
 										type="button"
-										className="flex items-center gap-3 rounded-lg border border-[var(--inno-border)] p-3 text-left transition-colors hover:border-[var(--inno-accent)] hover:bg-[var(--inno-surface-muted)]"
+										className="group flex items-center gap-3.5 rounded-2xl bg-[var(--inno-settings-card-bg)] p-3.5 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
 										onClick={() => selectPreset(p)}
 									>
-										<ProviderIcon providerId={p.id} size={34} />
-										<span className="min-w-0 flex-1">
-											<span className="block truncate text-sm font-medium">{p.name}</span>
-											<span className="block truncate text-xs text-[var(--inno-text-subtle)]">{p.description}</span>
+										<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] shadow-[var(--inno-settings-control-shadow)] transition-transform duration-150 group-hover:scale-[1.03]">
+											<ProviderIcon providerId={p.id} size={24} />
 										</span>
-										<span className="shrink-0 text-right text-xs text-[var(--inno-text-subtle)]">
-											{count > 0 ? <span className="block">{t("settings.wizard.presetCount", { count, defaultValue: "{{count}} 个预置" })}</span> : null}
-											{added > 0 ? <span className="block text-[var(--inno-success)]">{t("settings.wizard.addedCount", { count: added, defaultValue: "已添加 {{count}}" })}</span> : null}
+										<span className="min-w-0 flex-1">
+											<span className="block truncate text-sm font-semibold text-[var(--inno-text)]">{p.name}</span>
+											<span className="mt-0.5 block truncate text-xs text-[var(--inno-text-subtle)]">{p.description}</span>
+										</span>
+										<span className="flex shrink-0 flex-col items-end gap-1 text-right text-xs">
+											{count > 0 ? (
+												<span className="text-[var(--inno-text-subtle)]">
+													{t("settings.wizard.presetCount", { count, defaultValue: "{{count}} 个预置" })}
+												</span>
+											) : null}
+											{added > 0 ? (
+												<span className="rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--inno-success)]">
+													{t("settings.wizard.addedCount", { count: added, defaultValue: "已添加 {{count}}" })}
+												</span>
+											) : null}
 										</span>
 									</button>
 								);
 							})}
-							{pickList.length === 0 ? <p className="col-span-2 py-6 text-center text-xs text-[var(--inno-text-subtle)]">{t("settings.wizard.noMatchingProvider", "没有匹配的提供方")}</p> : null}
+							{pickList.length === 0 ? (
+								<div className="col-span-full rounded-2xl bg-[var(--inno-settings-card-bg)] py-10 text-center text-xs text-[var(--inno-text-subtle)]">
+									{t("settings.wizard.noMatchingProvider", "没有匹配的提供方")}
+								</div>
+							) : null}
 						</div>
 					</div>
 				) : (
-					<div className="grid gap-4">
-						{/* Connection */}
-						<section className="grid gap-3">
+					<div className="grid gap-5">
+						{/* Credentials & Connection card */}
+						<section className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
 							{isCustom ? (
-								<div>
-									<label className={labelCls}>{t("settings.wizard.customName", "提供方名称")}</label>
+								<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
+									<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.wizard.customName", "提供方名称")}</label>
 									<Input
 										size="sm"
-										className="w-full"
+										variant="bare"
+										className="w-full text-sm"
 										placeholder="my-gateway"
 										value={conn.providerId}
 										onChange={(e) => setConn({ ...conn, providerId: e.target.value })}
 									/>
 								</div>
 							) : null}
-							<div>
-								<div className="mb-1 flex items-center justify-between">
-									<label className="text-xs text-[var(--inno-text-muted)]">{t("settings.form.apiKey")}</label>
+
+							<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
+								<div className="flex items-center justify-between gap-2">
+									<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.apiKey")}</label>
 									{preset.consoleUrl ? (
-										<a className="flex items-center gap-0.5 text-xs text-[var(--inno-accent)] hover:underline" href={preset.consoleUrl} target="_blank" rel="noreferrer">
+										<a className="inline-flex items-center gap-0.5 text-xs text-[var(--inno-accent)] hover:underline" href={preset.consoleUrl} target="_blank" rel="noreferrer">
 											{t("settings.wizard.getApiKey", "获取 API Key")} <ExternalLink size={10} />
 										</a>
 									) : null}
@@ -461,165 +484,199 @@ function AddModelDialog({
 								<div className="flex items-center gap-2">
 									<Input
 										size="sm"
-										className="min-w-0 flex-1"
+										variant="bare"
+										className="min-w-0 flex-1 text-sm"
 										type="password"
 										autoComplete="off"
 										placeholder={providers[providerKey] ? t("settings.form.apiKeyPreserved") ?? "" : "sk-..."}
 										value={conn.apiKey}
 										onChange={(e) => setConn({ ...conn, apiKey: e.target.value })}
 									/>
-									<Button size="xs" variant="secondary" disabled={probing || !conn.baseUrl.trim()} onClick={() => void handleProbe()}>
+									<Button size="xs" variant="secondary" shape="pill" disabled={probing || !conn.baseUrl.trim()} onClick={() => void handleProbe()}>
 										{probing ? <Spinner size={12} /> : <RefreshCw size={12} />}
 										{t("settings.wizard.testAndFetch", "测试连接")}
 									</Button>
 								</div>
-								{probeInfo ? (
-									<p className={`mt-1 flex items-center gap-1 text-xs ${probeInfo.ok ? "text-[var(--inno-success)]" : "text-[var(--inno-danger)]"}`}>
-										{probeInfo.ok ? <Check size={11} /> : null}{probeInfo.text}
-									</p>
-								) : null}
 							</div>
 
-							<div>
+							{probeInfo ? (
+								<div className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium ${probeInfo.ok ? "bg-[var(--inno-success-bg)] text-[var(--inno-success)]" : "bg-[var(--inno-danger-bg)] text-[var(--inno-danger)]"}`}>
+									{probeInfo.ok ? <Check size={12} /> : null}
+									<span>{probeInfo.text}</span>
+								</div>
+							) : null}
+
+							{/* Collapsible connection settings with smooth accordion animation */}
+							<div className="relative pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
 								<button
 									type="button"
-									className="flex items-center gap-1 text-xs text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+									aria-expanded={showConnection}
+									className="flex w-full items-center justify-between gap-2 rounded-xl px-1 py-1.5 text-left text-xs transition-colors hover:text-[var(--inno-text)]"
 									onClick={() => setShowConnection((v) => !v)}
 								>
-									{showConnection ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-									{t("settings.wizard.connectionSettings", "连接设置")}
-									<span className="text-[var(--inno-text-subtle)]">· {conn.baseUrl || t("settings.wizard.notSet", "未设置")}</span>
+									<span className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--inno-text-muted)]">
+										<ChevronDown size={13} className={`shrink-0 transition-transform duration-200 ${showConnection ? "rotate-180" : "-rotate-90"}`} />
+										<span>{t("settings.wizard.connectionSettings", "连接设置")}</span>
+										<span className="truncate font-mono font-normal text-[var(--inno-text-subtle)]">
+											· {conn.baseUrl || t("settings.wizard.notSet", "未设置")}
+										</span>
+									</span>
 								</button>
-								{showConnection ? (
-									<div className="mt-2 grid gap-3 rounded-lg bg-[var(--inno-surface-muted)] p-3">
-										<div>
-											<label className={labelCls}>{t("settings.form.baseUrl")}</label>
-											<Input
-												size="sm"
-												className="w-full"
-												type="url"
-												placeholder="https://api.example.com/v1"
-												value={conn.baseUrl}
-												onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
-											/>
-										</div>
-										<div>
-											<label className={labelCls}>{t("settings.wizard.protocol", "接口协议")}</label>
-											<SegmentedControl
-												ariaLabel={t("settings.form.apiType", "API Type")}
-												value={conn.api}
-												onValueChange={(api) => setConn({ ...conn, api })}
-												items={API_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-											/>
-										</div>
-										<div className="flex flex-wrap items-center gap-4 text-xs text-[var(--inno-text-muted)]">
-											<label className="flex items-center gap-1.5"><Checkbox checked={conn.authHeader} onChange={(e) => setConn({ ...conn, authHeader: e.target.checked })} />{t("settings.form.authHeader")}</label>
-											<label className="flex items-center gap-1.5"><Checkbox checked={conn.bypassProxy} onChange={(e) => setConn({ ...conn, bypassProxy: e.target.checked })} />{t("settings.form.bypassProxy")}</label>
+
+								<div className="inno-settings-collapse" data-open={showConnection ? "true" : "false"} aria-hidden={!showConnection}>
+									<div className="inno-settings-collapse-inner">
+										<div className="grid gap-3 pt-2">
+											<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
+												<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.baseUrl")}</label>
+												<Input
+													size="sm"
+													variant="bare"
+													className="w-full font-mono text-xs"
+													type="url"
+													placeholder="https://api.example.com/v1"
+													value={conn.baseUrl}
+													onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
+												/>
+											</div>
+
+											<div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+												<span className="text-xs font-medium text-[var(--inno-text-muted)]">
+													{t("settings.wizard.protocol", "接口协议")}
+												</span>
+												<SegmentedControl
+													ariaLabel={t("settings.form.apiType", "API Type")}
+													value={conn.api}
+													onValueChange={(api) => setConn({ ...conn, api })}
+													items={API_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+												/>
+											</div>
+
+											<div className="flex flex-wrap items-center gap-5 px-0.5 text-xs text-[var(--inno-text-muted)]">
+												<label className="flex items-center gap-2"><Checkbox checked={conn.authHeader} onChange={(e) => setConn({ ...conn, authHeader: e.target.checked })} />{t("settings.form.authHeader")}</label>
+												<label className="flex items-center gap-2"><Checkbox checked={conn.bypassProxy} onChange={(e) => setConn({ ...conn, bypassProxy: e.target.checked })} />{t("settings.form.bypassProxy")}</label>
+											</div>
 										</div>
 									</div>
-								) : null}
+								</div>
 							</div>
-							{preset.modelHint ? <p className="text-xs text-[var(--inno-text-subtle)]">{preset.modelHint}</p> : null}
+
+							{preset.modelHint ? <p className="px-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{preset.modelHint}</p> : null}
 						</section>
 
-						{/* Models */}
-						<section>
-							<div className="mb-2 flex items-center justify-between gap-3">
-								<h3 className="text-xs font-medium">
-									{t("settings.wizard.models", "选择模型")}
-									<span className="ml-1.5 font-normal text-[var(--inno-text-subtle)]">{t("settings.wizard.selectedCount", { count: selected.size, defaultValue: "已选 {{count}}" })}</span>
-								</h3>
+						{/* Models selection section */}
+						<section className="grid gap-2.5">
+							<div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+								<div className="flex items-center gap-2">
+									<h3 className="text-sm font-semibold text-[var(--inno-text)]">
+										{t("settings.wizard.models", "选择模型")}
+									</h3>
+									<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${selected.size > 0 ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : "bg-[var(--inno-settings-card-bg)] text-[var(--inno-text-subtle)]"}`}>
+										{t("settings.wizard.selectedCount", { count: selected.size, defaultValue: "已选 {{count}}" })}
+									</span>
+								</div>
 								{candidates.length > 6 ? (
-									<div className="relative w-48">
-										<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
-										<Input size="sm" hasLeadingAdornment className="w-full" placeholder={t("settings.wizard.filterModels", "筛选模型") ?? ""} value={modelQuery} onChange={(e) => setModelQuery(e.target.value)} />
+									<div className="relative flex w-52 items-center rounded-full bg-[var(--inno-settings-card-bg)] px-3 py-0.5">
+										<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+										<Input size="sm" variant="bare" className="w-full px-2 text-xs" placeholder={t("settings.wizard.filterModels", "筛选模型") ?? ""} value={modelQuery} onChange={(e) => setModelQuery(e.target.value)} />
 									</div>
 								) : null}
 							</div>
 
-							{candidates.length > 0 ? (
-								<ul className="grid max-h-[280px] gap-1.5 overflow-y-auto pr-0.5">
-									{visibleCandidates.map((m) => {
-										const added = !isEditMode && existingIds.has(m.id);
-										const checked = selected.has(m.id);
-										const o = overrides[m.id];
-										const ctx = Number(o?.contextWindow ?? m.contextWindow) || 0;
-										const out = Number(o?.maxTokens ?? m.maxTokens) || 0;
-										const modelIcon = vendorIconForModel(m.id);
-										return (
-											<li key={m.id} className={`rounded-lg border ${checked ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : "border-[var(--inno-border)]"} ${added ? "opacity-60" : ""}`}>
-												<div className="flex items-center gap-2.5 px-3 py-2">
-													<Checkbox checked={checked} disabled={added} onChange={() => toggle(m.id)} aria-label={m.name} />
-													<button type="button" disabled={added} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={() => toggle(m.id)}>
-														{modelIcon ? (
-															<span className="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
-																<BrandIcon icon={modelIcon} size={18} />
+							<div className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
+								{candidates.length > 0 ? (
+									<ul className="grid max-h-[260px] gap-2 overflow-y-auto pr-0.5">
+										{visibleCandidates.map((m) => {
+											const added = !isEditMode && existingIds.has(m.id);
+											const checked = selected.has(m.id);
+											const o = overrides[m.id];
+											const ctx = Number(o?.contextWindow ?? m.contextWindow) || 0;
+											const out = Number(o?.maxTokens ?? m.maxTokens) || 0;
+											const modelIcon = vendorIconForModel(m.id);
+											return (
+												<li
+													key={m.id}
+													className={`rounded-xl transition-colors ${
+														checked
+															? "bg-[var(--inno-accent-soft)]"
+															: "bg-[var(--inno-settings-control-bg)] shadow-[var(--inno-settings-control-shadow)]"
+													} ${added ? "opacity-55" : ""}`}
+												>
+													<div className="flex items-center gap-3 px-3.5 py-2.5">
+														<Checkbox checked={checked} disabled={added} onChange={() => toggle(m.id)} aria-label={m.name} />
+														<button type="button" disabled={added} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={() => toggle(m.id)}>
+															{modelIcon ? (
+																<span className="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+																	<BrandIcon icon={modelIcon} size={18} />
+																</span>
+															) : null}
+															<span className="min-w-0 flex-1">
+																<span className="flex flex-wrap items-center gap-1.5">
+																	<span className="truncate text-sm font-medium text-[var(--inno-text)]">{displayName(m, candidates)}</span>
+																	{m.recommended ? <span className={accentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
+																	{added ? <span className={chipCls}>{t("settings.wizard.added", "已添加")}</span> : null}
+																</span>
+																<span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+																	<code className="truncate text-xs text-[var(--inno-text-subtle)]">{m.id}</code>
+																</span>
 															</span>
+														</button>
+														<div className="hidden shrink-0 flex-wrap items-center justify-end gap-1.5 sm:flex">
+															<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">
+																{formatTokens(ctx)} · {formatTokens(out)}
+															</span>
+															{m.reasoning ? <span className={accentChipCls}>{t("settings.form.reasoning")}</span> : null}
+															{m.supportsImages ? <span className={accentChipCls}>{t("settings.wizard.vision", "视觉")}</span> : null}
+														</div>
+														{!added ? (
+															<IconButton
+																size="xs"
+																shape="pill"
+																aria-label={t("settings.wizard.adjust", "调整参数")}
+																title={t("settings.wizard.adjust", "调整参数")}
+																onClick={() => setAdjusting(adjusting === m.id ? null : m.id)}
+															>
+																<SlidersHorizontal size={13} />
+															</IconButton>
 														) : null}
-														<span className="min-w-0 flex-1">
-															<span className="flex flex-wrap items-center gap-1.5">
-																<span className="truncate text-sm font-medium">{displayName(m, candidates)}</span>
-																{m.recommended ? <span className={accentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
-																{added ? <span className={chipCls}>{t("settings.wizard.added", "已添加")}</span> : null}
-															</span>
-															<span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-																<code className="truncate text-xs text-[var(--inno-text-subtle)]">{m.id}</code>
-															</span>
-														</span>
-													</button>
-													<div className="hidden shrink-0 flex-wrap items-center justify-end gap-1 sm:flex">
-														<span className={chipCls}>{formatTokens(ctx)} context</span>
-														<span className={chipCls}>{formatTokens(out)} max</span>
-														{m.reasoning ? <span className={accentChipCls}>{t("settings.form.reasoning")}</span> : null}
-														{m.supportsImages ? <span className={accentChipCls}>{t("settings.wizard.vision", "视觉")}</span> : null}
 													</div>
-													{!added ? (
-														<IconButton
-															size="xs"
-															aria-label={t("settings.wizard.adjust", "调整参数")}
-															title={t("settings.wizard.adjust", "调整参数")}
-															onClick={() => setAdjusting(adjusting === m.id ? null : m.id)}
-														>
-															<SlidersHorizontal size={13} />
-														</IconButton>
+													{adjusting === m.id ? (
+														<div className="relative grid grid-cols-2 gap-2.5 px-3.5 py-3 before:pointer-events-none before:absolute before:inset-x-3.5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
+															<div>
+																<label className={labelCls}>{t("settings.form.contextWindow")}</label>
+																<Input size="sm" className="w-full" inputMode="numeric" value={o?.contextWindow ?? String(m.contextWindow)} onChange={(e) => setOverride(m.id, { contextWindow: e.target.value }, m)} />
+															</div>
+															<div>
+																<label className={labelCls}>{t("settings.form.maxTokens")}</label>
+																<Input size="sm" className="w-full" inputMode="numeric" value={o?.maxTokens ?? String(m.maxTokens)} onChange={(e) => setOverride(m.id, { maxTokens: e.target.value }, m)} />
+															</div>
+														</div>
 													) : null}
-												</div>
-												{adjusting === m.id ? (
-													<div className="grid grid-cols-2 gap-2 border-t border-[var(--inno-border)] px-3 py-2.5">
-														<div>
-															<label className={labelCls}>{t("settings.form.contextWindow")}</label>
-															<Input size="sm" className="w-full" inputMode="numeric" value={o?.contextWindow ?? String(m.contextWindow)} onChange={(e) => setOverride(m.id, { contextWindow: e.target.value }, m)} />
-														</div>
-														<div>
-															<label className={labelCls}>{t("settings.form.maxTokens")}</label>
-															<Input size="sm" className="w-full" inputMode="numeric" value={o?.maxTokens ?? String(m.maxTokens)} onChange={(e) => setOverride(m.id, { maxTokens: e.target.value }, m)} />
-														</div>
-													</div>
-												) : null}
-											</li>
-										);
-									})}
-									{visibleCandidates.length === 0 ? <li className="py-4 text-center text-xs text-[var(--inno-text-subtle)]">{t("settings.wizard.noMatchingModels", "没有匹配的模型")}</li> : null}
-								</ul>
-							) : (
-								<p className="rounded-lg border border-dashed border-[var(--inno-border)] px-3 py-4 text-center text-xs text-[var(--inno-text-subtle)]">
-									{t("settings.wizard.noCatalog", "该提供方没有内置预置，请测试连接拉取模型，或手动输入模型 ID")}
-								</p>
-							)}
+												</li>
+											);
+										})}
+										{visibleCandidates.length === 0 ? <li className="py-5 text-center text-xs text-[var(--inno-text-subtle)]">{t("settings.wizard.noMatchingModels", "没有匹配的模型")}</li> : null}
+									</ul>
+								) : (
+									<div className="py-5 text-center text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+										{t("settings.wizard.noCatalog", "该提供方没有内置预置，请测试连接拉取模型，或手动输入模型 ID")}
+									</div>
+								)}
 
-							{/* Manual id */}
-							<div className="mt-2.5 flex items-center gap-2">
-								<Input
-									size="sm"
-									className="min-w-0 flex-1"
-									placeholder={t("settings.wizard.manualPlaceholder", "手动添加模型 ID，回车确认") ?? ""}
-									value={manualId}
-									onChange={(e) => setManualId(e.target.value)}
-									onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManual(); } }}
-								/>
-								<Button size="xs" variant="secondary" disabled={!manualId.trim()} onClick={addManual}>
-									<Plus size={12} />{t("settings.wizard.add", "添加")}
-								</Button>
+								{/* Manual model ID bar */}
+								<div className="flex items-center gap-2 rounded-xl bg-[var(--inno-settings-control-bg)] py-1.5 pl-3.5 pr-1.5 shadow-[var(--inno-settings-control-shadow)]">
+									<Input
+										size="sm"
+										variant="bare"
+										className="min-w-0 flex-1 text-xs"
+										placeholder={t("settings.wizard.manualPlaceholder", "手动添加模型 ID，回车确认") ?? ""}
+										value={manualId}
+										onChange={(e) => setManualId(e.target.value)}
+										onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManual(); } }}
+									/>
+									<Button size="xs" variant="secondary" shape="pill" disabled={!manualId.trim()} onClick={addManual}>
+										<Plus size={12} />{t("settings.wizard.add", "添加")}
+									</Button>
+								</div>
 							</div>
 						</section>
 					</div>
@@ -628,15 +685,15 @@ function AddModelDialog({
 
 			{/* Footer */}
 			{preset && conn ? (
-				<div className="flex items-center justify-between gap-3 border-t border-[var(--inno-border)] px-5 py-3">
-					<label className="flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]">
+				<div className="flex items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] px-6 py-3.5">
+					<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
 						<Checkbox checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
 						{t("settings.form.makeDefault")}
 					</label>
-					<div className="flex min-w-0 items-center gap-3">
+					<div className="flex min-w-0 items-center gap-2.5">
 						{formError ? <span className="truncate text-xs text-[var(--inno-danger)]" title={formError}>{formError}</span> : null}
-						<Button size="sm" variant="secondary" disabled={saving} onClick={onClose}>{t("common.cancel", "Cancel")}</Button>
-						<Button size="sm" variant="primary" disabled={saving || selected.size === 0} onClick={() => void handleSave()}>
+						<Button size="sm" variant="secondary" shape="pill" disabled={saving} onClick={onClose}>{t("common.cancel", "Cancel")}</Button>
+						<Button size="sm" variant="primary" shape="pill" disabled={saving || selected.size === 0} onClick={() => void handleSave()}>
 							{saving
 								? t("settings.savingProvider")
 								: isEditMode

@@ -1,4 +1,4 @@
-import { forwardRef, useRef, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { forwardRef, useEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Tooltip } from "./Tooltip.js";
 
@@ -11,6 +11,13 @@ export interface TabItem<Value extends string> {
 	close?: { label: string; onClose: () => void };
 	/** Right-click hook so hosts can open a shared ContextMenu for the tab. */
 	onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
+	/** Optional long-press action for segmented/rail options (e.g. force-return home). */
+	onLongPress?: () => void;
+	/** Optional visual replacement shown after holding briefly (150ms) before long-press fires. */
+	longPressLabel?: ReactNode;
+	/** Keep `longPressLabel` visible as the resting icon so state transitions morph smoothly. */
+	showLongPressLabel?: boolean;
+	longPressMs?: number;
 	panelId?: string;
 	className?: string;
 }
@@ -202,6 +209,32 @@ export function SegmentedControl<Value extends string>({
 	className = "",
 }: SegmentedControlProps<Value>) {
 	const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+	const longPressHintTimerRef = useRef<number | null>(null);
+	const longPressTimerRef = useRef<number | null>(null);
+	const suppressClickValueRef = useRef<Value | null>(null);
+	const [longPressHintValue, setLongPressHintValue] = useState<Value | null>(null);
+
+	const clearLongPress = () => {
+		if (longPressHintTimerRef.current !== null) {
+			window.clearTimeout(longPressHintTimerRef.current);
+			longPressHintTimerRef.current = null;
+		}
+		if (longPressTimerRef.current !== null) {
+			window.clearTimeout(longPressTimerRef.current);
+			longPressTimerRef.current = null;
+		}
+		setLongPressHintValue(null);
+	};
+
+	useEffect(() => () => {
+		if (longPressHintTimerRef.current !== null) {
+			window.clearTimeout(longPressHintTimerRef.current);
+		}
+		if (longPressTimerRef.current !== null) {
+			window.clearTimeout(longPressTimerRef.current);
+		}
+	}, []);
+
 	// Removing the file option on hover close cut off its fade before the rail
 	// finished shrinking. Keep its node, but exclude it from all interaction.
 	const visibleItems = variant === "rail" && collapsed ? items.slice(0, 1) : items;
@@ -220,6 +253,8 @@ export function SegmentedControl<Value extends string>({
 			{items.map((item, index) => {
 				const selected = index === selectedIndex;
 				const collapsedOption = index >= visibleItems.length;
+				const longPressMs = item.longPressMs ?? 550;
+				const isLongPressHint = longPressHintValue === item.value;
 				const option = (
 					<button
 						key={item.value}
@@ -233,13 +268,48 @@ export function SegmentedControl<Value extends string>({
 						tabIndex={!collapsedOption && (selected || (selectedIndex < 0 && index === firstEnabledIndex)) ? 0 : -1}
 						disabled={item.disabled || collapsedOption}
 						title={item.disabled ? item.title : undefined}
+						data-long-press-hint={isLongPressHint ? "true" : undefined}
 						className="inno-ui-segmented-control__option"
 						onPointerEnter={() => { if (!collapsedOption) onValuePreview?.(item.value); }}
 						onFocus={() => { if (!collapsedOption) onValuePreview?.(item.value); }}
-						onClick={() => onValueChange(item.value)}
+						onPointerDown={(event) => {
+							if (collapsedOption || item.disabled || !item.onLongPress || event.button !== 0) return;
+							clearLongPress();
+							suppressClickValueRef.current = null;
+							const hintDelay = Math.min(150, Math.max(0, longPressMs - 100));
+							longPressHintTimerRef.current = window.setTimeout(() => {
+								longPressHintTimerRef.current = null;
+								setLongPressHintValue(item.value);
+							}, hintDelay);
+							longPressTimerRef.current = window.setTimeout(() => {
+								longPressTimerRef.current = null;
+								suppressClickValueRef.current = item.value;
+								setLongPressHintValue(null);
+								item.onLongPress?.();
+							}, longPressMs);
+						}}
+						onPointerUp={clearLongPress}
+						onPointerLeave={clearLongPress}
+						onPointerCancel={clearLongPress}
+						onClick={(event) => {
+							if (suppressClickValueRef.current === item.value) {
+								suppressClickValueRef.current = null;
+								event.preventDefault();
+								return;
+							}
+							onValueChange(item.value);
+						}}
 						onKeyDown={(event) => moveToNextEnabled(event, visibleItems, index, buttons, onValueChange)}
 					>
-						{item.label}
+						{item.longPressLabel ? (
+							<span
+								className="inno-ui-segmented-control__label-stack"
+								data-show-hint={isLongPressHint || item.showLongPressLabel ? "true" : undefined}
+							>
+								<span className="inno-ui-segmented-control__label--default">{item.label}</span>
+								<span className="inno-ui-segmented-control__label--hint" aria-hidden="true">{item.longPressLabel}</span>
+							</span>
+						) : item.label}
 					</button>
 				);
 				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title}>{option}</Tooltip> : option;

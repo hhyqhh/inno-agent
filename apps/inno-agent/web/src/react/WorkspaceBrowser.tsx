@@ -1,8 +1,8 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { AlertTriangle, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Download, ExternalLink, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { AlertTriangle, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
 import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api/workspace.js";
@@ -20,6 +20,7 @@ import {
 	Button,
 	ConfirmCard,
 	Dialog,
+	focusWithoutTooltip,
 	IconButton,
 	Input,
 	PromptButton,
@@ -35,7 +36,6 @@ import { OfficeEditorSession, type OfficeSessionHandle } from "./office/OfficeEd
 import { buildDragFilePanel, hiddenDragImage } from "./chat/smart-input/drag-utils.js";
 import { DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
 import {
-	artifactTone,
 	artifactToneForName,
 	collectFilesByExtension,
 	filesFromDataTransfer,
@@ -58,10 +58,8 @@ const TREE_PANE_WIDTH = 260;
 const PREVIEW_MIN_WIDTH = 150;
 const WORKSPACE_BROWSER_GAP = 12;
 const WORKSPACE_BROWSER_PADDING = 12;
-// The browser uses `p-3` and `gap-3` in split mode. Include those tracks in
-// the threshold so the preview is only mounted when it can actually keep its
-// minimum width. This also prevents a split/single-pane feedback loop while
-// the panel is being resized.
+// The browser uses `p-3` and `gap-3` in split mode. Include those tracks
+// when deciding whether the file tree can share space with the preview.
 const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
 	+ PREVIEW_MIN_WIDTH
 	+ WORKSPACE_BROWSER_GAP
@@ -120,7 +118,7 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 	if (state.streamingPreview) {
 		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
 	}
-	if (isStartTabKey(state.activePreviewPath)) return <WorkspaceStartPage />;
+	if (isStartTabKey(state.activePreviewPath)) return <WorkspaceStartPage onToggleTree={onToggleSidebar} treeOpen={sidebarOpen} />;
 	if (emptyWhenUnselected && !state.activePreviewPath && !state.file) return null;
 	// While the inline DOCX editor owns this tab it also renders the shared file
 	// bar; a second bar underneath would duplicate the title and actions. Same
@@ -172,7 +170,16 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 		<div className="flex h-full flex-col">
 			<WorkspaceFileBar name={state.file?.name ?? t("preview.noFile", "No file selected")} path={state.file?.path} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen}>
 				{state.file && state.fileWorkspaceId === state.workspaceId ? <RunButton filePath={state.file.path} /> : null}
-				{state.file ? <WorkspaceOpenWithMenu key={previewTabKey({ path: state.file.path, workspaceId: state.fileWorkspaceId })} path={state.file.path} workspaceId={state.fileWorkspaceId} disabled={state.isLoadingFile} allowDownload={!/\.docx?$/i.test(state.file.name)} /> : null}
+				{state.file ? <WorkspaceOpenWithMenu
+					key={previewTabKey({ path: state.file.path, workspaceId: state.fileWorkspaceId })}
+					path={state.file.path}
+					workspaceId={state.fileWorkspaceId}
+					disabled={state.isLoadingFile}
+					allowDownload={!window.innoDesktop?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
+					onOpenPreview={window.innoDesktop?.openWorkspaceFile ? undefined : () => {
+						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
+					}}
+				/> : null}
 				{state.file?.format === "docx" ? <Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
 					<Pencil size={14} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 				</Button> : null}
@@ -489,25 +496,32 @@ interface CtxMenuState {
 	x: number;
 	y: number;
 	nodePath: string;
-	nodeName: string;
+	workspaceId: string | null;
+	trigger?: HTMLElement;
 	isDir: boolean;
 	/** True when the menu was opened on empty tree space (create at root). */
 	isRoot?: boolean;
 }
 
-function WorkspaceContextMenu({ state, onClose, treeRef, workspaceId }: { state: CtxMenuState; onClose: () => void; treeRef: React.RefObject<TreeApi<ArboristNode> | null>; workspaceId?: string }) {
+function WorkspaceContextMenu({ state, onClose, treeRef, onOpenFile }: { state: CtxMenuState; onClose: () => void; treeRef: React.RefObject<TreeApi<ArboristNode> | null>; onOpenFile: (path: string, workspaceId: string | null) => void }) {
 	const { t } = useTranslation();
+	const workspaceId = state.workspaceId ?? undefined;
+	const fileActions: ContextMenuItem[] = state.isDir ? [] : [
+		{ label: t("preview.openInPreview", "在文件预览中打开"), onSelect: () => onOpenFile(state.nodePath, state.workspaceId) },
+		{ label: t("preview.downloadCopy", "下载副本"), onSelect: () => triggerDownload(workspaceFileUrl(state.nodePath, workspaceId, true)) },
+	];
 	const items: ContextMenuItem[] = state.isRoot
 		? [
 			{ label: t("files.newFile", "New File"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "leaf" }); } },
 			{ label: t("files.newFolder", "New Folder"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "internal" }); } },
 			{ label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl("", workspaceId)); } },
 		]
-		: [
+		: !treeRef.current ? fileActions : [
+			...fileActions,
 			{ label: t("files.rename", "Rename"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.edit(); } },
 			...(state.isDir
 				? [{ label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl(state.nodePath, workspaceId)); } }]
-				: [{ label: t("files.download", "Download"), onSelect: () => { triggerDownload(workspaceFileUrl(state.nodePath, workspaceId, true)); } }]),
+				: []),
 			{ label: t("files.delete", "Delete"), danger: true, onSelect: () => { const n = treeRef.current?.get(state.nodePath); if (n) treeRef.current?.delete(n.id); } },
 			...(state.isDir ? [
 				{ label: t("files.newFileHere", "New File Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "leaf" }); } },
@@ -554,77 +568,6 @@ function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[]; onConf
 
 /* ---------- Main Component ---------- */
 
-/**
- * Selected-file summary card (design mockup ap-preview) shown above the file
- * list while the panel is too narrow for the side-by-side content pane. Its
- * "open" action widens the panel so the real preview pane appears.
- */
-function ArtifactPreviewCard({ file, workspaceId, onOpen }: { file: WorkspaceFileDetail; workspaceId?: string; onOpen: () => void }) {
-	const { t } = useTranslation();
-	const tone = artifactTone(file);
-	const kindLabel = file.kind === "office" && file.format ? file.format.toUpperCase() : t(`workspace.kind.${file.kind}`, file.kind);
-	const selectedLabel = t("files.selectedFile", "已选中{{name}}", { name: file.name });
-	const updated = file.updatedAt
-		? new Date(file.updatedAt).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
-		: "";
-	return (
-			<div className="inno-workspace-selection-card relative flex shrink-0 items-start gap-2.5 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-2.5">
-				<Tooltip label={selectedLabel}>
-					<span className="absolute right-2 top-2 rounded bg-[var(--inno-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-accent)]">
-						{t("files.selected", "已选中")}
-					</span>
-				</Tooltip>
-			<div
-				className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--inno-border)]"
-				style={{ background: tone.bg, color: tone.fg }}
-				aria-hidden="true"
-			>
-				{artifactIcon(file.name, file.kind)}
-			</div>
-			<div className="min-w-0 flex-1 pr-1">
-				<Tooltip label={file.name}>
-					<div className="truncate text-[12.5px] font-semibold text-[var(--inno-text)]">{file.name}</div>
-				</Tooltip>
-				<div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[10.5px] text-[var(--inno-text-subtle)]">
-					<span className="shrink-0 whitespace-nowrap">{kindLabel}</span>
-					{file.size !== undefined ? <span aria-hidden="true">·</span> : null}
-					<span className="shrink-0 whitespace-nowrap">{formatSize(file.size)}</span>
-					{updated ? (
-						<>
-							<span aria-hidden="true">·</span>
-							<Tooltip label={file.updatedAt ?? updated}>
-								<time className="shrink-0 whitespace-nowrap" dateTime={file.updatedAt}>{updated}</time>
-							</Tooltip>
-						</>
-					) : null}
-				</div>
-			</div>
-			<div className="mt-4 flex shrink-0 items-center gap-1">
-				<Button
-					variant="ghost"
-					size="xs"
-					className="inno-workspace-selection-action"
-					title={t("common.open", "打开")}
-					aria-label={t("common.open", "打开")}
-					onClick={onOpen}
-				>
-					<ExternalLink size={12} />
-					{t("common.open", "打开")}
-				</Button>
-				<IconButton
-					size="xs"
-					className="inno-workspace-selection-action"
-					title={t("common.download", "下载")}
-					aria-label={t("common.download", "下载")}
-					onClick={() => triggerDownload(workspaceFileUrl(file.path, workspaceId, true))}
-				>
-					<Download size={13} />
-				</IconButton>
-			</div>
-		</div>
-	);
-}
-
 export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspace" }: { onPreviewFile?: PreviewFileHandler; dndManager: DragDropManager; variant?: "workspace" | "sidebar" | "preview" }) {
 	const { t } = useTranslation();
 	const isSidebar = variant === "sidebar";
@@ -635,7 +578,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const treeContainerRef = useRef<HTMLDivElement>(null);
 	const [treeHeight, setTreeHeight] = useState(400);
 	const [treeWidth, setTreeWidth] = useState(260);
-	const [panelWidth, setPanelWidth] = useState(600);
+	const [compactTree, setCompactTree] = useState(false);
 	const [sidebarOpen, setSidebarOpen] = useState(
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
@@ -706,11 +649,16 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		if (handle) officeEditorRefs.current.set(key, handle);
 		else officeEditorRefs.current.delete(key);
 	}, []);
-	// Desktop file management lives in the left sidebar. Its right preview must
-	// stay visible at every width instead of reserving space for a duplicate tree.
-	// Any active DOCX session pins the pane open: unmounting it would discard the draft.
+	// A selected tab must keep its mounted preview when the browser splitter
+	// crosses the tree's minimum width. The tree overlays it in compact panels.
 	const hasWordSessions = wordSessions.length > 0;
-	const showContent = !isSidebar && (isPreview || !sidebarOpen || panelWidth >= CONTENT_REVEAL_WIDTH || hasWordSessions || officeSessions.length > 0);
+	const openTreePreview = useCallback<PreviewFileHandler>((minimumWidth) => {
+		if (!isSidebar && (compactTree || window.matchMedia("(max-width: 767px)").matches)) {
+			setSidebarOpen(false);
+			return;
+		}
+		return onPreviewFile?.(minimumWidth);
+	}, [compactTree, isSidebar, onPreviewFile]);
 
 	// Each editor is visible only while its own tab is active; switching tabs
 	// keeps every session mounted (hidden, inert) so drafts survive round trips.
@@ -823,22 +771,24 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		return workspaceStore.on("change", endOrphanedOffice);
 	}, []);
 
-	// Measure the panel width to decide whether the content pane fits.
 	useLayoutEffect(() => {
-		if (isPreview) return;
+		if (isSidebar || isPreview) return;
 		const el = rootRef.current;
 		if (!el) return;
-		const ro = new ResizeObserver(([entry]) => {
-			if (!entry) return;
-			// `contentRect.width` changes when the single-pane class removes the
-			// root padding. Read the border box instead so this measurement stays
-			// independent of the layout branch it controls.
-			setPanelWidth(Math.floor(el.getBoundingClientRect().width));
-		});
+		// The border box stays the same when the layout changes its padding
+		// and column sizes, so it cannot oscillate around the breakpoint.
+		const updateTreeLayout = () => setCompactTree(el.getBoundingClientRect().width < CONTENT_REVEAL_WIDTH);
+		const ro = new ResizeObserver(updateTreeLayout);
 		ro.observe(el);
-		setPanelWidth(Math.floor(el.getBoundingClientRect().width));
+		updateTreeLayout();
 		return () => ro.disconnect();
-	}, [isPreview]);
+	}, [isSidebar, isPreview]);
+
+	useLayoutEffect(() => {
+		if (!isSidebar && !isPreview && (compactTree || window.matchMedia("(max-width: 767px)").matches)) {
+			setSidebarOpen(false);
+		}
+	}, [compactTree, isPreview, isSidebar, state.activePreviewPath]);
 
 	// On narrow screens the tree becomes an overlay; collapse it when crossing
 	// into the narrow breakpoint so it never squeezes the content pane.
@@ -937,11 +887,13 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		if (!root) return;
 		const handler = (e: Event) => {
 			const detail = (e as CustomEvent).detail as { x: number; y: number; node: ArboristNode };
-			setCtxMenu({ x: detail.x, y: detail.y, nodePath: detail.node.id, nodeName: detail.node.name, isDir: !detail.node.isLeaf });
+			setCtxMenu({ x: detail.x, y: detail.y, nodePath: detail.node.id, workspaceId: state.activeWorkspaceId, isDir: !detail.node.isLeaf });
 		};
 		root.addEventListener("workspace-ctx", handler);
 		return () => root.removeEventListener("workspace-ctx", handler);
-	}, []);
+	}, [state.activeWorkspaceId]);
+
+	useEffect(() => { setCtxMenu(null); }, [state.activeWorkspaceId]);
 
 	const arboristData = useMemo(() => {
 		if (!state.tree?.children) return [];
@@ -960,11 +912,11 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	}, [typeFilter, allFiles, isSidebar, deferredSearchQuery]);
 
 	/** Open a file from the flat filtered list (mirrors the tree row click). */
-	const openArtifactFile = useCallback((path: string) => {
+	const openArtifactFile = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
 		treeRef.current?.deselectAll();
 		if (!isSidebar) revealAndSelectTreeFile(treeRef.current, path);
 		workspaceStore.clearStreamingPreview();
-		if (onPreviewFile) void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
+		if (onPreviewFile) void openTreePreview(DEFAULT_PREVIEW_PANEL_WIDTH);
 		else {
 			if (appStore.workspaceWidth < CONTENT_REVEAL_WIDTH) {
 				appStore.setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
@@ -973,8 +925,20 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				appStore.setWorkspaceMode("half");
 			}
 		}
-		void workspaceStore.selectFile(path);
-	}, [isSidebar, onPreviewFile]);
+		void workspaceStore.selectFile(path, undefined, workspaceId);
+	}, [isSidebar, onPreviewFile, openTreePreview]);
+
+	const openFileMenuWithKeyboard = (event: KeyboardEvent<HTMLElement>, path?: string) => {
+		if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+		const node = treeRef.current?.focusedNode;
+		const filePath = path ?? (node?.isLeaf ? node.data.path : undefined);
+		if (!filePath) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const trigger = event.target instanceof HTMLElement ? event.target : event.currentTarget;
+		const bounds = trigger.getBoundingClientRect();
+		setCtxMenu({ x: bounds.left, y: bounds.bottom, nodePath: filePath, workspaceId: state.activeWorkspaceId, isDir: false, trigger });
+	};
 
 	// File previews can also be opened from the smart-input panel, bypassing
 	// the tree node's click handler. Keep react-arborist's visual selection in
@@ -1173,10 +1137,11 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const busy = state.isMutating || state.isLoadingTree;
 
 	return (
-		<div ref={rootRef} className={isSidebar ? "inno-workspace-browser inno-workspace-browser--sidebar" : isPreview ? "inno-workspace-browser inno-workspace-browser--single-pane relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-transparent" : `inno-workspace-browser relative grid h-full min-h-0 gap-3 bg-transparent p-3 transition-[grid-template-columns] duration-200 max-md:grid-cols-[minmax(0,1fr)] ${showContent ? "inno-workspace-browser--split" : "inno-workspace-browser--single-pane"} ${showContent ? (sidebarOpen ? "grid-cols-[260px_minmax(150px,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]") : "grid-cols-[minmax(0,1fr)]"}`}>
+		<div ref={rootRef} className={isSidebar ? "inno-workspace-browser inno-workspace-browser--sidebar" : isPreview ? "inno-workspace-browser inno-workspace-browser--single-pane relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-transparent" : `inno-workspace-browser relative grid h-full min-h-0 gap-3 bg-transparent p-3 transition-[grid-template-columns] duration-200 motion-reduce:transition-none max-md:grid-cols-[minmax(0,1fr)] ${compactTree ? "grid-cols-[minmax(0,1fr)]" : sidebarOpen ? "grid-cols-[260px_minmax(150px,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]"}`}>
 			{/* --- Tree pane — absolute overlay on phones --- */}
 			{!isPreview ? <aside
-				className={isSidebar ? "inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden" : `inno-workspace-card inno-workspace-pane inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden rounded-xl transition-opacity duration-200 max-md:absolute max-md:inset-3 max-md:z-20 max-md:bg-[var(--inno-surface)] ${isDragOver ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : ""} ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}
+				className={isSidebar ? "inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden" : `inno-workspace-card inno-workspace-pane inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden rounded-xl transition-opacity duration-200 ${compactTree ? "absolute inset-3 z-20 bg-[var(--inno-surface)]" : "max-md:absolute max-md:inset-3 max-md:z-20 max-md:bg-[var(--inno-surface)]"} ${isDragOver ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : ""} ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}
+				inert={isSidebar ? undefined : !sidebarOpen}
 				onDragOver={handleDragOver}
 				onDragLeave={handleDragLeave}
 				onDropCapture={handleDrop}
@@ -1191,6 +1156,13 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				) : null}
 				{/* Toolbar */}
 				<div className="inno-workspace-subheader inno-workspace-tree-toolbar flex h-10 items-center gap-1 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5">
+					{!isSidebar ? <IconButton
+						size="xs"
+						className={compactTree ? undefined : "hidden max-md:inline-flex"}
+						title={t("common.collapseSidebar", "收起侧栏")}
+						aria-label={t("common.collapseSidebar", "收起侧栏")}
+						onClick={() => setSidebarOpen(false)}
+					><PanelLeftClose size={16} /></IconButton> : null}
 					<div className="min-w-0 flex-1">
 						<Tooltip label={activeWorkspaceName || t("workspace.title")}>
 							<span className="flex max-w-[220px] items-center gap-1.5 truncate px-1 text-xs font-medium text-[var(--inno-text)]">
@@ -1247,20 +1219,6 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 					})}
 				</div>
 
-				{/* Selected-file preview card (mockup ap-preview). Only useful while the
-				    panel is too narrow for the side-by-side content pane — once the
-				    preview pane is visible it is the preview. */}
-				{!isSidebar && !showContent && state.currentFile ? (
-					<ArtifactPreviewCard
-						file={state.currentFile}
-						workspaceId={state.fileWorkspaceId ?? undefined}
-						onOpen={() => {
-							if (onPreviewFile) void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
-							else appStore.setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
-						}}
-					/>
-				) : null}
-
 				{uploadError ? <div className="border-b border-[var(--inno-border)] bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]" role="alert">{uploadError}</div> : null}
 
 				{multiSelectMode ? (
@@ -1301,6 +1259,12 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 										data-ws-path={node.path}
 										aria-pressed={selected}
 										onClick={() => openArtifactFile(node.path)}
+										onKeyDown={(event) => openFileMenuWithKeyboard(event, node.path)}
+										onContextMenu={(event) => {
+											event.preventDefault();
+											setCtxMenu({ x: event.clientX, y: event.clientY, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false });
+										}}
+										{...getLongPressHandlers((x, y) => setCtxMenu({ x, y, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false }))}
 										className={isSidebar ? "inno-sidebar-file-result" : `flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
 											selected ? "bg-[var(--inno-accent-soft)]" : "hover:bg-[var(--inno-surface-muted)]"
 										}`}
@@ -1320,13 +1284,14 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				) : (
 				<div
 					ref={treeContainerRef}
+					onKeyDownCapture={openFileMenuWithKeyboard}
 					className={`workspace-scroll relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade" : ""}`}
 					onContextMenu={(e) => {
 						// Right-click on empty space → create at workspace root.
 						e.preventDefault();
-						setCtxMenu({ x: e.clientX, y: e.clientY, nodePath: "", nodeName: "", isDir: true, isRoot: true });
+						setCtxMenu({ x: e.clientX, y: e.clientY, nodePath: "", workspaceId: state.activeWorkspaceId, isDir: true, isRoot: true });
 					}}
-					{...getLongPressHandlers((x, y) => setCtxMenu({ x, y, nodePath: "", nodeName: "", isDir: true, isRoot: true }))}
+					{...getLongPressHandlers((x, y) => setCtxMenu({ x, y, nodePath: "", workspaceId: state.activeWorkspaceId, isDir: true, isRoot: true }))}
 				>
 					{state.isLoadingTree && !arboristData.length ? (
 						<div className="p-3 text-xs text-[var(--inno-text-muted)]">{t("preview.loading", "Loading...")}</div>
@@ -1354,7 +1319,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 									onDelete={onDelete}
 									onMove={onMove}
 								>
-									{(nodeProps) => <Node {...nodeProps} isSidebar={isSidebar} onPreviewFile={onPreviewFile} />}
+									{(nodeProps) => <Node {...nodeProps} isSidebar={isSidebar} onPreviewFile={onPreviewFile ? openTreePreview : undefined} />}
 								</Tree>
 							</WorkspaceMultiSelectContext.Provider>
 							{!arboristData.length && (
@@ -1385,7 +1350,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 			</aside> : null}
 
 			{/* --- Preview / Edit pane --- */}
-			{showContent ? (
+			{!isSidebar ? (
 				<section className="inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden rounded-xl">
 					<div className="relative flex min-h-0 flex-1 flex-col">
 						<FileContentPane
@@ -1467,7 +1432,15 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				) : null}
 
 			{/* Context Menu */}
-			{ctxMenu && <WorkspaceContextMenu state={ctxMenu} onClose={() => setCtxMenu(null)} treeRef={treeRef} workspaceId={state.activeWorkspaceId ?? undefined} />}
+			{ctxMenu && ctxMenu.workspaceId === state.activeWorkspaceId ? <WorkspaceContextMenu
+				state={ctxMenu}
+				treeRef={treeRef}
+				onOpenFile={openArtifactFile}
+				onClose={() => {
+					setCtxMenu(null);
+					if (ctxMenu.trigger) focusWithoutTooltip(ctxMenu.trigger);
+				}}
+			/> : null}
 
 			{/* Delete Confirmation */}
 			{deleteConfirm && <DeleteConfirm paths={deleteConfirm.ids} onConfirm={() => void handleConfirmDelete()} onCancel={() => setDeleteConfirm(null)} />}

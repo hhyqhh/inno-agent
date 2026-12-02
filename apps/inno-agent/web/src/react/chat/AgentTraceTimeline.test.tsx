@@ -577,6 +577,50 @@ describe("AgentTraceTimeline", () => {
 		expect(flow?.querySelectorAll(".inno-trace-body")).toHaveLength(2);
 	});
 
+	it("releases a finished prose block's height while the turn waits for a questionnaire", async () => {
+		const observers = new Map<Element, (height: number) => void>();
+		vi.stubGlobal("ResizeObserver", class {
+			private target?: Element;
+
+			constructor(private readonly notify: (entries: { contentRect: { height: number } }[]) => void) {}
+
+			observe(target: Element) {
+				this.target = target;
+				observers.set(target, (height) => this.notify([{ contentRect: { height } }]));
+			}
+
+			disconnect() {
+				if (this.target) observers.delete(this.target);
+			}
+		});
+
+		const steps = applyChatTraceEvent([], { type: "text_delta", contentIndex: 0, delta: "正文先于问卷。" });
+		const view = render(<AgentTraceTimeline steps={steps} showText isSending />);
+		const body = view.container.querySelector<HTMLElement>(".inno-trace-body")!;
+		const resizeBody = observers.get(body)!;
+		resizeBody(138);
+		await waitFor(() => expect(body.style.minHeight).toBe("138px"));
+		resizeBody(91);
+		expect(body.style.minHeight).toBe("138px");
+
+		// A queued measurement must also be discarded when the text block ends.
+		resizeBody(150);
+		const finished = applyChatTraceEvent(steps, { type: "text_end", contentIndex: 0 });
+		const question = applyChatTraceEvent(finished, {
+			type: "question", questionId: "q", params: { questions: [] },
+		});
+		view.rerender(<AgentTraceTimeline steps={question} showText isSending pendingQuestion={{ questionId: "q", card: <div>问卷</div> }} />);
+		expect(screen.getByText("问卷")).toBeTruthy();
+		expect(view.container.querySelector(".inno-trace-body")).toBe(body);
+		expect(body.style.minHeight).toBe("");
+		expect(observers.has(body)).toBe(false);
+
+		const resumed = applyChatTraceEvent(question, { type: "question_resolved", questionId: "q", cancelled: true });
+		view.rerender(<AgentTraceTimeline steps={resumed} showText isSending />);
+		await act(async () => { await new Promise(requestAnimationFrame); });
+		expect(body.style.minHeight).toBe("");
+	});
+
 	it("keeps skill and tool details in independent rows", () => {
 		const onOpenSkill = vi.fn();
 		render(

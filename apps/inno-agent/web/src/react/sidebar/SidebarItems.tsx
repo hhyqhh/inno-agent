@@ -60,8 +60,10 @@ export interface DesktopSidebarPreviewProps {
 	isImmediateDismiss: boolean;
 	isCollapsing: boolean;
 	isCollapseSettled: boolean;
+	isExpanding?: boolean;
 	visible: boolean;
 	onCollapseTransitionEnd: (part: "panel" | "chatTrack") => void;
+	onExpandAnimationEnd?: () => void;
 	onPointerEnter: () => void;
 	onPointerLeave: () => void;
 	onFocusLeave: () => void;
@@ -77,8 +79,10 @@ export function DesktopSidebarPreview({
 	isImmediateDismiss,
 	isCollapsing,
 	isCollapseSettled,
+	isExpanding = false,
 	visible,
 	onCollapseTransitionEnd,
+	onExpandAnimationEnd,
 	onPointerEnter,
 	onPointerLeave,
 	onFocusLeave,
@@ -89,10 +93,13 @@ export function DesktopSidebarPreview({
 		<section
 			ref={panelRef}
 			id={id}
-			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}`}
+			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}${isExpanding ? " is-expanding" : ""}`}
 			aria-label={label}
 			aria-hidden={!visible}
 			inert={!visible}
+			onAnimationEnd={(event) => {
+				if (event.target === event.currentTarget && event.animationName === "inno-sidebar-expand-reveal") onExpandAnimationEnd?.();
+			}}
 			onTransitionEnd={(event) => {
 				if (event.target === event.currentTarget && event.propertyName === "clip-path") onCollapseTransitionEnd("panel");
 			}}

@@ -546,6 +546,7 @@
 .inno-notebook-tabs .inno-ui-tabs__trigger {
 	border-bottom-color: transparent;
 	font-weight: 400;
+	line-height: 1.3;
 }
 
 .inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] {

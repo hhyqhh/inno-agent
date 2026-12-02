@@ -1,3 +1,4 @@
+import { desktopMenuTemplate } from "./desktop-menu.js";
 import { listFileApplications, openFileInApplication } from "./open-with.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
@@ -93,6 +94,52 @@ const LOADING_EXIT_DURATION_MS = 340;
 const LOADING_FALLBACK_TIMEOUT_MS = 4500;
 const LOADING_SHOW_FALLBACK_MS = 850;
 
+let desktopMenuCopy = null;
+
+function updateDesktopMenu(copy) {
+  desktopMenuCopy = copy;
+  if (process.platform !== "darwin") return;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(desktopMenuTemplate(copy, sendDesktopMenuAction, process.platform)));
+}
+
+function sendDesktopMenuAction(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (action === "maximize") {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+    return;
+  }
+  mainWindow.webContents.send("inno-desktop-menu-action", action);
+}
+
+ipcMain.on("inno-desktop-menu-copy", (event, copy) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !copy || typeof copy !== "object") return;
+  const keys = ["file", "edit", "view", "window", "newChat", "openWorkspace", "close", "undo", "redo", "cut", "copy", "paste", "selectAll", "sidebar", "workspace", "terminal", "fullscreen", "minimize", "maximize", "about", "hide", "hideOthers", "showAll", "quit"];
+  if (!keys.every((key) => typeof copy[key] === "string" && copy[key].length > 0 && copy[key].length < 100)) return;
+  updateDesktopMenu(copy);
+});
+
+ipcMain.on("inno-open-desktop-menu", (event, request) => {
+  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (!desktopMenuCopy || !request || typeof request !== "object") return;
+  if (!["file", "edit", "view", "window"].includes(request.id)) return;
+  const x = Number.isFinite(request.x) ? Math.round(request.x) : undefined;
+  const y = Number.isFinite(request.y) ? Math.round(request.y) : undefined;
+  const entry = desktopMenuTemplate(desktopMenuCopy, sendDesktopMenuAction, process.platform).find((item) => item.id === request.id);
+  if (!entry || !Array.isArray(entry.submenu)) return;
+  Menu.buildFromTemplate(entry.submenu).popup({ window: mainWindow, x, y });
+});
+
+ipcMain.on("inno-desktop-menu-command", (event, action) => {
+  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (["undo", "redo", "cut", "copy", "paste", "selectAll"].includes(action)) {
+    mainWindow.webContents[action]();
+  } else if (action === "close") mainWindow.close();
+  else if (action === "minimize") mainWindow.minimize();
+  else if (action === "fullscreen") mainWindow.setFullScreen(!mainWindow.isFullScreen());
+  else if (["newChat", "openWorkspace", "sidebar", "workspace", "terminal", "maximize"].includes(action)) sendDesktopMenuAction(action);
+});
+
 // Native resize borders are very narrow. The renderer's transparent inner
 // hit strip forwards gestures here; it never owns or supplies window bounds.
 // Read the real screen cursor so resizing left/top is stable as the content
@@ -131,6 +178,11 @@ function syncWindowBackgrounds() {
   // would disable vibrancy.
   if (mainWindow && !mainWindow.isDestroyed() && process.platform !== "darwin") {
     mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd");
+    if (process.platform === "win32") mainWindow.setTitleBarOverlay({
+      color: nativeTheme.shouldUseDarkColors ? "#171717" : "#f8fafd",
+      symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b",
+      height: 36,
+    });
   }
   if (searchWindow && !searchWindow.isDestroyed()) searchWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#171717" : "#f5f7fa");
 }
@@ -817,6 +869,11 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
         }
       : {
           backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
+          ...(process.platform === "win32" ? {
+            titleBarStyle: "hidden",
+            titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#171717" : "#f8fafd", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
+            autoHideMenuBar: true,
+          } : {}),
         }),
     webPreferences: {
       contextIsolation: true,
@@ -826,6 +883,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
       zoomFactor: 1,
     },
   });
+  if (process.platform === "win32") mainWindow.setMenu(null);
   blockUntrustedNavigation(mainWindow.webContents, true);
 
   mainWindow.on("enter-full-screen", () => {

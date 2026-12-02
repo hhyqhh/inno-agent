@@ -196,6 +196,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 					<Search size={16} aria-hidden="true" />
 					<Input
 						ref={inputRef}
+						data-autofocus
 						variant="bare"
 						className="flex-1 text-sm"
 						role="combobox"

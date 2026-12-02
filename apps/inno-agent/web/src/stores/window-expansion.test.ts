@@ -48,8 +48,9 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		}) } };
 		vi.stubGlobal("window", windowMock);
 		await expect(ensureWindowForPanel("right", 560, "half")).resolves.toBe("ready");
-		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("right", 560);
-		expect(windowMock.innerWidth).toBe(1172);
+		// Desktop merged workspace panel is inset by 3px inside the chat shell.
+		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("right", 557);
+		expect(windowMock.innerWidth).toBe(1169);
 	});
 
 	it("moves the window left when the right edge has no room", async () => {
@@ -78,8 +79,8 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		await expect(ensureWindowForPanel("right", 500, "half")).resolves.toBe("ready");
 		expect(getWindowWidthCapacity).toHaveBeenCalledWith("right");
 		expect(getWindowWidthCapacity).toHaveBeenCalledWith("left");
-		// 52px rail + 246px sidebar + 500px workspace + 560px chat - 960px window.
-		expect(expandWindowWidth).toHaveBeenCalledWith("left", 398);
+		// 52px rail + 246px sidebar + (500 - 3)px merged workspace + 560px chat - 960px window.
+		expect(expandWindowWidth).toHaveBeenCalledWith("left", 395);
 	});
 
 	it("reserves the 52px rail when expanding a workspace from collapsed desktop state", async () => {
@@ -105,7 +106,7 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		vi.stubGlobal("window", windowMock);
 
 		await expect(ensureWindowForPanel("right", 500, "half")).resolves.toBe("ready");
-		expect(expandWindowWidth).toHaveBeenCalledWith("right", 252);
+		expect(expandWindowWidth).toHaveBeenCalledWith("right", 249);
 	});
 
 	it("lands a released splitter at the preview's screen position even with space on both sides", async () => {
@@ -126,7 +127,7 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		const requestedWidth = 768;
 		const releaseScreenX = windowLeft + viewport.innerWidth - requestedWidth;
 		await expect(ensureWindowForPanel("right", requestedWidth, "half", { preserveRightEdge: true })).resolves.toBe("ready");
-		expect(viewport.innoDesktop.expandWindowWidth).toHaveBeenCalledExactlyOnceWith("left", 180);
+		expect(viewport.innoDesktop.expandWindowWidth).toHaveBeenCalledExactlyOnceWith("left", 177);
 		expect(windowLeft + viewport.innerWidth - requestedWidth).toBe(releaseScreenX);
 	});
 
@@ -186,6 +187,6 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		vi.stubGlobal("window", viewport);
 		const onExpansionStart = vi.fn((plan) => events.push(`start:${plan.side}:${plan.additionalWidth}:${plan.targetViewportWidth}`));
 		await expect(ensureWindowForPanel("right", 520, "half", { onExpansionStart })).resolves.toBe("ready");
-		expect(events).toEqual(["start:right:520:1132", "expand:520"]);
+		expect(events).toEqual(["start:right:517:1129", "expand:517"]);
 	});
 });

@@ -292,6 +292,33 @@
 		"queueItemCurrent": "当前"
 	},
 	"desktop": {
+		"menu": {
+			"navigation": "应用菜单",
+			"file": "文件",
+			"edit": "编辑",
+			"view": "视图",
+			"window": "窗口",
+			"newChat": "新建会话",
+			"openWorkspace": "打开工作区",
+			"close": "关闭窗口",
+			"undo": "撤销",
+			"redo": "重做",
+			"cut": "剪切",
+			"copy": "复制",
+			"paste": "粘贴",
+			"selectAll": "全选",
+			"sidebar": "显示或隐藏侧栏",
+			"workspace": "显示或隐藏工作区",
+			"terminal": "显示或隐藏终端",
+			"fullscreen": "切换全屏",
+			"minimize": "最小化",
+			"maximize": "最大化或还原",
+			"about": "关于 Inno Agent",
+			"hide": "隐藏 Inno Agent",
+			"hideOthers": "隐藏其他应用",
+			"showAll": "显示全部",
+			"quit": "退出 Inno Agent"
+		},
 		"closeDialog": {
 			"title": "关闭 Inno Agent",
 			"message": "要如何关闭 Inno Agent？",

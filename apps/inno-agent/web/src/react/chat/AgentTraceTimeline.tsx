@@ -314,35 +314,19 @@ const TraceBody = memo(function TraceBody({ content }: { content: string }) {
  * streaming. What it does not guard is the row height: mid-stream swaps (the
  * Mermaid lazy fallback, the 64KB animation flip, async renderer fallbacks)
  * can momentarily render shorter and bounce the timeline. Pin the container
- * to its tallest observed height so transient reparses cannot shrink it. */
-const LiveTraceBody = memo(function LiveTraceBody({ content, isSending, animate = isSending }: { content: string; isSending: boolean; animate?: boolean }) {
+ * only while this block is receiving text. A finished block can reflow while
+ * the turn waits for a questionnaire or continues with more work. */
+const LiveTraceBody = memo(function LiveTraceBody({ content, stabilizeHeight, animate }: { content: string; stabilizeHeight: boolean; animate: boolean }) {
 	const trimmed = content.trim();
 
-	const heightWatermarkRef = useRef(0);
-	const bodyObserverRef = useRef<ResizeObserver | null>(null);
-	const bodyElRef = useRef<HTMLDivElement | null>(null);
-	const watermarkFrameRef = useRef<number | null>(null);
-	const cancelWatermarkFrame = useCallback(() => {
-		if (watermarkFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
-			cancelAnimationFrame(watermarkFrameRef.current);
-		}
-		watermarkFrameRef.current = null;
-	}, []);
 	const bodyRef = useCallback((el: HTMLDivElement | null) => {
-		bodyObserverRef.current?.disconnect();
-		bodyObserverRef.current = null;
-		cancelWatermarkFrame();
-		bodyElRef.current = el;
-		if (!el) return;
-		heightWatermarkRef.current = 0;
-		el.style.minHeight = "";
-		if (typeof ResizeObserver === "undefined") return;
+		if (!el || !stabilizeHeight || typeof ResizeObserver === "undefined") return;
+		let tallestHeight = 0;
+		let frame: number | null = null;
 		const applyWatermark = () => {
-			watermarkFrameRef.current = null;
-			const target = bodyElRef.current;
-			if (!target) return;
-			const minHeight = `${heightWatermarkRef.current}px`;
-			if (target.style.minHeight !== minHeight) target.style.minHeight = minHeight;
+			frame = null;
+			const minHeight = `${tallestHeight}px`;
+			if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
 		};
 		const observer = new ResizeObserver((entries) => {
 			// Prefer the observer entry's contentRect height to avoid a forced
@@ -351,28 +335,22 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, isSending, animate 
 			// synchronous layout pass in the same frame.
 			const measured = entries[0]?.contentRect?.height;
 			const height = Math.ceil(typeof measured === "number" ? measured : el.offsetHeight);
-			if (height <= heightWatermarkRef.current) return;
-			heightWatermarkRef.current = height;
-			if (watermarkFrameRef.current !== null) return;
+			if (height <= tallestHeight) return;
+			tallestHeight = height;
+			if (frame !== null) return;
 			if (typeof requestAnimationFrame === "function") {
-				watermarkFrameRef.current = requestAnimationFrame(applyWatermark);
+				frame = requestAnimationFrame(applyWatermark);
 			} else {
 				applyWatermark();
 			}
 		});
 		observer.observe(el);
-		bodyObserverRef.current = observer;
-	}, [cancelWatermarkFrame]);
-
-	// Once streaming settles, release the height watermark so subsequent window
-	// resizes can reflow the settled message naturally without trailing whitespace.
-	useEffect(() => {
-		if (isSending) return;
-		bodyObserverRef.current?.disconnect();
-		bodyObserverRef.current = null;
-		cancelWatermarkFrame();
-		if (bodyElRef.current) bodyElRef.current.style.minHeight = "";
-	}, [cancelWatermarkFrame, isSending]);
+		return () => {
+			observer.disconnect();
+			if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+			el.style.minHeight = "";
+		};
+	}, [stabilizeHeight]);
 
 	if (!trimmed) return null;
 	return (
@@ -731,8 +709,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
 		if (isTextKind(step.kind)) {
 			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
-			if (isSending) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} isSending animate={animateStreamingText} />;
-			if (liveBodies) return <LiveTraceBody key={bodyKey} content={step.text ?? ""} isSending={false} />;
+			if (isSending || liveBodies) {
+				return <LiveTraceBody key={bodyKey} content={step.text ?? ""} stabilizeHeight={isSending && isOpenStatus(step.status)} animate={isSending && animateStreamingText} />;
+			}
 			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
 		}
 		const rowId = `trace-row:${index}:${step.id}`;
@@ -863,7 +842,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				) : null}
 				{showFallbackText ? (
 					isSending || liveBodies ? (
-						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} isSending={isSending} animate={isSending && animateStreamingText} />
+						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} stabilizeHeight={isSending} animate={isSending && animateStreamingText} />
 					) : (
 						<div className="inno-trace-fallback-body">
 							<TraceBody content={fallbackText ?? ""} />

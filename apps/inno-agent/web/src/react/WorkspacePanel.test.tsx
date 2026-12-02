@@ -23,17 +23,17 @@ vi.mock("./WorkspaceBrowser.js", () => ({
 	},
 }));
 
-function Layout({ desktop = true, terminal = false }: { desktop?: boolean; terminal?: boolean }) {
+function Layout({ desktop = true, workbench = desktop, terminal = false }: { desktop?: boolean; workbench?: boolean; terminal?: boolean }) {
 	const [mode, setMode] = useState<WorkspaceMode>("collapsed");
 	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
 	return (
 		<InnoDndProvider>
 			<DesktopWindowChrome
 				showWorkspaceControl
-				showSidebarControl={false}
+				showSidebarControl={workbench}
 				showNewChatControl={false}
-				showChatHeader={false}
-				isDesktopWindow={desktop}
+				showChatHeader={workbench}
+				workbenchLayout={workbench}
 				sidebarCollapsed={false}
 				newChatLabel="New chat"
 				sidebarExpandLabel="Expand sidebar"
@@ -69,8 +69,8 @@ function Layout({ desktop = true, terminal = false }: { desktop?: boolean; termi
 			<WorkspacePanel
 				mode={mode}
 				width={520}
-				merged={desktop}
-				showFileTree={!desktop}
+				merged={workbench}
+				showFileTree={!workbench}
 				showTerminalToggle={terminal}
 				onModeChange={setMode}
 				onWidthChange={vi.fn()}
@@ -90,6 +90,20 @@ describe("Workspace header controls", () => {
 		cleanup();
 		terminalStore.setOpen(false);
 		vi.unstubAllGlobals();
+	});
+
+	it("uses desktop navigation and the preview toolbar in the Web workbench", async () => {
+		const { container } = render(<Layout desktop={false} workbench />);
+		const toolbar = container.querySelector(".inno-window-chrome") as HTMLElement;
+		expect(within(toolbar).getAllByRole("button").slice(0, 3).map((button) => button.getAttribute("aria-label"))).toEqual([
+			"Back", "Forward", "Collapse sidebar",
+		]);
+		expect(toolbar.querySelector(".inno-window-chrome-chat-header")).not.toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		expect(within(toolbar).getByRole("button", { name: "workspace.full" })).toBeTruthy();
+		expect(container.querySelector("#workspace-preview .inno-workspace-panel-header")).toBeNull();
+		expect((await screen.findByRole("article", { name: "File preview" })).getAttribute("data-variant")).toBe("preview");
 	});
 
 	it.each([true, false])("keeps one workspace toggle in the upper toolbar in desktop=%s", async (desktop) => {
@@ -187,6 +201,42 @@ describe("Workspace header controls", () => {
 		expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
 	});
 
+	it("pins the browser PPT through restore even if the previous width transition ends late", async () => {
+		vi.stubGlobal("innerWidth", 1500);
+		const { container } = render(<Layout desktop={false} />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.setAttribute("data-pptx-viewport", "");
+		const panel = container.querySelector<HTMLElement>("#workspace-preview")!;
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const bounds = vi.spyOn(panel, "getBoundingClientRect");
+		vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1500, 700));
+		const fullWidth = 1500 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
+		const finishWidthTransition = (width: number) => {
+			bounds.mockReturnValue(new DOMRect(0, 0, width, 700));
+			const event = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			fireEvent(panel, event);
+		};
+
+		const tabs = screen.getByRole("tablist", { name: "files.previewTabs" });
+		const newTab = screen.getByRole("button", { name: "workspaceStart.open" });
+		fireEvent.click(newTab);
+		const start = screen.getByRole("tab", { name: "workspaceStart.tab" });
+		expect(content.getAttribute("aria-labelledby")).toBe(start.id);
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
+		expect(content.style.width).toBe(`${fullWidth}px`);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.half" }));
+		finishWidthTransition(fullWidth);
+		expect(content.style.width).toBe(`${fullWidth}px`);
+		finishWidthTransition(520);
+		expect(content.style.width).toBe("");
+		expect(screen.getByRole("tablist", { name: "files.previewTabs" })).toBe(tabs);
+		expect(screen.getByRole("button", { name: "workspaceStart.open" })).toBe(newTab);
+		expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
+	});
+
 	it("shows the shared tooltip over the preview fullscreen button", async () => {
 		render(<Layout />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
@@ -254,9 +304,12 @@ async function flushFrame() {
 
 describe("Workspace drag to fullscreen", () => {
 	beforeEach(() => {
+		const sidebarCollapsed = appStore.sidebarCollapsed;
+		appStore.sidebarCollapsed = true;
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		vi.stubGlobal("innerWidth", 1400);
 		vi.stubGlobal("innoDesktop", undefined);
+		return () => { appStore.sidebarCollapsed = sidebarCollapsed; };
 	});
 	const originalTheme = document.documentElement.getAttribute("data-theme");
 	afterEach(() => {
@@ -300,7 +353,7 @@ describe("Workspace drag to fullscreen", () => {
 		const { layout } = startDrag();
 		resizePointer(window, "pointermove", 760);
 		await flushFrame();
-		const total = 1400 - getSidebarLayoutWidth(appStore.sidebarCollapsed, false, appStore.sidebarWidth);
+		const total = 1400 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
 		expect(screen.getByRole("tooltip").textContent).toBe(`workspace.resize (${Math.round(560 / total * 100)}%)`);
 		const preview = document.querySelector<HTMLElement>(".workspace-resize-preview")!;
 		expect(preview.style.top).toBe("48px");

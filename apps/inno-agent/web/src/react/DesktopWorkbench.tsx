@@ -27,7 +27,7 @@ export function DesktopWorkbench({ mode, workspaceWidth, chatContent, workspaceC
 	const chatHidden = full && !showConversation;
 	return (
 		<div className={`inno-desktop-workbench${showConversation ? " is-conversation-active" : ""}`} style={{ "--inno-chat-reserved-width": `${reservedWidth}px` } as CSSProperties}>
-			<main id="workspace-conversation-panel" role={showConversation ? "tabpanel" : undefined} aria-labelledby={showConversation ? getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, WORKSPACE_CONVERSATION_TAB) : undefined} className="inno-desktop-chat-content" aria-hidden={chatHidden || undefined} inert={chatHidden}>
+			<main id="workspace-conversation-panel" role={showConversation ? "tabpanel" : undefined} aria-labelledby={showConversation ? getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, WORKSPACE_CONVERSATION_TAB) : undefined} className="inno-desktop-chat-content" tabIndex={showConversation ? 0 : undefined} aria-hidden={chatHidden || undefined} inert={chatHidden}>
 				{chatContent}
 			</main>
 			{workspaceContent}

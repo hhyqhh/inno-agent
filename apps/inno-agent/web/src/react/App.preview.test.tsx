@@ -4,9 +4,13 @@ import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { appStore } from "../stores/app-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
+import { previewTabKey, workspaceStore } from "../stores/workspace-store.js";
+import * as workspaceApi from "../api/workspace.js";
 import { settingsStore } from "../stores/settings-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import type { ChatCenter } from "./ChatCenter.js";
+import { DesktopWorkbench } from "./DesktopWorkbench.js";
+import { useStoreSnapshot } from "./hooks.js";
 
 const mocks = vi.hoisted(() => ({ ensure: vi.fn() }));
 vi.mock("../stores/window-expansion.js", () => ({
@@ -18,17 +22,39 @@ vi.mock("./ChatCenter.js", () => ({
 	ChatCenter: ({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => <output data-testid="chat-search-target">{searchTarget?.entryId}</output>,
 }));
 vi.mock("./FeaturePage.js", () => ({ FeaturePage: () => null }));
-vi.mock("./WorkspacePanel.js", () => ({ WorkspacePanel: () => null }));
-vi.mock("./WorkspacePreviewTabs.js", () => ({ WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output> }));
+vi.mock("./WorkspacePanel.js", () => ({
+	WorkspacePanel: ({ showFileTree, merged }: { showFileTree?: boolean; merged?: boolean }) => <div data-testid="workspace-panel" data-file-tree={showFileTree} data-merged={merged} />,
+}));
+vi.mock("./WorkspacePreviewTabs.js", async (importOriginal) => ({
+	...await importOriginal<typeof import("./WorkspacePreviewTabs.js")>(),
+	WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output>,
+}));
 vi.mock("./DesktopWindowChrome.js", () => ({
 	DesktopWindowChrome: ({ onToggleSidebar, workspaceTabs }: { onToggleSidebar: () => void; workspaceTabs: import("react").ReactNode }) =>
 		<><button onClick={onToggleSidebar}>Toggle sidebar</button>{workspaceTabs}</>,
 }));
-vi.mock("./SearchPanel.js", () => ({ SearchPanel: () => null }));
+vi.mock("./SearchPanel.js", () => ({
+	SearchPanel: ({ onNavigate }: { onNavigate: (result: SearchResult) => Promise<void> }) => (
+		<div role="dialog" aria-label="Global search">
+			<button onClick={() => void onNavigate({ id: "history", category: "conversation", title: "Chat", subtitle: "", snippet: "", sessionId: "current.jsonl", entryId: "older-entry", query: "history" })}>History hit</button>
+			{["owner-a", "owner-b"].map((workspaceId) =>
+				<button key={workspaceId} onClick={() => void onNavigate({ id: workspaceId, category: "file", title: "notes.txt", subtitle: workspaceId, snippet: "", workspaceId, path: "notes.txt" })}>{workspaceId}</button>
+			)}
+		</div>
+	),
+}));
 vi.mock("./SessionSidebar.js", () => ({
 	startNewChat: vi.fn(),
-	SessionSidebar: ({ chatContent, onPreviewFile, onResizingChange }: { chatContent?: import("react").ReactNode; onPreviewFile: (width: number) => Promise<void>; onResizingChange: (resizing: boolean) => void }) =>
-		<><button onClick={() => void onPreviewFile(560)}>Open file</button><button onClick={() => onResizingChange(true)}>Start sidebar drag</button><button onClick={() => onResizingChange(false)}>End sidebar drag</button>{chatContent}</>,
+	SessionSidebar: ({ chatContent, workspaceContent, onPreviewFile, onResizingChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
+		const layout = useStoreSnapshot(appStore, () => ({ mode: appStore.workspaceMode, width: appStore.workspaceWidth }));
+		const surface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
+		return <>
+			<button onClick={() => void onPreviewFile(560)}>Open file</button>
+			<button onClick={() => onResizingChange?.(true)}>Start sidebar drag</button>
+			<button onClick={() => onResizingChange?.(false)}>End sidebar drag</button>
+			<DesktopWorkbench mode={layout.mode} workspaceWidth={layout.width} conversationActive={surface === "conversation"} chatContent={chatContent} workspaceContent={workspaceContent} />
+		</>;
+	},
 }));
 import { App } from "./App.js";
 
@@ -176,6 +202,134 @@ describe("opening a file from a minimum-width window", () => {
 	});
 });
 
+describe("browser fullscreen workspace", () => {
+	beforeEach(() => {
+		vi.stubGlobal("innoDesktop", undefined);
+		vi.stubGlobal("innerWidth", 1500);
+	});
+
+	it("switches between the preview and the same mounted conversation", () => {
+		const previousSession = sessionsStore.currentSessionId;
+		const previousSurface = workspaceStore.activeSurface;
+		sessionsStore.currentSessionId = "current.jsonl";
+		vi.spyOn(sessionsStore, "isWelcomeView", "get").mockReturnValue(false);
+		appStore.workspaceMode = "full";
+		workspaceStore.setActiveSurface("preview");
+		try {
+			const { container } = render(<App />);
+			const conversation = container.querySelector("#workspace-conversation-panel")!;
+			expect(conversation.hasAttribute("inert")).toBe(true);
+
+			act(() => workspaceStore.setActiveSurface("conversation"));
+			expect(screen.getByRole("tabpanel")).toBe(conversation);
+			expect(conversation.hasAttribute("inert")).toBe(false);
+
+			act(() => workspaceStore.setActiveSurface("preview"));
+			expect(conversation.hasAttribute("inert")).toBe(true);
+			expect(conversation.isConnected).toBe(true);
+		} finally {
+			sessionsStore.currentSessionId = previousSession;
+			workspaceStore.setActiveSurface(previousSurface);
+		}
+	});
+
+	it("handles Ctrl+K before the focused editor can use the key", async () => {
+		const { container } = render(<App />);
+		const editor = document.createElement("textarea");
+		container.appendChild(editor);
+		const editorCommand = vi.fn((event: KeyboardEvent) => event.preventDefault());
+		editor.addEventListener("keydown", editorCommand);
+		editor.focus();
+
+		fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
+		expect(await screen.findByRole("dialog", { name: "Global search" })).toBeTruthy();
+		expect(editorCommand).not.toHaveBeenCalled();
+	});
+
+	it("reveals the historical search hit above the fullscreen preview", async () => {
+		const previousSession = sessionsStore.currentSessionId;
+		const previousSurface = workspaceStore.activeSurface;
+		sessionsStore.currentSessionId = "current.jsonl";
+		const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
+		appStore.workspaceMode = "full";
+		workspaceStore.setActiveSurface("preview");
+		try {
+			const { container } = render(<App />);
+			const conversation = container.querySelector("#workspace-conversation-panel")!;
+			expect(conversation.hasAttribute("inert")).toBe(true);
+			fireEvent.keyDown(window, { key: "k", metaKey: true });
+			fireEvent.click(await screen.findByRole("button", { name: "History hit" }));
+			expect(screen.queryByRole("dialog", { name: "Global search" })).toBeNull();
+			expect(conversation.hasAttribute("inert")).toBe(false);
+			expect(screen.getByTestId("chat-search-target").textContent).toBe("older-entry");
+			expect(openSession).not.toHaveBeenCalled();
+		} finally {
+			sessionsStore.currentSessionId = previousSession;
+			workspaceStore.setActiveSurface(previousSurface);
+		}
+	});
+
+	it("keeps same-named search hits in their own tabs while an earlier tree loads", async () => {
+		const saved = {
+			previewTabs: workspaceStore.previewTabs,
+			activePreviewPath: workspaceStore.activePreviewPath,
+			activeWorkspaceId: workspaceStore.activeWorkspaceId,
+			activeSurface: workspaceStore.activeSurface,
+		};
+		const file = { name: "notes.txt", path: "notes.txt", kind: "text" as const, mimeType: "text/plain", updatedAt: "now", size: 1, content: "Original" };
+		const draft = { name: file.name, path: file.path, workspaceId: "draft-owner", file, isLoading: false, isEditing: true, editBuffer: "Unsaved", isSaving: false, error: "", requestId: 0 };
+		workspaceStore.previewTabs = [draft];
+		workspaceStore.activeWorkspaceId = "draft-owner";
+		workspaceStore.activePreviewPath = previewTabKey(draft);
+		let finishFirstTree!: () => void;
+		vi.spyOn(workspaceStore, "loadTree").mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirstTree = resolve; })).mockResolvedValue(undefined);
+		const readFile = vi.spyOn(workspaceApi, "getWorkspaceFile").mockImplementation(async (_path, owner) => ({ ...file, content: owner }));
+		appStore.workspaceMode = "full";
+		try {
+			render(<App />);
+			for (const owner of ["owner-a", "owner-b"]) {
+				fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+				fireEvent.click(await screen.findByRole("button", { name: owner }));
+				await waitFor(() => expect(workspaceStore.currentFile?.content).toBe(owner));
+			}
+			await act(async () => { finishFirstTree(); });
+			expect(readFile.mock.calls).toEqual([["notes.txt", "owner-a"], ["notes.txt", "owner-b"]]);
+			expect(workspaceStore.previewTabs.map((item) => item.workspaceId)).toEqual(["draft-owner", "owner-a", "owner-b"]);
+			expect(workspaceStore.currentFileWorkspaceId).toBe("owner-b");
+			act(() => workspaceStore.activatePreview(previewTabKey(draft)));
+			expect(workspaceStore.editBuffer).toBe("Unsaved");
+		} finally {
+			Object.assign(workspaceStore, saved);
+		}
+	});
+
+	it("keeps the mounted conversation and preview when the browser switches between rail and drawer", () => {
+		appStore.workspaceMode = "half";
+		const { container } = render(<App />);
+		const layout = container.querySelector(".app-layout")!;
+		const conversation = container.querySelector("#workspace-conversation-panel")!;
+		const preview = screen.getByTestId("workspace-panel");
+		expect(layout.classList.contains("app-layout--browser-workbench")).toBe(true);
+		expect(layout.classList.contains("app-layout--workspace-half")).toBe(true);
+		expect(preview.dataset.fileTree).toBe("false");
+		expect(preview.dataset.merged).toBe("true");
+
+		act(() => { vi.stubGlobal("innerWidth", 960); fireEvent.resize(window); });
+		expect(appStore.workspaceMode).toBe("full");
+		expect(layout.classList.contains("app-layout--browser-workbench")).toBe(false);
+		expect(layout.classList.contains("app-layout--workspace-full")).toBe(true);
+		expect(preview.dataset.fileTree).toBe("true");
+		expect(preview.dataset.merged).toBe("false");
+
+		act(() => { vi.stubGlobal("innerWidth", 961); fireEvent.resize(window); });
+		expect(layout.classList.contains("app-layout--browser-workbench")).toBe(true);
+		expect(container.querySelector("#workspace-conversation-panel")).toBe(conversation);
+		expect(screen.getByTestId("workspace-panel")).toBe(preview);
+		expect(preview.dataset.fileTree).toBe("false");
+		expect(mocks.ensure).not.toHaveBeenCalled();
+	});
+});
+
 describe("fitting an existing preview while the desktop window shrinks", () => {
 	it.each(["light", "dark"])("uses the preview minimum instead of the browser breakpoint (%s)", (theme) => {
 		const previousTheme = document.documentElement.getAttribute("data-theme");
@@ -186,14 +340,14 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 			appStore.workspaceMode = "half";
 			render(<App />);
 			for (const [width, mode, previewWidth] of [
-				[960, "half", 348], [932, "half", 320], [900, "quarter", 288],
-				[858, "quarter", 246], [857, "quarter", 245], [852, "quarter", 240],
+				[960, "half", 351], [932, "half", 323], [900, "quarter", 291],
+				[858, "quarter", 249], [857, "quarter", 248], [849, "quarter", 240],
 			] as const) {
 				act(() => { vi.stubGlobal("innerWidth", width); fireEvent.resize(window); });
 				expect(appStore.workspaceMode).toBe(mode);
 				expect(appStore.workspaceWidth).toBe(previewWidth);
 			}
-			act(() => { vi.stubGlobal("innerWidth", 851); fireEvent.resize(window); });
+			act(() => { vi.stubGlobal("innerWidth", 848); fireEvent.resize(window); });
 			expect(appStore.workspaceMode).toBe("collapsed");
 		} finally {
 			if (previousTheme === null) document.documentElement.removeAttribute("data-theme");

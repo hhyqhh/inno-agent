@@ -20,7 +20,14 @@ type CloseDialogCopy = {
 	remember: string;
 };
 
+type DesktopMenuCopy = typeof zhCN.desktop.menu;
+type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
+
 type DesktopBridge = {
+	setDesktopMenuCopy?(copy: DesktopMenuCopy): void;
+	openDesktopMenu?(id: "file" | "edit" | "view" | "window", x: number, y: number): void;
+	executeDesktopMenuCommand?(action: string): void;
+	onDesktopMenuAction?(callback: (action: DesktopMenuAction) => void): () => void;
 	resizeWindow?(action: "start" | "update" | "end" | "cancel", edge?: "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"): void;
 	setThemePreference?(preference: "light" | "dark" | "system"): Promise<"light" | "dark" | null>;
 	setCloseDialogCopy(copy: CloseDialogCopy): void;
@@ -77,6 +84,7 @@ function syncDesktopCloseDialogCopy(locale: SupportedLocale): void {
 	if (typeof window === "undefined") return;
 	const resources = locale === "en" ? en : zhCN;
 	window.innoDesktop?.setCloseDialogCopy(resources.desktop.closeDialog);
+	window.innoDesktop?.setDesktopMenuCopy?.(resources.desktop.menu);
 }
 
 	syncDesktopCloseDialogCopy(getInitialLocale());

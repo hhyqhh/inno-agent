@@ -188,6 +188,13 @@
 	user-select: none;
 }
 
+/* Scale the greeting smoothly with the welcome viewport width so it stays on
+   a single line down to the minimum desktop window width. */
+.inno-chat-welcome-heading h1 {
+	font-size: clamp(18px, 4.4cqi, 28px);
+	white-space: nowrap;
+}
+
 /* The Electron welcome state uses a text-only greeting with more air above
    the composer. Browser users keep the existing brand mark and spacing. */
 .app-layout--desktop.app-layout--chat .inno-chat-welcome-brand {

@@ -141,17 +141,31 @@ export async function ensureWindowForPanel(
 	const currentWorkspaceMode = appStore.workspaceMode;
 	const workspaceWidth = requestedWorkspaceWidth ?? appStore.workspaceWidth;
 	const workspaceMode = requestedWorkspaceMode ?? currentWorkspaceMode;
+	const isDesktop = Boolean(typeof window !== "undefined" && window.innoDesktop);
 	const leftWidth = getSidebarLayoutWidth(
 		currentSidebarCollapsed && side !== "left",
-		Boolean(typeof window !== "undefined" && window.innoDesktop),
+		isDesktop,
 		appStore.sidebarWidth,
 	);
+	// In desktop mode the merged workspace panel sits inside the chat shell
+	// (right: 3px), so its actual width is effectiveWorkspaceWidth - 3px.
+	// Subtracting the same 3px inset when expanding for the right panel avoids
+	// over-expanding the window and shifting the centered chat slightly right
+	// once data-window-expanding="right" is cleared.
+	const desktopWorkspaceInset = isDesktop && side === "right" ? 3 : 0;
 	const rightWidth = currentWorkspaceMode === "collapsed" && side !== "right"
 		? 0
-		: getEffectiveWorkspaceWidth(workspaceWidth, workspaceMode === "collapsed" ? "half" : workspaceMode);
+		: Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, workspaceMode === "collapsed" ? "half" : workspaceMode) - desktopWorkspaceInset);
 	const requiredWidth = CHAT_BASELINE_WIDTH + leftWidth + rightWidth;
 	const viewportWidth = typeof window === "undefined" ? requiredWidth : window.innerWidth;
-	const additionalWidth = Math.max(0, requiredWidth - viewportWidth);
+	// When opening the right workspace panel from a window narrower than
+	// CHAT_BASELINE_WIDTH + leftWidth, cap expansion to rightWidth so the
+	// chat container keeps its exact pre-expansion width instead of widening
+	// and shifting centered content rightward when expansion ends.
+	const rawAdditionalWidth = Math.max(0, requiredWidth - viewportWidth);
+	const additionalWidth = isDesktop && side === "right" && currentWorkspaceMode === "collapsed"
+		? Math.min(rawAdditionalWidth, rightWidth)
+		: rawAdditionalWidth;
 	if (additionalWidth === 0) return "ready";
 
 	if (pendingExpansion) return "busy";

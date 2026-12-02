@@ -11,7 +11,7 @@ interface DesktopWindowChromeProps {
 	showPageDragHeader?: boolean;
 	pageTitle?: string;
 	hasOpenConversation?: boolean;
-	isDesktopWindow: boolean;
+	workbenchLayout: boolean;
 	sidebarCollapsed: boolean;
 	newChatLabel: string;
 	sidebarExpandLabel: string;
@@ -41,7 +41,8 @@ interface DesktopWindowChromeProps {
 /**
  * Renderer-owned desktop toolbar. macOS keeps its traffic lights in the
  * hidden native title bar; Windows keeps its standard native title bar above
- * this toolbar. Browser layouts keep their local chat header.
+ * this toolbar. The wide Web workbench uses the same toolbar and the narrow
+ * drawer layout keeps its local chat header.
  */
 export function DesktopWindowChrome({
 	showWorkspaceControl,
@@ -51,7 +52,7 @@ export function DesktopWindowChrome({
 	showPageDragHeader = false,
 	pageTitle,
 	hasOpenConversation = false,
-	isDesktopWindow,
+	workbenchLayout,
 	sidebarCollapsed,
 	newChatLabel,
 	sidebarExpandLabel,
@@ -77,22 +78,21 @@ export function DesktopWindowChrome({
 	onNavigateForward,
 	onToggleWorkspace,
 }: DesktopWindowChromeProps) {
-	const showSidebarToggle = isDesktopWindow ? showSidebarControl : sidebarCollapsed;
-	const showNavigationControls = isDesktopWindow;
+	const showSidebarToggle = workbenchLayout ? showSidebarControl : sidebarCollapsed;
 
 	return (
 		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}`} aria-label="窗口工具栏">
-			{isDesktopWindow && showChatHeader ? (
+			{workbenchLayout && showChatHeader ? (
 				<>
 					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
 					<div className="inno-window-chrome-divider" aria-hidden="true" />
 				</>
-			) : isDesktopWindow && showPageDragHeader ? (
+			) : workbenchLayout && showPageDragHeader ? (
 				<div className="inno-window-chrome-page-header" aria-hidden="true" />
 			) : null}
-			{showNavigationControls || showSidebarToggle ? (
+			{workbenchLayout || showSidebarToggle ? (
 				<div className="inno-window-chrome-bar">
-					{showNavigationControls ? (
+					{workbenchLayout ? (
 						<>
 							<Tooltip label={backLabel} side="bottom">
 								<button type="button" className="inno-window-chrome-button" aria-label={backLabel} disabled={!canNavigateBack} onClick={onNavigateBack}>
@@ -127,7 +127,7 @@ export function DesktopWindowChrome({
 							</button>
 						</Tooltip>
 					) : null}
-					{isDesktopWindow && pageTitle ? (
+					{workbenchLayout && pageTitle ? (
 						<span className="inno-window-chrome-page-title">{pageTitle}</span>
 					) : null}
 				</div>
@@ -137,7 +137,7 @@ export function DesktopWindowChrome({
 					{btwControl}
 				</div>
 			) : null}
-			{isDesktopWindow && showWorkspaceControl && workspaceMode ? (
+			{workbenchLayout && showWorkspaceControl && workspaceMode ? (
 				<>
 					{/* A sibling plate can sit below every moving control; painting it
 					    on the tab track covered the earlier question/terminal buttons. */}

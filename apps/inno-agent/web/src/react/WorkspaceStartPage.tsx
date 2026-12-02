@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronUp, FolderClosed, PencilLine, RefreshCw, Search, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronUp, FolderClosed, PanelLeftClose, PanelLeftOpen, PencilLine, RefreshCw, Search, Sparkles } from "lucide-react";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import type { WorkspaceTreeNode } from "../types/workspace.js";
@@ -21,7 +21,7 @@ function collectFiles(nodes: WorkspaceTreeNode[]): WorkspaceTreeNode[] {
 }
 
 /** The start page only projects the existing tab, history and activity owners. */
-export function WorkspaceStartPage() {
+export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: () => void; treeOpen?: boolean } = {}) {
 	const { t, i18n } = useTranslation();
 	const listId = useId();
 	const [query, setQuery] = useState("");
@@ -125,7 +125,12 @@ export function WorkspaceStartPage() {
 						<h2 className="text-lg font-medium">{t("workspaceStart.heading")}</h2>
 						<p className="mt-1 flex min-w-0 items-center gap-2 text-sm text-[var(--inno-text-muted)]"><FolderClosed size={14} className="shrink-0" /><span className="truncate">{workspaceName(state.workspaceId)}</span></p>
 					</div>
+					<div className="flex shrink-0 items-center gap-1">
+					{onToggleTree ? <IconButton size="sm" aria-label={t("nav.files")} title={t("nav.files")} aria-expanded={treeOpen} onClick={onToggleTree}>
+						{treeOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+					</IconButton> : null}
 					<IconButton size="sm" aria-label={t("workspaceStart.refresh")} title={t("workspaceStart.refresh")} disabled={state.loading} onClick={() => { void workspaceStore.loadTree(); void workspaceStore.loadActivity(); }}><RefreshCw size={16} className={state.loading ? "animate-spin" : ""} /></IconButton>
+				</div>
 				</header>
 				<div className="flex flex-col gap-3">
 					<div className="relative"><Search size={16} className="inno-ui-input-leading-adornment" /><Input hasLeadingAdornment value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("workspaceStart.search")} placeholder={t("workspaceStart.search")} /></div>

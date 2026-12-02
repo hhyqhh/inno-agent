@@ -31,6 +31,7 @@ import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "motion/react";
 import {
 	Plus,
+	Home,
 	Check,
 	RefreshCw,
 	FolderClosed,
@@ -112,6 +113,8 @@ export function startNewChat(): void {
 interface SessionSidebarProps {
 	collapsed: boolean;
 	isDesktopWindow: boolean;
+	workbenchSidebar?: boolean;
+	onExpandSidebar?: () => void;
 	onOpenSearch: () => void;
 	onPreviewFile: (minimumWidth: number) => void | Promise<void>;
 	onResizingChange?: (resizing: boolean) => void;
@@ -134,7 +137,7 @@ function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
 	return <div ref={ref} className={className}>{children(disabled ? undefined : handleRef)}</div>;
 }
 
-export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
+export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = isDesktopWindow, onExpandSidebar, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
 	const uiTransition = useUITransition();
 	const panelTransition = useUITransition("modal");
 	const dndManager = useDragDropManager();
@@ -234,8 +237,10 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const collapseTransitionEndsRef = useRef({ panel: false, chatTrack: false });
 	const hasPinnedSidebar = page === "chat" || page === "notebook";
 	const [isCollapsing, setIsCollapsing] = useState(false);
+	const [isExpanding, setIsExpanding] = useState(false);
+	const expandTimerRef = useRef<number | null>(null);
 	const [isSidebarGridTransitioning, setIsSidebarGridTransitioning] = useState(false);
-	const startingSidebarGridTransition = isDesktopWindow
+	const startingSidebarGridTransition = workbenchSidebar
 		&& (previousPage.current === "chat" || previousPage.current === "notebook")
 		&& previousPage.current === page
 		&& collapsed !== previousCollapsed.current
@@ -243,8 +248,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const [suppressSidebarFade, setSuppressSidebarFade] = useState(false);
 	const [isImmediateSidebarDismiss, setIsImmediateSidebarDismiss] = useState(false);
 	useLayoutEffect(() => {
-		if (collapsed && !isDesktopWindow) setSessionListScrolled(false);
-	}, [collapsed, isDesktopWindow]);
+		if (collapsed && !workbenchSidebar) setSessionListScrolled(false);
+	}, [collapsed, workbenchSidebar]);
 	useEffect(() => {
 		if (page === "notebook") setHasOpenedNotebook(true);
 		if (page === "chat") setHoldRailExpanded(false);
@@ -259,8 +264,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		const activeMenu = activeElement instanceof HTMLElement ? activeElement.closest<HTMLElement>("[role='menu']") : null;
 		return Boolean(activeMenu);
 	}, []);
-	const canPreviewChat = isDesktopWindow && (collapsed || page !== "chat");
-	const canPreviewNotebook = isDesktopWindow && (collapsed || page !== "notebook");
+	const canPreviewChat = workbenchSidebar && (collapsed || page !== "chat");
+	const canPreviewNotebook = workbenchSidebar && (collapsed || page !== "notebook");
 	const sidebarPreviewEnabled = canPreviewChat || canPreviewNotebook;
 	const preview = useSidebarPreview(sidebarPreviewEnabled, keepPreviewForFocus, undefined, previewOpenDelay);
 	const chatPreviewOpen = preview.previewOpen && previewSource === "chat" && canPreviewChat;
@@ -330,13 +335,13 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		preview.openPreview();
 	}, [canPreviewNotebook, preview.openPreview]);
 	useEffect(() => {
-		if (!isDesktopWindow) return;
+		if (!workbenchSidebar) return;
 		const handleWindowBlur = () => {
 			if (!sidebarResizingRef.current) preview.closePreview();
 		};
 		window.addEventListener("blur", handleWindowBlur);
 		return () => window.removeEventListener("blur", handleWindowBlur);
-	}, [isDesktopWindow, preview.closePreview]);
+	}, [workbenchSidebar, preview.closePreview]);
 	const schedulePreviewPointerClose = useCallback(() => {
 		if (!sidebarResizingRef.current) preview.schedulePointerClose();
 	}, [preview.schedulePointerClose]);
@@ -356,6 +361,13 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		if (!containsPointer) preview.schedulePointerClose();
 	}, [onResizingChange, preview.schedulePointerClose]);
 	const resizeSidebar = useCallback((width: number) => appStore.setSidebarWidth(width), []);
+	const handleExpandAnimationEnd = useCallback(() => {
+		if (expandTimerRef.current !== null) {
+			window.clearTimeout(expandTimerRef.current);
+			expandTimerRef.current = null;
+		}
+		setIsExpanding(false);
+	}, []);
 	const handleCollapseTransitionEnd = useCallback((part: "panel" | "chatTrack") => {
 		if (!collapsed || !isCollapsing || !hasPinnedSidebar) return;
 		const ended = { ...collapseTransitionEndsRef.current, [part]: true };
@@ -372,7 +384,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		previousCollapsed.current = collapsed;
 		previousPage.current = page;
 		previousWorkspaceMode.current = layout.workspaceMode;
-		if (isDesktopWindow && samePinnedPage && collapsed !== wasCollapsed && layout.workspaceMode === prevWorkspaceMode) {
+		if (workbenchSidebar && samePinnedPage && collapsed !== wasCollapsed && layout.workspaceMode === prevWorkspaceMode) {
 			if (sidebarGridTimerRef.current !== null) {
 				window.clearTimeout(sidebarGridTimerRef.current);
 				sidebarGridTimerRef.current = null;
@@ -382,7 +394,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 				sidebarGridTimerRef.current = null;
 				setIsSidebarGridTransitioning(false);
 			}, 260);
-		} else if (!isDesktopWindow || !hasPinnedSidebar || layout.workspaceMode !== prevWorkspaceMode) {
+		} else if (!workbenchSidebar || !hasPinnedSidebar || layout.workspaceMode !== prevWorkspaceMode) {
 			if (sidebarGridTimerRef.current !== null) {
 				window.clearTimeout(sidebarGridTimerRef.current);
 				sidebarGridTimerRef.current = null;
@@ -409,16 +421,35 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			setIsImmediateSidebarDismiss(false);
 		}
 
-		if (collapsed && !wasCollapsed && hasPinnedSidebar) {
+		if (workbenchSidebar && collapsed && !wasCollapsed && hasPinnedSidebar) {
 			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
 			setIsCollapsing(true);
+			setIsExpanding(false);
+			if (expandTimerRef.current !== null) {
+				window.clearTimeout(expandTimerRef.current);
+				expandTimerRef.current = null;
+			}
 			setSuppressSidebarFade(true);
 		} else {
 			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
 			setIsCollapsing(false);
+			if (!collapsed && wasCollapsed && samePinnedPage && workbenchSidebar) {
+				if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
+				setIsExpanding(true);
+				expandTimerRef.current = window.setTimeout(() => {
+					expandTimerRef.current = null;
+					setIsExpanding(false);
+				}, 260);
+			} else if (collapsed || !hasPinnedSidebar) {
+				if (expandTimerRef.current !== null) {
+					window.clearTimeout(expandTimerRef.current);
+					expandTimerRef.current = null;
+				}
+				setIsExpanding(false);
+			}
 			if (!collapsed || !hasPinnedSidebar) setSuppressSidebarFade(false);
 		}
-	}, [collapsed, hasPinnedSidebar, isDesktopWindow, layout.workspaceMode, page, preview.previewOpen]);
+	}, [collapsed, hasPinnedSidebar, layout.workspaceMode, page, preview.previewOpen, workbenchSidebar]);
 
 	useEffect(() => {
 		if (preview.previewOpen) setSuppressSidebarFade(false);
@@ -427,6 +458,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	useEffect(() => () => {
 		if (immediateDismissFrameRef.current !== null) window.cancelAnimationFrame(immediateDismissFrameRef.current);
 		if (sidebarGridTimerRef.current !== null) window.clearTimeout(sidebarGridTimerRef.current);
+		if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
 	}, []);
 
 	const workspaceFiltering = Boolean(state.searchQuery || state.channelFilter);
@@ -896,25 +928,34 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	// Page navigation at narrow widths: the sidebar is an overlay drawer there,
 	// so dismiss it once the destination page is shown.
 	const navigateTo = useCallback((destination: AppPage) => {
-		if (isDesktopWindow && destination !== "chat" && railExpanded) {
+		if (workbenchSidebar && destination !== "chat" && railExpanded) {
 			setHoldRailExpanded(true);
 		} else {
 			setHoldRailExpanded(false);
 		}
 		if (destination !== "chat") preview.closePreview();
 		appStore.setPage(destination);
-		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
+		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
-	}, [isDesktopWindow, preview.closePreview, railExpanded]);
+	}, [workbenchSidebar, preview.closePreview, railExpanded]);
 	const selectSidebarView = useCallback((view: SidebarView) => {
 		setSidebarView(view);
 		setPreviewView(view);
 		setPreviewSource("chat");
 		if (view === "files") setHasOpenedFiles(true);
-		if (!collapsed) preview.closePreview();
+		if (!workbenchSidebar) return;
+		if (!collapsed || !isDesktopWindow) preview.closePreview();
 		navigateTo("chat");
-	}, [collapsed, navigateTo, preview.closePreview]);
+		if (!isDesktopWindow && collapsed) onExpandSidebar?.();
+	}, [collapsed, isDesktopWindow, workbenchSidebar, navigateTo, onExpandSidebar, preview.closePreview]);
+	const forceReturnHome = useCallback(() => {
+		setSidebarView("messages");
+		setPreviewView("messages");
+		setPreviewSource("chat");
+		preview.closePreview();
+		startNewChat();
+	}, [preview.closePreview]);
 	const previewSidebarView = useCallback((view: SidebarView) => {
 		setPreviewView(view);
 		setPreviewSource("chat");
@@ -956,21 +997,22 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		const previewWorkspaceId = workspaceId ?? workspacesStore.workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
 		void workspaceStore.setActiveWorkspace(previewWorkspaceId);
 		// Only narrow browser layouts render the sidebar as a scrim overlay drawer.
-		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
+		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
-	}, [isDesktopWindow]);
+	}, [workbenchSidebar]);
 
 	// Open a session without auto-opening the right file panel or collapsing
 	// the desktop session sidebar at narrow window widths.
 	const openSession = useCallback((session: SessionMeta) => {
 		appStore.setPage("chat");
 		// Only narrow browser layouts render the sidebar as a scrim overlay drawer.
-		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
+		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
+		if (!isDesktopWindow && appStore.workspaceMode === "full") workspaceStore.setActiveSurface("conversation");
 		void sessionsStore.openSession(session.id);
-	}, [isDesktopWindow]);
+	}, [isDesktopWindow, workbenchSidebar]);
 
 	const saveName = useCallback(
 		(id: string) => {
@@ -1364,10 +1406,10 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	);
 
 	const projectGroups = groups.filter((group) => group.section === "projects");
-	const sidebarDndVisible = !isDesktopWindow || chatPanelVisible;
+	const sidebarDndVisible = !workbenchSidebar || chatPanelVisible;
 	const projectGroupsSortable = sidebarDndVisible && isCustomSorting && !workspaceFiltering && projectGroups.length > 1;
 	const pinnedGroupsSortable = sidebarDndVisible && !workspaceFiltering && pinnedGroups.length > 1;
-	const compactNewChatSectionSpacing = isDesktopWindow;
+	const compactNewChatSectionSpacing = workbenchSidebar;
 	const projectSection = (
 			<section aria-label={t("sidebar.projects")}>
 			<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-3.5 text-sm font-medium text-[var(--inno-text-muted)]">
@@ -1407,12 +1449,44 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		</section>
 	);
 
-	/* The desktop window chrome owns both Electron toggle states; the browser
-	   keeps its existing header control while the rail is expanded. */
+	// Keep the conversation and editor at the same position in every sidebar layout.
+	const workbenchContent = chatContent || notebookContent ? (
+		<div
+			className={`inno-desktop-chat-shell inno-desktop-panel-surface ${collapsed ? "is-collapsed" : "is-expanded"}${isSidebarGridTransitioning || startingSidebarGridTransition ? " is-sidebar-grid-transitioning" : ""}`}
+			onTransitionEnd={(event) => {
+				if (event.target === event.currentTarget && event.propertyName === "grid-template-columns") {
+					if (sidebarGridTimerRef.current !== null) {
+						window.clearTimeout(sidebarGridTimerRef.current);
+						sidebarGridTimerRef.current = null;
+					}
+					setIsSidebarGridTransitioning(false);
+					handleCollapseTransitionEnd("chatTrack");
+				}
+			}}
+		>
+			<section
+				id="session-sidebar-history"
+				className="inno-desktop-chat-history"
+				aria-label={t(page === "notebook" ? "nav.notebook" : "nav.chat")}
+				aria-hidden="true"
+				inert
+			/>
+			{chatContent ? (
+				<DesktopWorkbench mode={layout.workspaceMode} workspaceWidth={layout.workspaceWidth} conversationActive={wsActive.activeSurface === "conversation" && Boolean(state.currentSessionId) && !state.isWelcome} chatContent={chatContent} workspaceContent={workspaceContent} />
+			) : (
+				<main className="inno-desktop-notebook-content">
+					{notebookContent}
+				</main>
+			)}
+		</div>
+	) : null;
 
-	if (collapsed && !isDesktopWindow) {
+	if (collapsed && !workbenchSidebar) {
 		return (
-			<aside id="session-sidebar" className="relative h-full w-0 overflow-visible" />
+			<>
+				<aside id="session-sidebar" className="relative h-full w-0 overflow-visible" />
+				{workbenchContent}
+			</>
 		);
 	}
 
@@ -1427,7 +1501,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			<div className={`inno-sidebar-header px-3 pt-2.5 ${compactNewChatSectionSpacing ? "pb-1" : "pb-2.5"}`}>
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex items-center gap-2 min-w-0">
-						{!isDesktopWindow ? (
+						{!workbenchSidebar ? (
 							<div className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[10px] font-semibold text-[var(--inno-text)] shadow-sm">
 								IA
 							</div>
@@ -1439,14 +1513,11 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						</div>
 					</div>
 					<div className="flex items-center gap-1">
-						<IconButton
-							size="xs"
-							title={t("globalSearch.open")}
-							aria-label={t("globalSearch.open")}
-							onClick={onOpenSearch}
-						>
-							<Search size={14} />
-						</IconButton>
+						{workbenchSidebar ? (
+							<IconButton size="xs" title={t("globalSearch.open")} aria-label={t("globalSearch.open")} onClick={onOpenSearch}>
+								<Search size={14} />
+							</IconButton>
+						) : null}
 						{viewModeToggleControl}
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
@@ -1468,16 +1539,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 								/>
 							</DropdownMenuContent>
 						</DropdownMenu>
-						{!isDesktopWindow ? (
-							<IconButton
-								size="xs"
-								title={t("sidebar.collapse")}
-								aria-label={t("sidebar.collapse")}
-								onClick={() => appStore.setSidebarCollapsed(true)}
-							>
-								<PanelLeftClose size={14} />
-							</IconButton>
-						) : null}
 					</div>
 				</div>
 			</div>
@@ -1492,7 +1553,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					active={false}
 					onClick={startNewChat}
 				/>
-				{!isDesktopWindow ? <>
+				{!workbenchSidebar ? <>
 					<div className="px-3.5 pb-1 pt-3 text-[11px] text-[var(--inno-text-subtle)]">{t("nav.workbench")}</div>
 					<NavItem icon={<NotebookText size={16} strokeWidth={1.85} />} label={t("nav.notebook")} active={page === "notebook"} onClick={() => navigateTo("notebook")} />
 					<NavItem icon={<Blocks size={16} strokeWidth={1.85} />} label={t("nav.skills")} active={page === "skills"} onClick={() => navigateTo("skills")} />
@@ -1657,7 +1718,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			</div>
 
 			{/* Footer: user menu (theme / language / settings) */}
-			{!isDesktopWindow ? (
+			{!workbenchSidebar ? (
 				<div className="border-t border-[var(--inno-border)] p-2">
 					<SidebarUserMenu />
 				</div>
@@ -1674,7 +1735,23 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		</>
 	);
 
-	if (isDesktopWindow) {
+	const sidebarFiles = (
+		<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
+			<SidebarWorkspaceBrowser variant="sidebar" dndManager={dndManager} onPreviewFile={openSidebarFile} />
+		</Suspense>
+	);
+	const isHomePage = page === "chat" && state.isWelcome;
+	const sidebarViewOptions = [
+		{
+			value: "messages" as const,
+			label: t("nav.chat"),
+			onLongPress: isHomePage ? undefined : forceReturnHome,
+			longPressLabel: isHomePage ? undefined : <Home size={14} strokeWidth={1.85} />,
+		},
+		{ value: "files" as const, label: t("nav.files") },
+	];
+
+	if (workbenchSidebar) {
 		const desktopRail = (
 			<div
 				className="inno-desktop-sidebar-rail"
@@ -1716,7 +1793,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 							onValueChange={selectSidebarView}
 							onValuePreview={canPreviewChat ? previewSidebarView : undefined}
 							items={[
-								{ value: "messages", label: <MessageSquareText size={18} strokeWidth={1.85} />, ariaLabel: t("nav.chat") },
+								{
+									value: "messages",
+									label: <MessageSquareText size={18} strokeWidth={1.85} />,
+									longPressLabel: <Home size={18} strokeWidth={1.85} />,
+									showLongPressLabel: isHomePage,
+									ariaLabel: t("nav.chat"),
+									onLongPress: isHomePage ? undefined : forceReturnHome,
+								},
 								{ value: "files", label: <Folder size={18} strokeWidth={1.85} />, ariaLabel: t("nav.files") },
 							]}
 						/>
@@ -1779,8 +1863,10 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					isImmediateDismiss={isImmediateSidebarDismiss && page !== "chat"}
 					isCollapsing={isCollapsing && page === "chat"}
 					isCollapseSettled={suppressSidebarFade && collapsed && page === "chat" && !isCollapsing && !chatPreviewOpen}
+					isExpanding={isExpanding && page === "chat"}
 					visible={chatPanelVisible}
 					onCollapseTransitionEnd={handleCollapseTransitionEnd}
+					onExpandAnimationEnd={handleExpandAnimationEnd}
 					onPointerEnter={preview.cancelClose}
 					onPointerLeave={schedulePreviewPointerClose}
 					onFocusLeave={preview.scheduleClose}
@@ -1802,9 +1888,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					</div>
 					{hasOpenedFiles ? (
 						<div className="inno-sidebar-view" hidden={visibleSidebarView !== "files"}>
-							<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
-								<SidebarWorkspaceBrowser variant="sidebar" dndManager={dndManager} onPreviewFile={openSidebarFile} />
-							</Suspense>
+							{sidebarFiles}
 						</div>
 					) : null}
 				</DesktopSidebarPreview>
@@ -1817,8 +1901,10 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						isImmediateDismiss={isImmediateSidebarDismiss && page !== "notebook"}
 						isCollapsing={isCollapsing && page === "notebook"}
 						isCollapseSettled={suppressSidebarFade && collapsed && page === "notebook" && !isCollapsing && !notebookPreviewOpen}
+						isExpanding={isExpanding && page === "notebook"}
 						visible={notebookPanelVisible}
 						onCollapseTransitionEnd={handleCollapseTransitionEnd}
+						onExpandAnimationEnd={handleExpandAnimationEnd}
 						onPointerEnter={preview.cancelClose}
 						onPointerLeave={schedulePreviewPointerClose}
 						onFocusLeave={preview.scheduleClose}
@@ -1856,43 +1942,29 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					{desktopRail}
 					{sidebarPreview}
 				</aside>
-				{chatContent || notebookContent ? (
-					<div
-						className={`inno-desktop-chat-shell inno-desktop-panel-surface ${collapsed ? "is-collapsed" : "is-expanded"}${isSidebarGridTransitioning || startingSidebarGridTransition ? " is-sidebar-grid-transitioning" : ""}`}
-						onTransitionEnd={(event) => {
-							if (event.target === event.currentTarget && event.propertyName === "grid-template-columns") {
-								if (sidebarGridTimerRef.current !== null) {
-									window.clearTimeout(sidebarGridTimerRef.current);
-									sidebarGridTimerRef.current = null;
-								}
-								setIsSidebarGridTransitioning(false);
-								handleCollapseTransitionEnd("chatTrack");
-							}
-						}}
-					>
-						<section
-							id="session-sidebar-history"
-							className="inno-desktop-chat-history"
-							aria-label={t(page === "notebook" ? "nav.notebook" : "nav.chat")}
-							aria-hidden="true"
-							inert
-						/>
-						{chatContent ? (
-							<DesktopWorkbench mode={layout.workspaceMode} workspaceWidth={layout.workspaceWidth} conversationActive={wsActive.activeSurface === "conversation" && Boolean(state.currentSessionId) && !state.isWelcome} chatContent={chatContent} workspaceContent={workspaceContent} />
-						) : (
-							<main className="inno-desktop-notebook-content">
-								{notebookContent}
-							</main>
-						)}
-					</div>
-				) : null}
+				{workbenchContent}
 			</>
 		);
 	}
 
 	return (
-		<aside id="session-sidebar" className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)]">
-			{sidebarContent}
-		</aside>
+		<>
+			<aside id="session-sidebar" className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)]">
+				<div className="inno-sidebar-drawer-toolbar flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] px-3 py-2">
+					<SegmentedControl value={sidebarView} onValueChange={selectSidebarView} ariaLabel={t("nav.sidebarViews")} items={sidebarViewOptions} />
+					<div className="flex items-center gap-1">
+						<IconButton size="sm" title={t("globalSearch.open")} aria-label={t("globalSearch.open")} onClick={onOpenSearch}>
+							<Search size={16} />
+						</IconButton>
+						<IconButton size="sm" title={t("sidebar.collapse")} aria-label={t("sidebar.collapse")} onClick={() => appStore.setSidebarCollapsed(true)}>
+							<PanelLeftClose size={16} />
+						</IconButton>
+					</div>
+				</div>
+				<div className="inno-sidebar-view" hidden={sidebarView !== "messages"}>{sidebarContent}</div>
+				{hasOpenedFiles ? <div className="inno-sidebar-view" hidden={sidebarView !== "files"}>{sidebarFiles}</div> : null}
+			</aside>
+			{workbenchContent}
+		</>
 	);
 }

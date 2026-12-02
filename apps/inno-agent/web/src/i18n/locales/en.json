@@ -292,6 +292,33 @@
 		"queueItemCurrent": "Current"
 	},
 	"desktop": {
+		"menu": {
+			"navigation": "Application menu",
+			"file": "File",
+			"edit": "Edit",
+			"view": "View",
+			"window": "Window",
+			"newChat": "New conversation",
+			"openWorkspace": "Open workspace",
+			"close": "Close window",
+			"undo": "Undo",
+			"redo": "Redo",
+			"cut": "Cut",
+			"copy": "Copy",
+			"paste": "Paste",
+			"selectAll": "Select all",
+			"sidebar": "Toggle sidebar",
+			"workspace": "Toggle workspace",
+			"terminal": "Toggle terminal",
+			"fullscreen": "Toggle full screen",
+			"minimize": "Minimize",
+			"maximize": "Maximize or restore",
+			"about": "About Inno Agent",
+			"hide": "Hide Inno Agent",
+			"hideOthers": "Hide Others",
+			"showAll": "Show All",
+			"quit": "Quit Inno Agent"
+		},
 		"closeDialog": {
 			"title": "Close Inno Agent",
 			"message": "How would you like to close Inno Agent?",

@@ -128,11 +128,66 @@ describe("Sidebar workspace browser", () => {
 		expect(await screen.findByRole("alert")).toBeTruthy();
 		expect(screen.getByText("Still visible")).toBeTruthy();
 	});
-	it("omits the desktop-only action in a web browser", () => {
+	it("downloads identical paths from the owning browser preview tab", async () => {
 		vi.stubGlobal("innoDesktop", undefined);
-		workspaceStore.currentFile = { name: "a.txt", path: "a.txt", kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: "Web preview" };
+		const downloads: string[] = [];
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+			downloads.push(new URL(this.href).searchParams.get("workspaceId")!);
+		});
+		const file = { name: "report.docx", path: "docs/report.docx", kind: "office" as const, format: "docx" as const, mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/file" };
+		workspaceStore.activeWorkspaceId = "other";
+		workspaceStore.previewTabs = ["owner-a", "owner-b"].map((workspaceId) => ({
+			name: file.name, path: file.path, workspaceId, file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 0,
+		}));
+		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
 		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
-		expect(screen.queryByRole("button", { name: "使用其他应用打开" })).toBeNull();
+		for (const tab of workspaceStore.previewTabs) {
+			act(() => workspaceStore.activatePreview(previewTabKey(tab)));
+			const trigger = screen.getByRole("button", { name: "打开方式" });
+			fireEvent.keyDown(trigger, { key: "Enter" });
+			expect(await screen.findByRole("menuitem", { name: "在文件预览中打开（默认）" })).toBeTruthy();
+			expect(screen.queryByRole("menuitem", { name: "系统默认应用" })).toBeNull();
+			fireEvent.click(screen.getByRole("menuitem", { name: "下载副本" }));
+		}
+		expect(downloads).toEqual(["owner-a", "owner-b"]);
+	});
+
+	it("opens a filtered file's keyboard menu and previews it in the displayed workspace", async () => {
+		vi.stubGlobal("innoDesktop", undefined);
+		workspaceStore.activeWorkspaceId = "filtered-owner";
+		const onPreviewFile = vi.fn();
+		render(<InnoDndProvider><Browser onPreviewFile={onPreviewFile} /></InnoDndProvider>);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
+		const row = screen.getByRole("button", { name: /photo.png/ });
+		row.focus();
+		fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+		const menu = await screen.findByRole("menu");
+		fireEvent.keyDown(menu, { key: "Escape" });
+		expect(document.activeElement).toBe(row);
+		fireEvent.keyDown(row, { key: "ContextMenu" });
+		expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+		fireEvent.click(await screen.findByRole("menuitem", { name: "在文件预览中打开" }));
+		expect(onPreviewFile).toHaveBeenCalledOnce();
+		expect(workspaceStore.selectFile).toHaveBeenCalledExactlyOnceWith("photo.png", undefined, "filtered-owner");
+	});
+
+
+	it("keeps a selected file visible in a compact browser pane and lets the tree reopen", () => {
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 350, 700));
+		workspaceStore.activePreviewPath = "report.txt";
+		workspaceStore.currentFile = {
+			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
+			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Compact preview",
+		};
+		const { container } = render(<InnoDndProvider><Browser variant="workspace" /></InnoDndProvider>);
+		const preview = screen.getByText("Compact preview");
+		const tree = container.querySelector(".inno-workspace-tree-pane")!;
+		expect(tree.hasAttribute("inert")).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+		expect(tree.hasAttribute("inert")).toBe(false);
+		fireEvent.click(within(tree as HTMLElement).getByRole("button", { name: "收起侧栏" }));
+		expect(tree.hasAttribute("inert")).toBe(true);
+		expect(screen.getByText("Compact preview")).toBe(preview);
 	});
 
 	it("keeps editing and saving available in the desktop preview", () => {
@@ -173,7 +228,7 @@ describe("Sidebar workspace browser", () => {
 		expect(container.querySelectorAll("[data-ws-path]")).toHaveLength(2);
 		fireEvent.click(container.querySelector('[data-ws-path="docs/report.pdf"]')!);
 		expect(onPreviewFile).toHaveBeenCalledWith(560);
-		expect(workspaceStore.selectFile).toHaveBeenCalledWith("docs/report.pdf");
+		expect(workspaceStore.selectFile).toHaveBeenCalledWith("docs/report.pdf", undefined, null);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
 		expect(screen.getByText("files.noResults")).toBeTruthy();
 		fireEvent.change(screen.getByRole("textbox", { name: "files.searchFiles" }), { target: { value: "" } });

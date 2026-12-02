@@ -580,6 +580,8 @@
 }
 
 .inno-ui-segmented-control__option {
+	position: relative;
+	overflow: hidden;
 	display: inline-flex;
 	min-height: 26px;
 	min-width: 0;
@@ -613,6 +615,44 @@
 .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
 	background: var(--inno-surface);
 	color: var(--inno-text);
+}
+
+.inno-ui-segmented-control__option[data-long-press-hint="true"] {
+	transform: scale(0.94);
+	color: var(--inno-accent);
+}
+
+.inno-ui-segmented-control__label-stack {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-ui-segmented-control__label--default,
+.inno-ui-segmented-control__label--hint {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: opacity 150ms var(--inno-ease-out), transform 150ms var(--inno-ease-out);
+}
+
+.inno-ui-segmented-control__label--hint {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	transform: scale(0.75);
+	pointer-events: none;
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--default {
+	opacity: 0;
+	transform: scale(0.75);
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--hint {
+	opacity: 1;
+	transform: scale(1);
 }
 
 .inno-ui-segmented-control[aria-orientation="vertical"] {

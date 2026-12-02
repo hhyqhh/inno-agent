@@ -32,6 +32,22 @@ function isSearchResult(value) {
 }
 
 contextBridge.exposeInMainWorld("innoDesktop", {
+  setDesktopMenuCopy(copy) { ipcRenderer.send("inno-desktop-menu-copy", copy); },
+  openDesktopMenu(id, x, y) {
+    if (["file", "edit", "view", "window"].includes(id) && Number.isFinite(x) && Number.isFinite(y)) {
+      ipcRenderer.send("inno-open-desktop-menu", { id, x, y });
+    }
+  },
+  executeDesktopMenuCommand(action) {
+    if (["undo", "redo", "cut", "copy", "paste", "selectAll", "close", "minimize", "fullscreen", "newChat", "openWorkspace", "sidebar", "workspace", "terminal", "maximize"].includes(action))
+      ipcRenderer.send("inno-desktop-menu-command", action);
+  },
+  onDesktopMenuAction(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, action) => callback(action);
+    ipcRenderer.on("inno-desktop-menu-action", listener);
+    return () => ipcRenderer.removeListener("inno-desktop-menu-action", listener);
+  },
   resizeWindow(action, edge) {
     if (!["start", "update", "end", "cancel"].includes(action)) return;
     if (action === "start" && !["n", "s", "e", "w", "ne", "nw", "se", "sw"].includes(edge)) return;

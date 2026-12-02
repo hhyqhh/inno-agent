@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH, type WorkspaceMode } from "./app-layout.js";
+import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, hasWorkbenchSidebar, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH, type WorkspaceMode } from "./app-layout.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
 /**
@@ -125,12 +125,13 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 			// Full mode occupies the chat surface but keeps the session sidebar as
 			// the navigation anchor. Only a split layout needs a fit pass here.
 			if (nextWorkspaceMode !== "full" && typeof window !== "undefined") {
+				const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 				const fitted = fitPanelLayout(
-					viewportWidth ?? window.innerWidth,
+					effectiveViewportWidth,
 					false,
 					nextWorkspaceMode,
 					this.workspaceWidth,
-					Boolean(window.innoDesktop),
+					hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 					this.sidebarWidth,
 				);
 				if (fitted?.sidebarCollapsed === false) {
@@ -166,7 +167,7 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,
-				Boolean(window.innoDesktop),
+				hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 				this.sidebarWidth,
 			);
 			if (!fitted) return;
@@ -190,12 +191,13 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = this.workspaceMode;
 		if (typeof window !== "undefined") {
+			const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 			const fitted = fitPanelLayout(
-				viewportWidth ?? window.innerWidth,
+				effectiveViewportWidth,
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,
-				Boolean(window.innoDesktop),
+				hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 				this.sidebarWidth,
 			);
 			if (fitted) {

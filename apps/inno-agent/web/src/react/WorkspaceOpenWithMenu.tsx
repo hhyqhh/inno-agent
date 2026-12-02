@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AppWindow, ChevronDown, Download, ExternalLink, FolderOpen } from "lucide-react";
+import { AppWindow, ChevronDown, Download, ExternalLink, FolderOpen, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { FileApplication, FileApplications } from "../../../src/shared/desktop-files.js";
 import { triggerDownload, workspaceFileUrl } from "../api/workspace.js";
@@ -53,6 +53,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 	const cacheKey = JSON.stringify([workspaceId, path]);
 	const result = listing?.key === cacheKey ? listing.value : null;
 	const desktop = window.innoDesktop;
+	const canOpenNative = !!desktop?.openWorkspaceFile;
 	useEffect(() => {
 		if (!open || !desktop?.openWorkspaceFile) return;
 		let cancelled = false;
@@ -76,7 +77,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 		})();
 		return () => { cancelled = true; };
 	}, [open, cacheKey, path, workspaceId, desktop, t]);
-	if (!desktop?.openWorkspaceFile && !onOpenPreview) return null;
+	if (!canOpenNative && !onOpenPreview && !allowDownload) return null;
 
 	const perform = async (action: () => Promise<boolean | undefined>, onSuccess?: () => void) => {
 		if (busy) return;
@@ -95,7 +96,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 	);
 	const openPreview = () => {
 		onOpenPreview?.();
-		rememberFileOpenPreference(path, { kind: "preview" });
+		if (canOpenNative) rememberFileOpenPreference(path, { kind: "preview" });
 		setError("");
 		setOpen(false);
 	};
@@ -110,16 +111,19 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 	};
 	const preference = readFileOpenPreference(path);
 	const preferredApplication = preference?.kind === "application" ? preference.id : null;
-	const previewIsDefault = !!onOpenPreview && (!preference || preference.kind === "preview");
+	const previewIsDefault = !!onOpenPreview && (!canOpenNative || !preference || preference.kind === "preview");
 	const revealLabel = result?.fileManager === "finder" ? t("preview.revealInFinder", "在访达中显示")
 		: result?.fileManager === "explorer" ? t("preview.revealInExplorer", "在文件资源管理器中显示") : t("preview.revealInFiles", "在文件管理器中显示");
-	const triggerLabel = compact ? t("preview.openIn", "打开方式") : t("preview.openWithApp", "使用其他应用打开");
+	const triggerLabel = compact || !canOpenNative
+		? t("preview.openIn", "打开方式")
+		: t("preview.openWithApp", "使用其他应用打开");
 	return <div className="flex flex-col items-end gap-1">
 		<div className="flex items-center gap-1">
 			<DropdownMenu open={open} onOpenChange={(value) => { if (!busy) setOpen(value); }}>
 				<DropdownMenuTrigger asChild>
 					<Button variant="ghost" size="xs" aria-label={triggerLabel} title={triggerLabel} disabled={disabled || busy}>
-						{busy ? <Spinner size={14} /> : compact ? null : <ExternalLink size={14} />}{compact ? t("preview.openIn", "打开方式") : <span className="inno-filebar-action-label">{t("preview.openWithApp", "使用其他应用打开")}</span>}{compact ? <ChevronDown size={14} /> : null}
+						{busy ? <Spinner size={14} /> : compact ? null : canOpenNative ? <ExternalLink size={14} /> : <MoreHorizontal size={14} />}
+						{compact ? <>{triggerLabel}<ChevronDown size={14} /></> : <span className="inno-filebar-action-label">{triggerLabel}</span>}
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end" className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto">
@@ -130,7 +134,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 						label={application.name ? `${application.name}${(preferredApplication ? application.id === preferredApplication : !previewIsDefault && application.isDefault) ? t("preview.defaultSuffix", "（默认）") : ""}` : t("preview.systemDefaultApp", "系统默认应用")}
 						onSelect={(event) => { event.preventDefault(); void openApplication(application); }} />)}
 					{error ? <div role="alert" className="max-w-64 px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-					<DropdownMenuSeparator />
+					{canOpenNative ? <DropdownMenuSeparator /> : null}
 					{desktop?.revealWorkspaceFile ? <DropdownMenuActionItem disabled={busy} icon={<FolderOpen size={16} />} label={revealLabel} onSelect={(event) => { event.preventDefault(); void perform(() => desktop.revealWorkspaceFile!(path, workspaceId)); }} /> : null}
 					{allowDownload ? <DropdownMenuActionItem disabled={busy} icon={<Download size={16} />} label={t("preview.downloadCopy", "下载副本")} onSelect={() => triggerDownload(workspaceFileUrl(path, workspaceId ?? undefined, true))} /> : null}
 				</DropdownMenuContent>

@@ -906,3 +906,62 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		expect(screen.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
 	});
 });
+
+describe("Web sidebar message and file navigation", () => {
+	beforeEach(() => {
+		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+		vi.stubGlobal("innerWidth", 1500);
+		localStorage.clear();
+		appStore.page = "chat";
+		appStore.sidebarCollapsed = true;
+		sessionsStore.sessions = [];
+		workspacesStore.workspaces = [];
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("previews files from the rail and pins the selected view on click", async () => {
+		const expand = vi.fn(() => appStore.setSidebarCollapsed(false));
+		const search = vi.fn();
+		function BrowserSidebar() {
+			const collapsed = useStoreSnapshot(appStore, () => appStore.sidebarCollapsed);
+			return <SessionSidebar collapsed={collapsed} isDesktopWindow={false} workbenchSidebar onExpandSidebar={expand} onOpenSearch={search} onPreviewFile={vi.fn()} previewOpenDelay={0} />;
+		}
+		const { container } = render(<InnoDndProvider><BrowserSidebar /></InnoDndProvider>);
+		const panel = container.querySelector("#session-sidebar-panel")!;
+		const files = screen.getByRole("radio", { name: "nav.files" });
+		fireEvent.pointerEnter(files);
+		await screen.findByRole("article", { name: "Sidebar files" });
+		expect(panel.classList.contains("is-pinned")).toBe(false);
+		expect(expand).not.toHaveBeenCalled();
+
+		fireEvent.click(files);
+		expect(expand).toHaveBeenCalledOnce();
+		expect(panel.classList.contains("is-pinned")).toBe(true);
+		expect(panel.getAttribute("aria-label")).toBe("nav.files");
+		fireEvent.click(screen.getByRole("radio", { name: "nav.chat" }));
+		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
+		fireEvent.click(screen.getByRole("button", { name: "globalSearch.open" }));
+		expect(search).toHaveBeenCalledOnce();
+	});
+
+	it("switches and opens files from the narrow drawer without hover", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		appStore.sidebarCollapsed = false;
+		const search = vi.fn();
+		const openFile = vi.fn();
+		render(<InnoDndProvider><SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={search} onPreviewFile={openFile} /></InnoDndProvider>);
+		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
+		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Open file" }));
+		expect(openFile).toHaveBeenCalledExactlyOnceWith(560);
+		expect(appStore.sidebarCollapsed).toBe(true);
+		fireEvent.click(screen.getByRole("radio", { name: "nav.chat" }));
+		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "globalSearch.open" }));
+		expect(search).toHaveBeenCalledOnce();
+	});
+});

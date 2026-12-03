@@ -3,11 +3,10 @@
  * Generate raster/icns app icons from build/icon.svg (single source of truth)
  * and tray icons from electron/assets/trayTemplate.svg.
  *
- * Supported rasterizers (auto-detected):
- *   1. rsvg-convert (librsvg)
- *   2. magick (ImageMagick 7)
- *   3. macOS qlmanage + sips (built-in)
- * macOS .icns generation uses built-in iconutil when available.
+ * Uses sharp (librsvg, preserves alpha transparency) when available, with
+ * fallback to rsvg-convert or magick. Never uses macOS qlmanage because
+ * qlmanage flattens SVG transparency onto an opaque white background (which
+ * turns macOS trayTemplate icons into solid white squares).
  */
 
 import { execFileSync } from "node:child_process";
@@ -57,48 +56,55 @@ function hasCommand(cmd) {
 	}
 }
 
-function detectRasterizer() {
-	if (hasCommand("rsvg-convert")) return "rsvg-convert";
-	if (hasCommand("magick")) return "magick";
-	if (process.platform === "darwin" && hasCommand("qlmanage") && hasCommand("sips")) return "macos";
-	throw new Error("No supported SVG rasterizer found (need rsvg-convert, magick, or macOS qlmanage+sips).");
+async function loadSharp() {
+	try {
+		const mod = await import("sharp");
+		return mod.default ?? mod;
+	} catch {
+		return null;
+	}
 }
 
-function rasterizeSvg(rasterizer, svgPath, outPng, size, tmpDir) {
+async function detectRasterizer() {
+	const sharp = await loadSharp();
+	if (sharp) return { kind: "sharp", sharp };
+	if (hasCommand("rsvg-convert")) return { kind: "rsvg-convert" };
+	if (hasCommand("magick")) return { kind: "magick" };
+	throw new Error("No transparent-capable SVG rasterizer found (need sharp, rsvg-convert, or magick).");
+}
+
+async function rasterizeSvg(rasterizer, svgPath, outPng, size) {
 	fs.mkdirSync(path.dirname(outPng), { recursive: true });
-	if (rasterizer === "rsvg-convert") {
+	if (rasterizer.kind === "sharp") {
+		const svgBuffer = fs.readFileSync(svgPath);
+		await rasterizer.sharp(svgBuffer, { density: 384 })
+			.resize(size, size, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+			.png()
+			.toFile(outPng);
+		return;
+	}
+	if (rasterizer.kind === "rsvg-convert") {
 		execFileSync("rsvg-convert", ["-w", String(size), "-h", String(size), "-o", outPng, svgPath]);
 		return;
 	}
-	if (rasterizer === "magick") {
-		execFileSync("magick", ["-background", "none", "-density", "384", svgPath, "-resize", `${size}x${size}`, outPng]);
-		return;
-	}
-	// macOS qlmanage renders <filename>.png in tmpDir, then sips resizes accurately.
-	const renderSize = Math.max(size, 1024);
-	execFileSync("qlmanage", ["-t", "-s", String(renderSize), "-o", tmpDir, svgPath], { stdio: "ignore" });
-	const rendered = path.join(tmpDir, `${path.basename(svgPath)}.png`);
-	if (!fs.existsSync(rendered)) {
-		throw new Error(`qlmanage failed to render ${svgPath}`);
-	}
-	execFileSync("sips", ["-z", String(size), String(size), rendered, "--out", outPng], { stdio: "ignore" });
+	execFileSync("magick", ["-background", "none", "-density", "384", svgPath, "-resize", `${size}x${size}`, outPng]);
 }
 
-function main() {
+async function main() {
 	if (!fs.existsSync(ICON_SVG)) {
 		throw new Error(`Missing brand source SVG: ${ICON_SVG}`);
 	}
-	const rasterizer = detectRasterizer();
+	const rasterizer = await detectRasterizer();
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "inno-icons-"));
 	try {
 		for (const target of PNG_TARGETS) {
-			rasterizeSvg(rasterizer, ICON_SVG, target.out, target.size, tmpDir);
+			await rasterizeSvg(rasterizer, ICON_SVG, target.out, target.size);
 			console.log(`generated ${path.relative(ROOT, target.out)} (${target.size}x${target.size})`);
 		}
 
 		if (fs.existsSync(TRAY_SVG)) {
 			for (const target of TRAY_TARGETS) {
-				rasterizeSvg(rasterizer, TRAY_SVG, target.out, target.size, tmpDir);
+				await rasterizeSvg(rasterizer, TRAY_SVG, target.out, target.size);
 				console.log(`generated ${path.relative(ROOT, target.out)} (${target.size}x${target.size})`);
 			}
 		}
@@ -106,14 +112,8 @@ function main() {
 		if (process.platform === "darwin" && hasCommand("iconutil")) {
 			const iconsetDir = path.join(tmpDir, "icon.iconset");
 			fs.mkdirSync(iconsetDir, { recursive: true });
-			const masterPng = path.join(ROOT, "build", "icon.png");
 			for (const entry of ICONSET_SIZES) {
-				const dest = path.join(iconsetDir, entry.name);
-				if (hasCommand("sips")) {
-					execFileSync("sips", ["-z", String(entry.size), String(entry.size), masterPng, "--out", dest], { stdio: "ignore" });
-				} else {
-					rasterizeSvg(rasterizer, ICON_SVG, dest, entry.size, tmpDir);
-				}
+				await rasterizeSvg(rasterizer, ICON_SVG, path.join(iconsetDir, entry.name), entry.size);
 			}
 			execFileSync("iconutil", ["-c", "icns", iconsetDir, "-o", ICNS_OUT]);
 			console.log(`generated ${path.relative(ROOT, ICNS_OUT)}`);
@@ -125,4 +125,4 @@ function main() {
 	}
 }
 
-main();
+await main();

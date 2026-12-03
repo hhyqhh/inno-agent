@@ -7,6 +7,7 @@ import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { appStore } from "../stores/app-store.js";
+import { settingsStore } from "../stores/settings-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
@@ -16,6 +17,7 @@ import {
 	IconButton,
 	Tooltip,
 	TabPanel,
+	WorkspacePanelSkeleton,
 	getTabTriggerId,
 } from "./ui/index.js";
 import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -155,11 +157,7 @@ const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey
 });
 
 function WorkspaceContentFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-workspace-bg)] text-xs text-[var(--inno-text-muted)]">
-			Loading panel...
-		</div>
-	);
+	return <WorkspacePanelSkeleton />;
 }
 
 function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onResizingChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true, conversationVisible = false }: WorkspacePanelProps) {
@@ -549,7 +547,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// A splitter release anchors the native right edge. Only left-side room
 		// is usable; counting right-side room offered a preview the body could
 		// never reach without jumping back when the window grew to the right.
-		const getWindowWidthCapacity = window.innoDesktop?.getWindowWidthCapacity;
+		// When narrowWindowPanelMode is "direct", automatic native expansion is
+		// disabled (see window-expansion.ts), so skip capacity lookup and keep
+		// the drag capped at the current window's split limit.
+		const allowsWindowExpansion = settingsStore.settings?.ui?.narrowWindowPanelMode !== "direct";
+		const getWindowWidthCapacity = allowsWindowExpansion ? window.innoDesktop?.getWindowWidthCapacity : undefined;
 		if (getWindowWidthCapacity) {
 			void getWindowWidthCapacity("left").catch(() => 0).then((leftCapacity) => {
 				const active = resizeStartRef.current;

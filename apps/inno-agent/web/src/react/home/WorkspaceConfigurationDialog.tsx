@@ -420,7 +420,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 													</span>
 												);
 												return desc ? (
-													<Tooltip key={`selected:${key}`} label={key} description={desc} side="top" contentClassName="inno-ws-skill-tooltip">
+													<Tooltip key={`selected:${key}`} label={key} description={desc} side="top" tier="info" contentClassName="inno-ws-skill-tooltip">
 														{tag}
 													</Tooltip>
 												) : tag;
@@ -518,7 +518,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 														</div>
 													);
 													const rowMainWithTooltip = skill.description ? (
-														<Tooltip label={skill.name} description={skill.description} side="top" align="start" contentClassName="inno-ws-skill-tooltip">
+														<Tooltip label={skill.name} description={skill.description} side="top" align="start" tier="info" contentClassName="inno-ws-skill-tooltip">
 															{rowMain}
 														</Tooltip>
 													) : rowMain;

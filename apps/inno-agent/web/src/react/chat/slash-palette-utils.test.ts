@@ -36,15 +36,13 @@ describe("slashQueryFromDraft", () => {
 });
 
 describe("buildSlashPaletteEntries", () => {
-	it("lists app actions first, then agent commands grouped by source", () => {
+	it("lists app actions first, then non-skill agent commands grouped by source", () => {
 		const entries = buildSlashPaletteEntries(APP_ACTIONS, COMMANDS, "");
 		expect(entries.map((e) => e.key)).toEqual([
 			"app:new-chat",
 			"app:model",
-			"agent:todos", // extension before prompt before skill
+			"agent:todos", // extension before prompt; skills move to `$` and `+`
 			"agent:review",
-			"agent:skill:lesson-plan", // skills sorted by name
-			"agent:skill:ppt-creation",
 		]);
 		expect(entries[0].group).toBe("app");
 		expect(entries[2].group).toBe("agent");
@@ -55,13 +53,13 @@ describe("buildSlashPaletteEntries", () => {
 		expect(entries.map((e) => e.key)).toEqual(["app:model"]);
 	});
 
-	it("matches skill commands by their full name", () => {
+	it("excludes skill commands so `/` stays focused on commands", () => {
 		const entries = buildSlashPaletteEntries(APP_ACTIONS, COMMANDS, "skill:");
-		expect(entries.map((e) => e.name)).toEqual(["skill:lesson-plan", "skill:ppt-creation"]);
+		expect(entries).toEqual([]);
 	});
 
 	it("also matches against descriptions (localized queries find English slugs)", () => {
-		expect(buildSlashPaletteEntries(APP_ACTIONS, COMMANDS, "slides").map((e) => e.key)).toEqual(["agent:skill:ppt-creation"]);
+		expect(buildSlashPaletteEntries(APP_ACTIONS, COMMANDS, "Review").map((e) => e.key)).toEqual(["agent:review"]);
 		expect(buildSlashPaletteEntries(APP_ACTIONS, COMMANDS, "Switch").map((e) => e.key)).toEqual(["app:model"]);
 	});
 

@@ -30,8 +30,7 @@ import {
 	IconButton,
 	Input,
 	pushNotice,
-	RollingLabel,
-	Skeleton,
+	SkillsBodySkeleton,
 	Switch,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
@@ -40,6 +39,7 @@ import {
 	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { InstalledSkillRow, LibrarySkillRow } from "./skills/SkillRow.js";
 import { SkillBadge } from "./skills/SkillGlyph.js";
@@ -768,15 +768,10 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 									aria-selected={active}
 									aria-controls="skills-source-panel"
 									onClick={() => switchTab(key)}
-									className={`${workbenchPageTabClass(active)} inline-flex items-center gap-1.5`}
+									className={workbenchPageTabClass(active)}
 								>
 									<span>{t(`skills.tabs.${key}`)}</span>
-									{showMineCount ? (
-										<RollingLabel
-											label={String(state.skills.length)}
-											className="text-sm font-medium text-[var(--inno-text-subtle)] tabular-nums"
-										/>
-									) : null}
+									{showMineCount ? <WorkbenchPageTabCount count={state.skills.length} /> : null}
 								</button>
 							);
 						})}
@@ -973,21 +968,10 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 
 					{/* Body */}
 					{(isLibraryTab ? state.isLoadingLibrary : state.isLoading) ? (
-						<div className="space-y-4" role="status" aria-busy="true">
-							<Skeleton className="h-3.5 w-20" />
-							<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-								{Array.from({ length: 6 }).map((_, index) => (
-									<div key={index} className="flex items-start gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-3.5">
-										<Skeleton className="mt-0.5 h-9 w-9 shrink-0 rounded-lg" />
-										<div className="min-w-0 flex-1 space-y-2">
-											<Skeleton className="h-4 w-32" />
-											<Skeleton className="h-3 w-full" />
-											<Skeleton className="h-3 w-2/3" />
-										</div>
-									</div>
-								))}
-							</div>
-						</div>
+						<SkillsBodySkeleton
+							variant={isLibraryTab ? "library" : "mine"}
+							showFilters={!(groups.length > 1 || Boolean(categoryFilter) || (isLibraryTab && hasInstalledInLibrary))}
+						/>
 					) : isEmptySource ? (
 						tab === "mine" ? (
 							<div className="flex flex-col items-center py-24 text-center">

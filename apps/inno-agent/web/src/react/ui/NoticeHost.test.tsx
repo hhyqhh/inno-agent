@@ -100,4 +100,75 @@ describe("NoticeHost", () => {
 		});
 		expect(screen.queryByText("Programmatic")).toBeNull();
 	});
+
+	it("anchors notices centered over their triggering region and below workspace toolbars", () => {
+		const chatPane = document.createElement("main");
+		chatPane.className = "inno-desktop-chat-content";
+		chatPane.getBoundingClientRect = () => ({
+			left: 240,
+			top: 40,
+			right: 760,
+			bottom: 840,
+			width: 520,
+			height: 800,
+			x: 240,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		const workspacePane = document.createElement("aside");
+		workspacePane.id = "workspace-preview";
+		workspacePane.setAttribute("data-state", "open");
+		workspacePane.getBoundingClientRect = () => ({
+			left: 760,
+			top: 40,
+			right: 1360,
+			bottom: 840,
+			width: 600,
+			height: 800,
+			x: 760,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		const toolbar = document.createElement("div");
+		toolbar.className = "inno-workspace-content-toolbar";
+		toolbar.getBoundingClientRect = () => ({
+			left: 760,
+			top: 40,
+			right: 1360,
+			bottom: 80,
+			width: 600,
+			height: 40,
+			x: 760,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		workspacePane.appendChild(toolbar);
+		document.body.append(chatPane, workspacePane);
+
+		try {
+			render(<NoticeHost />);
+			act(() => {
+				pushNotice({ scope: "chat", title: "主聊天提醒" });
+				pushNotice({ scope: "workspace", title: "已存为工作区笔记" });
+			});
+
+			const chatHost = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="chat"]');
+			const workspaceHost = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="workspace"]');
+			expect(chatHost).toBeTruthy();
+			expect(workspaceHost).toBeTruthy();
+			// chat width=520 => maxWidth=496, left=240+(520-496)/2=252, right=auto
+			expect(chatHost?.style.left).toBe("252px");
+			expect(chatHost?.style.right).toBe("auto");
+			expect(chatHost?.style.width).toBe("496px");
+			expect(chatHost?.style.top).toBe("50px");
+			// workspace width=600 => maxWidth=560, left=760+(600-560)/2=780, top=toolbar.bottom(80)+10=90
+			expect(workspaceHost?.style.left).toBe("780px");
+			expect(workspaceHost?.style.right).toBe("auto");
+			expect(workspaceHost?.style.width).toBe("560px");
+			expect(workspaceHost?.style.top).toBe("90px");
+		} finally {
+			chatPane.remove();
+			workspacePane.remove();
+		}
+	});
 });

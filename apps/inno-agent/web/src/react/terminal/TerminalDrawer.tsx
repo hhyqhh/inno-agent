@@ -21,6 +21,7 @@ import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import { appStore } from "../../stores/app-store.js";
+import { settingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
 import { btwStore } from "../../stores/btw-store.js";
@@ -281,6 +282,9 @@ export function TerminalDrawer() {
 				terminalStore.dockTab(tabId);
 				workspaceStore.setActiveSurface("terminal");
 				appStore.setWorkspaceMode("half");
+				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+					appStore.setWorkspaceMode("full");
+				}
 				return;
 			}
 			terminalStore.dockTab(tabId);

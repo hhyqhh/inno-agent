@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowUp, Check, CornerUpLeft, FileText, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowUp, Check, Copy, CornerUpLeft, FileText, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { appStore } from "../stores/app-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
@@ -46,21 +46,52 @@ import type { ChatTraceStep } from "../types/chat.js";
 // which had pointer/transform glitches in floating windows).
 const BTW_DRAG_MOVE_THRESHOLD = 5;
 
+function formatExchangeTime(iso?: string): string {
+	if (!iso) return "";
+	const timestamp = Date.parse(iso);
+	if (!Number.isFinite(timestamp)) return "";
+	const date = new Date(timestamp);
+	if (Number.isNaN(date.getTime())) return "";
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 function buildBtwTraceSteps(exchange: BtwExchange): ChatTraceStep[] {
 	const steps: ChatTraceStep[] = [];
 	const startedAtMs = exchange.startedAt ? Date.parse(exchange.startedAt) || Date.now() : Date.now();
-	if (exchange.status === "pending") {
-		steps.push({
-			id: `${exchange.id}-thinking`,
-			kind: "thinking",
-			title: "",
-			status: "running",
-			startedAt: startedAtMs,
-		});
-		return steps;
-	}
 	if (exchange.traceSteps?.length) {
 		steps.push(...exchange.traceSteps);
+	}
+	if (exchange.status === "pending") {
+		if (exchange.thinking) {
+			steps.push({
+				id: `${exchange.id}-thinking`,
+				kind: "thinking",
+				title: "",
+				text: exchange.thinking,
+				status: exchange.answer ? "completed" : "running",
+				startedAt: startedAtMs,
+			});
+		}
+		if (exchange.answer) {
+			steps.push({
+				id: `${exchange.id}-answer`,
+				kind: "answer",
+				title: "",
+				text: exchange.answer,
+				status: "running",
+				startedAt: startedAtMs,
+			});
+		}
+		if (!exchange.thinking && !exchange.answer) {
+			steps.push({
+				id: `${exchange.id}-thinking`,
+				kind: "thinking",
+				title: "",
+				status: "running",
+				startedAt: startedAtMs,
+			});
+		}
+		return steps;
 	}
 	if (exchange.thinking) {
 		steps.push({
@@ -179,6 +210,8 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	}, [modelState.models]);
 	const [bringingBackId, setBringingBackId] = useState<string | null>(null);
 	const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
+	const copyResetTimerRef = useRef<number | null>(null);
 	const [confirmingTabId, setConfirmingTabId] = useState<string | null>(null);
 	const [dockedMenuOpen, setDockedMenuOpen] = useState(false);
 	const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -203,8 +236,26 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (geometryFrameRef.current !== null && typeof window !== "undefined") {
 			window.cancelAnimationFrame(geometryFrameRef.current);
 		}
+		if (copyResetTimerRef.current !== null && typeof window !== "undefined") {
+			window.clearTimeout(copyResetTimerRef.current);
+		}
 		geometryFrameRef.current = null;
 	}, []);
+
+	const copyText = async (key: string, text: string) => {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedKey(key);
+			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				copyResetTimerRef.current = null;
+				setCopiedKey(null);
+			}, 1600);
+		} catch {
+			// Clipboard access can be denied by the browser; leave the action quiet.
+		}
+	};
 
 	useEffect(() => {
 		if (sessionId) void btwStore.setMainSession(sessionId);
@@ -309,7 +360,13 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!list || !btw.activeTab || !nearBottomRef.current) return;
 		list.scrollTop = list.scrollHeight;
 		btwStore.setScrollTop(sessionId ?? "", btw.activeTab.id, list.scrollTop);
-	}, [btw.activeTab?.id, btw.activeTab?.exchanges.length, btw.activeTab?.exchanges.at(-1)?.answer]);
+	}, [
+		btw.activeTab?.id,
+		btw.activeTab?.exchanges.length,
+		btw.activeTab?.exchanges.at(-1)?.answer,
+		btw.activeTab?.exchanges.at(-1)?.thinking,
+		btw.activeTab?.exchanges.at(-1)?.traceSteps?.length,
+	]);
 
 	// Keep the active tab fully visible in the strip: creating or switching to
 	// a tab beyond the scroll edge must not clip its label and close button.
@@ -359,6 +416,9 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				btwStore.dockFloatingTab(sessionId);
 				workspaceStore.setActiveSurface("btw");
 				appStore.setWorkspaceMode("half");
+				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+					appStore.setWorkspaceMode("full");
+				}
 				return;
 			}
 			btwStore.dockFloatingTab(sessionId);
@@ -484,6 +544,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			await workspaceStore.saveFile();
 			pushNotice({
 				id: "btw-save-note",
+				scope: "workspace",
 				tone: "success",
 				title: "已存为工作区笔记",
 				description: fileName,
@@ -492,6 +553,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		} catch (err) {
 			pushNotice({
 				id: "btw-save-note-error",
+				scope: isDocked ? "workspace" : "btw",
 				tone: "danger",
 				title: "保存笔记失败",
 				description: err instanceof Error ? err.message : "请稍后重试",
@@ -523,6 +585,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			.then(async () => {
 				pushNotice({
 					id: "btw-bring-back",
+					scope: isDocked ? "workspace" : "btw",
 					tone: "success",
 					title: "已带回主对话",
 					description: `已将「${excerpt}」的旁注问答同步至主对话上下文，后续提问可直接引用。`,
@@ -546,6 +609,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			.catch(() => {
 				pushNotice({
 					id: "btw-bring-back-error",
+					scope: isDocked ? "workspace" : "btw",
 					tone: "danger",
 					title: "带回主对话失败",
 					description: "同步到主对话时出现异常，请稍后重试。",
@@ -715,19 +779,45 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				) : null}
 				{activeTab.exchanges.map((exchange) => {
 					const traceSteps = buildBtwTraceSteps(exchange);
+					const questionCopyKey = `${exchange.id}:question`;
+					const answerCopyKey = `${exchange.id}:answer`;
+					const questionTime = formatExchangeTime(exchange.startedAt);
+					const answerTime = formatExchangeTime(exchange.finishedAt ?? exchange.startedAt);
+					const useTraceShell = exchange.status === "pending" || Boolean(exchange.thinking || exchange.traceSteps?.length);
 					return (
-						<div key={exchange.id} className="flex flex-col gap-3">
-							<div className={`max-w-[85%] self-end bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-[14px] leading-[1.65]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm leading-relaxed"}`}>
-								{exchange.question}
+						<div key={exchange.id} className="flex flex-col gap-5">
+							<div className="flex justify-end">
+								<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] max-md:max-w-[88%]" : "max-w-[85%]"}`}>
+									<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.65]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
+										{exchange.question}
+									</div>
+									<div className="inno-message-actions">
+										{questionTime ? (
+											<time dateTime={exchange.startedAt}>{questionTime}</time>
+										) : null}
+										<IconButton
+											size="xs"
+											className="inno-message-action"
+											title={copiedKey === questionCopyKey ? t("common.copied") : t("common.copy")}
+											aria-label={copiedKey === questionCopyKey ? t("common.copied") : t("common.copy")}
+											onClick={() => { void copyText(questionCopyKey, exchange.question); }}
+										>
+											{copiedKey === questionCopyKey ? <Check size={14} /> : <Copy size={14} />}
+										</IconButton>
+									</div>
+								</div>
 							</div>
-							<div className={`inno-assistant-message self-stretch ${isDocked ? "text-[14px] leading-[1.65]" : "text-sm"}`}>
+							<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[1.75]" : "text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
 								{exchange.status === "pending" ? (
-									<AgentTraceTimeline
-										steps={traceSteps}
-										isSending
-										startedAt={exchange.startedAt}
-										showText
-									/>
+									<div className="inno-trace-shell">
+										<AgentTraceTimeline
+											steps={traceSteps}
+											isSending
+											startedAt={exchange.startedAt}
+											showText
+											animateStreamingText
+										/>
+									</div>
 								) : exchange.status === "error" ? (
 									<span className="flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 text-[var(--inno-danger)]">
 										<span className="min-w-0 flex-1 text-xs">{t("btw.error", { message: exchange.error ?? "" })}</span>
@@ -742,14 +832,16 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 									</span>
 								) : (
 									<>
-										{exchange.thinking || exchange.traceSteps?.length ? (
-											<AgentTraceTimeline
-												steps={traceSteps}
-												startedAt={exchange.startedAt}
-												finishedAt={exchange.finishedAt}
-												showText
-												fallbackText={exchange.answer}
-											/>
+										{useTraceShell ? (
+											<div className="inno-trace-shell">
+												<AgentTraceTimeline
+													steps={traceSteps}
+													startedAt={exchange.startedAt}
+													finishedAt={exchange.finishedAt}
+													showText
+													fallbackText={exchange.answer}
+												/>
+											</div>
 										) : (
 											<MarkdownArtifact content={exchange.answer} />
 										)}
@@ -773,10 +865,37 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 												))}
 											</div>
 										) : null}
-										<div className="mt-2.5 flex flex-wrap items-center justify-start gap-2">
+										<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-[var(--inno-text-muted)]">
+											{exchange.answer.trim() ? (
+												<IconButton
+													size="xs"
+													className="inno-message-action"
+													title={copiedKey === answerCopyKey ? t("common.copied") : t("common.copy")}
+													aria-label={copiedKey === answerCopyKey ? t("common.copied") : t("common.copy")}
+													onClick={() => { void copyText(answerCopyKey, exchange.answer); }}
+												>
+													{copiedKey === answerCopyKey ? <Check size={14} /> : <Copy size={14} />}
+												</IconButton>
+											) : null}
+											{!pending ? (
+												<IconButton
+													size="xs"
+													className="inno-message-action"
+													title={t("chat.retryLast", "重新生成")}
+													aria-label={t("chat.retryLast", "重新生成")}
+													onClick={() => { if (sessionId) void btwStore.retry(sessionId, activeTab.id, exchange.id); }}
+												>
+													<RotateCcw size={14} />
+												</IconButton>
+											) : null}
+											{answerTime ? (
+												<time className="px-1 tabular-nums text-[var(--inno-text-subtle)]" dateTime={exchange.finishedAt ?? exchange.startedAt}>
+													{answerTime}
+												</time>
+											) : null}
 											{hasRealSession && sessionId !== GLOBAL_BTW_SESSION_ID ? (
 												exchange.broughtBack ? (
-													<span className="inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
+													<span className="inline-flex items-center gap-1 px-1.5 text-xs text-[var(--inno-text-subtle)]">
 														<Check size={13} aria-hidden="true" />
 														{t("btw.broughtBack")}
 													</span>
@@ -784,7 +903,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 													<Tooltip label={t("btw.bringBackHint")}>
 														<button
 															type="button"
-															className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
+															className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
 															disabled={bringingBackId !== null}
 															title={bringingBackId !== null ? t("btw.bringBackHint") : undefined}
 															onClick={() => bringBack(exchange)}
@@ -797,7 +916,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 											) : null}
 											<button
 												type="button"
-												className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
+												className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
 												disabled={savingNoteId !== null}
 												onClick={() => { void saveExchangeAsNote(exchange); }}
 											>
@@ -814,7 +933,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				</div>
 			</TabPanel>
 
-			<div className={`shrink-0 ${isDocked ? "px-6 pb-5 pt-1" : "px-3 pb-3 pt-1.5"}`}>
+			<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(12px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-3 pt-1.5"}`}>
 				{isDocked ? (
 					<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px]">
 						<textarea
@@ -859,18 +978,31 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 										}}
 									/>
 								) : null}
-								<Tooltip label={t("btw.send")}>
-									<button
-										type="button"
-										className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
-										aria-label={t("btw.send")}
-										disabled={!activeTab.draft.trim() || pending}
-										title={!activeTab.draft.trim() || pending ? t("btw.send") : undefined}
-										onClick={send}
-									>
-										{pending ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.2} />}
-									</button>
-								</Tooltip>
+								{pending ? (
+									<Tooltip label={t("btw.stop", "停止生成")}>
+										<button
+											type="button"
+											className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+											aria-label={t("btw.stop", "停止生成")}
+											onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+										>
+											<Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+										</button>
+									</Tooltip>
+								) : (
+									<Tooltip label={t("btw.send")}>
+										<button
+											type="button"
+											className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+											aria-label={t("btw.send")}
+											disabled={!activeTab.draft.trim()}
+											title={!activeTab.draft.trim() ? t("btw.send") : undefined}
+											onClick={send}
+										>
+											<ArrowUp size={16} strokeWidth={2.2} />
+										</button>
+									</Tooltip>
+								)}
 							</div>
 						</div>
 					</div>
@@ -885,18 +1017,31 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
 							onKeyDown={handleKeyDown}
 						/>
-						<Tooltip label={t("btw.send")}>
-							<button
-								type="button"
-								className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
-								aria-label={t("btw.send")}
-								disabled={!activeTab.draft.trim() || pending}
-								title={!activeTab.draft.trim() || pending ? t("btw.send") : undefined}
-								onClick={send}
-							>
-								{pending ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={15} strokeWidth={2.2} />}
-							</button>
-						</Tooltip>
+						{pending ? (
+							<Tooltip label={t("btw.stop", "停止生成")}>
+								<button
+									type="button"
+									className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+									aria-label={t("btw.stop", "停止生成")}
+									onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+								>
+									<Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+								</button>
+							</Tooltip>
+						) : (
+							<Tooltip label={t("btw.send")}>
+								<button
+									type="button"
+									className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+									aria-label={t("btw.send")}
+									disabled={!activeTab.draft.trim()}
+									title={!activeTab.draft.trim() ? t("btw.send") : undefined}
+									onClick={send}
+								>
+									<ArrowUp size={15} strokeWidth={2.2} />
+								</button>
+							</Tooltip>
+						)}
 					</div>
 				)}
 			</div>
@@ -1018,7 +1163,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--inno-surface-muted)] text-[var(--inno-accent)]">
 								<MessageCircleQuestion size={14} strokeWidth={1.85} aria-hidden="true" />
 							</span>
-							<span className="truncate text-[13px] font-medium text-[var(--inno-text)]">
+							<span className="truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">
 								{activeTab?.exchanges[0]?.question?.trim()
 									? (activeTab.exchanges[0].question.trim().length > 16
 										? `${activeTab.exchanges[0].question.trim().slice(0, 16)}…`

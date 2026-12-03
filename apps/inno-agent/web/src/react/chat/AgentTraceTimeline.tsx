@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
+import { settingsStore } from "../../stores/settings-store.js";
+import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Tooltip, useUITransition } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
@@ -218,7 +220,7 @@ function TraceRowSummaryContent({
 				/>
 			) : null}
 			{!inPreview && iconStatus ? (
-				<Tooltip label={statusLabel(step.status, t)}>
+				<Tooltip label={statusLabel(step.status, t)} tier="passive">
 					<span className={`inno-trace-status ${step.status}`}>{iconStatus}</span>
 				</Tooltip>
 			) : null}
@@ -528,6 +530,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const transition = useUITransition("modal");
 	const reducedMotion = useReducedMotion();
 	const { t } = useTranslation();
+	const taskProcessDisplay = useStoreSnapshot(
+		settingsStore,
+		() => settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
+	);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
 	const wasLiveRef = useRef(isSending);
@@ -687,11 +693,17 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	// step (even while live) so settling transitions the same collapsible from
 	// open=true to open=false and plays the smooth collapse animation instead of
 	// abruptly unmounting the rows above the prose.
+	const autoCollapseProcess = taskProcessDisplay !== "expanded";
 	const hasCollapsibleProcess = foldOriginalQuestionStatus || (settled && canCollapseProcess);
 	const collapseSettledProcess = foldOriginalQuestionStatus || (hasCollapsibleProcess
+		&& autoCollapseProcess
 		&& (!wasLiveRef.current || settlePhase === "header"));
 	const autoCollapseQuestions = !isSending && (!wasLiveRef.current || settlePhase === "header");
-	const processExpanded = !collapseSettledProcess || (processExpansionOverride ?? false);
+	const processExpanded = !hasCollapsibleProcess
+		? true
+		: processExpansionOverride !== null
+			? processExpansionOverride
+			: !collapseSettledProcess;
 	const workStatus = workStatusText(isSending, terminalState, visibleSteps, t, error, resumedQuestionTurn, questionCancelled);
 	const interruptedLabel = formatInterruptTime(interruptedAt);
 	const workStatusContent = (

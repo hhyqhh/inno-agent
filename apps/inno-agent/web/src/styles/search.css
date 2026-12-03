@@ -1,3 +1,25 @@
+/* Unified search: an in-page overlay in browsers and a focused surface in the
+   Electron search window. */
+.inno-search-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 250;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	border: 0;
+	background: transparent;
+	backdrop-filter: blur(3px);
+}
+
+.inno-search-overlay:not([open]) { display: none; }
+
 .inno-search-overlay::backdrop {
 	background: color-mix(in srgb, var(--inno-background) 65%, transparent);
 }
@@ -297,23 +319,6 @@
 	flex-shrink: 1;
 }
 
-@container (max-width: 400px) {
-	.inno-composer--conversation .inno-composer-toolbar {
-		flex-wrap: wrap;
-	}
-
-	.inno-composer--conversation .inno-composer-toolbar > div {
-		width: 100%;
-		min-width: 0;
-		justify-content: flex-start;
-		gap: 8px;
-	}
-
-	.inno-composer--conversation .inno-composer-toolbar > div:last-child {
-		justify-content: flex-end;
-	}
-}
-
 /* Keep the welcome subrow on a single line across narrow desktop widths by
    tightening spacing and letting workspace/model labels shrink with ellipsis
    before falling back to wrapping in very tight split panes. */
@@ -341,7 +346,53 @@
 	}
 }
 
-@container (max-width: 380px) {
+/* Compact composer widths (e.g. 480px desktop window -> ~396px composer):
+   collapse the permission trigger to an icon-only button so the toolbar and
+   welcome subrow stay on a single row with room for the model name. */
+@container (max-width: 460px) {
+	.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+		gap: 4px;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline {
+		width: 32px;
+		justify-content: center;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label {
+		display: none;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill {
+		width: 32px;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron {
+		display: none;
+	}
+}
+
+@container (max-width: 320px) {
+	.inno-composer--conversation .inno-composer-toolbar {
+		flex-wrap: wrap;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div {
+		width: 100%;
+		min-width: 0;
+		justify-content: flex-start;
+		gap: 8px;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div:last-child {
+		justify-content: flex-end;
+	}
+
 	.inno-composer-subrow {
 		flex-wrap: wrap;
 	}

@@ -11,7 +11,7 @@
 	white-space: nowrap;
 	min-height: 28px;
 	color: var(--inno-text-muted);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 	font-variant-numeric: tabular-nums;
 	opacity: 0;
@@ -124,7 +124,7 @@
 		border-radius: 6px;
 		background: var(--inno-surface);
 		color: var(--inno-text-muted);
-		font-size: 13px;
+		font-size: var(--inno-font-size-caption);
 		font-family: inherit;
 		touch-action: manipulation;
 	}
@@ -228,7 +228,7 @@
 	display: flex;
 	flex-direction: column;
 	border: 1px solid var(--inno-border);
-	border-radius: 28px;
+	border-radius: 24px;
 	background: var(--inno-surface);
 	box-shadow: var(--inno-shadow-composer);
 	transition: border-color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
@@ -269,12 +269,12 @@
 	border-radius: 999px;
 	background: var(--inno-surface);
 	padding: 0 12px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 	text-align: left;
 	color: var(--inno-text);
-	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 5%, transparent);
 	cursor: pointer;
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
 }
@@ -316,14 +316,14 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	margin-left: 6px;
+	margin-left: 0;
 	min-height: 32px;
-	padding: 4px 8px;
+	padding: 4px 10px;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 999px;
 	background: transparent;
 	color: var(--inno-text-muted);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 	cursor: pointer;
@@ -377,6 +377,7 @@
 	height: 30px;
 	min-height: 30px;
 	align-items: center;
+	border-radius: 999px;
 }
 
 .inno-upload-chip.is-dragging {
@@ -496,8 +497,7 @@
 
 .inno-composer-model-trigger {
 	border: 0;
-	/* Keep the compact selector visibly rectangular instead of pill-shaped. */
-	border-radius: 6px;
+	border-radius: 999px;
 	background: transparent;
 	color: var(--inno-text-muted);
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
@@ -510,11 +510,13 @@
 }
 
 /* Model panel: wide enough for the thinking slider under the list. Only the
-   list scrolls, so the slider and the manage entry stay in place. */
+   list scrolls, so the slider and the manage entry stay in place.
+   Bind max-height to Radix's available height so a short viewport shrinks the
+   scrollable list instead of clipping the popover past the top window edge. */
 .inno-composer-model-menu {
 	display: flex;
 	width: min(288px, calc(100vw - 24px));
-	max-height: min(420px, calc(100dvh - 24px));
+	max-height: min(420px, var(--radix-popover-content-available-height, 420px), calc(100dvh - 24px));
 	flex-direction: column;
 	padding: 6px;
 	overflow: hidden;
@@ -534,7 +536,7 @@
 	min-height: 34px;
 	padding: 6px 10px;
 	gap: 9px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
@@ -574,11 +576,15 @@
 	color: var(--inno-text-muted);
 }
 
-.inno-composer-model-separator {
+/* Override .inno-ui-separator[data-orientation="horizontal"]'s width: 100%
+   (imported later in ui-overlays.css) so horizontal margins inset both sides evenly. */
+.inno-ui-separator.inno-composer-model-separator[data-orientation="horizontal"] {
+	width: auto;
 	margin: 4px 4px;
 }
 
 .inno-composer-thinking-collapse {
+	flex: 0 0 auto;
 	overflow: hidden;
 }
 
@@ -602,7 +608,7 @@
 
 .inno-composer-thinking-value {
 	color: var(--inno-text);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-medium);
 }
 
@@ -621,11 +627,12 @@
 }
 
 .inno-composer-model-manage {
+	flex: 0 0 auto;
 	min-height: 34px;
 	padding: 6px 10px;
 	gap: 9px;
 	color: var(--inno-text);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
@@ -650,7 +657,123 @@
 	min-height: 32px;
 	padding: 7px 8px;
 	border-radius: 6px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
+}
+
+/* Full-width composer action menu (`+`, `@`, `$`), matching the composer card width. */
+.inno-ui-popover-content.inno-composer-action-menu {
+	width: var(--radix-popover-trigger-width);
+	max-width: var(--radix-popover-content-available-width);
+	max-height: min(28rem, var(--radix-popover-content-available-height));
+	padding: 0;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+.inno-composer-action-list {
+	min-height: 0;
+	flex: 1 1 auto;
+	max-height: 24rem;
+	overflow-y: auto;
+	padding: 8px;
+}
+
+.inno-composer-action-section + .inno-composer-action-section {
+	margin-top: 6px;
+}
+
+.inno-composer-action-heading {
+	padding: 6px 10px 4px;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 16px;
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-option {
+	min-height: 36px;
+	padding: 6px 10px;
+	gap: 10px;
+	border-radius: 8px;
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 20px;
+}
+
+.inno-composer-action-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	color: var(--inno-text-muted);
+}
+
+.inno-composer-action-title {
+	flex-shrink: 0;
+	max-width: 55%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+	color: var(--inno-text);
+}
+
+.inno-composer-action-desc {
+	min-width: 0;
+	flex: 1 1 auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-empty {
+	padding: 8px 10px;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+}
+
+.inno-composer-action-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	padding: 10px 14px;
+	border-top: 1px solid var(--inno-border);
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 18px;
+	color: var(--inno-text-muted);
+	user-select: none;
+}
+
+.inno-composer-action-hint-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.inno-composer-action-hint-note {
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-kbd {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 6px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+	font-family: inherit;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 1;
 }
 
 
@@ -669,7 +792,7 @@
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--inno-accent) 9%, transparent);
 	color: var(--inno-accent);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 	line-height: 1;
 	letter-spacing: 0.04em;
@@ -683,7 +806,7 @@
 
 .inno-smart-beta--settings {
 	margin-left: 6px;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 }
 

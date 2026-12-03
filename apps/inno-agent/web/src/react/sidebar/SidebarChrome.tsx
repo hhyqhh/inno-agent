@@ -58,7 +58,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 				>
 					<span className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[10px] font-semibold text-[var(--inno-text)]">IA</span>
 					{!compact ? <>
-						<span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--inno-text)]">Inno Agent</span>
+						<span className="min-w-0 flex-1 truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">Inno Agent</span>
 						<SettingsIcon size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
 					</> : null}
 				</Button>

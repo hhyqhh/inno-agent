@@ -195,10 +195,10 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 						)}
 						<FileName name={file.fileName} className="min-w-0 max-w-[220px] flex-1 text-[var(--inno-text)]" />
 						{file.source === "workspace" ? (
-							<span className="text-[10px] text-[var(--inno-text-subtle)]">{t("chat.smartInput.sourceWorkspace", "工作区")}</span>
+							<span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{t("chat.smartInput.sourceWorkspace", "工作区")}</span>
 						) : failed ? (
 							<span className="flex items-center gap-0.5">
-								<span className="text-[10px] text-[var(--inno-danger)]">{t("chat.smartInput.uploadFailed", "失败")}</span>
+								<span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-danger)]">{t("chat.smartInput.uploadFailed", "失败")}</span>
 								{onRetry ? (
 									<Tooltip label={t("chat.smartInput.retryUpload", "重试上传（随下次发送）")}>
 										<button
@@ -212,7 +212,7 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 								) : null}
 							</span>
 						) : (
-							<span className="text-[10px] text-[var(--inno-text-subtle)]">{t("chat.smartInput.sourceUpload", "本地")}</span>
+							<span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{t("chat.smartInput.sourceUpload", "本地")}</span>
 						)}
 						<Tooltip label={t("chat.removeUpload")}>
 							<button

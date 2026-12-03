@@ -7,12 +7,13 @@ import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	IconButton,
-	Skeleton,
+	LearnerBodySkeleton,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { formatDate, isReviewDue, splitProfileSummary } from "./learner/profile-utils.js";
 import { LearnerKpiStrip, TodayFocusCard, type LearnerKpiAction } from "./learner/OverviewStrip.js";
@@ -121,9 +122,8 @@ export function LearnerProfilePanel() {
 								onClick={() => setActiveTab("today")}
 								className={workbenchPageTabClass(activeTab === "today")}
 							>
-								{todayTaskCount > 0
-									? `${t("profile.tabs.today")} ${todayTaskCount}`
-									: t("profile.tabs.today")}
+								<span>{t("profile.tabs.today")}</span>
+								<WorkbenchPageTabCount count={todayTaskCount} />
 							</button>
 							<button
 								id="learner-tab-profile"
@@ -134,9 +134,8 @@ export function LearnerProfilePanel() {
 								onClick={() => setActiveTab("profile")}
 								className={workbenchPageTabClass(activeTab === "profile")}
 							>
-								{profile && profile.knowledge_states.length > 0
-									? `${t("profile.tabs.profile")} ${profile.knowledge_states.length}`
-									: t("profile.tabs.profile")}
+								<span>{t("profile.tabs.profile")}</span>
+								<WorkbenchPageTabCount count={profile?.knowledge_states.length} />
 							</button>
 						</div>
 						{profile ? (
@@ -185,31 +184,7 @@ export function LearnerProfilePanel() {
 					</div>
 				</header>
 
-				{state.isLoading && !profile ? (
-					<div className="space-y-5" role="status" aria-busy="true">
-						<div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:grid-cols-4">
-							{Array.from({ length: 4 }).map((_, index) => (
-								<div key={index} className="space-y-2">
-									<Skeleton className="h-3 w-20" />
-									<Skeleton className="h-6 w-16" />
-									<Skeleton className="h-3 w-24" />
-								</div>
-							))}
-						</div>
-						<div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-							<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:col-span-7">
-								<Skeleton className="h-4 w-28" />
-								<Skeleton className="h-14 w-full rounded-lg" />
-								<Skeleton className="h-14 w-full rounded-lg" />
-							</div>
-							<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:col-span-5">
-								<Skeleton className="h-4 w-24" />
-								<Skeleton className="h-10 w-full rounded-lg" />
-								<Skeleton className="h-10 w-5/6 rounded-lg" />
-							</div>
-						</div>
-					</div>
-				) : null}
+				{state.isLoading && !profile ? <LearnerBodySkeleton /> : null}
 
 				{state.error ? (
 					<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-sm text-[var(--inno-danger)]">

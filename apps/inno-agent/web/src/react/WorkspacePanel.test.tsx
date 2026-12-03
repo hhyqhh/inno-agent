@@ -10,6 +10,7 @@ import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { appStore } from "../stores/app-store.js";
+import { settingsStore } from "../stores/settings-store.js";
 import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -498,6 +499,28 @@ describe("Workspace drag to fullscreen", () => {
 		expect(capacity).toHaveBeenCalledExactlyOnceWith("left");
 		resizePointer(window, "pointerup", edge - 24);
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
+	});
+
+	it("skips window expansion capacity and stays within split bounds when narrowWindowPanelMode is direct", async () => {
+		const previousSettings = settingsStore.settings;
+		const previousInnerWidth = window.innerWidth;
+		Object.defineProperty(window, "innerWidth", { value: 1100, configurable: true });
+		settingsStore.settings = { ui: { narrowWindowPanelMode: "direct" } } as typeof settingsStore.settings;
+		try {
+			const capacity = vi.fn().mockResolvedValue(200);
+			vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: capacity });
+			const { edge, layout, onModeChange } = startDrag();
+			await act(async () => { await Promise.resolve(); });
+			expect(capacity).not.toHaveBeenCalled();
+			resizePointer(window, "pointermove", edge - 24);
+			await flushFrame();
+			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(false);
+			resizePointer(window, "pointerup", edge - 24);
+			expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
+		} finally {
+			settingsStore.settings = previousSettings;
+			Object.defineProperty(window, "innerWidth", { value: previousInnerWidth, configurable: true });
+		}
 	});
 
 	it.each(["light", "dark"])("keeps the toolbar attached to the preview edge across deferred resizing and reversal (%s)", async (theme) => {

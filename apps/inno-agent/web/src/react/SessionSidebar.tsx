@@ -114,6 +114,8 @@ export function startNewChat(): void {
 
 interface SessionSidebarProps {
 	collapsed: boolean;
+	overlayOpen?: boolean;
+	onDismissOverlay?: () => void;
 	isDesktopWindow: boolean;
 	workbenchSidebar?: boolean;
 	onExpandSidebar?: () => void;
@@ -139,7 +141,7 @@ function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
 	return <div ref={ref} className={className}>{children(disabled ? undefined : handleRef)}</div>;
 }
 
-export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = isDesktopWindow, onExpandSidebar, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
+export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverlay, isDesktopWindow, workbenchSidebar = isDesktopWindow, onExpandSidebar, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
 	const uiTransition = useUITransition();
 	const panelTransition = useUITransition("modal");
 	const dndManager = useDragDropManager();
@@ -287,16 +289,20 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 	const preview = useSidebarPreview(sidebarPreviewEnabled, keepPreviewForFocus, undefined, previewOpenDelay);
 	const chatPreviewOpen = preview.previewOpen && previewSource === "chat" && canPreviewChat;
 	const notebookPreviewOpen = preview.previewOpen && previewSource === "notebook" && canPreviewNotebook;
-	const railExpanded = page === "chat" || chatPreviewOpen || holdRailExpanded;
+	const chatOverlayOpen = overlayOpen && workbenchSidebar && page === "chat";
+	const notebookOverlayOpen = overlayOpen && workbenchSidebar && page === "notebook";
+	const railExpanded = page === "chat" || chatPreviewOpen || chatOverlayOpen || holdRailExpanded;
 	// Page-only checks left collapsed chat previews locked to the committed panel.
 	// Both preview entry points use a temporary view without changing that selection.
-	const visibleSidebarView: SidebarView = chatPreviewOpen ? previewView : sidebarView;
-	const chatPanelVisible = ((!collapsed || isCollapsing) && page === "chat") || chatPreviewOpen;
+	const visibleSidebarView: SidebarView = chatPreviewOpen && !chatOverlayOpen ? previewView : sidebarView;
+	const chatPanelVisible = ((!collapsed || isCollapsing) && page === "chat") || chatPreviewOpen || chatOverlayOpen;
 	const chatPanelPreview = chatPreviewOpen
+		|| chatOverlayOpen
 		|| page !== "chat"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
-	const notebookPanelVisible = ((!collapsed || isCollapsing) && page === "notebook") || notebookPreviewOpen;
+	const notebookPanelVisible = ((!collapsed || isCollapsing) && page === "notebook") || notebookPreviewOpen || notebookOverlayOpen;
 	const notebookPanelPreview = notebookPreviewOpen
+		|| notebookOverlayOpen
 		|| page !== "notebook"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
 	const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
@@ -951,11 +957,12 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 			setHoldRailExpanded(false);
 		}
 		if (destination !== "chat") preview.closePreview();
+		if (destination !== page) onDismissOverlay?.();
 		appStore.setPage(destination);
 		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
-	}, [workbenchSidebar, preview.closePreview, railExpanded]);
+	}, [workbenchSidebar, preview.closePreview, railExpanded, page, onDismissOverlay]);
 	const selectSidebarView = useCallback((view: SidebarView) => {
 		setSidebarView(view);
 		setPreviewView(view);
@@ -971,8 +978,9 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 		setPreviewView("messages");
 		setPreviewSource("chat");
 		preview.closePreview();
+		onDismissOverlay?.();
 		startNewChat();
-	}, [preview.closePreview]);
+	}, [onDismissOverlay, preview.closePreview]);
 	const previewSidebarView = useCallback((view: SidebarView) => {
 		setPreviewView(view);
 		setPreviewSource("chat");
@@ -985,12 +993,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 		} else if (collapsed) {
 			preview.closePreview();
 		}
-	}, [collapsed, page, preview.closePreview]);
+		onDismissOverlay?.();
+	}, [collapsed, onDismissOverlay, page, preview.closePreview]);
 	const openSidebarFile = useCallback((minimumWidth: number) => {
 		setSidebarView("files");
 		navigateTo("chat");
+		onDismissOverlay?.();
 		return onPreviewFile(minimumWidth);
-	}, [navigateTo, onPreviewFile]);
+	}, [navigateTo, onDismissOverlay, onPreviewFile]);
 
 	const togglePinned = useCallback((id: string) => {
 		setPinnedSessionIds((current) => {
@@ -1017,7 +1027,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
-	}, [workbenchSidebar]);
+		onDismissOverlay?.();
+	}, [onDismissOverlay, workbenchSidebar]);
 
 	// Open a session without auto-opening the right file panel or collapsing
 	// the desktop session sidebar at narrow window widths.
@@ -1027,9 +1038,12 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 		if (!workbenchSidebar) {
 			appStore.setSidebarCollapsed(true);
 		}
-		if (!isDesktopWindow && appStore.workspaceMode === "full") workspaceStore.setActiveSurface("conversation");
+		if ((!isDesktopWindow || overlayOpen) && appStore.workspaceMode === "full") {
+			workspaceStore.setActiveSurface("conversation");
+		}
+		onDismissOverlay?.();
 		void sessionsStore.openSession(session.id);
-	}, [isDesktopWindow, workbenchSidebar]);
+	}, [isDesktopWindow, onDismissOverlay, overlayOpen, workbenchSidebar]);
 
 	const saveName = useCallback(
 		(id: string) => {
@@ -1429,7 +1443,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 	const compactNewChatSectionSpacing = workbenchSidebar;
 	const projectSection = (
 			<section aria-label={t("sidebar.projects")}>
-			<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+			<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 				<button
 					type="button"
 					className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
@@ -1571,7 +1585,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 					onClick={startNewChat}
 				/>
 				{!workbenchSidebar ? <>
-					<div className="px-3.5 pb-1 pt-3 text-[11px] text-[var(--inno-text-subtle)]">{t("nav.workbench")}</div>
+					<div className="px-3.5 pb-1 pt-3 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("nav.workbench")}</div>
 					<NavItem icon={<NotebookText size={16} strokeWidth={1.85} />} label={t("nav.notebook")} active={page === "notebook"} onClick={() => navigateTo("notebook")} />
 					<NavItem icon={<WandSparkles size={16} strokeWidth={1.85} />} label={t("nav.skills")} active={page === "skills"} onClick={() => navigateTo("skills")} />
 					<NavItem icon={<Puzzle size={16} strokeWidth={1.85} />} label={t("nav.plugins")} active={page === "plugins"} onClick={() => navigateTo("plugins")} />
@@ -1600,7 +1614,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 							{([
 								pinnedGroups.length > 0 ? (
 									<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+										<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 											<button
 												type="button"
 												className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
@@ -1634,7 +1648,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 								) : null,
 								<Fragment key="projects">{projectSection}</Fragment>,
 								<section key="recent" aria-label={t("sidebar.recent")}>
-									<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+									<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 										{recentSessions.length > 0 ? (
 											<button
 												type="button"
@@ -1682,7 +1696,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 								</section>,
 								groups.some((group) => group.section === "channels") ? (
 									<section key="channels" aria-label={t("sidebar.channels")}>
-										<div className="flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+										<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
 											<span className="text-sm">{t("sidebar.channels")}</span>
 										</div>
 										<div className="mt-0.5">
@@ -1802,7 +1816,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 						onDoubleClick={() => {
 							if (collapsed) {
 								preview.closePreview();
-								appStore.setSidebarCollapsed(false);
+								if (onExpandSidebar) onExpandSidebar();
+								else appStore.setSidebarCollapsed(false);
 							}
 						}}
 					>
@@ -1867,7 +1882,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 								onDoubleClick={destination === "notebook" ? () => {
 									if (collapsed) {
 										preview.closePreview();
-										appStore.setSidebarCollapsed(false);
+										if (onExpandSidebar) onExpandSidebar();
+										else appStore.setSidebarCollapsed(false);
 									}
 								} : undefined}
 							>
@@ -1890,7 +1906,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 					isPreview={chatPanelPreview}
 					isImmediateDismiss={isImmediateSidebarDismiss && page !== "chat"}
 					isCollapsing={isCollapsing && page === "chat"}
-					isCollapseSettled={suppressSidebarFade && collapsed && page === "chat" && !isCollapsing && !chatPreviewOpen}
+					isCollapseSettled={suppressSidebarFade && collapsed && page === "chat" && !isCollapsing && !chatPreviewOpen && !chatOverlayOpen}
 					isExpanding={isExpanding && page === "chat"}
 					visible={chatPanelVisible}
 					onCollapseTransitionEnd={handleCollapseTransitionEnd}
@@ -1928,7 +1944,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 						isPreview={notebookPanelPreview}
 						isImmediateDismiss={isImmediateSidebarDismiss && page !== "notebook"}
 						isCollapsing={isCollapsing && page === "notebook"}
-						isCollapseSettled={suppressSidebarFade && collapsed && page === "notebook" && !isCollapsing && !notebookPreviewOpen}
+						isCollapseSettled={suppressSidebarFade && collapsed && page === "notebook" && !isCollapsing && !notebookPreviewOpen && !notebookOverlayOpen}
 						isExpanding={isExpanding && page === "notebook"}
 						visible={notebookPanelVisible}
 						onCollapseTransitionEnd={handleCollapseTransitionEnd}
@@ -1965,7 +1981,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, workbenchSidebar = 
 					id="session-sidebar"
 					className={`inno-desktop-sidebar${collapsed ? " is-collapsed" : " is-expanded"}`}
 					onPointerLeave={schedulePreviewPointerClose}
-					onKeyDown={(event) => preview.handleKeyDown(event.nativeEvent)}
+					onKeyDown={(event) => {
+						if (event.key === "Escape" && !event.defaultPrevented && overlayOpen) {
+							event.preventDefault();
+							onDismissOverlay?.();
+							return;
+						}
+						preview.handleKeyDown(event.nativeEvent);
+					}}
 				>
 					{desktopRail}
 					{sidebarPreview}

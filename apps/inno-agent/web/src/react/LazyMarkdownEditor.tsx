@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { themeStore } from "../stores/theme-store.js";
 import { useStoreSnapshot } from "./hooks.js";
+import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyMarkdownEditorProps {
 	value: string;
@@ -17,11 +18,7 @@ const MarkdownEditor = lazy(async () => {
 });
 
 function MarkdownEditorFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-surface)] text-xs text-[var(--inno-text-muted)]">
-			Loading editor...
-		</div>
-	);
+	return <EditorContentSkeleton />;
 }
 
 export function LazyMarkdownEditor({ value, onChange }: LazyMarkdownEditorProps) {

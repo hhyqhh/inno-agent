@@ -6,6 +6,7 @@ export * from "./Dialog.js";
 export * from "./FormControls.js";
 export * from "./Menu.js";
 export * from "./NoticeHost.js";
+export * from "./PageSkeletons.js";
 export * from "./Popover.js";
 export * from "./PopoverSurface.js";
 export * from "./PromptHost.js";

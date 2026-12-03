@@ -1,6 +1,6 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { Slot } from "./types.js";
-import { agentRule, normalizeAgentCommand } from "./rules.js";
+import { agentRule, normalizeAgentCommand, sessionRule } from "./rules.js";
 
 export const SMART_BUBBLE_CLIPBOARD_TYPE = "application/x-inno-agent-smart-bubble";
 export const SMART_BUBBLE_CLIPBOARD_VERSION = 1;
@@ -19,9 +19,10 @@ export interface SmartBubbleClipboardBubble {
 	word: string;
 	rule: SmartInputRule;
 	files: SmartBubbleClipboardFile[];
-	/** Agent command bubbles carry their command instead of file bindings. */
-	bubbleType?: "file" | "agent";
+	/** Agent command / session reference bubbles carry metadata instead of file bindings. */
+	bubbleType?: "file" | "agent" | "session";
 	agentCommand?: string;
+	sessionRef?: { id: string; name: string };
 }
 
 export interface SmartBubbleClipboardPayload {
@@ -39,6 +40,51 @@ export interface SmartBubbleClipboardPayload {
  */
 let smartBubbleClipboardSequence = 0;
 const smartBubbleClipboardFiles = new Map<string, Map<string, File>>();
+let lastCopiedSmartClipboard: { fallbackText: string; raw: string } | null = null;
+
+export function rememberLastClipboardPayload(fallbackText: string, raw: string): void {
+	lastCopiedSmartClipboard = { fallbackText, raw };
+}
+
+/**
+ * Extract the smart-bubble JSON payload from a paste event.
+ * Custom MIME types (`application/x-*`) are stripped by some OS clipboards
+ * (notably macOS / Electron), so we also carry the payload inside standard
+ * `text/html` and fall back to the in-page last-copied record when `text/plain`
+ * matches verbatim.
+ */
+export function extractClipboardPayloadRaw(clipboardData: DataTransfer | null | undefined): string | null {
+	if (!clipboardData) return null;
+	const direct = clipboardData.getData(SMART_BUBBLE_CLIPBOARD_TYPE);
+	if (direct) return direct;
+
+	const html = clipboardData.getData("text/html");
+	if (html) {
+		const match = html.match(/data-inno-smart-bubble="([^"]+)"/);
+		if (match?.[1]) {
+			return match[1]
+				.replace(/&quot;/g, '"')
+				.replace(/&lt;/g, "<")
+				.replace(/&gt;/g, ">")
+				.replace(/&amp;/g, "&");
+		}
+	}
+
+	const plain = clipboardData.getData("text/plain");
+	if (plain && lastCopiedSmartClipboard && plain === lastCopiedSmartClipboard.fallbackText) {
+		return lastCopiedSmartClipboard.raw;
+	}
+	return null;
+}
+
+export function encodeClipboardPayloadHtml(fallbackText: string, raw: string): string {
+	const escapeAttr = (value: string) => value
+		.replace(/&/g, "&amp;")
+		.replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;");
+	return `<span data-inno-smart-bubble="${escapeAttr(raw)}">${escapeAttr(fallbackText)}</span>`;
+}
 
 export function nextClipboardId(): string {
 	return `smart-bubble-${Date.now()}-${smartBubbleClipboardSequence++}`;
@@ -72,27 +118,33 @@ export function buildClipboardPayload(
 ): SmartBubbleClipboardPayload | null {
 	const selectedStart = Math.max(0, Math.min(value.length, Math.min(selectionStart, selectionEnd)));
 	const selectedEnd = Math.max(0, Math.min(value.length, Math.max(selectionStart, selectionEnd)));
+	// Treat bubble tokens atomically: any selection that overlaps a token
+	// (including partial NBSP padding) copies the whole bubble cleanly.
 	const ranges = tokenRanges
-		.filter(([start, end]) => start >= selectedStart && end <= selectedEnd)
+		.filter(([start, end]) => end > selectedStart && start < selectedEnd)
 		.sort(([a], [b]) => a - b);
 	if (ranges.length === 0) return null;
 
+	const effectiveStart = Math.min(selectedStart, ranges[0]![0]);
+	const effectiveEnd = Math.max(selectedEnd, ranges[ranges.length - 1]![1]);
 	const clipboardId = nextClipboardId();
 	const cachedFiles = new Map<string, File>();
 	const bubbles: SmartBubbleClipboardBubble[] = [];
 	let text = "";
-	let cursor = selectedStart;
+	let cursor = effectiveStart;
 	let cacheIndex = 0;
 	for (const [start, end, slotId] of ranges) {
 		const slot = slots.find((entry) => entry.id === slotId);
 		if (!slot) continue;
 		text += value.slice(cursor, start);
 		const isAgent = slot.bubbleType === "agent";
+		const isSession = slot.bubbleType === "session";
 		const command = isAgent ? normalizeAgentCommand(slot.agentCommand ?? slot.word) : null;
 		if (isAgent && (!command || /\s/.test(command))) continue;
+		if (isSession && (!slot.sessionRef?.id || !slot.sessionRef?.name)) continue;
 		const bubbleStart = text.length;
 		text += slot.word;
-		const files = isAgent ? [] : slot.files.map((file) => {
+		const files = (isAgent || isSession) ? [] : slot.files.map((file) => {
 			const isWorkspace = file.state === "workspace";
 			const cacheKey = !isWorkspace && file.file ? String(cacheIndex++) : undefined;
 			if (cacheKey && file.file) cachedFiles.set(cacheKey, file.file);
@@ -110,10 +162,11 @@ export function buildClipboardPayload(
 			rule: slot.rule,
 			files,
 			...(isAgent ? { bubbleType: "agent" as const, agentCommand: command! } : {}),
+			...(isSession ? { bubbleType: "session" as const, sessionRef: { id: slot.sessionRef!.id, name: slot.sessionRef!.name } } : {}),
 		});
 		cursor = end;
 	}
-	text += value.slice(cursor, selectedEnd);
+	text += value.slice(cursor, effectiveEnd);
 	if (bubbles.length === 0) return null;
 
 	rememberClipboardFiles(clipboardId, cachedFiles);
@@ -144,14 +197,31 @@ export function parseClipboardPayload(
 				if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return null;
 				const word = bubble.word;
 				if (typeof word !== "string" || !word || text.slice(start, end) !== word) return null;
-				const bubbleType = bubble.bubbleType === "agent" ? "agent" : "file";
+				const bubbleType = bubble.bubbleType === "agent"
+					? "agent"
+					: bubble.bubbleType === "session"
+						? "session"
+						: "file";
 				const command = bubbleType === "agent"
 					? normalizeAgentCommand(typeof bubble.agentCommand === "string" ? bubble.agentCommand : word)
 					: null;
 				if (bubbleType === "agent" && (!options.allowAgentBubbles || !command || /\s/.test(command) || word !== `/${command}`)) return null;
-				const rule = bubbleType === "agent" ? agentRule(command!) : resolveRule(bubble.rule, word);
+				const sessionRef = bubbleType === "session"
+					&& bubble.sessionRef
+					&& typeof bubble.sessionRef.id === "string"
+					&& typeof bubble.sessionRef.name === "string"
+					&& bubble.sessionRef.id
+					&& bubble.sessionRef.name
+					? { id: bubble.sessionRef.id, name: bubble.sessionRef.name }
+					: null;
+				if (bubbleType === "session" && !sessionRef) return null;
+				const rule = bubbleType === "agent"
+					? agentRule(command!)
+					: bubbleType === "session"
+						? sessionRule(sessionRef!.id, word)
+						: resolveRule(bubble.rule, word);
 				if (!rule) return null;
-				const files = bubbleType === "agent" ? [] : Array.isArray(bubble.files)
+				const files = (bubbleType === "agent" || bubbleType === "session") ? [] : Array.isArray(bubble.files)
 					? bubble.files.flatMap((rawFile) => {
 						if (!rawFile || typeof rawFile !== "object") return [];
 						const file = rawFile as Partial<SmartBubbleClipboardFile>;
@@ -171,6 +241,7 @@ export function parseClipboardPayload(
 					rule,
 					files,
 					...(bubbleType === "agent" ? { bubbleType: "agent" as const, agentCommand: command! } : {}),
+					...(bubbleType === "session" ? { bubbleType: "session" as const, sessionRef: sessionRef! } : {}),
 				};
 			})
 			.filter((bubble): bubble is SmartBubbleClipboardBubble => bubble !== null)

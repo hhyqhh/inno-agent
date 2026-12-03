@@ -162,7 +162,7 @@ export function Tabs<Value extends string>({
 						) : null}
 					</button>
 				);
-				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title}>{trigger}</Tooltip> : trigger;
+				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title} tier="info">{trigger}</Tooltip> : trigger;
 			})}
 		</div>
 	);
@@ -191,6 +191,9 @@ export const TabPanel = forwardRef<HTMLDivElement, TabPanelProps>(function TabPa
 
 export type SegmentedControlProps<Value extends string> = SelectableControlProps<Value> & {
 	variant?: "default" | "toolbar" | "rail";
+	shape?: "default" | "pill";
+	size?: "default" | "compact";
+	disabled?: boolean;
 	orientation?: "horizontal" | "vertical";
 	/** Rail only: keep trailing options mounted while collapsing to the first. */
 	collapsed?: boolean;
@@ -209,6 +212,9 @@ export function SegmentedControl<Value extends string>({
 	items,
 	ariaLabel,
 	variant = "default",
+	shape = "default",
+	size = "default",
+	disabled = false,
 	orientation = "horizontal",
 	collapsed = false,
 	onValuePreview,
@@ -249,8 +255,8 @@ export function SegmentedControl<Value extends string>({
 	// Removing the file option on hover close cut off its fade before the rail
 	// finished shrinking. Keep its node, but exclude it from all interaction.
 	const visibleItems = variant === "rail" && collapsed ? items.slice(0, 1) : items;
-	const selectedIndex = visibleItems.findIndex((item) => item.value === value && !item.disabled);
-	const firstEnabledIndex = visibleItems.findIndex((item) => !item.disabled);
+	const selectedIndex = visibleItems.findIndex((item) => item.value === value && (disabled || !item.disabled));
+	const firstEnabledIndex = disabled ? -1 : visibleItems.findIndex((item) => !item.disabled);
 
 	// Measure the active option so CSS can glide the pill thumb smoothly on default horizontal controls.
 	useLayoutEffect(() => {
@@ -284,10 +290,11 @@ export function SegmentedControl<Value extends string>({
 			role="radiogroup"
 			aria-label={ariaLabel}
 			aria-orientation={orientation}
+			aria-disabled={disabled || undefined}
 			data-option-count={visibleItems.length}
 			data-selected-index={selectedIndex}
 			data-has-thumb={thumb ? "true" : undefined}
-			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${className ? ` ${className}` : ""}`}
+			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${shape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{thumb ? (
 				<span
@@ -311,9 +318,9 @@ export function SegmentedControl<Value extends string>({
 						aria-label={item.ariaLabel}
 						aria-hidden={collapsedOption || undefined}
 						inert={collapsedOption || undefined}
-						tabIndex={!collapsedOption && (selected || (selectedIndex < 0 && index === firstEnabledIndex)) ? 0 : -1}
-						disabled={item.disabled || collapsedOption}
-						title={item.disabled ? item.title : undefined}
+						tabIndex={!disabled && !collapsedOption && (selected || (selectedIndex < 0 && index === firstEnabledIndex)) ? 0 : -1}
+						disabled={disabled || item.disabled || collapsedOption}
+						title={disabled || item.disabled ? item.title : undefined}
 						data-long-press-hint={isLongPressHint ? "true" : undefined}
 						className="inno-ui-segmented-control__option"
 						onPointerEnter={() => { if (!collapsedOption) onValuePreview?.(item.value); }}
@@ -338,6 +345,7 @@ export function SegmentedControl<Value extends string>({
 						onPointerLeave={clearLongPress}
 						onPointerCancel={clearLongPress}
 						onClick={(event) => {
+							if (disabled || item.disabled) return;
 							if (suppressClickValueRef.current === item.value) {
 								suppressClickValueRef.current = null;
 								event.preventDefault();
@@ -345,7 +353,10 @@ export function SegmentedControl<Value extends string>({
 							}
 							onValueChange(item.value);
 						}}
-						onKeyDown={(event) => moveToNextEnabled(event, visibleItems, index, buttons, onValueChange)}
+						onKeyDown={(event) => {
+							if (disabled) return;
+							moveToNextEnabled(event, visibleItems, index, buttons, onValueChange);
+						}}
 					>
 						{item.longPressLabel ? (
 							<span
@@ -368,7 +379,7 @@ export function SegmentedControl<Value extends string>({
 							? false
 							: undefined;
 				return tooltipLabel && !item.disabled ? (
-					<Tooltip key={item.value} label={tooltipLabel} side={tooltipSide} sideOffset={tooltipSideOffset} open={tooltipOpen}>
+					<Tooltip key={item.value} label={tooltipLabel} side={tooltipSide} sideOffset={tooltipSideOffset} tier="info" open={tooltipOpen}>
 						{option}
 					</Tooltip>
 				) : option;

@@ -561,7 +561,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 									{formatTurnTime(hoveredTurn.userMessage?.timestamp ?? hoveredTurn.assistantMessages[0]?.timestamp ?? 0)}
 								</span>
 							</div>
-							<div className="line-clamp-2 text-[13px] font-semibold leading-5 text-[var(--inno-text)]">{title}</div>
+							<div className="line-clamp-2 text-[length:var(--inno-font-size-caption)] font-semibold leading-5 text-[var(--inno-text)]">{title}</div>
 							{answerPreview ? (
 								<div className="mt-2 line-clamp-3 text-xs leading-5 text-[var(--inno-text-muted)]">{answerPreview}</div>
 							) : null}

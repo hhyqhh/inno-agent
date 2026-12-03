@@ -66,7 +66,7 @@ createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
 			<StartupReadyNotifier />
-			<TooltipProvider delayDuration={450} skipDelayDuration={250}>
+			<TooltipProvider delayDuration={350} skipDelayDuration={120}>
 				<App />
 			</TooltipProvider>
 		</AppErrorBoundary>

@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { askBtw, bringBackBtw, getBtwState, saveBtwState } from "../api/btw.js";
+import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import type {
 	BtwExchange,
 	BtwSessionState,
@@ -22,6 +22,7 @@ interface BtwStoreEvents {
 }
 
 const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
+const STOPPED_ERROR = "已停止生成";
 const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: [] };
 let nextId = 1;
 
@@ -90,6 +91,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 	private persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private persistQueue: Promise<void> = Promise.resolve();
 	private requestControllers = new Map<string, AbortController>();
+	private userStoppedExchanges = new Set<string>();
 	private bootInitialized = false;
 
 	panelOpen = false;
@@ -472,7 +474,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		const controller = new AbortController();
 		this.requestControllers.set(exchange.id, controller);
 		const hasAskOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || activeWorkspaceId !== undefined);
-		const askOptions = hasAskOptions
+		const askOptions: BtwAskOptions | undefined = hasAskOptions
 			? {
 				investigate: tab.investigate === true,
 				activeWorkspaceId,
@@ -480,30 +482,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 				thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
 			}
 			: undefined;
-		try {
-			const raw = askOptions
-				? await askBtw(sessionId, trimmed, asThread(tab), controller.signal, askOptions)
-				: await askBtw(sessionId, trimmed, asThread(tab), controller.signal);
-			const res = typeof raw === "string" ? { answer: raw } : raw;
-			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchange.id)) return;
-			this.updateExchange(sessionId, tabId, exchange.id, {
-				status: "done",
-				answer: res.answer,
-				...(res.thinking ? { thinking: res.thinking } : {}),
-				...(res.traceSteps?.length ? { traceSteps: res.traceSteps } : {}),
-				...(res.refs?.length ? { refs: res.refs } : {}),
-				startedAt: res.startedAt ?? startedAt,
-				finishedAt: res.finishedAt ?? new Date().toISOString(),
-			});
-		} catch (err) {
-			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchange.id)) return;
-			this.updateExchange(sessionId, tabId, exchange.id, {
-				status: "error",
-				error: err instanceof Error ? err.message : "Request failed",
-			});
-		} finally {
-			this.requestControllers.delete(exchange.id);
-		}
+		await this.runExchangeStream(sessionId, tabId, exchange.id, trimmed, asThread(tab), startedAt, controller, askOptions);
 	}
 
 	async retry(sessionId: string, tabIdOrExchangeId: string, maybeExchangeId?: string): Promise<void> {
@@ -515,25 +494,124 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		const tab = this.tabFor(sessionId, tabId);
 		if (!tab) return;
 		const startedAt = new Date().toISOString();
-		this.updateExchange(sessionId, tabId, exchangeId, { status: "pending", error: undefined, thinking: undefined, traceSteps: undefined, refs: undefined, startedAt, finishedAt: undefined });
+		this.updateExchange(sessionId, tabId, exchangeId, {
+			status: "pending",
+			answer: "",
+			error: undefined,
+			thinking: undefined,
+			traceSteps: undefined,
+			refs: undefined,
+			startedAt,
+			finishedAt: undefined,
+		});
 		const controller = new AbortController();
 		this.requestControllers.set(exchangeId, controller);
 		const hasRetryOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride);
-		const askOptions = hasRetryOptions
+		const askOptions: BtwAskOptions | undefined = hasRetryOptions
 			? {
 				investigate: tab.investigate === true,
 				modelOverride: tab.modelOverride ?? undefined,
 				thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
 			}
 			: undefined;
+		const retryHistory = tab.exchanges
+			.filter((item) => item.status === "done" && item.id !== exchangeId)
+			.map((item) => ({ question: item.question, answer: item.answer }));
+		await this.runExchangeStream(sessionId, tabId, exchangeId, exchange.question, retryHistory, startedAt, controller, askOptions);
+	}
+
+	/** Abort the currently streaming exchange in a tab, preserving any partial output. */
+	stopGeneration(sessionId: string, tabId?: string | null): void {
+		const resolvedTabId = tabId ?? this.activeTabFor(sessionId)?.id ?? null;
+		if (!sessionId || !resolvedTabId) return;
+		const tab = this.tabFor(sessionId, resolvedTabId);
+		if (!tab) return;
+		const pendingExchange = tab.exchanges.find((exchange) => exchange.status === "pending");
+		if (!pendingExchange) return;
+		this.userStoppedExchanges.add(pendingExchange.id);
+		const controller = this.requestControllers.get(pendingExchange.id);
+		if (controller) {
+			controller.abort();
+		} else {
+			this.finalizeStoppedExchange(sessionId, resolvedTabId, pendingExchange.id);
+		}
+	}
+
+	private finalizeStoppedExchange(sessionId: string, tabId: string, exchangeId: string): void {
+		this.userStoppedExchanges.delete(exchangeId);
+		const current = this.exchangeFor(sessionId, tabId, exchangeId);
+		if (!current || current.status !== "pending") return;
+		const hasAnswer = current.answer.trim().length > 0;
+		if (hasAnswer) {
+			this.updateExchange(sessionId, tabId, exchangeId, {
+				status: "done",
+				finishedAt: new Date().toISOString(),
+			});
+		} else {
+			this.updateExchange(sessionId, tabId, exchangeId, {
+				status: "error",
+				error: STOPPED_ERROR,
+				finishedAt: new Date().toISOString(),
+			});
+		}
+	}
+
+	private async runExchangeStream(
+		sessionId: string,
+		tabId: string,
+		exchangeId: string,
+		question: string,
+		history: BtwThreadTurn[],
+		startedAt: string,
+		controller: AbortController,
+		askOptions?: BtwAskOptions,
+	): Promise<void> {
+		const onEvent = (event: BtwStreamEvent) => {
+			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
+			switch (event.type) {
+				case "start":
+					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
+						...ex,
+						startedAt: event.startedAt,
+					}));
+					break;
+				case "trace_step":
+					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
+						...ex,
+						traceSteps: [...(ex.traceSteps ?? []).filter((step) => step.id !== event.step.id), event.step],
+					}));
+					break;
+				case "refs":
+					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
+						...ex,
+						refs: event.refs,
+					}));
+					break;
+				case "thinking_delta":
+					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
+						...ex,
+						thinking: `${ex.thinking ?? ""}${event.delta}`,
+					}));
+					break;
+				case "text_delta":
+					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
+						...ex,
+						answer: `${ex.answer}${event.delta}`,
+					}));
+					break;
+				default:
+					break;
+			}
+		};
+
 		try {
-			const retryHistory = tab.exchanges
-				.filter((item) => item.status === "done" && item.id !== exchangeId)
-				.map((item) => ({ question: item.question, answer: item.answer }));
-			const raw = askOptions
-				? await askBtw(sessionId, exchange.question, retryHistory, controller.signal, askOptions)
-				: await askBtw(sessionId, exchange.question, retryHistory, controller.signal);
-			const res = typeof raw === "string" ? { answer: raw } : raw;
+			const res = askOptions
+				? await askBtwStream(sessionId, question, history, onEvent, controller.signal, askOptions)
+				: await askBtwStream(sessionId, question, history, onEvent, controller.signal);
+			if (this.userStoppedExchanges.has(exchangeId)) {
+				this.finalizeStoppedExchange(sessionId, tabId, exchangeId);
+				return;
+			}
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, {
 				status: "done",
@@ -545,6 +623,10 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 				finishedAt: res.finishedAt ?? new Date().toISOString(),
 			});
 		} catch (err) {
+			if (this.userStoppedExchanges.has(exchangeId)) {
+				this.finalizeStoppedExchange(sessionId, tabId, exchangeId);
+				return;
+			}
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, {
 				status: "error",
@@ -552,6 +634,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			});
 		} finally {
 			this.requestControllers.delete(exchangeId);
+			this.userStoppedExchanges.delete(exchangeId);
 		}
 	}
 
@@ -611,6 +694,27 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			...tab,
 			exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? { ...exchange, ...patch } : exchange),
 		}));
+	}
+
+	/** Update an exchange in memory during streaming without scheduling a PUT on every token. */
+	private updateExchangeTransient(
+		sessionId: string,
+		tabId: string,
+		exchangeId: string,
+		updater: (exchange: BtwExchange) => BtwExchange,
+	): void {
+		const current = this.sessions.get(sessionId);
+		if (!current) return;
+		const index = current.tabs.findIndex((tab) => tab.id === tabId);
+		if (index < 0) return;
+		const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index
+			? {
+				...cloneTab(tab),
+				exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? updater(cloneExchange(exchange)) : exchange),
+			}
+			: tab);
+		this.sessions.set(sessionId, { ...current, tabs });
+		this.emit("change", undefined);
 	}
 
 	private updateTab(

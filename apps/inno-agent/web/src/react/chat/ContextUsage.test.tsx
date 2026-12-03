@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rawRender, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../ui/index.js";
 import { ContextUsage, formatContextTokens } from "./ContextUsage.js";
 import { CONTEXT_USAGE_CACHE_STORAGE_KEY } from "./useContextUsage.js";
 import { fetchSessionContextUsage, type SessionContextUsage } from "../../api/sessions.js";
@@ -126,6 +127,39 @@ describe("ContextUsage", () => {
 		fetchUsage.mockResolvedValue({ ...data, sessionId: "wrong" });
 		rerender(<ContextUsage key="s2" sessionId="s2" streaming={false} revision="2" />);
 		await waitFor(() => expect(screen.getByRole("button").getAttribute("aria-label")).toContain("contextUsage.failed"));
+	});
+	it("centers the breakdown panel horizontally over the trigger icon", async () => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+		Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+		renderUsage();
+		const trigger = await screen.findByRole("button", { name: /25.1%/ });
+		vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+			left: 500, right: 536, top: 700, bottom: 736, width: 36, height: 36, x: 500, y: 700, toJSON: () => ({}),
+		});
+		fireEvent.click(trigger);
+		const panel = screen.getByRole("dialog");
+		// Trigger center = 518, panel width = 336 => left = 518 - 168 = 350.
+		expect(panel.style.left).toBe("350px");
+	});
+	it("delays hover hint under production TooltipProvider and cancels on leave", async () => {
+		vi.useFakeTimers();
+		rawRender(
+			<TooltipProvider delayDuration={350} skipDelayDuration={120}>
+				<ContextUsage sessionId="s1" streaming={false} revision="1" />
+			</TooltipProvider>,
+		);
+		await act(async () => { await Promise.resolve(); });
+		const trigger = screen.getByRole("button", { name: /25.1%/ });
+		fireEvent.mouseEnter(trigger);
+		act(() => { vi.advanceTimersByTime(300); });
+		expect(screen.queryByRole("tooltip")).toBeNull();
+		fireEvent.mouseLeave(trigger);
+		act(() => { vi.advanceTimersByTime(400); });
+		expect(screen.queryByRole("tooltip")).toBeNull();
+
+		fireEvent.mouseEnter(trigger);
+		act(() => { vi.advanceTimersByTime(550); });
+		expect(screen.getByRole("tooltip")).toBeTruthy();
 	});
 	it("formats tokens", () => {
 		expect(formatContextTokens(262144)).toBe("262.1K");

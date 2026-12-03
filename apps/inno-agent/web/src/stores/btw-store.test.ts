@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { BtwStreamEvent } from "../api/btw.js";
+
 const mocks = vi.hoisted(() => ({
-	askBtw: vi.fn(),
+	askBtwStream: vi.fn(),
 	bringBackBtw: vi.fn(),
 	getBtwState: vi.fn(),
 	saveBtwState: vi.fn(),
 }));
 
 vi.mock("../api/btw.js", () => ({
-	askBtw: mocks.askBtw,
+	askBtwStream: mocks.askBtwStream,
 	bringBackBtw: mocks.bringBackBtw,
 	getBtwState: mocks.getBtwState,
 	saveBtwState: mocks.saveBtwState,
@@ -20,7 +22,7 @@ describe("BtwStore", () => {
 	let store: BtwStoreImpl;
 
 	beforeEach(() => {
-		mocks.askBtw.mockReset();
+		mocks.askBtwStream.mockReset();
 		mocks.bringBackBtw.mockReset();
 		mocks.getBtwState.mockReset().mockResolvedValue({
 			session: { nextTabNumber: 1, activeTabId: null, tabs: [] },
@@ -33,29 +35,103 @@ describe("BtwStore", () => {
 	});
 
 	it("asks a question and records the answer", async () => {
-		mocks.askBtw.mockResolvedValue("闭包是能记住外层作用域的函数。");
+		mocks.askBtwStream.mockResolvedValue({ answer: "闭包是能记住外层作用域的函数。" });
 		await store.ask("s1", "什么是闭包？");
 		const thread = store.threadFor("s1");
 		expect(thread).toHaveLength(1);
 		expect(thread[0].status).toBe("done");
 		expect(thread[0].answer).toBe("闭包是能记住外层作用域的函数。");
-		expect(mocks.askBtw).toHaveBeenCalledWith("s1", "什么是闭包？", [], expect.any(AbortSignal));
+		expect(mocks.askBtwStream).toHaveBeenCalledWith("s1", "什么是闭包？", [], expect.any(Function), expect.any(AbortSignal));
 		expect(store.panelOpen).toBe(true);
 		expect(store.draft).toBe("");
 	});
 
+	it("streams trace steps, thinking, and answer deltas incrementally before completion", async () => {
+		let resolveStream!: (value: { answer: string; thinking: string }) => void;
+		let emitEvent!: (event: BtwStreamEvent) => void;
+		mocks.askBtwStream.mockImplementation((_sessionId: string, _question: string, _thread: unknown[], onEvent: (event: BtwStreamEvent) => void) => {
+			emitEvent = onEvent;
+			return new Promise((resolve) => {
+				resolveStream = resolve;
+			});
+		});
+
+		const request = store.ask("s1", "流式测试");
+		await Promise.resolve();
+
+		emitEvent({ type: "thinking_delta", delta: "先思考" });
+		emitEvent({ type: "text_delta", delta: "第一段" });
+		expect(store.threadFor("s1")[0]).toMatchObject({
+			status: "pending",
+			thinking: "先思考",
+			answer: "第一段",
+		});
+
+		emitEvent({ type: "text_delta", delta: "第二段" });
+		expect(store.threadFor("s1")[0].answer).toBe("第一段第二段");
+
+		resolveStream({ answer: "第一段第二段", thinking: "先思考" });
+		await request;
+		expect(store.threadFor("s1")[0]).toMatchObject({
+			status: "done",
+			thinking: "先思考",
+			answer: "第一段第二段",
+		});
+	});
+
+	it("stops generation on demand and preserves streamed partial answer", async () => {
+		let emitEvent!: (event: BtwStreamEvent) => void;
+		mocks.askBtwStream.mockImplementation((_sessionId: string, _question: string, _thread: unknown[], onEvent: (event: BtwStreamEvent) => void, signal: AbortSignal) => {
+			emitEvent = onEvent;
+			return new Promise((resolve) => {
+				signal.addEventListener("abort", () => resolve({ answer: "已生成一半" }), { once: true });
+			});
+		});
+
+		const tabId = store.createTab("s1")!;
+		const request = store.ask("s1", tabId, "长回答");
+		await Promise.resolve();
+		emitEvent({ type: "text_delta", delta: "已生成一半" });
+		store.stopGeneration("s1", tabId);
+		await request;
+
+		expect(store.tabFor("s1", tabId)?.exchanges[0]).toMatchObject({
+			status: "done",
+			answer: "已生成一半",
+		});
+	});
+
+	it("marks stopped generation as retryable error when no answer text has arrived", async () => {
+		mocks.askBtwStream.mockImplementation((_sessionId: string, _question: string, _thread: unknown[], _onEvent: unknown, signal: AbortSignal) => {
+			return new Promise((resolve) => {
+				signal.addEventListener("abort", () => resolve({ answer: "" }), { once: true });
+			});
+		});
+
+		const tabId = store.createTab("s1")!;
+		const request = store.ask("s1", tabId, "还没输出就停");
+		await Promise.resolve();
+		store.stopGeneration("s1", tabId);
+		await request;
+
+		expect(store.tabFor("s1", tabId)?.exchanges[0]).toMatchObject({
+			status: "error",
+			error: "已停止生成",
+		});
+	});
+
 	it("sends prior completed exchanges as the follow-up history", async () => {
-		mocks.askBtw.mockResolvedValueOnce("第一答").mockResolvedValueOnce("第二答");
+		mocks.askBtwStream.mockResolvedValueOnce({ answer: "第一答" }).mockResolvedValueOnce({ answer: "第二答" });
 		await store.ask("s1", "问题一");
 		await store.ask("s1", "追问");
-		expect(mocks.askBtw).toHaveBeenLastCalledWith("s1", "追问", [
+		expect(mocks.askBtwStream).toHaveBeenLastCalledWith("s1", "追问", [
 			{ question: "问题一", answer: "第一答" },
-		], expect.any(AbortSignal));
+		], expect.any(Function), expect.any(AbortSignal));
 		expect(store.threadFor("s1").map((e) => e.answer)).toEqual(["第一答", "第二答"]);
 	});
 
 	it("marks failures as error and supports retry", async () => {
-		mocks.askBtw.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce("好了");
+		mocks.askBtwStream.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce({ answer: "好了" });
 		await store.ask("s1", "问题");
 		expect(store.threadFor("s1")[0].status).toBe("error");
 		expect(store.threadFor("s1")[0].error).toBe("boom");
@@ -66,14 +142,14 @@ describe("BtwStore", () => {
 	});
 
 	it("keeps threads bucketed per session", async () => {
-		mocks.askBtw.mockResolvedValue("答");
+		mocks.askBtwStream.mockResolvedValue({ answer: "答" });
 		await store.ask("s1", "问题一");
 		await store.ask("s2", "问题二");
 		expect(store.threadFor("s1")).toHaveLength(1);
 		expect(store.threadFor("s2")).toHaveLength(1);
 		expect(store.threadFor("s3")).toEqual([]);
 		// History for s2 must not leak s1's exchange.
-		expect(mocks.askBtw).toHaveBeenLastCalledWith("s2", "问题二", [], expect.any(AbortSignal));
+		expect(mocks.askBtwStream).toHaveBeenLastCalledWith("s2", "问题二", [], expect.any(Function), expect.any(AbortSignal));
 	});
 
 	it("creates independent numbered tabs without reusing closed numbers", () => {
@@ -88,7 +164,7 @@ describe("BtwStore", () => {
 	});
 
 	it("keeps drafts and exchanges isolated per tab", async () => {
-		mocks.askBtw.mockResolvedValue("答");
+		mocks.askBtwStream.mockResolvedValue({ answer: "答" });
 		const first = store.createTab("s1")!;
 		const second = store.createTab("s1")!;
 		store.setDraft("s1", first, "草稿一");
@@ -102,8 +178,8 @@ describe("BtwStore", () => {
 	});
 
 	it("allows requests in different tabs to run in parallel", async () => {
-		const resolvers = new Map<string, (answer: string) => void>();
-		mocks.askBtw.mockImplementation((_sessionId: string, question: string) => new Promise<string>((resolve) => {
+		const resolvers = new Map<string, (res: { answer: string }) => void>();
+		mocks.askBtwStream.mockImplementation((_sessionId: string, question: string) => new Promise<{ answer: string }>((resolve) => {
 			resolvers.set(question, resolve);
 		}));
 		const first = store.createTab("s1")!;
@@ -113,8 +189,8 @@ describe("BtwStore", () => {
 		await Promise.resolve();
 		expect(store.tabFor("s1", first)?.exchanges[0].status).toBe("pending");
 		expect(store.tabFor("s1", second)?.exchanges[0].status).toBe("pending");
-		resolvers.get("问题二")?.("答二");
-		resolvers.get("问题一")?.("答一");
+		resolvers.get("问题二")?.({ answer: "答二" });
+		resolvers.get("问题一")?.({ answer: "答一" });
 		await Promise.all([firstRequest, secondRequest]);
 		expect(store.tabFor("s1", first)?.exchanges[0].answer).toBe("答一");
 		expect(store.tabFor("s1", second)?.exchanges[0].answer).toBe("答二");
@@ -201,9 +277,9 @@ describe("BtwStore", () => {
 
 	it("aborts and removes a pending tab without allowing a stale answer back", async () => {
 		let requestSignal: AbortSignal | undefined;
-		mocks.askBtw.mockImplementation((_sessionId: string, _question: string, _thread: unknown[], signal: AbortSignal) => {
+		mocks.askBtwStream.mockImplementation((_sessionId: string, _question: string, _thread: unknown[], _onEvent: unknown, signal: AbortSignal) => {
 			requestSignal = signal;
-			return new Promise<string>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+			return new Promise<{ answer: string }>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
 		});
 		const tabId = store.createTab("s1")!;
 		const request = store.ask("s1", tabId, "问题");
@@ -216,7 +292,7 @@ describe("BtwStore", () => {
 	});
 
 	it("brings a completed exchange back exactly once", async () => {
-		mocks.askBtw.mockResolvedValue("答");
+		mocks.askBtwStream.mockResolvedValue({ answer: "答" });
 		mocks.bringBackBtw.mockResolvedValue(undefined);
 		await store.ask("s1", "问题");
 		const id = store.threadFor("s1")[0].id;
@@ -229,7 +305,7 @@ describe("BtwStore", () => {
 	});
 
 	it("refuses to bring back a pending or failed exchange", async () => {
-		mocks.askBtw.mockRejectedValue(new Error("boom"));
+		mocks.askBtwStream.mockRejectedValue(new Error("boom"));
 		await store.ask("s1", "问题");
 		await store.bringBack("s1", store.threadFor("s1")[0].id);
 		expect(mocks.bringBackBtw).not.toHaveBeenCalled();
@@ -238,6 +314,6 @@ describe("BtwStore", () => {
 	it("ignores empty questions and missing sessions", async () => {
 		await store.ask("", "问题");
 		await store.ask("s1", "   ");
-		expect(mocks.askBtw).not.toHaveBeenCalled();
+		expect(mocks.askBtwStream).not.toHaveBeenCalled();
 	});
 });

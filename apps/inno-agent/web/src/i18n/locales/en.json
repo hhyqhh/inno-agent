@@ -1323,6 +1323,27 @@
 				"quit": "Quit the app"
 			}
 		},
+		"narrowWindowPanelMode": {
+			"title": "Narrow window panels",
+			"options": {
+				"expand": "Auto-expand window",
+				"direct": "Open directly in current window"
+			}
+		},
+		"uiScale": {
+			"title": "Scale",
+			"options": {
+				"comfortable": "Comfortable",
+				"compact": "Compact"
+			}
+		},
+		"taskProcessDisplay": {
+			"title": "Task process display",
+			"options": {
+				"summary": "Show brief process",
+				"expanded": "Show full process"
+			}
+		},
 		"channels": {
 			"title": "Channels",
 			"feishu": {
@@ -1468,7 +1489,10 @@
 				"desc": "Appearance, language, and basic app preferences",
 				"themeDesc": "Choose the interface color theme",
 				"languageDesc": "Switch the display language",
-				"closeBehaviorDesc": "Choose what happens when you click the window close button. The dialog's “Remember my choice” option saves it here across platforms."
+				"closeBehaviorDesc": "Choose what happens when you click the window close button. The dialog's “Remember my choice” option saves it here across platforms.",
+				"narrowWindowPanelModeDesc": "Choose how the left session sidebar and right workspace open in a narrow desktop window. In direct mode, the sidebar opens as an overlay and the workspace opens full width.",
+				"uiScaleDesc": "Adjust the base typography size and density used across the interface.",
+				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion."
 			},
 			"lab": {
 				"desc": "Experimental agent capabilities and smart input settings"
@@ -1640,6 +1664,25 @@
 	},
 	"chat": {
 		"welcomePlaceholder": "What would you like to learn or build? Send a message to start…",
+		"actionMenu": {
+			"ariaLabel": "Add context and skills",
+			"contextAriaLabel": "Add context",
+			"skillsAriaLabel": "Select skill",
+			"groupAdd": "Add",
+			"groupSkills": "Skills",
+			"groupFiles": "Files",
+			"groupSessions": "Conversations",
+			"attachment": "Attachment",
+			"skillsEmpty": "No enabled skills",
+			"contextEmpty": "No files or conversations matching \"@{{query}}\"",
+			"skillsQueryEmpty": "No skills matching \"${{query}}\"",
+			"footerContext": "Add context",
+			"footerCommand": "Select command",
+			"footerSkill": "Select skill",
+			"footerHint": "Type to search skills, files, and conversations",
+			"contextFooterHint": "Type to search files and conversations",
+			"sessionReference": "Ref conversation \"{{name}}\""
+		},
 		"slashPalette": {
 			"ariaLabel": "Slash commands",
 			"appGroup": "App actions",
@@ -1668,6 +1711,12 @@
 				"none": "No action",
 				"copy": "Copy",
 				"move": "Move"
+			},
+			"batch": {
+				"label": "Apply to all files",
+				"none": "Skip all",
+				"copy": "Copy all",
+				"move": "Move all"
 			},
 			"access": {
 				"read": "Read",
@@ -1982,6 +2031,7 @@
 			"chooseFile": "Choose file…",
 			"ignoreBubble": "Ignore bubble (restore as text)",
 			"deleteAgentBubble": "Delete command bubble",
+			"deleteSessionBubble": "Delete conversation bubble",
 			"openSkillDescription": "Open skill description",
 			"chooseSkillTitle": "Choose a skill",
 			"switchSkillTitle": "Switch skill",
@@ -2284,6 +2334,7 @@
 		"emptyHint": "Type a message…",
 		"placeholder": "Type a message…",
 		"send": "Send",
+		"stop": "Stop generating",
 		"thinking": "Thinking…",
 		"error": "Request failed: {{message}}",
 		"retry": "Retry",

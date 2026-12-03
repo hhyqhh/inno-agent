@@ -8,6 +8,7 @@ export interface SlashCommandPaletteProps {
 	entries: SlashPaletteEntry[];
 	activeIndex: number;
 	query: string;
+	side?: "top" | "bottom";
 	onSelect: (entry: SlashPaletteEntry) => void;
 	onActiveChange: (index: number) => void;
 }
@@ -42,7 +43,7 @@ function entryIcon(entry: SlashPaletteEntry) {
  * a bare `/query`. Purely presentational — ChatCenter owns filtering,
  * keyboard navigation, and what "select" means per entry.
  */
-export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onActiveChange }: SlashCommandPaletteProps) {
+export function SlashCommandPalette({ entries, activeIndex, query, side = "top", onSelect, onActiveChange }: SlashCommandPaletteProps) {
 	const { t } = useTranslation();
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const skipMouseScrollRef = useRef(false);
@@ -62,7 +63,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 	return (
 		<PopoverContent
 			className="inno-slash-palette"
-			side="top"
+			side={side}
 			avoidCollisions={false}
 			collisionPadding={{ top: 24, right: 8, bottom: 8, left: 8 }}
 			// The portal escapes the welcome pane's clipping. Keep composer focus for slash typing and navigation.
@@ -107,7 +108,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 									<span className="shrink-0 text-[var(--inno-text-muted)]">{entryIcon(entry)}</span>
 									<span className="shrink-0 font-medium">/{entry.name}</span>
 									{entry.description ? (
-										<Tooltip label={entry.description}>
+										<Tooltip label={entry.description} tier="passive" onlyWhenTruncated>
 											<span className="min-w-0 flex-1 truncate text-right text-xs text-[var(--inno-text-muted)]">
 												{entry.description}
 											</span>

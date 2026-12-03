@@ -18,10 +18,12 @@ export interface Slot {
 	word: string;
 	rule: SmartInputRule;
 	files: BoundFile[];
-	/** File bubbles are the legacy/default kind; Agent bubbles carry commands. */
-	bubbleType?: "file" | "agent";
+	/** File bubbles are the legacy/default kind; Agent bubbles carry commands; Session bubbles reference another conversation. */
+	bubbleType?: "file" | "agent" | "session";
 	/** Command without the leading slash, e.g. `recall` or `skill:lesson-plan`. */
 	agentCommand?: string;
+	/** Referenced conversation metadata when `bubbleType === "session"`. */
+	sessionRef?: { id: string; name: string };
 	/** Last badge count — only re-pop when the number changes. */
 	_bc?: number;
 	/** Spawned this sync — play the materialize animation once. */

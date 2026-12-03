@@ -56,7 +56,7 @@
 	background: var(--inno-surface-raised);
 	box-shadow: var(--inno-shadow-soft);
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.45;
 	animation: inno-tooltip-enter var(--inno-dur-fast) var(--inno-ease-out);
 }
@@ -87,7 +87,7 @@
 	background: var(--inno-surface-muted);
 	color: var(--inno-text-muted);
 	font: inherit;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	white-space: nowrap;
 }
 
@@ -172,7 +172,7 @@
 .inno-permission-menu-note {
 	margin: 5px 2px 1px;
 	color: var(--inno-text-subtle);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1.45;
 }
 
@@ -190,7 +190,7 @@
 	position: relative;
 	min-height: 32px;
 	padding: 6px 8px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 	user-select: none;
 }
@@ -283,14 +283,14 @@
 }
 
 .inno-ui-menu-choice-label {
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
 
 .inno-ui-menu-choice-description {
 	color: var(--inno-text-subtle);
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.45;
 }
 
@@ -317,7 +317,7 @@
 .inno-ui-menu-shortcut {
 	margin-left: auto;
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 }
 
 .inno-ui-menu-label,
@@ -325,7 +325,7 @@
 	display: block;
 	padding: 5px 8px;
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 }
 
@@ -375,7 +375,7 @@
 	outline: 0;
 	background: transparent;
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 .inno-ui-searchable-select-search input:focus,
@@ -429,7 +429,7 @@
 	flex: 0 0 auto;
 	padding: 6px 10px;
 	gap: 9px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 	text-align: left;
@@ -481,7 +481,7 @@
 	min-width: 0;
 	overflow: hidden;
 	color: var(--inno-text-subtle);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 13px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -495,7 +495,7 @@
 .inno-ui-searchable-select-group-label {
 	padding: 5px 8px 3px;
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 }
 
@@ -506,7 +506,7 @@
 .inno-ui-searchable-select-empty {
 	padding: 18px 8px;
 	color: var(--inno-text-subtle);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	text-align: center;
 }
 
@@ -527,7 +527,7 @@
 	flex: 0 0 auto;
 	padding: 6px 10px;
 	gap: 9px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
@@ -588,7 +588,7 @@
 	padding: 6px 30px 6px 8px;
 	border-radius: 6px;
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 	outline: none;
 	user-select: none;
@@ -915,15 +915,15 @@ dialog.inno-dialog.inno-search-overlay[open],
 
 .inno-settings-card-divided > * {
 	position: relative;
-	padding: 16px 20px;
+	padding: 16px clamp(16px, 2.6vw, 20px);
 }
 
 .inno-settings-card-divided > * + *::before {
 	content: "";
 	position: absolute;
 	top: 0;
-	left: 20px;
-	right: 20px;
+	left: clamp(16px, 2.6vw, 20px);
+	right: clamp(16px, 2.6vw, 20px);
 	height: 1px;
 	background: var(--inno-settings-divider);
 	pointer-events: none;
@@ -1002,7 +1002,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 	border-radius: 999px;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 500;
 	box-shadow: none;
 }
@@ -1019,5 +1019,147 @@ dialog.inno-dialog.inno-search-overlay[open],
 .inno-settings-dialog .inno-ui-segmented-control--default[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
 	background: transparent;
 	box-shadow: none;
+}
+
+/* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
+   dialog chrome so ConfirmCard owns surface, radius, border, and shadow. */
+.inno-prompt-dialog {
+	margin: auto;
+	max-width: calc(100vw - 32px);
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.inno-prompt-dialog:not([open]) { display: none; }
+
+/* File delete confirmation (shared Dialog in the body top layer). Tailwind
+   preflight resets the UA dialog `margin: auto`, so centering is restored
+   here; the backdrop keeps the black/20 mask of the old hand-rolled overlay. */
+.inno-confirm-dialog {
+	margin: auto;
+	max-width: calc(100vw - 32px);
+}
+.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.2); }
+.inno-confirm-dialog:not([open]) { display: none; }
+
+/* WorkspaceSwitchConfirm dialog — clean table-aligned confirmation modal. */
+.inno-ws-switch-dialog {
+	display: flex;
+	flex-direction: column;
+	width: min(560px, calc(100vw - 24px));
+	max-height: min(680px, 85dvh);
+	padding: 0;
+	overflow: hidden;
+	border: 1px solid var(--inno-border);
+	border-radius: 16px;
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	box-shadow: var(--inno-shadow-panel);
+}
+
+.inno-ws-switch-dialog:not([open]) {
+	display: none;
+}
+
+.inno-ws-switch-dialog__header {
+	display: flex;
+	flex: none;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 20px 24px 0;
+}
+
+.inno-ws-switch-dialog__body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 14px;
+	min-height: 0;
+	padding: 12px 24px 4px;
+	overflow-y: auto;
+}
+
+.inno-ws-switch-dialog__notice {
+	font-size: 12px;
+	line-height: 1.6;
+	color: var(--inno-text-subtle);
+}
+
+.inno-ws-switch-dialog__error {
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--inno-danger) 8%, transparent);
+	padding: 10px 12px;
+	color: var(--inno-danger);
+}
+
+.inno-ws-switch-dialog__table {
+	overflow: hidden;
+	border: 1px solid var(--inno-border);
+	border-radius: 12px;
+	background: var(--inno-surface);
+}
+
+.inno-ws-switch-dialog__table-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 8px 14px;
+	border-bottom: 1px solid var(--inno-border);
+	background: color-mix(in srgb, var(--inno-surface-muted) 65%, transparent);
+}
+
+.inno-ws-switch-dialog__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--inno-border);
+}
+
+.inno-ws-switch-dialog__row:last-child {
+	border-bottom: 0;
+}
+
+.inno-ws-switch-dialog__row--disabled {
+	opacity: 0.55;
+}
+
+.inno-ws-switch-dialog__file-meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex: 1 1 200px;
+}
+
+.inno-ws-switch-dialog__table-foot {
+	padding: 8px 14px;
+	border-top: 1px solid var(--inno-border);
+	background: color-mix(in srgb, var(--inno-surface-muted) 40%, transparent);
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--inno-text-subtle);
+}
+
+.inno-ws-switch-dialog__result {
+	border: 1px solid var(--inno-border);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--inno-surface-muted) 55%, transparent);
+	padding: 12px 14px;
+}
+
+.inno-ws-switch-dialog__footer {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	padding: 16px 24px 20px;
 }
 

@@ -4,7 +4,7 @@ import { getCheckInHistory, getCheckInStatus, skipOccurrence } from "../../api/c
 import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../types/checkins.js";
 import { jobsStore } from "../../stores/jobs-store.js";
 import { findJobById, runJobInConversation } from "./runJobInConversation.js";
-import { Spinner } from "../ui/Spinner.js";
+import { CheckInCardBodySkeleton } from "../ui/index.js";
 import { pushNotice } from "../ui/index.js";
 import { CheckInHeatmap, type CheckInFilterMode, type CheckInRange } from "./CheckInHeatmap.js";
 import { CheckInDayDetail } from "./CheckInDayDetail.js";
@@ -244,10 +244,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			</div>
 
 			{isLoading && !status ? (
-				<div className="flex items-center py-6 text-xs text-[var(--inno-text-subtle)]">
-					<Spinner size={14} className="mr-1.5" />
-					{t("common.loading")}
-				</div>
+				<CheckInCardBodySkeleton />
 			) : (
 				<>
 					<CheckInHeatmap

@@ -114,6 +114,9 @@ export interface AppUpdateState {
 }
 
 export type WindowCloseBehavior = "ask" | "hide" | "quit";
+export type NarrowWindowPanelMode = "expand" | "direct";
+export type UiScale = "comfortable" | "compact";
+export type TaskProcessDisplay = "summary" | "expanded";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
 
@@ -193,6 +196,9 @@ export interface InnoSettings {
 		theme: string;
 		closeBehavior: WindowCloseBehavior;
 		mathSingleDollar: boolean;
+		narrowWindowPanelMode?: NarrowWindowPanelMode;
+		uiScale?: UiScale;
+		taskProcessDisplay?: TaskProcessDisplay;
 		skipUpdateCheck?: boolean;
 		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
 		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;

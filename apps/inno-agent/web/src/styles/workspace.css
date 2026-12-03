@@ -9,7 +9,7 @@
 	background: var(--inno-surface);
 	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
 	color: var(--inno-text-muted);
-	font-size: 12.5px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 500;
 	text-align: left;
 	cursor: pointer;
@@ -124,7 +124,7 @@
 	outline: 0;
 	background: var(--inno-surface);
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 .inno-workspace-search-input::placeholder {
@@ -141,7 +141,7 @@
 	min-height: 34px;
 	padding: 6px 10px;
 	gap: 9px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
 	line-height: 18px;
 }
@@ -173,13 +173,13 @@
 .inno-sidebar-project-create-error {
 	padding: 0 6px;
 	color: var(--inno-danger);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 }
 
 .inno-workspace-menu-heading {
 	padding: 0 6px;
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 600;
 }
 
@@ -220,7 +220,7 @@
 	border-radius: 6px;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	cursor: pointer;
 }
 
@@ -246,12 +246,12 @@
 	border: 0;
 	background: var(--inno-send-bg);
 	color: var(--inno-send-fg);
-	box-shadow: var(--inno-shadow-soft);
+	box-shadow: none;
 }
 
 .inno-composer-send:hover:not(:disabled):not(.is-disabled) {
 	background: var(--inno-send-bg-hover);
-	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 
 .inno-composer-send:active:not(:disabled):not(.is-disabled),
@@ -318,7 +318,7 @@
 	flex: 1 1 auto;
 	align-items: baseline;
 	gap: 4px;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.2;
 }
 
@@ -542,7 +542,7 @@
 
 .inno-notebook-filter-button {
 	padding: 0 8px;
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 }
 
@@ -642,18 +642,28 @@
 	}
 }
 
+/* Sidebar uses its own subtle typography baseline so compact stays crisp at the
+   original 14px scale (12 / 10 / 9px) while comfortable lifts cleanly to 14.5px
+   (12.5 / 10.5 / 9.5px) without affecting the global 14px / 13px main scale. */
 .inno-sidebar-scope {
-	font-size: 12px;
+	--inno-ui-font-size: 14.5px;
+	--inno-font-size-2xs: 10.5px;
+	--inno-font-size-micro: 11.5px;
+	--inno-font-size-body-xs: 12.5px;
+	--inno-font-size-caption: 13.5px;
+	--inno-font-size-body-sm: 14.5px;
+	--inno-font-size-body-md: 16.5px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
 .inno-sidebar-scope .text-xs {
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.3;
 }
 
 .inno-sidebar-scope .text-sm {
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
@@ -661,17 +671,17 @@
 .inno-sidebar-scope input,
 .inno-sidebar-scope select,
 .inno-sidebar-scope textarea {
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
 .inno-sidebar-scope .inno-sidebar-meta {
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1.2;
 }
 
 .inno-sidebar-scope button.inno-sidebar-meta {
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1.2;
 }
 
@@ -699,40 +709,75 @@
 	min-height: 33px;
 }
 
+/* Compact ("高效") sidebar density: uses the exact 14px baseline tokens
+   (12 / 10 / 9px) while tightening every row tier proportionally (28 / 32 / 40px). */
+:root[data-ui-scale="compact"] .inno-sidebar-scope {
+	--inno-ui-font-size: 14px;
+	--inno-font-size-2xs: 10px;
+	--inno-font-size-micro: 11px;
+	--inno-font-size-body-xs: 12px;
+	--inno-font-size-caption: 13px;
+	--inno-font-size-body-sm: 14px;
+	--inno-font-size-body-md: 16px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header {
+	height: 28px;
+	min-height: 28px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header {
+	min-height: 32px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 30px;
+	min-height: 30px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-nav-button {
+	min-height: 32px;
+	padding-top: 5px;
+	padding-bottom: 5px;
+}
+
 .inno-workspace-scope {
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.4;
 }
 
-.inno-workspace-scope .text-xs {
-	font-size: 11px;
+/* Exclude docked "Ask on the side" (.inno-btw-docked) at the selector boundary
+   so it inherits the main chat typography & Tailwind utilities directly with
+   zero specificity clashes against .inno-workspace-scope's compact overrides. */
+.inno-workspace-scope .text-xs:not(.inno-btw-docked *) {
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-sm {
-	font-size: 12px;
+.inno-workspace-scope .text-sm:not(.inno-btw-docked *) {
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.45;
 }
 
-.inno-workspace-scope .text-base {
-	font-size: 13px;
+.inno-workspace-scope .text-base:not(.inno-btw-docked *) {
+	font-size: var(--inno-font-size-caption);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-lg {
-	font-size: 15px;
+.inno-workspace-scope .text-lg:not(.inno-btw-docked *) {
+	font-size: calc(var(--inno-ui-font-size) + 1px);
 	line-height: 1.25;
 }
 
-.inno-workspace-scope button,
-.inno-workspace-scope input,
-.inno-workspace-scope select,
-.inno-workspace-scope textarea {
-	font-size: 12px;
+.inno-workspace-scope button:not(.inno-btw-docked *),
+.inno-workspace-scope input:not(.inno-btw-docked *),
+.inno-workspace-scope select:not(.inno-btw-docked *),
+.inno-workspace-scope textarea:not(.inno-btw-docked *) {
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope button {
+.inno-workspace-scope button:not(.inno-btw-docked *) {
 	white-space: nowrap;
 }
 
@@ -740,10 +785,19 @@
 	white-space: normal;
 }
 
+.inno-workspace-scope .inno-btw-docked {
+	font-size: var(--inno-font-size-body-sm);
+	line-height: var(--inno-line-height-body-sm);
+}
+
 
 .inno-sidebar-title {
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.25;
+}
+
+:root:not([data-ui-scale="compact"]) .inno-sidebar-session-subrow {
+	margin-top: 3.5px;
 }
 
 .inno-sidebar-title-fade {
@@ -774,12 +828,12 @@
 
 
 .inno-sidebar-text {
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.35;
 }
 
 .inno-sidebar-meta {
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1.2;
 }
 
@@ -948,5 +1002,89 @@
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
 	}
+}
+
+/* DOCX editing is inline: the pane owns persistence controls and EigenPal's
+   paginated browser editor owns the document surface and formatting tools. */
+.inno-word-editor {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--inno-workspace-bg);
+	color: var(--inno-text);
+	font-family: inherit;
+}
+.inno-word-save-state { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
+.inno-word-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.inno-word-loading { position: absolute; inset: 0; z-index: 51; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--inno-workspace-bg); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
+.inno-word-editor .inno-word-docx {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	--doc-bg: var(--inno-workspace-bg);
+	--doc-surface: var(--inno-surface);
+	--doc-bg-input: var(--inno-surface);
+	--doc-bg-subtle: var(--inno-surface-muted);
+	--doc-bg-hover: var(--inno-surface-muted);
+	--doc-popover-bg: var(--inno-surface-raised);
+	--doc-text: var(--inno-text);
+	--doc-text-muted: var(--inno-text-muted);
+	--doc-text-subtle: var(--inno-text-subtle);
+	--doc-border: var(--inno-border);
+	--doc-border-input: var(--inno-border);
+	--doc-primary: var(--inno-accent);
+	--doc-link: var(--inno-accent);
+}
+/* Word permits bold on regular-only faces such as SimSun. The application
+   chrome disables synthetic weight at :root; inheriting that policy made a
+   DOCX run with w:b and font-weight:bold paint as regular (e.g. “目录”). */
+.inno-word-docx .layout-run { font-synthesis-weight: auto; }
+/* The workspace file bar already names the document. Keep one owner for
+   opening and saving files; the packaged File menu is disabled in WordEditor. */
+/* The pinned 2.32 adapter renders this title row with inline display:flex.
+   Override it here because the workspace already owns the document title. */
+.inno-word-docx > div:first-child > div:first-child { display: none !important; }
+/* WordEditor opens in edit mode and the workspace owns returning to preview.
+   Remove the engine's redundant edit/suggest/view picker from the toolbar. */
+.inno-word-docx [data-slot="review.editingMode"] { display: none; }
+.inno-word-notice { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--inno-border); background: var(--inno-surface-muted); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
+/* The save confirmation renders inside the pane (Dialog scoped mode) instead of
+   the body top layer: the overlay anchors to the editor pane, so the mask and
+   the centered card follow the pane through half/full/resized layouts. Explicit
+   flex centering is required because Tailwind preflight resets the UA dialog
+   `margin: auto`; z-index stays above the engine's internal overlays (max 50). */
+.inno-word-confirm-dialog {
+	position: absolute;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: rgba(0, 0, 0, 0.4);
+	color: var(--inno-text);
+}
+.inno-word-confirm-dialog:not([open]) { display: none; }
+.inno-word-confirm-card { width: min(480px, calc(100% - 32px)); }
+
+/* The preview pane is the size container for the shared file bar: in narrow
+   panes (half/quarter layout, small windows) the bar collapses to icon-only
+   actions instead of pushing buttons out of the pane. Accessible names live
+   on the buttons, so hiding the text labels keeps them usable. */
+.inno-workspace-preview-pane { container-type: inline-size; }
+@container (max-width: 560px) {
+	.inno-workspace-filebar .inno-filebar-action-label { display: none; }
+}
+@container (max-width: 380px) {
+	.inno-workspace-filebar .inno-word-save-state { display: none; }
 }
 

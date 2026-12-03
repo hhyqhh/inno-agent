@@ -64,7 +64,7 @@
 	   message action bar sit close to the final prose paragraph. */
 	margin: 4px 0 8px;
 	color: var(--inno-text-muted);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 }
 
 .inno-trace-settled-header {
@@ -244,8 +244,10 @@
 	max-width: 100%;
 	margin: 4px 0 12px;
 	color: var(--inno-text);
-	font-size: 13px;
-	line-height: 1.625;
+	/* Match plain assistant prose (body-sm / 1.75) so trace-backed replies and
+	   direct Markdown replies share identical typography. */
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 1.75;
 }
 
 /* Flex .inno-trace-flow disables margin collapsing; zero out the final body's
@@ -352,7 +354,7 @@
 	padding: 0 6px;
 	justify-content: center;
 	border-radius: 6px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
 }
@@ -457,7 +459,7 @@
 
 .inno-trace-row.is-system {
 	color: var(--inno-text-subtle);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 .inno-trace-row.is-error {
@@ -754,7 +756,7 @@
 	border-radius: 4px;
 	background: transparent;
 	color: var(--inno-accent);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	cursor: pointer;
 }
 
@@ -764,7 +766,7 @@
 
 .inno-trace-empty {
 	color: var(--inno-text-subtle);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 }
 
 .inno-trace-spinner {

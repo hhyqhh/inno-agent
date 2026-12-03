@@ -33,6 +33,7 @@ import {
 	CHAT_ONLY_BP,
 	CHAT_BASELINE_WIDTH,
 	DESKTOP_SIDEBAR_RAIL_WIDTH,
+	canPinDesktopSidebar,
 	fitPanelLayout,
 	getMaximumSidebarWidth,
 	hasWorkbenchSidebar,
@@ -94,6 +95,7 @@ function MainApp() {
 	const showWorkspaceNarrowHint = useCallback(() => {
 		pushNotice({
 			id: "workspace-narrow-hint",
+			scope: "window",
 			tone: "warning",
 			title: t("workspace.windowTooNarrow"),
 			duration: 2800,
@@ -107,6 +109,12 @@ function MainApp() {
 		workspaceMode: appStore.workspaceMode,
 		workspaceWidth: appStore.workspaceWidth,
 	}));
+	const narrowWindowPanelMode = useStoreSnapshot(
+		settingsStore,
+		() => settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
+	);
+	const isDirectNarrowMode = isDesktopWindow && narrowWindowPanelMode === "direct";
+	const [sidebarOverlayOpen, setSidebarOverlayOpen] = useState(false);
 	const currentSessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
 	const [searchTarget, setSearchTarget] = useState<ConversationSearchTarget | null>(null);
 	const searchRequestIdRef = useRef(0);
@@ -119,7 +127,7 @@ function MainApp() {
 		}
 	}, [app.page, clearSearchTarget, currentSessionId, searchTarget]);
 	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
-	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && currentSessionId !== null;
+	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && !sidebarOverlayOpen && currentSessionId !== null;
 	const terminalUi = useStoreSnapshot(terminalStore, () => ({
 		drawerOpen: terminalStore.drawerOpen,
 		dockedCount: terminalStore.dockedTabs.length,
@@ -389,7 +397,46 @@ function MainApp() {
 		});
 	}, []);
 
+	useEffect(() => {
+		if (!isDirectNarrowMode || !app.sidebarCollapsed || (app.page !== "chat" && app.page !== "notebook")) {
+			setSidebarOverlayOpen(false);
+		}
+	}, [app.page, app.sidebarCollapsed, isDirectNarrowMode]);
+
+	useEffect(() => {
+		if (!sidebarOverlayOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			event.preventDefault();
+			setSidebarOverlayOpen(false);
+		};
+		const onResize = () => {
+			if (!isDirectNarrowMode) return;
+			const canPin = appStore.workspaceMode === "collapsed" || appStore.workspaceMode === "full"
+				? canPinDesktopSidebar(window.innerWidth, appStore.sidebarWidth)
+				: fitPanelLayout(
+					window.innerWidth,
+					false,
+					appStore.workspaceMode,
+					appStore.workspaceWidth,
+					true,
+					appStore.sidebarWidth,
+				)?.sidebarCollapsed === false;
+			if (canPin) {
+				setSidebarOverlayOpen(false);
+				appStore.setSidebarCollapsed(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("resize", onResize);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("resize", onResize);
+		};
+	}, [isDirectNarrowMode, sidebarOverlayOpen]);
+
 	const openFilePreview = useCallback(async (minimumWidth: number) => {
+		setSidebarOverlayOpen(false);
 		// Full mode is already the reading surface; selecting another file should
 		// not unexpectedly return the user to a split layout.
 		if (appStore.workspaceMode === "full") return;
@@ -499,6 +546,25 @@ function MainApp() {
 			appStore.setSidebarCollapsed(false);
 			return;
 		}
+		if (isDirectNarrowMode) {
+			const canPinBesideCurrentLayout = appStore.workspaceMode === "collapsed" || appStore.workspaceMode === "full"
+				? canPinDesktopSidebar(window.innerWidth, appStore.sidebarWidth)
+				: fitPanelLayout(
+					window.innerWidth,
+					false,
+					appStore.workspaceMode,
+					appStore.workspaceWidth,
+					true,
+					appStore.sidebarWidth,
+				)?.sidebarCollapsed === false;
+			if (canPinBesideCurrentLayout) {
+				setSidebarOverlayOpen(false);
+				appStore.setSidebarCollapsed(false);
+			} else {
+				setSidebarOverlayOpen(true);
+			}
+			return;
+		}
 		void (async () => {
 			let revealedDuringExpansion = false;
 			const result = await ensureWindowForPanel("left", undefined, undefined, {
@@ -524,14 +590,18 @@ function MainApp() {
 			// keeps the icon rail when there is no room for its fixed-width panel.
 			appStore.setSidebarCollapsed(false);
 		})();
-	}, [beginLeftWindowExpansion, isDesktopWindow, workbenchLayout]);
+	}, [beginLeftWindowExpansion, isDesktopWindow, isDirectNarrowMode, workbenchLayout]);
 	const toggleSidebar = useCallback(() => {
+		if (sidebarOverlayOpen) {
+			setSidebarOverlayOpen(false);
+			return;
+		}
 		if (appStore.sidebarCollapsed) {
 			void openSidebar();
 			return;
 		}
 		appStore.setSidebarCollapsed(true);
-	}, [openSidebar]);
+	}, [openSidebar, sidebarOverlayOpen]);
 
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
 		if (mode === "collapsed" || app.workspaceMode !== "collapsed") {
@@ -541,6 +611,21 @@ function MainApp() {
 				workspaceStore.setActiveSurface("preview");
 			}
 			appStore.setWorkspaceMode(mode);
+			if (isDirectNarrowMode && mode !== "collapsed" && mode !== "full" && appStore.workspaceMode === "full") {
+				showWorkspaceNarrowHint();
+			}
+			return;
+		}
+		if (isDirectNarrowMode) {
+			setSidebarOverlayOpen(false);
+			const requestedWidth = Math.max(app.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
+			ensureWorkspaceOpenSurface();
+			appStore.setWorkspaceMode(mode);
+			// In direct narrow-window mode, open the workspace full-width when a split cannot fit.
+			if (appStore.workspaceMode === "collapsed") {
+				appStore.setWorkspaceMode("full");
+			}
 			return;
 		}
 		void (async () => {
@@ -574,7 +659,7 @@ function MainApp() {
 			// an explicit hint.
 			if (appStore.workspaceMode === "collapsed") showWorkspaceNarrowHint();
 		})();
-	}, [app.workspaceMode, app.workspaceWidth, beginRightWindowExpansion, isDesktopWindow, showWorkspaceNarrowHint]);
+	}, [app.workspaceMode, app.workspaceWidth, beginRightWindowExpansion, isDesktopWindow, isDirectNarrowMode, showWorkspaceNarrowHint]);
 	// Native menus send semantic actions back to the existing renderer owners.
 	useEffect(() => window.innoDesktop?.onDesktopMenuAction?.((action) => {
 		switch (action) {
@@ -645,6 +730,8 @@ function MainApp() {
 						onResizingChange={setSidebarResizing}
 						onPreviewFile={openFilePreview}
 						collapsed={app.sidebarCollapsed}
+						overlayOpen={sidebarOverlayOpen}
+						onDismissOverlay={() => setSidebarOverlayOpen(false)}
 						isDesktopWindow={isDesktopWindow}
 						workbenchSidebar={workbenchLayout}
 						onExpandSidebar={openSidebar}
@@ -676,7 +763,7 @@ function MainApp() {
 						workspaceFullLabel={t("workspace.full")}
 						workspaceRestoreLabel={t("workspace.half")}
 						onWorkspaceModeChange={setWorkspaceMode}
-						sidebarCollapsed={app.sidebarCollapsed}
+						sidebarCollapsed={app.sidebarCollapsed && !sidebarOverlayOpen}
 						newChatLabel={t("nav.newChat")}
 						sidebarExpandLabel={t("sidebar.expandSidebar")}
 						sidebarCollapseLabel={t("sidebar.collapseSidebar")}
@@ -702,6 +789,13 @@ function MainApp() {
 							className="app-layout-scrim"
 							aria-hidden="true"
 							onClick={() => appStore.setSidebarCollapsed(true)}
+						/>
+					) : null}
+					{isDesktopWindow && sidebarOverlayOpen ? (
+						<div
+							className="app-layout-desktop-sidebar-scrim"
+							aria-hidden="true"
+							onClick={() => setSidebarOverlayOpen(false)}
 						/>
 					) : null}
 				</div>

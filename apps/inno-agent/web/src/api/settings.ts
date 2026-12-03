@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -195,6 +195,27 @@ export async function saveCloseBehavior(closeBehavior: WindowCloseBehavior): Pro
 	return apiFetch<InnoSettings>("/api/settings/close-behavior", {
 		method: "PUT",
 		body: JSON.stringify({ closeBehavior }),
+	});
+}
+
+export async function saveNarrowWindowPanelMode(narrowWindowPanelMode: NarrowWindowPanelMode): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/narrow-window-panel-mode", {
+		method: "PUT",
+		body: JSON.stringify({ narrowWindowPanelMode }),
+	});
+}
+
+export async function saveUiScale(uiScale: UiScale): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/ui-scale", {
+		method: "PUT",
+		body: JSON.stringify({ uiScale }),
+	});
+}
+
+export async function saveTaskProcessDisplay(taskProcessDisplay: TaskProcessDisplay): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/task-process-display", {
+		method: "PUT",
+		body: JSON.stringify({ taskProcessDisplay }),
 	});
 }
 

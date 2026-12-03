@@ -13,8 +13,22 @@
 	--smart-type-ppt: #f97316;
 	--smart-type-image: #a855f7;
 	--smart-type-file: #8b92a5;
-	--smart-kw: #dc2626;
-	--smart-kw-strong: #b91c1c;
+	--smart-type-agent: #8b5cf6;
+	--smart-type-session: #0ea5e9;
+	--smart-kw: var(--inno-danger);
+	--smart-kw-strong: color-mix(in srgb, var(--inno-danger) 85%, var(--inno-text));
+}
+
+.inno-smart-tooltip {
+	position: fixed;
+	z-index: 260;
+	pointer-events: none;
+	white-space: pre-line;
+	animation: inno-smart-fade-in var(--inno-dur-fast) var(--inno-ease-out);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-smart-tooltip.is-leaving {
+	opacity: 0;
 }
 
 /* ── Format icon (shared by chips, pills, panels, settings previews) ── */
@@ -38,7 +52,7 @@
 	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
 	background: color-mix(in srgb, var(--inno-accent-soft) 82%, var(--inno-surface));
 	font-weight: 600;
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 18px;
 	transition: background var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
 	cursor: default;
@@ -58,7 +72,7 @@
 	border-radius: 9999px;
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface-muted);
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 18px;
 	color: var(--inno-text);
 	text-decoration: none;
@@ -83,11 +97,16 @@ button.inno-smart-ref-chip:hover {
 	position: fixed;
 	z-index: 60;
 	padding: 8px;
+	animation: inno-smart-panel-in 140ms var(--inno-ease-out);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-smart-panel.is-closing {
 	opacity: 0;
 	transform: translateY(4px);
-	transition: opacity 130ms var(--inno-ease-out), transform 130ms var(--inno-ease-out);
+	pointer-events: none;
+}
+.inno-smart-panel[data-side="top"].is-closing {
+	transform: translateY(-4px);
 }
 .inno-smart-panel--status {
 	box-sizing: border-box;
@@ -116,14 +135,14 @@ button.inno-smart-ref-chip:hover {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	color: var(--inno-text-subtle);
 }
 .inno-smart-panel--status .inno-smart-panel-list {
 	max-height: 180px;
 }
 .inno-smart-panel-title {
-	font-size: 11.5px;
+	font-size: var(--text-xs, 12px);
 	font-weight: 600;
 	color: var(--inno-text);
 	padding: 2px 4px 6px;
@@ -142,7 +161,7 @@ button.inno-smart-ref-chip:hover {
 	min-width: 0;
 	padding: 4px 6px;
 	border-radius: 6px;
-	font-size: 11.5px;
+	font-size: var(--text-xs, 12px);
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
 }
@@ -158,7 +177,7 @@ button.inno-smart-ref-chip:hover {
 }
 .inno-smart-src-tag {
 	flex-shrink: 0;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	padding: 0 4px;
 	border-radius: 4px;
 	background: color-mix(in srgb, var(--inno-text-subtle) 12%, transparent);
@@ -167,7 +186,7 @@ button.inno-smart-ref-chip:hover {
 .inno-smart-panel-caption {
 	margin-top: 6px;
 	padding: 0 4px;
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 	color: var(--inno-text-subtle);
@@ -183,7 +202,7 @@ button.inno-smart-ref-chip:hover {
 }
 .inno-smart-attach-menu-caption {
 	padding: 6px 10px 4px;
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 	color: var(--inno-text-subtle);
 	text-transform: none;
@@ -201,8 +220,8 @@ button.inno-smart-ref-chip:hover {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 16px;
-	height: 16px;
+	width: 20px;
+	height: 20px;
 	border-radius: 4px;
 	color: var(--inno-danger);
 	transition: background var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
@@ -221,7 +240,7 @@ button.inno-smart-ref-chip:hover {
 	/* Keep the smart-input layer on the same metrics as the initial textarea.
 	   Settings load asynchronously, so changing these values after first paint
 	   would make the empty composer grow by one line-height step. */
-	--inno-smart-font-size: 14px;
+	--inno-smart-font-size: var(--inno-ui-font-size);
 	--inno-smart-line-height: 20px;
 }
 /* Keep the editable source, painted mirror and measurement probes on the
@@ -278,14 +297,30 @@ button.inno-smart-ref-chip:hover {
 	font-weight: inherit;
 	letter-spacing: inherit;
 }
-/* Keep the mirrored selection flush with inline text boxes: expanding it via
-   spread box-shadow makes adjacent selected lines (and neighboring keyword
-   spans) overlap by several pixels on 20px line-height CJK text, doubling the
-   translucent --inno-selection-bg alpha into dark bands. */
+/* Paint selection with an opaque theme-blended fill plus vertical inline
+   padding (fallback when rect-layer geometry is unavailable). When the
+   justified selection rect layer is active, it paints seamless, right-aligned
+   line blocks behind the text instead. */
 .inno-smart-selection {
-	background: var(--inno-selection-bg, rgba(37, 99, 235, 0.16));
+	background: color-mix(in srgb, var(--inno-accent) 24%, var(--inno-surface));
+	padding: 2.5px 0;
 	box-decoration-break: clone;
 	-webkit-box-decoration-break: clone;
+}
+.inno-smart-mirror.has-selection-rects .inno-smart-selection {
+	background: transparent;
+	padding: 0;
+}
+.inno-smart-selection-layer {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+}
+.inno-smart-selection-rect {
+	position: absolute;
+	display: block;
+	background: color-mix(in srgb, var(--inno-accent) 26%, var(--inno-surface));
 }
 /* Slot tokens reserve the textarea width for the overlaid bubble, but must
    not be painted as raw token text beneath it. */
@@ -320,7 +355,7 @@ button.inno-smart-ref-chip:hover {
 	position: absolute;
 	visibility: hidden;
 	white-space: pre;
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 600;
 	line-height: 18px;
 	font-family: inherit;
@@ -330,18 +365,23 @@ button.inno-smart-ref-chip:hover {
 
 /* ── Keyword underline ── */
 .inno-smart-kw {
-	text-decoration: underline dashed var(--smart-kw, var(--inno-danger));
-	text-decoration-thickness: 2px;
-	text-underline-offset: 3px;
-	transition: color var(--inno-dur-fast) var(--inno-ease-out);
+	text-decoration-line: underline;
+	text-decoration-style: dashed;
+	text-decoration-color: color-mix(in srgb, var(--smart-kw, var(--inno-danger)) 58%, transparent);
+	text-decoration-thickness: 1.25px;
+	text-underline-offset: 3.5px;
+	text-decoration-skip-ink: auto;
+	transition: color var(--inno-dur-fast) var(--inno-ease-out), text-decoration-color var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-smart-kw.is-hi {
 	text-decoration-style: solid;
-	text-decoration-color: var(--smart-kw-strong, var(--inno-danger));
+	text-decoration-color: color-mix(in srgb, var(--smart-kw-strong, var(--inno-danger)) 76%, transparent);
+	text-decoration-thickness: 1.5px;
 	font-weight: 600;
 }
 .inno-smart-kw.is-hot {
 	color: var(--smart-kw, var(--inno-danger));
+	text-decoration-color: var(--smart-kw, var(--inno-danger));
 }
 .inno-smart-kw-hit.is-agent {
 	--smart-kw: var(--inno-accent);
@@ -360,10 +400,13 @@ button.inno-smart-ref-chip:hover {
 .inno-smart-kw-hit:hover {
 	background: transparent;
 }
-.inno-smart-kw-hit:focus,
-.inno-smart-kw-hit:focus-visible {
+.inno-smart-kw-hit:focus {
 	outline: none;
 	box-shadow: none;
+}
+.inno-smart-kw-hit:focus-visible {
+	outline: 2px solid var(--inno-accent);
+	outline-offset: 1px;
 }
 
 /* ── In-text bubble chip ── */
@@ -375,7 +418,7 @@ button.inno-smart-ref-chip:hover {
 	min-width: 36px;
 	height: 20px;
 	border-radius: 9999px;
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 600;
 	line-height: 18px;
 	cursor: grab;
@@ -400,50 +443,27 @@ button.inno-smart-ref-chip:hover {
 .inno-smart-chip.is-filled {
 	border-style: solid;
 }
-.inno-smart-chip.is-agent {
+.inno-smart-chip:focus-visible {
+	outline: 2px solid var(--inno-accent);
+	outline-offset: 1px;
+}
+.inno-smart-chip.is-agent,
+.inno-smart-chip.is-session {
 	gap: 3px;
 	padding: 0 7px 0 6px;
-	border-color: color-mix(in srgb, var(--smart-bc, #8b5cf6) 60%, transparent);
-	background: color-mix(in srgb, var(--smart-bc, #8b5cf6) 12%, var(--inno-surface));
-	color: color-mix(in srgb, var(--smart-bc, #8b5cf6) 78%, var(--inno-text));
+	border-color: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 60%, transparent);
+	background: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 12%, var(--inno-surface));
+	color: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 78%, var(--inno-text));
 }
-.inno-smart-chip.is-agent .inno-smart-chip-word {
+.inno-smart-chip.is-agent .inno-smart-chip-word,
+.inno-smart-chip.is-session .inno-smart-chip-word {
 	overflow: visible;
 	text-overflow: clip;
 	white-space: nowrap;
 }
-.inno-smart-chip.is-agent[data-agent-hint]::after {
-	content: attr(data-agent-hint);
-	position: absolute;
-	left: 50%;
-	top: calc(100% + 6px);
-	z-index: 80;
-	max-width: 260px;
-	padding: 4px 7px;
-	border: 1px solid var(--inno-border);
-	border-radius: 6px;
-	background: var(--inno-surface-raised);
-	box-shadow: var(--inno-shadow-soft);
-	color: var(--inno-text);
-	font-size: 10.5px;
-	font-weight: 400;
-	line-height: 15px;
-	white-space: normal;
-	text-align: left;
-	transform: translate(-50%, -2px);
-	visibility: hidden;
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out), visibility var(--inno-dur-fast);
-}
-.inno-smart-chip.is-agent[data-agent-hint]:hover::after {
-	transform: translate(-50%, 0);
-	visibility: visible;
-	opacity: 1;
-}
 .inno-smart-agent-mark {
 	flex: 0 0 auto;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1;
 	display: block;
 }
@@ -453,7 +473,11 @@ button.inno-smart-ref-chip:hover {
 	box-shadow: 0 0 0 2px color-mix(in srgb, var(--smart-bc, var(--inno-accent)) 22%, transparent), 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
 }
 .inno-smart-chip.is-spawn {
-	animation: inno-smart-materialize 240ms var(--inno-ease-out) backwards;
+	animation: inno-smart-materialize var(--inno-dur-ui) var(--inno-ease-out) backwards;
+}
+.inno-smart-chip.is-despawning {
+	animation: inno-smart-dematerialize var(--inno-dur-fast) var(--inno-ease-out) forwards;
+	pointer-events: none;
 }
 .inno-smart-chip.is-drag-match {
 	animation: inno-smart-breathe 1.2s ease-in-out infinite;
@@ -483,11 +507,15 @@ button.inno-smart-ref-chip:hover {
 	border-radius: 9999px;
 	background: var(--inno-accent);
 	color: var(--inno-on-accent, #fff);
-	font-size: 9px;
+	font-size: calc(var(--inno-ui-font-size) - 5px);
 	font-weight: 700;
 	line-height: 14px;
 	white-space: nowrap;
 	pointer-events: none;
+}
+.inno-smart-chip.is-merge-ok.is-merge-above::after {
+	top: auto;
+	bottom: calc(100% + 5px);
 }
 .inno-smart-chip.is-drop-bad {
 	animation: inno-smart-shake 500ms var(--inno-ease-out);
@@ -505,48 +533,63 @@ button.inno-smart-ref-chip:hover {
 
 .inno-smart-badge {
 	position: absolute;
-	top: -5px;
-	right: -2.5px;
-	min-width: 10px;
-	height: 10px;
-	padding: 0;
+	top: -4px;
+	right: -4px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 11px;
+	height: 11px;
+	padding: 0 2.5px;
+	box-sizing: border-box;
 	border-radius: 9999px;
 	background: var(--smart-bc, var(--inno-accent));
-	color: #fff;
-	font-size: 7px;
+	color: var(--inno-on-accent, #fff);
+	font-size: 8px;
 	font-weight: 700;
-	line-height: 10px;
-	text-align: center;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
 	box-shadow: 0 0 0 1px var(--inno-surface);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-smart-chip:hover .inno-smart-badge,
+.inno-smart-chip:focus-within .inno-smart-badge {
+	opacity: 0;
+	transform: scale(0.7);
+	pointer-events: none;
 }
 .inno-smart-badge.is-pop {
 	animation: inno-smart-pop 260ms var(--inno-ease-out);
 }
 .inno-smart-chip-x {
 	position: absolute;
-	top: -7px;
-	left: -7px;
-	width: 14px;
-	height: 14px;
+	top: -5px;
+	right: -5px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 15px;
+	height: 15px;
 	border-radius: 9999px;
-	border: 0;
 	padding: 0;
-	background: var(--inno-surface);
+	background: var(--inno-surface-raised, var(--inno-surface));
 	border: 1px solid var(--inno-border);
-	color: var(--inno-text-muted);
-	font-size: 10px;
-	line-height: 12px;
+	color: var(--inno-text-subtle);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 10%, transparent);
 	cursor: pointer;
 	opacity: 0;
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
+	transform: scale(0.82);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out), background var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
 }
-.inno-smart-chip:hover .inno-smart-chip-x {
+.inno-smart-chip:hover .inno-smart-chip-x,
+.inno-smart-chip:focus-within .inno-smart-chip-x {
 	opacity: 1;
+	transform: scale(1);
 }
 .inno-smart-chip-x:hover {
-	background: var(--inno-danger);
-	color: #fff;
-	border-color: var(--inno-danger);
+	background: var(--inno-danger-bg);
+	color: var(--inno-danger);
+	border-color: color-mix(in srgb, var(--inno-danger) 42%, transparent);
 }
 
 /* Keep drag hit zones aligned with the visible bubble and keyword. */
@@ -607,7 +650,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	background: var(--inno-surface-muted);
 	box-shadow: 0 6px 18px rgba(31, 35, 40, 0.16);
 	color: var(--inno-text);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 	pointer-events: none;
 }
@@ -640,7 +683,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 4px;
 	background: var(--inno-surface);
 	color: var(--inno-text-subtle);
-	font-size: 9px;
+	font-size: calc(var(--inno-ui-font-size) - 5px);
 	font-weight: 600;
 	letter-spacing: 0.03em;
 }
@@ -663,7 +706,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 999px;
 	background: var(--inno-accent-soft);
 	color: var(--inno-accent);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 	line-height: 1;
 }
@@ -680,7 +723,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 
 .inno-drag-follower-more {
 	color: var(--inno-text-subtle);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 }
 
 .inno-drag-follower-status {
@@ -690,7 +733,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	min-height: 22px;
 	padding: 2px 6px;
 	border-radius: 8px;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 600;
 	white-space: nowrap;
 }
@@ -718,7 +761,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	flex: 0 0 auto;
 	width: 16px;
 	height: 16px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1;
 }
 .inno-drag-follower-icon > svg {
@@ -743,9 +786,21 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	font-weight: 500;
 }
 
+@keyframes inno-smart-fade-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+@keyframes inno-smart-panel-in {
+	from { opacity: 0; transform: translateY(3px); }
+	to { opacity: 1; transform: translateY(0); }
+}
 @keyframes inno-smart-materialize {
-	from { transform: scale(0.6); opacity: 0; }
+	from { transform: scale(0.88); opacity: 0; }
 	to { transform: scale(1); opacity: 1; }
+}
+@keyframes inno-smart-dematerialize {
+	from { transform: scale(1); opacity: 1; }
+	to { transform: scale(0.86); opacity: 0; }
 }
 @keyframes inno-smart-breathe {
 	0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--smart-bc, var(--inno-accent)) 30%, transparent); }
@@ -768,6 +823,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	width: min(440px, calc(100vw - 32px));
 	padding: 8px;
 }
+.inno-smart-panel--fill.is-single-column,
 .inno-smart-panel--fill.is-empty {
 	width: min(320px, calc(100vw - 32px));
 }
@@ -809,28 +865,19 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	gap: 4px;
 	flex: 0 0 auto;
 }
-.inno-smart-fill-actions .inno-smart-fill-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 3px;
-	min-height: 22px;
-	padding: 2px 7px;
-	font-size: 11px;
-	white-space: nowrap;
-}
-.inno-smart-fill-actions .inno-smart-fill-btn.is-primary {
-	min-width: 34px;
-}
 .inno-smart-panel-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 	gap: 2px;
 }
+.inno-smart-panel-grid.is-single-column {
+	grid-template-columns: minmax(0, 1fr) !important;
+}
 .inno-smart-panel-pick {
 	box-sizing: border-box;
 	cursor: pointer;
 	border: 1px solid transparent;
+	background: transparent;
 	width: 100%;
 	min-width: 0;
 	height: 30px;
@@ -838,24 +885,35 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	overflow: hidden;
 	text-align: left;
 }
+.inno-smart-panel-pick:hover {
+	background: var(--inno-surface-muted);
+}
 .inno-smart-panel-pick.is-on {
 	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
 	background: var(--inno-accent-soft);
 }
 .inno-smart-panel-empty {
 	padding: 8px 10px;
-	font-size: 11.5px;
+	font-size: var(--text-xs, 12px);
 	color: var(--inno-text-subtle);
 }
 .inno-smart-panel-empty.is-loading {
 	color: var(--inno-text-muted);
 }
 .inno-smart-fill-btn {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	height: 22px;
+	padding: 0 8px;
 	border-radius: 6px;
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface);
-	padding: 3px 10px;
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-micro);
+	line-height: 1;
+	white-space: nowrap;
 	color: var(--inno-text);
 	transition: all var(--inno-dur-fast) var(--inno-ease-out);
 }
@@ -863,10 +921,11 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-color: color-mix(in srgb, var(--inno-accent) 40%, transparent);
 }
 .inno-smart-fill-btn:disabled {
-	opacity: 0.5;
+	opacity: 0.45;
 	cursor: not-allowed;
 }
 .inno-smart-fill-btn.is-primary {
+	min-width: 34px;
 	background: var(--inno-primary-bg);
 	border-color: transparent;
 	color: var(--inno-primary-fg);
@@ -878,8 +937,8 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 16px;
-	height: 16px;
+	width: 20px;
+	height: 20px;
 	border-radius: 4px;
 	border: 0;
 	background: transparent;
@@ -898,7 +957,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 .inno-smart-menu-item {
 	padding: 6px 10px;
 	min-height: 32px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 .inno-smart-menu-item.is-danger {
 	color: var(--inno-danger);
@@ -949,7 +1008,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 9999px;
 	background: var(--inno-surface-muted);
 	color: var(--inno-text-muted);
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 16px;
 }
 .inno-smart-set-list {
@@ -1005,7 +1064,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 9999px;
 	border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
 	background: color-mix(in srgb, var(--inno-accent-soft) 78%, var(--inno-surface));
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 600;
 	line-height: 20px;
 	color: var(--inno-text);
@@ -1029,7 +1088,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface);
 	padding: 3px 10px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 600;
 	line-height: 20px;
 	color: var(--inno-text);
@@ -1049,7 +1108,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 5px;
 	background: var(--inno-surface-muted);
 	color: var(--inno-text-subtle);
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 16px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1058,7 +1117,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	min-width: 0;
 	flex: 1 1 auto;
 	color: var(--inno-text-subtle);
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 18px;
 }
 .inno-smart-set-format-grid {
@@ -1098,14 +1157,14 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	gap: 8px;
 	margin-bottom: 6px;
 	color: var(--inno-text-muted);
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 	line-height: 16px;
 }
 .inno-smart-set-format-count {
 	flex: 0 0 auto;
 	color: var(--inno-text-subtle);
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 400;
 }
 .inno-smart-set-format-values {
@@ -1126,7 +1185,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 }
 .inno-smart-set-empty {
 	color: var(--inno-text-subtle);
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	font-style: italic;
 	line-height: 20px;
 }
@@ -1138,7 +1197,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	background: var(--inno-surface-muted);
 	border: 1px solid transparent;
 	padding: 1px 4px 1px 6px;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 16px;
 	color: var(--inno-text-muted);
 	font-variant-ligatures: none;
@@ -1147,20 +1206,24 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-color: var(--inno-border);
 }
 .inno-smart-set-ext-x {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	border: 0;
 	background: transparent;
 	padding: 0;
-	width: 12px;
-	height: 12px;
-	border-radius: 3px;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
 	color: var(--inno-text-subtle);
-	font-size: 11px;
-	line-height: 12px;
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 14px;
 	cursor: pointer;
 	opacity: 0;
 	transition: all var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-smart-set-ext:hover .inno-smart-set-ext-x,
+.inno-smart-set-ext:focus-within .inno-smart-set-ext-x,
 .inno-smart-set-row.is-new .inno-smart-set-ext-x {
 	opacity: 1;
 }
@@ -1192,7 +1255,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface);
 	padding: 1px 6px;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	line-height: 16px;
 	outline: none;
 }
@@ -1204,7 +1267,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 }
 
 .inno-smart-set-all-text {
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-text-muted);
 }
 
@@ -1212,7 +1275,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	display: inline-flex;
 	align-items: center;
 	margin-left: 8px;
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-2xs);
 	color: var(--inno-text-subtle);
 }
 .inno-smart-set-delete {
@@ -1234,7 +1297,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 }
 .inno-smart-set-error {
 	margin: 4px 2px 8px;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-danger);
 	animation: inno-smart-shake 400ms var(--inno-ease-out);
 }
@@ -1259,6 +1322,40 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	}
 }
 
+@media (max-width: 480px) {
+	.inno-smart-panel-grid {
+		grid-template-columns: minmax(0, 1fr) !important;
+	}
+}
+
+@media (hover: none), (pointer: coarse) {
+	.inno-smart-chip-x,
+	.inno-smart-set-ext-x {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-smart-chip,
+	.inno-smart-chip.is-spawn,
+	.inno-smart-chip.is-despawning,
+	.inno-smart-chip.is-drag-match,
+	.inno-smart-chip.is-drop-bad,
+	.inno-smart-badge,
+	.inno-smart-badge.is-pop,
+	.inno-smart-panel,
+	.inno-smart-tooltip,
+	.inno-smart-set-error {
+		animation: none;
+		transition: none;
+	}
+	.inno-smart-chip.is-drop-ok,
+	.inno-smart-chip.is-drop-partial,
+	.inno-smart-chip.is-merge-ok {
+		transform: none;
+	}
+}
+
 /* Soft keyboards have no Shift+Enter; the composer's newline button only
    makes sense on touch devices. */
 .inno-composer-newline {
@@ -1269,133 +1366,5 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	.inno-composer-newline {
 		display: inline-flex;
 	}
-}
-
-/* Unified search: an in-page overlay in browsers and a focused surface in the
-   Electron search window. */
-.inno-search-overlay {
-	position: fixed;
-	inset: 0;
-	z-index: 250;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	padding: 24px;
-	margin: 0;
-	width: 100%;
-	height: 100%;
-	max-width: none;
-	max-height: none;
-	border: 0;
-	background: transparent;
-	backdrop-filter: blur(3px);
-}
-
-.inno-search-overlay:not([open]) { display: none; }
-
-/* DOCX editing is inline: the pane owns persistence controls and EigenPal's
-   paginated browser editor owns the document surface and formatting tools. */
-.inno-word-editor {
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	height: 100%;
-	min-height: 0;
-	overflow: hidden;
-	background: var(--inno-workspace-bg);
-	color: var(--inno-text);
-	font-family: inherit;
-}
-.inno-word-save-state { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
-.inno-word-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.inno-word-loading { position: absolute; inset: 0; z-index: 51; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--inno-workspace-bg); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
-.inno-word-editor .inno-word-docx {
-	flex: 1;
-	min-width: 0;
-	min-height: 0;
-	--doc-bg: var(--inno-workspace-bg);
-	--doc-surface: var(--inno-surface);
-	--doc-bg-input: var(--inno-surface);
-	--doc-bg-subtle: var(--inno-surface-muted);
-	--doc-bg-hover: var(--inno-surface-muted);
-	--doc-popover-bg: var(--inno-surface-raised);
-	--doc-text: var(--inno-text);
-	--doc-text-muted: var(--inno-text-muted);
-	--doc-text-subtle: var(--inno-text-subtle);
-	--doc-border: var(--inno-border);
-	--doc-border-input: var(--inno-border);
-	--doc-primary: var(--inno-accent);
-	--doc-link: var(--inno-accent);
-}
-/* Word permits bold on regular-only faces such as SimSun. The application
-   chrome disables synthetic weight at :root; inheriting that policy made a
-   DOCX run with w:b and font-weight:bold paint as regular (e.g. “目录”). */
-.inno-word-docx .layout-run { font-synthesis-weight: auto; }
-/* The workspace file bar already names the document. Keep one owner for
-   opening and saving files; the packaged File menu is disabled in WordEditor. */
-/* The pinned 2.32 adapter renders this title row with inline display:flex.
-   Override it here because the workspace already owns the document title. */
-.inno-word-docx > div:first-child > div:first-child { display: none !important; }
-/* WordEditor opens in edit mode and the workspace owns returning to preview.
-   Remove the engine's redundant edit/suggest/view picker from the toolbar. */
-.inno-word-docx [data-slot="review.editingMode"] { display: none; }
-.inno-word-notice { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--inno-border); background: var(--inno-surface-muted); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
-/* The save confirmation renders inside the pane (Dialog scoped mode) instead of
-   the body top layer: the overlay anchors to the editor pane, so the mask and
-   the centered card follow the pane through half/full/resized layouts. Explicit
-   flex centering is required because Tailwind preflight resets the UA dialog
-   `margin: auto`; z-index stays above the engine's internal overlays (max 50). */
-.inno-word-confirm-dialog {
-	position: absolute;
-	inset: 0;
-	z-index: 60;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 100%;
-	height: 100%;
-	max-width: none;
-	max-height: none;
-	margin: 0;
-	padding: 0;
-	border: 0;
-	background: rgba(0, 0, 0, 0.4);
-	color: var(--inno-text);
-}
-.inno-word-confirm-dialog:not([open]) { display: none; }
-.inno-word-confirm-card { width: min(480px, calc(100% - 32px)); }
-
-/* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
-   dialog chrome so ConfirmCard owns surface, radius, border, and shadow. */
-.inno-prompt-dialog {
-	margin: auto;
-	max-width: calc(100vw - 32px);
-	padding: 0;
-	border: 0;
-	background: transparent;
-}
-.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-.inno-prompt-dialog:not([open]) { display: none; }
-
-/* File delete confirmation (shared Dialog in the body top layer). Tailwind
-   preflight resets the UA dialog `margin: auto`, so centering is restored
-   here; the backdrop keeps the black/20 mask of the old hand-rolled overlay. */
-.inno-confirm-dialog {
-	margin: auto;
-	max-width: calc(100vw - 32px);
-}
-.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.2); }
-.inno-confirm-dialog:not([open]) { display: none; }
-
-/* The preview pane is the size container for the shared file bar: in narrow
-   panes (half/quarter layout, small windows) the bar collapses to icon-only
-   actions instead of pushing buttons out of the pane. Accessible names live
-   on the buttons, so hiding the text labels keeps them usable. */
-.inno-workspace-preview-pane { container-type: inline-size; }
-@container (max-width: 560px) {
-	.inno-workspace-filebar .inno-filebar-action-label { display: none; }
-}
-@container (max-width: 380px) {
-	.inno-workspace-filebar .inno-word-save-state { display: none; }
 }
 

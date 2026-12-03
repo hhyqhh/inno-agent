@@ -94,37 +94,40 @@ export function SettingsOverlay() {
 	if (!settingsOpen) return null;
 
 	// macOS Electron keeps native traffic lights in the top-left window chrome;
-	// when the overlay goes full-screen (< md), reserve the titlebar strip so
-	// the horizontal tab bar never collides with the traffic lights.
+	// reserve top clearance on desktop so the floating modal never covers them,
+	// and reserve a drag titlebar strip if a tiny phone viewport (<=440px) goes full-screen.
 	const hasMacWindowControls = Boolean(
 		typeof window !== "undefined" && window.innoDesktop && /Mac/i.test(window.navigator.platform),
 	);
 
 	return (
 		<div
-			className="inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
+			className={`inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-[clamp(10px,2.5vw,16px)] backdrop-blur-[2px] max-[440px]:p-0 ${
+				hasMacWindowControls ? "min-[441px]:pt-[var(--inno-window-chrome-height)]" : ""
+			}`}
 			onClick={() => appStore.closeSettings()}
 		>
-			{/* 980x680 card with a 220px grouped left nav.
-				Phones go full-screen with a horizontal tab strip; narrow desktops
-				(<=820px, e.g. split screen) collapse the nav to an icon rail. */}
+			{/* 980x680 floating modal with a grouped left nav.
+				Narrow desktop windows (>=441px, including Electron's 480px minimum)
+				stay a floating rounded two-column modal with a fluid vertical sidebar.
+				Only tiny phone viewports (<=440px) switch to a full-screen horizontal tab strip. */}
 			<div
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("settings.title")}
-				className="inno-settings-dialog relative flex h-[min(680px,88vh)] w-[min(980px,92vw)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[0_20px_60px_rgba(0,0,0,0.18)] max-md:h-[var(--inno-viewport-height,100dvh)] max-md:w-full max-md:flex-col max-md:rounded-none max-md:border-0"
+				className="inno-settings-dialog relative flex h-[min(680px,100%)] w-[min(980px,100%)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[0_20px_60px_rgba(0,0,0,0.18)] max-[440px]:h-[var(--inno-viewport-height,100dvh)] max-[440px]:w-full max-[440px]:flex-col max-[440px]:rounded-none max-[440px]:border-0"
 				onClick={(event) => event.stopPropagation()}
 			>
 				{hasMacWindowControls ? (
 					<div
 						aria-hidden="true"
-						className="hidden h-[var(--inno-window-chrome-height)] shrink-0 bg-[var(--inno-settings-bg)] max-md:block"
+						className="hidden h-[var(--inno-window-chrome-height)] shrink-0 bg-[var(--inno-settings-bg)] max-[440px]:block"
 						style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
 					/>
 				) : null}
 
-				{/* Mobile-only floating close button (wrapped so unlayered .inno-ui-icon-button display:inline-flex cannot override hidden on desktop) */}
-				<div className="hidden max-md:block">
+				{/* Phone-only floating close button (wrapped so unlayered .inno-ui-icon-button display:inline-flex cannot override hidden on desktop) */}
+				<div className="hidden max-[440px]:block">
 					<IconButton
 						size="xs"
 						shape="pill"
@@ -141,32 +144,32 @@ export function SettingsOverlay() {
 					</IconButton>
 				</div>
 
-				{/* Left nav — pure-surface grouped vertical sidebar on desktop, icon rail on narrow desktop, horizontal strip on phones */}
+				{/* Left nav — pure-surface grouped vertical sidebar on desktop & narrow windows, horizontal strip only on tiny phones */}
 				<aside
 					aria-label={t("settings.title")}
-					className={`flex w-[220px] shrink-0 flex-col overflow-y-auto bg-[var(--inno-settings-bg)] px-3.5 py-5 md:max-[820px]:w-[64px] md:max-[820px]:px-2 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-[var(--inno-settings-divider)] max-md:pb-2 max-md:pr-14 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden ${
+					className={`inno-stable-scroll flex w-[clamp(152px,30vw,220px)] shrink-0 flex-col overflow-y-auto bg-[var(--inno-settings-bg)] px-[clamp(8px,1.8vw,14px)] py-5 max-[440px]:w-full max-[440px]:flex-row max-[440px]:items-center max-[440px]:gap-1 max-[440px]:overflow-x-auto max-[440px]:overflow-y-hidden max-[440px]:border-b max-[440px]:border-[var(--inno-settings-divider)] max-[440px]:px-3 max-[440px]:pb-2 max-[440px]:pr-14 max-[440px]:[scrollbar-width:none] max-[440px]:[&::-webkit-scrollbar]:hidden ${
 						hasMacWindowControls
-							? "max-md:pt-2"
-							: "max-md:pt-[calc(8px+env(safe-area-inset-top,0px))]"
+							? "max-[440px]:pt-2"
+							: "max-[440px]:pt-[calc(8px+env(safe-area-inset-top,0px))]"
 					}`}
 				>
-					<div className="px-3 pb-4 text-sm font-semibold text-[var(--inno-text)] md:max-[820px]:hidden max-md:hidden">
+					<div className="px-3 pb-4 text-sm font-semibold text-[var(--inno-text)] max-[440px]:hidden">
 						{t("settings.title")}
 					</div>
 
-					<nav className="flex flex-col md:max-[820px]:gap-2 max-md:flex-row max-md:items-center max-md:gap-1">
+					<nav className="flex flex-col max-[440px]:flex-row max-[440px]:items-center max-[440px]:gap-1">
 						{NAV_GROUPS.map((group, groupIndex) => (
 							<div
 								key={group.id}
-								className="flex flex-col gap-0.5 max-md:flex-row max-md:items-center max-md:gap-1"
+								className="flex flex-col gap-0.5 max-[440px]:flex-row max-[440px]:items-center max-[440px]:gap-1"
 							>
 								{groupIndex > 0 ? (
 									<div
 										aria-hidden="true"
-										className="mx-3 my-2.5 h-px bg-[var(--inno-settings-divider)] md:max-[820px]:mx-2 md:max-[820px]:my-1 max-md:hidden"
+										className="mx-3 my-2.5 h-px bg-[var(--inno-settings-divider)] max-[440px]:hidden"
 									/>
 								) : null}
-								<div className="px-3 pb-1.5 text-xs font-medium text-[var(--inno-text-subtle)] md:max-[820px]:hidden max-md:hidden">
+								<div className="px-3 pb-1.5 text-xs font-medium text-[var(--inno-text-subtle)] max-[440px]:hidden">
 									{t(`settings.navGroups.${group.id}`)}
 								</div>
 								{group.items.map(({ id, icon }) => {
@@ -178,17 +181,17 @@ export function SettingsOverlay() {
 												onClick={() => appStore.setSettingsTab(id)}
 												aria-label={t(`settings.tabs.${id}`)}
 												aria-current={active ? "page" : undefined}
-												className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors md:max-[820px]:justify-center md:max-[820px]:rounded-lg md:max-[820px]:px-2 ${
+												className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 text-sm transition-colors ${
 													active
 														? "bg-[var(--inno-settings-nav-active)] font-medium text-[var(--inno-text)]"
 														: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-settings-nav-hover)] hover:text-[var(--inno-text)]"
 												}`}
 											>
 												<span className={active ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)]"}>{icon}</span>
-												<span className="truncate md:max-[820px]:hidden">{t(`settings.tabs.${id}`)}</span>
+												<span className="truncate">{t(`settings.tabs.${id}`)}</span>
 												{/* Wrap with a plain span so unlayered `.inno-smart-beta { display: inline-flex }` does not override Tailwind's `hidden` utility on narrow viewports. */}
 												{id === "lab" ? (
-													<span className="ml-auto max-[820px]:hidden">
+													<span className="ml-auto max-[440px]:hidden">
 														<span className="inno-smart-beta">Beta</span>
 													</span>
 												) : null}
@@ -205,7 +208,7 @@ export function SettingsOverlay() {
 				<div className="flex min-w-0 flex-1 flex-col bg-[var(--inno-settings-bg)]">
 					<header
 						data-scrolled={isScrolled ? "true" : "false"}
-						className="inno-settings-sticky-bar relative flex h-14 shrink-0 items-center px-8 max-md:hidden"
+						className="inno-settings-sticky-bar relative flex h-14 shrink-0 items-center px-[clamp(14px,3.5vw,32px)] max-[440px]:hidden"
 					>
 						<div className="mx-auto flex w-full max-w-[680px] items-center pr-8">
 							<span
@@ -234,7 +237,7 @@ export function SettingsOverlay() {
 					<div
 						ref={scrollRef}
 						onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 32)}
-						className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto px-8 pb-10 pt-1 max-md:px-4 max-md:pt-5 max-md:pb-[calc(32px+env(safe-area-inset-bottom,0px))]"
+						className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] px-[clamp(14px,3.5vw,32px)] pb-10 pt-1 max-[440px]:px-4 max-[440px]:pt-5 max-[440px]:pb-[calc(32px+env(safe-area-inset-bottom,0px))]"
 					>
 						<div className="mx-auto w-full max-w-[680px]">
 							{!settings && isLoading ? (

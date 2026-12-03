@@ -2,9 +2,37 @@ import { EventEmitter } from "./event-emitter.js";
 import { homeShortcutsStore } from "./home-shortcuts-store.js";
 import { workspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
-import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveMarkdownSettings, saveUpdatePreferences, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
-import type { InnoThinkingLevel, WindowCloseBehavior, PermissionPolicyMode } from "../types/settings.js";
+import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveMarkdownSettings, saveUpdatePreferences, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
+import type { InnoThinkingLevel, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
+
+const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
+
+export function applyUiScale(scale: UiScale | undefined): void {
+	const resolved: UiScale = scale === "compact" ? "compact" : "comfortable";
+	if (typeof document !== "undefined") {
+		document.documentElement.dataset.uiScale = resolved;
+	}
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(UI_SCALE_STORAGE_KEY, resolved);
+		}
+	} catch {
+		// Ignore storage failures (e.g. private browsing / restricted env).
+	}
+}
+
+// Fast-path hydration before /api/settings resolves so there is no font-size flash.
+try {
+	if (typeof document !== "undefined" && typeof localStorage !== "undefined") {
+		const cached = localStorage.getItem(UI_SCALE_STORAGE_KEY);
+		if (cached === "comfortable" || cached === "compact") {
+			document.documentElement.dataset.uiScale = cached;
+		}
+	}
+} catch {
+	// Ignore storage read failures.
+}
 
 interface SettingsStoreEvents {
 	change: void;
@@ -29,6 +57,9 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	isSavingSmartInput = false;
 	isSavingMcp = false;
 	isSavingCloseBehavior = false;
+	isSavingNarrowWindowPanelMode = false;
+	isSavingUiScale = false;
+	isSavingTaskProcessDisplay = false;
 	isSavingMarkdown = false;
 	isSavingUpdatePrefs = false;
 	error: string | null = null;
@@ -39,6 +70,7 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		this.emit("change", undefined);
 		try {
 			this.settings = await getSettings();
+			applyUiScale(this.settings?.ui?.uiScale);
 			homeShortcutsStore.hydrate(this.settings?.ui?.homeShortcuts);
 			workspaceStore.hydrateRecentFiles(this.settings?.ui?.recentFiles);
 			hydrateSidebarState(this.settings?.ui?.sidebarState);
@@ -283,6 +315,57 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 			throw err;
 		} finally {
 			this.isSavingCloseBehavior = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveNarrowWindowPanelMode(mode: NarrowWindowPanelMode): Promise<void> {
+		this.isSavingNarrowWindowPanelMode = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveNarrowWindowPanelMode(mode);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save narrow window panel mode";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingNarrowWindowPanelMode = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveUiScale(scale: UiScale): Promise<void> {
+		this.isSavingUiScale = true;
+		this.error = null;
+		applyUiScale(scale);
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveUiScale(scale);
+			applyUiScale(this.settings?.ui?.uiScale);
+		} catch (err) {
+			applyUiScale(this.settings?.ui?.uiScale);
+			this.error = err instanceof Error ? err.message : "Failed to save UI scale";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingUiScale = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveTaskProcessDisplay(mode: TaskProcessDisplay): Promise<void> {
+		this.isSavingTaskProcessDisplay = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveTaskProcessDisplay(mode);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save task process display";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingTaskProcessDisplay = false;
 			this.emit("change", undefined);
 		}
 	}

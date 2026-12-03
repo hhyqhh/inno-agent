@@ -12,8 +12,8 @@ import { Spinner } from "./ui/Spinner.js";
 import {
 	Button,
 	IconButton,
+	JobsListSkeleton,
 	promptConfirm,
-	Skeleton,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -21,6 +21,7 @@ import {
 	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { CheckInCard } from "./jobs/CheckInCard.js";
 import { JobListItem } from "./jobs/JobListItem.js";
@@ -287,7 +288,8 @@ export function JobsPanel() {
 							onClick={() => setTab("jobs")}
 							className={workbenchPageTabClass(tab === "jobs")}
 						>
-							{`任务安排 ${state.jobs.length}`}
+							<span>任务安排</span>
+							<WorkbenchPageTabCount count={state.jobs.length} />
 						</button>
 						<button
 							id="jobs-tab-history"
@@ -301,7 +303,8 @@ export function JobsPanel() {
 							}}
 							className={workbenchPageTabClass(tab === "history")}
 						>
-							{`执行记录 ${runs.length}`}
+							<span>执行记录</span>
+							<WorkbenchPageTabCount count={runs.length} />
 						</button>
 					</div>
 
@@ -388,17 +391,7 @@ export function JobsPanel() {
 
 							<div className="divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)]">
 								{state.isLoading && state.jobs.length === 0 ? (
-									<div role="status" aria-busy="true">
-										{Array.from({ length: 4 }).map((_, index) => (
-											<div key={index} className="flex items-center justify-between gap-4 px-4 py-3.5">
-												<div className="min-w-0 flex-1 space-y-2">
-													<Skeleton className="h-4 w-44" />
-													<Skeleton className="h-3 w-64" />
-												</div>
-												<Skeleton className="h-6 w-16 rounded-full" />
-											</div>
-										))}
-									</div>
+									<JobsListSkeleton />
 								) : filteredJobs.length === 0 ? (
 									<div className="py-12 text-center text-xs text-[var(--inno-text-subtle)]">
 										{state.jobs.length === 0 ? t("jobs.empty") : "没有符合条件的定时任务"}

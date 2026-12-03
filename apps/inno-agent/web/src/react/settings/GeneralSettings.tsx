@@ -3,7 +3,7 @@ import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
-import type { WindowCloseBehavior } from "../../types/settings.js";
+import type { NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
@@ -91,6 +91,90 @@ function CloseBehaviorSelect() {
 	);
 }
 
+function NarrowWindowPanelModeSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		mode: settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
+		isSaving: settingsStore.isSavingNarrowWindowPanelMode,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "expand" && value !== "direct") return;
+		void settingsStore.saveNarrowWindowPanelMode(value as NarrowWindowPanelMode).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-44 text-xs" aria-label={t("settings.narrowWindowPanelMode.title")}><SelectValue /></SelectTrigger>
+			<SelectContent>
+				<SelectOption value="expand" label={t("settings.narrowWindowPanelMode.options.expand")} />
+				<SelectOption value="direct" label={t("settings.narrowWindowPanelMode.options.direct")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function UiScaleSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		scale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
+		isSaving: settingsStore.isSavingUiScale,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "comfortable" && value !== "compact") return;
+		void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.scale}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.uiScale.title")}><SelectValue /></SelectTrigger>
+			<SelectContent>
+				<SelectOption value="comfortable" label={t("settings.uiScale.options.comfortable")} />
+				<SelectOption value="compact" label={t("settings.uiScale.options.compact")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function TaskProcessDisplaySelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		mode: settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
+		isSaving: settingsStore.isSavingTaskProcessDisplay,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "summary" && value !== "expanded") return;
+		void settingsStore.saveTaskProcessDisplay(value as TaskProcessDisplay).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.taskProcessDisplay.title")}><SelectValue /></SelectTrigger>
+			<SelectContent>
+				<SelectOption value="summary" label={t("settings.taskProcessDisplay.options.summary")} />
+				<SelectOption value="expanded" label={t("settings.taskProcessDisplay.options.expanded")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
 function MarkdownMathToggle() {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(settingsStore, () => ({
@@ -110,6 +194,7 @@ function MarkdownMathToggle() {
 
 export function GeneralSettings() {
 	const { t } = useTranslation();
+	const isDesktopWindow = typeof window !== "undefined" && Boolean(window.innoDesktop);
 	return (
 		<SettingsSection
 			title={t("settings.tabs.general")}
@@ -132,16 +217,33 @@ export function GeneralSettings() {
 						description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
 						control={<LanguageSelect />}
 					/>
+					<SettingsRow
+						label={t("settings.uiScale.title")}
+						description={t("settings.sections.general.uiScaleDesc", "调整页面使用的基础字号和元素尺寸")}
+						control={<UiScaleSelect />}
+					/>
 				</SettingsCard>
 			</SettingsGroup>
 
 			<SettingsGroup title={t("settings.groups.appAndFormatting", "应用与排版")}>
 				<SettingsCard divided>
 					<SettingsRow
+						label={t("settings.taskProcessDisplay.title")}
+						description={t("settings.sections.general.taskProcessDisplayDesc", "选择对话中展示的任务执行信息")}
+						control={<TaskProcessDisplaySelect />}
+					/>
+					<SettingsRow
 						label={t("settings.closeBehavior.title")}
 						description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}
 						control={<CloseBehaviorSelect />}
 					/>
+					{isDesktopWindow ? (
+						<SettingsRow
+							label={t("settings.narrowWindowPanelMode.title")}
+							description={t("settings.sections.general.narrowWindowPanelModeDesc", "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。")}
+							control={<NarrowWindowPanelModeSelect />}
+						/>
+					) : null}
 					<SettingsRow
 						label={t("settings.markdownMath.title")}
 						description={t("settings.markdownMath.description")}

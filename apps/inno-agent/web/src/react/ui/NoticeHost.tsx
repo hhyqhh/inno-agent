@@ -6,6 +6,8 @@ import { Button, IconButton } from "./Button.js";
 
 export type NoticeTone = "neutral" | "accent" | "success" | "warning" | "danger";
 export type NoticeKind = "toast" | "banner";
+/** Visual region where the floating notice should anchor at top-center. */
+export type NoticeScope = "auto" | "chat" | "workspace" | "btw" | "window";
 
 export interface NoticeAction {
 	label: string;
@@ -19,6 +21,8 @@ export interface NoticeAction {
 export interface NoticeOptions {
 	/** Stable deduplication key. Pushing the same id bumps & increments the existing notice. */
 	id?: string;
+	/** Target panel/region to anchor this notice above. Defaults to `"auto"`. */
+	scope?: NoticeScope;
 	kind?: NoticeKind;
 	tone?: NoticeTone;
 	title: string;
@@ -40,6 +44,7 @@ export interface NoticeOptions {
 interface NoticeItem {
 	uid: number;
 	dedupeId: string | null;
+	scope: NoticeScope;
 	kind: NoticeKind;
 	tone: NoticeTone;
 	title: string;
@@ -163,6 +168,7 @@ export function pushNotice(options: NoticeOptions): number {
 			const kind = options.kind ?? existing.kind;
 			const duration = options.duration ?? defaultDuration(tone, kind);
 			existing.tone = tone;
+			existing.scope = options.scope ?? existing.scope;
 			existing.title = options.title;
 			existing.description = options.description ?? existing.description;
 			existing.meta = options.meta ?? existing.meta;
@@ -186,6 +192,7 @@ export function pushNotice(options: NoticeOptions): number {
 	const item: NoticeItem = {
 		uid: ++nextUid,
 		dedupeId,
+		scope: options.scope ?? "auto",
 		kind,
 		tone,
 		title: options.title,
@@ -220,6 +227,7 @@ export function upsertNotice(id: string, options: Omit<NoticeOptions, "id">): nu
 	const tone = options.tone ?? existing.tone;
 	existing.kind = kind;
 	existing.tone = tone;
+	existing.scope = options.scope ?? existing.scope;
 	existing.title = options.title;
 	existing.description = options.description ?? "";
 	existing.meta = options.meta ?? "";
@@ -250,6 +258,7 @@ export function morphNotice(idOrUid: string | number, next: Partial<NoticeOption
 	const kind = next.kind ?? "toast";
 	const duration = next.duration ?? 2200;
 	existing.dedupeId = next.id ?? null;
+	existing.scope = next.scope ?? existing.scope;
 	existing.kind = kind;
 	existing.tone = tone;
 	existing.title = next.title;
@@ -480,78 +489,132 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 	);
 }
 
-/** Global top-center host for all floating banners and compact toasts. */
-export function NoticeHost() {
+interface AnchorBox {
+	left: number;
+	top: number;
+	maxWidth: number;
+}
+
+function isVisibleRegion(el: HTMLElement | null): el is HTMLElement {
+	if (!el || !el.isConnected) return false;
+	if (el.getAttribute("aria-hidden") === "true" || el.hasAttribute("inert") || el.hidden) return false;
+	const style = window.getComputedStyle(el);
+	if (style.display === "none" || style.visibility === "hidden") return false;
+	const rect = el.getBoundingClientRect();
+	return rect.width >= 240 && rect.height >= 120;
+}
+
+function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
+	if (typeof document === "undefined" || scope === "window") return null;
+	const findWorkspace = () => {
+		const el = document.querySelector<HTMLElement>('#workspace-preview[data-state="open"]');
+		return isVisibleRegion(el) ? el : null;
+	};
+	const findChat = () => {
+		const el = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
+		return isVisibleRegion(el) ? el : null;
+	};
+	const findBtw = () => {
+		const el = document.querySelector<HTMLElement>(".inno-btw-window");
+		return isVisibleRegion(el) ? el : null;
+	};
+	const findFeaturePanel = () => {
+		const el = document.querySelector<HTMLElement>(".inno-feature-page-panel");
+		return isVisibleRegion(el) ? el : null;
+	};
+
+	if (scope === "workspace") return findWorkspace() ?? findChat();
+	if (scope === "btw") return findBtw() ?? findWorkspace() ?? findChat();
+	if (scope === "chat") return findChat();
+	return findFeaturePanel() ?? findChat() ?? findWorkspace();
+}
+
+function measureScopeAnchor(scope: NoticeScope): AnchorBox | null {
+	const el = resolveScopeAnchorElement(scope);
+	if (!el) return null;
+	const rect = el.getBoundingClientRect();
+	// Compute the exact left edge for the centered host instead of passing the
+	// midpoint: .inno-notice-host avoids translateX(-50%) to keep CJK text crisp,
+	// so passing a midpoint while CSS right:0 + margin-inline:auto remained active
+	// shifted notices into the right half of the window.
+	const maxWidth = Math.min(560, Math.max(220, Math.round(rect.width - 24)));
+	const left = Math.round(rect.left + (rect.width - maxWidth) / 2);
+
+	let topEdge = rect.top;
+	if (el.id === "workspace-preview") {
+		const bars = el.querySelectorAll<HTMLElement>(".inno-workspace-panel-header, .inno-workspace-content-toolbar");
+		for (const bar of bars) {
+			if (bar.hidden) continue;
+			const barStyle = window.getComputedStyle(bar);
+			if (barStyle.display === "none" || barStyle.visibility === "hidden") continue;
+			const barRect = bar.getBoundingClientRect();
+			if (barRect.height > 0 && barRect.bottom > topEdge && barRect.bottom < rect.top + 160) {
+				topEdge = barRect.bottom;
+			}
+		}
+	} else if (el.classList.contains("inno-btw-window")) {
+		const titlebar = el.querySelector<HTMLElement>(".inno-btw-titlebar");
+		if (titlebar) {
+			const barRect = titlebar.getBoundingClientRect();
+			if (barRect.height > 0 && barRect.bottom > topEdge) {
+				topEdge = barRect.bottom;
+			}
+		}
+	}
+
+	return {
+		left,
+		top: Math.max(8, Math.round(topEdge + 10)),
+		maxWidth,
+	};
+}
+
+function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems: NoticeItem[] }) {
 	const { t } = useTranslation();
-	const [, setVersion] = useState(0);
-	const [anchorStyle, setAnchorStyle] = useState<{ left: number; top: number; maxWidth: number } | null>(null);
-	const hasItems = items.length > 0;
+	const [anchorStyle, setAnchorStyle] = useState<AnchorBox | null>(null);
 
 	useEffect(() => {
-		const listener = () => setVersion((v) => v + 1);
-		listeners.add(listener);
-		return () => {
-			listeners.delete(listener);
-		};
-	}, []);
-
-	// Anchor below the top chrome bar and centered over the active chat pane when
-	// visible; automatically fall back to top-center on full-workspace / feature pages.
-	useEffect(() => {
-		if (!hasItems || typeof document === "undefined" || typeof window === "undefined") {
+		if (typeof document === "undefined" || typeof window === "undefined") {
 			setAnchorStyle(null);
 			return;
 		}
 		const measure = () => {
-			const chatEl = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
-			if (!chatEl) {
-				setAnchorStyle(null);
-				return;
-			}
-			const rect = chatEl.getBoundingClientRect();
-			const style = window.getComputedStyle(chatEl);
-			if (rect.width < 320 || rect.height < 120 || style.visibility === "hidden" || style.display === "none") {
-				setAnchorStyle(null);
-				return;
-			}
-			setAnchorStyle({
-				left: Math.round(rect.left + rect.width / 2),
-				top: Math.max(8, Math.round(rect.top + 6)),
-				maxWidth: Math.min(560, Math.max(280, Math.round(rect.width - 24))),
-			});
+			setAnchorStyle(measureScopeAnchor(scope));
 		};
 		measure();
-		const chatEl = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
-		const observer = typeof ResizeObserver !== "undefined" && chatEl ? new ResizeObserver(measure) : null;
-		if (observer && chatEl) observer.observe(chatEl);
+		// Re-measure on the next frame in case the triggering action also switched
+		// tabs or mounted a toolbar (e.g. "存为笔记" opening a preview file bar).
+		const rafId = typeof window.requestAnimationFrame === "function"
+			? window.requestAnimationFrame(measure)
+			: null;
+		const anchorEl = resolveScopeAnchorElement(scope);
+		const observer = typeof ResizeObserver !== "undefined" && anchorEl ? new ResizeObserver(measure) : null;
+		if (observer && anchorEl) observer.observe(anchorEl);
 		window.addEventListener("resize", measure);
 		return () => {
+			if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
+				window.cancelAnimationFrame(rafId);
+			}
 			observer?.disconnect();
 			window.removeEventListener("resize", measure);
 		};
-	}, [hasItems]);
+	}, [scope, scopeItems.length]);
 
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			const target = items.find((item) => item.dismissible && !item.leaving);
-			if (!target) return;
-			dismissNotice(target.uid);
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, []);
+	const visible = expandOverflow ? scopeItems : scopeItems.slice(0, MAX_VISIBLE);
+	const hiddenCount = scopeItems.length - visible.length;
 
-	if (!hasItems || typeof document === "undefined") return null;
-
-	const visible = expandOverflow ? items : items.slice(0, MAX_VISIBLE);
-	const hiddenCount = items.length - visible.length;
-
-	return createPortal(
+	return (
 		<div
 			className="inno-notice-host"
+			data-notice-scope={scope}
 			aria-live="polite"
-			style={anchorStyle ? { left: `${anchorStyle.left}px`, top: `${anchorStyle.top}px`, width: `${anchorStyle.maxWidth}px` } : undefined}
+			style={anchorStyle ? {
+				left: `${anchorStyle.left}px`,
+				right: "auto",
+				marginInline: 0,
+				top: `${anchorStyle.top}px`,
+				width: `${anchorStyle.maxWidth}px`,
+			} : undefined}
 		>
 			{visible.map((item) => (
 				<NoticeCard key={item.uid} item={item} />
@@ -568,7 +631,48 @@ export function NoticeHost() {
 					{t("notice.moreCount", "还有 {{count}} 条通知 · 点击展开", { count: hiddenCount })}
 				</button>
 			) : null}
-		</div>,
+		</div>
+	);
+}
+
+/** Global top-center host for all floating banners and compact toasts. */
+export function NoticeHost() {
+	const [, setVersion] = useState(0);
+
+	useEffect(() => {
+		const listener = () => setVersion((v) => v + 1);
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	}, []);
+
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			const target = items.find((item) => item.dismissible && !item.leaving);
+			if (!target) return;
+			dismissNotice(target.uid);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
+
+	if (items.length === 0 || typeof document === "undefined") return null;
+
+	const grouped = new Map<NoticeScope, NoticeItem[]>();
+	for (const item of items) {
+		const bucket = grouped.get(item.scope);
+		if (bucket) bucket.push(item);
+		else grouped.set(item.scope, [item]);
+	}
+
+	return createPortal(
+		<>
+			{Array.from(grouped.entries()).map(([scope, scopeItems]) => (
+				<NoticeScopeHost key={scope} scope={scope} scopeItems={scopeItems} />
+			))}
+		</>,
 		document.body,
 	);
 }

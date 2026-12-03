@@ -7,7 +7,7 @@ export function Skeleton({ className = "", ...props }: SkeletonProps) {
 		<div
 			aria-hidden="true"
 			data-skeleton="true"
-			className={`animate-pulse rounded-md bg-[var(--inno-surface-muted)] ${className}`.trim()}
+			className={`inno-skeleton rounded-md ${className}`.trim()}
 			{...props}
 		/>
 	);

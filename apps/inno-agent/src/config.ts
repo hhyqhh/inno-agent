@@ -176,11 +176,21 @@ export interface InnoSidebarState {
 	collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
 }
 
+export type InnoNarrowWindowPanelMode = "expand" | "direct";
+export type InnoUiScale = "comfortable" | "compact";
+export type InnoTaskProcessDisplay = "summary" | "expanded";
+
 export interface InnoUiConfig {
 	theme: string;
 	closeBehavior: InnoCloseBehavior;
 	/** Allow $...$ inline math. Disabled by default so currency stays plain text. */
 	mathSingleDollar: boolean;
+	/** Desktop narrow-window panel policy: auto-expand window ("expand", default) or open directly ("direct"). */
+	narrowWindowPanelMode?: InnoNarrowWindowPanelMode;
+	/** UI typography scale: lifted comfortable scale ("comfortable", default) or compact existing scale ("compact"). */
+	uiScale?: InnoUiScale;
+	/** Task process timeline display: auto-collapse after completion ("summary", default) or keep expanded ("expanded"). */
+	taskProcessDisplay?: InnoTaskProcessDisplay;
 	/** Developer toggle: skip automatic and manual remote update checks. */
 	skipUpdateCheck?: boolean;
 	homeShortcuts?: InnoHomeShortcutCard[];
@@ -624,6 +634,9 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 		theme,
 		closeBehavior,
 		mathSingleDollar: ui?.mathSingleDollar === true,
+		...(ui?.narrowWindowPanelMode === "direct" ? { narrowWindowPanelMode: "direct" } : {}),
+		...(ui?.uiScale === "compact" ? { uiScale: "compact" } : {}),
+		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
 		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),
 	};
 	if (Array.isArray(ui?.homeShortcuts)) {

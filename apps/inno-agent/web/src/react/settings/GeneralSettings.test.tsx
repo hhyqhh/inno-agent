@@ -48,5 +48,29 @@ describe("GeneralSettings", () => {
 		expect(screen.getByText("settings.groups.appAndFormatting")).toBeTruthy();
 		expect(screen.queryByRole("switch", { name: "settings.smartCompact.title" })).toBeNull();
 		expect(screen.queryByRole("switch", { name: "settings.computerUse.title" })).toBeNull();
+		expect(screen.queryByRole("combobox", { name: "settings.narrowWindowPanelMode.title" })).toBeNull();
+	});
+
+	it("shows the narrow-window panel mode setting only in the Electron desktop shell", () => {
+		settingsStore.settings = {
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+		} as typeof settingsStore.settings;
+		vi.stubGlobal("innoDesktop", {});
+		try {
+			render(<GeneralSettings />);
+			const trigger = screen.getByRole("combobox", { name: "settings.narrowWindowPanelMode.title" });
+			expect(trigger.textContent).toContain("settings.narrowWindowPanelMode.options.expand");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("renders uiScale (default comfortable) and taskProcessDisplay (default summary) selects", () => {
+		settingsStore.settings = {
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+		} as typeof settingsStore.settings;
+		render(<GeneralSettings />);
+		expect(screen.getByRole("combobox", { name: "settings.uiScale.title" }).textContent).toContain("settings.uiScale.options.comfortable");
+		expect(screen.getByRole("combobox", { name: "settings.taskProcessDisplay.title" }).textContent).toContain("settings.taskProcessDisplay.options.summary");
 	});
 });

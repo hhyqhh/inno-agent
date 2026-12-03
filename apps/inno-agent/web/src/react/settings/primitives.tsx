@@ -89,7 +89,7 @@ export function SettingsRow({ label, description, hint, hintTone = "muted", cont
 
 	return (
 		<div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 ${disabled ? "opacity-60" : ""}`}>
-			<div className="min-w-0 flex-[1_1_200px]">
+			<div className="min-w-0 flex-[1_1_150px]">
 				<h4 className="text-sm font-medium text-[var(--inno-text)]">{label}</h4>
 				{description ? <p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{description}</p> : null}
 				{hint ? <p className={`mt-1 text-xs leading-relaxed ${hintColor}`}>{hint}</p> : null}
@@ -162,8 +162,8 @@ export function SettingsCollapsibleCard({
 							{description}
 						</p>
 					) : null}
-					{!open && summary ? (
-						<p className="mt-1.5 break-all font-mono text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+					{summary ? (
+						<p className={`mt-1.5 break-all font-mono text-xs leading-relaxed text-[var(--inno-text-subtle)] transition-opacity duration-150 ${open ? "opacity-65" : "opacity-100"}`}>
 							{summary}
 						</p>
 					) : null}

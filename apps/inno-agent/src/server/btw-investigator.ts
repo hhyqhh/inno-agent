@@ -80,9 +80,11 @@ export async function investigateGlobalContext(input: {
 	workspaceRegistry: WorkspaceRegistry;
 	question: string;
 	activeWorkspaceId?: string | null;
+	signal?: AbortSignal;
+	onStep?: (step: BtwTraceStepState) => void;
 }): Promise<GlobalInvestigationResult> {
 	const trimmed = input.question.trim();
-	if (!trimmed || CASUAL_RE.test(trimmed)) {
+	if (!trimmed || CASUAL_RE.test(trimmed) || input.signal?.aborted) {
 		return { contextDigest: "", traceSteps: [], refs: [] };
 	}
 
@@ -96,6 +98,10 @@ export async function investigateGlobalContext(input: {
 	const searchQueries = terms.length > 0 ? terms : [""];
 
 	const traceSteps: BtwTraceStepState[] = [];
+	const pushStep = (step: BtwTraceStepState) => {
+		traceSteps.push(step);
+		input.onStep?.(step);
+	};
 	const refs: BtwReference[] = [];
 	const seenRefKeys = new Set<string>();
 	const sections: string[] = [];
@@ -125,7 +131,7 @@ export async function investigateGlobalContext(input: {
 	}
 	const matchedFiles = [...fileMap.values()].slice(0, 12);
 	const filesEnd = Date.now();
-	traceSteps.push({
+	pushStep({
 		id: `btw-tool-files-${filesStart}`,
 		kind: "tool",
 		toolName: "workspace_search_files",
@@ -155,12 +161,15 @@ export async function investigateGlobalContext(input: {
 		}
 	}
 
+	if (input.signal?.aborted) return { contextDigest: "", traceSteps, refs };
+
 	// Step 2: Read bounded text excerpts of top matched readable files
 	const readableCandidates = matchedFiles.filter((f) => f.path && READABLE_TEXT_EXTS.has(extname(f.path).toLowerCase())).slice(0, 3);
 	if (readableCandidates.length > 0) {
 		const readStart = Date.now();
 		const excerpts: string[] = [];
 		for (const f of readableCandidates) {
+			if (input.signal?.aborted) return { contextDigest: "", traceSteps, refs };
 			const ws = workspaces.find((w) => w.id === f.workspaceId);
 			const root = ws ? await input.workspaceRegistry.resolveWorkspaceDirAsync(ws) : null;
 			const fullPath = root && f.path ? await resolveContainedPathAsync(root, f.path) : null;
@@ -175,7 +184,7 @@ export async function investigateGlobalContext(input: {
 		}
 		const readEnd = Date.now();
 		if (excerpts.length > 0) {
-			traceSteps.push({
+			pushStep({
 				id: `btw-tool-read-${readStart}`,
 				kind: "tool",
 				toolName: "read_file_excerpt",
@@ -190,6 +199,8 @@ export async function investigateGlobalContext(input: {
 		}
 	}
 
+	if (input.signal?.aborted) return { contextDigest: "", traceSteps, refs };
+
 	// Step 3: Search historical conversations & knowledge when we have concrete search terms
 	if (terms.length > 0) {
 		const convStart = Date.now();
@@ -202,7 +213,7 @@ export async function investigateGlobalContext(input: {
 		const matchedConvs = [...convMap.values()].slice(0, 5);
 		const convEnd = Date.now();
 		if (matchedConvs.length > 0) {
-			traceSteps.push({
+			pushStep({
 				id: `btw-tool-sessions-${convStart}`,
 				kind: "tool",
 				toolName: "sessions_search",
@@ -222,6 +233,8 @@ export async function investigateGlobalContext(input: {
 			}
 		}
 
+		if (input.signal?.aborted) return { contextDigest: "", traceSteps, refs };
+
 		const kbStart = Date.now();
 		const kbMap = new Map<string, Awaited<ReturnType<typeof searchKnowledge>>[number]>();
 		for (const term of terms.slice(0, 2)) {
@@ -232,7 +245,7 @@ export async function investigateGlobalContext(input: {
 		const matchedKb = [...kbMap.values()].slice(0, 4);
 		const kbEnd = Date.now();
 		if (matchedKb.length > 0) {
-			traceSteps.push({
+			pushStep({
 				id: `btw-tool-kb-${kbStart}`,
 				kind: "tool",
 				toolName: "knowledge_search",

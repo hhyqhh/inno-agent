@@ -1,8 +1,10 @@
 export type WorkspaceMode = "collapsed" | "quarter" | "half" | "full";
 
-// Panel fitting and window expansion share this minimum. Reserving 800px
-// prevented the center column from shrinking even though its content is fluid.
-export const CHAT_BASELINE_WIDTH = 560;
+// Panel fitting and window expansion share this minimum (480px desktop minWidth
+// minus the 52px rail). Keeping it aligned with the native window floor ensures
+// opening a left or right panel from the minimum window expands by exactly that
+// panel's width without leaving gaps or over-expanding.
+export const CHAT_BASELINE_WIDTH = 428;
 export const SIDEBAR_WIDTH = 264;
 export const DESKTOP_SIDEBAR_RAIL_WIDTH = 52;
 export const DESKTOP_SIDEBAR_CONTENT_WIDTH = 246;
@@ -26,6 +28,11 @@ export function hasWorkbenchSidebar(viewportWidth: number, isDesktopWindow: bool
 
 /** The desktop Chat panel may only stay pinned when it fits beside the chat. */
 export const DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH = CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH;
+
+/** Whether the desktop window is wide enough to pin the sidebar beside chat without overlapping. */
+export function canPinDesktopSidebar(viewportWidth: number, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): boolean {
+	return viewportWidth >= CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, sidebarWidth);
+}
 
 export function getEffectiveSidebarWidth(width: number): number {
 	return Number.isFinite(width)

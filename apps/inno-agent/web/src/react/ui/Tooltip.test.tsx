@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render as rawRender, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
-import { Tooltip, focusWithoutTooltip } from "./Tooltip.js";
+import { Tooltip, TooltipProvider, focusWithoutTooltip, useTooltipDelay } from "./Tooltip.js";
 
-afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; });
+afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; vi.useRealTimers(); });
 
 describe("Tooltip focus restoration", () => {
 	it.each(["light", "dark"])("restores focus silently and retains ordinary focus hints in %s", async (theme) => {
@@ -33,5 +33,54 @@ describe("Tooltip portal", () => {
 		const dialog = screen.getByRole("dialog", { name: "Workspace settings" });
 		const tooltip = screen.getByRole("tooltip");
 		expect(tooltip.closest("[data-radix-popper-content-wrapper]")?.parentElement).toBe(dialog);
+	});
+});
+
+describe("Tooltip sensitivity tiers and truncation", () => {
+	it("resolves distinct delays per tier under default provider and collapses to 0 in test provider", () => {
+		function Probe() {
+			return (
+				<div
+					data-action={useTooltipDelay("action")}
+					data-info={useTooltipDelay("info")}
+					data-passive={useTooltipDelay("passive")}
+					data-override={useTooltipDelay("passive", 120)}
+				/>
+			);
+		}
+		const { container, unmount } = rawRender(<TooltipProvider delayDuration={350} skipDelayDuration={120}><Probe /></TooltipProvider>);
+		const prod = container.firstElementChild as HTMLElement;
+		expect(prod.dataset.action).toBe("350");
+		expect(prod.dataset.info).toBe("550");
+		expect(prod.dataset.passive).toBe("700");
+		expect(prod.dataset.override).toBe("120");
+		unmount();
+
+		const { container: testContainer } = render(<Probe />);
+		const testEl = testContainer.firstElementChild as HTMLElement;
+		expect(testEl.dataset.action).toBe("0");
+		expect(testEl.dataset.info).toBe("0");
+		expect(testEl.dataset.passive).toBe("0");
+		expect(testEl.dataset.override).toBe("120");
+	});
+
+	it("suppresses onlyWhenTruncated tooltips when the trigger does not overflow", async () => {
+		render(
+			<Tooltip label="Short file.md" tier="passive" onlyWhenTruncated>
+				<button type="button">Short file.md</button>
+			</Tooltip>,
+		);
+		const trigger = screen.getByRole("button", { name: "Short file.md" });
+		Object.defineProperty(trigger, "clientWidth", { configurable: true, value: 120 });
+		Object.defineProperty(trigger, "scrollWidth", { configurable: true, value: 120 });
+
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => trigger.focus());
+		expect(screen.queryByRole("tooltip")).toBeNull();
+
+		act(() => trigger.blur());
+		Object.defineProperty(trigger, "scrollWidth", { configurable: true, value: 240 });
+		act(() => trigger.focus());
+		expect(await screen.findByRole("tooltip")).toBeTruthy();
 	});
 });

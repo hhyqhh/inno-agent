@@ -15,8 +15,9 @@ vi.mock("react-i18next", () => ({
 // loop keep the portal glued to its anchor pill.
 
 let anchorLeft = 100;
+let anchorTop = 300;
 const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-	const base = { right: anchorLeft + 40, top: 300, bottom: 316, left: anchorLeft, width: 40, height: 16, x: anchorLeft, y: 300, toJSON: () => ({}) };
+	const base = { right: anchorLeft + 40, top: anchorTop, bottom: anchorTop + 16, left: anchorLeft, width: 40, height: 16, x: anchorLeft, y: anchorTop, toJSON: () => ({}) };
 	return base as DOMRect;
 });
 Object.defineProperty(window, "innerWidth", { value: 1600, configurable: true });
@@ -64,6 +65,19 @@ describe("SentBindingPanel anchor follow", () => {
 		await waitFor(() => {
 			const left = Number.parseFloat(panel.style.left);
 			expect(left).toBeGreaterThanOrEqual(690);
+		}, { timeout: 1000 });
+		cleanup();
+	});
+
+	it("flips above the anchor when near the bottom of the viewport", async () => {
+		anchorLeft = 100;
+		anchorTop = 840;
+		const panel = await openPanel();
+		Object.defineProperty(panel, "offsetHeight", { configurable: true, value: 160 });
+		fireEvent.resize(window);
+		await waitFor(() => {
+			const top = Number.parseFloat(panel.style.top);
+			expect(top).toBe(840 - 160 - 6);
 		}, { timeout: 1000 });
 		cleanup();
 		rectSpy.mockRestore();

@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import { splitContentByBindings } from "../../utils/attachment-render.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
+import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
@@ -154,7 +155,7 @@ export function ChannelBadge({ channel }: { channel: string }) {
 	// resolve it through i18n like the rest of the UI.
 	const label = channel === "scheduler" ? t("sidebar.channelScheduler") : CHANNEL_LABEL[channel] ?? channel;
 	return (
-		<span className={`inline-block rounded px-1.5 py-px text-[9px] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
+		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
 			{label}
 		</span>
 	);
@@ -210,7 +211,7 @@ function AgentCommandMessageContent({ command, args, onOpenSkill }: AgentCommand
 			) : skillName ? (
 				<span className={bubbleClassName}>{chipContent}</span>
 			) : (
-				<Tooltip label={hint || displayName}><span className={bubbleClassName}>{chipContent}</span></Tooltip>
+				<Tooltip label={hint || displayName} tier="passive"><span className={bubbleClassName}>{chipContent}</span></Tooltip>
 			)}
 			{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
 		</span>
@@ -257,11 +258,11 @@ function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
 	);
 	const className = "inno-smart-ref-chip";
 	if (onOpenFile) {
-		return <Tooltip label={file.path}><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
+		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
 	}
 	return url
-		? <Tooltip label={file.path}><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
-		: <Tooltip label={file.path}><span className={className}>{inner}</span></Tooltip>;
+		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
+		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
 }
 
 /** Read-only hover panel for a sent bubble: bound files with source + path.
@@ -270,50 +271,66 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 	const { t } = useTranslation();
 	const panelRef = useRef<HTMLDivElement | null>(null);
 
-	// Streaming reflow, window expansion and sidebar/workspace layout shifts
-	// move the anchor pill without resizing it, so neither window resize nor
-	// ResizeObserver would fire. Track anchor geometry directly: reposition on
-	// resize/scroll events (which still fire when the page is not painting) and
-	// follow every animation frame while the hover panel is alive.
-	const trackPosition = (anchorEl: HTMLElement) => () => {
-		const el = panelRef.current;
-		if (!el) return;
-		if (!anchorEl.isConnected) {
-			el.style.display = "none";
-			return;
-		}
-		const rect = anchorEl.getBoundingClientRect();
-		const width = 260;
-		el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-		el.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - el.offsetHeight - 8))}px`;
-	};
-	useEffect(() => {
+	// Reposition on layout/scroll/resize events instead of spinning an idle
+	// 60fps requestAnimationFrame loop while the panel is stationary.
+	useLayoutEffect(() => {
 		if (!anchor) return;
-		const position = trackPosition(anchor);
-		let frame = 0;
-		const tick = () => { position(); frame = requestAnimationFrame(tick); };
-		const onReflow = () => position();
-		window.addEventListener("resize", onReflow);
-		document.addEventListener("scroll", onReflow, true);
-		frame = requestAnimationFrame(tick);
+		const width = 260;
+		const position = () => {
+			const el = panelRef.current;
+			if (!el) return;
+			if (!anchor.isConnected) {
+				el.style.display = "none";
+				return;
+			}
+			const rect = anchor.getBoundingClientRect();
+			const pos = computeSmartPanelPosition(
+				rect,
+				{ width, height: el.offsetHeight },
+				{ width: window.innerWidth, height: window.innerHeight },
+				6,
+				8,
+			);
+			el.style.left = `${pos.left}px`;
+			el.style.top = `${pos.top}px`;
+		};
+		position();
+		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+		const observed = new Set<Element>();
+		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
+		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
+		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
+			if (!target || observed.has(target)) continue;
+			observed.add(target);
+			resizeObserver?.observe(target);
+		}
+		window.addEventListener("resize", position);
+		document.addEventListener("scroll", position, true);
 		return () => {
-			cancelAnimationFrame(frame);
-			window.removeEventListener("resize", onReflow);
-			document.removeEventListener("scroll", onReflow, true);
+			resizeObserver?.disconnect();
+			window.removeEventListener("resize", position);
+			document.removeEventListener("scroll", position, true);
 		};
 	}, [anchor]);
 
 	if (!anchor) return null;
 	const initialRect = anchor.getBoundingClientRect();
 	const width = 260;
+	const initialPos = computeSmartPanelPosition(
+		initialRect,
+		{ width, height: 180 },
+		{ width: window.innerWidth, height: window.innerHeight },
+		6,
+		8,
+	);
 
 	return createPortal(
 		<PopoverSurface
 			ref={panelRef}
 			className="inno-smart-panel inno-smart-panel--readonly"
 			style={{
-				left: Math.max(8, Math.min(initialRect.left, window.innerWidth - width - 8)),
-				top: Math.max(8, Math.min(initialRect.bottom + 6, window.innerHeight - 190)),
+				left: initialPos.left,
+				top: initialPos.top,
 				width,
 			}}
 			role="tooltip"
@@ -699,7 +716,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
 				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
-					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-[14px] leading-[1.65] text-[var(--inno-text)] shadow-none">
+					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
 						) : null}
@@ -873,7 +890,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-[14px] leading-[1.75] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.75] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}

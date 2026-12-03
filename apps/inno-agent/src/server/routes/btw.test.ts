@@ -5,18 +5,20 @@ import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBtwContextDigest, handleBtwRoutes, type BtwRouteContext } from "./btw.js";
-import { completeSideQuestion, appendAssistantNotificationInSession } from "../../agent/pi-runner.js";
+import { completeSideQuestion, streamSideQuestion, appendAssistantNotificationInSession } from "../../agent/pi-runner.js";
 
 vi.mock("../../agent/pi-runner.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../agent/pi-runner.js")>();
 	return {
 		...original,
 		completeSideQuestion: vi.fn(),
+		streamSideQuestion: vi.fn(),
 		appendAssistantNotificationInSession: vi.fn(),
 	};
 });
 
 const mockedComplete = vi.mocked(completeSideQuestion);
+const mockedStream = vi.mocked(streamSideQuestion);
 const mockedAppend = vi.mocked(appendAssistantNotificationInSession);
 
 function fakeReq(payload: unknown): HttpReq & PassThrough {
@@ -63,6 +65,7 @@ beforeEach(() => {
 		}),
 	};
 	mockedComplete.mockReset();
+	mockedStream.mockReset();
 	mockedAppend.mockReset();
 });
 
@@ -222,6 +225,126 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 			modelOverride: { provider: "google", id: "gemini-2.5-pro" },
 			thinkingLevelOverride: "high",
 		}));
+	});
+});
+
+describe("handleBtwRoutes /api/btw/ask/stream", () => {
+	function fakeSseRes(): ServerResponse & {
+		statusCode: number;
+		headers: Record<string, string>;
+		chunks: string[];
+		events: Array<Record<string, unknown>>;
+		writableEnded: boolean;
+	} {
+		const chunks: string[] = [];
+		const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+		const res = {
+			statusCode: 0,
+			headers: {} as Record<string, string>,
+			chunks,
+			writableEnded: false,
+			writeHead(status: number, headers?: Record<string, string>) {
+				res.statusCode = status;
+				if (headers) res.headers = headers;
+				return res;
+			},
+			write(chunk: string) {
+				chunks.push(chunk);
+				return true;
+			},
+			end(chunk?: string) {
+				if (chunk) chunks.push(chunk);
+				res.writableEnded = true;
+				return res;
+			},
+			on(event: string, fn: (...args: unknown[]) => void) {
+				listeners.set(event, [...(listeners.get(event) ?? []), fn]);
+				return res;
+			},
+			once(event: string, fn: (...args: unknown[]) => void) {
+				return res.on(event, fn);
+			},
+			removeListener(event: string, fn: (...args: unknown[]) => void) {
+				listeners.set(event, (listeners.get(event) ?? []).filter((f) => f !== fn));
+				return res;
+			},
+			get events() {
+				return chunks
+					.join("")
+					.split("\n")
+					.filter((line) => line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]")
+					.map((line) => JSON.parse(line.slice(6).trim()) as Record<string, unknown>);
+			},
+		} as unknown as ServerResponse & {
+			statusCode: number;
+			headers: Record<string, string>;
+			chunks: string[];
+			events: Array<Record<string, unknown>>;
+			writableEnded: boolean;
+		};
+		return res;
+	}
+
+	it("streams thinking and text deltas as SSE events and ends with done + [DONE]", async () => {
+		mockedStream.mockImplementation(async (input) => {
+			input.onThinkingDelta?.("先想一下");
+			input.onTextDelta?.("闭包");
+			input.onTextDelta?.("是函数。");
+			return {
+				answer: "闭包是函数。",
+				thinking: "先想一下",
+				startedAt: "2026-12-03T00:00:00Z",
+				finishedAt: "2026-12-03T00:00:01Z",
+			};
+		});
+		const res = fakeSseRes();
+		await handleBtwRoutes(fakeReq({
+			sessionId: "sess-1",
+			question: "什么是闭包？",
+			thread: [],
+		}), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.headers["Content-Type"]).toBe("text/event-stream");
+		expect(res.writableEnded).toBe(true);
+		expect(res.chunks.join("")).toContain("data: [DONE]\n\n");
+		expect(res.events.map((e) => e.type)).toEqual([
+			"start",
+			"thinking_delta",
+			"text_delta",
+			"text_delta",
+			"done",
+		]);
+		expect(res.events.at(-1)).toMatchObject({
+			type: "done",
+			answer: "闭包是函数。",
+			thinking: "先想一下",
+		});
+	});
+
+	it("returns JSON 400 before opening SSE when payload is invalid", async () => {
+		const res = fakeRes();
+		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "   " }), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
+		expect(res.statusCode).toBe(400);
+		expect(mockedStream).not.toHaveBeenCalled();
+	});
+
+	it("emits an error SSE event when streaming returns empty answer", async () => {
+		mockedStream.mockResolvedValue({
+			answer: "",
+			startedAt: "2026-12-03T00:00:00Z",
+			finishedAt: "2026-12-03T00:00:01Z",
+		});
+		const res = fakeSseRes();
+		await handleBtwRoutes(fakeReq({
+			sessionId: "sess-1",
+			question: "测试失败",
+			thread: [],
+		}), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.events.at(-1)).toMatchObject({ type: "error" });
+		expect(res.chunks.join("")).toContain("data: [DONE]\n\n");
 	});
 });
 

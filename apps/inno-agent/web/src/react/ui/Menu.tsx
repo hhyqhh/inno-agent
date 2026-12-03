@@ -18,7 +18,7 @@ type DropdownMenuTriggerProps = ComponentPropsWithoutRef<typeof DropdownMenuPrim
 export const DropdownMenuTrigger = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Trigger>, DropdownMenuTriggerProps>(
 	function DropdownMenuTrigger({ title, disabled, ...props }, ref) {
 		const trigger = <DropdownMenuPrimitive.Trigger ref={ref} disabled={disabled} title={disabled ? title : undefined} {...props} />;
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
@@ -39,7 +39,7 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 			{...props}
 		/>
 	);
-	return title && !disabled ? <Tooltip label={title}>{option}</Tooltip> : option;
+	return title && !disabled ? <Tooltip label={title} tier="info">{option}</Tooltip> : option;
 });
 
 type DropdownMenuSubTriggerProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger>;
@@ -58,7 +58,7 @@ export const DropdownMenuSubTrigger = forwardRef<ComponentRef<typeof DropdownMen
 				<ChevronRight className="inno-ui-menu-subtrigger-icon" size={14} aria-hidden="true" />
 			</DropdownMenuPrimitive.SubTrigger>
 		);
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
@@ -100,7 +100,7 @@ export const DropdownMenuItem = forwardRef<ComponentRef<typeof DropdownMenuPrimi
 				{...props}
 			/>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 
@@ -122,7 +122,7 @@ export const DropdownMenuCheckboxItem = forwardRef<ComponentRef<typeof DropdownM
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.CheckboxItem>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 
@@ -144,7 +144,7 @@ export const DropdownMenuRadioItem = forwardRef<ComponentRef<typeof DropdownMenu
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.RadioItem>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 

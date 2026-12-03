@@ -45,12 +45,25 @@ import { homeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import { SlashCommandPalette } from "./chat/SlashCommandPalette.js";
+import { ComposerActionMenu } from "./chat/ComposerActionMenu.js";
+import {
+	buildContextMentionEntries,
+	buildPlusMenuEntries,
+	buildSkillMentionEntries,
+	detectInlineTrigger,
+	replaceTextRange,
+	selectWorkspaceSessions,
+	type ComposerActionEntry,
+	type ComposerSkillItem,
+	type InlineComposerTrigger,
+} from "./chat/composer-action-menu-utils.js";
 import {
 	buildSlashPaletteEntries,
 	slashQueryFromDraft,
 	type SlashPaletteAction,
 	type SlashPaletteEntry,
 } from "./chat/slash-palette-utils.js";
+import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import { fetchSlashCommands, type SlashCommandItem } from "../api/commands.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
@@ -136,8 +149,10 @@ function pendingUploadsFromRefs(refs: AttachmentRef[]): PendingUpload[] {
 }
 
 export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, searchTarget, onSearchTargetHandled }: ChatCenterProps) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const inputRef = useRef<HTMLTextAreaElement | null>(null);
+	const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const savedSelectionRef = useRef<{ start: number; end: number } | null>(null);
 	const resizeFrameRef = useRef<number | null>(null);
 	const draftRef = useRef("");
 	const editTargetRef = useRef<{ sessionId: string; entryId: string } | null>(null);
@@ -177,6 +192,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const [slashCommands, setSlashCommands] = useState<SlashCommandItem[]>([]);
 	const [slashActiveIndex, setSlashActiveIndex] = useState(0);
 	const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null);
+	const [inlineTrigger, setInlineTrigger] = useState<InlineComposerTrigger | null>(null);
+	const [inlineDismissedKey, setInlineDismissedKey] = useState<string | null>(null);
+	const [actionMenuActiveIndex, setActionMenuActiveIndex] = useState(0);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -251,6 +269,11 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const workspaces = useStoreSnapshot(workspacesStore, () => ({
 		list: workspacesStore.workspaces,
 		hasLoaded: workspacesStore.hasLoaded,
+	}));
+	const skillsState = useStoreSnapshot(skillsStore, () => ({
+		skills: skillsStore.skills,
+		displayCopies: skillsStore.displayCopies,
+		hasLoaded: skillsStore.hasLoaded,
 	}));
 	// Active workspace for the current session — drives upload target + button
 	// availability. Synced by sessionsStore on openSession/createSession, and
@@ -830,19 +853,36 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 
 	const isComposingRef = useRef(false);
 
-	const syncSlashDraft = useCallback((next: string) => {
+	const syncSlashDraft = useCallback((next: string, caret?: number) => {
 		// draftValue only drives the "/" slash-command palette. Skipping state
 		// updates for ordinary prose keeps typing from re-rendering ChatCenter
 		// and the conversation tree on every keystroke.
 		const nextSlash = slashQueryFromDraft(next) !== null ? next : "";
 		setDraftValue((prev) => (prev === nextSlash ? prev : nextSlash));
+		const nextInline = nextSlash ? null : detectInlineTrigger(next, caret ?? next.length);
+		setInlineTrigger((prev) => {
+			if (prev === null && nextInline === null) return prev;
+			if (
+				prev && nextInline
+				&& prev.trigger === nextInline.trigger
+				&& prev.query === nextInline.query
+				&& prev.start === nextInline.start
+				&& prev.end === nextInline.end
+			) {
+				return prev;
+			}
+			return nextInline;
+		});
+		if (nextInline || nextSlash) {
+			setAttachMenuOpen(false);
+		}
 	}, []);
 
 	const handleInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		syncSlashDraft(el.value);
+		syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 		setDraftHasContent(el.value.trim().length > 0);
 		// Safari drops in-progress IME composition (e.g. Chinese/Japanese input)
 		// when the textarea's height/overflow/selection is mutated mid-composition,
@@ -870,6 +910,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const showSmartToast = useCallback((message: string, error?: boolean) => {
 		pushNotice({
 			id: `chat-toast:${error ? "error" : "info"}:${message}`,
+			scope: "chat",
 			tone: error ? "danger" : "neutral",
 			title: message,
 			duration: error ? 5000 : 2600,
@@ -1157,23 +1198,28 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 				// Local files bound to keyword bubbles upload through the same
 				// per-file pipeline; successes fold back into their bindings,
 				// failures stay retryable and skip this message.
+				// Creating a session on the welcome screen can remount the composer
+				// (`welcome` → `session`), replacing the engine instance while
+				// preserving its adopted slots. Always target the currently mounted
+				// engine so upload progress and completion sync to the visible DOM.
 				const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
 				let engineSkipped = 0;
-				if (engine && outgoing) {
+				const currentEngine = () => engineRef.current ?? engine;
+				if (currentEngine() && outgoing) {
 					for (const pending of outgoing.pendingFiles) {
 						const uid = pending.file.uid;
-						engine.setUploadProgress(uid, 0);
+						currentEngine()?.setUploadProgress(uid, 0);
 						try {
 							const dataBase64 = arrayBufferToBase64(await pending.file.file.arrayBuffer());
 							const node = await uploadWorkspaceFileWithProgress(
 								{ path: pending.file.path, dataBase64 },
 								targetWorkspaceId,
-								(loaded, total) => engine.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
+								(loaded, total) => currentEngine()?.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
 							);
-							engine.completeUpload(uid, node.path);
+							currentEngine()?.completeUpload(uid, node.path);
 							uploadedForBindings.push({ word: pending.word, wordIndex: pending.wordIndex, uid, path: node.path });
 						} catch {
-							engine.failUpload(uid);
+							currentEngine()?.failUpload(uid);
 							engineSkipped++;
 						}
 					}
@@ -1187,8 +1233,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 				}
 
 				const imagesToSend = pendingImages.length > 0 ? pendingImages.map(({ data, mimeType }) => ({ data, mimeType })) : undefined;
-				const bindings = engine && outgoing
-					? engine.finalizeBindings(outgoing.readyBindings, uploadedForBindings)
+				const activeEngine = currentEngine();
+				const bindings = activeEngine && outgoing
+					? activeEngine.finalizeBindings(outgoing.readyBindings, uploadedForBindings)
 					: [];
 				const attachments = bindings.length > 0 || loose.length > 0 ? { bindings, loose } : undefined;
 				const hasAttachments = Boolean(
@@ -1225,7 +1272,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 				setUploads((current) => current.filter((entry) => entry.status === "failed"));
 				setInlineImages([]);
 				setWsError("");
-				const skippedTotal = failedNames.length + engineSkipped;
+				// Include previously failed/in-flight bound files skipped by
+				// `buildOutgoing` so they are never silently dropped without notice.
+				const skippedTotal = failedNames.length + engineSkipped + (outgoing?.skippedCount ?? 0);
 				if (skippedTotal > 0) {
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 				}
@@ -1325,6 +1374,173 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const slashQuery = slashQueryFromDraft(draftValue);
 	const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !chat.isSending;
 
+	const inlineTriggerKey = inlineTrigger ? `${inlineTrigger.trigger}:${inlineTrigger.start}:${inlineTrigger.query}` : null;
+	const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !chat.isSending;
+	const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !chat.isSending;
+
+	// Lazy-load skills catalog once the user opens `+` or `$` so the list has
+	// real enabled skills and localized descriptions.
+	useEffect(() => {
+		if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) {
+			void skillsStore.load();
+		}
+	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
+
+	const enabledSkills = useMemo<ComposerSkillItem[]>(() => {
+		const lang = i18n.language || "zh-CN";
+		if (skillsState.skills.length > 0) {
+			return skillsState.skills
+				.filter((skill) => skill.enabled)
+				.map((skill) => ({
+					name: skill.name,
+					displayName: getFriendlySkillName(skill.name, lang, skillsState.displayCopies[skill.name]),
+					description: getFriendlySkillDescription(skill.name, lang, skillsState.displayCopies[skill.name]) || skill.description,
+				}));
+		}
+		return slashCommands
+			.filter((command) => command.source === "skill")
+			.map((command) => {
+				const slug = command.name.replace(/^skill:/, "");
+				return {
+					name: slug,
+					displayName: getFriendlySkillName(slug, lang, skillsState.displayCopies[slug]),
+					description: getFriendlySkillDescription(slug, lang, skillsState.displayCopies[slug]) || command.description || "",
+				};
+			});
+	}, [i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands]);
+
+	const workspaceSessions = useMemo(() => selectWorkspaceSessions({
+		sessions: sessions.list,
+		workspaces: workspaces.list,
+		activeWorkspaceId: activeWorkspaceId ?? null,
+		currentSessionId: sessions.currentSessionId,
+	}), [sessions.list, workspaces.list, activeWorkspaceId, sessions.currentSessionId]);
+
+	const actionMenuMode = plusMenuOpen
+		? "plus"
+		: inlineMenuOpen && inlineTrigger
+			? (inlineTrigger.trigger === "@" ? "context" : "skill")
+			: null;
+
+	const actionMenuEntries = useMemo<ComposerActionEntry[]>(() => {
+		if (actionMenuMode === "plus") {
+			return buildPlusMenuEntries({
+				skills: enabledSkills,
+				files: workspaceFiles,
+				sessions: workspaceSessions,
+			});
+		}
+		if (actionMenuMode === "context") {
+			return buildContextMentionEntries({
+				files: workspaceFiles,
+				sessions: workspaceSessions,
+				query: inlineTrigger?.query ?? "",
+			});
+		}
+		if (actionMenuMode === "skill") {
+			return buildSkillMentionEntries({
+				skills: enabledSkills,
+				query: inlineTrigger?.query ?? "",
+			});
+		}
+		return [];
+	}, [actionMenuMode, enabledSkills, workspaceFiles, workspaceSessions, inlineTrigger?.query]);
+
+	useEffect(() => {
+		setActionMenuActiveIndex(0);
+	}, [actionMenuMode, inlineTriggerKey]);
+
+	const applyRangeEdit = useCallback((start: number, end: number, replacement: string) => {
+		const el = inputRef.current;
+		const current = el?.value ?? draftRef.current;
+		const { nextValue, nextCaret } = replaceTextRange(current, start, end, replacement);
+		setComposerText(nextValue);
+		requestAnimationFrame(() => {
+			const target = inputRef.current;
+			if (!target) return;
+			target.focus({ preventScroll: true });
+			target.setSelectionRange(nextCaret, nextCaret);
+		});
+	}, [setComposerText]);
+
+	const handleToggleAttachMenu = useCallback(() => {
+		setAttachMenuOpen((prev) => {
+			if (!prev) {
+				const el = inputRef.current;
+				savedSelectionRef.current = el
+					? { start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
+					: null;
+				setInlineTrigger(null);
+			}
+			return !prev;
+		});
+	}, []);
+
+	const handleCloseActionMenu = useCallback(() => {
+		if (plusMenuOpen) {
+			setAttachMenuOpen(false);
+		} else if (inlineMenuOpen && inlineTriggerKey) {
+			setInlineDismissedKey(inlineTriggerKey);
+		}
+	}, [plusMenuOpen, inlineMenuOpen, inlineTriggerKey]);
+
+	const pickWorkspaceFiles = useCallback((paths: string[]) => {
+		const uniquePaths = [...new Set(paths.filter(Boolean))];
+		if (uniquePaths.length === 0) return;
+		setWsError("");
+		setUploads((current) => {
+			const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
+			const additions = uniquePaths
+				.filter((path) => !existing.has(path))
+				.map((path) => workspacePendingUpload(path));
+			return additions.length > 0 ? [...current, ...additions] : current;
+		});
+	}, []);
+
+	const handleActionMenuSelect = useCallback((entry: ComposerActionEntry) => {
+		const fromInline = inlineMenuOpen && inlineTrigger ? inlineTrigger : null;
+		setAttachMenuOpen(false);
+		setInlineTrigger(null);
+		setInlineDismissedKey(null);
+
+		if (entry.kind === "attachment") {
+			fileInputRef.current?.click();
+			return;
+		}
+
+		if (entry.kind === "file") {
+			if (fromInline) {
+				applyRangeEdit(fromInline.start, fromInline.end, "");
+			} else {
+				inputRef.current?.focus({ preventScroll: true });
+			}
+			pickWorkspaceFiles([entry.file.path]);
+			return;
+		}
+
+		const el = inputRef.current;
+		const current = el?.value ?? draftRef.current;
+		const fallbackRange = savedSelectionRef.current ?? { start: current.length, end: current.length };
+		const range = fromInline ? { start: fromInline.start, end: fromInline.end } : fallbackRange;
+
+		if (entry.kind === "skill") {
+			const commandName = `skill:${entry.skill.name}`;
+			if (smartInputEnabled && smartSettings?.allowAgentCommands === true) {
+				if (engineRef.current?.insertAgentCommandAsBubble(commandName, range.start, range.end)) return;
+			}
+			applyRangeEdit(range.start, range.end, `/${commandName} `);
+			return;
+		}
+
+		if (entry.kind === "session") {
+			const refWord = t("chat.actionMenu.sessionReference", { name: entry.session.name });
+			if (smartInputEnabled && engineRef.current?.insertSessionAsBubble(entry.session, refWord, range.start, range.end)) {
+				return;
+			}
+			applyRangeEdit(range.start, range.end, `${refWord} `);
+		}
+	}, [applyRangeEdit, engineRef, inlineMenuOpen, inlineTrigger, pickWorkspaceFiles, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
+
 	const slashAppActions = useMemo(() => {
 		const actions: Array<{ action: SlashPaletteAction; name: string; description: string }> = [];
 		// On the welcome screen the composer is already a fresh session draft,
@@ -1420,11 +1636,35 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 				}
 			}
 		}
+		if (inlineMenuOpen) {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				if (inlineTriggerKey) setInlineDismissedKey(inlineTriggerKey);
+				return;
+			}
+			if (actionMenuEntries.length > 0) {
+				if (event.key === "ArrowDown") {
+					event.preventDefault();
+					setActionMenuActiveIndex((index) => (index + 1) % actionMenuEntries.length);
+					return;
+				}
+				if (event.key === "ArrowUp") {
+					event.preventDefault();
+					setActionMenuActiveIndex((index) => (index - 1 + actionMenuEntries.length) % actionMenuEntries.length);
+					return;
+				}
+				if (event.key === "Enter" || event.key === "Tab") {
+					event.preventDefault();
+					handleActionMenuSelect(actionMenuEntries[Math.min(actionMenuActiveIndex, actionMenuEntries.length - 1)]);
+					return;
+				}
+			}
+		}
 		if (event.key === "Enter" && !event.shiftKey) {
 			event.preventDefault();
 			handleSend();
 		}
-	}, [handleSend, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect]);
+	}, [handleSend, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
 
 	const handleStop = useCallback(() => {
 		if (chatStore.jobStreaming) {
@@ -1528,19 +1768,6 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		event.target.value = "";
 	}, [addLocalFiles]);
 
-	const pickWorkspaceFiles = useCallback((paths: string[]) => {
-		const uniquePaths = [...new Set(paths.filter(Boolean))];
-		if (uniquePaths.length === 0) return;
-		setWsError("");
-		setUploads((current) => {
-			const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
-			const additions = uniquePaths
-				.filter((path) => !existing.has(path))
-				.map((path) => workspacePendingUpload(path));
-			return additions.length > 0 ? [...current, ...additions] : current;
-		});
-	}, []);
-
 	const retryUpload = useCallback((index: number) => {
 		setUploads((current) => current.map((item, currentIndex) =>
 			currentIndex === index && item.status === "failed" ? { ...item, status: "ready", pct: 0 } : item));
@@ -1619,8 +1846,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			onModelSelect={handleModelSelect}
 			onThinkingLevelChange={handleThinkingLevelChange}
 			onOpenModelSettings={openModelSettings}
-			onToggleAttachMenu={() => setAttachMenuOpen((open) => !open)}
+			onToggleAttachMenu={handleToggleAttachMenu}
 			onCloseAttachMenu={() => setAttachMenuOpen(false)}
+			attachTriggerRef={attachTriggerRef}
 			onPickWorkspaceFiles={pickWorkspaceFiles}
 			onDropFiles={addLocalFiles}
 			onSend={handleSend}
@@ -1631,8 +1859,22 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 					entries={slashEntries}
 					activeIndex={slashActiveIndex}
 					query={slashQuery ?? ""}
+					side={isWelcome ? "bottom" : "top"}
 					onSelect={handleSlashSelect}
 					onActiveChange={setSlashActiveIndex}
+				/>
+			) : undefined}
+			actionMenu={actionMenuMode ? (
+				<ComposerActionMenu
+					mode={actionMenuMode}
+					entries={actionMenuEntries}
+					activeIndex={actionMenuActiveIndex}
+					query={inlineTrigger?.query ?? ""}
+					side={isWelcome ? "bottom" : "top"}
+					triggerRef={attachTriggerRef}
+					onSelect={handleActionMenuSelect}
+					onActiveChange={setActionMenuActiveIndex}
+					onClose={handleCloseActionMenu}
 				/>
 			) : undefined}
 			/>
@@ -1748,6 +1990,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			takeAttachment={takeAttachment}
 			onWorkspaceHighlight={highlightWorkspace}
 			refreshKey={smartPanelRefresh}
+			preferredSide={isWelcome ? "bottom" : "top"}
 			onOpenFilePreview={openSmartFilePreview}
 		/>
 	) : null;

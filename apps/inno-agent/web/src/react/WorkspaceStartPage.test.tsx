@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { btwStore } from "../stores/btw-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, isStartTab, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
@@ -110,19 +111,22 @@ describe("File start page", () => {
 		expect(screen.getByText("budget - 副本.xlsx")).toBeTruthy();
 	});
 
-	it("filters by path and top-level folder quick jump and hides dot/internal folders", () => {
+	it("filters by path and unified filter dropdown (directory) and hides dot/internal folders", () => {
 		workspaceStore.tree!.children.push(
 			{ name: ".skills", path: ".skills", type: "directory", children: [] },
 			{ name: "__REACT_ARBORIST_INTERNAL_ROOT__", path: "__REACT_ARBORIST_INTERNAL_ROOT__", type: "directory", children: [] },
 		);
 		render(<WorkspaceStartPage />);
-		expect(screen.queryByRole("button", { name: ".skills" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
-		const search = screen.getByRole("textbox", { name: "workspaceStart.search" });
-		fireEvent.click(screen.getByRole("button", { name: "docs" }));
+		const filterTrigger = screen.getByRole("button", { name: "筛选" });
+		fireEvent.keyDown(filterTrigger, { key: "Enter" });
+		expect(screen.queryByRole("menuitem", { name: ".skills" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
+		fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
 		expect(screen.queryByText("recent.ts")).toBeNull();
 		expect(screen.getByText("newer.md")).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "docs" }));
+		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+		fireEvent.click(screen.getByRole("menuitem", { name: "全部目录" }));
+		const search = screen.getByRole("textbox", { name: "workspaceStart.search" });
 		fireEvent.change(search, { target: { value: "unmatched" } });
 		expect(screen.getByRole("status").textContent).toBe("workspaceStart.noMatches");
 	});
@@ -130,13 +134,28 @@ describe("File start page", () => {
 	it("uploads dropped files into the currently selected folder", async () => {
 		const upload = vi.spyOn(workspaceStore, "uploadFiles").mockResolvedValue();
 		render(<WorkspaceStartPage />);
-		fireEvent.click(screen.getByRole("button", { name: "docs" }));
+		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+		fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
 		const file = new File(["hello"], "note.txt", { type: "text/plain" });
 		const region = screen.getByRole("region", { name: "workspaceStart.recent" });
 		fireEvent.drop(region, { dataTransfer: { files: [file], types: ["Files"], getData: () => "" } });
 		await vi.waitFor(() => {
 			expect(upload).toHaveBeenCalledWith("docs", [file]);
 		});
+	});
+
+	it("renders the 3-item Open launchpad above Recent files and opens terminal", () => {
+		const openTerminal = vi.spyOn(terminalStore, "openInWorkspace").mockReturnValue("term-1");
+		const setSurface = vi.spyOn(workspaceStore, "setActiveSurface");
+		render(<WorkspaceStartPage />);
+		const openRegion = screen.getByRole("region", { name: "打开" });
+		const recentRegion = screen.getByRole("region", { name: "workspaceStart.recent" });
+		expect(openRegion.compareDocumentPosition(recentRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(openRegion).getAllByRole("button")).toHaveLength(3);
+
+		fireEvent.click(within(openRegion).getByRole("button", { name: "打开终端" }));
+		expect(openTerminal).toHaveBeenCalledOnce();
+		expect(setSurface).toHaveBeenCalledWith("terminal");
 	});
 
 	it("revalidates a recent file and supports retrying a tree error", () => {
@@ -154,7 +173,8 @@ describe("File start page", () => {
 	it("shows other-workspace history only in All and opens with its owner", () => {
 		const select = vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 		render(<WorkspaceStartPage />);
-		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.scope" }));
+		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+		fireEvent.click(screen.getByRole("menuitem", { name: "workspaceStart.scopeAll" }));
 		fireEvent.click(screen.getByRole("button", { name: /private.md/ }));
 		expect(select).toHaveBeenCalledWith("private.md", undefined, "other", { replaceStartTab: true });
 		expect(workspaceStore.activeWorkspaceId).toBe("current");
@@ -215,13 +235,13 @@ describe("File start page", () => {
 		const names = ["report.DOCX", "guide.pdf", "slides.pptx", "table.xlsx", "photo.png", "lab.py"];
 		workspaceStore.recentFiles = names.map((name) => ({ workspaceId: "current", path: name, name, openedAt: Date.now() }));
 		render(<WorkspaceStartPage />);
-		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.types.code" }));
+		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+		fireEvent.click(screen.getByRole("menuitem", { name: "workspaceStart.types.code" }));
 		expect(screen.getByText("lab.py")).toBeTruthy();
 		expect(screen.queryByText("slides.pptx")).toBeNull();
 		for (const [kind, file] of [["ppt", "slides.pptx"], ["xls", "table.xlsx"], ["image", "photo.png"]]) {
-			const filter = screen.getByRole("button", { name: `workspaceStart.types.${kind}` });
-			fireEvent.click(filter);
-			expect(filter.getAttribute("aria-pressed")).toBe("true");
+			fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+			fireEvent.click(screen.getByRole("menuitem", { name: `workspaceStart.types.${kind}` }));
 			expect(screen.getByText(file)).toBeTruthy();
 			expect(screen.queryByText("draft.md")).toBeNull();
 		}

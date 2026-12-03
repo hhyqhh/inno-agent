@@ -96,10 +96,10 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 						disabled={state.isSaving}
 					>
 						<TriggerIcon size={14} />
-						<span className="whitespace-nowrap">{t(`settings.permissions.modes.${state.mode}`)}</span>
+						<span className="inno-composer-permission-label whitespace-nowrap">{t(`settings.permissions.modes.${state.mode}`)}</span>
 						{variant === "pill" ? (
 							<motion.span
-								className="inline-flex shrink-0"
+								className="inno-composer-permission-chevron inline-flex shrink-0"
 								animate={{ rotate: open ? 180 : 0 }}
 								transition={uiTransition}
 							>

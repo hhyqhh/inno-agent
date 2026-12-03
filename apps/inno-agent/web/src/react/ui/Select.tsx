@@ -19,7 +19,7 @@ export const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trig
 				</SelectPrimitive.Icon>
 			</SelectPrimitive.Trigger>
 		);
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
@@ -69,7 +69,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
 				</SelectPrimitive.ItemIndicator>
 			</SelectPrimitive.Item>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 

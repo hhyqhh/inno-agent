@@ -33,7 +33,7 @@ export function WorkspaceFileBar({ name, path, onToggleSidebar, sidebarOpen, chi
 				</IconButton> : null}
 				<FileName name={name} className="min-w-0 text-sm font-medium" title={name} />
 				{path ? (
-					<Tooltip label={path}>
+					<Tooltip label={path} tier="info">
 						<span className="inno-workspace-filebar-folder flex shrink-0 items-center text-[var(--inno-text-subtle)]" aria-hidden="true">
 							<FolderOpen size={14} />
 						</span>

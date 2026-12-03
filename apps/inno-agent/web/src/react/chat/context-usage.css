@@ -16,10 +16,10 @@
 }
 .inno-context-panel {
 	padding: 20px;
-	transform-origin: bottom right;
+	transform-origin: bottom center;
 }
 .inno-context-panel[data-side="bottom"] {
-	transform-origin: top right;
+	transform-origin: top center;
 }
 .inno-context-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .inno-context-header h3 { margin: 0; font-size: 14px; font-weight: 500; }

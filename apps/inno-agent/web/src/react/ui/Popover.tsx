@@ -11,7 +11,7 @@ type PopoverTriggerProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Trig
 export const PopoverTrigger = forwardRef<ComponentRef<typeof PopoverPrimitive.Trigger>, PopoverTriggerProps>(
 	function PopoverTrigger({ title, disabled, ...props }, ref) {
 		const trigger = <PopoverPrimitive.Trigger ref={ref} disabled={disabled} title={disabled ? title : undefined} {...props} />;
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 

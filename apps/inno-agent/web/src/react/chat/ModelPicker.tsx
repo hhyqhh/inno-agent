@@ -151,18 +151,19 @@ export function ModelPicker({
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 px-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 px-2 text-[length:var(--inno-font-size-caption)] disabled:cursor-not-allowed disabled:opacity-60"
 					aria-label={t("chat.selectModel")}
 					disabled={triggerDisabled}
 				>
 					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : null}
-					<span className="min-w-0 max-w-[32vw] truncate whitespace-nowrap md:max-w-none">{triggerLabel}</span>
+					<span className="min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
 					<motion.span className="inline-flex shrink-0" animate={{ rotate: open ? 180 : 0 }} transition={uiTransition}>
 						<ChevronDown size={13} aria-hidden="true" />
 					</motion.span>
 				</button>
 			</PopoverTrigger>
-			<PopoverContent align="end" side="top" sideOffset={8} collisionPadding={8} aria-label={t("chat.selectModel")} className="inno-composer-model-menu">
+			{/* Reserve top collision padding so the upward popover clears the macOS titlebar/traffic-light inset. */}
+			<PopoverContent align="end" side="top" sideOffset={8} collisionPadding={{ top: 40, right: 8, bottom: 8, left: 8 }} aria-label={t("chat.selectModel")} className="inno-composer-model-menu">
 				<div role="listbox" aria-label={t("chat.selectModel")} className="inno-composer-model-list">
 					{models.map((model) => {
 						const selected = modelKey(model) === selectedKey;

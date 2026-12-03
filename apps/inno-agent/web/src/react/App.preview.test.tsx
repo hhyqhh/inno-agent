@@ -30,8 +30,8 @@ vi.mock("./WorkspacePreviewTabs.js", async (importOriginal) => ({
 	WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output>,
 }));
 vi.mock("./DesktopWindowChrome.js", () => ({
-	DesktopWindowChrome: ({ onToggleSidebar, workspaceTabs }: { onToggleSidebar: () => void; workspaceTabs: import("react").ReactNode }) =>
-		<><button onClick={onToggleSidebar}>Toggle sidebar</button>{workspaceTabs}</>,
+	DesktopWindowChrome: ({ onToggleSidebar, onToggleWorkspace, sidebarCollapsed, workspaceTabs }: { onToggleSidebar: () => void; onToggleWorkspace: () => void; sidebarCollapsed: boolean; workspaceTabs: import("react").ReactNode }) =>
+		<><button onClick={onToggleSidebar} aria-expanded={!sidebarCollapsed}>Toggle sidebar</button><button onClick={onToggleWorkspace}>Toggle workspace</button>{workspaceTabs}</>,
 }));
 vi.mock("./SearchPanel.js", () => ({
 	SearchPanel: ({ onNavigate }: { onNavigate: (result: SearchResult) => Promise<void> }) => (
@@ -45,10 +45,12 @@ vi.mock("./SearchPanel.js", () => ({
 }));
 vi.mock("./SessionSidebar.js", () => ({
 	startNewChat: vi.fn(),
-	SessionSidebar: ({ chatContent, workspaceContent, onPreviewFile, onResizingChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
+	SessionSidebar: ({ chatContent, workspaceContent, overlayOpen, onDismissOverlay, onPreviewFile, onResizingChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
 		const layout = useStoreSnapshot(appStore, () => ({ mode: appStore.workspaceMode, width: appStore.workspaceWidth }));
 		const surface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
 		return <>
+			<output data-testid="sidebar-overlay-open">{String(Boolean(overlayOpen))}</output>
+			<button onClick={() => onDismissOverlay?.()}>Dismiss sidebar overlay</button>
 			<button onClick={() => void onPreviewFile(560)}>Open file</button>
 			<button onClick={() => onResizingChange?.(true)}>Start sidebar drag</button>
 			<button onClick={() => onResizingChange?.(false)}>End sidebar drag</button>
@@ -340,18 +342,59 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 			appStore.workspaceMode = "half";
 			render(<App />);
 			for (const [width, mode, previewWidth] of [
-				[960, "half", 351], [932, "half", 323], [900, "quarter", 291],
-				[858, "quarter", 249], [857, "quarter", 248], [849, "quarter", 240],
+				[828, "half", 351], [800, "half", 323], [768, "quarter", 291],
+				[726, "quarter", 249], [725, "quarter", 248], [717, "quarter", 240],
 			] as const) {
 				act(() => { vi.stubGlobal("innerWidth", width); fireEvent.resize(window); });
 				expect(appStore.workspaceMode).toBe(mode);
 				expect(appStore.workspaceWidth).toBe(previewWidth);
 			}
-			act(() => { vi.stubGlobal("innerWidth", 848); fireEvent.resize(window); });
+			act(() => { vi.stubGlobal("innerWidth", 716); fireEvent.resize(window); });
 			expect(appStore.workspaceMode).toBe("collapsed");
 		} finally {
 			if (previousTheme === null) document.documentElement.removeAttribute("data-theme");
 			else document.documentElement.setAttribute("data-theme", previousTheme);
+		}
+	});
+});
+
+describe("narrow-window direct panel mode on desktop", () => {
+	it("opens the left sidebar as a dismissible overlay and the right workspace full-width without expanding the window", () => {
+		const previousSettings = settingsStore.settings;
+		settingsStore.settings = {
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, narrowWindowPanelMode: "direct" },
+		} as typeof settingsStore.settings;
+		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+		vi.stubGlobal("innerWidth", 612);
+		try {
+			const { container } = render(<App />);
+			const sidebarButton = screen.getByRole("button", { name: "Toggle sidebar" });
+			const workspaceButton = screen.getByRole("button", { name: "Toggle workspace" });
+
+			// Narrow window -> sidebar opens as floating overlay with scrim, no window expansion.
+			fireEvent.click(sidebarButton);
+			expect(mocks.ensure).not.toHaveBeenCalled();
+			expect(appStore.sidebarCollapsed).toBe(true);
+			expect(screen.getByTestId("sidebar-overlay-open").textContent).toBe("true");
+			expect(sidebarButton.getAttribute("aria-expanded")).toBe("true");
+			const scrim = container.querySelector(".app-layout-desktop-sidebar-scrim");
+			expect(scrim).not.toBeNull();
+
+			// Clicking the scrim dismisses the overlay.
+			fireEvent.click(scrim!);
+			expect(screen.getByTestId("sidebar-overlay-open").textContent).toBe("false");
+			expect(container.querySelector(".app-layout-desktop-sidebar-scrim")).toBeNull();
+
+			// Narrow window -> right workspace opens directly in full-width mode without expanding.
+			fireEvent.click(workspaceButton);
+			expect(mocks.ensure).not.toHaveBeenCalled();
+			expect(appStore.workspaceMode).toBe("full");
+
+			// Clicking workspace again collapses it cleanly.
+			fireEvent.click(workspaceButton);
+			expect(appStore.workspaceMode).toBe("collapsed");
+		} finally {
+			settingsStore.settings = previousSettings;
 		}
 	});
 });

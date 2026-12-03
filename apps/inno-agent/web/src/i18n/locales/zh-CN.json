@@ -1323,6 +1323,27 @@
 				"quit": "退出应用"
 			}
 		},
+		"narrowWindowPanelMode": {
+			"title": "窄窗口打开面板",
+			"options": {
+				"expand": "自动扩宽窗口",
+				"direct": "在当前窗口直接打开"
+			}
+		},
+		"uiScale": {
+			"title": "缩放",
+			"options": {
+				"comfortable": "舒适",
+				"compact": "高效"
+			}
+		},
+		"taskProcessDisplay": {
+			"title": "任务过程展示",
+			"options": {
+				"summary": "显示简要过程",
+				"expanded": "展示全部过程"
+			}
+		},
 		"channels": {
 			"title": "消息渠道",
 			"feishu": {
@@ -1468,7 +1489,10 @@
 				"desc": "外观、语言与应用基础偏好",
 				"themeDesc": "选择界面配色主题",
 				"languageDesc": "切换界面显示语言",
-				"closeBehaviorDesc": "设置点击窗口关闭按钮时的处理方式；确认框中的“记住我的选择”会保存到这里，所有平台通用。"
+				"closeBehaviorDesc": "设置点击窗口关闭按钮时的处理方式；确认框中的“记住我的选择”会保存到这里，所有平台通用。",
+				"narrowWindowPanelModeDesc": "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。",
+				"uiScaleDesc": "调整页面使用的基础字号和元素尺寸",
+				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。"
 			},
 			"lab": {
 				"desc": "实验性 Agent 能力与便捷输入设置"
@@ -1640,6 +1664,25 @@
 	},
 	"chat": {
 		"welcomePlaceholder": "有什么想学习或实践的?发送消息开始…",
+		"actionMenu": {
+			"ariaLabel": "添加内容与能力",
+			"contextAriaLabel": "添加上下文",
+			"skillsAriaLabel": "选择技能",
+			"groupAdd": "添加",
+			"groupSkills": "技能",
+			"groupFiles": "文件",
+			"groupSessions": "对话",
+			"attachment": "附件",
+			"skillsEmpty": "暂无已启用的技能",
+			"contextEmpty": "没有匹配 \"@{{query}}\" 的文件或对话",
+			"skillsQueryEmpty": "没有匹配 \"${{query}}\" 的技能",
+			"footerContext": "添加上下文",
+			"footerCommand": "选择命令",
+			"footerSkill": "选择技能",
+			"footerHint": "输入内容以搜索技能、文件和对话",
+			"contextFooterHint": "输入内容以搜索文件和对话",
+			"sessionReference": "参考对话「{{name}}」"
+		},
 		"slashPalette": {
 			"ariaLabel": "斜杠命令",
 			"appGroup": "应用操作",
@@ -1668,6 +1711,12 @@
 				"none": "不处理",
 				"copy": "复制",
 				"move": "移动"
+			},
+			"batch": {
+				"label": "批量操作",
+				"none": "全部不处理",
+				"copy": "全部复制",
+				"move": "全部移动"
 			},
 			"access": {
 				"read": "读取",
@@ -1982,6 +2031,7 @@
 			"chooseFile": "选择文件…",
 			"ignoreBubble": "忽略气泡（还原为文字）",
 			"deleteAgentBubble": "删除命令气泡",
+			"deleteSessionBubble": "删除对话气泡",
 			"openSkillDescription": "打开技能说明",
 			"chooseSkillTitle": "选择技能",
 			"switchSkillTitle": "切换技能",
@@ -2283,6 +2333,7 @@
 		"emptyHint": "输入消息…",
 		"placeholder": "输入消息…",
 		"send": "发送",
+		"stop": "停止生成",
 		"thinking": "思考中…",
 		"error": "请求失败：{{message}}",
 		"retry": "重试",

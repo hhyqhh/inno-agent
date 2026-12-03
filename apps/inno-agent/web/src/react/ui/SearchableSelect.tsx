@@ -187,7 +187,7 @@ export function SearchableSelect({
 	return (
 		<Popover open={isOpen} onOpenChange={changeOpen}>
 			{triggerTooltip ? (
-				<Tooltip label={triggerTooltip} description={triggerTooltipDescription}>
+				<Tooltip label={triggerTooltip} description={triggerTooltipDescription} tier="info">
 					<PopoverTrigger asChild>{trigger}</PopoverTrigger>
 				</Tooltip>
 			) : <PopoverTrigger asChild>{trigger}</PopoverTrigger>}

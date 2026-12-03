@@ -885,9 +885,8 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     width: 1200,
     height: 800,
     show: !(deferShow && canAttachOverlay),
-    // Match the 560px chat minimum plus the persistent 52px desktop rail.
-    // The old native 800px floor blocked shrinking before renderer layout ran.
-    minWidth: 612,
+    // Match the 428px chat minimum (CHAT_BASELINE_WIDTH) plus the persistent 52px desktop rail.
+    minWidth: 480,
     minHeight: 600,
     title: "Inno Agent",
     // Keep the macOS traffic lights, but let the renderer own the area below

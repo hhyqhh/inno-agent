@@ -67,7 +67,7 @@
 	--inno-send-bg: #1f1f1f;
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
-	--inno-shadow-composer: 0 1px 3px rgba(60, 64, 67, 0.18), 0 4px 12px rgba(60, 64, 67, 0.10);
+	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
 	color-scheme: light;
 }
 
@@ -99,7 +99,7 @@
 	--inno-danger: #f39a92;
 	--inno-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
 	--inno-shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.16);
-	--inno-shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.14);
+	--inno-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.24);
 	--inno-ring: 0 0 0 3px rgba(174, 203, 250, 0.28);
 	--inno-scrollbar-thumb: rgba(232, 234, 237, 0.18);
 	--inno-scrollbar-thumb-hover: rgba(232, 234, 237, 0.3);

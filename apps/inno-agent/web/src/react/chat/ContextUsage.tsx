@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "../ui/index.js";
+import { Tooltip, useTooltipDelay } from "../ui/index.js";
 import { useContextUsage } from "./useContextUsage.js";
 import "./context-usage.css";
 
@@ -24,10 +24,34 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	const { data, loading, failed, detailsLoaded, refresh } = useContextUsage(sessionId, streaming, revision, modelKey, activating);
 	const [open, setOpen] = useState(false);
 	const [hint, setHint] = useState(false);
+	const hoverDelay = useTooltipDelay("info");
+	const hintTimerRef = useRef<number | null>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
 	const closeButton = useRef<HTMLButtonElement>(null);
 	const skipNextFocusHint = useRef(false);
+	const clearHintTimer = () => {
+		if (hintTimerRef.current !== null) {
+			window.clearTimeout(hintTimerRef.current);
+			hintTimerRef.current = null;
+		}
+	};
+	const scheduleHint = () => {
+		clearHintTimer();
+		if (hoverDelay <= 0) {
+			setHint(true);
+			return;
+		}
+		hintTimerRef.current = window.setTimeout(() => {
+			hintTimerRef.current = null;
+			setHint(true);
+		}, hoverDelay);
+	};
+	const hideHint = () => {
+		clearHintTimer();
+		setHint(false);
+	};
+	useEffect(() => () => clearHintTimer(), []);
 	const id = useId();
 	const [position, setPosition] = useState({ left: 8, top: 8, maxHeight: 480, width: 336 });
 	const [side, setSide] = useState<"top" | "bottom">("top");
@@ -47,7 +71,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	}) : t(`contextUsage.${status}`);
 	const close = () => {
 		setOpen(false);
-		setHint(false);
+		hideHint();
 		if (trigger.current) {
 			skipNextFocusHint.current = true;
 			trigger.current.focus({ preventScroll: true });
@@ -55,7 +79,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	};
 	const handleClick = () => {
 		if (!known) return;
-		setHint(false);
+		hideHint();
 		if (!detailsLoaded) {
 			void refresh().then((latest) => {
 				if (latest?.status === "ready" && latest.sessionId === sessionId) setOpen(true);
@@ -80,7 +104,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			const maxTop = viewportTop + maxHeight + 8 - height;
 			const above = rect.top - height - 10;
 			const maxLeft = viewportLeft + viewportWidth - width - 8;
-			const left = open ? rect.right - width : rect.left + (rect.width - width) / 2;
+			const left = rect.left + (rect.width - width) / 2;
 			const placedAbove = above >= viewportTop + 8;
 			setSide(placedAbove ? "top" : "bottom");
 			setPosition({
@@ -128,14 +152,15 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	return <>
 		<button ref={trigger} type="button" className="inno-context-trigger" aria-label={`${t("contextUsage.title")} · ${summary}`}
 			aria-haspopup={known ? "dialog" : undefined} aria-expanded={known ? open : undefined} aria-controls={open ? id : undefined}
-			onClick={handleClick} onMouseEnter={() => setHint(true)} onMouseLeave={() => setHint(false)}
+			onClick={handleClick} onMouseEnter={scheduleHint} onMouseLeave={hideHint}
 			onFocus={() => {
 				if (skipNextFocusHint.current) {
 					skipNextFocusHint.current = false;
 					return;
 				}
+				clearHintTimer();
 				setHint(true);
-			}} onBlur={() => setHint(false)} onKeyDown={(event) => { if (event.key === "Escape") setHint(false); }}>
+			}} onBlur={hideHint} onKeyDown={(event) => { if (event.key === "Escape") hideHint(); }}>
 			<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
 				<circle cx="12" cy="12" r="9" fill="none" stroke="var(--inno-border)" strokeWidth="2.5" />
 				<circle cx="12" cy="12" r="9" fill="none" stroke={fill >= 95 ? "#dc6464" : fill >= 80 ? "#d99a35" : "currentColor"}
@@ -154,7 +179,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			</div>
 			{known && <ul className="inno-context-breakdown">{data?.breakdown.map((part) => <li key={part.id}>
 				<span className={`inno-context-dot inno-context-color-${part.id}`} /><span>{t(`contextUsage.categories.${part.id}`)}</span>
-				<Tooltip label={`${part.tokens.toLocaleString()} tokens`}><span className="inno-context-part-value">{part.percent.toFixed(1)}%</span></Tooltip>
+				<Tooltip label={`${part.tokens.toLocaleString()} tokens`} tier="passive"><span className="inno-context-part-value">{part.percent.toFixed(1)}%</span></Tooltip>
 			</li>)}</ul>}
 			<p className="inno-context-note">{known ? t(data?.source === "estimated" ? "contextUsage.estimatedNote" : "contextUsage.note") : t("contextUsage.unknownNote")}</p>
 		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip" style={position}>{summary}</div>, document.body)}

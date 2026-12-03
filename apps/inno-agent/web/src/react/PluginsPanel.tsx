@@ -30,9 +30,8 @@ import {
 	Dialog,
 	IconButton,
 	Input,
+	PluginsBodySkeleton,
 	pushNotice,
-	RollingLabel,
-	Skeleton,
 	Spinner,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -40,6 +39,7 @@ import {
 	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 
 type PluginsTab = "all" | "enabled";
@@ -1157,15 +1157,10 @@ export function PluginsPanel() {
 									role="tab"
 									aria-selected={active}
 									onClick={() => setTab(key)}
-									className={`${workbenchPageTabClass(active)} inline-flex items-center gap-1.5`}
+									className={workbenchPageTabClass(active)}
 								>
 									<span>{t(`plugins.tabs.${key}`, key === "all" ? "全部插件" : "已启用")}</span>
-									{count > 0 ? (
-										<RollingLabel
-											label={String(count)}
-											className="text-sm font-medium text-[var(--inno-text-subtle)] tabular-nums"
-										/>
-									) : null}
+									<WorkbenchPageTabCount count={count} />
 								</button>
 							);
 						})}
@@ -1225,24 +1220,7 @@ export function PluginsPanel() {
 
 				{/* Loading skeleton */}
 				{state.isLoading && !state.hasLoaded ? (
-					<div className="space-y-6" role="status" aria-busy="true">
-						{Array.from({ length: 2 }).map((_, groupIdx) => (
-							<div key={groupIdx} className="space-y-3">
-								<Skeleton className="h-4 w-24" />
-								<div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
-									{Array.from({ length: 4 }).map((__, idx) => (
-										<div key={idx} className="flex items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3">
-											<Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
-											<div className="min-w-0 flex-1 space-y-2">
-												<Skeleton className="h-4 w-32" />
-												<Skeleton className="h-3 w-5/6" />
-											</div>
-										</div>
-									))}
-								</div>
-							</div>
-						))}
-					</div>
+					<PluginsBodySkeleton />
 				) : grouped.length === 0 ? (
 					<div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-14 text-center">
 						<Puzzle size={24} className="text-[var(--inno-text-subtle)]" />

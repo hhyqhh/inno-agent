@@ -26,4 +26,67 @@ describe("theme settings", () => {
 		expect(saveConfig).toHaveBeenCalledOnce();
 		expect(JSON.parse(end.mock.calls[0][0]).ui.theme).toBe("system");
 	});
+
+	it("persists narrowWindowPanelMode direct and resets expand back to default", async () => {
+		let config = { providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig;
+		const ctx = { paths: { configPath: "/test/config.json" } as RuntimePaths, getConfig: () => config, setConfig: (next: InnoConfig) => { config = next; }, reloadFeishuChannel: vi.fn(), scheduleSkillsReload: vi.fn(), invalidateContentSource: vi.fn() };
+		const send = async (payload: unknown) => {
+			const end = vi.fn(), writeHead = vi.fn();
+			const res = { end, writeHead } as unknown as ServerResponse;
+			const req = Readable.from([Buffer.from(JSON.stringify(payload))]) as IncomingMessage;
+			req.headers = {};
+			const handled = await handleSettingsRoutes(req, res, "PUT", "/api/settings/narrow-window-panel-mode", ctx);
+			return { handled, status: writeHead.mock.calls[0]?.[0], body: JSON.parse(end.mock.calls[0][0]) };
+		};
+
+		const direct = await send({ narrowWindowPanelMode: "direct" });
+		expect(direct.handled).toBe(true);
+		expect(direct.status).toBe(200);
+		expect(config.ui?.narrowWindowPanelMode).toBe("direct");
+		expect(direct.body.ui.narrowWindowPanelMode).toBe("direct");
+
+		const expand = await send({ narrowWindowPanelMode: "expand" });
+		expect(expand.status).toBe(200);
+		expect(config.ui?.narrowWindowPanelMode).toBeUndefined();
+
+		const invalid = await send({ narrowWindowPanelMode: "invalid" });
+		expect(invalid.status).toBe(400);
+	});
+
+	it("persists uiScale and taskProcessDisplay preferences and rejects invalid values", async () => {
+		let config = { providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig;
+		const ctx = { paths: { configPath: "/test/config.json" } as RuntimePaths, getConfig: () => config, setConfig: (next: InnoConfig) => { config = next; }, reloadFeishuChannel: vi.fn(), scheduleSkillsReload: vi.fn(), invalidateContentSource: vi.fn() };
+		const send = async (url: string, payload: unknown) => {
+			const end = vi.fn(), writeHead = vi.fn();
+			const res = { end, writeHead } as unknown as ServerResponse;
+			const req = Readable.from([Buffer.from(JSON.stringify(payload))]) as IncomingMessage;
+			req.headers = {};
+			const handled = await handleSettingsRoutes(req, res, "PUT", url, ctx);
+			return { handled, status: writeHead.mock.calls[0]?.[0], body: JSON.parse(end.mock.calls[0][0]) };
+		};
+
+		const compact = await send("/api/settings/ui-scale", { uiScale: "compact" });
+		expect(compact.handled).toBe(true);
+		expect(compact.status).toBe(200);
+		expect(config.ui?.uiScale).toBe("compact");
+		expect(compact.body.ui.uiScale).toBe("compact");
+
+		const comfortable = await send("/api/settings/ui-scale", { uiScale: "comfortable" });
+		expect(comfortable.status).toBe(200);
+		expect(config.ui?.uiScale).toBeUndefined();
+
+		expect((await send("/api/settings/ui-scale", { uiScale: "huge" })).status).toBe(400);
+
+		const expanded = await send("/api/settings/task-process-display", { taskProcessDisplay: "expanded" });
+		expect(expanded.handled).toBe(true);
+		expect(expanded.status).toBe(200);
+		expect(config.ui?.taskProcessDisplay).toBe("expanded");
+		expect(expanded.body.ui.taskProcessDisplay).toBe("expanded");
+
+		const summary = await send("/api/settings/task-process-display", { taskProcessDisplay: "summary" });
+		expect(summary.status).toBe(200);
+		expect(config.ui?.taskProcessDisplay).toBeUndefined();
+
+		expect((await send("/api/settings/task-process-display", { taskProcessDisplay: "invalid" })).status).toBe(400);
+	});
 });

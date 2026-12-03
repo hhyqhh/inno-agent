@@ -2,7 +2,7 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { appendAssistantNotificationInSession, completeSideQuestion } from "../../agent/pi-runner.js";
+import { appendAssistantNotificationInSession, completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
@@ -203,6 +203,76 @@ function attachAbortSignal(req: HttpReq, res: ServerResponse): { signal: AbortSi
 	};
 }
 
+const GLOBAL_BTW_SYSTEM_PROMPT = [
+	"你是 InnoAgent 工作台起始页的全局“随便问问”只读助手，负责帮用户跨工作区查找文件、回溯历史对话、梳理项目材料或直接讨论任何问题。",
+	"规则:",
+	"1. 如果上方提供了系统只读检索到的工作区文件、文件内容、历史对话或知识库片段，优先基于这些真实证据回答，并准确提及文件名或会话名。",
+	"2. 严格只读：绝不编造不存在的文件，也不要声称你修改了文件或执行了写命令。",
+	"3. 如果问题是一般性知识、思路推演或闲聊，直接简洁清晰地回答，不要强行提及检索。",
+	"4. 用中文回答，除非用户用其他语言提问。",
+].join("\n");
+
+interface ParsedBtwAskRequest {
+	sessionId: string;
+	question: string;
+	thread: BtwThreadTurn[];
+	investigate: boolean;
+	activeWorkspaceId: string | null;
+	modelOverride?: { provider: string; id: string };
+	thinkingLevelOverride?: ModelThinkingLevel;
+	isGlobal: boolean;
+	sessionDigest: string;
+	systemPromptOverride?: string;
+}
+
+function parseBtwAskRequest(
+	body: Record<string, unknown>,
+	ctx: BtwRouteContext,
+): { ok: true; value: ParsedBtwAskRequest } | { ok: false; status: number; error: string } {
+	const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
+	const question = typeof body.question === "string" ? body.question.trim() : "";
+	const thread = readThread(body.thread);
+	const investigate = body.investigate === true;
+	const activeWorkspaceId = typeof body.activeWorkspaceId === "string" ? body.activeWorkspaceId : null;
+	const rawModel = isRecord(body.modelOverride) ? body.modelOverride : null;
+	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
+		? { provider: rawModel.provider, id: rawModel.id }
+		: undefined;
+	const rawThinking = typeof body.thinkingLevelOverride === "string" ? body.thinkingLevelOverride : undefined;
+	const thinkingLevelOverride = rawThinking && ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(rawThinking)
+		? rawThinking as ModelThinkingLevel
+		: undefined;
+	if (!sessionId || !question || !thread) {
+		return { ok: false, status: 400, error: "Missing sessionId/question, or malformed thread" };
+	}
+	if (question.length > MAX_QUESTION_LEN) {
+		return { ok: false, status: 400, error: `question too long (max ${MAX_QUESTION_LEN} chars)` };
+	}
+	const isGlobal = sessionId === GLOBAL_BTW_SESSION_ID;
+	const sessionPath = isGlobal ? null : sessionPathFor(ctx, sessionId);
+	if (!isGlobal && !sessionPath) {
+		return { ok: false, status: 404, error: "Session not found" };
+	}
+	const parsed = sessionPath ? ctx.parseSessionFile(sessionPath) : null;
+	const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages) : "";
+	const systemPromptOverride = isGlobal || investigate ? GLOBAL_BTW_SYSTEM_PROMPT : undefined;
+	return {
+		ok: true,
+		value: {
+			sessionId,
+			question,
+			thread,
+			investigate,
+			activeWorkspaceId,
+			modelOverride,
+			thinkingLevelOverride,
+			isGlobal,
+			sessionDigest,
+			systemPromptOverride,
+		},
+	};
+}
+
 export async function handleBtwRoutes(
 	req: HttpReq,
 	res: ServerResponse,
@@ -234,35 +304,21 @@ export async function handleBtwRoutes(
 
 	if (method === "POST" && url === "/api/btw/ask") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
-		const question = typeof body.question === "string" ? body.question.trim() : "";
-		const thread = readThread(body.thread);
-		const investigate = body.investigate === true;
-		const activeWorkspaceId = typeof body.activeWorkspaceId === "string" ? body.activeWorkspaceId : null;
-		const rawModel = isRecord(body.modelOverride) ? body.modelOverride : null;
-		const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
-			? { provider: rawModel.provider, id: rawModel.id }
-			: undefined;
-		const rawThinking = typeof body.thinkingLevelOverride === "string" ? body.thinkingLevelOverride : undefined;
-		const thinkingLevelOverride = rawThinking && ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(rawThinking)
-			? rawThinking as ModelThinkingLevel
-			: undefined;
-		if (!sessionId || !question || !thread) {
-			json(res, 400, { error: "Missing sessionId/question, or malformed thread" });
+		const reqParsed = parseBtwAskRequest(body, ctx);
+		if (!reqParsed.ok) {
+			json(res, reqParsed.status, { error: reqParsed.error });
 			return true;
 		}
-		if (question.length > MAX_QUESTION_LEN) {
-			json(res, 400, { error: `question too long (max ${MAX_QUESTION_LEN} chars)` });
-			return true;
-		}
-		const isGlobal = sessionId === GLOBAL_BTW_SESSION_ID;
-		const sessionPath = isGlobal ? null : sessionPathFor(ctx, sessionId);
-		if (!isGlobal && !sessionPath) {
-			json(res, 404, { error: "Session not found" });
-			return true;
-		}
-		const parsed = sessionPath ? ctx.parseSessionFile(sessionPath) : null;
-		const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages) : "";
+		const {
+			question,
+			thread,
+			investigate,
+			activeWorkspaceId,
+			modelOverride,
+			thinkingLevelOverride,
+			sessionDigest,
+			systemPromptOverride,
+		} = reqParsed.value;
 		const requestAbort = attachAbortSignal(req, res);
 		try {
 			const investigation = investigate && ctx.paths && ctx.workspaceRegistry
@@ -272,20 +328,11 @@ export async function handleBtwRoutes(
 					workspaceRegistry: ctx.workspaceRegistry,
 					question,
 					activeWorkspaceId,
+					signal: requestAbort.signal,
 				})
 				: { contextDigest: "", traceSteps: [], refs: [] };
 			if (requestAbort.signal.aborted) return true;
 			const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
-			const systemPromptOverride = isGlobal || investigate
-				? [
-					"你是 InnoAgent 工作台起始页的全局“随便问问”只读助手，负责帮用户跨工作区查找文件、回溯历史对话、梳理项目材料或直接讨论任何问题。",
-					"规则:",
-					"1. 如果上方提供了系统只读检索到的工作区文件、文件内容、历史对话或知识库片段，优先基于这些真实证据回答，并准确提及文件名或会话名。",
-					"2. 严格只读：绝不编造不存在的文件，也不要声称你修改了文件或执行了写命令。",
-					"3. 如果问题是一般性知识、思路推演或闲聊，直接简洁清晰地回答，不要强行提及检索。",
-					"4. 用中文回答，除非用户用其他语言提问。",
-				].join("\n")
-				: undefined;
 			const raw = await completeSideQuestion({
 				contextDigest: combinedDigest,
 				thread,
@@ -312,6 +359,133 @@ export async function handleBtwRoutes(
 			});
 			return true;
 		} finally {
+			requestAbort.cleanup();
+		}
+	}
+
+	if (method === "POST" && url === "/api/btw/ask/stream") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const reqParsed = parseBtwAskRequest(body, ctx);
+		if (!reqParsed.ok) {
+			json(res, reqParsed.status, { error: reqParsed.error });
+			return true;
+		}
+		const {
+			sessionId,
+			question,
+			thread,
+			investigate,
+			activeWorkspaceId,
+			modelOverride,
+			thinkingLevelOverride,
+			sessionDigest,
+			systemPromptOverride,
+		} = reqParsed.value;
+		res.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-cache",
+			"Connection": "keep-alive",
+			"X-Accel-Buffering": "no",
+		});
+		const requestAbort = attachAbortSignal(req, res);
+		let ended = false;
+		const cleanupStream = () => {
+			ended = true;
+			clearInterval(heartbeat);
+		};
+		const heartbeat = setInterval(() => {
+			if (!ended && !res.writableEnded) {
+				try {
+					res.write(": heartbeat\n\n");
+				} catch (err) {
+					logger.warn({ sessionId, err }, "btw SSE heartbeat write failed");
+					cleanupStream();
+				}
+			}
+		}, 15_000);
+		if (typeof res.on === "function") {
+			res.on("close", cleanupStream);
+			res.on("error", cleanupStream);
+		}
+		const sendEvent = (payload: Record<string, unknown>) => {
+			if (ended || res.writableEnded) return;
+			try {
+				res.write(`data: ${JSON.stringify(payload)}\n\n`);
+			} catch (err) {
+				logger.warn({ sessionId, err }, "btw SSE write failed");
+				cleanupStream();
+			}
+		};
+		const finishStream = () => {
+			if (ended) return;
+			ended = true;
+			clearInterval(heartbeat);
+			if (!res.writableEnded) {
+				try {
+					res.write("data: [DONE]\n\n");
+					res.end();
+				} catch {
+					// Stream already closed by client.
+				}
+			}
+		};
+		try {
+			const startedAt = new Date().toISOString();
+			sendEvent({ type: "start", startedAt });
+			const investigation = investigate && ctx.paths && ctx.workspaceRegistry
+				? await investigateGlobalContext({
+					dataDir: ctx.dataDir,
+					paths: ctx.paths,
+					workspaceRegistry: ctx.workspaceRegistry,
+					question,
+					activeWorkspaceId,
+					signal: requestAbort.signal,
+					onStep: (step) => sendEvent({ type: "trace_step", step }),
+				})
+				: { contextDigest: "", traceSteps: [], refs: [] };
+			if (requestAbort.signal.aborted || ended) return true;
+			if (investigation.refs.length > 0) {
+				sendEvent({ type: "refs", refs: investigation.refs });
+			}
+			const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
+			const detailed = await streamSideQuestion({
+				contextDigest: combinedDigest,
+				thread,
+				question,
+				signal: requestAbort.signal,
+				...(modelOverride ? { modelOverride } : {}),
+				...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
+				...(systemPromptOverride ? { systemPromptOverride } : {}),
+				onThinkingDelta: (delta) => sendEvent({ type: "thinking_delta", delta }),
+				onTextDelta: (delta) => sendEvent({ type: "text_delta", delta }),
+			});
+			if (requestAbort.signal.aborted || ended) return true;
+			if (!detailed?.answer) {
+				sendEvent({ type: "error", error: "Side question completion failed or timed out" });
+				return true;
+			}
+			sendEvent({
+				type: "done",
+				answer: detailed.answer,
+				...(detailed.thinking ? { thinking: detailed.thinking } : {}),
+				startedAt: detailed.startedAt ?? startedAt,
+				finishedAt: detailed.finishedAt ?? new Date().toISOString(),
+				...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
+				...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
+			});
+			return true;
+		} catch (err) {
+			if (!requestAbort.signal.aborted && !ended) {
+				logger.warn({ err, sessionId }, "btw stream failed");
+				sendEvent({ type: "error", error: err instanceof Error ? err.message : "Side question stream failed" });
+			}
+			return true;
+		} finally {
+			finishStream();
+			if (typeof res.removeListener === "function") {
+				res.removeListener("close", cleanupStream);
+				res.removeListener("error", cleanupStream);
+			}
 			requestAbort.cleanup();
 		}
 	}

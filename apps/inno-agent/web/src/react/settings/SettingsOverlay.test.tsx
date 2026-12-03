@@ -96,4 +96,25 @@ describe("SettingsOverlay", () => {
 		expect(header.getAttribute("data-scrolled")).toBe("false");
 		expect(header.textContent).toContain("settings.tabs.lab");
 	});
+
+	it("keeps the floating two-column modal with compact vertical sidebar on narrow desktop windows", () => {
+		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		appStore.openSettings("general");
+		const { container } = render(<SettingsOverlay />);
+
+		const dialog = screen.getByRole("dialog", { name: "settings.title" });
+		const aside = container.querySelector("aside") as HTMLElement;
+		const header = container.querySelector(".inno-settings-sticky-bar") as HTMLElement;
+
+		// Narrow desktop windows (down to Electron's 480px minWidth) must stay a floating
+		// rounded two-column modal, using fluid sizing instead of a breakpoint snap.
+		expect(dialog.className).not.toContain("max-md:rounded-none");
+		expect(dialog.className).not.toContain("max-md:flex-col");
+		expect(dialog.className).toContain("max-[440px]:flex-col");
+		expect(aside.className).toContain("w-[clamp(152px,30vw,220px)]");
+		expect(aside.className).not.toContain("max-md:");
+		expect(aside.className).not.toContain("md:max-[820px]:w-[64px]");
+		expect(header.className).not.toContain("max-md:");
+		expect(header.className).toContain("max-[440px]:hidden");
+	});
 });

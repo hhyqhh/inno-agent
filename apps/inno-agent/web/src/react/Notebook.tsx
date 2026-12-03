@@ -12,6 +12,7 @@ import {
 	TabPanel,
 	Tooltip,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { GraphView } from "./notebook/GraphView.js";
 import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
@@ -130,14 +131,10 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 									aria-selected={active}
 									aria-controls="notebook-view-panel"
 									onClick={() => void switchView(tab.value)}
-									className={`${workbenchPageTabClass(active)} inline-flex items-center gap-1.5`}
+									className={workbenchPageTabClass(active)}
 								>
 									<span>{tab.label}</span>
-									{tab.count && tab.count > 0 ? (
-										<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-xs font-medium tabular-nums text-[var(--inno-text-muted)]">
-											{tab.count}
-										</span>
-									) : null}
+									<WorkbenchPageTabCount count={tab.count} />
 								</button>
 							);
 						})}

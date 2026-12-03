@@ -12,19 +12,25 @@
 }
 
 :root {
-	/* Typography follows one UI track, as in Cherry Studio: 12/14/16/18px
-	   with stable line-height and weight tokens. Keep a CJK-first stack for
-	   Chinese Windows so Latin and Han glyphs use compatible UI metrics. */
+	/* UI typography scale — single source of truth following ZCode's --ui-font-size
+	   pattern. Never mutate html { font-size }; scale interface text strictly via
+	   --inno-ui-font-size so layout chrome, canvas editors, and terminals stay stable.
+	   Comfortable ("舒适", default) matches ZCode's 14px baseline (10/11/12/13/14/16/18px);
+	   Compact ("高效") tightens uniformly by 1px to 13px (9/10/11/12/13/15/17px). */
+	--inno-ui-font-size: 14px;
 	--inno-font-family-body: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI Variable Text", "Segoe UI", sans-serif;
 	--inno-font-family-heading: var(--inno-font-family-body);
-	--inno-font-size-body-xs: 0.75rem;
-	--inno-font-size-body-sm: 0.875rem;
-	--inno-font-size-body-md: 1rem;
-	--inno-font-size-body-lg: 1.125rem;
-	--inno-line-height-body-xs: 1.25rem;
-	--inno-line-height-body-sm: 1.5rem;
-	--inno-line-height-body-md: 1.5rem;
-	--inno-line-height-body-lg: 1.75rem;
+	--inno-font-size-2xs: calc(var(--inno-ui-font-size) - 4px);
+	--inno-font-size-micro: calc(var(--inno-ui-font-size) - 3px);
+	--inno-font-size-body-xs: calc(var(--inno-ui-font-size) - 2px);
+	--inno-font-size-caption: calc(var(--inno-ui-font-size) - 1px);
+	--inno-font-size-body-sm: var(--inno-ui-font-size);
+	--inno-font-size-body-md: calc(var(--inno-ui-font-size) + 2px);
+	--inno-font-size-body-lg: calc(var(--inno-ui-font-size) + 4px);
+	--inno-line-height-body-xs: calc(var(--inno-ui-font-size) + 6px);
+	--inno-line-height-body-sm: calc(var(--inno-ui-font-size) + 10px);
+	--inno-line-height-body-md: calc(var(--inno-ui-font-size) + 10px);
+	--inno-line-height-body-lg: calc(var(--inno-ui-font-size) + 14px);
 	--inno-font-weight-regular: 400;
 	--inno-font-weight-medium: 500;
 	--inno-font-weight-bold: 700;
@@ -40,6 +46,13 @@
 	--text-base--line-height: var(--inno-line-height-body-md);
 	--text-lg: var(--inno-font-size-body-lg);
 	--text-lg--line-height: var(--inno-line-height-body-lg);
+}
+
+:root[data-ui-scale="compact"] {
+	--inno-ui-font-size: 13px;
+}
+
+:root {
 
 	--inno-background: #ffffff;
 	--inno-surface: #ffffff;
@@ -84,7 +97,7 @@
 	--inno-send-bg: #1f1f1f;
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
-	--inno-shadow-composer: 0 1px 3px rgba(60, 64, 67, 0.18), 0 4px 12px rgba(60, 64, 67, 0.10);
+	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
 	--inno-window-chrome-height: 40px;
 	--inno-window-chrome-control-left: 80px;
 	--inno-window-chrome-control-size: 30px;

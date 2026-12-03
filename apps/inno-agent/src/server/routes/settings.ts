@@ -922,6 +922,57 @@ export async function handleSettingsRoutes(
 		return true;
 	}
 
+	// PUT /api/settings/narrow-window-panel-mode — persist desktop narrow-window panel opening behavior
+	if (method === "PUT" && url === "/api/settings/narrow-window-panel-mode") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const mode = body.narrowWindowPanelMode;
+		if (mode !== "expand" && mode !== "direct") {
+			json(res, 400, { error: "narrowWindowPanelMode must be one of expand, direct" });
+			return true;
+		}
+		config.ui = normalizeUiConfig({
+			...normalizeUiConfig(config.ui),
+			narrowWindowPanelMode: mode,
+		});
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/ui-scale — persist UI typography scale preference
+	if (method === "PUT" && url === "/api/settings/ui-scale") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const uiScale = body.uiScale;
+		if (uiScale !== "comfortable" && uiScale !== "compact") {
+			json(res, 400, { error: "uiScale must be one of comfortable, compact" });
+			return true;
+		}
+		config.ui = normalizeUiConfig({
+			...normalizeUiConfig(config.ui),
+			uiScale,
+		});
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
+	// PUT /api/settings/task-process-display — persist chat task process timeline expansion preference
+	if (method === "PUT" && url === "/api/settings/task-process-display") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const taskProcessDisplay = body.taskProcessDisplay;
+		if (taskProcessDisplay !== "summary" && taskProcessDisplay !== "expanded") {
+			json(res, 400, { error: "taskProcessDisplay must be one of summary, expanded" });
+			return true;
+		}
+		config.ui = normalizeUiConfig({
+			...normalizeUiConfig(config.ui),
+			taskProcessDisplay,
+		});
+		save(saveConfig(paths.configPath, config));
+		json(res, 200, buildSafeSettings(config));
+		return true;
+	}
+
 	// PUT /api/settings/markdown — persist user-facing Markdown parsing preferences
 	if (method === "PUT" && url === "/api/settings/markdown") {
 		const body = (await readBody(req)) as Record<string, unknown>;

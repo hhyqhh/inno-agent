@@ -226,10 +226,10 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				if (isCardPending(card)) {
 					return <article key={card.key} className="inno-home-card inno-home-card-skeleton" data-size={card.size} data-skeleton="true" aria-hidden="true">
 						<div className="inno-home-card-skeleton-header">
-							<span className="inno-home-card-skeleton-icon" />
-							<span className="inno-home-card-skeleton-title" />
+							<span className="inno-home-card-skeleton-icon inno-skeleton" />
+							<span className="inno-home-card-skeleton-title inno-skeleton" />
 						</div>
-						<span className="inno-home-card-skeleton-meta" />
+						<span className="inno-home-card-skeleton-meta inno-skeleton" />
 					</article>;
 				}
 				const workspace = workspaceByKey.get(card.key);

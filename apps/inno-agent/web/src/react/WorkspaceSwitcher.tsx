@@ -226,13 +226,14 @@ export function WorkspaceSwitcher({
 					<button
 						type="button"
 						className="inno-workspace-switcher-trigger inno-composer-subrow-control"
+						aria-label={triggerLabel}
 						disabled={disabled || busy}
 					>
 						<span className="inno-workspace-switcher-folder" aria-hidden="true"><Folder size={15} /></span>
 						<span className="inno-workspace-switcher-label">{triggerLabel}</span>
 						{busy ? <LoaderCircle size={13} className="inno-workspace-switcher-spinner" aria-hidden="true" /> : (
 							<motion.span
-								className="inline-flex shrink-0"
+								className="inno-workspace-switcher-chevron inline-flex shrink-0"
 								animate={{ rotate: open ? 180 : 0 }}
 								transition={uiTransition}
 							>

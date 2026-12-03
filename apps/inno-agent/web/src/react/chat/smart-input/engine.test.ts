@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SmartInputRule } from "../../../types/settings.js";
 import { SmartInputEngine, type EngineAttachmentItem, type Slot } from "./engine.js";
+import { computeSmartPanelPlacement, computeSmartPanelPosition } from "./drag-utils.js";
 import { slotChar, type KwRange } from "./rules.js";
 
 function makeRule(keyword = "pdf"): SmartInputRule {
@@ -58,7 +59,7 @@ function slot(id = 1): Slot {
 	return { id, word: "pdf", rule: makeRule(), files: [] };
 }
 
-function clipboardEvent(type: "copy" | "paste", values: Map<string, string>): Event {
+function clipboardEvent(type: "copy" | "cut" | "paste", values: Map<string, string>): Event {
 	const event = new Event(type, { bubbles: true, cancelable: true });
 	Object.defineProperty(event, "clipboardData", {
 		value: {
@@ -194,7 +195,7 @@ describe("SmartInputEngine token editing", () => {
 		expect(hitLayer.querySelector(".inno-smart-chip")?.classList.contains("is-selected")).toBe(false);
 	});
 
-	it("copies bound file names for other apps and restores files in-app as loose attachments", () => {
+	it("copies bound file names for other apps and restores text plus bound bubbles in-app", () => {
 		const sourceSlot = slot();
 		sourceSlot.files = [
 			{ uid: 1, name: "lesson.pdf", path: "lesson.pdf", source: "workspace", state: "workspace", pct: 100 },
@@ -220,9 +221,40 @@ describe("SmartInputEngine token editing", () => {
 		target.textarea.dispatchEvent(paste);
 
 		expect(paste.defaultPrevented).toBe(true);
-		expect(target.textarea.value).toBe("");
-		expect(target.engine.slots).toHaveLength(0);
-		expect(returned.map((file) => file.name)).toEqual(["lesson.pdf", "slides.pdf"]);
+		expect(target.engine.buildOutgoing().visibleText).toBe("前pdf后");
+		expect(target.engine.slots).toHaveLength(1);
+		expect(target.engine.slots[0]?.word).toBe("pdf");
+		expect(target.engine.slots[0]?.files.map((file) => file.name)).toEqual(["lesson.pdf", "slides.pdf"]);
+		expect(returned).toHaveLength(0);
+	});
+
+	it("restores bubbles when OS clipboard strips custom MIME and when selection partially overlaps a token", () => {
+		const sourceSlot = slot();
+		sourceSlot.files = [
+			{ uid: 1, name: "lesson.pdf", path: "lesson.pdf", source: "workspace", state: "workspace", pct: 100 },
+		];
+		const token = `{${slotChar(sourceSlot.id)}}\u00A0\u00A0`;
+		const source = makeEngine(`前${token}后`, sourceSlot);
+		source.engine.attach();
+		// Select from inside the token's NBSP padding to the end — must still copy the whole bubble.
+		source.textarea.setSelectionRange(2, source.textarea.value.length);
+		const copied = new Map<string, string>();
+		source.textarea.dispatchEvent(clipboardEvent("copy", copied));
+
+		// Simulate macOS/Electron stripping the custom MIME type, leaving only text/html + text/plain.
+		const htmlOnly = new Map<string, string>([
+			["text/plain", copied.get("text/plain") ?? ""],
+			["text/html", copied.get("text/html") ?? ""],
+		]);
+		const target = makeEngine("");
+		target.engine.attach();
+		const paste = clipboardEvent("paste", htmlOnly);
+		target.textarea.dispatchEvent(paste);
+
+		expect(paste.defaultPrevented).toBe(true);
+		expect(target.engine.buildOutgoing().visibleText).toBe("pdf后");
+		expect(target.engine.slots).toHaveLength(1);
+		expect(target.engine.slots[0]?.files.map((file) => file.name)).toEqual(["lesson.pdf"]);
 	});
 
 	it("copies and pastes an Agent command bubble without restoring slash text", () => {
@@ -672,5 +704,194 @@ describe("SmartInputEngine token editing", () => {
 		expect(engine.mergeSlots(source, target)).toBe(false);
 		expect(textarea.value).toBe(value);
 		expect(engine.slots).toEqual([source, target]);
+	});
+
+	it("inserts, serializes, and removes a conversation reference smart bubble", () => {
+		const { engine, textarea, hitLayer } = makeEngine("请结合 @ref 继续分析");
+		engine.attach();
+
+		const inserted = engine.insertSessionAsBubble(
+			{ id: "sess-42", name: "架构评审记录" },
+			"参考对话「架构评审记录」",
+			4,
+			8,
+		);
+		expect(inserted).toMatchObject({
+			bubbleType: "session",
+			word: "参考对话「架构评审记录」",
+			sessionRef: { id: "sess-42", name: "架构评审记录" },
+		});
+		const chip = hitLayer.querySelector<HTMLElement>(".inno-smart-chip.is-session");
+		expect(chip).not.toBeNull();
+		expect(chip?.textContent).toContain("架构评审记录");
+		expect(engine.buildOutgoing().visibleText).toBe("请结合 参考对话「架构评审记录」 继续分析");
+
+		engine.removeSlot(inserted!);
+		expect(engine.slots).toHaveLength(0);
+		expect(textarea.value).toBe("请结合  继续分析");
+	});
+
+	it("keeps keyword hit targets aligned when a selection splits an earlier keyword span", () => {
+		const rules = [makeRule("pdf"), makeRule("文档")];
+		const { engine, textarea, mirror, hitLayer } = makeEngine("查看 pdf 和 文档 内容", undefined, undefined, true, rules);
+		engine.attach();
+
+		// Partially select across the first keyword ("pdf" spans [3, 6)) so the
+		// mirror splits it into two `.inno-smart-kw` spans.
+		textarea.setSelectionRange(0, 4);
+		engine.syncNow();
+
+		const mirrorKwSpans = Array.from(mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"));
+		expect(mirrorKwSpans.length).toBe(3);
+
+		const hitButtons = Array.from(hitLayer.querySelectorAll<HTMLElement>(".inno-smart-kw-hit"));
+		expect(hitButtons.map((btn) => [btn.dataset.smartKwStart, btn.dataset.smartKwEnd])).toEqual([
+			["3", "6"],
+			["9", "11"],
+		]);
+
+		// Clicking the second keyword hit must convert "文档" at [9, 11), not shift
+		// onto the split fragment of "pdf".
+		hitButtons[1]!.click();
+		expect(engine.slots).toHaveLength(1);
+		expect(engine.slots[0]?.word).toBe("文档");
+		expect(engine.buildOutgoing().visibleText).toBe("查看 pdf 和 文档 内容");
+	});
+
+	it("cuts bubbles without leaking PUA tokens to the clipboard and deletes them atomically", () => {
+		const sourceSlot = slot();
+		sourceSlot.files = [
+			{ uid: 1, name: "lesson.pdf", path: "lesson.pdf", source: "workspace", state: "workspace", pct: 100 },
+		];
+		const token = `{${slotChar(sourceSlot.id)}}\u00A0\u00A0`;
+		const returned: EngineAttachmentItem[] = [];
+		const { engine, textarea } = makeEngine(`前${token}后`, sourceSlot, (item) => returned.push(item));
+		engine.attach();
+
+		textarea.setSelectionRange(0, textarea.value.length);
+		const cutData = new Map<string, string>();
+		const cut = clipboardEvent("cut", cutData);
+		textarea.dispatchEvent(cut);
+
+		expect(cut.defaultPrevented).toBe(true);
+		expect(cutData.get("text/plain")).toBe("前pdf后\nlesson.pdf");
+		expect(cutData.get("text/plain")).not.toMatch(/[\uE000-\uF8FF]/);
+		expect(cutData.get("application/x-inno-agent-smart-bubble")).toBeTruthy();
+		expect(textarea.value).toBe("");
+		expect(engine.slots).toHaveLength(0);
+		expect(returned.map((file) => file.name)).toEqual(["lesson.pdf"]);
+	});
+
+	it("flips smart-input panels above the anchor when bottom viewport space is insufficient", () => {
+		// Fits below
+		expect(computeSmartPanelPosition(
+			{ left: 120, top: 200, bottom: 220 },
+			{ width: 280, height: 180 },
+			{ width: 1200, height: 800 },
+		)).toEqual({ left: 120, top: 224 });
+
+		// Bottom-docked composer: insufficient space below, flips above
+		expect(computeSmartPanelPosition(
+			{ left: 120, top: 720, bottom: 740 },
+			{ width: 280, height: 180 },
+			{ width: 1200, height: 800 },
+		)).toEqual({ left: 120, top: 536 });
+
+		// Right-edge horizontal clamping
+		expect(computeSmartPanelPosition(
+			{ left: 1100, top: 720, bottom: 740 },
+			{ width: 280, height: 180 },
+			{ width: 1200, height: 800 },
+		)).toEqual({ left: 912, top: 536 });
+
+		// Conversation composer prefers above and keeps locked side even when height grows
+		const first = computeSmartPanelPlacement(
+			{ left: 120, top: 700, bottom: 720 },
+			{ width: 320, height: 90 },
+			{ width: 1200, height: 800 },
+			{ gap: 6, preferredSide: "top" },
+		);
+		expect(first.side).toBe("top");
+		const afterToggle = computeSmartPanelPlacement(
+			{ left: 120, top: 700, bottom: 720 },
+			{ width: 320, height: 110 },
+			{ width: 1200, height: 800 },
+			{ gap: 6, preferredSide: "top", lockedSide: first.side },
+		);
+		expect(afterToggle.side).toBe("top");
+		expect(afterToggle.top).toBe(700 - 110 - 6);
+	});
+
+	it("renders shared-style tooltips instead of native title attributes and supports keyboard bubble controls", () => {
+		vi.useFakeTimers();
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		try {
+			const currentSlot = slot();
+			const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0`;
+			let fillOpened = 0;
+			textarea.value = `查看 ${token} 和 pdf`;
+			document.body.append(textarea, mirror, hitLayer);
+			const engine = new SmartInputEngine({
+				textarea,
+				mirror,
+				hitLayer,
+				labels: () => ({
+					kwHitTitle: "点击转为气泡",
+					emptyBubbleTitle: "拖入文件，或点击选择",
+					removeBubble: "删除气泡",
+				}),
+				data: {
+					getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: false }),
+					getRules: () => [makeRule("pdf")],
+					takeAttachment: () => undefined,
+					returnAttachment: () => undefined,
+				},
+				callbacks: {
+					onChange: () => undefined,
+					onSlotsSnapshot: () => undefined,
+					onOpenStatusPanel: () => undefined,
+					onOpenFillMenu: () => { fillOpened += 1; },
+					onBubbleContextMenu: () => undefined,
+					onWorkspaceHighlight: () => undefined,
+				},
+			});
+			engine.adoptSlots([currentSlot]);
+			engine.attach();
+
+			const kwHit = hitLayer.querySelector<HTMLElement>(".inno-smart-kw-hit");
+			const chip = hitLayer.querySelector<HTMLElement>(".inno-smart-chip");
+			expect(kwHit).not.toBeNull();
+			expect(chip).not.toBeNull();
+			expect(kwHit?.getAttribute("title")).toBeNull();
+			expect(chip?.getAttribute("title")).toBeNull();
+			expect(chip?.getAttribute("role")).toBe("button");
+			expect(chip?.tabIndex).toBe(0);
+
+			// Hovering keyword renders the shared `.inno-tooltip-content` surface.
+			kwHit!.dispatchEvent(new Event("mouseenter"));
+			vi.advanceTimersByTime(400);
+			const tooltip = document.body.querySelector<HTMLElement>(".inno-tooltip-content.inno-smart-tooltip");
+			expect(tooltip?.textContent).toBe("点击转为气泡");
+
+			kwHit!.dispatchEvent(new Event("mouseleave"));
+			expect(tooltip?.classList.contains("is-leaving")).toBe(true);
+			vi.advanceTimersByTime(130);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			// Keyboard Enter opens fill menu; Backspace removes the bubble.
+			chip!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			expect(fillOpened).toBe(1);
+			chip!.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+			expect(engine.slots).toHaveLength(0);
+			expect(textarea.value).toBe("查看 pdf 和 pdf");
+			engine.detach();
+		} finally {
+			vi.useRealTimers();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
 	});
 });

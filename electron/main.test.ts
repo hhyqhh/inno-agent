@@ -277,7 +277,7 @@ describe("desktop search IPC", () => {
 	});
 
 	it("allows the native main window to shrink with the compact chat layout", () => {
-		expect(mocks.windows[0].options).toMatchObject({ minWidth: 612, minHeight: 600 });
+		expect(mocks.windows[0].options).toMatchObject({ minWidth: 480, minHeight: 600 });
 	});
 
 	it("opens a single main window with a transparent loading WebContentsView overlay until animation and renderer finish", () => {

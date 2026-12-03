@@ -150,7 +150,7 @@ function SessionTitleRow({
 	const fullTime = formatFullTime(session.updatedAt, i18n.language);
 
 	return (
-		<div className="flex min-w-0 items-start gap-1.5">
+		<div className="flex min-w-0 items-center gap-1.5">
 			{editing ? (
 				<Input
 					size="sm"
@@ -184,7 +184,7 @@ function SessionTitleRow({
 				</div>
 			)}
 			<Tooltip label={fullTime} side="top" align="end">
-				<span className="inno-sidebar-meta shrink-0 pt-0.5 tabular-nums text-[var(--inno-text-subtle)]">{relativeTime}</span>
+				<span className="inno-sidebar-meta shrink-0 tabular-nums text-[var(--inno-text-subtle)]">{relativeTime}</span>
 			</Tooltip>
 		</div>
 	);
@@ -285,7 +285,7 @@ export function GroupHeader({
 		>
 			<button
 				data-panel-drag-activator={dragHandleRef ? true : undefined}
-				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
+				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[length:var(--inno-font-size-body-xs)] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
 				aria-label={t(collapsed ? "sidebar.expand" : "sidebar.collapse")}
 				aria-expanded={!collapsed}
 				onClick={() => {
@@ -324,7 +324,7 @@ export function GroupHeader({
 					</span>
 				</div>
 			</button>
-			{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
+			{/* Keep PanelDragHandle inside trailing so absolute hover actions (`right: calc(100% + 4px)`) sit cleanly to its left instead of overlapping it. */}
 			<div className="inno-sidebar-workspace-trailing relative flex shrink-0 items-center">
 				<div className={`inno-sidebar-workspace-actions ${actionLayout} z-10 flex shrink-0 items-center gap-1 transition-opacity ${actionVisibility}`}>
 					{group.canCreate ? (
@@ -386,6 +386,7 @@ export function GroupHeader({
 						</div>
 					) : null}
 				</div>
+				{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
 			</div>
 			{menu ? createPortal(
 				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />,
@@ -400,7 +401,7 @@ function SessionLiveBadge({ status, queueIndex, runtimeActive }: { status: Sessi
 	const dot = <span className={`h-1.5 w-1.5 rounded-full bg-current${runtimeActive ? " inno-sidebar-live-dot" : ""}`} aria-hidden="true" />;
 	if (status === "running" || status === "completed") {
 		return (
-			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-success)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-none text-[var(--inno-success)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
 				{dot}
 				<span>{t(status === "running" ? "sidebar.statusRunning" : "sidebar.statusCompleted")}</span>
 			</span>
@@ -408,7 +409,7 @@ function SessionLiveBadge({ status, queueIndex, runtimeActive }: { status: Sessi
 	}
 	if (status === "waiting_answer") {
 		return (
-			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
 				{dot}
 				<span>{t("sidebar.statusWaitingAnswer")}</span>
 			</span>
@@ -416,14 +417,14 @@ function SessionLiveBadge({ status, queueIndex, runtimeActive }: { status: Sessi
 	}
 	if (status === "queued") {
 		return (
-			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-accent)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+			<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-none text-[var(--inno-accent)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
 				{dot}
 				<span>{queueIndex && queueIndex > 1 ? t("sidebar.statusQueuedPos", { pos: queueIndex }) : t("sidebar.statusQueued")}</span>
 			</span>
 		);
 	}
 	return (
-		<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
+		<span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-none text-[var(--inno-warning)] transition-opacity duration-150 group-hover/card:opacity-0 max-md:opacity-100">
 			{dot}
 			<span>{t("sidebar.statusPendingSend")}</span>
 		</span>
@@ -531,6 +532,7 @@ export const SessionCard = memo(function SessionCard({
 	return (
 		<div
 			data-session-id={session.id}
+			data-active={active ? "true" : undefined}
 			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-1.5 py-[5px] text-left transition-all duration-150 ${cardBorderClass}`}
 			role="button"
 			tabIndex={0}
@@ -560,7 +562,7 @@ export const SessionCard = memo(function SessionCard({
 				onEditCancel={onEditCancel}
 			/>
 
-			<div className="mt-0.5 flex min-w-0 items-center justify-between gap-1">
+			<div className="inno-sidebar-session-subrow mt-0.5 flex min-w-0 items-center justify-between gap-1">
 				{workspaceBadge ? (
 					<div className="flex min-w-0 flex-1 items-center">
 						<span
@@ -582,7 +584,7 @@ export const SessionCard = memo(function SessionCard({
 					{liveStatus ? (
 						<SessionLiveBadge status={liveStatus} queueIndex={queueIndex} runtimeActive={highlightActiveSurface} />
 					) : (
-						<span className={`rounded px-1.5 py-px text-[9px] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
+						<span className={`rounded px-1.5 py-px text-[length:max(9px,calc(var(--inno-ui-font-size)-5px))] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
 							{channelLabel(titleChannel, t)}
 						</span>
 					)}

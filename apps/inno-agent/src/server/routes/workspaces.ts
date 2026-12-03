@@ -1,15 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-	constants as fsConstants,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { copyFile, mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
+import { constants as fsConstants, type Stats } from "node:fs";
+import { access, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { basename, dirname, extname, join } from "node:path";
 import { applyWorkspaceCwd, completePromptOnce, getCurrentSessionId, getLoadedSkills } from "../../agent/pi-runner.js";
@@ -30,7 +21,6 @@ import {
 	workspaceSkillNode,
 	zipDirectory,
 } from "../../workspace/workspace-fs.js";
-import { ensureDir } from "../../storage/file-store.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
@@ -40,7 +30,7 @@ import {
 	safeJoinReal,
 	workspaceFileKind,
 	normalizeWorkspaceRelativePath,
-} from "../file-helpers.js";
+} from "../../utils/file-helpers.js";
 import {
 	buildWorkspaceSwitchPreview,
 	isSwitchableWorkspace,
@@ -79,6 +69,23 @@ export interface WorkspacesRouteContext {
 // ---------------------------------------------------------------------------
 // Helpers moved verbatim from server.ts (P2 route split)
 // ---------------------------------------------------------------------------
+
+async function pathExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await access(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function statOrNullAsync(filePath: string): Promise<Stats | null> {
+	try {
+		return await stat(filePath);
+	} catch {
+		return null;
+	}
+}
 
 function workspaceIdFromQuery(url: string): string {
 	try {
@@ -167,13 +174,13 @@ export async function handleWorkspacesRoutes(
 		if (normalizedPath.startsWith("/") || /^[A-Za-z]:\//.test(normalizedPath)) return null;
 		return safeJoinReal(root, normalizedPath);
 	};
-	const sessionPathForSwitch = (sessionId: string): string | null => {
+	const sessionPathForSwitch = async (sessionId: string): Promise<string | null> => {
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), sessionId);
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await pathExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return null;
 		}
-		if (streamRegistry.getActiveForSession(sessionId)) {
+		if (streamRegistry.hasActiveSessionWork(sessionId)) {
 			json(res, 409, { error: "Cannot rebind a session with an active chat turn" });
 			return null;
 		}
@@ -190,16 +197,16 @@ export async function handleWorkspacesRoutes(
 		const wsId = workspaceIdFromQuery(url);
 		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		ensureDir(root);
-		const stat = statSync(root);
+		await mkdir(root, { recursive: true });
+		const rootStat = await stat(root);
 		json(res, 200, {
 			root,
 			workspaceId: wsId,
 			name: basename(root),
 			path: "",
 			type: "directory",
-			size: stat.size,
-			updatedAt: stat.mtime.toISOString(),
+			size: rootStat.size,
+			updatedAt: rootStat.mtime.toISOString(),
 			children: await readWorkspaceTree(root, root),
 		});
 		return true;
@@ -212,11 +219,11 @@ export async function handleWorkspacesRoutes(
 		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
 		const filePath = safeWorkspacePath(wsId, requestedPath);
-		if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) {
+		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
+		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
-		const stat = statSync(filePath);
 		const kind = workspaceFileKind(filePath);
 		const contentType = contentTypeForWorkspaceFile(filePath);
 		const forceText = params.get("forceText") === "1";
@@ -239,15 +246,15 @@ export async function handleWorkspacesRoutes(
 				kind,
 				format,
 				mimeType: contentType,
-				size: stat.size,
-				updatedAt: stat.mtime.toISOString(),
+				size: fileStat.size,
+				updatedAt: fileStat.mtime.toISOString(),
 				url: rawUrl,
 				previewUrl,
 				pdfPreviewUrl,
 			});
 			return true;
 		}
-		if (stat.size > 1024 * 1024) {
+		if (fileStat.size > 1024 * 1024) {
 			json(res, 413, { error: "File is too large to preview as text" });
 			return true;
 		}
@@ -256,9 +263,9 @@ export async function handleWorkspacesRoutes(
 			name: basename(filePath),
 			kind: forceText ? "text" : kind,
 			mimeType: forceText ? "text/plain; charset=utf-8" : contentType,
-			size: stat.size,
-			updatedAt: stat.mtime.toISOString(),
-			content: readFileSync(filePath, "utf-8"),
+			size: fileStat.size,
+			updatedAt: fileStat.mtime.toISOString(),
+			content: await readFile(filePath, "utf-8"),
 		});
 		return true;
 	}
@@ -269,21 +276,22 @@ export async function handleWorkspacesRoutes(
 		const wantsDownload = params.get("download") === "1";
 		const wsId = workspaceIdFromQuery(url);
 		const filePath = safeWorkspacePath(wsId, requestedPath);
-		if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) {
+		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
+		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
-		const content = readFileSync(filePath);
+		const content = method === "GET" ? await readFile(filePath) : undefined;
 		const headers: Record<string, string | number> = {
 			"Content-Type": contentTypeForWorkspaceFile(filePath),
-			"Content-Length": content.length,
+			"Content-Length": content ? content.length : fileStat.size,
 			"Cache-Control": "no-store",
 		};
 		if (wantsDownload) {
 			headers["Content-Disposition"] = contentDispositionAttachment(basename(filePath));
 		}
 		res.writeHead(200, headers);
-		res.end(method === "GET" ? content : undefined);
+		res.end(content);
 		return true;
 	}
 
@@ -296,7 +304,8 @@ export async function handleWorkspacesRoutes(
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
 		// Empty path → zip the whole workspace root.
 		const dirPath = requestedPath ? safeWorkspacePath(wsId, requestedPath) : root;
-		if (!dirPath || !existsSync(dirPath) || !statSync(dirPath).isDirectory()) {
+		const dirStat = dirPath ? await statOrNullAsync(dirPath) : null;
+		if (!dirPath || !dirStat || !dirStat.isDirectory()) {
 			json(res, 404, { error: "Workspace folder not found" });
 			return true;
 		}
@@ -384,7 +393,8 @@ export async function handleWorkspacesRoutes(
 		const requestedPath = params.get("path") ?? "";
 		const wsId = workspaceIdFromQuery(url);
 		const filePath = safeWorkspacePath(wsId, requestedPath);
-		if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) {
+		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
+		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
@@ -410,11 +420,12 @@ export async function handleWorkspacesRoutes(
 		const requestedPath = params.get("path") ?? "";
 		const wsId = workspaceIdFromQuery(url);
 		const filePath = safeWorkspacePath(wsId, requestedPath);
-		if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) {
+		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
+		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
-		if (statSync(filePath).size > MAX_PPTX_BYTES) {
+		if (fileStat.size > MAX_PPTX_BYTES) {
 			json(res, 413, { error: "Presentation is too large to preview" });
 			return true;
 		}
@@ -545,20 +556,20 @@ export async function handleWorkspacesRoutes(
 		if (!itemPath) { json(res, 400, { error: "Missing path" }); return true; }
 		const fullPath = safeWorkspacePath(wsId, itemPath);
 		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (existsSync(fullPath)) { json(res, 409, { error: "Already exists" }); return true; }
+		if (await pathExistsAsync(fullPath)) { json(res, 409, { error: "Already exists" }); return true; }
 		if (itemType === "directory") {
-			mkdirSync(fullPath, { recursive: true });
+			await mkdir(fullPath, { recursive: true });
 		} else {
-			ensureDir(dirname(fullPath));
-			writeFileSync(fullPath, "");
+			await mkdir(dirname(fullPath), { recursive: true });
+			await writeFile(fullPath, "");
 		}
-		const stat = statSync(fullPath);
+		const itemStat = await stat(fullPath);
 		json(res, 201, {
 			name: basename(fullPath),
 			path: workspaceRelativePath(root, fullPath),
 			type: itemType,
-			size: stat.size,
-			updatedAt: stat.mtime.toISOString(),
+			size: itemStat.size,
+			updatedAt: itemStat.mtime.toISOString(),
 		});
 		return true;
 	}
@@ -575,17 +586,17 @@ export async function handleWorkspacesRoutes(
 		const fullOld = safeWorkspacePath(wsId, oldPath);
 		const fullNew = safeWorkspacePath(wsId, newPath);
 		if (!fullOld || !fullNew) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (!existsSync(fullOld)) { json(res, 404, { error: "Source not found" }); return true; }
-		if (existsSync(fullNew)) { json(res, 409, { error: "Target already exists" }); return true; }
-		ensureDir(dirname(fullNew));
-		renameSync(fullOld, fullNew);
-		const stat = statSync(fullNew);
+		if (!(await pathExistsAsync(fullOld))) { json(res, 404, { error: "Source not found" }); return true; }
+		if (await pathExistsAsync(fullNew)) { json(res, 409, { error: "Target already exists" }); return true; }
+		await mkdir(dirname(fullNew), { recursive: true });
+		await rename(fullOld, fullNew);
+		const newStat = await stat(fullNew);
 		json(res, 200, {
 			name: basename(fullNew),
 			path: workspaceRelativePath(root, fullNew),
-			type: stat.isDirectory() ? "directory" : "file",
-			size: stat.size,
-			updatedAt: stat.mtime.toISOString(),
+			type: newStat.isDirectory() ? "directory" : "file",
+			size: newStat.size,
+			updatedAt: newStat.mtime.toISOString(),
 		});
 		return true;
 	}
@@ -597,8 +608,8 @@ export async function handleWorkspacesRoutes(
 		if (!itemPath) { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
 		const fullPath = safeWorkspacePath(wsId, itemPath);
 		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (!existsSync(fullPath)) { json(res, 404, { error: "Not found" }); return true; }
-		rmSync(fullPath, { recursive: true, force: true });
+		if (!(await pathExistsAsync(fullPath))) { json(res, 404, { error: "Not found" }); return true; }
+		await rm(fullPath, { recursive: true, force: true });
 		json(res, 200, { deleted: true, path: itemPath });
 		return true;
 	}
@@ -614,18 +625,18 @@ export async function handleWorkspacesRoutes(
 		const fullSource = safeWorkspacePath(wsId, sourcePath);
 		const fullTargetDir = targetDir ? safeWorkspacePath(wsId, targetDir) : root;
 		if (!fullSource || !fullTargetDir) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (!existsSync(fullSource)) { json(res, 404, { error: "Source not found" }); return true; }
+		if (!(await pathExistsAsync(fullSource))) { json(res, 404, { error: "Source not found" }); return true; }
 		const newFullPath = join(fullTargetDir, basename(fullSource));
-		if (existsSync(newFullPath)) { json(res, 409, { error: "Target already exists" }); return true; }
-		ensureDir(fullTargetDir);
-		renameSync(fullSource, newFullPath);
-		const stat = statSync(newFullPath);
+		if (await pathExistsAsync(newFullPath)) { json(res, 409, { error: "Target already exists" }); return true; }
+		await mkdir(fullTargetDir, { recursive: true });
+		await rename(fullSource, newFullPath);
+		const movedStat = await stat(newFullPath);
 		json(res, 200, {
 			name: basename(newFullPath),
 			path: workspaceRelativePath(root, newFullPath),
-			type: stat.isDirectory() ? "directory" : "file",
-			size: stat.size,
-			updatedAt: stat.mtime.toISOString(),
+			type: movedStat.isDirectory() ? "directory" : "file",
+			size: movedStat.size,
+			updatedAt: movedStat.mtime.toISOString(),
 		});
 		return true;
 	}
@@ -850,7 +861,7 @@ export async function handleWorkspacesRoutes(
 	const sessionWorkspaceSwitchPreviewMatch = matchRoute("GET", method, url, "/api/sessions/:id/workspace/switch-preview");
 	if (sessionWorkspaceSwitchPreviewMatch) {
 		const sessionId = decodeURIComponent(sessionWorkspaceSwitchPreviewMatch.id);
-		const sessionPath = sessionPathForSwitch(sessionId);
+		const sessionPath = await sessionPathForSwitch(sessionId);
 		if (!sessionPath) return true;
 		const targetWorkspaceId = new URL(url, "http://localhost").searchParams.get("targetWorkspaceId")?.trim() ?? "";
 		if (!targetWorkspaceId) {
@@ -859,7 +870,7 @@ export async function handleWorkspacesRoutes(
 		}
 		if (!isAvailableSwitchTarget(targetWorkspaceId)) return true;
 		try {
-			const preview = buildWorkspaceSwitchPreview({
+			const preview = await buildWorkspaceSwitchPreview({
 				dataDir,
 				sessionId,
 				sessionPath,
@@ -876,7 +887,7 @@ export async function handleWorkspacesRoutes(
 	const sessionWorkspaceSwitchMatch = matchRoute("POST", method, url, "/api/sessions/:id/workspace/switch");
 	if (sessionWorkspaceSwitchMatch) {
 		const sessionId = decodeURIComponent(sessionWorkspaceSwitchMatch.id);
-		const sessionPath = sessionPathForSwitch(sessionId);
+		const sessionPath = await sessionPathForSwitch(sessionId);
 		if (!sessionPath) return true;
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const targetWorkspaceId = typeof body.targetWorkspaceId === "string" ? body.targetWorkspaceId.trim() : "";
@@ -908,7 +919,7 @@ export async function handleWorkspacesRoutes(
 		}
 		let preview;
 		try {
-			preview = buildWorkspaceSwitchPreview({
+			preview = await buildWorkspaceSwitchPreview({
 				dataDir,
 				sessionId,
 				sessionPath,
@@ -945,7 +956,7 @@ export async function handleWorkspacesRoutes(
 			}
 		}
 
-		const files = transferWorkspaceFiles({ preview, sourceRoot, targetRoot, fileActions });
+		const files = await transferWorkspaceFiles({ preview, sourceRoot, targetRoot, fileActions });
 		json(res, 200, {
 			switched: true,
 			sessionId,
@@ -970,7 +981,7 @@ export async function handleWorkspacesRoutes(
 	const sessionWorkspacePutMatch = matchRoute("PUT", method, url, "/api/sessions/:id/workspace");
 	if (sessionWorkspacePutMatch) {
 		const sessionId = decodeURIComponent(sessionWorkspacePutMatch.id);
-		if (streamRegistry.getActiveForSession(sessionId)) {
+		if (streamRegistry.hasActiveSessionWork(sessionId)) {
 			json(res, 409, { error: "Cannot rebind a session with an active chat turn" });
 			return true;
 		}

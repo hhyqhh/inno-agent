@@ -24,6 +24,7 @@ export function QuestionHint({
 				<Button
 					variant="secondary"
 					size="xs"
+					shape="pill"
 					onClick={() => {
 						const el = scrollRef.current;
 						if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -35,6 +36,7 @@ export function QuestionHint({
 					<Button
 						variant="ghost"
 						size="xs"
+						shape="pill"
 						onClick={() => void chatStore.dismissQuestion(pendingQuestionId)}
 					>
 						{t("common.questionPendingStop")}

@@ -78,6 +78,8 @@ export interface PluginsRouteContext {
 	paths: RuntimePaths;
 	getConfig: () => InnoConfig;
 	setConfig: (config: InnoConfig) => void;
+	/** Serialized multi-process safe config mutator owned by server.ts. */
+	mutateConfig?: (updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => Promise<InnoConfig>;
 	scheduleSkillsReload: () => void;
 }
 
@@ -267,16 +269,26 @@ export async function handlePluginsRoutes(
 	ctx: PluginsRouteContext,
 ): Promise<boolean> {
 	const { paths } = ctx;
-	let config = ctx.getConfig();
-	const save = (next: InnoConfig) => {
-		config = next;
-		ctx.setConfig(next);
+	const applyConfigUpdate = async (
+		updater: (current: InnoConfig) => InnoConfig | void,
+	): Promise<InnoConfig> => {
+		if (ctx.mutateConfig) {
+			return ctx.mutateConfig(updater);
+		}
+		// Fallback for unit tests that inject getConfig/setConfig directly:
+		// always re-read the latest config after async work so concurrent edits are preserved.
+		const latest = ctx.getConfig();
+		const draft = updater(latest) ?? latest;
+		const saved = saveConfig(paths.configPath, draft);
+		ctx.setConfig(saved);
+		syncConfig(saved);
+		return saved;
 	};
 
 	const pathname = url.split("?", 1)[0];
 
 	if (method === "GET" && pathname === "/api/plugins") {
-		const overview = await buildPluginsOverview(config);
+		const overview = await buildPluginsOverview(ctx.getConfig());
 		json(res, 200, overview);
 		return true;
 	}
@@ -303,7 +315,7 @@ export async function handlePluginsRoutes(
 
 	if (method === "DELETE" && pathname === "/api/plugins/office-engine/managed") {
 		await uninstallManagedLibreOffice(paths.dataDir);
-		const overview = await buildPluginsOverview(config);
+		const overview = await buildPluginsOverview(ctx.getConfig());
 		json(res, 200, { overview });
 		return true;
 	}
@@ -376,83 +388,68 @@ export async function handlePluginsRoutes(
 			return true;
 		}
 
-		const nextPlugins = { ...config.plugins };
-		let configChanged = false;
-
-		switch (id) {
-			case "office-engine": {
-				const current = { ...nextPlugins.officeEngine };
-				if (hasEnabled) {
-					current.enabled = body.enabled as boolean;
-					configChanged = true;
+		let officePathUpdate: { kind: "clear" } | { kind: "set"; path: string } | null = null;
+		if (id === "office-engine" && "path" in body) {
+			if (body.path === null || body.path === "") {
+				officePathUpdate = { kind: "clear" };
+			} else if (typeof body.path === "string") {
+				const trimmed = body.path.trim();
+				const inspection = await inspectOfficeEngine(trimmed);
+				if (inspection.status !== "available") {
+					json(res, 400, {
+						error: inspection.reason === "version_26_8_0_regression"
+							? "LibreOffice 26.8.0 has a known CJK layout regression; please install 26.8.1 or newer"
+							: "Executable soffice binary not found or failed version check at the specified path",
+						inspection,
+					});
+					return true;
 				}
-				if ("path" in body) {
-					if (body.path === null || body.path === "") {
-						delete current.path;
-						setConfiguredLibreOfficePath(null);
-						configChanged = true;
-					} else if (typeof body.path === "string") {
-						const trimmed = body.path.trim();
-						const inspection = await inspectOfficeEngine(trimmed);
-						if (inspection.status !== "available") {
-							json(res, 400, {
-								error: inspection.reason === "version_26_8_0_regression"
-									? "LibreOffice 26.8.0 has a known CJK layout regression; please install 26.8.1 or newer"
-									: "Executable soffice binary not found or failed version check at the specified path",
-								inspection,
-							});
-							return true;
-						}
-						current.path = trimmed;
-						setConfiguredLibreOfficePath(trimmed);
-						configChanged = true;
-					} else {
-						json(res, 400, { error: "path must be a string or null" });
-						return true;
-					}
-				}
-				nextPlugins.officeEngine = current;
-				break;
+				officePathUpdate = { kind: "set", path: trimmed };
+			} else {
+				json(res, 400, { error: "path must be a string or null" });
+				return true;
 			}
-			case "word-editor":
-				if (hasEnabled) {
-					nextPlugins.wordEditor = { ...nextPlugins.wordEditor, enabled: body.enabled as boolean };
-					configChanged = true;
-				}
-				break;
-			case "xlsx-editor":
-				if (hasEnabled) {
-					nextPlugins.xlsxEditor = { ...nextPlugins.xlsxEditor, enabled: body.enabled as boolean };
-					configChanged = true;
-				}
-				break;
-			case "pptx-editor":
-				if (hasEnabled) {
-					nextPlugins.pptxEditor = { ...nextPlugins.pptxEditor, enabled: body.enabled as boolean };
-					configChanged = true;
-				}
-				break;
-			case "computer-use":
-				if (hasEnabled) {
-					nextPlugins.computerUse = { ...nextPlugins.computerUse, enabled: body.enabled as boolean };
-					configChanged = true;
-				}
-				break;
-			case "codemode":
-				if (hasEnabled) {
-					nextPlugins.codemode = { ...nextPlugins.codemode, enabled: body.enabled as boolean };
-					configChanged = true;
-				}
-				break;
 		}
 
+		const configChanged = hasEnabled || officePathUpdate !== null;
+		let latestConfig = ctx.getConfig();
 		if (configChanged) {
-			config.plugins = nextPlugins;
-			save(saveConfig(paths.configPath, config));
-			syncConfig(config);
+			// Apply plugin mutations onto the freshest config *after* async validation
+			// (e.g. inspectOfficeEngine) so concurrent settings edits are never overwritten.
+			latestConfig = await applyConfigUpdate((current) => {
+				const nextPlugins = { ...current.plugins };
+				switch (id) {
+					case "office-engine": {
+						const officeEngine = { ...nextPlugins.officeEngine };
+						if (hasEnabled) officeEngine.enabled = body.enabled as boolean;
+						if (officePathUpdate?.kind === "clear") delete officeEngine.path;
+						else if (officePathUpdate?.kind === "set") officeEngine.path = officePathUpdate.path;
+						nextPlugins.officeEngine = officeEngine;
+						break;
+					}
+					case "word-editor":
+						if (hasEnabled) nextPlugins.wordEditor = { ...nextPlugins.wordEditor, enabled: body.enabled as boolean };
+						break;
+					case "xlsx-editor":
+						if (hasEnabled) nextPlugins.xlsxEditor = { ...nextPlugins.xlsxEditor, enabled: body.enabled as boolean };
+						break;
+					case "pptx-editor":
+						if (hasEnabled) nextPlugins.pptxEditor = { ...nextPlugins.pptxEditor, enabled: body.enabled as boolean };
+						break;
+					case "computer-use":
+						if (hasEnabled) nextPlugins.computerUse = { ...nextPlugins.computerUse, enabled: body.enabled as boolean };
+						break;
+					case "codemode":
+						if (hasEnabled) nextPlugins.codemode = { ...nextPlugins.codemode, enabled: body.enabled as boolean };
+						break;
+				}
+				return { ...current, plugins: nextPlugins };
+			});
+			if (officePathUpdate?.kind === "clear") setConfiguredLibreOfficePath(null);
+			else if (officePathUpdate?.kind === "set") setConfiguredLibreOfficePath(officePathUpdate.path);
 		}
 
-		const overview = await buildPluginsOverview(config);
+		const overview = await buildPluginsOverview(latestConfig);
 		const updated = overview.plugins.find((p) => p.id === id);
 		json(res, 200, { plugin: updated, overview });
 		return true;

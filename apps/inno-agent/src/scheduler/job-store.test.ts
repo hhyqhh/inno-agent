@@ -216,4 +216,19 @@ describe("JobStore.listAsync", () => {
 		store.update(created.id, { name: "evening" });
 		expect((await store.listAsync())[0]?.name).toBe("evening");
 	});
+
+	it("serializes JobStore.mutate across separate store instances via cross-process file lock", async () => {
+		const created = createJob({ name: "shared-job" });
+		const peerStore = new JobStore(dir);
+
+		await Promise.all([
+			store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			peerStore.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			peerStore.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+		]);
+
+		expect(store.get(created.id)?.runCount).toBe(4);
+		expect((await peerStore.listAsync())[0]?.runCount).toBe(4);
+	});
 });

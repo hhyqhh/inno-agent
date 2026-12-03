@@ -711,6 +711,7 @@
    (12.5 / 10.5 / 9.5px) without affecting the global 14px / 13px main scale. */
 .inno-sidebar-scope {
 	--inno-ui-font-size: 14.5px;
+	--inno-sidebar-badge-font-size: 9.5px;
 	--inno-font-size-2xs: 10.5px;
 	--inno-font-size-micro: 11.5px;
 	--inno-font-size-body-xs: 12.5px;
@@ -777,6 +778,7 @@
    (12 / 10 / 9px) while tightening every row tier proportionally (28 / 32 / 40px). */
 :root[data-ui-scale="compact"] .inno-sidebar-scope {
 	--inno-ui-font-size: 14px;
+	--inno-sidebar-badge-font-size: 9px;
 	--inno-font-size-2xs: 10px;
 	--inno-font-size-micro: 11px;
 	--inno-font-size-body-xs: 12px;
@@ -911,6 +913,14 @@
 .inno-sidebar-meta {
 	font-size: var(--inno-font-size-2xs);
 	line-height: 1.2;
+}
+
+/* Keep sidebar channel pills one step below the 10.5px/10px meta row (9.5px
+   comfortable / 9px compact) so badge text does not crowd the pill edges;
+   commit fdcf78b7 lifted them to --inno-font-size-2xs (10.5px) by mistake. */
+.inno-sidebar-channel-badge {
+	font-size: var(--inno-sidebar-badge-font-size, 9.5px);
+	line-height: 1;
 }
 
 @media (prefers-reduced-motion: no-preference) {

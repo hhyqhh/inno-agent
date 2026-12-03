@@ -6,11 +6,11 @@ import { parseFrontmatter } from "../../memory/l2/wiki-maintainer.js";
 import { listWikiPagePathsAsync } from "../../memory/l2/wiki-page-files.js";
 import { readJsonAsync, readTextAsync } from "../../storage/file-store.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { WORKSPACE_IGNORES } from "../file-helpers.js";
+import { WORKSPACE_IGNORES } from "../../utils/file-helpers.js";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../shared/search.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json } from "../http-helpers.js";
-import { parseSessionFileAsync } from "../session-parser.js";
+import { parseSessionFileAsync } from "../../shared/session-parser.js";
 
 const CATEGORY_ORDER = ["conversation", "workspace", "file", "knowledge"] as const;
 const RESULTS_PER_CATEGORY = 12;

@@ -3,8 +3,8 @@ import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RuntimePaths } from "./runtime.js";
-import { DEFAULT_SCHEDULER_TIMEZONE } from "./scheduler/cron-utils.js";
-import { writeJson } from "./storage/file-store.js";
+import { DEFAULT_SCHEDULER_TIMEZONE } from "./shared/scheduler-defaults.js";
+import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 
 export type InnoProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages" | string;
 export type InnoModelInput = "text" | "image";
@@ -747,16 +747,50 @@ export function loadConfig(configPathOrDir: string): InnoConfig {
 	}
 }
 
-export function saveConfig(configPathOrDir: string, config: InnoConfig): InnoConfig {
-	const configPath = configPathOrDir.endsWith(".json")
+export function resolveConfigFilePath(configPathOrDir: string): string {
+	return configPathOrDir.endsWith(".json")
 		? configPathOrDir
 		: join(configPathOrDir, "config.json");
+}
+
+export function getConfigFileRevision(configPathOrDir: string): string {
+	return getFileRevision(resolveConfigFilePath(configPathOrDir));
+}
+
+export function saveConfig(configPathOrDir: string, config: InnoConfig): InnoConfig {
+	const configPath = resolveConfigFilePath(configPathOrDir);
 	const normalized = normalizeConfig(config);
-	// Atomic write (tmp + rename): a crash mid-write must not leave a truncated
+	// Atomic write (unique tmp + rename): a crash mid-write must not leave a truncated
 	// config.json — the server hot-rewrites this file on every model switch.
 	// 0o600: the file carries plaintext provider API keys and the bridge token.
 	writeJson(configPath, normalized, { mode: 0o600 });
 	return normalized;
+}
+
+/**
+ * Multi-process safe, serialized read-modify-write for `config.json`.
+ * Acquires the per-file lock, re-reads the latest on-disk config (falling back
+ * to `fallbackConfig` when the file does not yet exist), applies `mutator` to a
+ * fresh normalized copy, and writes back atomically with mode 0o600.
+ */
+export async function updateConfigAsync(
+	configPathOrDir: string,
+	mutator: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>,
+	fallbackConfig?: InnoConfig,
+): Promise<InnoConfig> {
+	const configPath = resolveConfigFilePath(configPathOrDir);
+	const fallbackRaw: LegacyInnoConfig = fallbackConfig ?? { providers: {} };
+	return updateJsonLockedAsync<InnoConfig>(
+		configPath,
+		normalizeConfig(fallbackRaw),
+		async (diskRaw) => {
+			// Re-normalize raw disk JSON (which may come from an older schema or external process).
+			const fresh = normalizeConfig(diskRaw as LegacyInnoConfig);
+			const next = await mutator(fresh);
+			return normalizeConfig((next ?? fresh) as LegacyInnoConfig);
+		},
+		{ mode: 0o600 },
+	);
 }
 
 export function setDefaultModel(config: InnoConfig, provider: string, model: string): InnoConfig {

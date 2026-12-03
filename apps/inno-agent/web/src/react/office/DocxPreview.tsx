@@ -22,7 +22,6 @@ import {
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
 import PdfPreview from "./PdfPreview.js";
-import "./pdf-preview.css";
 
 function jumpToOfficeEngineInstall(): void {
 	pluginsStore.requestOfficeEngineInstall();

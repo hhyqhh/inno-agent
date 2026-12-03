@@ -1,7 +1,8 @@
 /* Entry stylesheet for InnoAgent Web UI.
  * Keep this file as an import-only manifest: do not append feature rules here.
- * New modules should co-locate their own CSS or add rules to the matching domain
- * file under ./styles/ (preserving the cascade order below).
+ * Styling rule: all feature/component stylesheets live under ./styles/ and are
+ * imported here in explicit cascade order (with ./themes.css as the sole global
+ * theme token sheet). Do not co-locate CSS files inside ./react/.
  */
 @import "@earendil-works/pi-web-ui/app.css";
 @import "streamdown/styles.css";
@@ -22,6 +23,10 @@
 @import "./styles/terminal.css";
 @import "./styles/smart-input.css";
 @import "./styles/search.css";
+@import "./styles/agent-command-bubbles.css";
+@import "./styles/context-usage.css";
+@import "./styles/home.css";
+@import "./styles/office-preview.css";
 
 @source "../../../../node_modules/streamdown/dist/*.js";
 @source "../../../../node_modules/@streamdown/code/dist/*.js";

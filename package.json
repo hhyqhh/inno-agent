@@ -32,8 +32,11 @@
 		"showcase:list": "tsx scripts/export-showcase-cases.ts --list",
 		"showcase:view": "node scripts/view-showcase-export.mjs",
 		"electron:build:mac:signed": "bash scripts/build-mac-signed.sh",
-		"electron:package:mac:signed": "node scripts/check-mac-signing.cjs && electron-builder --config build/electron-builder.mac-signed.cjs --mac dmg --arm64 --publish never && bash scripts/verify-mac-release.sh",
-		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs"
+		"electron:package:mac:signed": "node scripts/check-mac-signing.cjs && electron-builder --config build/electron-builder.mac-signed.cjs --mac dmg zip --arm64 --publish never && bash scripts/verify-mac-release.sh",
+		"version:sync": "node scripts/sync-version.cjs",
+		"icons:generate": "node scripts/generate-icons.mjs",
+		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs"
 	},
 	"engines": {
 		"node": ">=20.6.0"

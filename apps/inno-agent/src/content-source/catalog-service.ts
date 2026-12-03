@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { normalizeContentHubConfig, type InnoConfig, type InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
-import { listBundledPresets, listRemotePresets, type PresetMeta } from "../presets/preset-store.js";
+import type { PresetMeta } from "../shared/preset-types.js";
 import { slugifySkillName } from "../utils/file-helpers.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -18,6 +18,9 @@ export interface ContentHubCatalogOptions {
 	paths: RuntimePaths;
 	skillsDir: string;
 	getConfig: () => InnoConfig;
+	/** Injected preset loaders so `content-source/` stays free of `presets/` imports. */
+	listBundledPresets: (paths: RuntimePaths) => PresetMeta[];
+	listRemotePresets: (source: RemoteContentSource, forceRefresh?: boolean) => Promise<PresetMeta[]>;
 }
 
 type RemoteSkillLibraryItem = Omit<SkillLibraryItem, "installed">;
@@ -75,12 +78,12 @@ export class ContentHubCatalog {
 		const remote = await this.loadCatalog(
 			"presets",
 			forceRefresh,
-			() => listRemotePresets(this.getSource(), forceRefresh),
+			() => this.options.listRemotePresets(this.getSource(), forceRefresh),
 		);
 		// A successful remote snapshot is authoritative. Only bundled presets are
 		// merged here; downloaded cache entries omitted by the hub must disappear
 		// from the online catalog instead of resurrecting as stale cards.
-		const merged = new Map(listBundledPresets(this.options.paths).map((preset) => [preset.id, preset]));
+		const merged = new Map(this.options.listBundledPresets(this.options.paths).map((preset) => [preset.id, preset]));
 		for (const preset of remote) merged.set(preset.id, preset);
 		return Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
 	}

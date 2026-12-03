@@ -5,6 +5,9 @@ import type { WorkspaceMeta, WorkspaceRegistry } from "../workspace/workspace-re
 import type { RemoteContentSource } from "../content-source/index.js";
 import { mapWithConcurrency } from "../content-source/types.js";
 import { logger } from "../logger.js";
+import type { PresetMeta } from "../shared/preset-types.js";
+
+export type { PresetMeta };
 
 /**
  * Preset workspaces — ready-to-use templates surfaced in Simple Mode.
@@ -24,14 +27,6 @@ import { logger } from "../logger.js";
  * for instantiation, so first open requires the network but later opens (and
  * offline use) reuse the cached copy.
  */
-
-export interface PresetMeta {
-	id: string;
-	name: string;
-	description: string;
-	icon?: string;
-	category?: string;
-}
 
 export const PRESET_UNAVAILABLE_CODE = "PRESET_UNAVAILABLE";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TOPIC_UPGRADE_MESSAGE_THRESHOLD, type SessionSummary } from "../session-model.js";
+import { TOPIC_UPGRADE_MESSAGE_THRESHOLD, type SessionSummary } from "../../shared/session-model.js";
 import { withRecordedChannels, withRecordedTopic } from "./sessions.js";
 
 function summary(overrides: Partial<SessionSummary> = {}): SessionSummary {

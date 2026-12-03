@@ -7,7 +7,7 @@ import type { RuntimePaths } from "../../runtime.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 import { logger } from "../../logger.js";
-import type { SessionMessageSummary } from "../session-model.js";
+import type { SessionMessageSummary } from "../../shared/session-model.js";
 import { investigateGlobalContext, type BtwReference, type BtwTraceStepState } from "../btw-investigator.js";
 import {
 	GLOBAL_BTW_SESSION_ID,

@@ -46,6 +46,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				this.processedMessages.clear();
 			}
 		}, 60_000);
+		this.cleanupTimer.unref();
 	}
 
 	onMessage(handler: MessageHandler): void {

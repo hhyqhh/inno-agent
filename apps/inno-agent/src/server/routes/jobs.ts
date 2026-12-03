@@ -10,6 +10,7 @@ import { isLearningJob, type CheckInStore } from "../../checkins/check-in-store.
 import { logger } from "../../logger.js";
 import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
+import { streamRegistry } from "../../chat/stream-registry.js";
 import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
 
 type JobRunStreamEvent =
@@ -25,6 +26,8 @@ type JobRunStreamEvent =
 	| { type: "tool_end"; toolCallId: string; toolName: string; result?: unknown; isError?: boolean }
 	| { type: "question"; questionId: string; params: unknown; turnId?: string; toolCallId?: string }
 	| { type: "question_resolved"; questionId: string; cancelled?: boolean; error?: string }
+	| { type: "permission_request"; requestId: string; turnId?: string; [key: string]: unknown }
+	| { type: "permission_resolved"; requestId: string; decision?: string; allowed?: boolean }
 	| { type: "job_result"; result: JobRunResult }
 	| { type: "error"; message: string };
 
@@ -243,6 +246,13 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
+		// Reserve the session before claiming any occurrence so concurrent chat
+		// turns or session deletions cannot race with this manual job stream.
+		const runTurnId = randomUUID();
+		if (!streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
+			json(res, 409, { error: "Session already has an active chat or job turn" });
+			return true;
+		}
 		// Resolve the slot even when the caller omits occurrenceId (e.g. "Run"
 		// from the job list) so we still cancel any pending deferred timer and
 		// acquire the per-slot execution lock instead of double-running.
@@ -252,16 +262,19 @@ export async function handleJobsRoutes(
 		if (effectiveOccurrenceId) {
 			cancelDeferredRun(effectiveOccurrenceId);
 			if (isDeferredExecuting(effectiveOccurrenceId)) {
+				streamRegistry.releaseSessionRun(sessionId, runTurnId);
 				json(res, 409, { error: "This slot's auto-execution already started." });
 				return true;
 			}
 			if (isLearningJob(job) && ctx.checkInStore) {
 				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
+					streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "This slot is already being handled." });
 					return true;
 				}
 				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
 					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
+					streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "Learning schedule slot is no longer pending." });
 					return true;
 				}
@@ -296,39 +309,44 @@ export async function handleJobsRoutes(
 			}
 		};
 		writeJobStreamEvent(res, { type: "job_state", status: "queued" });
-		writeJobStreamEvent(res, { type: "job_state", status: "running" });
 		logger.info({ jobId: job.id, sessionId }, "Manual job run stream opened");
-		// The run's agent may call ask_user_question; binding the bridge lets the
-		// tool park and wait for an answer instead of failing with "no_ui".
-		const runTurnId = randomUUID();
-		questionBridge.bindTurn({
-			sessionId,
-			turnId: runTurnId,
-			timeoutMs: 30 * 60_000,
-			emit: (event) => {
-				const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
-				writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
-			},
-		});
-		// Same for permission asks: the job stream view can approve/deny them.
-		permissionBridge.bindTurn({
-			sessionId,
-			turnId: runTurnId,
-			timeoutMs: 30 * 60_000,
-			emit: (event) => {
-				const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
-				writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
-			},
-		});
+		// Bind question/permission bridges ONLY when this run actually acquires
+		// the pi-runner queue slot (onStart). Binding earlier while queued would
+		// supersede and cancel a currently active chat turn's pending card.
+		const bindInteractiveBridges = () => {
+			if (disconnected) return;
+			writeJobStreamEvent(res, { type: "job_state", status: "running" });
+			questionBridge.bindTurn({
+				sessionId,
+				turnId: runTurnId,
+				timeoutMs: 30 * 60_000,
+				emit: (event) => {
+					const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
+					writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
+				},
+			});
+			permissionBridge.bindTurn({
+				sessionId,
+				turnId: runTurnId,
+				timeoutMs: 30 * 60_000,
+				emit: (event) => {
+					const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
+					writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
+				},
+			});
+		};
+		const unbindInteractiveBridges = (reason: string) => {
+			questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
+			permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
+		};
 		const onStreamClosed = () => {
 			if (disconnected) return;
 			disconnected = true;
 			clearInterval(heartbeat);
 			// The run itself keeps going server-side; only the live view is lost.
 			logger.info({ jobId: job.id, sessionId }, "Manual job run stream disconnected");
-			// Nobody can answer a question with the stream gone — release the tool.
-			questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "client_disconnected" });
-			permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "client_disconnected" });
+			// Nobody can answer a question with the stream gone — release if bound to this turn.
+			unbindInteractiveBridges("client_disconnected");
 		};
 		res.on("close", onStreamClosed);
 		res.on("error", onStreamClosed);
@@ -342,6 +360,9 @@ export async function handleJobsRoutes(
 				{
 					sessionPath,
 					occurrenceId: effectiveOccurrenceId || undefined,
+					turnToken: runTurnId,
+					onStart: bindInteractiveBridges,
+					onFinish: () => unbindInteractiveBridges("finished"),
 					onEvent: (event) => {
 						const normalized = jobStreamEventFromAgent(event);
 						if (normalized && !writeJobStreamEvent(res, normalized)) disconnected = true;
@@ -360,8 +381,8 @@ export async function handleJobsRoutes(
 				writeJobStreamEvent(res, { type: "error", message: err instanceof Error ? err.message : String(err) });
 			}
 		} finally {
-			questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "finished" });
-			permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason: "finished" });
+			unbindInteractiveBridges("finished");
+			streamRegistry.releaseSessionRun(sessionId, runTurnId);
 			finish();
 		}
 		return true;
@@ -386,22 +407,30 @@ export async function handleJobsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
+		const runTurnId = sessionId ? randomUUID() : "";
+		if (sessionId && !streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
+			json(res, 409, { error: "Session already has an active chat or job turn" });
+			return true;
+		}
 		const effectiveOccurrenceId = explicitOccurrenceId
 			|| (isLearningJob(job) && ctx.checkInStore ? ctx.checkInStore.resolveOccurrence(job.id)?.occurrenceId ?? "" : "");
 		let claimedOccurrenceId = "";
 		if (effectiveOccurrenceId) {
 			cancelDeferredRun(effectiveOccurrenceId);
 			if (isDeferredExecuting(effectiveOccurrenceId)) {
+				if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 				json(res, 409, { error: "This slot's auto-execution already started." });
 				return true;
 			}
 			if (isLearningJob(job) && ctx.checkInStore) {
 				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
+					if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "This slot is already being handled." });
 					return true;
 				}
 				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
 					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
+					if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "Learning schedule slot is no longer pending." });
 					return true;
 				}
@@ -423,6 +452,8 @@ export async function handleJobsRoutes(
 		} catch (err) {
 			if (claimedOccurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
 			throw err;
+		} finally {
+			if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 		}
 		return true;
 	}

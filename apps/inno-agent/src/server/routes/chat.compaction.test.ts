@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionStreamState } from "../../chat/stream-registry.js";
-import type { SessionMessageSummary } from "../session-model.js";
+import type { SessionMessageSummary } from "../../shared/session-model.js";
 import { confirmCompactionPersistence } from "./chat.js";
 
 const notification = "上下文压缩完成：约 300,000 → 40,000 tokens。";

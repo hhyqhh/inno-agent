@@ -65,7 +65,11 @@ export interface SettingsRouteContext {
 	paths: RuntimePaths;
 	getConfig: () => InnoConfig;
 	setConfig: (config: InnoConfig) => void;
+	/** Serialized multi-process safe config mutator owned by server.ts. */
+	mutateConfig?: (updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => Promise<InnoConfig>;
 	reloadFeishuChannel: () => Promise<void>;
+	/** Hot-reload all configured channels (Feishu, QQ, WeChat) after channel settings change. */
+	reloadChannels?: () => Promise<void>;
 	scheduleSkillsReload: () => void;
 	invalidateContentSource: () => void;
 }
@@ -316,16 +320,26 @@ export async function handleSettingsRoutes(
 ): Promise<boolean> {
 	if (await handleFontRoutes(res, method, url)) return true;
 	const { paths } = ctx;
-	// Per-request view of the mutable config; every save mirrors back via
-	// ctx.setConfig so subsequent requests (and other domains) see the write.
-	let config = ctx.getConfig();
-	const save = (next: InnoConfig): void => {
-		config = next;
-		ctx.setConfig(next);
+	// Always read/mutate through the serialized owner after awaiting request
+	// bodies or provider calls so concurrent settings/plugin writes never
+	// overwrite each other from a stale pre-await snapshot.
+	const applyConfigUpdate = async (
+		updater: (current: InnoConfig) => InnoConfig | void,
+		options?: { sync?: boolean },
+	): Promise<InnoConfig> => {
+		if (ctx.mutateConfig) {
+			return ctx.mutateConfig(updater);
+		}
+		const latest = ctx.getConfig();
+		const draft = updater(latest) ?? latest;
+		const saved = saveConfig(paths.configPath, draft);
+		ctx.setConfig(saved);
+		if (options?.sync !== false) syncConfig(saved);
+		return saved;
 	};
 
 	if (method === "GET" && url === "/api/settings") {
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(ctx.getConfig()));
 		return true;
 	}
 
@@ -338,11 +352,10 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 
-		// Persist selections immediately; startup reconciles them once the runtime exists.
-		const nextConfig = setDefaultModel({ ...config }, provider, model);
+		// Validate against current config before switching the live runtime model.
+		setDefaultModel({ ...ctx.getConfig() }, provider, model);
 		if (getSessionIfInitialized()) await switchModel(provider, model);
-		save(saveConfig(paths.configPath, nextConfig));
-		syncConfig(config);
+		await applyConfigUpdate((current) => setDefaultModel({ ...current }, provider, model));
 		const currentModel = getSessionIfInitialized()?.model;
 		json(res, 200, {
 			defaultProvider: currentModel?.provider ?? provider,
@@ -362,7 +375,8 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "Missing provider or model" });
 			return true;
 		}
-		const providerConfig = config.providers[provider];
+		const currentConfig = ctx.getConfig();
+		const providerConfig = currentConfig.providers[provider];
 		const target = providerConfig?.models.find((m) => m.id === model);
 		if (!providerConfig || !target) {
 			json(res, 404, { error: `Model ${provider}/${model} not found in config` });
@@ -380,8 +394,7 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: `Thinking level ${level} is not supported by ${model}` });
 			return true;
 		}
-		save(saveConfig(paths.configPath, setChatThinkingLevel(config, provider, model, level)));
-		syncConfig(config);
+		await applyConfigUpdate((current) => setChatThinkingLevel(current, provider, model, level));
 		applyChatThinkingLevel(provider, model);
 		json(res, 200, { provider, model, chatThinkingLevel: level });
 		return true;
@@ -394,35 +407,37 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
+		let updatedConfig: InnoConfig;
 		try {
-			save(saveConfig(
-				paths.configPath,
-				upsertProvider(config, payload.providerId, payload.provider, {
+			updatedConfig = await applyConfigUpdate((current) =>
+				upsertProvider(current, payload.providerId, payload.provider, {
 					makeDefault: payload.makeDefault,
 					preserveApiKey: payload.preserveApiKey,
 					preserveHeaders: payload.preserveHeaders,
 					previousProviderId: payload.previousProviderId,
 				}),
-			));
+			);
 		} catch (err) {
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		applyProviderProxyBypass(config);
+		applyProviderProxyBypass(updatedConfig);
 		const session = getSessionIfInitialized();
-		if (session) await refreshConfiguredProviders(config);
+		if (session) await refreshConfiguredProviders(updatedConfig);
 		const active = session?.model;
 		const matchedPrev = payload.previousProviderId && active?.provider === payload.previousProviderId;
 		const editingActive = (active?.provider === payload.providerId || matchedPrev) && payload.provider.models.some(m => m.id === active!.id);
 		if (session && (payload.makeDefault || editingActive)) {
-			const targetProvider = payload.makeDefault ? config.defaultProvider : payload.providerId;
-			const targetModel = payload.makeDefault ? config.defaultModel : active!.id;
+			const targetProvider = payload.makeDefault ? updatedConfig.defaultProvider : payload.providerId;
+			const targetModel = payload.makeDefault ? updatedConfig.defaultModel : active!.id;
 			if (targetProvider && targetModel) {
 				await switchModel(targetProvider, targetModel);
-				if (payload.makeDefault) save(saveConfig(paths.configPath, setDefaultModel(config, targetProvider, targetModel)));
+				if (payload.makeDefault) {
+					updatedConfig = await applyConfigUpdate((current) => setDefaultModel({ ...current }, targetProvider, targetModel));
+				}
 			}
 		}
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -436,7 +451,7 @@ export async function handleSettingsRoutes(
 		let apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
 		const providerId = typeof body.providerId === "string" ? body.providerId.trim() : "";
 		if ((!apiKey || apiKey.startsWith("****")) && providerId) {
-			const stored = config.providers?.[providerId];
+			const stored = ctx.getConfig().providers?.[providerId];
 			// Only reuse the stored secret when probing the same origin, so editing
 			// baseUrl to an untrusted host cannot exfiltrate an existing API key.
 			let sameOrigin = false;
@@ -469,15 +484,16 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "Missing provider or model id" });
 			return true;
 		}
+		let updatedConfig: InnoConfig;
 		try {
-			save(saveConfig(paths.configPath, deleteModel(config, providerId, modelId)));
-			if (getSessionIfInitialized()) await refreshConfiguredProviders(config);
+			updatedConfig = await applyConfigUpdate((current) => deleteModel(current, providerId, modelId));
+			if (getSessionIfInitialized()) await refreshConfiguredProviders(updatedConfig);
 		} catch (err) {
 			logger.error({ err, providerId, modelId }, "failed to delete model");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -487,78 +503,87 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "Missing provider id" });
 			return true;
 		}
+		let updatedConfig: InnoConfig;
 		try {
-			save(saveConfig(paths.configPath, deleteProvider(config, providerId)));
-			if (getSessionIfInitialized()) await refreshConfiguredProviders(config);
+			updatedConfig = await applyConfigUpdate((current) => deleteProvider(current, providerId));
+			if (getSessionIfInitialized()) await refreshConfiguredProviders(updatedConfig);
 		} catch (err) {
 			logger.error({ err }, "failed to update channel settings");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
 	// --- Channels Settings ---
 	if (method === "PUT" && url === "/api/settings/channels") {
 		const body = (await readBody(req)) as Record<string, unknown>;
+		let updatedConfig: InnoConfig;
 		try {
-			// Update feishu config
-			if (body.feishu && typeof body.feishu === "object") {
-				const feishuBody = body.feishu as Record<string, unknown>;
-				const appId = typeof feishuBody.appId === "string" ? feishuBody.appId.trim() : "";
-				const appSecret = typeof feishuBody.appSecret === "string" ? feishuBody.appSecret.trim() : "";
-				if (appId) {
-					config.feishu = {
-						appId,
-						appSecret: appSecret || config.feishu?.appSecret || "",
-					};
-				}
-			}
-			// Update channels config
-			if (body.channels && typeof body.channels === "object") {
-				const channels = body.channels as Record<string, unknown>;
-				config.channels = config.channels ?? {};
-				for (const name of ["feishu", "qq", "wechat"] as const) {
-					const ch = channels[name];
-					if (ch && typeof ch === "object") {
-						const chObj = ch as Record<string, unknown>;
-						(config.channels as Record<string, unknown>)[name] = {
-							...((config.channels as Record<string, unknown>)?.[name] as object ?? {}),
-							enabled: typeof chObj.enabled === "boolean" ? chObj.enabled : false,
-							...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
-							...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
-							...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
-							...(typeof chObj.sidecarBaseUrl === "string" ? { sidecarBaseUrl: chObj.sidecarBaseUrl.trim() } : {}),
+			updatedConfig = await applyConfigUpdate((current) => {
+				const next: InnoConfig = { ...current };
+				// Update feishu config
+				if (body.feishu && typeof body.feishu === "object") {
+					const feishuBody = body.feishu as Record<string, unknown>;
+					const appId = typeof feishuBody.appId === "string" ? feishuBody.appId.trim() : "";
+					const appSecret = typeof feishuBody.appSecret === "string" ? feishuBody.appSecret.trim() : "";
+					if (appId) {
+						next.feishu = {
+							appId,
+							appSecret: appSecret || current.feishu?.appSecret || "",
 						};
 					}
 				}
-			}
-			// Update bridge config
-			if (body.bridge && typeof body.bridge === "object") {
-				const bridgeBody = body.bridge as Record<string, unknown>;
-				const token = typeof bridgeBody.token === "string" ? bridgeBody.token.trim() : "";
-				if (token && !token.startsWith("****")) {
-					config.bridge = { token };
-				} else if (!config.bridge && token) {
-					// preserve existing
+				// Update channels config
+				if (body.channels && typeof body.channels === "object") {
+					const channels = body.channels as Record<string, unknown>;
+					const nextChannels: Record<string, unknown> = { ...(current.channels ?? {}) };
+					for (const name of ["feishu", "qq", "wechat"] as const) {
+						const ch = channels[name];
+						if (ch && typeof ch === "object") {
+							const chObj = ch as Record<string, unknown>;
+							nextChannels[name] = {
+								...(nextChannels[name] as object ?? {}),
+								enabled: typeof chObj.enabled === "boolean" ? chObj.enabled : false,
+								...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
+								...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
+								...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
+								...(typeof chObj.sidecarBaseUrl === "string" ? { sidecarBaseUrl: chObj.sidecarBaseUrl.trim() } : {}),
+							};
+						}
+					}
+					next.channels = nextChannels as InnoConfig["channels"];
 				}
-			}
-			save(saveConfig(paths.configPath, config));
+				// Update bridge config
+				if (body.bridge && typeof body.bridge === "object") {
+					const bridgeBody = body.bridge as Record<string, unknown>;
+					const token = typeof bridgeBody.token === "string" ? bridgeBody.token.trim() : "";
+					if (token && !token.startsWith("****")) {
+						next.bridge = { token };
+					}
+				}
+				return next;
+			});
 		} catch (err) {
 			logger.warn({ err }, "failed to update channel settings");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
 
-		// Hot-reload Feishu channel: stop old instance, create new one if configured.
+		// Hot-reload all channels (Feishu, QQ, WeChat, bridge token) so
+		// enabling, disabling, or rotating credentials takes effect immediately.
 		try {
-			await ctx.reloadFeishuChannel();
+			if (ctx.reloadChannels) {
+				await ctx.reloadChannels();
+			} else {
+				await ctx.reloadFeishuChannel();
+			}
 		} catch (err) {
-			logger.warn({ err }, "feishu channel hot-reload failed");
+			logger.warn({ err }, "channels hot-reload failed");
 		}
 
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -578,15 +603,18 @@ export async function handleSettingsRoutes(
 		}
 		// Merge over current values so a partial payload leaves the other
 		// layers untouched. normalizeMemoryConfig backfills defaults.
-		const current = config.memory ?? { l1Enabled: true, l2Enabled: true, l3Enabled: true };
-		config.memory = {
-			l1Enabled: typeof body.l1Enabled === "boolean" ? body.l1Enabled : current.l1Enabled,
-			l2Enabled: typeof body.l2Enabled === "boolean" ? body.l2Enabled : current.l2Enabled,
-			l3Enabled: typeof body.l3Enabled === "boolean" ? body.l3Enabled : current.l3Enabled,
-		};
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => {
+			const prev = current.memory ?? { l1Enabled: true, l2Enabled: true, l3Enabled: true };
+			return {
+				...current,
+				memory: {
+					l1Enabled: typeof body.l1Enabled === "boolean" ? body.l1Enabled : prev.l1Enabled,
+					l2Enabled: typeof body.l2Enabled === "boolean" ? body.l2Enabled : prev.l2Enabled,
+					l3Enabled: typeof body.l3Enabled === "boolean" ? body.l3Enabled : prev.l3Enabled,
+				},
+			};
+		});
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -600,10 +628,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "enabled must be a boolean" });
 			return true;
 		}
-		config.plugins = { ...config.plugins, computerUse: { enabled: body.enabled } };
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			plugins: { ...current.plugins, computerUse: { enabled: body.enabled as boolean } },
+		}));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -616,10 +645,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "enabled must be a boolean" });
 			return true;
 		}
-		config.plugins = { ...config.plugins, codemode: { enabled: body.enabled } };
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			plugins: { ...current.plugins, codemode: { enabled: body.enabled as boolean } },
+		}));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -640,22 +670,24 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "preset must be one of: 150k, 300k, 500k" });
 			return true;
 		}
+		let updatedConfig = ctx.getConfig();
 		try {
 			if (body.preset !== undefined) updateSmartCompactPreset(body.preset);
 			if (typeof body.enabled === "boolean") {
-				config.plugins = {
-					...config.plugins,
-					smartCompact: { ...config.plugins?.smartCompact, enabled: body.enabled },
-				};
-				save(saveConfig(paths.configPath, config));
-				syncConfig(config);
+				updatedConfig = await applyConfigUpdate((current) => ({
+					...current,
+					plugins: {
+						...current.plugins,
+						smartCompact: { ...current.plugins?.smartCompact, enabled: body.enabled as boolean },
+					},
+				}));
 			}
 		} catch (err) {
 			logger.warn({ err }, "failed to update Smart Compact settings");
 			json(res, 500, { error: "Failed to update Smart Compact settings" });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -670,11 +702,13 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "mode must be one of: default, auto, yolo" });
 			return true;
 		}
-		config.plugins = {
-			...config.plugins,
-			permissionSystem: { ...config.plugins?.permissionSystem, mode },
-		};
-		save(saveConfig(paths.configPath, config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			plugins: {
+				...current.plugins,
+				permissionSystem: { ...current.plugins?.permissionSystem, mode },
+			},
+		}));
 		try {
 			writePermissionPolicyConfig(paths.configDir, mode);
 		} catch (err) {
@@ -683,8 +717,7 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -696,10 +729,8 @@ export async function handleSettingsRoutes(
 	if (method === "PUT" && url === "/api/settings/smart-input") {
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
-		config.smartInput = next;
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({ ...current, smartInput: next }));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -714,16 +745,14 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "enabled must be a boolean" });
 			return true;
 		}
-		config.mcp = { enabled: body.enabled };
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({ ...current, mcp: { enabled: body.enabled as boolean } }));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
 	// --- MCP server management (managed file: <configDir>/mcp-adapter.json) ---
 	if (method === "GET" && url === "/api/mcp") {
-		json(res, 200, getMcpOverview(config, paths));
+		json(res, 200, getMcpOverview(ctx.getConfig(), paths));
 		return true;
 	}
 
@@ -740,7 +769,7 @@ export async function handleSettingsRoutes(
 		// Best-effort hot apply; if the runtime doesn't pick it up the UI
 		// tells the user to restart (same fire-and-forget pattern as skills).
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(config, paths));
+		json(res, 200, getMcpOverview(ctx.getConfig(), paths));
 		return true;
 	}
 
@@ -756,7 +785,7 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(config, paths));
+		json(res, 200, getMcpOverview(ctx.getConfig(), paths));
 		return true;
 	}
 
@@ -767,7 +796,7 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(config, paths));
+		json(res, 200, getMcpOverview(ctx.getConfig(), paths));
 		return true;
 	}
 
@@ -778,14 +807,14 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		const incoming = body.token.trim();
-		// A masked value (e.g. "****abcd") means "keep the existing token".
-		const token = incoming.startsWith("****") ? (config.github?.token ?? "") : incoming;
-		config.github = token ? { token } : undefined;
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
+		const updatedConfig = await applyConfigUpdate((current) => {
+			// A masked value (e.g. "****abcd") means "keep the existing token".
+			const token = incoming.startsWith("****") ? (current.github?.token ?? "") : incoming;
+			return { ...current, github: token ? { token } : undefined };
+		});
 		// Rebuild the content source so the new auth (and higher limit) applies.
 		ctx.invalidateContentSource();
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -797,22 +826,19 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		const incoming = body.token.trim();
-		// A masked value (e.g. "****abcd") means "keep the existing token".
-		const token = incoming.startsWith("****") ? (config.ocrApi?.token ?? "") : incoming;
-		const model = typeof body.model === "string" ? body.model.trim() : config.ocrApi?.model;
-		const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : config.ocrApi?.baseUrl;
-		if (!token) {
-			config.ocrApi = undefined;
-		} else {
-			config.ocrApi = {
-				token,
-				model: model || undefined,
-				baseUrl: baseUrl || undefined,
+		const updatedConfig = await applyConfigUpdate((current) => {
+			// A masked value (e.g. "****abcd") means "keep the existing token".
+			const token = incoming.startsWith("****") ? (current.ocrApi?.token ?? "") : incoming;
+			const model = typeof body.model === "string" ? body.model.trim() : current.ocrApi?.model;
+			const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : current.ocrApi?.baseUrl;
+			return {
+				...current,
+				ocrApi: !token
+					? undefined
+					: { token, model: model || undefined, baseUrl: baseUrl || undefined },
 			};
-		}
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		});
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -824,16 +850,12 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		const incoming = body.apiKey.trim();
-		// A masked value (e.g. "****abcd") means "keep the existing key".
-		const apiKey = incoming.startsWith("****") ? (config.tavily?.apiKey ?? "") : incoming;
-		if (!apiKey) {
-			config.tavily = undefined;
-		} else {
-			config.tavily = { apiKey };
-		}
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => {
+			// A masked value (e.g. "****abcd") means "keep the existing key".
+			const apiKey = incoming.startsWith("****") ? (current.tavily?.apiKey ?? "") : incoming;
+			return { ...current, tavily: apiKey ? { apiKey } : undefined };
+		});
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -864,27 +886,30 @@ export async function handleSettingsRoutes(
 	// --- Content Hub settings (source for skill library + presets) ---
 	if (method === "PUT" && url === "/api/settings/content-hub") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const current = config.contentHub ?? normalizeContentHubConfig(undefined, config.github?.token);
-		const str = (key: string, fallback: string): string =>
-			typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
-		// A masked token (e.g. "****abcd") means "keep the existing token".
-		const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
-		const token = incomingToken.startsWith("****") ? current.token : incomingToken;
-		config.contentHub = normalizeContentHubConfig({
-			type: body.type === "bundle" ? "bundle" : "github",
-			owner: str("owner", current.owner),
-			repo: str("repo", current.repo),
-			ref: str("ref", current.ref),
-			skillsPath: str("skillsPath", current.skillsPath),
-			presetsPath: str("presetsPath", current.presetsPath),
-			baseUrl: str("baseUrl", current.baseUrl),
-			token,
+		const updatedConfig = await applyConfigUpdate((current) => {
+			const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
+			const str = (key: string, fallback: string): string =>
+				typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
+			// A masked token (e.g. "****abcd") means "keep the existing token".
+			const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
+			const token = incomingToken.startsWith("****") ? prevHub.token : incomingToken;
+			return {
+				...current,
+				contentHub: normalizeContentHubConfig({
+					type: body.type === "bundle" ? "bundle" : "github",
+					owner: str("owner", prevHub.owner),
+					repo: str("repo", prevHub.repo),
+					ref: str("ref", prevHub.ref),
+					skillsPath: str("skillsPath", prevHub.skillsPath),
+					presetsPath: str("presetsPath", prevHub.presetsPath),
+					baseUrl: str("baseUrl", prevHub.baseUrl),
+					token,
+				}),
+			};
 		});
-		save(saveConfig(paths.configPath, config));
-		syncConfig(config);
 		// Rebuild the content source so the new hub takes effect immediately.
 		ctx.invalidateContentSource();
-		json(res, 200, buildSafeSettings(config));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -899,9 +924,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: `Invalid theme. Allowed: ${ALLOWED_THEMES.join(", ")}` });
 			return true;
 		}
-		config.ui = { ...normalizeUiConfig(config.ui), theme };
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: { ...normalizeUiConfig(current.ui), theme },
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -913,12 +940,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "closeBehavior must be one of ask, hide, quit" });
 			return true;
 		}
-		config.ui = {
-			...normalizeUiConfig(config.ui),
-			closeBehavior,
-		};
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: { ...normalizeUiConfig(current.ui), closeBehavior },
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -930,12 +956,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "narrowWindowPanelMode must be one of expand, direct" });
 			return true;
 		}
-		config.ui = normalizeUiConfig({
-			...normalizeUiConfig(config.ui),
-			narrowWindowPanelMode: mode,
-		});
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), narrowWindowPanelMode: mode }),
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -947,12 +972,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "uiScale must be one of comfortable, compact" });
 			return true;
 		}
-		config.ui = normalizeUiConfig({
-			...normalizeUiConfig(config.ui),
-			uiScale,
-		});
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), uiScale }),
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -964,12 +988,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "taskProcessDisplay must be one of summary, expanded" });
 			return true;
 		}
-		config.ui = normalizeUiConfig({
-			...normalizeUiConfig(config.ui),
-			taskProcessDisplay,
-		});
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), taskProcessDisplay }),
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -980,12 +1003,11 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "mathSingleDollar must be a boolean" });
 			return true;
 		}
-		config.ui = {
-			...normalizeUiConfig(config.ui),
-			mathSingleDollar: body.mathSingleDollar,
-		};
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: { ...normalizeUiConfig(current.ui), mathSingleDollar: body.mathSingleDollar as boolean },
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -996,18 +1018,17 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "skipUpdateCheck must be a boolean" });
 			return true;
 		}
-		config.ui = normalizeUiConfig({
-			...normalizeUiConfig(config.ui),
-			skipUpdateCheck: body.skipUpdateCheck,
-		});
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), skipUpdateCheck: body.skipUpdateCheck as boolean }),
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
 	// GET /api/version/check — lightweight version check against GitHub Releases (respects developer skip flag)
 	if (method === "GET" && (url === "/api/version/check" || url.startsWith("/api/version/check?"))) {
-		const skipUpdateCheck = normalizeUiConfig(config.ui).skipUpdateCheck === true;
+		const skipUpdateCheck = normalizeUiConfig(ctx.getConfig().ui).skipUpdateCheck === true;
 		const result = await checkLatestVersion({ skipUpdateCheck });
 		json(res, 200, result);
 		return true;
@@ -1020,12 +1041,12 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "cards must be an array" });
 			return true;
 		}
-		config.ui = {
-			...normalizeUiConfig(config.ui),
-			homeShortcuts: normalizeHomeShortcuts(body.cards),
-		};
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const cards = normalizeHomeShortcuts(body.cards);
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: { ...normalizeUiConfig(current.ui), homeShortcuts: cards },
+		}), { sync: false });
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -1036,12 +1057,12 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "recentFiles must be an array" });
 			return true;
 		}
-		config.ui = {
-			...normalizeUiConfig(config.ui),
-			recentFiles: normalizeRecentFiles(body.recentFiles),
-		};
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const recentFiles = normalizeRecentFiles(body.recentFiles);
+		const updatedConfig = await applyConfigUpdate((current) => ({
+			...current,
+			ui: { ...normalizeUiConfig(current.ui), recentFiles },
+		}));
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -1053,16 +1074,17 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "sidebarState patch must include collapsedGroups or collapsedSections" });
 			return true;
 		}
-		const currentUi = normalizeUiConfig(config.ui);
-		config.ui = {
-			...currentUi,
-			sidebarState: {
-				...currentUi.sidebarState,
-				...patch,
-			},
-		};
-		save(saveConfig(paths.configPath, config));
-		json(res, 200, buildSafeSettings(config));
+		const updatedConfig = await applyConfigUpdate((current) => {
+			const currentUi = normalizeUiConfig(current.ui);
+			return {
+				...current,
+				ui: {
+					...currentUi,
+					sidebarState: { ...currentUi.sidebarState, ...patch },
+				},
+			};
+		});
+		json(res, 200, buildSafeSettings(updatedConfig));
 		return true;
 	}
 

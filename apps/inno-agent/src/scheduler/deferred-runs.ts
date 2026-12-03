@@ -1,5 +1,5 @@
 import type { ChannelRegistry } from "../channels/channel.js";
-import type { CheckInStore } from "../checkins/check-in-store.js";
+import type { CheckInStorePort } from "../shared/checkin-contract.js";
 import { logger } from "../logger.js";
 import { executeJob, pushThroughDefaultChannel } from "./job-runner.js";
 import { registerDeferredRunHooks } from "./scheduler-tools.js";
@@ -21,7 +21,7 @@ export interface DeferredRun {
 export interface DeferredRunWiring {
 	jobStore: JobStore;
 	channelRegistry: ChannelRegistry;
-	checkInStore?: CheckInStore;
+	checkInStore?: CheckInStorePort;
 	/** Create the conversation the auto-executed run will live in. */
 	createSession: (job: ScheduledJob) => Promise<string | null>;
 }
@@ -63,6 +63,17 @@ export function cancelDeferredRunsForJob(jobId: string): number {
 	}
 	if (count > 0) {
 		logger.info({ jobId, count }, "Cancelled deferred scheduled runs for job");
+	}
+	return count;
+}
+
+/** Cancel every armed deferred run timer (used during graceful server shutdown). */
+export function cancelAllDeferredRuns(): number {
+	let count = 0;
+	for (const [occurrenceId, run] of [...pending.entries()]) {
+		pending.delete(occurrenceId);
+		clearTimeout(run.timer);
+		count++;
 	}
 	return count;
 }

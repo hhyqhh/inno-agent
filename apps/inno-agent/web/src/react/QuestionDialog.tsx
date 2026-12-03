@@ -121,7 +121,7 @@ function QuestionTab({
 				</div>
 
 				{hasPreview && preview ? (
-					<div className="min-w-0 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] p-2.5">
+					<div className="min-w-0 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] p-2.5">
 						<pre className="whitespace-pre-wrap break-words font-mono text-xs text-[var(--inno-text)] [overflow-wrap:anywhere]">{preview}</pre>
 					</div>
 				) : null}
@@ -134,7 +134,7 @@ function QuestionTab({
 				<Textarea
 					id={customId}
 					rows={1}
-					className="block min-h-9 resize-y"
+					className="block min-h-9 resize-y rounded-xl px-3 py-2"
 					placeholder={hasOptionAnswer ? t("question.optionSelectedHint") : t("question.typeSomething")}
 					value={customDraft}
 					disabled={hasOptionAnswer}
@@ -234,8 +234,8 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 				restored={pending.restored} createdAt={pending.restored ? pending.createdAt : undefined}
 				footer={
 					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] pt-2.5">
-						<Button variant="ghost" size="sm" onClick={handleDismiss}>{t(pending.restored ? "common.questionPendingStop" : "question.chatAboutThis")}</Button>
-						<Button variant="primary" size="sm" disabled={!canContinue} onClick={handleClick}>
+						<Button variant="ghost" size="sm" shape="pill" onClick={handleDismiss}>{t(pending.restored ? "common.questionPendingStop" : "question.chatAboutThis")}</Button>
+						<Button variant="primary" size="sm" shape="pill" disabled={!canContinue} onClick={handleClick}>
 							{isLast ? t("question.submit") : t("question.submitNext")}
 							{!isLast ? <ChevronRight size={14} aria-hidden="true" /> : null}
 						</Button>

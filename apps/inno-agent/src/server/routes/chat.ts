@@ -36,9 +36,9 @@ import {
 	parseChatAttachments,
 	validateChatAttachmentsAsync,
 } from "../attachments.js";
-import type { CachedSessionSummary } from "../session-parser.js";
+import type { CachedSessionSummary } from "../../shared/session-parser.js";
 import { recordSessionAttachments } from "../attachments-store.js";
-import { recordSessionAgentCommand } from "../agent-command-store.js";
+import { recordSessionAgentCommand } from "../../shared/agent-command-store.js";
 import { recordSessionTrace } from "../trace-store.js";
 import {
 	markWorkspaceTrackingIncomplete,
@@ -46,14 +46,14 @@ import {
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
 import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
-import { withoutPendingSessionQuestion } from "../session-model.js";
+import { withoutPendingSessionQuestion } from "../../shared/session-model.js";
 import type {
 	SessionChannel,
 	SessionMessageSummary,
 	CancelledSessionQuestion,
 	SessionSummary,
 	UpdateSessionQuestionMetadata,
-} from "../session-model.js";
+} from "../../shared/session-model.js";
 
 /**
  * Server-owned dependencies the chat routes touch: session-metadata helpers
@@ -625,7 +625,7 @@ export async function handleChatRoutes(
 			json(res, 400, { error: "Missing prompt, sessionId or clientRequestId" });
 			return true;
 		}
-		if (streamRegistry.getActiveForSession(requestedSessionId)) {
+		if (streamRegistry.hasActiveSessionWork(requestedSessionId)) {
 			json(res, 409, { error: "Session already has an active chat turn" });
 			return true;
 		}

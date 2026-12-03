@@ -1,10 +1,12 @@
-import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import type { InnoContentHubConfig } from "../config.js";
-import { ensureDir } from "../storage/file-store.js";
 import { logger } from "../logger.js";
+
+const execFileAsync = promisify(execFile);
 import {
 	isSafeItemName,
 	type ContentCategory,
@@ -108,18 +110,22 @@ export class BundleServiceSource implements RemoteContentSource {
 		const buf = Buffer.from(await res.arrayBuffer());
 		const tmpRoot = join(tmpdir(), `inno-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const tarPath = join(tmpRoot, "item.tar.gz");
-		ensureDir(tmpRoot);
-		ensureDir(targetDir);
+		await mkdir(tmpRoot, { recursive: true });
+		await mkdir(targetDir, { recursive: true });
 		try {
-			writeFileSync(tarPath, buf);
-			// Extract with system tar (available on macOS/Linux/Win10+), stripping
-			// the leading <name>/ component so files land directly in targetDir.
-			const result = spawnSync("tar", ["-xzf", tarPath, "-C", targetDir, "--strip-components=1"], { encoding: "utf-8" });
-			if (result.status !== 0) {
-				throw new Error((result.stderr || "").trim() || "Unable to extract bundle tarball");
+			await writeFile(tarPath, buf);
+			// Extract asynchronously with system tar (available on macOS/Linux/Win10+),
+			// stripping the leading <name>/ component so files land directly in targetDir.
+			try {
+				await execFileAsync("tar", ["-xzf", tarPath, "-C", targetDir, "--strip-components=1"], { encoding: "utf-8" });
+			} catch (err) {
+				const stderr = typeof (err as { stderr?: unknown }).stderr === "string"
+					? (err as { stderr: string }).stderr.trim()
+					: "";
+				throw new Error(stderr || (err instanceof Error ? err.message : "Unable to extract bundle tarball"));
 			}
 		} finally {
-			rmSync(tmpRoot, { recursive: true, force: true });
+			await rm(tmpRoot, { recursive: true, force: true });
 		}
 		logger.info({ category, name, targetDir }, "content-source: extracted bundle item");
 	}

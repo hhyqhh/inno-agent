@@ -32,9 +32,9 @@ export function OptionRow({
 }) {
 	return (
 		<label
-			className={`inno-question-option flex w-full min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${readOnly ? "cursor-default" : "cursor-pointer"} ${
+			className={`inno-question-option flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${readOnly ? "cursor-default" : "cursor-pointer"} ${
 				selected
-					? "is-selected border-[color-mix(in_srgb,var(--inno-accent)_48%,var(--inno-border))] bg-[var(--inno-accent-soft)] text-[var(--inno-text)]"
+					? "is-selected border-[color-mix(in_srgb,var(--inno-accent)_40%,var(--inno-border))] bg-[var(--inno-accent-soft)] text-[var(--inno-text)]"
 					: `border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text)] ${readOnly ? "is-readonly-unselected opacity-60" : "hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-muted)]"}`
 			}`}
 			onMouseEnter={onFocus}
@@ -44,16 +44,16 @@ export function OptionRow({
 					onClick={selected ? onSelect : undefined} />}
 			<span
 				aria-hidden="true"
-				className={`inno-question-indicator mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center border transition-colors ${multi ? "rounded-[4px]" : "rounded-full"} ${
+				className={`inno-question-indicator mt-[2px] flex h-[15px] w-[15px] shrink-0 items-center justify-center border transition-colors ${multi ? "rounded-[4px]" : "rounded-full"} ${
 					selected
-						? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-[var(--inno-primary-fg)]"
+						? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-white"
 						: "border-[var(--inno-border-strong)] bg-[var(--inno-surface)]"
 				}`}
 			>
 				{selected ? (
 					multi || readOnly
-						? <Check size={10} strokeWidth={3} />
-						: <span className="h-1.5 w-1.5 rounded-full bg-[var(--inno-primary-fg)]" />
+						? <Check size={10} strokeWidth={2.8} />
+						: <span className="h-[5px] w-[5px] rounded-full bg-white" />
 				) : null}
 			</span>
 			<span className="min-w-0 flex-1">
@@ -113,7 +113,7 @@ export function AnsweredQuestionCard({ questionnaire, restored = false, createdA
 				))}
 			</div>
 			{answer?.kind === "custom" && answer.answer ? (
-				<div className="rounded-md border border-[color-mix(in_srgb,var(--inno-accent)_48%,var(--inno-border))] bg-[var(--inno-accent-soft)] px-2.5 py-1.5 text-xs text-[var(--inno-text)] whitespace-pre-wrap break-words">
+				<div className="rounded-xl border border-[color-mix(in_srgb,var(--inno-accent)_40%,var(--inno-border))] bg-[var(--inno-accent-soft)] px-3 py-2 text-xs text-[var(--inno-text)] whitespace-pre-wrap break-words">
 					{answer.answer}
 				</div>
 			) : null}

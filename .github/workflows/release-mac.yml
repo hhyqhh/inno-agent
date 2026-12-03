@@ -38,27 +38,33 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.version != ''
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: npm version "$RELEASE_VERSION" --no-git-tag-version
+        run: node scripts/sync-version.cjs "$RELEASE_VERSION"
 
       # ── 4. 安装依赖 ──────────────────────────────────────────────────────────
       - name: Install dependencies
         run: npm ci
 
-      # ── 4.5 跑测试（vitest，作为发版门禁）───────────────────────────────────
+      # ── 4.5 跑测试（vitest + 发版/版本同步校验，作为发版门禁）────────────────
       - name: Run tests
         run: |
           npm test
-          npm run test:mac-signing
+          npm run test:release
+          node scripts/sync-version.cjs --check
 
       # ── 5. 编译后端 TypeScript ───────────────────────────────────────────────
       - name: Build backend (tsc)
         run: npm --workspace inno-agent run build
 
-      # ── 6. 编译前端（Vite）──────────────────────────────────────────────────
+      # ── 6. 编译前端（Vite）+ Showcase CI 门禁 ──────────────────────────────
       - name: Build frontend (vite)
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm --workspace inno-agent-web run build
+
+      - name: Build showcase (CI gate)
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run showcase:build
 
       - name: Stage bundled LibreOffice for Word previews
         run: bash scripts/prepare-libreoffice.sh
@@ -81,11 +87,15 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # ── 9. 上传产物（可在 Actions 页面直接下载，不走 Release） ───────────────
-      - name: Upload DMG artifact
+      - name: Upload DMG and updater artifacts
         uses: actions/upload-artifact@v4
         with:
           name: InnoAgent-${{ steps.pkg.outputs.version }}-arm64
-          path: dist-electron/*.dmg
+          path: |
+            dist-electron/*.dmg
+            dist-electron/*.zip
+            dist-electron/*.blockmap
+            dist-electron/latest-mac.yml
           retention-days: 30
           if-no-files-found: error
 
@@ -95,7 +105,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: "Inno Agent v${{ steps.pkg.outputs.version }}"
-          files: dist-electron/*.dmg
+          files: |
+            dist-electron/*.dmg
+            dist-electron/*.zip
+            dist-electron/*.blockmap
+            dist-electron/latest-mac.yml
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref, '-beta') || contains(github.ref, '-rc') }}

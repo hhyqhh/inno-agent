@@ -3,7 +3,8 @@ import { listFileApplications, openFileInApplication } from "./open-with.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
 import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 import { join, dirname, extname, isAbsolute } from "node:path";
@@ -114,14 +115,14 @@ function sendDesktopMenuAction(action) {
 }
 
 ipcMain.on("inno-desktop-menu-copy", (event, copy) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !copy || typeof copy !== "object") return;
+  if (!isTrustedMainFrame(event) || !copy || typeof copy !== "object") return;
   const keys = ["file", "edit", "view", "window", "newChat", "openWorkspace", "close", "undo", "redo", "cut", "copy", "paste", "selectAll", "sidebar", "workspace", "terminal", "fullscreen", "minimize", "maximize", "about", "hide", "hideOthers", "showAll", "quit"];
   if (!keys.every((key) => typeof copy[key] === "string" && copy[key].length > 0 && copy[key].length < 100)) return;
   updateDesktopMenu(copy);
 });
 
 ipcMain.on("inno-open-desktop-menu", (event, request) => {
-  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (process.platform !== "win32" || !isTrustedMainFrame(event)) return;
   if (!desktopMenuCopy || !request || typeof request !== "object") return;
   if (!["file", "edit", "view", "window"].includes(request.id)) return;
   const x = Number.isFinite(request.x) ? Math.round(request.x) : undefined;
@@ -132,7 +133,7 @@ ipcMain.on("inno-open-desktop-menu", (event, request) => {
 });
 
 ipcMain.on("inno-desktop-menu-command", (event, action) => {
-  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (process.platform !== "win32" || !isTrustedMainFrame(event)) return;
   if (["undo", "redo", "cut", "copy", "paste", "selectAll"].includes(action)) {
     mainWindow.webContents[action]();
   } else if (action === "close") mainWindow.close();
@@ -146,7 +147,7 @@ ipcMain.on("inno-desktop-menu-command", (event, action) => {
 // Read the real screen cursor so resizing left/top is stable as the content
 // origin moves, and CSS zoom/display scaling cannot compound the delta.
 ipcMain.on("inno-resize-window", (event, request) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+  if (!isTrustedMainFrame(event)
     || !request || !["start", "update", "end", "cancel"].includes(request.action)) return;
   if (request.action === "cancel") { windowResize = null; return; }
   if (mainWindow.isFullScreen() || mainWindow.isMaximized() || !mainWindow.isResizable()) {
@@ -190,8 +191,7 @@ function syncWindowBackgrounds() {
 nativeTheme.on("updated", syncWindowBackgrounds);
 
 ipcMain.handle("inno-set-theme-preference", (event, preference) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
-    || !["light", "dark", "system"].includes(preference)) return null;
+  if (!isTrustedMainFrame(event) || !["light", "dark", "system"].includes(preference)) return null;
   nativeTheme.themeSource = preference;
   syncWindowBackgrounds();
   return nativeTheme.shouldUseDarkColors ? "dark" : "light";
@@ -274,14 +274,18 @@ function isTrustedLocalOrigin(urlString) {
 }
 
 // Guard privileged desktop IPC so subframes (e.g. preview iframes) or foreign origins cannot invoke it.
-function isTrustedMainFrame(event) {
-  if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) return false;
-  const mainFrame = mainWindow.webContents.mainFrame;
+function isTrustedWindowFrame(event, targetWindow) {
+  if (!targetWindow || targetWindow.isDestroyed() || event?.sender !== targetWindow.webContents) return false;
+  const mainFrame = targetWindow.webContents.mainFrame;
   if (mainFrame && event.senderFrame !== mainFrame) return false;
   if (event.senderFrame && typeof event.senderFrame.url === "string" && event.senderFrame.url) {
     if (!isTrustedLocalOrigin(event.senderFrame.url)) return false;
   }
   return true;
+}
+
+function isTrustedMainFrame(event) {
+  return isTrustedWindowFrame(event, mainWindow);
 }
 
 function isSafeOpenPath(filePath) {
@@ -495,11 +499,11 @@ ipcMain.handle("inno-open-search-window", (event, theme) => {
 });
 
 ipcMain.on("inno-close-search-window", (event) => {
-  if (searchWindow && event.sender === searchWindow.webContents) searchWindow.close();
+  if (isTrustedWindowFrame(event, searchWindow)) searchWindow.close();
 });
 
 ipcMain.on("inno-search-open-result", (event, result) => {
-  if (!searchWindow || event.sender !== searchWindow.webContents || !isSearchResult(result)) return;
+  if (!isTrustedWindowFrame(event, searchWindow) || !isSearchResult(result)) return;
   pendingSearchNavigation = result;
   showMainWindow();
   sendPendingSearchNavigation();
@@ -523,9 +527,7 @@ function isWindowExpansionRequest(value) {
 ipcMain.handle("inno-expand-window-width", (event, request) => {
   if (!isWindowExpansionRequest(request)
     || windowResize
-    || !mainWindow
-    || mainWindow.isDestroyed()
-    || event.sender !== mainWindow.webContents) {
+    || !isTrustedMainFrame(event)) {
     return false;
   }
 
@@ -557,10 +559,7 @@ ipcMain.handle("inno-expand-window-width", (event, request) => {
 });
 
 ipcMain.handle("inno-window-width-capacity", (event, side) => {
-  if (!isWindowExpansionSide(side)
-    || !mainWindow
-    || mainWindow.isDestroyed()
-    || event.sender !== mainWindow.webContents) {
+  if (!isWindowExpansionSide(side) || !isTrustedMainFrame(event)) {
     return 0;
   }
 
@@ -732,7 +731,7 @@ function loadMainAppIntoWindow() {
 }
 
 ipcMain.on("inno-startup-ready", (event) => {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  if (!isTrustedMainFrame(event)) return;
   mainAppReady = true;
   maybeDismissLoadingView();
 });
@@ -759,11 +758,21 @@ async function rememberCloseBehavior(closeBehavior) {
     throw new Error(`settings request failed with status ${response.status}`);
   } catch (error) {
     // Keep the preference even if the local server is already stopping.
+    // Atomic unique-tmp write + 0o600 matches backend saveConfig/updateConfigAsync
+    // so a crash or concurrent backend write cannot truncate or relax permissions.
     try {
       const raw = JSON.parse(readFileSync(configPath, "utf-8"));
       const ui = raw?.ui && typeof raw.ui === "object" && !Array.isArray(raw.ui) ? raw.ui : {};
       raw.ui = { ...ui, closeBehavior };
-      writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, "utf-8");
+      const tmpPath = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(tmpPath, `${JSON.stringify(raw, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+        renameSync(tmpPath, configPath);
+        try { chmodSync(configPath, 0o600); } catch { /* best-effort on Windows */ }
+      } catch (writeErr) {
+        try { unlinkSync(tmpPath); } catch { /* best-effort cleanup */ }
+        throw writeErr;
+      }
     } catch (fallbackError) {
       console.warn("[window] failed to remember close behavior", error, fallbackError);
     }
@@ -1075,10 +1084,13 @@ async function startServer(onReady) {
   serverProcess = spawn(process.execPath, [serverScript, "--server", "--port", String(serverPort)], {
     // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
     // capabilities like computer-use (see plugins.computerUse in config.ts).
+    // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and
+    // Feishu/WeChat channels immediately without waiting for the first UI request.
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
       INNO_DESKTOP: "1",
+      INNO_EAGER_BOOT: "1",
       ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: process.resourcesPath } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1182,18 +1194,40 @@ app.on("activate", () => {
   showMainWindow();
 });
 
-app.on("before-quit", () => {
+let quitServerWaitDone = false;
+
+app.on("before-quit", (event) => {
   isQuitting = true;
   clearCloseRequestAckTimer();
   destroyLoadingView();
   const proc = serverProcess;
-  if (proc && proc.exitCode === null && !proc.killed) {
-    proc.kill();
-    const forceKillTimer = setTimeout(() => {
-      try {
-        if (proc.exitCode === null) proc.kill("SIGKILL");
-      } catch { /* process already exited */ }
-    }, 1_500);
-    forceKillTimer.unref?.();
+  if (!proc || proc.exitCode !== null || quitServerWaitDone) return;
+
+  // Delay process exit briefly so the backend server can finish graceful
+  // shutdown (HTTP/WS close + channel stop + async JSON sidecar flush) before
+  // falling back to SIGKILL. Timeout (4.5s) sits above server.ts's desktop
+  // exit budget (2.5s server close + 1.5s async flush).
+  event?.preventDefault?.();
+  quitServerWaitDone = true;
+  let settled = false;
+  const finishQuit = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(forceKillTimer);
+    if (typeof app.exit === "function") app.exit(0);
+  };
+  const forceKillTimer = setTimeout(() => {
+    try {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+    } catch { /* process already exited */ }
+    finishQuit();
+  }, 4_500);
+  forceKillTimer.unref?.();
+
+  proc.once("exit", finishQuit);
+  try {
+    if (!proc.killed) proc.kill();
+  } catch {
+    finishQuit();
   }
 });

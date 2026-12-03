@@ -1,5 +1,6 @@
 export * from "./Collapsible.js";
 export * from "./ContextMenu.js";
+export * from "./BrandLogo.js";
 export * from "./Button.js";
 export * from "./ConfirmCard.js";
 export * from "./DatePicker.js";

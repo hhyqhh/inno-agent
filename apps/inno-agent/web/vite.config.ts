@@ -125,8 +125,9 @@ export default defineConfig({
 	optimizeDeps: {
 		// Serve mini-lit as plain ESM so patchMiniLitMarkedPlugin's transform
 		// hook sees MarkdownBlock.js in dev mode (prebundled deps skip transforms).
-		// Keep the pinned math projector visible to the compatibility transform.
-		exclude: ["@mariozechner/mini-lit", "@docx-editor.dev/core", "@docx-editor.dev/react"],
+		// Keep the pinned math projector visible to the compatibility transform,
+		// and keep @silurus/ooxml unbundled so its WASM/worker assets resolve.
+		exclude: ["@mariozechner/mini-lit", "@docx-editor.dev/core", "@docx-editor.dev/react", "@silurus/ooxml"],
 		// mini-lit is deliberately excluded, but both it and pi-web-ui import
 		// highlight.js. Its ESM facade default-imports a CommonJS core module;
 		// serving that facade raw makes browsers fail with "does not provide an
@@ -210,9 +211,6 @@ export default defineConfig({
 		precompressStaticAssetsPlugin(),
 		tailwindcss(),
 	],
-	optimizeDeps: {
-		exclude: ["@silurus/ooxml"],
-	},
 	server: {
 		port: 5173,
 		proxy: {
@@ -245,13 +243,8 @@ export default defineConfig({
 		},
 		rollupOptions: {
 			output: {
-				// Only assign modules that explicitly match manualChunks below.
-				// Without this, Rollup merges each matched module's whole dependency
-				// subtree into the manual chunk — which dragged mini-lit's
-				// MarkdownBlock.js (statically imported by main.tsx for QuestionDialog)
-				// into the pi-web-ui chunk, making that 2MB chunk a static dependency
-				// of the entry and defeating the lazy loading entirely.
-				onlyExplicitManualChunks: true,
+				// Vite 8 (Rolldown) assigns only modules explicitly matched by manualChunks
+				// (Rollup's legacy `onlyExplicitManualChunks` option does not exist in Rolldown).
 				manualChunks(id) {
 					if (id.includes("vite/preload-helper")) {
 						return "vite-preload-helper";

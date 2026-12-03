@@ -7,7 +7,7 @@ import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/sk
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { Button, Dialog, IconButton, Switch } from "../ui/index.js";
-import { WorkingLogo } from "../chat/WorkingLogo.js";
+import { WorkingLogo } from "../ui/index.js";
 import { SkillBadge } from "./SkillGlyph.js";
 import "@earendil-works/pi-web-ui";
 

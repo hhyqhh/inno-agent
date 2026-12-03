@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { ScheduleSpec, Frequency } from "../../lib/schedule.js";
+import type { ScheduleSpec, Frequency } from "../../utils/schedule.js";
 import { Button, DatePicker, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, TimePicker } from "../ui/index.js";
 
 interface ScheduleEditorProps {

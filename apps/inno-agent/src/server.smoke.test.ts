@@ -907,3 +907,89 @@ it("roundtrips and clears optional per-model effort without changing the origina
   await save(undefined);
  }
 });
+
+it("hot-reloads bridge channels, live bridge token, and unregisters disabled channels", async () => {
+	const putChannels = (body: unknown) => fetch(`http://127.0.0.1:${port}/api/settings/channels`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	try {
+		const enabledRes = await putChannels({
+			bridge: { token: "live-bridge-token-1" },
+			channels: { qq: { enabled: true, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:19999" } },
+		});
+		expect(enabledRes.status).toBe(200);
+
+		const listAfterEnable = await (await api("/api/channels")).json() as Array<{ name: string; mode: string }>;
+		expect(listAfterEnable).toContainEqual(expect.objectContaining({ name: "qq", mode: "bridge" }));
+
+		// Wrong token rejected; newly configured live token passes auth.
+		const badAuth = await fetch(`http://127.0.0.1:${port}/api/bridge/messages`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: "Bearer stale-token" },
+			body: JSON.stringify({ channel: "qq", messageId: "m-bad", chatId: "c1", text: "" }),
+		});
+		expect(badAuth.status).toBe(401);
+
+		const goodAuth = await fetch(`http://127.0.0.1:${port}/api/bridge/messages`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: "Bearer live-bridge-token-1" },
+			body: JSON.stringify({ channel: "qq", messageId: "m-ok", chatId: "c1", text: "   " }),
+		});
+		expect(goodAuth.status).toBe(200);
+
+		// Disabling qq must unregister it from ChannelRegistry immediately.
+		const disabledRes = await putChannels({
+			channels: { qq: { enabled: false, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:19999" } },
+		});
+		expect(disabledRes.status).toBe(200);
+		const listAfterDisable = await (await api("/api/channels")).json() as Array<{ name: string }>;
+		expect(listAfterDisable.some((c) => c.name === "qq")).toBe(false);
+	} finally {
+		await putChannels({ channels: { qq: { enabled: false } } });
+	}
+});
+
+it("eagerly bootstraps on listen when INNO_EAGER_BOOT=1 and exits cleanly on SIGTERM", async () => {
+	const eagerHome = mkdtempSync(join(tmpdir(), "inno-eager-home-"));
+	const eagerPort = await getFreePort();
+	mkdirSync(join(eagerHome, "config"), { recursive: true });
+	writeFileSync(join(eagerHome, "config", "config.json"), JSON.stringify({ providers: {} }), "utf-8");
+
+	const eagerChild = spawn(process.execPath, [
+		"--import", "tsx",
+		SERVER_ENTRY,
+		"--home", eagerHome,
+		"--data-dir", join(eagerHome, "data"),
+		"--workspace", eagerHome,
+		"--port", String(eagerPort),
+	], {
+		cwd: REPO_ROOT,
+		env: { ...process.env, INNO_EAGER_BOOT: "1", INNO_DESKTOP: "1" },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+
+	try {
+		// Poll /health ONLY (never hit /api/*) — eager boot must still bootstrap stores on its own.
+		await expect.poll(async () => {
+			try {
+				const res = await fetch(`http://127.0.0.1:${eagerPort}/health`);
+				return res.ok;
+			} catch {
+				return false;
+			}
+		}, { timeout: 15_000 }).toBe(true);
+
+		await expect.poll(() => existsSync(join(eagerHome, "data", "jobs")), { timeout: 15_000 }).toBe(true);
+
+		const exitCode = await new Promise<number | null>((resolveExit) => {
+			eagerChild.once("exit", (code) => resolveExit(code));
+			eagerChild.kill("SIGTERM");
+		});
+		expect(exitCode).toBe(0);
+	} finally {
+		if (eagerChild.exitCode === null) eagerChild.kill("SIGKILL");
+		rmSync(eagerHome, { recursive: true, force: true });
+	}
+}, 30_000);

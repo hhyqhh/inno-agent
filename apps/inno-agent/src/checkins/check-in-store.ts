@@ -1,20 +1,43 @@
 import { join } from "node:path";
 import { readJson, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobStore } from "../scheduler/job-store.js";
-import type { JobRunStatus, ScheduledJob } from "../scheduler/types.js";
 import {
 	dateKeyForTimeZone,
 	DEFAULT_SCHEDULER_TIMEZONE,
 	getCronOccurrencesForDate,
 } from "../scheduler/cron-utils.js";
 
+import {
+	isLearningJob,
+	occurrenceIdFor,
+	type CheckInDayStatus,
+	type CheckInJobStatus,
+	type CheckInOccurrence,
+	type CheckInOccurrenceResult,
+	type CheckInOccurrenceStatus,
+	type CheckInStatus,
+	type CheckInStorePort,
+	type RecordCheckInOccurrenceInput,
+	type TodayLearningPlan,
+} from "../shared/checkin-contract.js";
+
+export {
+	isLearningJob,
+	occurrenceIdFor,
+	type CheckInDayStatus,
+	type CheckInJobStatus,
+	type CheckInOccurrence,
+	type CheckInOccurrenceResult,
+	type CheckInOccurrenceStatus,
+	type CheckInStatus,
+	type CheckInStorePort,
+	type RecordCheckInOccurrenceInput,
+	type TodayLearningPlan,
+};
+
 const CHECKINS_FILE = "checkins.json";
 const OCCURRENCES_FILE = "occurrences.json";
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const LEARNING_TASK_EXCLUSIONS = new Set(["check_in_reminder", "push_reminder"]);
-
-export type CheckInDayStatus = "no_tasks" | "pending" | "completed";
-export type CheckInOccurrenceStatus = "pending" | "success" | "error" | "skipped";
 
 export interface CheckInRecord {
 	date: string;
@@ -40,74 +63,9 @@ export interface CheckInHistoryDay {
 	items: CheckInHistoryItem[];
 }
 
-export interface CheckInOccurrence {
-	occurrenceId: string;
-	jobId: string;
-	jobName: string;
-	taskType: ScheduledJob["taskType"];
-	scheduledAt: string;
-	status: CheckInOccurrenceStatus;
-	error?: string;
-}
-
-export interface CheckInJobStatus {
-	jobId: string;
-	jobName: string;
-	taskType: ScheduledJob["taskType"];
-	occurrences: CheckInOccurrence[];
-}
-
-export interface TodayLearningPlan {
-	today: string;
-	timezone: string;
-	jobs: CheckInJobStatus[];
-}
-
-export interface CheckInStatus {
-	today: string;
-	timezone: string;
-	dayStatus: CheckInDayStatus;
-	todayCheckedIn: boolean;
-	checkedInAt?: string;
-	requiredCount: number;
-	completedCount: number;
-	remainingCount: number;
-	failedCount: number;
-	skippedCount: number;
-	currentStreak: number;
-	longestStreak: number;
-	totalCount: number;
-	jobs: CheckInJobStatus[];
-}
-
-export interface CheckInOccurrenceResult {
-	status: CheckInStatus;
-	justCompleted: boolean;
-}
-
-export interface RecordCheckInOccurrenceInput {
-	occurrenceId: string;
-	jobId: string;
-	scheduledAt: string;
-	status: Extract<JobRunStatus, "success" | "error" | "skipped">;
-	runId: string;
-	finishedAt: string;
-	error?: string;
-}
-
 interface OccurrenceRecord extends RecordCheckInOccurrenceInput {
 	date: string;
 	updatedAt: string;
-}
-
-/** Stable identity for one job's planned execution slot. */
-export function occurrenceIdFor(jobId: string, scheduledAt: string): string {
-	return `${jobId}:${scheduledAt}`;
-}
-
-/** Whether a scheduled job represents learning work rather than a reminder. */
-export function isLearningJob(job: ScheduledJob): boolean {
-	return !LEARNING_TASK_EXCLUSIONS.has(job.taskType);
 }
 
 /**
@@ -115,7 +73,7 @@ export function isLearningJob(job: ScheduledJob): boolean {
  * The check-in record is derived from today's live job configuration and the
  * occurrence ledger; a client cannot mark a day complete on its own.
  */
-export class CheckInStore {
+export class CheckInStore implements CheckInStorePort {
 	private readonly filePath: string;
 	private readonly occurrencesFilePath: string;
 	readonly timezone: string;

@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef } from "react";
-import { appStore, type WorkspaceMode } from "@inno-web/stores/app-store.js";
+import { appStore, type AppPage, type WorkspaceMode } from "@inno-web/stores/app-store.js";
 import { sessionsStore } from "@inno-web/stores/sessions-store.js";
 import { settingsStore } from "@inno-web/stores/settings-store.js";
 import { workspacesStore } from "@inno-web/stores/workspaces-store.js";
 import { useStoreSnapshot } from "@inno-web/react/hooks.js";
 import { ChatCenter } from "@inno-web/react/ChatCenter.js";
+import { FeaturePage } from "@inno-web/react/FeaturePage.js";
 import { SessionSidebar } from "@inno-web/react/SessionSidebar.js";
 import { WorkspacePanel } from "@inno-web/react/WorkspacePanel.js";
 import { fetchCaseIndex } from "./cases.js";
 import { mockBackend } from "./mock/runtime.js";
-import { replayDriver } from "./replay/driver.js";
 import { ReplayTransport } from "./replay/Transport.js";
 
 let initializationPromise: Promise<void> | null = null;
@@ -49,6 +49,7 @@ function initializeShowcase(): Promise<void> {
  */
 export function App() {
 	const app = useStoreSnapshot(appStore, () => ({
+		page: appStore.page,
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		workspaceMode: appStore.workspaceMode,
 		workspaceWidth: appStore.workspaceWidth,
@@ -122,9 +123,12 @@ export function App() {
 		return () => mql.removeEventListener("change", handler);
 	}, []);
 
+	const chatVisible = app.page === "chat";
+	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
+
 	return (
 		<div
-			className={`app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${app.workspaceMode}`}
+			className={`app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 			style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
 		>
 			<SessionSidebar
@@ -133,17 +137,23 @@ export function App() {
 				onOpenSearch={noopSearch}
 				onPreviewFile={openPreviewFile}
 			/>
-			<div className="relative h-full min-h-0 min-w-0">
-				<ChatCenter onPreviewFile={openPreviewFile} />
-				<ReplayTransport />
-			</div>
-			<WorkspacePanel
-				mode={app.workspaceMode}
-				width={app.workspaceWidth}
-				onModeChange={setWorkspaceMode}
-				onWidthChange={setWorkspaceWidth}
-				onPreviewFile={openPreviewFile}
-			/>
+			{chatVisible ? (
+				<>
+					<div className="relative h-full min-h-0 min-w-0">
+						<ChatCenter onPreviewFile={openPreviewFile} />
+						<ReplayTransport />
+					</div>
+					<WorkspacePanel
+						mode={app.workspaceMode}
+						width={app.workspaceWidth}
+						onModeChange={setWorkspaceMode}
+						onWidthChange={setWorkspaceWidth}
+						onPreviewFile={openPreviewFile}
+					/>
+				</>
+			) : (
+				<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
+			)}
 		</div>
 	);
 }

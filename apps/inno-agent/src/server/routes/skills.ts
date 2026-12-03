@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import type { Dirent } from "node:fs";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
+import { access, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { logger } from "../../logger.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
@@ -13,7 +13,7 @@ import {
 	workspaceFileKind,
 	WORKSPACE_TREE_MAX_DEPTH,
 	type WorkspaceTreeNode,
-} from "../file-helpers.js";
+} from "../../utils/file-helpers.js";
 import { json, matchRoute, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpers.js";
 import type { SkillDisplayCopies, SkillDisplayInput } from "../skill-display-copy.js";
 
@@ -42,6 +42,23 @@ export interface SkillsRouteContext {
  * request was handled. Extracted verbatim from server.ts during the P2 route
  * split — behavior unchanged.
  */
+async function pathExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await access(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function statOrNullAsync(filePath: string): Promise<Stats | null> {
+	try {
+		return await stat(filePath);
+	} catch {
+		return null;
+	}
+}
+
 export async function handleSkillsRoutes(
 	req: HttpReq,
 	res: ServerResponse,
@@ -163,7 +180,7 @@ export async function handleSkillsRoutes(
 	if (skillToggleMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillToggleMatch.name));
 		const skillFile = join(skillsDir, name, "SKILL.md");
-		if (!existsSync(skillFile)) {
+		if (!(await pathExistsAsync(skillFile))) {
 			json(res, 404, { error: "Skill not found" });
 			return true;
 		}
@@ -180,11 +197,11 @@ export async function handleSkillsRoutes(
 	if (skillDeleteMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillDeleteMatch.name));
 		const skillDir = join(skillsDir, name);
-		if (!existsSync(skillDir)) {
+		if (!(await pathExistsAsync(skillDir))) {
 			json(res, 404, { error: "Skill not found" });
 			return true;
 		}
-		rmSync(skillDir, { recursive: true, force: true });
+		await rm(skillDir, { recursive: true, force: true });
 		ctx.setSkillEnabled(name, true);
 		ctx.scheduleSkillsReload();
 		json(res, 204, null);
@@ -196,8 +213,8 @@ export async function handleSkillsRoutes(
 	if (skillContentGetMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillContentGetMatch.name));
 		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!existsSync(filePath)) { json(res, 404, { error: "Skill not found" }); return true; }
-		json(res, 200, { name, content: readFileSync(filePath, "utf-8") });
+		if (!(await pathExistsAsync(filePath))) { json(res, 404, { error: "Skill not found" }); return true; }
+		json(res, 200, { name, content: await readFile(filePath, "utf-8") });
 		return true;
 	}
 
@@ -206,10 +223,10 @@ export async function handleSkillsRoutes(
 	if (skillContentPutMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillContentPutMatch.name));
 		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!existsSync(filePath)) { json(res, 404, { error: "Skill not found" }); return true; }
+		if (!(await pathExistsAsync(filePath))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const content = typeof body.content === "string" ? body.content : "";
-		writeFileSync(filePath, content, "utf-8");
+		await writeFile(filePath, content, "utf-8");
 		ctx.scheduleSkillsReload();
 		json(res, 200, { name, saved: true });
 		return true;
@@ -220,63 +237,59 @@ export async function handleSkillsRoutes(
 	if (skillTreeMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillTreeMatch.name));
 		const skillDir = join(skillsDir, name);
-		if (!existsSync(skillDir) || !statSync(skillDir).isDirectory()) {
+		const rootStat = await statOrNullAsync(skillDir);
+		if (!rootStat || !rootStat.isDirectory()) {
 			json(res, 404, { error: "Skill not found" });
 			return true;
 		}
 		const skillRootReal = canonicalTreeRoot(skillDir);
-		function readSkillTree(dir: string, depth = 0, seen: ReadonlySet<string> = new Set()): WorkspaceTreeNode[] {
+		async function readSkillTree(dir: string, depth = 0, seen: ReadonlySet<string> = new Set()): Promise<WorkspaceTreeNode[]> {
 			if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
 			let entries: Dirent<string>[];
 			try {
-				entries = readdirSync(dir, { withFileTypes: true });
+				entries = await readdir(dir, { withFileTypes: true });
 			} catch {
 				return [];
 			}
-			return entries
+			const visible = entries
 				.filter((e) => !e.name.startsWith(".") && e.name !== "__MACOSX" && e.name !== "node_modules")
 				.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "zh-CN"))
-				.slice(0, 200)
-				.map((entry): WorkspaceTreeNode | null => {
-					const fullPath = join(dir, entry.name);
-					let st: ReturnType<typeof statSync>;
+				.slice(0, 200);
+			const nodes = await Promise.all(visible.map(async (entry): Promise<WorkspaceTreeNode | null> => {
+				const fullPath = join(dir, entry.name);
+				const st = await statOrNullAsync(fullPath);
+				if (!st) return null;
+				const isDir = st.isDirectory();
+				const node: WorkspaceTreeNode = {
+					name: entry.name,
+					path: relative(skillDir, fullPath),
+					type: isDir ? "directory" : "file",
+					size: st.size,
+					updatedAt: st.mtime.toISOString(),
+				};
+				if (isDir) {
+					let real: string;
 					try {
-						st = statSync(fullPath);
+						real = await realpath(fullPath);
 					} catch {
-						return null;
+						real = fullPath;
 					}
-					const isDir = st.isDirectory();
-					const node: WorkspaceTreeNode = {
-						name: entry.name,
-						path: relative(skillDir, fullPath),
-						type: isDir ? "directory" : "file",
-						size: st.size,
-						updatedAt: st.mtime.toISOString(),
-					};
-					if (isDir) {
-						let real: string;
-						try {
-							real = realpathSync(fullPath);
-						} catch {
-							real = fullPath;
-						}
-						const withinRoot = isWithin(skillRootReal, real);
-						node.children = withinRoot && !seen.has(real)
-							? readSkillTree(fullPath, depth + 1, new Set([...seen, real]))
-							: [];
-					}
-					return node;
-				})
-				.filter((node): node is WorkspaceTreeNode => node !== null);
+					const withinRoot = isWithin(skillRootReal, real);
+					node.children = withinRoot && !seen.has(real)
+						? await readSkillTree(fullPath, depth + 1, new Set([...seen, real]))
+						: [];
+				}
+				return node;
+			}));
+			return nodes.filter((node): node is WorkspaceTreeNode => node !== null);
 		}
-		const st = statSync(skillDir);
 		json(res, 200, {
 			name,
 			path: "",
 			type: "directory",
-			size: st.size,
-			updatedAt: st.mtime.toISOString(),
-			children: readSkillTree(skillDir),
+			size: rootStat.size,
+			updatedAt: rootStat.mtime.toISOString(),
+			children: await readSkillTree(skillDir),
 		});
 		return true;
 	}
@@ -286,15 +299,15 @@ export async function handleSkillsRoutes(
 	if (skillFileGetMatch && method === "GET") {
 		const name = slugifySkillName(decodeURIComponent(skillFileGetMatch.name));
 		const skillDir = join(skillsDir, name);
-		if (!existsSync(skillDir)) { json(res, 404, { error: "Skill not found" }); return true; }
+		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
 		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
-		if (!fullPath || !existsSync(fullPath) || !statSync(fullPath).isFile()) {
+		const st = fullPath ? await statOrNullAsync(fullPath) : null;
+		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
-		const st = statSync(fullPath);
 		const kind = workspaceFileKind(fullPath);
 		const forceText = params.get("forceText") === "1";
 		if (!forceText && (kind === "binary" || kind === "pdf" || kind === "image")) {
@@ -317,7 +330,7 @@ export async function handleSkillsRoutes(
 			mimeType: forceText ? "text/plain; charset=utf-8" : contentTypeForWorkspaceFile(fullPath),
 			size: st.size,
 			updatedAt: st.mtime.toISOString(),
-			content: readFileSync(fullPath, "utf-8"),
+			content: await readFile(fullPath, "utf-8"),
 		});
 		return true;
 	}
@@ -327,19 +340,20 @@ export async function handleSkillsRoutes(
 	if (skillFilePutMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillFilePutMatch.name));
 		const skillDir = join(skillsDir, name);
-		if (!existsSync(skillDir)) { json(res, 404, { error: "Skill not found" }); return true; }
+		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!relPath) { json(res, 400, { error: "Missing path" }); return true; }
 		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
-		if (!fullPath || !existsSync(fullPath) || !statSync(fullPath).isFile()) {
+		const prevStat = fullPath ? await statOrNullAsync(fullPath) : null;
+		if (!fullPath || !prevStat || !prevStat.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
-		writeFileSync(fullPath, content, "utf-8");
+		await writeFile(fullPath, content, "utf-8");
 		if (basename(fullPath) === "SKILL.md") ctx.scheduleSkillsReload();
-		const st = statSync(fullPath);
+		const st = await stat(fullPath);
 		json(res, 200, { path: relPath, saved: true, size: st.size, updatedAt: st.mtime.toISOString() });
 		return true;
 	}
@@ -349,17 +363,18 @@ export async function handleSkillsRoutes(
 	if (skillRawMatch) {
 		const name = slugifySkillName(decodeURIComponent(skillRawMatch.name));
 		const skillDir = join(skillsDir, name);
-		if (!existsSync(skillDir)) { json(res, 404, { error: "Skill not found" }); return true; }
+		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
 		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
-		if (!fullPath || !existsSync(fullPath) || !statSync(fullPath).isFile()) {
+		const st = fullPath ? await statOrNullAsync(fullPath) : null;
+		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
 		const ct = contentTypeForWorkspaceFile(fullPath);
 		res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-cache" });
-		res.end(readFileSync(fullPath));
+		res.end(await readFile(fullPath));
 		return true;
 	}
 

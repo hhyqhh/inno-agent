@@ -1,4 +1,4 @@
-import { readJson, readJsonAsync, scheduleJsonWrite } from "../storage/file-store.js";
+import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
 import { collapseInnoSlashCommand } from "./inno-slash-commands.js";
 import type { SessionMessageSummary } from "./session-model.js";
 
@@ -17,21 +17,39 @@ export type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEnt
 
 interface AgentCommandCache {
 	dataDir: string;
+	revision: string;
 	metadata: SessionAgentCommandsMetadata;
 }
 
 let cache: AgentCommandCache | null = null;
 
 function read(dataDir: string): SessionAgentCommandsMetadata {
-	if (!cache || cache.dataDir !== dataDir) {
-		cache = { dataDir, metadata: readJson<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {}) };
+	const path = agentCommandsMetadataPath(dataDir);
+	const diskRev = getFileRevision(path);
+	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
+		cache = { dataDir, revision: diskRev, metadata: readJson<SessionAgentCommandsMetadata>(path, {}) };
 	}
 	return cache.metadata;
 }
 
-function write(dataDir: string, metadata: SessionAgentCommandsMetadata): void {
-	cache = { dataDir, metadata };
-	void scheduleJsonWrite(agentCommandsMetadataPath(dataDir), metadata);
+function mutateAgentCommands(
+	dataDir: string,
+	updater: (current: SessionAgentCommandsMetadata) => SessionAgentCommandsMetadata,
+): void {
+	const path = agentCommandsMetadataPath(dataDir);
+	const current = read(dataDir);
+	const next = updater(current);
+	cache = { dataDir, revision: cache?.revision ?? getFileRevision(path), metadata: next };
+	void scheduleJsonUpdate<SessionAgentCommandsMetadata>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }
 
 export function agentCommandsMetadataPath(dataDir: string): string {
@@ -48,17 +66,21 @@ export function recordSessionAgentCommand(
 	entry: SessionAgentCommandEntry,
 ): void {
 	if (!sessionId) return;
-	const metadata = { ...read(dataDir) };
-	metadata[sessionId] = [...(metadata[sessionId] ?? []), entry];
-	write(dataDir, metadata);
+	mutateAgentCommands(dataDir, (current) => ({
+		...current,
+		[sessionId]: [...(current[sessionId] ?? []), entry],
+	}));
 }
 
 export function clearSessionAgentCommands(dataDir: string, sessionId: string): void {
 	const metadata = read(dataDir);
 	if (!(sessionId in metadata)) return;
-	const next = { ...metadata };
-	delete next[sessionId];
-	write(dataDir, next);
+	mutateAgentCommands(dataDir, (current) => {
+		if (!(sessionId in current)) return current;
+		const next = { ...current };
+		delete next[sessionId];
+		return next;
+	});
 }
 
 /**
@@ -75,11 +97,13 @@ export function mergeSessionAgentCommands(
 }
 
 export async function loadSessionAgentCommandsAsync(dataDir: string): Promise<void> {
+	const path = agentCommandsMetadataPath(dataDir);
+	const diskRev = await getFileRevisionAsync(path);
 	// Share the existing owner/cache; a concurrent synchronous write wins over this read.
-	if (cache && cache.dataDir === dataDir) return;
-	const metadata = await readJsonAsync<SessionAgentCommandsMetadata>(agentCommandsMetadataPath(dataDir), {});
-	if (!cache || cache.dataDir !== dataDir) {
-		cache = { dataDir, metadata };
+	if (cache && cache.dataDir === dataDir && (hasPendingJsonWrite(path) || cache.revision === diskRev)) return;
+	const metadata = await readJsonAsync<SessionAgentCommandsMetadata>(path, {});
+	if (!hasPendingJsonWrite(path)) {
+		cache = { dataDir, revision: diskRev, metadata };
 	}
 }
 

@@ -155,4 +155,51 @@ describe("plugins routes", () => {
 		expect(await handlePluginsRoutes(makeReq({ enabled: true }), onRes.res, "PUT", "/api/plugins/office-engine", ctx)).toBe(true);
 		expect(JSON.parse(onRes.end.mock.calls[0][0]).plugin.restartRequired).toBe(false);
 	});
+
+	it("preserves concurrent config mutations while office-engine inspection is in flight", async () => {
+		let config = {
+			providers: {},
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+		} as InnoConfig;
+		let resolveInspect!: () => void;
+		const inspectGate = new Promise<void>((resolve) => { resolveInspect = resolve; });
+		vi.mocked(inspectOfficeEngine).mockImplementation(async () => {
+			await inspectGate;
+			return {
+				status: "available",
+				source: "configured",
+				path: "/opt/lo/soffice",
+				configuredPath: "/opt/lo/soffice",
+				version: "LibreOffice 26.8.3",
+				pythonAvailable: true,
+				platform: "darwin",
+			};
+		});
+
+		const ctx = {
+			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
+			getConfig: () => config,
+			setConfig: (next: InnoConfig) => { config = next; },
+			mutateConfig: async (updater: (cur: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => {
+				const draft = (await updater(config)) ?? config;
+				config = draft;
+				return config;
+			},
+			scheduleSkillsReload: vi.fn(),
+		};
+
+		const { res, writeHead } = makeRes();
+		const pending = handlePluginsRoutes(makeReq({ path: "/opt/lo/soffice" }), res, "PUT", "/api/plugins/office-engine", ctx);
+
+		// Yield so the route enters inspectOfficeEngine(), then simulate a concurrent settings update.
+		await Promise.resolve();
+		await Promise.resolve();
+		config = { ...config, ui: { ...config.ui!, theme: "dark" } };
+
+		resolveInspect();
+		expect(await pending).toBe(true);
+		expect(writeHead).toHaveBeenCalledWith(200, expect.anything());
+		expect(config.plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
+		expect(config.ui?.theme).toBe("dark");
+	});
 });

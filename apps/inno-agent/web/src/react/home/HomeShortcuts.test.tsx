@@ -261,7 +261,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("defines folder icon gradient tokens directly on .inno-home-folder-svg for portaled dialogs", async () => {
-		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
 		const folderSvg = homeCss.match(/\.inno-home-folder-svg\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(folderSvg).toContain("--inno-home-folder-top:");
 		expect(folderSvg).toContain("--inno-home-folder-bot:");
@@ -269,7 +269,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("lets wrapped workspace content and the recent session contribute to the card height", async () => {
-		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
 		const board = homeCss.match(/\.inno-home-board\s*\{([^}]*)\}/)?.[1];
 		const mainAction = homeCss.match(/\.inno-home-card \.inno-home-card-hit\s*\{([^}]*)\}/)?.[1];
 		const recentSession = homeCss.match(/\.inno-home-card-session-btn\s*\{([^}]*)\}/)?.[1];
@@ -280,7 +280,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("anchors shortcut controls inside the card top-right and gives titles the full row", async () => {
-		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
 		const controls = homeCss.match(/\.inno-home-card-menu\s*\{([^}]*)\}/)?.[1];
 		const title = homeCss.match(/\.inno-home-card-title\s*\{([^}]*)\}/)?.[1];
 
@@ -310,7 +310,7 @@ describe("chat welcome shortcuts", () => {
 
 		const { readAppCss } = await import("../../read-app-css.test-helper.js");
 		const appCss = await readAppCss();
-		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
 		const welcomeLayout = appCss.match(/\.inno-chat-welcome-layout\s*\{([^}]*)\}/)?.[1] ?? "";
 		const welcomeLayoutWithShortcuts = homeCss.match(/\.inno-chat-welcome-layout:has\(\.inno-home-shortcuts\)\s*\{([^}]*)\}/)?.[1] ?? "";
 		const board = homeCss.match(/\.inno-home-board\s*\{([^}]*)\}/)?.[1] ?? "";

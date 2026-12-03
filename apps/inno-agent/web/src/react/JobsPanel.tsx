@@ -35,7 +35,7 @@ import {
 	humanizeCron,
 	humanizeSchedule,
 	scheduleToCron,
-} from "../lib/schedule.js";
+} from "../utils/schedule.js";
 
 type JobsTab = "jobs" | "history";
 type JobFilter = "all" | "learning" | "reminder" | "paused";

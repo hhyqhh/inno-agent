@@ -666,6 +666,38 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		}
 	});
 
+	it("omits the Web channel badge on sidebar session cards while keeping non-web badges", () => {
+		const date = "2026-01-20T00:00:00.000Z";
+		sessionsStore.sessions = [
+			{ ...makeSession("web-chat", "Web Chat", date), workspaceId: "ws-1", origin: "web", channels: ["web"] },
+			{ ...makeSession("sched-chat", "Check-in Chat", date), workspaceId: "ws-1", origin: "scheduler", channels: ["scheduler"] },
+			{ ...makeSession("feishu-chat", "Feishu Chat", date), workspaceId: "ws-1", origin: "feishu", channels: ["feishu"] },
+		];
+		sessionsStore.currentSessionId = "web-chat";
+		workspaceStore.activeWorkspaceId = "ws-1";
+		workspacesStore.workspaces = [
+			{
+				id: "ws-1",
+				name: "Alpha",
+				relPath: "alpha",
+				isTemp: false,
+				sessionIds: ["web-chat", "sched-chat", "feishu-chat"],
+				createdAt: date,
+				updatedAt: date,
+			},
+		];
+
+		render(<Layout />);
+
+		const webCard = document.querySelector("[data-session-id='web-chat']");
+		const schedCard = document.querySelector("[data-session-id='sched-chat']");
+		const feishuCard = document.querySelector("[data-session-id='feishu-chat']");
+		expect(webCard).not.toBeNull();
+		expect(webCard?.querySelector(".inno-sidebar-channel-badge")).toBeNull();
+		expect(schedCard?.querySelector(".inno-sidebar-channel-badge")?.textContent).toBe("sidebar.channelScheduler");
+		expect(feishuCard?.querySelector(".inno-sidebar-channel-badge")?.textContent).toBe("Feishu");
+	});
+
 	it.each([false, true])("starts a temporary chat from its section (has existing chats: %s)", (hasChats) => {
 		const timestamp = "2026-01-20T00:00:00.000Z";
 		sessionsStore.sessions = hasChats ? [makeSession("temp-chat", "Temporary Chat", timestamp)] : [];

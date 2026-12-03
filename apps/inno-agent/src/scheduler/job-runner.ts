@@ -13,7 +13,7 @@ import {
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
-import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStore } from "../checkins/check-in-store.js";
+import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { registerJobExecutor } from "./scheduler-tools.js";
 
 export interface JobRunResult {
@@ -33,6 +33,12 @@ export interface JobExecutionOptions {
 	sessionPath?: string;
 	/** Forward model events to a caller-owned stream for live UI updates. */
 	onEvent?: StreamEventCallback;
+	/** Optional turn token propagated to pi-runner when streaming. */
+	turnToken?: string;
+	/** Invoked once the run actually acquires the pi-runner queue slot. */
+	onStart?: () => void | Promise<void>;
+	/** Invoked before the run releases the pi-runner queue slot. */
+	onFinish?: () => void | Promise<void>;
 	/** Explicit daily plan slot selected by the check-in UI. */
 	occurrenceId?: string;
 	/** Scheduled instant used to derive a daily plan slot. */
@@ -50,7 +56,7 @@ export async function executeJob(
 	jobStore: JobStore,
 	channelRegistry: ChannelRegistry,
 	trigger: JobRunTrigger = "manual",
-	checkInStore?: CheckInStore,
+	checkInStore?: CheckInStorePort,
 	options?: JobExecutionOptions,
 ): Promise<JobRunResult> {
 	const runId = `run_${randomUUID().slice(0, 8)}`;
@@ -127,13 +133,22 @@ export async function executeJob(
 		return { jobId: job.id, runId, success: true, output };
 	}
 
+	const streamLifecycle = options?.onEvent && (options.onStart || options.onFinish || options.turnToken)
+			? {
+				token: options.turnToken,
+				onStart: options.onStart,
+				onFinish: async () => { await options.onFinish?.(); },
+				onFinalizeFailure: async () => { await options.onFinish?.(); },
+			}
+			: undefined;
+
 	const output = job.taskType === "push_reminder"
 			? formatReminderOutput(job.prompt)
 			: isCheckInReminder
 				? formatCheckInReminderOutput(job.prompt)
 			: options?.sessionPath
 				? options.onEvent
-					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent)
+					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
 					: await runPromptInSession(options.sessionPath, job.prompt)
 				: await runPromptSerialized(job.prompt);
 		if (isReminderJob) {
@@ -387,7 +402,7 @@ async function skipCompletedScheduledOccurrence(
 }
 
 async function reconcileCheckIn(
-	checkInStore: CheckInStore | undefined,
+	checkInStore: CheckInStorePort | undefined,
 	occurrence: CheckInOccurrence | undefined,
 	runId: string,
 	status: "success" | "error" | "skipped",

@@ -1,11 +1,8 @@
 import { logger } from "../logger.js";
 import { CronExpressionParser } from "cron-parser";
+import { DEFAULT_SCHEDULER_TIMEZONE } from "../shared/scheduler-defaults.js";
 
-/**
- * Default timezone for scheduled jobs when neither the job nor the global
- * `scheduler.timezone` config specifies one.
- */
-export const DEFAULT_SCHEDULER_TIMEZONE = "Asia/Shanghai";
+export { DEFAULT_SCHEDULER_TIMEZONE };
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_OCCURRENCES_PER_DAY = 10_000;

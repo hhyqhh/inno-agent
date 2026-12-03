@@ -119,12 +119,21 @@ export class ILinkClient {
 		return headers;
 	}
 
-	private async post(endpoint: string, body: unknown, timeout = 15_000): Promise<Record<string, unknown>> {
+	private async post(
+		endpoint: string,
+		body: unknown,
+		timeout = 15_000,
+		externalSignal?: AbortSignal,
+	): Promise<Record<string, unknown>> {
+		const timeoutSignal = AbortSignal.timeout(timeout);
+		const signal = externalSignal
+			? AbortSignal.any([timeoutSignal, externalSignal])
+			: timeoutSignal;
 		const resp = await fetch(`${ILINK_API}/${endpoint}`, {
 			method: "POST",
 			headers: this.buildHeaders(),
 			body: JSON.stringify(body),
-			signal: AbortSignal.timeout(timeout),
+			signal,
 		});
 		if (!resp.ok) {
 			throw new Error(`iLink ${endpoint} HTTP ${resp.status}`);
@@ -163,7 +172,7 @@ export class ILinkClient {
 		logger.info({ botId: this.botId }, "[wechat] QR login confirmed");
 	}
 
-	async getUpdates(timeout = 30): Promise<ILinkMessage[]> {
+	async getUpdates(timeout = 30, signal?: AbortSignal): Promise<ILinkMessage[]> {
 		let resp: Record<string, unknown>;
 		try {
 			resp = await this.post(
@@ -173,9 +182,11 @@ export class ILinkClient {
 					base_info: { channel_version: VER },
 				},
 				(timeout + 5) * 1000,
+				signal,
 			);
 		} catch (err) {
-			if (err instanceof Error && err.name === "TimeoutError") return [];
+			if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return [];
+			if (signal?.aborted) return [];
 			throw err;
 		}
 

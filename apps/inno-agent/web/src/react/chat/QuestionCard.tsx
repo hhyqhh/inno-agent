@@ -47,8 +47,8 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 				</time>
 			) : null}
 			{completed ? (
-				<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none text-[var(--inno-accent)]">
-					<Check size={11} strokeWidth={2.5} aria-hidden="true" />
+				<span className="inline-flex items-center gap-1 text-[var(--inno-text-subtle)]">
+					<Check size={12} strokeWidth={2} aria-hidden="true" />
 					{t(restored ? "question.submitted" : "question.answered")}
 				</span>
 			) : cancelled ? (
@@ -60,7 +60,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 		</>
 	);
 	return (
-		<div className={embedded ? undefined : "inno-question-card @container w-full min-w-0 max-w-[28rem] rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)]"}>
+		<div className={embedded ? undefined : "inno-question-card @container w-full min-w-0 max-w-[28rem] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)]"}>
 			{isCollapsible && !open ? (
 				<Button
 					variant="ghost"
@@ -93,7 +93,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 					</div>
 				) : isCollapsible && onOpenChange ? (
 					<div
-						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-8 min-w-0 cursor-pointer items-center gap-2 border-b border-[var(--inno-border)] px-3 transition-colors hover:bg-[var(--inno-surface-muted)]"
+						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-10 min-w-0 cursor-pointer items-center gap-2 border-b border-[var(--inno-border)] px-4 py-1.5 transition-colors hover:bg-[var(--inno-surface-muted)]"
 						onClick={(event) => {
 							if (event.target instanceof Element && event.target.closest('[role="tab"]')) return;
 							onOpenChange(false);
@@ -102,6 +102,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 						<IconButton
 							size="compact"
 							variant="ghost"
+							shape="pill"
 							className="inno-question-collapse-icon shrink-0"
 							aria-expanded={true}
 							aria-controls={collapseId}
@@ -114,7 +115,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 							<ChevronRight size={14} className="rotate-90 transition-transform" aria-hidden="true" />
 						</IconButton>
 						<span className="min-w-0 truncate text-xs font-medium text-[var(--inno-text-muted)]">{questions[activeTab].header}</span>
-						<div className="ml-auto flex shrink-0 items-center gap-1.5 text-xs">
+						<div className="ml-auto flex shrink-0 items-center gap-2 text-xs">
 							{statusMeta}
 							{questions.length > 1 ? (
 								<Tabs
@@ -136,7 +137,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 						</div>
 					</div>
 				) : (
-					<div className="inno-question-card-header flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--inno-border)] px-3 py-2">
+					<div className="inno-question-card-header flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--inno-border)] px-4 py-2">
 						{questions.length > 1 ? (
 							<Tabs id={tabsId} value={String(activeTab)} onValueChange={(value) => onTabChange(Number(value))}
 								ariaLabel={t("question.questions")} className="min-w-0 flex-1"

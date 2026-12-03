@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { randomUUID } from "node:crypto";
-import { ensureDir, readJson, readJsonAsync, scheduleJsonWrite } from "../storage/file-store.js";
+import { ensureDir, getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -93,7 +93,9 @@ export class WorkspaceRegistry {
 	) {}
 
 	private registryCache: RegistryFile | null = null;
+	private registryRevision = "";
 	private sessionMapCache: SessionWorkspaceMap | null = null;
+	private sessionMapRevision = "";
 
 	private registryPath(): string {
 		return join(this.dataDir, "workspaces", "registry.json");
@@ -104,41 +106,89 @@ export class WorkspaceRegistry {
 	}
 
 	private loadRegistry(): RegistryFile {
-		if (!this.registryCache) {
-			this.registryCache = readJson<RegistryFile>(this.registryPath(), { workspaces: [] });
+		const path = this.registryPath();
+		const diskRev = getFileRevision(path);
+		if (!this.registryCache || (!hasPendingJsonWrite(path) && diskRev !== this.registryRevision)) {
+			this.registryCache = readJson<RegistryFile>(path, { workspaces: [] });
+			this.registryRevision = diskRev;
 		}
 		return this.registryCache;
 	}
 
-	private saveRegistry(reg: RegistryFile): void {
-		this.registryCache = reg;
-		void scheduleJsonWrite(this.registryPath(), reg);
+	private mutateRegistry(updater: (reg: RegistryFile) => RegistryFile): void {
+		const path = this.registryPath();
+		const current = this.loadRegistry();
+		const next = updater({
+			...current,
+			workspaces: current.workspaces.map((w) => ({ ...w })),
+		});
+		this.registryCache = next;
+		void scheduleJsonUpdate<RegistryFile>(
+			path,
+			{ workspaces: [] },
+			(disk) => updater({
+				...disk,
+				workspaces: (disk.workspaces ?? []).map((w) => ({ ...w })),
+			}),
+			(merged) => {
+				this.registryCache = merged;
+				this.registryRevision = getFileRevision(path);
+			},
+		);
 	}
 
 	private loadSessionMap(): SessionWorkspaceMap {
-		if (!this.sessionMapCache) {
-			this.sessionMapCache = readJson<SessionWorkspaceMap>(this.sessionMapPath(), {});
+		const path = this.sessionMapPath();
+		const diskRev = getFileRevision(path);
+		if (!this.sessionMapCache || (!hasPendingJsonWrite(path) && diskRev !== this.sessionMapRevision)) {
+			this.sessionMapCache = readJson<SessionWorkspaceMap>(path, {});
+			this.sessionMapRevision = diskRev;
 		}
 		return this.sessionMapCache;
 	}
 
-	private saveSessionMap(map: SessionWorkspaceMap): void {
-		this.sessionMapCache = map;
-		void scheduleJsonWrite(this.sessionMapPath(), map);
+	private mutateSessionMap(updater: (map: SessionWorkspaceMap) => SessionWorkspaceMap): void {
+		const path = this.sessionMapPath();
+		const current = this.loadSessionMap();
+		const next = updater({ ...current });
+		this.sessionMapCache = next;
+		void scheduleJsonUpdate<SessionWorkspaceMap>(
+			path,
+			{},
+			(disk) => updater({ ...disk }),
+			(merged) => {
+				this.sessionMapCache = merged;
+				this.sessionMapRevision = getFileRevision(path);
+			},
+		);
 	}
 
 	private async loadRegistryAsync(): Promise<RegistryFile> {
-		if (this.registryCache) return this.registryCache;
-		const loaded = await readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] });
-		this.registryCache ??= loaded;
-		return this.registryCache;
+		const path = this.registryPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (this.registryCache && (hasPendingJsonWrite(path) || this.registryRevision === diskRev)) {
+			return this.registryCache;
+		}
+		const loaded = await readJsonAsync<RegistryFile>(path, { workspaces: [] });
+		if (!hasPendingJsonWrite(path)) {
+			this.registryCache = loaded;
+			this.registryRevision = diskRev;
+		}
+		return this.registryCache ?? loaded;
 	}
 
 	private async loadSessionMapAsync(): Promise<SessionWorkspaceMap> {
-		if (this.sessionMapCache) return this.sessionMapCache;
-		const loaded = await readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {});
-		this.sessionMapCache ??= loaded;
-		return this.sessionMapCache;
+		const path = this.sessionMapPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (this.sessionMapCache && (hasPendingJsonWrite(path) || this.sessionMapRevision === diskRev)) {
+			return this.sessionMapCache;
+		}
+		const loaded = await readJsonAsync<SessionWorkspaceMap>(path, {});
+		if (!hasPendingJsonWrite(path)) {
+			this.sessionMapCache = loaded;
+			this.sessionMapRevision = diskRev;
+		}
+		return this.sessionMapCache ?? loaded;
 	}
 
 	/** Ensure the shared tmp workspace exists; preserve a legacy default if present. */
@@ -177,7 +227,26 @@ export class WorkspaceRegistry {
 			changed = true;
 		}
 
-		if (changed) this.saveRegistry(reg);
+		if (changed) {
+			const hasDefault = defaultIdx >= 0;
+			const tmpMeta = reg.workspaces.find((w) => w.id === TEMP_WORKSPACE_ID)!;
+			this.mutateRegistry((disk) => {
+				const workspaces = [...disk.workspaces];
+				if (hasDefault) {
+					const idx = workspaces.findIndex((w) => w.id === DEFAULT_WORKSPACE_ID);
+					if (idx >= 0) {
+						const d = { ...workspaces[idx] };
+						if (d.name === "公共空间") d.name = "默认工作区";
+						if (d.relPath !== DEFAULT_WORKSPACE_REL_PATH) d.relPath = DEFAULT_WORKSPACE_REL_PATH;
+						workspaces[idx] = d;
+					}
+				}
+				if (!workspaces.some((w) => w.id === TEMP_WORKSPACE_ID)) {
+					workspaces.push({ ...tmpMeta });
+				}
+				return { ...disk, workspaces };
+			});
+		}
 	}
 
 	/**
@@ -256,10 +325,12 @@ export class WorkspaceRegistry {
 		if (input.isTemp) {
 			const existing = reg.workspaces.find((w) => w.id === TEMP_WORKSPACE_ID);
 			if (existing) {
-				existing.updatedAt = now;
-				this.saveRegistry(reg);
+				this.mutateRegistry((disk) => ({
+					...disk,
+					workspaces: disk.workspaces.map((w) => (w.id === TEMP_WORKSPACE_ID ? { ...w, updatedAt: now } : w)),
+				}));
 				ensureDir(join(this.workspaceDir, existing.relPath));
-				return existing;
+				return this.getWorkspace(TEMP_WORKSPACE_ID) ?? { ...existing, updatedAt: now };
 			}
 			// Fallback: bootstrap was skipped. Create the shared tmp entry now.
 			const tmp: WorkspaceMeta = {
@@ -270,8 +341,12 @@ export class WorkspaceRegistry {
 				updatedAt: now,
 				isTemp: true,
 			};
-			reg.workspaces.push(tmp);
-			this.saveRegistry(reg);
+			this.mutateRegistry((disk) => ({
+				...disk,
+				workspaces: disk.workspaces.some((w) => w.id === TEMP_WORKSPACE_ID)
+					? disk.workspaces
+					: [...disk.workspaces, tmp],
+			}));
 			ensureDir(join(this.workspaceDir, tmp.relPath));
 			return tmp;
 		}
@@ -298,8 +373,10 @@ export class WorkspaceRegistry {
 			updatedAt: now,
 			isTemp: false,
 		};
-		reg.workspaces.push(ws);
-		this.saveRegistry(reg);
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.some((w) => w.id === ws.id) ? disk.workspaces : [...disk.workspaces, ws],
+		}));
 		return ws;
 	}
 
@@ -322,8 +399,11 @@ export class WorkspaceRegistry {
 				updatedAt: now,
 				isTemp: false,
 			};
-			reg.workspaces.push(ws);
-			this.saveRegistry(reg);
+			const createdWs = ws;
+			this.mutateRegistry((disk) => ({
+				...disk,
+				workspaces: disk.workspaces.some((w) => w.id === id) ? disk.workspaces : [...disk.workspaces, createdWs],
+			}));
 		}
 		ensureDir(join(this.workspaceDir, ws.relPath));
 		return ws;
@@ -343,10 +423,12 @@ export class WorkspaceRegistry {
 		const now = new Date().toISOString();
 		let ws = reg.workspaces.find((w) => w.id === id);
 		if (ws) {
-			ws.updatedAt = now;
-			this.saveRegistry(reg);
+			this.mutateRegistry((disk) => ({
+				...disk,
+				workspaces: disk.workspaces.map((w) => (w.id === id ? { ...w, updatedAt: now } : w)),
+			}));
 			ensureDir(join(this.workspaceDir, ws.relPath));
-			return { ws, created: false };
+			return { ws: this.getWorkspace(id) ?? { ...ws, updatedAt: now }, created: false };
 		}
 		ws = {
 			id,
@@ -356,8 +438,11 @@ export class WorkspaceRegistry {
 			updatedAt: now,
 			isTemp: false,
 		};
-		reg.workspaces.push(ws);
-		this.saveRegistry(reg);
+		const createdWs = ws;
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.some((w) => w.id === id) ? disk.workspaces : [...disk.workspaces, createdWs],
+		}));
 		ensureDir(join(this.workspaceDir, ws.relPath));
 		return { ws, created: true };
 	}
@@ -371,21 +456,21 @@ export class WorkspaceRegistry {
 		const reg = this.loadRegistry();
 		if (reg.migratedUnboundToDefault) return;
 		if (!reg.workspaces.some((w) => w.id === targetWorkspaceId)) {
-			reg.migratedUnboundToDefault = true;
-			this.saveRegistry(reg);
+			this.mutateRegistry((disk) => ({ ...disk, migratedUnboundToDefault: true }));
 			return;
 		}
 		const map = this.loadSessionMap();
-		let changed = false;
-		for (const sid of sessionIds) {
-			if (!(sid in map)) {
-				map[sid] = targetWorkspaceId;
-				changed = true;
-			}
+		const toBind = sessionIds.filter((sid) => !(sid in map));
+		if (toBind.length > 0) {
+			this.mutateSessionMap((disk) => {
+				const next = { ...disk };
+				for (const sid of toBind) {
+					if (!(sid in next)) next[sid] = targetWorkspaceId;
+				}
+				return next;
+			});
 		}
-		if (changed) this.saveSessionMap(map);
-		reg.migratedUnboundToDefault = true;
-		this.saveRegistry(reg);
+		this.mutateRegistry((disk) => ({ ...disk, migratedUnboundToDefault: true }));
 	}
 
 	renameWorkspace(id: string, name: string): WorkspaceMeta | null {
@@ -396,11 +481,18 @@ export class WorkspaceRegistry {
 		const reg = this.loadRegistry();
 		const ws = reg.workspaces.find((w) => w.id === id);
 		if (!ws) return null;
-		Object.assign(ws, this.validateConfiguration(reg, input, ws));
-		ws.name = input.name?.trim() || ws.name;
-		ws.updatedAt = new Date().toISOString();
-		this.saveRegistry(reg);
-		return ws;
+		const validated = this.validateConfiguration(reg, input, ws);
+		const trimmedName = input.name?.trim();
+		const updatedAt = new Date().toISOString();
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.map((w) =>
+				w.id === id
+					? { ...w, ...validated, name: trimmedName || w.name, updatedAt }
+					: w,
+			),
+		}));
+		return this.getWorkspace(id);
 	}
 
 	private validateConfiguration(reg: RegistryFile, input: WorkspaceConfiguration, current?: WorkspaceMeta): WorkspaceConfiguration {
@@ -474,25 +566,28 @@ export class WorkspaceRegistry {
 		const index = reg.workspaces.findIndex((w) => w.id === id);
 		if (index < 0) return false;
 		const ws = reg.workspaces[index];
-		reg.workspaces.splice(index, 1);
-		// Remove dangling linkedWorkspaceIds references from remaining workspaces.
-		for (const other of reg.workspaces) {
-			if (other.linkedWorkspaceIds?.includes(id)) {
-				other.linkedWorkspaceIds = other.linkedWorkspaceIds.filter((linkedId) => linkedId !== id);
-			}
-		}
-		this.saveRegistry(reg);
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces
+				.filter((w) => w.id !== id)
+				.map((other) => (
+					other.linkedWorkspaceIds?.includes(id)
+						? { ...other, linkedWorkspaceIds: other.linkedWorkspaceIds.filter((linkedId) => linkedId !== id) }
+						: other
+				)),
+		}));
 
 		// Unbind all sessions pointing to this workspace.
 		const map = this.loadSessionMap();
-		let changed = false;
-		for (const sessionId of Object.keys(map)) {
-			if (map[sessionId] === id) {
-				delete map[sessionId];
-				changed = true;
-			}
+		if (Object.values(map).includes(id)) {
+			this.mutateSessionMap((disk) => {
+				const next = { ...disk };
+				for (const sessionId of Object.keys(next)) {
+					if (next[sessionId] === id) delete next[sessionId];
+				}
+				return next;
+			});
 		}
-		if (changed) this.saveSessionMap(map);
 
 		if (options.removeFiles) {
 			const absDir = join(this.workspaceDir, ws.relPath);
@@ -506,10 +601,12 @@ export class WorkspaceRegistry {
 	/** Touch updatedAt for ordering. */
 	touchWorkspace(id: string): void {
 		const reg = this.loadRegistry();
-		const ws = reg.workspaces.find((w) => w.id === id);
-		if (!ws) return;
-		ws.updatedAt = new Date().toISOString();
-		this.saveRegistry(reg);
+		if (!reg.workspaces.some((w) => w.id === id)) return;
+		const updatedAt = new Date().toISOString();
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.map((w) => (w.id === id ? { ...w, updatedAt } : w)),
+		}));
 	}
 
 	// ---- Session ↔ Workspace mapping ----
@@ -527,9 +624,7 @@ export class WorkspaceRegistry {
 
 	bindSession(sessionId: string, workspaceId: string): boolean {
 		if (!this.getWorkspace(workspaceId)) return false;
-		const map = this.loadSessionMap();
-		map[sessionId] = workspaceId;
-		this.saveSessionMap(map);
+		this.mutateSessionMap((disk) => ({ ...disk, [sessionId]: workspaceId }));
 		this.touchWorkspace(workspaceId);
 		return true;
 	}
@@ -537,8 +632,12 @@ export class WorkspaceRegistry {
 	unbindSession(sessionId: string): void {
 		const map = this.loadSessionMap();
 		if (sessionId in map) {
-			delete map[sessionId];
-			this.saveSessionMap(map);
+			this.mutateSessionMap((disk) => {
+				if (!(sessionId in disk)) return disk;
+				const next = { ...disk };
+				delete next[sessionId];
+				return next;
+			});
 		}
 	}
 

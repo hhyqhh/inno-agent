@@ -11,7 +11,7 @@ import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import { validateCron } from "./cron-utils.js";
-import { isLearningJob, type CheckInStore } from "../checkins/check-in-store.js";
+import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
 
 export interface ScheduledJobRunOutcome {
 	jobId: string;
@@ -27,7 +27,7 @@ export type ScheduledJobExecutor = (
 	jobStore: JobStore,
 	channelRegistry: ChannelRegistry,
 	trigger: "scheduled" | "manual" | "api",
-	checkInStore?: CheckInStore,
+	checkInStore?: CheckInStorePort,
 	options?: { occurrenceId?: string },
 ) => Promise<ScheduledJobRunOutcome>;
 
@@ -60,7 +60,7 @@ export function registerDeferredRunHooks(hooks: DeferredRunHooks): void {
  * Create scheduler tools that allow the agent to manage scheduled jobs.
  * Works in both CLI and server contexts.
  */
-export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStore): ToolDefinition[] {
+export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStorePort): ToolDefinition[] {
 	const createJobTool = defineTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",

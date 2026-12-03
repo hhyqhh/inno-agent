@@ -205,11 +205,31 @@
 }
 
 :where(.inno-ui-radio) {
-	width: 14px;
-	height: 14px;
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-grid;
+	place-content: center;
+	width: 15px;
+	height: 15px;
 	flex: 0 0 auto;
-	accent-color: var(--inno-accent);
+	border: 1px solid var(--inno-border-strong);
+	border-radius: 999px;
+	background-color: var(--inno-surface);
 	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-radio:hover:not(:disabled):not(:checked) {
+	border-color: var(--inno-text-subtle);
+}
+
+.inno-ui-radio:checked {
+	border-color: var(--inno-accent);
+	background-color: var(--inno-accent);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='2.5' fill='%23ffffff'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
 }
 
 .inno-ui-radio:focus-visible {

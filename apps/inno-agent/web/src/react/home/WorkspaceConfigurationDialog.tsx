@@ -8,9 +8,8 @@ import { listSkillLibrary, listSkills } from "../../api/skills.js";
 import type { SkillInfo } from "../../types/skills.js";
 import { skillsStore } from "../../stores/skills-store.js";
 import { workspacesStore } from "../../stores/workspaces-store.js";
-import { WorkingLogo } from "../chat/WorkingLogo.js";
+import { WorkingLogo } from "../ui/index.js";
 import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner, Textarea, Tooltip, useScrollEdgeFade } from "../ui/index.js";
-import "./home.css";
 
 type Page = "describe" | "manual" | "loading" | "review";
 type SkillFilter = "all" | "recommended" | "ready" | "library";

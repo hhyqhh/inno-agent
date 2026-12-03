@@ -5,7 +5,7 @@ import { requiresCheckIn, type ScheduledJob, type TaskType } from "../../types/j
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { Button, Checkbox, Dialog, IconButton, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Textarea, useScrollEdgeFade } from "../ui/index.js";
 import { ScheduleEditor } from "./ScheduleEditor.js";
-import { scheduleToCron, type Frequency, type ScheduleSpec } from "../../lib/schedule.js";
+import { scheduleToCron, type Frequency, type ScheduleSpec } from "../../utils/schedule.js";
 
 const DEFAULT_WORKSPACE_SENTINEL = "__default__";
 

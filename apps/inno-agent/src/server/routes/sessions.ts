@@ -1,6 +1,5 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync, rmSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
 import {
@@ -31,20 +30,20 @@ import {
 	upsertShowcaseIndex,
 	type CaseSpec,
 } from "../../showcase/case-exporter.js";
-import { readJson, scheduleJsonWrite, writeJson } from "../../storage/file-store.js";
+import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../../storage/file-store.js";
 import {
 	invalidateSessionSummaryCache,
 	type CachedSessionSummary,
-} from "../session-parser.js";
+} from "../../shared/session-parser.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	clearSessionAttachments,
 	mergeSessionAttachments,
 } from "../attachments-store.js";
-import { clearSessionAgentCommands } from "../agent-command-store.js";
+import { clearSessionAgentCommands } from "../../shared/agent-command-store.js";
 import { clearSessionTraces, mergeSessionTraces } from "../trace-store.js";
 import { clearSessionBtw } from "../btw-store.js";
-import { contentDispositionAttachment } from "../file-helpers.js";
+import { contentDispositionAttachment } from "../../utils/file-helpers.js";
 import { clearWorkspaceActivity } from "../workspace-activity-store.js";
 import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
 import {
@@ -59,7 +58,7 @@ import {
 	type SessionSummary,
 	type SessionTopicMetadata,
 	type UpdateSessionQuestionMetadata,
-} from "../session-model.js";
+} from "../../shared/session-model.js";
 
 /**
  * Server-owned dependencies the sessions routes touch. Most of these are
@@ -110,24 +109,47 @@ function sessionArchiveMetadataPath(dataDir: string): string {
 
 interface ArchiveMetadataCache {
 	dataDir: string;
+	revision: string;
 	metadata: Record<string, boolean>;
 }
 
 let archiveMetadataCache: ArchiveMetadataCache | null = null;
 
 function readSessionArchiveMetadata(dataDir: string): Record<string, boolean> {
-	if (!archiveMetadataCache || archiveMetadataCache.dataDir !== dataDir) {
+	const path = sessionArchiveMetadataPath(dataDir);
+	const diskRev = getFileRevision(path);
+	if (!archiveMetadataCache || archiveMetadataCache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== archiveMetadataCache.revision)) {
 		archiveMetadataCache = {
 			dataDir,
-			metadata: readJson<Record<string, boolean>>(sessionArchiveMetadataPath(dataDir), {}),
+			revision: diskRev,
+			metadata: readJson<Record<string, boolean>>(path, {}),
 		};
 	}
 	return archiveMetadataCache.metadata;
 }
 
-function writeSessionArchiveMetadata(dataDir: string, metadata: Record<string, boolean>): void {
-	archiveMetadataCache = { dataDir, metadata };
-	void scheduleJsonWrite(sessionArchiveMetadataPath(dataDir), metadata);
+function mutateSessionArchiveMetadata(
+	dataDir: string,
+	updater: (current: Record<string, boolean>) => Record<string, boolean>,
+): void {
+	const path = sessionArchiveMetadataPath(dataDir);
+	const current = readSessionArchiveMetadata(dataDir);
+	const next = updater(current);
+	archiveMetadataCache = {
+		dataDir,
+		revision: archiveMetadataCache?.revision ?? getFileRevision(path),
+		metadata: next,
+	};
+	void scheduleJsonUpdate<Record<string, boolean>>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			if (archiveMetadataCache?.dataDir === dataDir) {
+				archiveMetadataCache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }
 
 async function fileExistsAsync(filePath: string): Promise<boolean> {
@@ -379,7 +401,7 @@ export async function handleSessionsRoutes(
 		const id = contextMatch.id;
 		res.setHeader("Cache-Control", "no-store");
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), id);
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -454,7 +476,7 @@ export async function handleSessionsRoutes(
 	const exportSessionMatch = matchRoute("GET", method, url, "/api/sessions/:id/export.md");
 	if (exportSessionMatch) {
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), decodeURIComponent(exportSessionMatch.id));
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -485,7 +507,7 @@ export async function handleSessionsRoutes(
 	if (showcaseExportMatch) {
 		const sessionsDir = join(dataDir, "sessions");
 		const sessionPath = sessionFileFromId(sessionsDir, decodeURIComponent(showcaseExportMatch.id));
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -576,7 +598,7 @@ export async function handleSessionsRoutes(
 	if (updateSessionMatch) {
 		const id = decodeURIComponent(updateSessionMatch.id);
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), id);
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -603,7 +625,7 @@ export async function handleSessionsRoutes(
 	const branchBeforeMessageMatch = matchRoute("POST", method, url, "/api/sessions/:id/branch-before-message");
 	if (branchBeforeMessageMatch) {
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), decodeURIComponent(branchBeforeMessageMatch.id));
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -655,7 +677,7 @@ export async function handleSessionsRoutes(
 	if (generateSessionTopicMatch) {
 		const id = decodeURIComponent(generateSessionTopicMatch.id);
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), id);
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -677,7 +699,7 @@ export async function handleSessionsRoutes(
 	const activateSessionMatch = matchRoute("POST", method, url, "/api/sessions/:id/activate");
 	if (activateSessionMatch) {
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), decodeURIComponent(activateSessionMatch.id));
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -787,12 +809,12 @@ export async function handleSessionsRoutes(
 	const deleteSessionMatch = matchRoute("DELETE", method, url, "/api/sessions/:id");
 	if (deleteSessionMatch) {
 		const id = decodeURIComponent(deleteSessionMatch.id);
-		if (streamRegistry.getActiveForSession(id)) {
+		if (streamRegistry.hasActiveSessionWork(id)) {
 			json(res, 409, { error: "Cannot delete a session with an active chat turn" });
 			return true;
 		}
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), id);
-		if (!sessionPath || !existsSync(sessionPath)) {
+		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -811,33 +833,38 @@ export async function handleSessionsRoutes(
 		const boundWorkspaceId = workspaceRegistry.getSessionWorkspaceId(sessionId);
 		const shouldDropTempWorkspace = workspaceRegistry.isOnlyTempSessionOwner(sessionId, boundWorkspaceId);
 
-		rmSync(sessionPath, { force: true });
+		await rm(sessionPath, { force: true });
 		invalidateSessionSummaryCache(sessionPath);
-		// Clean sidecar metadata.
+		// Clean sidecar metadata via serialized async updaters (no sync writeJson fallback).
 		try {
 			if (deleteSessionTopic) {
 				deleteSessionTopic(sessionId);
 			} else {
-				const topicMeta = readSessionTopicMetadata();
-				if (topicMeta[sessionId]) {
-					delete topicMeta[sessionId];
-					writeJson(sessionTopicMetadataPath(), topicMeta);
-				}
+				void scheduleJsonUpdate<SessionTopicMetadata>(sessionTopicMetadataPath(), {}, (disk) => {
+					if (!(sessionId in disk)) return disk;
+					const next = { ...disk };
+					delete next[sessionId];
+					return next;
+				});
 			}
 			if (deleteSessionChannel) {
 				deleteSessionChannel(sessionId);
 			} else {
-				const channelMeta = readSessionChannelMetadata();
-				if (channelMeta[sessionId]) {
-					delete channelMeta[sessionId];
-					writeJson(sessionChannelMetadataPath(), channelMeta);
-				}
+				void scheduleJsonUpdate<SessionChannelMetadata>(sessionChannelMetadataPath(), {}, (disk) => {
+					if (!(sessionId in disk)) return disk;
+					const next = { ...disk };
+					delete next[sessionId];
+					return next;
+				});
 			}
 			const archiveMeta = readSessionArchiveMetadata(dataDir);
 			if (archiveMeta[sessionId]) {
-				const nextArchiveMeta = { ...archiveMeta };
-				delete nextArchiveMeta[sessionId];
-				writeSessionArchiveMetadata(dataDir, nextArchiveMeta);
+				mutateSessionArchiveMetadata(dataDir, (current) => {
+					if (!(sessionId in current)) return current;
+					const next = { ...current };
+					delete next[sessionId];
+					return next;
+				});
 			}
 			await updateSessionQuestionMetadata((questionMeta) => {
 				if (!questionMeta[sessionId]) return questionMeta;
@@ -865,8 +892,7 @@ export async function handleSessionsRoutes(
 	const archiveMatch = matchRoute("POST", method, url, "/api/sessions/:id/archive");
 	if (archiveMatch) {
 		const id = decodeURIComponent(archiveMatch.id);
-		const archiveMeta = { ...readSessionArchiveMetadata(dataDir), [id]: true };
-		writeSessionArchiveMetadata(dataDir, archiveMeta);
+		mutateSessionArchiveMetadata(dataDir, (current) => ({ ...current, [id]: true }));
 		json(res, 200, { id, archived: true });
 		return true;
 	}
@@ -874,9 +900,12 @@ export async function handleSessionsRoutes(
 	const unarchiveMatch = matchRoute("POST", method, url, "/api/sessions/:id/unarchive");
 	if (unarchiveMatch) {
 		const id = decodeURIComponent(unarchiveMatch.id);
-		const archiveMeta = { ...readSessionArchiveMetadata(dataDir) };
-		delete archiveMeta[id];
-		writeSessionArchiveMetadata(dataDir, archiveMeta);
+		mutateSessionArchiveMetadata(dataDir, (current) => {
+			if (!(id in current)) return current;
+			const next = { ...current };
+			delete next[id];
+			return next;
+		});
 		json(res, 200, { id, archived: false });
 		return true;
 	}

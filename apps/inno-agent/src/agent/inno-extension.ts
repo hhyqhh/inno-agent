@@ -9,14 +9,12 @@ import {
 	type ExtensionAPI,
 	type ExtensionFactory,
 	type Skill,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { isComputerUseEnabled, isSmartCompactEnabled, saveConfig, setDefaultModel } from "../config.js";
+import { isComputerUseEnabled, isSmartCompactEnabled, setDefaultModel, updateConfigAsync } from "../config.js";
 import { createLearnerTools } from "../memory/learner/learner-tools.js";
 import { isProfileEmpty, loadProfile, loadRecentEvents } from "../memory/learner/profile-store.js";
 import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
-import { JobStore } from "../scheduler/job-store.js";
-import { CheckInStore } from "../checkins/check-in-store.js";
-import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
 import { createChannelTools } from "../channels/channel-tools.js";
 import { createL2Tools } from "../memory/l2/l2-tools.js";
 import { getL2Memory } from "../memory/l2/l2-memory.js";
@@ -82,14 +80,18 @@ export {
 export interface InnoExtensionDeps {
 	workspaceRegistry?: WorkspaceRegistry;
 	runRecordStore?: RunRecordStore;
-	/** Shared server-owned stores so agent tools share locks and state with HTTP/scheduler. */
-	jobStore?: JobStore;
-	checkInStore?: CheckInStore;
+	/** Additional host-provided tools (e.g. scheduler tools) injected by entrypoints so `agent/` never imports `scheduler/`. */
+	extraTools?: ToolDefinition[];
 	getCurrentSessionId?: () => string;
 	/** Tag the active session as having interacted with a channel (file send, etc.). */
 	recordChannelInteraction?: (channel: ChannelName) => void;
 	/** Queue a resource reload after a generated skill is saved (server mode). */
 	onSkillsChanged?: () => void;
+	/**
+	 * Server-owned single writer for persisting model_select changes so the
+	 * extension never bypasses the server's serialized config state.
+	 */
+	persistDefaultModel?: (provider: string, model: string) => Promise<void> | void;
 }
 
 /** File name for per-workspace agent context, loaded into the prompt each turn. */
@@ -357,7 +359,17 @@ export function createInnoExtension(
 			const cfg = configHolder.current;
 			if (!cfg.providers[event.model.provider]) return;
 			try {
-				configHolder.current = saveConfig(paths.configPath, setDefaultModel(cfg, event.model.provider, event.model.id));
+				if (deps?.persistDefaultModel) {
+					await deps.persistDefaultModel(event.model.provider, event.model.id);
+				} else {
+					// CLI mode (no server owner): use locked read-modify-write so a
+					// concurrently running server's config edits are never clobbered.
+					configHolder.current = await updateConfigAsync(
+						paths.configPath,
+						(latest) => setDefaultModel(latest, event.model.provider, event.model.id),
+						cfg,
+					);
+				}
 			} catch (err) {
 				// The selected model may be a runtime-only model; leave persisted config unchanged.
 				logger.warn({ err, provider: event.model.provider, modelId: event.model.id }, "model_select: failed to persist default model to config");
@@ -414,12 +426,8 @@ export function createInnoExtension(
 			},
 		});
 
-		// 3. Register scheduler tools (reuse server-owned stores when provided so
-		// claims, deferred-run locks and job mutation chains stay unified).
-		const jobStore = deps?.jobStore ?? new JobStore(paths.jobsDir, configHolder.current.scheduler?.timezone);
-		const checkInStore = deps?.checkInStore ?? new CheckInStore(paths.dataDir, configHolder.current.scheduler?.timezone, jobStore);
-		const schedulerTools = createSchedulerTools(jobStore, channelRegistry, checkInStore);
-		for (const tool of schedulerTools) {
+		// 3. Register host-injected extra tools (e.g. scheduler tools wired by server/CLI).
+		for (const tool of deps?.extraTools ?? []) {
 			pi.registerTool(tool);
 		}
 

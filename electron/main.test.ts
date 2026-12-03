@@ -104,6 +104,12 @@ describe("desktop search IPC", () => {
 		expect(await openPath({ sender: main.webContents, senderFrame: mainFrame }, "/tmp/report.pdf")).toBe("");
 		expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith("/tmp/report.pdf");
 
+		// Unified isTrustedMainFrame guard also blocks subframes on theme and window expansion IPCs.
+		const subframe = { url: "http://localhost:3000/iframe" };
+		expect(await mocks.handlers.get("inno-set-theme-preference")!({ sender: main.webContents, senderFrame: subframe }, "dark")).toBeNull();
+		expect(await mocks.handlers.get("inno-expand-window-width")!({ sender: main.webContents, senderFrame: subframe }, { side: "right", additionalWidth: 100 })).toBe(false);
+		expect(await mocks.handlers.get("inno-window-width-capacity")!({ sender: main.webContents, senderFrame: subframe }, "right")).toBe(0);
+
 		// Foreign navigations are prevented while local origin navigations pass.
 		const foreignNav = { preventDefault: vi.fn() };
 		main.webContents.emit("will-navigate", foreignNav, "https://evil.example/phish");

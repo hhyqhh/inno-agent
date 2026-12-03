@@ -74,4 +74,21 @@ describe("WorkspaceRegistry linked workspaces", () => {
 		expect(reloaded.getSessionWorkspaceId("s-cache.jsonl")).toBe(ws.id);
 		expect(reloaded.getWorkspace(ws.id)?.name).toBe("物理实验");
 	});
+
+	it("preserves concurrent updates across separate WorkspaceRegistry instances and reloads external writes", async () => {
+		await flushAllJsonWrites();
+		const peer = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
+		const wsA = registry.createWorkspace({ name: "进程A空间" });
+		const wsB = peer.createWorkspace({ name: "进程B空间" });
+		registry.bindSession("s-a.jsonl", wsA.id);
+		peer.bindSession("s-b.jsonl", wsB.id);
+
+		await flushAllJsonWrites();
+
+		// Both registries must see both workspaces and both session bindings via revision invalidation.
+		expect(registry.getWorkspace(wsB.id)?.name).toBe("进程B空间");
+		expect(peer.getWorkspace(wsA.id)?.name).toBe("进程A空间");
+		expect(registry.getSessionWorkspaceId("s-b.jsonl")).toBe(wsB.id);
+		expect(peer.getSessionWorkspaceId("s-a.jsonl")).toBe(wsA.id);
+	});
 });

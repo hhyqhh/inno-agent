@@ -6,6 +6,7 @@ import { feishuRegistrationBegin, feishuRegistrationPoll } from "../../channels/
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
 import type { ChannelName } from "../../channels/types.js";
 import { WeChatChannel } from "../../channels/wechat/wechat-channel.js";
+import { syncConfig } from "../../agent/pi-runner.js";
 import { saveConfig, type InnoConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
@@ -21,6 +22,8 @@ export interface ChannelsRouteContext {
 	configPath: string;
 	getConfig: () => InnoConfig;
 	setConfig: (config: InnoConfig) => void;
+	/** Serialized multi-process safe config mutator owned by server.ts. */
+	mutateConfig?: (updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => Promise<InnoConfig>;
 	getDispatcher: () => PersonalChannelDispatcher | null;
 	getBridgeToken: () => string | undefined;
 	reloadFeishuChannel: () => Promise<void>;
@@ -159,16 +162,27 @@ export async function handleChannelsRoutes(
 		try {
 			const result = await feishuRegistrationPoll(deviceCode);
 			if (result.status === "confirmed" && result.appId && result.appSecret) {
-				// Save credentials to config and start channel
-				const config = ctx.getConfig();
-				config.feishu = { appId: result.appId, appSecret: result.appSecret };
-				if (!config.channels) config.channels = {};
-				config.channels.feishu = {
-					enabled: true,
-					personalOnly: true,
-					allowedUserIds: result.openId ? [result.openId] : [],
-				};
-				ctx.setConfig(saveConfig(ctx.configPath, config));
+				// Save credentials via the single serialized config writer so
+				// configHolder and concurrent edits stay in sync.
+				const applyFeishu = (current: InnoConfig): InnoConfig => ({
+					...current,
+					feishu: { appId: result.appId!, appSecret: result.appSecret! },
+					channels: {
+						...current.channels,
+						feishu: {
+							enabled: true,
+							personalOnly: true,
+							allowedUserIds: result.openId ? [result.openId] : [],
+						},
+					},
+				});
+				if (ctx.mutateConfig) {
+					await ctx.mutateConfig(applyFeishu);
+				} else {
+					const saved = saveConfig(ctx.configPath, applyFeishu(ctx.getConfig()));
+					ctx.setConfig(saved);
+					syncConfig(saved);
+				}
 				await ctx.reloadFeishuChannel();
 			}
 			json(res, 200, { status: result.status });

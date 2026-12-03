@@ -14,7 +14,6 @@ import { useStoreSnapshot } from "../hooks.js";
 import { Button, Dialog, IconButton, Input, MenuOption, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Tooltip, useScrollEdgeFade } from "../ui/index.js";
 import { panelDragSensors } from "../ui/PanelDrag.js";
 import { moveShortcut } from "./shortcut-layout.js";
-import "./home.css";
 
 const reminderPrefix = "reminder:";
 const workspacePrefix = "workspace:";

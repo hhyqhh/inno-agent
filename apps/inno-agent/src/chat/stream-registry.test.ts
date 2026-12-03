@@ -228,3 +228,31 @@ describe("StreamRegistry history bounds", () => {
 		expect(tailReplay.join("").length).toBe(150);
 	});
 });
+
+describe("StreamRegistry external session runs", () => {
+	it("reserves sessions for external runs, blocks conflicting turns, and requires matching runId to release", () => {
+		const registry = new StreamRegistry();
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-1")).toBe(true);
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+		// Second external run or chat turn on the same session must be rejected.
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-2")).toBe(false);
+		expect(() => create(registry, "job-sess.jsonl")).toThrow(/active_turn_exists/);
+
+		// Mismatched runId cannot release another holder's reservation.
+		registry.releaseSessionRun("job-sess.jsonl", "wrong-id");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+
+		registry.releaseSessionRun("job-sess.jsonl", "run-1");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+
+		// Once released, a chat turn can be created and itself blocks acquireSessionRun until terminal.
+		const chatTurn = create(registry, "job-sess.jsonl");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-3")).toBe(false);
+		registry.publishStreamEvent(chatTurn, { type: "stream_state", status: "running" });
+		registry.finishTurn(chatTurn, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-3")).toBe(true);
+	});
+});

@@ -490,6 +490,7 @@ export const SessionCard = memo(function SessionCard({
 	const [hovered, setHovered] = useState(false);
 	const interactive = hovered || opening || menu !== null;
 	const titleChannel = session.origin ?? session.channels[0] ?? "unknown";
+	const showChannelBadge = titleChannel !== "web";
 	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered);
 	const previewOverflow = useHorizontalOverflow<HTMLDivElement>(session.preview || "");
 	const menuItems: ContextMenuItem[] = [
@@ -591,14 +592,14 @@ export const SessionCard = memo(function SessionCard({
 						{session.preview || null}
 					</div>
 				)}
-				<div className="inno-sidebar-session-actions-container relative flex h-4 min-w-[2.25rem] shrink-0 items-center justify-end [@media(hover:none)]:h-auto">
+				<div className={`inno-sidebar-session-actions-container relative flex h-4 ${liveStatus || showChannelBadge ? "min-w-[2.25rem]" : "min-w-0"} shrink-0 items-center justify-end [@media(hover:none)]:h-auto`}>
 					{liveStatus ? (
 						<SessionLiveBadge status={liveStatus} queueIndex={queueIndex} runtimeActive={highlightActiveSurface} />
-					) : (
-						<span className={`rounded px-1.5 py-px text-[length:var(--inno-font-size-2xs)] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
+					) : showChannelBadge ? (
+						<span className={`inno-sidebar-channel-badge rounded px-1.5 py-0.5 font-medium transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
 							{channelLabel(titleChannel, t)}
 						</span>
-					)}
+					) : null}
 					{interactive ? (
 						<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
 							{opening ? <Spinner size={12} className="text-[var(--inno-border-strong)]" /> : null}

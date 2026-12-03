@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { appendJsonl, readJson, readJsonAsync, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";
+import { appendJsonl, readJson, readJsonAsync, readJsonlTail, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
 
@@ -67,6 +67,7 @@ export class JobStore {
 	normalizePersistedJobs(): ScheduledJob[] {
 		const jobs = this.list();
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
 		return jobs;
 	}
 
@@ -90,6 +91,7 @@ export class JobStore {
 		};
 		jobs.push(job);
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
 		return job;
 	}
 
@@ -104,37 +106,44 @@ export class JobStore {
 		}
 		jobs[idx] = next;
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
 		return jobs[idx];
 	}
 
 	/**
-	 * Serialized read-modify-write for one job. The mutator receives the job's
-	 * *fresh* state (re-read inside the per-job promise chain), so increments
-	 * like `runCount + 1` are computed from the latest persisted values instead
-	 * of a snapshot captured before a possibly minutes-long run. Semantics
-	 * (updatedAt bump, nextRunAt recompute) mirror `update()`.
+	 * Serialized in-process and cross-process locked read-modify-write for one job.
+	 * The mutator receives the job's *fresh* state re-read under file lock, so
+	 * concurrent runs (cron + manual + CLI) can't lose counter increments.
 	 */
 	mutate(id: string, mutator: (current: ScheduledJob) => Partial<ScheduledJob>): Promise<ScheduledJob | undefined> {
 		const prev = this.mutationChains.get(id) ?? Promise.resolve();
-		const next = prev.then((): ScheduledJob | undefined => {
-			const jobs = this.list();
-			const idx = jobs.findIndex((j) => j.id === id);
-			if (idx < 0) return undefined;
-			const current = jobs[idx];
-			const patch = mutator(current);
-			const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
-			if (patch.enabled === false) {
-				merged.nextRunAt = undefined;
-			} else if ("nextRunAt" in patch) {
-				// A run tied to a concrete planned slot may provide the next slot
-				// explicitly. Preserve it even though lastRunAt also changes.
-				merged.nextRunAt = patch.nextRunAt;
-			} else if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined || "runAt" in patch) {
-				merged.nextRunAt = merged.enabled ? (merged.runAt ?? computeNextRunAt(merged.cron, merged.timezone)) : undefined;
-			}
-			jobs[idx] = merged;
-			writeJson(this.filePath, jobs);
-			return merged;
+		const next = prev.then(async (): Promise<ScheduledJob | undefined> => {
+			let updatedJob: ScheduledJob | undefined;
+			await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+				const jobs = rawJobs.map((job) => this.normalizeJob(job));
+				const idx = jobs.findIndex((j) => j.id === id);
+				if (idx < 0) {
+					updatedJob = undefined;
+					return jobs;
+				}
+				const current = jobs[idx];
+				const patch = mutator(current);
+				const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
+				if (patch.enabled === false) {
+					merged.nextRunAt = undefined;
+				} else if ("nextRunAt" in patch) {
+					// A run tied to a concrete planned slot may provide the next slot
+					// explicitly. Preserve it even though lastRunAt also changes.
+					merged.nextRunAt = patch.nextRunAt;
+				} else if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined || "runAt" in patch) {
+					merged.nextRunAt = merged.enabled ? (merged.runAt ?? computeNextRunAt(merged.cron, merged.timezone)) : undefined;
+				}
+				jobs[idx] = merged;
+				updatedJob = merged;
+				return jobs;
+			});
+			this.asyncListCache = null;
+			return updatedJob;
 		});
 		// Keep the chain alive even if this mutation rejects; swallow in the
 		// stored link so later mutations still run. The caller gets the real
@@ -148,6 +157,7 @@ export class JobStore {
 		const filtered = jobs.filter((j) => j.id !== id);
 		if (filtered.length === jobs.length) return false;
 		writeJson(this.filePath, filtered);
+		this.asyncListCache = null;
 		return true;
 	}
 

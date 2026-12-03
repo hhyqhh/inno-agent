@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 
 type FileStoreWarnLogger = (contextOrMessage: Record<string, unknown> | string, message?: string) => void;
 
@@ -38,23 +38,26 @@ export function readJson<T>(filePath: string, defaultValue: T): T {
 	}
 }
 
-/**
- * Write a JSON file atomically (write to .tmp then rename).
- *
- * `options.mode` (e.g. 0o600 for files containing secrets) is applied to the
- * final file — including pre-existing files left over from before the option
- * was introduced, whose permissions are corrected in place.
- */
-export function writeJson<T>(filePath: string, data: T, options?: { mode?: number }): void {
+function writeTextSyncAtomic(filePath: string, payload: string, mode?: number): void {
 	ensureDir(dirname(filePath));
-	const tmp = filePath + ".tmp";
-	writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { encoding: "utf-8", ...(options?.mode !== undefined ? { mode: options.mode } : {}) });
-	renameSync(tmp, filePath);
-	if (options?.mode !== undefined) {
+	// Unique tmp sibling prevents concurrent OS processes from clobbering each other's .tmp file.
+	const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(tmp, payload, { encoding: "utf-8", ...(mode !== undefined ? { mode } : {}) });
+		renameSync(tmp, filePath);
+	} catch (err) {
+		try {
+			unlinkSync(tmp);
+		} catch {
+			// best-effort cleanup
+		}
+		throw err;
+	}
+	if (mode !== undefined) {
 		// rename only helps if the tmp file got the right mode at creation;
 		// chmod unconditionally so old 0644 files are fixed on next write too.
 		try {
-			chmodSync(filePath, options.mode);
+			chmodSync(filePath, mode);
 		} catch (err) {
 			warnLogger({ err, filePath }, "failed to chmod file");
 		}
@@ -62,15 +65,23 @@ export function writeJson<T>(filePath: string, data: T, options?: { mode?: numbe
 }
 
 /**
+ * Write a JSON file atomically (write to unique .tmp then rename).
+ *
+ * `options.mode` (e.g. 0o600 for files containing secrets) is applied to the
+ * final file — including pre-existing files left over from before the option
+ * was introduced, whose permissions are corrected in place.
+ */
+export function writeJson<T>(filePath: string, data: T, options?: { mode?: number }): void {
+	writeTextSyncAtomic(filePath, JSON.stringify(data, null, 2) + "\n", options?.mode);
+}
+
+/**
  * Write records as a JSONL file (one JSON line each), atomically
- * (tmp + rename). Used to compact live-state logs such as dedupe.jsonl,
+ * (unique tmp + rename). Used to compact live-state logs such as dedupe.jsonl,
  * where rotation is unsafe (it would drop still-live entries).
  */
 export function writeJsonl<T>(filePath: string, records: T[]): void {
-	ensureDir(dirname(filePath));
-	const tmp = filePath + ".tmp";
-	writeFileSync(tmp, records.map((r) => JSON.stringify(r)).join("\n") + (records.length > 0 ? "\n" : ""), "utf-8");
-	renameSync(tmp, filePath);
+	writeTextSyncAtomic(filePath, records.map((r) => JSON.stringify(r)).join("\n") + (records.length > 0 ? "\n" : ""));
 }
 
 /**
@@ -150,13 +161,29 @@ export function readJsonlTail<T>(filePath: string, maxBytes: number): T[] {
 }
 
 /**
- * Write a text file atomically (write to .tmp then rename).
+ * Write a text file atomically (write to unique .tmp then rename).
  */
 export function writeText(filePath: string, content: string): void {
-	ensureDir(dirname(filePath));
-	const tmp = filePath + ".tmp";
-	writeFileSync(tmp, content, "utf-8");
-	renameSync(tmp, filePath);
+	writeTextSyncAtomic(filePath, content);
+}
+
+/** Lightweight revision stamp (`size:mtimeMs`) for cache invalidation across processes. */
+export function getFileRevision(filePath: string): string {
+	try {
+		const info = statSync(filePath);
+		return `${info.size}:${info.mtimeMs}`;
+	} catch {
+		return "missing";
+	}
+}
+
+export async function getFileRevisionAsync(filePath: string): Promise<string> {
+	try {
+		const info = await stat(filePath);
+		return `${info.size}:${info.mtimeMs}`;
+	} catch {
+		return "missing";
+	}
 }
 
 /**
@@ -198,15 +225,145 @@ const pendingJsonWrites = new Map<string, unknown>();
 const pendingJsonUpdates = new Map<string, PendingJsonUpdate[]>();
 const activeJsonWrites = new Map<string, Promise<void>>();
 
-async function writeJsonPayloadAtomic(filePath: string, payload: string): Promise<void> {
+export interface FileLockOptions {
+	/** Maximum time to wait for another process to release the lock (ms). */
+	timeoutMs?: number;
+	/** Age after which an existing lock file is considered orphaned and reclaimed (ms). */
+	staleMs?: number;
+	/** Initial retry delay (ms), doubled up to 100ms. */
+	retryDelayMs?: number;
+}
+
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
+const DEFAULT_LOCK_STALE_MS = 15_000;
+const DEFAULT_LOCK_RETRY_MS = 10;
+
+function delay(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Cross-process cooperative lock using exclusive lockfile creation (`O_CREAT | O_EXCL`).
+ * Prevents concurrent read-modify-write races when multiple processes (e.g. CLI + Server
+ * or Electron + Server) share the same `INNO_HOME` / `dataDir`.
+ */
+export async function withFileLockAsync<T>(
+	filePath: string,
+	fn: () => Promise<T>,
+	options?: FileLockOptions,
+): Promise<T> {
+	const timeoutMs = options?.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+	const staleMs = options?.staleMs ?? DEFAULT_LOCK_STALE_MS;
+	let retryMs = options?.retryDelayMs ?? DEFAULT_LOCK_RETRY_MS;
+	const lockPath = `${filePath}.lock`;
+	const token = `${process.pid}:${randomUUID()}`;
+	const deadline = Date.now() + timeoutMs;
+
+	await mkdir(dirname(filePath), { recursive: true });
+
+	let acquired = false;
+	while (!acquired) {
+		try {
+			const handle = await open(lockPath, "wx");
+			try {
+				await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }) + "\n", "utf-8");
+			} finally {
+				await handle.close();
+			}
+			acquired = true;
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code !== "EEXIST") throw err;
+			try {
+				const info = await stat(lockPath);
+				if (Date.now() - info.mtimeMs >= staleMs) {
+					await unlink(lockPath).catch(() => {});
+					continue;
+				}
+			} catch (statErr) {
+				if ((statErr as NodeJS.ErrnoException).code === "ENOENT") continue;
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`Timed out waiting for file lock on ${filePath}`);
+			}
+			await delay(Math.min(retryMs, 100));
+			retryMs = Math.min(retryMs * 2, 100);
+		}
+	}
+
+	try {
+		return await fn();
+	} finally {
+		// Only remove the lock if it still belongs to this acquisition token.
+		try {
+			const raw = await readFile(lockPath, "utf-8");
+			if (raw.includes(token)) {
+				await unlink(lockPath);
+			}
+		} catch {
+			// Already gone or unreadable — leave untouched.
+		}
+	}
+}
+
+async function writeJsonPayloadAtomic(filePath: string, payload: string, mode?: number): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
 	const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
 	try {
-		await writeFile(temporaryPath, payload, "utf-8");
+		await writeFile(temporaryPath, payload, { encoding: "utf-8", ...(mode !== undefined ? { mode } : {}) });
 		await rename(temporaryPath, filePath);
 	} catch (err) {
 		await unlink(temporaryPath).catch(() => {});
 		throw err;
+	}
+	if (mode !== undefined) {
+		try {
+			await chmod(filePath, mode);
+		} catch (err) {
+			warnLogger({ err, filePath }, "failed to chmod file");
+		}
+	}
+}
+
+/**
+ * Serialized in-process and locked cross-process read-modify-write for JSON files.
+ * Unlike fire-and-forget `scheduleJsonUpdate`, this returns the persisted result and
+ * surfaces updater or I/O errors directly to the caller.
+ */
+export async function updateJsonLockedAsync<T>(
+	filePath: string,
+	defaultValue: T,
+	updater: (current: T) => T | Promise<T>,
+	options?: { mode?: number; lock?: FileLockOptions },
+): Promise<T> {
+	const previous = activeJsonWrites.get(filePath);
+	let result!: T;
+	let current!: Promise<void>;
+	current = (async () => {
+		if (previous) {
+			try {
+				await previous;
+			} catch {
+				// Previous failure must not block the newer update.
+			}
+		}
+		await withFileLockAsync(filePath, async () => {
+			const disk = await readJsonAsync(filePath, defaultValue);
+			result = await updater(disk);
+			await writeJsonPayloadAtomic(filePath, JSON.stringify(result, null, 2) + "\n", options?.mode);
+		}, options?.lock);
+	})();
+	activeJsonWrites.set(filePath, current);
+	try {
+		await current;
+		return result;
+	} finally {
+		if (activeJsonWrites.get(filePath) === current) {
+			activeJsonWrites.delete(filePath);
+		}
+		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
+			void drainScheduledJsonWrite(filePath);
+		}
 	}
 }
 
@@ -263,17 +420,21 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 			if (updates && updates.length > 0) {
 				pendingJsonUpdates.delete(filePath);
 				try {
-					// Re-read the latest on-disk JSON before applying queued key-level
-					// updates so a stale in-memory cache in one process cannot wipe
-					// entries written concurrently by another process sharing dataDir.
-					let current = await readJsonAsync(filePath, updates[0].defaultValue);
-					for (const item of updates) {
-						current = item.updater(current);
-					}
-					await writeJsonPayloadAtomic(filePath, JSON.stringify(current, null, 2) + "\n");
+					// Re-read the latest on-disk JSON under a cross-process lock before
+					// applying queued key-level updates so concurrent processes sharing
+					// dataDir cannot overwrite each other's entries.
+					let persisted!: unknown;
+					await withFileLockAsync(filePath, async () => {
+						let current = await readJsonAsync(filePath, updates[0].defaultValue);
+						for (const item of updates) {
+							current = item.updater(current);
+						}
+						await writeJsonPayloadAtomic(filePath, JSON.stringify(current, null, 2) + "\n");
+						persisted = current;
+					});
 					if (!pendingJsonWrites.has(filePath) && !pendingJsonUpdates.has(filePath)) {
 						for (const item of updates) {
-							item.onPersisted?.(current);
+							item.onPersisted?.(persisted);
 						}
 					}
 				} catch (err) {
@@ -338,6 +499,11 @@ export function scheduleJsonUpdate<T>(
 		);
 	}
 	return drainScheduledJsonWrite(filePath);
+}
+
+/** Wait until all queued/in-flight async JSON writes for `filePath` finish. */
+export function hasPendingJsonWrite(filePath: string): boolean {
+	return activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath);
 }
 
 /** Wait until all queued/in-flight async JSON writes for `filePath` finish. */

@@ -126,20 +126,22 @@ npm run electron:build        # Package macOS DMG (arm64)
 npm run electron:build:win    # Package Windows NSIS + MSI (x64)
 ```
 
-`electron/main.js` spawns the Node server as a child process (`ELECTRON_RUN_AS_NODE=1`), shows a loading window while polling `/health`, then opens the main window. First launch creates a default config at `~/.inno-agent/config/config.json`.
+`electron/main.js` spawns the Node server as a child process (`ELECTRON_RUN_AS_NODE=1`, `INNO_DESKTOP=1`, `INNO_EAGER_BOOT=1`), shows a loading window while polling `/health`, then opens the main window. Because `INNO_EAGER_BOOT=1` is set by default in desktop mode, cron jobs and Feishu/WeChat channels start immediately even when running in tray/background mode. First launch creates a default config at `~/.inno-agent/config/config.json`. On `before-quit`, Electron delays exit up to 4.5s while the server completes graceful shutdown (aligned with `server.ts`'s desktop shutdown budget).
 
 ### Electron build scripts
 
 - **`scripts/after-pack.cjs`** — electron-builder hook that fixes `node-pty`'s `spawn-helper` executable permissions after packaging. Without this, the in-app terminal fails on macOS/Linux. Declared in `package.json`'s `build.afterPack`.
-- **`scripts/build-mac.sh`** — local macOS packaging script (alternative to CI). Supports `--bump patch|minor|major` for version increment and `--open` to open the output DMG.
+- **`scripts/sync-version.cjs`** — synchronizes the release version across root `package.json`, `apps/inno-agent/package.json`, `apps/inno-agent/web/package.json`, and `package-lock.json` (`--check` verifies alignment in CI).
+- **`scripts/build-mac.sh`** — local macOS packaging script (alternative to CI). Uses `scripts/sync-version.cjs`, supports `--bump patch|minor|major` for version increment and `--open` to open the output DMG.
 - **`scripts/prepare-pptist.sh`** — regenerates the vendored PPTist bundle (pinned upstream commit + `scripts/patches/pptist-embed.patch` postMessage bridge) staged into `apps/inno-agent/web/public/pptist/` for the preview pane's pptx edit mode. PPTist is AGPL-3.0; see README "Third-party licenses".
 - **`scripts/prepare-libreoffice.sh` / `scripts/prepare-libreoffice.ps1`** — stage a bundled LibreOffice into `vendor/libreoffice/{darwin-arm64,win32-x64}/` (gitignored) from the official DMG / MSI administrative extract. Both release workflows run the matching script before packaging, and electron-builder's per-platform `extraResources` copies it to `<resourcesPath>/libreoffice`. At runtime `electron/main.js` exports `INNO_BUNDLED_TOOLS_DIR=process.resourcesPath` (packaged only), and `apps/inno-agent/src/office/engine-locator.ts` resolves `soffice` in order: `INNO_LIBREOFFICE_PATH` env → bundled copy → staged dev copy → system install → PATH. Desktop installers therefore ship with Office document parsing (liteparse) and the office_* agent tools working out of the box; dev/server deployments still need a system LibreOffice.
 
 ### CI/CD
 
 GitHub Actions workflows (`.github/workflows/`):
-- `release-mac.yml` — macOS Electron DMG builds on ARM64 (`macos-14` runner), triggered by `v*.*.*` tags or workflow_dispatch with optional version override. Has commented-out code signing + notarization block.
-- `release-win.yml` — Windows NSIS + MSI builds on x64 (`windows-latest` runner), same trigger and version-override pattern.
+- `release-mac.yml` — macOS signed & notarized Electron builds on ARM64 (`macos-14`), publishing `dmg`, `zip`, `.blockmap`, and `latest-mac.yml` for `electron-updater`, gated by `npm test`, `npm run test:release`, `sync-version --check`, and `npm run showcase:build`.
+- `release-win.yml` — Windows NSIS + MSI builds on x64 (`windows-latest`), publishing `.exe`, `.exe.blockmap`, `.msi`, and `latest.yml`, with the same test and Showcase build gates.
+- `release-linux.yml` — Linux AppImage builds (`x64` + `arm64`) with `latest-linux*.yml`, with the same test and Showcase build gates.
 
 ## Design Philosophy
 
@@ -165,6 +167,7 @@ Precedence: CLI flag → env var → `~/.inno-agent/...`.
 | `--skills` / `--skills-dir` | `INNO_SKILLS_DIR` | `<home>/skills` |
 | `--workspace` / `--workspace-dir` | `INNO_WORKSPACE_DIR` | invocation CWD |
 | `--port` | `INNO_PORT` (via config) | `3000` |
+| `--eager` / `--no-eager` | `INNO_EAGER_BOOT` (`1`/`true`) | `false` (`1` in Electron desktop) |
 
 Derived paths inside `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l3/`, `channels/`, `preset-cache/`. `applyRuntimeEnvironment` re-exports the resolved paths back into `process.env` plus `PI_CODING_AGENT_SESSION_DIR` so PI SDK code picks them up. It also sets `PI_CODING_AGENT_DIR` to `configDir` so pi-sandbox reads `sandbox.json` from the config directory.
 
@@ -237,7 +240,7 @@ Presets are fetched from the remote content hub and cached locally under `<dataD
 
 ### Storage layer (`src/storage/`)
 
-`file-store.ts` is the general-purpose JSON/JSONL file persistence layer, with atomic writes and both synchronous legacy readers and asynchronous readers (`readTextAsync`, `readJsonAsync`, `readJsonlAsync`). Request-time search reads current source files asynchronously; memory index backfill also uses the asynchronous readers. The existing subsystem owners retain their write paths.
+`file-store.ts` is the general-purpose JSON/JSONL file persistence layer, with unique-tmp atomic writes, cross-process cooperative file locking (`withFileLockAsync`, `updateJsonLockedAsync`, locked `scheduleJsonUpdate`), `size:mtimeMs` revision stamps (`getFileRevision*`) for multi-process cache invalidation, and asynchronous readers (`readTextAsync`, `readJsonAsync`, `readJsonlAsync`). `config.json` and all session/workspace/job sidecars serialize through this layer so CLI, Server, and Electron processes can safely share `INNO_HOME` / `dataDir`. Request-time HTTP routes use asynchronous I/O only (enforced by `server/routes/no-sync-fs.test.ts`).
 
 ### Memory system
 
@@ -357,7 +360,7 @@ Hybrid React + Lit. Mounts in `web/src/main.tsx` → `react/App.tsx`. State live
 
 **Theme system**: Two themes (`light`, `dark`) defined in `web/src/themes.css` via CSS custom properties. Theme preference is persisted to both `localStorage` (`inno.theme`) and the backend (`PATCH /api/settings/theme`). Managed by `web/src/stores/theme-store.ts`. Shared controls are exported from `web/src/react/ui/index.ts`; `Dialog` uses the browser's native modal focus behavior, and `useUITransition` shares motion timings while honoring reduced-motion preferences.
 
-Key UI dependencies: `cytoscape` + `cytoscape-cola` + `cytoscape-cose-bilkent` (wiki graph), `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-web-links` (in-browser terminal), `@uiw/react-codemirror` + 10+ `@codemirror/lang-*` packages (code editor), `@uiw/react-md-editor` (markdown editor), `motion` (animations), `lucide-react` (icons), `qrcode.react` (WeChat login QR), `react-arborist` (tree view), `highlight.js` (syntax highlighting), `@mariozechner/mini-lit` (mini Lit framework for legacy components), `@univerjs/presets` (xlsx edit mode).
+Key UI dependencies: `cytoscape` + `cytoscape-cola` + `cytoscape-cose-bilkent` (wiki graph), `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-web-links` (in-browser terminal), `@uiw/react-codemirror` + 10+ `@codemirror/lang-*` packages (code editor), `@uiw/react-md-editor` (markdown editor), `motion` (animations), `lucide-react` (icons), `qrcode.react` (WeChat login QR), `react-arborist` (tree view), `highlight.js` (syntax highlighting), `@mariozechner/mini-lit` (mini Lit framework for legacy components), `@ironcalc/workbook` + `@docx-editor.dev/*` (xlsx/docx edit mode).
 
 **Preview-pane office editors**: pptx/xlsx files expose an 编辑 action in the shared file bar (`WorkspaceFileBar`). Each tab retains its mounted editor through `OfficeEditorSession`: Univer (Apache-2.0; xlsx, ExcelJS ↔ Univer in `univer-xlsx.ts`) or embedded PPTist (AGPL-3.0; pptx, postMessage bridge, regenerated by `scripts/prepare-pptist.sh`). Engines export bytes through `OfficeEditorHandle`; the session alone confirms and saves. These converters can lose unsupported features. Every XLSX/PPTX overwrite requires explicit confirmation, and `PUT /api/workspace/file` serializes writes and creates an exclusive `.backup-` copy before touching the original. Backup failure cancels the overwrite. DOCX preview uses `DocxPreview`; `WordEditor` uses `@docx-editor.dev` and saves its exported binary through the workspace file route. All editors retain drafts when switching tabs.
 

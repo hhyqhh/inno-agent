@@ -28,7 +28,7 @@ import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Tooltip, useUITransition } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
-import { WorkingLogo } from "./WorkingLogo.js";
+import { WorkingLogo } from "../ui/index.js";
 import { TraceDetails } from "./TraceDetails.js";
 import {
 	formatInterruptTime,

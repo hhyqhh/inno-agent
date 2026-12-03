@@ -8,7 +8,6 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Button, IconButton, Input, Spinner } from "../ui/index.js";
 import PdfNavigation, { type PdfOutlineItem } from "./PdfNavigation.js";
 import "pdfjs-dist/web/pdf_viewer.css";
-import "./pdf-preview.css";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 

@@ -1,6 +1,6 @@
-import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
+import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 import type { ChatAttachments } from "./attachments.js";
-import type { SessionMessageSummary } from "./session-model.js";
+import type { SessionMessageSummary } from "../shared/session-model.js";
 
 /**
  * Sidecar persistence for chat attachment metadata.
@@ -25,24 +25,40 @@ export type SessionAttachmentsMetadata = Record<string, SessionAttachmentEntry[]
 
 interface AttachmentsCache {
 	dataDir: string;
+	revision: string;
 	metadata: SessionAttachmentsMetadata;
 }
 
-// In-memory cache mirroring the questions.json pattern: read once, then
-// updated in memory on every write. Avoids a readFileSync on every
-// session-detail request.
+// In-memory cache with mtime+size invalidation across processes.
 let cache: AttachmentsCache | null = null;
 
 export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMetadata {
-	if (!cache || cache.dataDir !== dataDir) {
-		cache = { dataDir, metadata: readJson<SessionAttachmentsMetadata>(attachmentsMetadataPath(dataDir), {}) };
+	const path = attachmentsMetadataPath(dataDir);
+	const diskRev = getFileRevision(path);
+	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
+		cache = { dataDir, revision: diskRev, metadata: readJson<SessionAttachmentsMetadata>(path, {}) };
 	}
 	return cache.metadata;
 }
 
-function write(dataDir: string, meta: SessionAttachmentsMetadata): void {
-	cache = { dataDir, metadata: meta };
-	void scheduleJsonWrite(attachmentsMetadataPath(dataDir), meta);
+function mutateAttachmentsMetadata(
+	dataDir: string,
+	updater: (current: SessionAttachmentsMetadata) => SessionAttachmentsMetadata,
+): void {
+	const path = attachmentsMetadataPath(dataDir);
+	const current = readAttachmentsMetadata(dataDir);
+	const next = updater(current);
+	cache = { dataDir, revision: cache?.revision ?? getFileRevision(path), metadata: next };
+	void scheduleJsonUpdate<SessionAttachmentsMetadata>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }
 
 export function attachmentsMetadataPath(dataDir: string): string {
@@ -59,18 +75,22 @@ export function recordSessionAttachments(
 	sessionId: string,
 	entry: SessionAttachmentEntry,
 ): void {
-	const meta = { ...readAttachmentsMetadata(dataDir) };
-	meta[sessionId] = [...(meta[sessionId] ?? []), entry];
-	write(dataDir, meta);
+	mutateAttachmentsMetadata(dataDir, (current) => ({
+		...current,
+		[sessionId]: [...(current[sessionId] ?? []), entry],
+	}));
 }
 
 /** Drop all attachment metadata for a deleted session. */
 export function clearSessionAttachments(dataDir: string, sessionId: string): void {
 	const meta = readAttachmentsMetadata(dataDir);
 	if (!(sessionId in meta)) return;
-	const next = { ...meta };
-	delete next[sessionId];
-	write(dataDir, next);
+	mutateAttachmentsMetadata(dataDir, (current) => {
+		if (!(sessionId in current)) return current;
+		const next = { ...current };
+		delete next[sessionId];
+		return next;
+	});
 }
 
 /**

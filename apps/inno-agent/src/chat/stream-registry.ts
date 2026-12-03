@@ -253,10 +253,11 @@ function reduceStreamState(state: SessionStreamState, event: ChatStreamEvent): v
 export class StreamRegistry {
 	private readonly streamsByTurn = new Map<string, SessionStreamState>();
 	private readonly latestTurnBySession = new Map<string, string>();
+	/** Non-chat streaming runs (e.g. manual job SSE runs) holding a session. */
+	private readonly externalSessionRuns = new Map<string, string>();
 
 	createTurn(input: CreateTurnInput): SessionStreamState {
-		const existing = this.getLatest(input.sessionId);
-		if (existing && ACTIVE_STATUSES.has(existing.status)) throw new Error("active_turn_exists");
+		if (this.hasActiveSessionWork(input.sessionId)) throw new Error("active_turn_exists");
 		const now = new Date().toISOString();
 		const state: SessionStreamState = {
 			...input,
@@ -287,6 +288,24 @@ export class StreamRegistry {
 	getActiveForSession(sessionId: string): SessionStreamState | undefined {
 		const state = this.getLatest(sessionId);
 		return state && ACTIVE_STATUSES.has(state.status) ? state : undefined;
+	}
+
+	/** True when either a chat stream turn or a manual job stream is active for this session. */
+	hasActiveSessionWork(sessionId: string): boolean {
+		return Boolean(this.getActiveForSession(sessionId)) || this.externalSessionRuns.has(sessionId);
+	}
+
+	/** Reserve a session for an external streaming run (e.g. POST /api/jobs/:id/run/stream). */
+	acquireSessionRun(sessionId: string, runId: string): boolean {
+		if (this.hasActiveSessionWork(sessionId)) return false;
+		this.externalSessionRuns.set(sessionId, runId);
+		return true;
+	}
+
+	releaseSessionRun(sessionId: string, runId: string): void {
+		if (this.externalSessionRuns.get(sessionId) === runId) {
+			this.externalSessionRuns.delete(sessionId);
+		}
 	}
 
 	getActiveForWorkspace(workspaceId: string): SessionStreamState | undefined {

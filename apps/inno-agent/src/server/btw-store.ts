@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
+import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 
 export const BTW_STATE_VERSION = 1 as const;
@@ -71,7 +71,7 @@ const DEFAULT_WINDOW: BtwWindowGeometry = {
 	height: 420,
 };
 
-let cache = new Map<string, BtwPersistedState>();
+let cache = new Map<string, { revision: string; state: BtwPersistedState }>();
 
 export function btwStatePath(dataDir: string): string {
 	return join(dataDir, "sessions", "btw.json");
@@ -197,17 +197,35 @@ function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedStat
 
 function read(dataDir: string): BtwPersistedState {
 	const key = btwStatePath(dataDir);
+	const diskRev = getFileRevision(key);
 	const cached = cache.get(key);
-	if (cached) return cached;
+	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
+		return cached.state;
+	}
 	const loaded = normalizeState(readJson<unknown>(key, null), true);
-	cache.set(key, loaded);
+	cache.set(key, { revision: diskRev, state: loaded });
 	return loaded;
 }
 
-function write(dataDir: string, state: BtwPersistedState): void {
+function mutateBtwState(
+	dataDir: string,
+	updater: (current: BtwPersistedState) => BtwPersistedState,
+): void {
 	const key = btwStatePath(dataDir);
-	cache.set(key, state);
-	void scheduleJsonWrite(key, state);
+	const current = read(dataDir);
+	const next = updater(current);
+	const currentRev = cache.get(key)?.revision ?? getFileRevision(key);
+	cache.set(key, { revision: currentRev, state: next });
+	void scheduleJsonUpdate<BtwPersistedState>(
+		key,
+		defaultState(),
+		(diskRaw) => updater(normalizeState(diskRaw, false)),
+		(merged) => {
+			if (cache.has(key)) {
+				cache.set(key, { revision: getFileRevision(key), state: merged });
+			}
+		},
+	);
 }
 
 export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
@@ -222,8 +240,8 @@ export function readBtwState(dataDir: string, sessionId: string): BtwStateRespon
 }
 
 export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
-	const state = read(dataDir);
-	const next: BtwPersistedState = {
+	const normalizedSession = normalizeSession(input.session, false);
+	mutateBtwState(dataDir, (state) => ({
 		...state,
 		window: {
 			x: finiteNumber(input.window.x, state.window.x),
@@ -236,21 +254,23 @@ export function writeBtwState(dataDir: string, sessionId: string, input: BtwStat
 		docked: input.docked === true,
 		sessions: {
 			...state.sessions,
-			[sessionId]: normalizeSession(input.session, false),
+			[sessionId]: normalizedSession,
 		},
-	};
-	write(dataDir, next);
+	}));
 	return readBtwState(dataDir, sessionId);
 }
 
 export function clearSessionBtw(dataDir: string, sessionId: string): void {
 	const state = read(dataDir);
 	if (!(sessionId in state.sessions)) return;
-	const sessions = { ...state.sessions };
-	delete sessions[sessionId];
-	write(dataDir, { ...state, sessions });
+	mutateBtwState(dataDir, (current) => {
+		if (!(sessionId in current.sessions)) return current;
+		const sessions = { ...current.sessions };
+		delete sessions[sessionId];
+		return { ...current, sessions };
+	});
 }
 
 export function resetBtwStoreForTests(): void {
-	cache = new Map<string, BtwPersistedState>();
+	cache = new Map<string, { revision: string; state: BtwPersistedState }>();
 }

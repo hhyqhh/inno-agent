@@ -329,10 +329,10 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	padding: 8px 12px;
+	padding: 10px 14px;
 	margin-bottom: 8px;
-	border-radius: 10px;
-	border: 1px solid color-mix(in srgb, var(--inno-warning) 28%, var(--inno-border));
+	border-radius: 16px;
+	border: 1px solid var(--inno-border);
 	background: var(--inno-surface-raised);
 	font-size: var(--inno-font-size-body-xs);
 	color: var(--inno-text-muted);

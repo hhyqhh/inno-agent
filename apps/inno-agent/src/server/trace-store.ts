@@ -1,6 +1,6 @@
-import { readJson, scheduleJsonWrite } from "../storage/file-store.js";
+import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 import type { StreamEventEnvelope } from "../chat/stream-registry.js";
-import type { SessionMessageSummary, SessionTraceEvent } from "./session-model.js";
+import type { SessionMessageSummary, SessionTraceEvent } from "../shared/session-model.js";
 
 /** UI-only trace storage. PI owns the session JSONL; this sidecar is deliberately
  * kept out of the model context and can be dropped without damaging a session. */
@@ -18,6 +18,7 @@ export type SessionTraceMetadata = Record<string, SessionTraceEntry[]>;
 
 interface TraceCache {
 	dataDir: string;
+	revision: string;
 	metadata: SessionTraceMetadata;
 }
 
@@ -28,15 +29,32 @@ export function traceMetadataPath(dataDir: string): string {
 }
 
 export function readTraceMetadata(dataDir: string): SessionTraceMetadata {
-	if (!cache || cache.dataDir !== dataDir) {
-		cache = { dataDir, metadata: readJson<SessionTraceMetadata>(traceMetadataPath(dataDir), {}) };
+	const path = traceMetadataPath(dataDir);
+	const diskRev = getFileRevision(path);
+	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
+		cache = { dataDir, revision: diskRev, metadata: readJson<SessionTraceMetadata>(path, {}) };
 	}
 	return cache.metadata;
 }
 
-function write(dataDir: string, metadata: SessionTraceMetadata): void {
-	cache = { dataDir, metadata };
-	void scheduleJsonWrite(traceMetadataPath(dataDir), metadata);
+function mutateTraceMetadata(
+	dataDir: string,
+	updater: (current: SessionTraceMetadata) => SessionTraceMetadata,
+): void {
+	const path = traceMetadataPath(dataDir);
+	const current = readTraceMetadata(dataDir);
+	const next = updater(current);
+	cache = { dataDir, revision: cache?.revision ?? getFileRevision(path), metadata: next };
+	void scheduleJsonUpdate<SessionTraceMetadata>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }
 
 export function resetTraceStoreForTests(): void {
@@ -94,7 +112,6 @@ export function recordSessionTrace(
 	},
 ): void {
 	if (!sessionId || entry.assistantIndex < 0) return;
-	const metadata = { ...readTraceMetadata(dataDir) };
 	const normalizedEvents = entry.events.map((envelope) => ({
 		eventId: envelope.eventId,
 		...(envelope.traceId ? { traceId: envelope.traceId } : {}),
@@ -111,11 +128,13 @@ export function recordSessionTrace(
 		...(entry.finishedAt ? { finishedAt: entry.finishedAt } : {}),
 		events: compactDeltaEvents(normalizedEvents),
 	};
-	metadata[sessionId] = [
-		...(metadata[sessionId] ?? []).filter((item) => item.assistantIndex !== entry.assistantIndex),
-		nextEntry,
-	];
-	write(dataDir, metadata);
+	mutateTraceMetadata(dataDir, (current) => ({
+		...current,
+		[sessionId]: [
+			...(current[sessionId] ?? []).filter((item) => item.assistantIndex !== entry.assistantIndex),
+			nextEntry,
+		],
+	}));
 }
 
 export function mergeSessionTraces(
@@ -148,7 +167,10 @@ export function mergeSessionTraces(
 export function clearSessionTraces(dataDir: string, sessionId: string): void {
 	const metadata = readTraceMetadata(dataDir);
 	if (!(sessionId in metadata)) return;
-	const next = { ...metadata };
-	delete next[sessionId];
-	write(dataDir, next);
+	mutateTraceMetadata(dataDir, (current) => {
+		if (!(sessionId in current)) return current;
+		const next = { ...current };
+		delete next[sessionId];
+		return next;
+	});
 }

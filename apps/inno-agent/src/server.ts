@@ -11,10 +11,10 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
-import { loadConfig, type InnoConfig } from "./config.js";
+import { getConfigFileRevision, loadConfig, setDefaultModel, updateConfigAsync, type InnoConfig } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { ensureDir, flushAllJsonWrites, readJson, readJsonAsync, readText, scheduleJsonUpdate, writeJson, writeJsonAsync, writeText } from "./storage/file-store.js";
+import { ensureDir, flushAllJsonWrites, getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, readText, scheduleJsonUpdate, updateJsonLockedAsync, writeJson, writeText } from "./storage/file-store.js";
 import {
 	createNewSession,
 	getCurrentSessionId,
@@ -31,7 +31,7 @@ import {
 	setWorkspaceCwdResolver,
 } from "./agent/pi-runner.js";
 import { completePromptOnce, runPromptSerialized, runPromptStreamingInSession, runPromptInSession, abortPromptForTurnToken, abortJobPromptInSession } from "./agent/pi-runner.js";
-import { configureDeferredRuns } from "./scheduler/deferred-runs.js";
+import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
 import { ChannelRegistry } from "./channels/channel.js";
 import type { ChannelStreamEvent } from "./channels/channel.js";
 import { FeishuChannel } from "./channels/feishu/feishu-channel.js";
@@ -40,7 +40,9 @@ import { BridgeChannel } from "./channels/bridge/bridge-channel.js";
 import { WeChatChannel } from "./channels/wechat/wechat-channel.js";
 import type { PersonalBridgeChannelConfig } from "./config.js";
 import { JobStore } from "./scheduler/job-store.js";
+import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { CheckInStore } from "./checkins/check-in-store.js";
+import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { CronScheduler } from "./scheduler/cron-scheduler.js";
 import { HttpError, json } from "./server/http-helpers.js";
@@ -49,8 +51,8 @@ import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js
 import {
 	safeJoinReal,
 	slugifySkillName,
-} from "./server/file-helpers.js";
-import { extractFrontmatterFields } from "./server/skill-frontmatter.js";
+} from "./utils/file-helpers.js";
+import { extractFrontmatterFields } from "./shared/skill-frontmatter.js";
 import {
 	ensureSkillDocument,
 	importWorkspaceZip as importWorkspaceZipArchive,
@@ -64,7 +66,7 @@ import { handleCheckInsRoutes } from "./server/routes/checkins.js";
 import { handleSettingsRoutes } from "./server/routes/settings.js";
 import { handleSkillsRoutes } from "./server/routes/skills.js";
 import { capturePluginRuntimeBaseline, handlePluginsRoutes } from "./server/routes/plugins.js";
-import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
+import { prependLibreOfficeToPath, setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
 import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
 import { handleSessionsRoutes } from "./server/routes/sessions.js";
@@ -83,8 +85,8 @@ import {
 	parseSessionSummaryCachedAsync,
 	sessionRevisionAsync,
 	type ParsedSession,
-} from "./server/session-parser.js";
-import { mergeSessionAgentCommands } from "./server/agent-command-store.js";
+} from "./shared/session-parser.js";
+import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
 import { stripUploadedImagesPrefix } from "./server/upload-prefix.js";
 import {
@@ -97,9 +99,9 @@ import {
 	type SessionQuestionMetadata,
 	type SessionSummary,
 	type SessionTopicMetadata,
-} from "./server/session-model.js";
+} from "./shared/session-model.js";
 import { logger } from "./logger.js";
-import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
+import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
 import { resolveContainedPathAsync } from "./utils/path-safety.js";
 import { questionBridge, type PersistedQuestion } from "./agent/question-bridge.js";
@@ -129,7 +131,7 @@ installFetchLogger();
 
 const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
-await applyRuntimeEnvironment(paths);
+await applyRuntimeEnvironment(paths, { prepareEnvironment: prependLibreOfficeToPath });
 
 // Port is resolved from CLI / env only — config.json is read lazily.
 const port = parsed.options.port
@@ -138,6 +140,45 @@ const port = parsed.options.port
 
 // Config is loaded on first API request, not at startup.
 let config!: InnoConfig;
+let configRevision = "";
+let configMutationChain: Promise<void> = Promise.resolve();
+
+/**
+ * Return the authoritative in-memory config, reloading from disk if another
+ * process (e.g. CLI or Electron close-behavior fallback) updated config.json.
+ */
+function getFreshConfig(): InnoConfig {
+	const diskRevision = getConfigFileRevision(paths.configPath);
+	if (diskRevision !== "missing" && diskRevision !== configRevision) {
+		try {
+			config = loadConfig(paths.configPath);
+			configRevision = diskRevision;
+			syncConfig(config);
+		} catch (err) {
+			logger.warn({ err }, "[inno-server] failed to reload externally modified config.json; keeping cached copy");
+		}
+	}
+	return config;
+}
+
+/**
+ * Single serialized config writer for the server process. Re-reads the latest
+ * on-disk config under a cross-process lock, applies `updater`, atomically
+ * writes back with mode 0o600, and keeps both `config` and `configHolder` in sync.
+ */
+function mutateConfig(
+	updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>,
+): Promise<InnoConfig> {
+	const run = configMutationChain.then(async () => {
+		const next = await updateConfigAsync(paths.configPath, updater, config);
+		config = next;
+		configRevision = getConfigFileRevision(paths.configPath);
+		syncConfig(next);
+		return next;
+	});
+	configMutationChain = run.then(() => undefined, () => undefined);
+	return run;
+}
 
 // ---------------------------------------------------------------------------
 // Lazy bootstrap — directories, stores, channels, and agent session are
@@ -157,6 +198,8 @@ const contentHubCatalog = new ContentHubCatalog({
 	paths,
 	skillsDir,
 	getConfig: () => config,
+	listBundledPresets,
+	listRemotePresets,
 });
 
 // All stateful services are declared with !: — they are guaranteed to be
@@ -171,11 +214,12 @@ let terminalManager!: TerminalSessionManager;
 let feishuChannel: FeishuChannel | null = null;
 let wechatChannel: WeChatChannel | null = null;
 let dispatcher: PersonalChannelDispatcher | null = null;
+let scheduler: CronScheduler | null = null;
 
 let bootstrapped = false;
 let bootstrapPromise: Promise<void> | null = null;
 let agentReadyPromise: Promise<void> | null = null;
-let bridgeToken: string | undefined;
+const eagerBoot = isEagerBootEnabled(parsed.options);
 
 /** Convert a raw PI SDK event to a ChannelStreamEvent for channel streaming replies. */
 function piEventToChannelStreamEvent(event: any): ChannelStreamEvent | null {
@@ -218,6 +262,7 @@ async function ensureBootstrapped(): Promise<void> {
 
 		// ---- config (loaded lazily, not at process start) ----
 		config = loadConfig(paths.configPath);
+		configRevision = getConfigFileRevision(paths.configPath);
 		capturePluginRuntimeBaseline(config);
 		setManagedLibreOfficeDir(getManagedLibreOfficeRoot(dataDir));
 		setConfiguredLibreOfficePath(config.plugins?.officeEngine?.path);
@@ -302,15 +347,15 @@ async function ensureBootstrapped(): Promise<void> {
 			channelRegistry.register(feishuChannel);
 		}
 
-		bridgeToken = config.bridge?.token;
-		if (bridgeToken) {
+		const initialBridgeToken = config.bridge?.token;
+		if (initialBridgeToken) {
 			const qqConfig = config.channels?.qq as PersonalBridgeChannelConfig | undefined;
 			if (qqConfig?.enabled && qqConfig.sidecarBaseUrl) {
-				channelRegistry.register(new BridgeChannel("qq", qqConfig.sidecarBaseUrl, bridgeToken));
+				channelRegistry.register(new BridgeChannel("qq", qqConfig.sidecarBaseUrl, initialBridgeToken));
 			}
 			const wechatConfigBridge = config.channels?.wechat;
 			if (wechatConfigBridge?.enabled && "sidecarBaseUrl" in wechatConfigBridge && (wechatConfigBridge as PersonalBridgeChannelConfig).mode === "bridge") {
-				channelRegistry.register(new BridgeChannel("wechat", (wechatConfigBridge as PersonalBridgeChannelConfig).sidecarBaseUrl, bridgeToken));
+				channelRegistry.register(new BridgeChannel("wechat", (wechatConfigBridge as PersonalBridgeChannelConfig).sidecarBaseUrl, initialBridgeToken));
 			}
 		}
 
@@ -351,11 +396,13 @@ function ensureAgentReady(): Promise<void> {
 			extensionDeps: {
 				workspaceRegistry,
 				runRecordStore,
-				jobStore,
-				checkInStore,
+				extraTools: createSchedulerTools(jobStore, channelRegistry, checkInStore),
 				getCurrentSessionId,
 				recordChannelInteraction: (channel) => recordCurrentSessionChannel(channel as SessionChannel),
 				onSkillsChanged: scheduleSkillsReload,
+				persistDefaultModel: async (provider, model) => {
+					await mutateConfig((current) => setDefaultModel(current, provider, model));
+				},
 			},
 		});
 
@@ -419,7 +466,7 @@ function ensureAgentReady(): Promise<void> {
 			wechatChannel.start();
 		}
 
-		const scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
+		scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
 		configureDeferredRuns({
 			jobStore,
 			channelRegistry,
@@ -470,19 +517,22 @@ function ensureAgentReady(): Promise<void> {
  * new credentials take effect without a server restart.
  */
 async function reloadFeishuChannel(): Promise<void> {
-	// Tear down existing instance
+	// Tear down existing instance and remove it from the registry so disabling
+	// Feishu actually unregisters it from /api/channels and agent tools.
 	if (feishuChannel) {
 		try { await feishuChannel.stop(); } catch { /* best effort */ }
 		feishuChannel = null;
 	}
+	channelRegistry.unregister("feishu");
 
+	const currentConfig = getFreshConfig();
 	// If feishu is now configured and enabled, create a new instance
-	if (!config.feishu?.appId || !config.channels?.feishu?.enabled) {
+	if (!currentConfig.feishu?.appId || !currentConfig.channels?.feishu?.enabled) {
 		logger.info("[feishu] channel disabled or not configured, skipping reload");
 		return;
 	}
 
-	feishuChannel = new FeishuChannel(config.feishu, dataDir, config.channels.feishu);
+	feishuChannel = new FeishuChannel(currentConfig.feishu, dataDir, currentConfig.channels.feishu);
 	channelRegistry.register(feishuChannel);
 
 	if (dispatcher) {
@@ -498,6 +548,49 @@ async function reloadFeishuChannel(): Promise<void> {
 		if (target) {
 			channelRegistry.setDefaultTarget(target);
 			logger.info({ chatId: target.chatId }, "[feishu] auto-set default target from chat list");
+		}
+	}
+}
+
+/**
+ * Reconcile all channels (Feishu, QQ bridge, WeChat iLink/bridge) against the
+ * current config after `PUT /api/settings/channels`.
+ */
+async function reloadChannels(): Promise<void> {
+	await reloadFeishuChannel();
+
+	const currentConfig = getFreshConfig();
+	const currentBridgeToken = currentConfig.bridge?.token;
+
+	// Reconcile QQ bridge channel
+	channelRegistry.unregister("qq");
+	const qqConfig = currentConfig.channels?.qq as PersonalBridgeChannelConfig | undefined;
+	if (currentBridgeToken && qqConfig?.enabled && qqConfig.sidecarBaseUrl) {
+		channelRegistry.register(new BridgeChannel("qq", qqConfig.sidecarBaseUrl, currentBridgeToken));
+	}
+
+	// Reconcile WeChat channel (iLink or bridge)
+	if (wechatChannel) {
+		try { await wechatChannel.stop(); } catch { /* best effort */ }
+		wechatChannel = null;
+	}
+	channelRegistry.unregister("wechat");
+
+	const wechatCfg = currentConfig.channels?.wechat;
+	if (wechatCfg?.enabled) {
+		const isBridge = "sidecarBaseUrl" in wechatCfg && (wechatCfg as PersonalBridgeChannelConfig).mode === "bridge";
+		if (isBridge) {
+			const sidecarBaseUrl = (wechatCfg as PersonalBridgeChannelConfig).sidecarBaseUrl;
+			if (currentBridgeToken && sidecarBaseUrl) {
+				channelRegistry.register(new BridgeChannel("wechat", sidecarBaseUrl, currentBridgeToken));
+			}
+		} else {
+			wechatChannel = new WeChatChannel(dataDir, wechatCfg);
+			channelRegistry.register(wechatChannel);
+			if (dispatcher) {
+				wechatChannel.onMessage((msg) => dispatcher!.handle(wechatChannel!, msg));
+				wechatChannel.start();
+			}
 		}
 	}
 }
@@ -730,29 +823,38 @@ function sessionTopicMetadataPath(): string {
 }
 
 let topicMetadataCache: SessionTopicMetadata | null = null;
+let topicMetadataRevision = "";
 
 function readSessionTopicMetadata(): SessionTopicMetadata {
-	if (topicMetadataCache === null) {
-		topicMetadataCache = readJson<SessionTopicMetadata>(sessionTopicMetadataPath(), {});
+	const path = sessionTopicMetadataPath();
+	const diskRev = getFileRevision(path);
+	if (topicMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== topicMetadataRevision)) {
+		topicMetadataCache = readJson<SessionTopicMetadata>(path, {});
+		topicMetadataRevision = diskRev;
 	}
 	return topicMetadataCache;
 }
 
 function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
+	const path = sessionTopicMetadataPath();
 	const entry = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
 	const metadata = { ...readSessionTopicMetadata(), [id]: entry };
 	topicMetadataCache = metadata;
 	// Merge onto latest on-disk meta.json before persisting so concurrent
 	// server instances cannot overwrite each other's session topics.
 	void scheduleJsonUpdate<SessionTopicMetadata>(
-		sessionTopicMetadataPath(),
+		path,
 		{},
 		(disk) => ({ ...disk, [id]: entry }),
-		(merged) => { topicMetadataCache = merged; },
+		(merged) => {
+			topicMetadataCache = merged;
+			topicMetadataRevision = getFileRevision(path);
+		},
 	);
 }
 
 function deleteSessionTopic(id: string): void {
+	const path = sessionTopicMetadataPath();
 	const metadata = readSessionTopicMetadata();
 	if (id in metadata) {
 		const next = { ...metadata };
@@ -760,7 +862,7 @@ function deleteSessionTopic(id: string): void {
 		topicMetadataCache = next;
 	}
 	void scheduleJsonUpdate<SessionTopicMetadata>(
-		sessionTopicMetadataPath(),
+		path,
 		{},
 		(disk) => {
 			if (!(id in disk)) return disk;
@@ -768,7 +870,10 @@ function deleteSessionTopic(id: string): void {
 			delete next[id];
 			return next;
 		},
-		(merged) => { topicMetadataCache = merged; },
+		(merged) => {
+			topicMetadataCache = merged;
+			topicMetadataRevision = getFileRevision(path);
+		},
 	);
 }
 
@@ -794,20 +899,29 @@ async function sessionQuestionMetadataPath(): Promise<string> {
 
 /** HTTP handlers and the live bridge must use the same serialized writer so
  *  a cancellation cannot overwrite a concurrently parked question. */
-let questionMetadataCache: Promise<SessionQuestionMetadata> | null = null;
+let questionMetadataCache: SessionQuestionMetadata | null = null;
+let questionMetadataRevision = "";
 let questionMetadataWrites: Promise<void> = Promise.resolve();
 
-function loadSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
-	questionMetadataCache ??= sessionQuestionMetadataPath()
-		.then((path) => readJsonAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(path, {}))
-		.then((stored) => Object.fromEntries(Object.entries(stored).map(([id, question]) => [
-			id, "questionId" in question ? { pending: question } : question,
-		])))
-		.catch((error: unknown) => {
-			questionMetadataCache = null;
-			throw error;
-		});
-	return questionMetadataCache;
+function normalizeQuestionMetadata(
+	stored: Record<string, SessionQuestionMetadata[string] | PersistedQuestion>,
+): SessionQuestionMetadata {
+	return Object.fromEntries(Object.entries(stored).map(([id, question]) => [
+		id, "questionId" in question ? { pending: question } : question,
+	]));
+}
+
+async function loadSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+	const path = await sessionQuestionMetadataPath();
+	const diskRev = await getFileRevisionAsync(path);
+	if (questionMetadataCache !== null && diskRev === questionMetadataRevision) {
+		return questionMetadataCache;
+	}
+	const stored = await readJsonAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(path, {});
+	const normalized = normalizeQuestionMetadata(stored);
+	questionMetadataCache = normalized;
+	questionMetadataRevision = diskRev;
+	return normalized;
 }
 
 function readSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
@@ -816,26 +930,37 @@ function readSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
 
 function updateSessionQuestionMetadata(update: (metadata: SessionQuestionMetadata) => SessionQuestionMetadata): Promise<void> {
 	const write = questionMetadataWrites.then(async () => {
-		const current = await loadSessionQuestionMetadata();
-		const next = update(current);
-		if (next === current) return;
-		await writeJsonAsync(await sessionQuestionMetadataPath(), next);
-		questionMetadataCache = Promise.resolve(next);
+		const path = await sessionQuestionMetadataPath();
+		const saved = await updateJsonLockedAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(
+			path,
+			{},
+			(disk) => {
+				const current = normalizeQuestionMetadata(disk);
+				return update(current);
+			},
+		);
+		questionMetadataCache = normalizeQuestionMetadata(saved);
+		questionMetadataRevision = await getFileRevisionAsync(path);
 	});
 	questionMetadataWrites = write.catch(() => {});
 	return write;
 }
 
 let channelMetadataCache: SessionChannelMetadata | null = null;
+let channelMetadataRevision = "";
 
 function readSessionChannelMetadata(): SessionChannelMetadata {
-	if (channelMetadataCache === null) {
-		channelMetadataCache = readJson<SessionChannelMetadata>(sessionChannelMetadataPath(), {});
+	const path = sessionChannelMetadataPath();
+	const diskRev = getFileRevision(path);
+	if (channelMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== channelMetadataRevision)) {
+		channelMetadataCache = readJson<SessionChannelMetadata>(path, {});
+		channelMetadataRevision = diskRev;
 	}
 	return channelMetadataCache;
 }
 
 function deleteSessionChannel(id: string): void {
+	const path = sessionChannelMetadataPath();
 	const metadata = readSessionChannelMetadata();
 	if (id in metadata) {
 		const next = { ...metadata };
@@ -843,7 +968,7 @@ function deleteSessionChannel(id: string): void {
 		channelMetadataCache = next;
 	}
 	void scheduleJsonUpdate<SessionChannelMetadata>(
-		sessionChannelMetadataPath(),
+		path,
 		{},
 		(disk) => {
 			if (!(id in disk)) return disk;
@@ -851,7 +976,10 @@ function deleteSessionChannel(id: string): void {
 			delete next[id];
 			return next;
 		},
-		(merged) => { channelMetadataCache = merged; },
+		(merged) => {
+			channelMetadataCache = merged;
+			channelMetadataRevision = getFileRevision(path);
+		},
 	);
 }
 
@@ -865,6 +993,7 @@ function recordCurrentSessionChannel(
 		return sessionFile ? basename(sessionFile) : "";
 	})();
 	if (!id) return;
+	const path = sessionChannelMetadataPath();
 	const updatedAt = new Date().toISOString();
 	const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 		channels: mergeChannels(prev?.channels ?? [], [channel]),
@@ -881,10 +1010,13 @@ function recordCurrentSessionChannel(
 	// in-memory cache (e.g. from another server process) cannot wipe newer
 	// session origins and cause them to fall back to "cli".
 	void scheduleJsonUpdate<SessionChannelMetadata>(
-		sessionChannelMetadataPath(),
+		path,
 		{},
 		(disk) => ({ ...disk, [id]: mergeEntry(disk[id]) }),
-		(merged) => { channelMetadataCache = merged; },
+		(merged) => {
+			channelMetadataCache = merged;
+			channelMetadataRevision = getFileRevision(path);
+		},
 	);
 }
 
@@ -895,6 +1027,7 @@ function recordCurrentSessionChannel(
  */
 function recordJobRunSession(sessionId: string): void {
 	if (!sessionId) return;
+	const path = sessionChannelMetadataPath();
 	const updatedAt = new Date().toISOString();
 	const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 		channels: mergeChannels(prev?.channels ?? [], ["scheduler"]),
@@ -905,10 +1038,13 @@ function recordJobRunSession(sessionId: string): void {
 	metadata[sessionId] = mergeEntry(metadata[sessionId]);
 	channelMetadataCache = metadata;
 	void scheduleJsonUpdate<SessionChannelMetadata>(
-		sessionChannelMetadataPath(),
+		path,
 		{},
 		(disk) => ({ ...disk, [sessionId]: mergeEntry(disk[sessionId]) }),
-		(merged) => { channelMetadataCache = merged; },
+		(merged) => {
+			channelMetadataCache = merged;
+			channelMetadataRevision = getFileRevision(path);
+		},
 	);
 }
 
@@ -1139,10 +1275,11 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		channelRegistry,
 		dataDir,
 		configPath: paths.configPath,
-		getConfig: () => config,
-		setConfig: (next) => { config = next; },
+		getConfig: getFreshConfig,
+		setConfig: (next) => { config = next; configRevision = getConfigFileRevision(paths.configPath); syncConfig(next); },
+		mutateConfig,
 		getDispatcher: () => dispatcher,
-		getBridgeToken: () => bridgeToken,
+		getBridgeToken: () => getFreshConfig().bridge?.token,
 		reloadFeishuChannel,
 		getWechatChannel: () => wechatChannel,
 		setWechatChannel: (channel) => { wechatChannel = channel; },
@@ -1208,17 +1345,20 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	// --- Plugins API (extracted to server/routes/plugins.ts) ---
 	plugins: (req, res, method, url) => handlePluginsRoutes(req, res, method, url, {
 		paths,
-		getConfig: () => config,
-		setConfig: (next) => { config = next; },
+		getConfig: getFreshConfig,
+		setConfig: (next) => { config = next; configRevision = getConfigFileRevision(paths.configPath); syncConfig(next); },
+		mutateConfig,
 		scheduleSkillsReload,
 	}),
 
 	// --- Settings + MCP API (extracted to server/routes/settings.ts) ---
 	settings: (req, res, method, url) => handleSettingsRoutes(req, res, method, url, {
 		paths,
-		getConfig: () => config,
-		setConfig: (next) => { config = next; },
+		getConfig: getFreshConfig,
+		setConfig: (next) => { config = next; configRevision = getConfigFileRevision(paths.configPath); syncConfig(next); },
+		mutateConfig,
 		reloadFeishuChannel,
+		reloadChannels,
 		scheduleSkillsReload,
 		invalidateContentSource,
 	}),
@@ -1483,14 +1623,28 @@ installProcessFallbacks({
 const gracefulShutdown = createGracefulShutdownHandler({
 	server,
 	wss,
-	// SIGTERM the UNO sidecar (its own handler shuts soffice down) before the
-	// servers close; closeWordPreviews then stops the resident renderer.
-	cleanup: () => killSharedUnoSidecar(),
+	// Align desktop shutdown deadline with Electron's before-quit wait window
+	// (4.5s) while keeping Docker's 8s budget for standalone deployments.
+	exitTimeoutMs: process.env.INNO_DESKTOP === "1" ? 2_500 : 8_000,
+	// Stop schedulers, channel timers, PTYs, idle keep-alive sockets, and the
+	// UNO sidecar synchronously before the servers finish draining.
+	cleanup: () => {
+		try { scheduler?.stop(); } catch { /* best effort */ }
+		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
+		try { dispatcher?.stop(); } catch { /* best effort */ }
+		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
+		try { server.closeIdleConnections?.(); } catch { /* best effort */ }
+		killSharedUnoSidecar();
+	},
 	exit: (code) => {
-		// Stop the resident renderer and flush queued async JSON sidecar writes on normal shutdown.
-		const deadline = setTimeout(() => process.exit(code), 1_000);
+		// Stop realtime channels, resident word preview renderer, and flush queued
+		// async JSON sidecar writes before exiting within a bounded deadline.
+		const deadline = setTimeout(() => process.exit(code), 1_500);
 		deadline.unref();
-		void Promise.allSettled([closeWordPreviews(), flushAllJsonWrites()]).finally(() => process.exit(code));
+		const asyncCleanups: Promise<unknown>[] = [closeWordPreviews(), flushAllJsonWrites()];
+		if (feishuChannel) asyncCleanups.push(feishuChannel.stop());
+		if (wechatChannel) asyncCleanups.push(wechatChannel.stop());
+		void Promise.allSettled(asyncCleanups).finally(() => process.exit(code));
 	},
 });
 process.once("exit", stopWordPreviews);
@@ -1500,5 +1654,10 @@ process.on("SIGINT", gracefulShutdown);
 server.listen(port, () => {
 	// Prewarm outside the request path; the HTTP server remains immediately usable.
 	void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
-	logger.info({ port }, `[inno-server] listening on http://localhost:${port}`);
+	logger.info({ port, eagerBoot }, `[inno-server] listening on http://localhost:${port}`);
+	if (eagerBoot) {
+		void ensureBootstrapped().catch((err) => {
+			logger.warn({ err }, "[inno-server] eager bootstrap failed");
+		});
+	}
 });

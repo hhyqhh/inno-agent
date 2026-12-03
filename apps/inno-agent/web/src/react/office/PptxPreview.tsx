@@ -24,7 +24,6 @@ import {
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
 import PdfPreview from "./PdfPreview.js";
-import "./pdf-preview.css";
 
 type PptxFastViewMode = "scroll" | "single";
 type PptxViewMode = PptxFastViewMode | "pdf";

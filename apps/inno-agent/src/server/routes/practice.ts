@@ -1,10 +1,12 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { wikiPathJoin } from "../../memory/l2/wiki-paths.js";
 import { logger } from "../../logger.js";
-import { serializeFrontmatter } from "../../memory/l2/wiki-maintainer.js";
-import { ensureDir, writeText } from "../../storage/file-store.js";
+import { getL2Memory } from "../../memory/l2/l2-memory.js";
+import { readManifest } from "../../memory/l2/manifest-store.js";
+import { rebuildIndex, serializeFrontmatter } from "../../memory/l2/wiki-maintainer.js";
+import { writeTextAsync } from "../../storage/file-store.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { TerminalSessionManager } from "../../terminal/terminal-session-manager.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
@@ -103,11 +105,18 @@ export async function handlePracticeRoutes(
 		const now = new Date().toISOString();
 		const wikiRelPath = wikiPathJoin("wiki", "analysis", `run-${record.id}.md`);
 		const fullPath = join(l2DataDir, wikiRelPath);
-		if (existsSync(fullPath)) {
+		let alreadyExists = false;
+		try {
+			await access(fullPath);
+			alreadyExists = true;
+		} catch {
+			alreadyExists = false;
+		}
+		if (alreadyExists) {
 			json(res, 409, { error: "Run already archived", path: wikiRelPath });
 			return true;
 		}
-		ensureDir(dirname(fullPath));
+		await mkdir(dirname(fullPath), { recursive: true });
 
 		const tags = ["run", "code-execution"];
 		if (ws) tags.push(`workspace:${ws.name}`);
@@ -155,7 +164,17 @@ export async function handlePracticeRoutes(
 		}
 
 		const content = `${frontmatter}\n\n${bodyLines.join("\n")}\n`;
-		writeText(fullPath, content);
+		await writeTextAsync(fullPath, content);
+		try {
+			await getL2Memory(l2DataDir).indexPageByPath(wikiRelPath);
+		} catch (err) {
+			logger.warn({ err, path: wikiRelPath }, "failed to index archived run page in L2");
+		}
+		try {
+			rebuildIndex(l2DataDir, readManifest(l2DataDir));
+		} catch (err) {
+			logger.warn({ err, path: wikiRelPath }, "failed to rebuild wiki index after run archive");
+		}
 		json(res, 201, { path: wikiRelPath, title, runId: record.id });
 		return true;
 	}

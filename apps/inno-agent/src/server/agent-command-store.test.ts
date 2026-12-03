@@ -8,7 +8,7 @@ import {
 	mergeSessionAgentCommands,
 	recordSessionAgentCommand,
 	resetAgentCommandStoreForTests,
-} from "./agent-command-store.js";
+} from "../shared/agent-command-store.js";
 
 describe("Agent command sidecar store", () => {
 	let dataDir: string;

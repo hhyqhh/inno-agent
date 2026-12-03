@@ -4,7 +4,6 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Tooltip, useTooltipDelay } from "../ui/index.js";
 import { useContextUsage } from "./useContextUsage.js";
-import "./context-usage.css";
 
 export function formatContextTokens(value: number): string {
 	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;

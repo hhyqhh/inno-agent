@@ -9,7 +9,7 @@ import { closeL2Memory, getL2Memory } from "../../memory/l2/l2-memory.js";
 import { closeL3Memory, getL3Memory } from "../../memory/l3/l3-tools.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
-import { resetAgentCommandStoreForTests } from "../agent-command-store.js";
+import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
 import { handleSearchRoutes, type SearchRouteContext } from "./search.js";
 

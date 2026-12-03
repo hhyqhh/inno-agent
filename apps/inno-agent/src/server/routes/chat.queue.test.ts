@@ -9,8 +9,8 @@ import { createEmptySessionFile, runPromptStreamingInSession } from "../../agent
 import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { readText } from "../../storage/file-store.js";
 import { TEMP_WORKSPACE_ID } from "../../workspace/workspace-registry.js";
-import { mergeCancelledSessionQuestions, type SessionChannelMetadata, type SessionQuestionMetadata } from "../session-model.js";
-import { parseSessionContent } from "../session-parser.js";
+import { mergeCancelledSessionQuestions, type SessionChannelMetadata, type SessionQuestionMetadata } from "../../shared/session-model.js";
+import { parseSessionContent } from "../../shared/session-parser.js";
 import { handleChatRoutes, type ChatRouteContext } from "./chat.js";
 import { handleSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 

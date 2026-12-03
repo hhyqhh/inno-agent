@@ -11,18 +11,21 @@ RUN sed -i 's|http://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/d
 # Copy package manifests for dependency installation
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/inno-agent/package.json apps/inno-agent/tsconfig.json apps/inno-agent/
-COPY apps/inno-agent/web/package.json apps/inno-agent/web/tsconfig.json apps/inno-agent/web/
+COPY apps/inno-agent/web/package.json apps/inno-agent/web/tsconfig.json apps/inno-agent/web/tsconfig.node.json apps/inno-agent/web/
+COPY apps/showcase/package.json apps/showcase/
 # Vendored xlsx tarball — both package.json files pull it in via a `file:` dependency,
 # so it must exist before npm ci runs.
 COPY vendor/ vendor/
 
 RUN npm config set registry https://registry.npmmirror.com && npm ci
 
-# Copy source code
+# Copy source code and static runtime assets
 COPY apps/inno-agent/src apps/inno-agent/src/
 COPY apps/inno-agent/scripts apps/inno-agent/scripts/
+COPY apps/inno-agent/presets apps/inno-agent/presets/
 COPY apps/inno-agent/web/src apps/inno-agent/web/src/
-COPY apps/inno-agent/web/vite.config.ts apps/inno-agent/web/index.html apps/inno-agent/web/
+COPY apps/inno-agent/web/public apps/inno-agent/web/public/
+COPY apps/inno-agent/web/vite.config.ts apps/inno-agent/web/vite-shared-plugins.ts apps/inno-agent/web/index.html apps/inno-agent/web/
 
 # Enable .br/.gz precompression for remote web clients (server/static-serve.ts serves them when present).
 RUN INNO_PRECOMPRESS=1 npm run build
@@ -56,8 +59,9 @@ COPY --from=build /app/apps/inno-agent/node_modules ./apps/inno-agent/node_modul
 # Copy compiled artifacts from build stage
 COPY --from=build /app/apps/inno-agent/dist ./apps/inno-agent/dist
 COPY --from=build /app/apps/inno-agent/web/dist ./apps/inno-agent/web/dist
-# Vendored Python pptx→svg converter (not compiled by tsc, copied verbatim)
+# Vendored Python pptx→svg converter and bundled offline presets (not compiled by tsc, copied verbatim)
 COPY --from=build /app/apps/inno-agent/scripts ./apps/inno-agent/scripts
+COPY --from=build /app/apps/inno-agent/presets ./apps/inno-agent/presets
 
 #COPY config.example.json /etc/inno-agent/config.json
 #RUN mkdir -p /var/lib/inno-agent/data /var/lib/inno-agent/skills /srv/inno-workspace

@@ -16,7 +16,7 @@ import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { Spinner } from "./ui/Spinner.js";
-import { WorkingLogo } from "./chat/WorkingLogo.js";
+import { WorkingLogo } from "./ui/index.js";
 import { LazyCodeEditor } from "./LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "./LazyMarkdownEditor.js";
 import { FileName } from "./FileName.js";

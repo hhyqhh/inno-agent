@@ -3,9 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 
-import { completeWikiLlm as complete } from "./wiki-llm-compat.js";
-import type { Model } from "@earendil-works/pi-ai";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 
 import { ensureDir, readText, writeText } from "../../storage/file-store.js";
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
@@ -182,13 +180,12 @@ function parseLinkedItemsJson(text: string): LinkedItem[] {
 }
 
 async function extractLinkedItems(
-	model: Model<any> | undefined,
-	modelRegistry: ModelRegistry | undefined,
+	completer: LlmCompleter | undefined,
 	title: string,
 	content: string,
 ): Promise<LinkedItem[]> {
 	const fallback = fallbackItems(content);
-	if (!model || !modelRegistry) return fallback;
+	if (!completer) return fallback;
 
 	const truncated =
 		content.length > MAX_LINK_PROMPT_LENGTH
@@ -197,31 +194,12 @@ async function extractLinkedItems(
 	const prompt = LINK_MAINTAIN_PROMPT.replace("{title}", title).replace("{content}", truncated);
 
 	try {
-		const auth = await modelRegistry.getApiKeyAndHeaders(model);
-		if (!auth.ok || !auth.apiKey) return fallback;
-		const response = await complete(
-			model,
-			{
-				messages: [
-					{
-						role: "user" as const,
-						content: [{ type: "text" as const, text: prompt }],
-						timestamp: Date.now(),
-					},
-				],
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens: 4096,
-			},
-		);
+		const response = await completer.complete({
+			userPrompt: prompt,
+			maxTokens: 4096,
+		});
 		if (response.stopReason === "error") return fallback;
-		const text = response.content
-			.filter((c): c is { type: "text"; text: string } => c.type === "text")
-			.map((c) => c.text)
-			.join("\n");
-		const extracted = parseLinkedItemsJson(text);
+		const extracted = parseLinkedItemsJson(response.text);
 		return extracted.length > 0 ? extracted : fallback;
 	} catch (err) {
 		logger.warn({ err }, "LLM wiki link extraction failed, using fallback");
@@ -234,13 +212,12 @@ function linkedItemKey(item: LinkedItem): string {
 }
 
 async function extractLinkedItemsAcrossChunks(
-	model: Model<any> | undefined,
-	modelRegistry: ModelRegistry | undefined,
+	completer: LlmCompleter | undefined,
 	title: string,
 	content: string,
 ): Promise<LinkedItem[]> {
 	if (content.length <= MAX_LINK_PROMPT_LENGTH) {
-		return extractLinkedItems(model, modelRegistry, title, content);
+		return extractLinkedItems(completer, title, content);
 	}
 
 	const chunks = splitStructuralChunks(content, { targetChars: 24_000, overlapChars: 400 });
@@ -250,8 +227,7 @@ async function extractLinkedItemsAcrossChunks(
 	const seen = new Set<string>();
 	for (let index = 0; index < chunks.length; index += 1) {
 		const chunkItems = await extractLinkedItems(
-			model,
-			modelRegistry,
+			completer,
 			`${title}（第 ${index + 1}/${chunks.length} 部分）`,
 			chunks[index],
 		);
@@ -524,8 +500,7 @@ export async function maintainLinkedWikiPages(
 	entry: ManifestEntry,
 	sourcePagePath: string,
 	sourcePageBody: string,
-	model?: Model<any>,
-	modelRegistry?: ModelRegistry,
+	completer?: LlmCompleter,
 ): Promise<WikiLinkMaintenanceResult> {
 	const result: WikiLinkMaintenanceResult = {
 		created: [],
@@ -536,7 +511,7 @@ export async function maintainLinkedWikiPages(
 		sourcePageBody,
 	};
 	const existingPages = readWikiPageReferences(l2DataDir);
-	const extracted = await extractLinkedItemsAcrossChunks(model, modelRegistry, entry.title, sourcePageBody);
+	const extracted = await extractLinkedItemsAcrossChunks(completer, entry.title, sourcePageBody);
 	const items = alignItemsWithExistingPages(reconcileSummaryItems(sourcePageBody, extracted), existingPages);
 
 	// Stage 1: read existing definitions for all candidates, build plan.
@@ -547,7 +522,7 @@ export async function maintainLinkedWikiPages(
 		tags: it.tags,
 		existingDefinition: readExistingDefinition(l2DataDir, it),
 	}));
-	const rawPlan = await planLinkedItems(model, modelRegistry, entry.title, sourcePageBody, candidates, existingPages);
+	const rawPlan = await planLinkedItems(completer, entry.title, sourcePageBody, candidates, existingPages);
 	const plan = rawPlan ? reconcilePlanItems(rawPlan, candidates, existingPages) : null;
 
 	if (plan) {
@@ -712,14 +687,13 @@ function readExistingDefinition(l2DataDir: string, item: LinkedItem): string | u
 }
 
 async function planLinkedItems(
-	model: Model<any> | undefined,
-	modelRegistry: ModelRegistry | undefined,
+	completer: LlmCompleter | undefined,
 	title: string,
 	summary: string,
 	candidates: PlanCandidate[],
 	existingPages: WikiPageReference[],
 ): Promise<PlanItem[] | null> {
-	if (!model || !modelRegistry || candidates.length === 0) return null;
+	if (!completer || candidates.length === 0) return null;
 	const candidateJson = JSON.stringify(
 		candidates.map((c) => ({
 			title: c.title,
@@ -739,19 +713,12 @@ async function planLinkedItems(
 			JSON.stringify(existingPages.slice(0, MAX_EXISTING_PAGE_TITLES).map((page) => ({ title: page.title, type: page.type }))),
 		);
 	try {
-		const auth = await modelRegistry.getApiKeyAndHeaders(model);
-		if (!auth.ok || !auth.apiKey) return null;
-		const response = await complete(
-			model,
-			{ messages: [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }], timestamp: Date.now() }] },
-			{ apiKey: auth.apiKey, headers: auth.headers, maxTokens: 4096 },
-		);
+		const response = await completer.complete({
+			userPrompt: prompt,
+			maxTokens: 4096,
+		});
 		if (response.stopReason === "error") return null;
-		const text = response.content
-			.filter((c): c is { type: "text"; text: string } => c.type === "text")
-			.map((c) => c.text)
-			.join("\n");
-		const plan = parsePlanItems(text);
+		const plan = parsePlanItems(response.text);
 		return plan.length > 0 ? plan : null;
 	} catch (err) {
 		logger.warn({ err }, "LLM ingest planning failed, using fallback");

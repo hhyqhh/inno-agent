@@ -8,25 +8,25 @@ const parseDocumentMock = vi.hoisted(() => vi.fn());
 const summarizeContentMock = vi.hoisted(() => vi.fn());
 const generateRichWikiPagesMock = vi.hoisted(() => vi.fn());
 
-vi.mock("./document-parser.js", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("./document-parser.js")>();
+vi.mock("../../utils/document-parser.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../utils/document-parser.js")>();
 	return { ...actual, parseDocument: parseDocumentMock };
 });
 
-vi.mock("./summarizer.js", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("./summarizer.js")>();
+vi.mock("../../memory/l2/summarizer.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../memory/l2/summarizer.js")>();
 	return { ...actual, summarizeContent: summarizeContentMock };
 });
 
-vi.mock("./wiki-generator.js", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("./wiki-generator.js")>();
+vi.mock("../../memory/l2/wiki-generator.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../memory/l2/wiki-generator.js")>();
 	return { ...actual, generateRichWikiPages: generateRichWikiPagesMock };
 });
 
-import type { L2Memory } from "./l2-memory.js";
+import type { L2Memory } from "../../memory/l2/l2-memory.js";
 import { createL2Tools } from "./l2-tools.js";
-import { runL2Lint } from "./l2-lint.js";
-import { upsertManifest, readManifest } from "./manifest-store.js";
+import { runL2Lint } from "../../memory/l2/l2-lint.js";
+import { upsertManifest, readManifest } from "../../memory/l2/manifest-store.js";
 import { writeText } from "../../storage/file-store.js";
 
 const tempDirs: string[] = [];

@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ open: vi.fn(), backfill: vi.fn(), index: vi.fn
 vi.mock("./sqlite-store.js", () => ({ openL3Store: mocks.open }));
 vi.mock("./indexer.js", () => ({ indexAllSessions: mocks.backfill, indexSession: mocks.index }));
 vi.mock("../../utils/path-safety.js", () => ({ resolveContainedPathAsync: async (_root: string, id: string) => `/sessions/${id}` }));
-import { L3Memory } from "./l3-tools.js";
+import { L3Memory } from "./l3-memory.js";
 
 describe("L3 concurrent indexing", () => {
 	beforeEach(() => { vi.resetAllMocks(); });

@@ -5,10 +5,10 @@ import { randomUUID, createHash } from "node:crypto";
 import { basename, join, isAbsolute, resolve } from "node:path";
 import { unlinkSync } from "node:fs";
 
-import type { ManifestEntry, RawSourceType } from "./types.js";
-import { saveRaw, saveRawFile } from "./raw-store.js";
-import { convertToExtracted } from "./source-converter.js";
-import { findManifestByHash, findManifestBySourceIdentity, upsertManifest } from "./manifest-store.js";
+import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
+import { saveRaw, saveRawFile } from "../../memory/l2/raw-store.js";
+import { convertToExtracted } from "../../memory/l2/source-converter.js";
+import { findManifestByHash, findManifestBySourceIdentity, upsertManifest } from "../../memory/l2/manifest-store.js";
 import {
 	createSourcePage,
 	getSourcePagePath,
@@ -17,15 +17,16 @@ import {
 	appendDeterministicIngestLog,
 	ensureL2Directories,
 	readMaintenanceContext,
-} from "./wiki-maintainer.js";
-import { queryWikiHybridDetailed } from "./wiki-query.js";
-import { summarizeContent } from "./summarizer.js";
-import { generateRichWikiPages } from "./wiki-generator.js";
-import { maintainLinkedWikiPages } from "./wiki-linker.js";
+} from "../../memory/l2/wiki-maintainer.js";
+import { queryWikiHybridDetailed } from "../../memory/l2/wiki-query.js";
+import { summarizeContent } from "../../memory/l2/summarizer.js";
+import { generateRichWikiPages } from "../../memory/l2/wiki-generator.js";
+import { maintainLinkedWikiPages } from "../../memory/l2/wiki-linker.js";
 import { fileExists, readText } from "../../storage/file-store.js";
-import { parseDocument, DocumentParseError } from "./document-parser.js";
-import { getL2Memory, type L2Memory } from "./l2-memory.js";
-import { formatL2LintReport, runL2Lint } from "./l2-lint.js";
+import { parseDocument, DocumentParseError } from "../../utils/document-parser.js";
+import { getL2Memory, type L2Memory } from "../../memory/l2/l2-memory.js";
+import { formatL2LintReport, runL2Lint } from "../../memory/l2/l2-lint.js";
+import { createPiLlmCompleter } from "../pi-llm-completer.js";
 import { logger } from "../../logger.js";
 
 // PI may dispatch several archive tool calls from one turn concurrently.
@@ -258,11 +259,11 @@ export function createL2Tools(
 					let summaryBody = `## 摘要\n\n${extractedContent}`;
 					let generationSourceContext = extractedContent;
 					const analysisCheckpointPath = join(l2DataDir, "ingest-progress", `${entry.id}-${entry.contentHash}.json`);
-					if (ctx.model) {
+					const completer = ctx.model ? createPiLlmCompleter(ctx.model, ctx.modelRegistry) : undefined;
+					if (completer) {
 						reportProgress("正在生成摘要", "summarizing");
 						const summary = await summarizeContent(
-							ctx.model,
-							ctx.modelRegistry,
+							completer,
 							params.title,
 							extractedContent,
 							wikiContext,
@@ -282,8 +283,8 @@ export function createL2Tools(
 						generationSourceContext = summary.sourceContext;
 					}
 					wikiPagePath = getSourcePagePath(entry, promptSourceIdentity);
-					if (ctx.model) reportProgress("正在生成 Wiki 页面", "generating");
-					const rich = ctx.model
+					if (completer) reportProgress("正在生成 Wiki 页面", "generating");
+					const rich = completer
 						? await generateRichWikiPages(
 							l2DataDir,
 							entry,
@@ -296,12 +297,11 @@ export function createL2Tools(
 								overview: maintenanceContext.overview,
 								sourceIdentity: promptSourceIdentity,
 							},
-							ctx.model,
-							ctx.modelRegistry,
+							completer,
 							signal,
 						)
 						: null;
-					if (ctx.model && !rich) {
+					if (completer && !rich) {
 						throw new Error(`Rich wiki generation failed for ${entry.rawPath}`);
 					}
 					if (rich) {
@@ -326,8 +326,7 @@ export function createL2Tools(
 							entry,
 							wikiPagePath,
 							summaryBody,
-							ctx.model,
-							ctx.modelRegistry,
+							completer,
 						);
 					if (!rich && linkMaintenance.sourcePageBody !== summaryBody) {
 						createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity);

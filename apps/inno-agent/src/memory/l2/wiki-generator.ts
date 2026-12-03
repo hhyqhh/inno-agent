@@ -6,9 +6,7 @@
  */
 import { basename, dirname, join, normalize } from "node:path";
 import { existsSync } from "node:fs";
-import { completeWikiLlm as complete } from "./wiki-llm-compat.js";
-import type { Model } from "@earendil-works/pi-ai";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 
 import { ensureDir, readJsonl, readText, writeJsonl, writeText } from "../../storage/file-store.js";
 import { logger } from "../../logger.js";
@@ -24,7 +22,6 @@ import {
 } from "./wiki-page-model-view.js";
 import { sanitizeGeneratedWikiPage } from "./wiki-ingest-sanitize.js";
 import { buildWikiLanguageDirective } from "./wiki-output-language.js";
-import { isWikiLlmResponseAccepted, withWikiLlmPayloadAlignment } from "./wiki-llm-compat.js";
 import { parseWikiSchemaRouting, validateWikiPageRouting, type WikiSchemaRouting } from "./wiki-schema-routing.js";
 
 const OPENER_LINE = /^---\s*FILE:\s*(.+?)\s*---\s*$/i;
@@ -118,18 +115,6 @@ export interface WikiIngestReview {
 	search?: string[];
 	options: Array<{ label: string; action: string }>;
 	createdAt: string;
-}
-
-function outputText(response: Awaited<ReturnType<typeof complete>>): string {
-	return response.content
-		.filter((part): part is { type: "text"; text: string } => part.type === "text")
-		.map((part) => part.text)
-		.join("\n");
-}
-
-function withTimeout(signal?: AbortSignal): AbortSignal {
-	const timeout = AbortSignal.timeout(600_000);
-	return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -589,8 +574,7 @@ async function writeGeneratedFileBlocks(
 	sourceIdentity: string,
 	sourcePagePath: string,
 	routing: WikiSchemaRouting,
-	model: Model<any>,
-	modelRegistry: ModelRegistry,
+	completer: LlmCompleter,
 	signal?: AbortSignal,
 ): Promise<RichWriteResult> {
 	const created: string[] = [];
@@ -651,7 +635,7 @@ async function writeGeneratedFileBlocks(
 					backupExistingPage(l2DataDir, rel, existing);
 					writeText(abs, normalized);
 				} else {
-					const merged = await mergeWikiPageContent(existing, normalized, sourceIdentity, model, modelRegistry, signal);
+					const merged = await mergeWikiPageContent(existing, normalized, sourceIdentity, completer, signal);
 					if (merged.usedFallback) {
 						backupExistingPage(l2DataDir, rel, existing);
 					}
@@ -695,47 +679,52 @@ export async function generateRichWikiPages(
 	analysis: string,
 	sourceContent: string,
 	context: { schema: string; purpose?: string; index: string; overview?: string; sourceIdentity?: string },
-	model: Model<any>,
-	modelRegistry: ModelRegistry,
+	completer: LlmCompleter,
 	signal?: AbortSignal,
 ): Promise<RichGenerationResult | null> {
 	try {
-		const auth = await modelRegistry.getApiKeyAndHeaders(model);
-		if (!auth.ok || !auth.apiKey) throw new Error("Failed to resolve API key");
-		const maxContextSize = (model as { contextWindow?: number }).contextWindow;
+		const maxContextSize = completer.contextWindow;
 		const maxTokens = computeWikiGenerationMaxTokens(maxContextSize);
 		const sourceIdentity = context.sourceIdentity ?? entry.rawPath;
 		const sourcePagePath = getSourcePagePath(entry, context.sourceIdentity);
 		const routing = parseWikiSchemaRouting(context.schema);
 		const generationSourceContext = sourceContent;
-		const response = await complete(
-			model,
-			{
-				systemPrompt: buildPrompt(sourceIdentity, sourcePagePath, context.schema, context.purpose ?? "", context.index, context.overview ?? ""),
-				messages: [{ role: "user" as const, content: [{ type: "text" as const, text: buildUserPrompt(sourceIdentity, analysis, generationSourceContext) }], timestamp: Date.now() }],
-			},
-			withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens, temperature: 0.1, reasoning: "off", timeoutMs: 600_000, signal: withTimeout(signal) }),
-		);
+		const response = await completer.complete({
+			systemPrompt: buildPrompt(sourceIdentity, sourcePagePath, context.schema, context.purpose ?? "", context.index, context.overview ?? ""),
+			userPrompt: buildUserPrompt(sourceIdentity, analysis, generationSourceContext),
+			maxTokens,
+			temperature: 0.1,
+			reasoningOff: true,
+			timeoutMs: 600_000,
+			signal,
+			alignWikiPayload: true,
+		});
 		throwIfAborted(signal);
-		if (!isWikiLlmResponseAccepted(response)) throw new Error(response.errorMessage ?? "wiki generation failed");
-		const generated = outputText(response);
+		if (!response.accepted) throw new Error(response.errorMessage ?? "wiki generation failed");
+		const generated = response.text.trim();
 		let reviewText = generated;
 		if (shouldRunDedicatedReviewStage(generated)) {
 			try {
-				const reviewResponse = await complete(model, {
+				const reviewResponse = await completer.complete({
 					systemPrompt: buildReviewPrompt(context.purpose ?? "", context.index, sourceIdentity, analysis, generationSourceContext, generated, maxContextSize),
-					messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "Emit only high-value REVIEW blocks for follow-up research or unresolved knowledge gaps. Output nothing if there are none." }], timestamp: Date.now() }],
-				}, withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens: Math.min(8_192, Math.max(4_096, Math.floor(maxTokens / 2))), temperature: 0.1, reasoning: "off", timeoutMs: 600_000, signal: withTimeout(signal) }));
+					userPrompt: "Emit only high-value REVIEW blocks for follow-up research or unresolved knowledge gaps. Output nothing if there are none.",
+					maxTokens: Math.min(8_192, Math.max(4_096, Math.floor(maxTokens / 2))),
+					temperature: 0.1,
+					reasoningOff: true,
+					timeoutMs: 600_000,
+					signal,
+					alignWikiPayload: true,
+				});
 				throwIfAborted(signal);
-				if (!isWikiLlmResponseAccepted(reviewResponse)) throw new Error(reviewResponse.errorMessage ?? "review generation failed");
-				reviewText += `\n${outputText(reviewResponse)}`;
+				if (!reviewResponse.accepted) throw new Error(reviewResponse.errorMessage ?? "review generation failed");
+				reviewText += `\n${reviewResponse.text.trim()}`;
 			} catch (err) {
 				logger.warn({ err, source: entry.rawPath }, "dedicated wiki review generation failed");
 			}
 		}
 		const parsedOutput = parseGeneratedFileBlocks(generated);
 		const warnings = [...parsedOutput.warnings];
-		const initialWrite = await writeGeneratedFileBlocks(l2DataDir, parsedOutput.blocks, entry, sourceIdentity, sourcePagePath, routing, model, modelRegistry, signal);
+		const initialWrite = await writeGeneratedFileBlocks(l2DataDir, parsedOutput.blocks, entry, sourceIdentity, sourcePagePath, routing, completer, signal);
 		warnings.push(...initialWrite.warnings);
 		const created = [...initialWrite.created];
 		const updated = [...initialWrite.updated];
@@ -749,16 +738,22 @@ export async function generateRichWikiPages(
 
 		if (unrecoveredTruncatedPaths.length > 0) {
 			try {
-				const repairResponse = await complete(model, {
+				const repairResponse = await completer.complete({
 					systemPrompt: buildTruncatedRepairPrompt(unrecoveredTruncatedPaths, sourceIdentity, analysis, generationSourceContext, context.schema, context.purpose ?? "", maxContextSize),
-					messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "Regenerate the requested FILE blocks now. Start immediately with `---FILE:`." }], timestamp: Date.now() }],
-					}, withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens, temperature: 0.1, reasoning: "off", timeoutMs: 600_000, signal: withTimeout(signal) }));
-					throwIfAborted(signal);
-				if (!isWikiLlmResponseAccepted(repairResponse)) throw new Error(repairResponse.errorMessage ?? "truncated FILE repair failed");
-				const filteredRepair = filterTruncatedRepairOutput(outputText(repairResponse), unrecoveredTruncatedPaths);
+					userPrompt: "Regenerate the requested FILE blocks now. Start immediately with `---FILE:`.",
+					maxTokens,
+					temperature: 0.1,
+					reasoningOff: true,
+					timeoutMs: 600_000,
+					signal,
+					alignWikiPayload: true,
+				});
+				throwIfAborted(signal);
+				if (!repairResponse.accepted) throw new Error(repairResponse.errorMessage ?? "truncated FILE repair failed");
+				const filteredRepair = filterTruncatedRepairOutput(repairResponse.text.trim(), unrecoveredTruncatedPaths);
 				warnings.push(...filteredRepair.warnings);
 				const repairBlocks = parseGeneratedFileBlocks(filteredRepair.text).blocks;
-					const repairWrite = await writeGeneratedFileBlocks(l2DataDir, repairBlocks, entry, sourceIdentity, sourcePagePath, routing, model, modelRegistry, signal);
+				const repairWrite = await writeGeneratedFileBlocks(l2DataDir, repairBlocks, entry, sourceIdentity, sourcePagePath, routing, completer, signal);
 				warnings.push(...repairWrite.warnings);
 				created.push(...repairWrite.created);
 				updated.push(...repairWrite.updated);

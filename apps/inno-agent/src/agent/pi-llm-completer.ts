@@ -1,6 +1,8 @@
 import { complete, completeSimple } from "@earendil-works/pi-ai/compat";
-import { getConfiguredThinkingLevel } from "../../shared/thinking-settings.js";
 import type { AssistantMessage, Context, Model, ProviderStreamOptions } from "@earendil-works/pi-ai";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { getConfiguredThinkingLevel } from "../shared/thinking-settings.js";
+import type { LlmCompleter, LlmCompletionRequest, LlmCompletionResult } from "../shared/llm-completer.js";
 
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
 
@@ -64,4 +66,61 @@ export function completeWikiLlm(model: Model<any>, context: Context, options: Pr
 	const level = model.reasoning ? getConfiguredThinkingLevel(model) : undefined;
 	if (level === undefined) return complete(model, context, options);
 	return completeSimple(model, context, { ...options, reasoning: level === "off" ? undefined : level });
+}
+
+/**
+ * Create an SDK-agnostic {@link LlmCompleter} backed by a Pi SDK model + registry.
+ */
+export function createPiLlmCompleter(
+	model: Model<any>,
+	modelRegistry: ModelRegistry,
+): LlmCompleter {
+	return {
+		contextWindow: (model as { contextWindow?: number }).contextWindow,
+		async complete(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
+			const auth = await modelRegistry.getApiKeyAndHeaders(model);
+			if (!auth.ok || !auth.apiKey) {
+				throw new Error("Failed to resolve API key");
+			}
+			const effectiveSignal = request.timeoutMs
+				? (request.signal
+					? AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)])
+					: AbortSignal.timeout(request.timeoutMs))
+				: request.signal;
+			const baseOptions: ProviderStreamOptions = {
+				apiKey: auth.apiKey,
+				headers: auth.headers,
+				maxTokens: request.maxTokens,
+				temperature: request.temperature,
+				...(request.reasoningOff ? { reasoning: "off" as const } : {}),
+				...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}),
+				signal: effectiveSignal,
+			};
+			const options = request.alignWikiPayload
+				? withWikiLlmPayloadAlignment(baseOptions)
+				: baseOptions;
+			const response = await completeWikiLlm(
+				model,
+				{
+					...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
+					messages: [{
+						role: "user" as const,
+						content: [{ type: "text" as const, text: request.userPrompt }],
+						timestamp: Date.now(),
+					}],
+				},
+				options,
+			);
+			const text = response.content
+				.filter((block): block is { type: "text"; text: string } => block.type === "text")
+				.map((block) => block.text)
+				.join("\n");
+			return {
+				text,
+				accepted: isWikiLlmResponseAccepted(response),
+				stopReason: response.stopReason,
+				errorMessage: response.errorMessage,
+			};
+		},
+	};
 }

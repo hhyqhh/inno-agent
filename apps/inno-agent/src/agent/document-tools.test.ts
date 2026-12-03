@@ -8,7 +8,7 @@ const parser = vi.hoisted(() => ({
 	screenshotDocument: vi.fn(),
 }));
 
-vi.mock("../memory/l2/document-parser.js", () => ({
+vi.mock("../utils/document-parser.js", () => ({
 	...parser,
 	DocumentParseError: class DocumentParseError extends Error {},
 }));

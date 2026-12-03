@@ -2,7 +2,7 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { Type } from "typebox";
 import { existsSync } from "node:fs";
 import { resolve, isAbsolute } from "node:path";
-import { parseDocument, screenshotDocument, DocumentParseError } from "../memory/l2/document-parser.js";
+import { parseDocument, screenshotDocument, DocumentParseError } from "../utils/document-parser.js";
 import { logger } from "../logger.js";
 
 /**

@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { L3Memory } from "../memory/l3/l3-tools.js";
+import type { L3Memory } from "../memory/l3/l3-memory.js";
 import { formatSkillGeneratorMethods, isSkillGeneratorMethod, type SkillGeneratorMethod } from "./methods.js";
 import { extractSessionTrace, formatSkillTraces, type SkillTrace } from "./trace.js";
 import { inspectGeneratedSkill, saveGeneratedSkill } from "./store.js";

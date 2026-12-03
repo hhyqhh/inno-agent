@@ -399,7 +399,7 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		try {
-			const { parseDocument } = await import("../../memory/l2/document-parser.js");
+			const { parseDocument } = await import("../../utils/document-parser.js");
 			const parsed = await parseDocument(filePath);
 			json(res, 200, {
 				name: basename(filePath),

@@ -4,14 +4,11 @@
  */
 
 import { logger } from "../../logger.js";
-import { completeWikiLlm as complete } from "./wiki-llm-compat.js";
-import type { Model } from "@earendil-works/pi-ai";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 import { splitSourceIntoSemanticChunks } from "./structural-chunker.js";
 import { computeWikiSourceBudget } from "./wiki-generator.js";
 import { fileExists, readJson, writeJson } from "../../storage/file-store.js";
 import { buildWikiLanguageDirective } from "./wiki-output-language.js";
-import { isWikiLlmResponseAccepted, withWikiLlmPayloadAlignment } from "./wiki-llm-compat.js";
 
 export function buildAnalysisSystemPrompt(purpose: string, schema: string, index: string): string {
 	return [
@@ -107,51 +104,29 @@ export function buildChunkUserPrompt(
 }
 
 async function completeSummary(
-	model: Model<any>,
-	modelRegistry: ModelRegistry,
+	completer: LlmCompleter,
 	systemPrompt: string,
 	userPrompt: string,
 	maxTokens: number,
 	signal?: AbortSignal,
 ): Promise<string> {
 	try {
-		const auth = await modelRegistry.getApiKeyAndHeaders(model);
-		if (!auth.ok || !auth.apiKey) {
-			throw new Error("Failed to resolve API key");
-		}
+		const response = await completer.complete({
+			systemPrompt,
+			userPrompt,
+			maxTokens,
+			temperature: 0.1,
+			reasoningOff: true,
+			timeoutMs: 600_000,
+			signal,
+			alignWikiPayload: true,
+		});
 
-		const response = await complete(
-			model,
-			{
-				systemPrompt,
-				messages: [
-					{
-						role: "user" as const,
-						content: [{ type: "text" as const, text: userPrompt }],
-						timestamp: Date.now(),
-					},
-				],
-			},
-			withWikiLlmPayloadAlignment({
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens,
-				temperature: 0.1,
-				reasoning: "off",
-				timeoutMs: 600_000,
-				signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(600_000)]) : AbortSignal.timeout(600_000),
-			}),
-		);
-
-		if (!isWikiLlmResponseAccepted(response)) {
+		if (!response.accepted) {
 			throw new Error(response.errorMessage ?? "LLM request failed");
 		}
 
-		const text = response.content
-			.filter((c): c is { type: "text"; text: string } => c.type === "text")
-			.map((c) => c.text)
-			.join("\n");
-		return text;
+		return response.text;
 	} catch (err) {
 		logger.warn({ err }, "[L2 summarizer] Failed");
 		throw err instanceof Error ? err : new Error(String(err));
@@ -163,8 +138,7 @@ async function completeSummary(
  * Returns the generated markdown body, or null on failure.
  */
 export async function summarizeContent(
-	model: Model<any>,
-	modelRegistry: ModelRegistry,
+	completer: LlmCompleter,
 	title: string,
 	content: string,
 	wikiContext = "（知识库为空）",
@@ -183,7 +157,7 @@ export async function summarizeContent(
 	const schema = options?.schema ?? "";
 	const index = options?.index ?? wikiContext;
 	const overview = options?.overview ?? "";
-	const maxContextSize = (model as { contextWindow?: number }).contextWindow;
+	const maxContextSize = completer.contextWindow;
 	// Budget the source against the stable wiki context supplied to
 	// autoIngestImpl, including the overview even though Stage 1 does not print it.
 	const stableContextLength = purpose.length + schema.length + index.length + overview.length;
@@ -191,7 +165,7 @@ export async function summarizeContent(
 	if (content.length <= sourceBudget) {
 		const systemPrompt = buildAnalysisSystemPrompt(purpose, schema, index);
 		const userPrompt = `Analyze this source for the L2 page plan.\n\nsource = ${options?.sourceIdentity ?? title}${options?.folderContext ? `\nfolder_hint = ${options.folderContext}` : ""}\n\n## Source material\n${content}`;
-		const analysis = await completeSummary(model, modelRegistry, systemPrompt, userPrompt, 4096, options?.signal);
+		const analysis = await completeSummary(completer, systemPrompt, userPrompt, 4096, options?.signal);
 		return { analysis, sourceContext: content, chunked: false };
 	}
 
@@ -201,7 +175,7 @@ export async function summarizeContent(
 	if (chunks.length <= 1) {
 		const systemPrompt = buildAnalysisSystemPrompt(purpose, schema, index);
 		const userPrompt = `Analyze this source for the L2 page plan.\n\nsource = ${options?.sourceIdentity ?? title}${options?.folderContext ? `\nfolder_hint = ${options.folderContext}` : ""}\n\n## Source material\n${content}`;
-		const analysis = await completeSummary(model, modelRegistry, systemPrompt, userPrompt, 4096, options?.signal);
+		const analysis = await completeSummary(completer, systemPrompt, userPrompt, 4096, options?.signal);
 		return { analysis, sourceContext: content, chunked: false };
 	}
 	type Checkpoint = {
@@ -228,8 +202,7 @@ export async function summarizeContent(
 	for (const chunk of chunks) {
 		if (chunk.index <= checkpoint.completedThrough) continue;
 		const raw = await completeSummary(
-			model,
-			modelRegistry,
+			completer,
 			chunkSystemPrompt,
 			buildChunkUserPrompt(identity, chunk, trimLongText(globalDigest, LONG_SOURCE_DIGEST_MAX), options?.folderContext),
 			4096,

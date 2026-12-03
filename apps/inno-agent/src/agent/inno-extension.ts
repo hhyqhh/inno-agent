@@ -12,18 +12,12 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { isComputerUseEnabled, isSmartCompactEnabled, setDefaultModel, updateConfigAsync } from "../config.js";
-import { createLearnerTools } from "../memory/learner/learner-tools.js";
-import { isProfileEmpty, loadProfile, loadRecentEvents } from "../memory/learner/profile-store.js";
-import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
-import { createChannelTools } from "../channels/channel-tools.js";
-import { createL2Tools } from "../memory/l2/l2-tools.js";
-import { getL2Memory } from "../memory/l2/l2-memory.js";
-import { createL3Tools, formatRecallForPrompt, getL3Memory } from "../memory/l3/l3-tools.js";
+import { createDefaultCapabilities } from "../bootstrap/default-capabilities.js";
+import type { AgentCapabilityFactory } from "./capabilities.js";
 import { createPracticeTools } from "./practice-tools.js";
 import { createDocumentTools } from "./document-tools.js";
 import { createOcrTools } from "./ocr-tools.js";
 import { createOfficeTools } from "./office-tools.js";
-import { createSkillGeneratorTools } from "../skill-generator/tools.js";
 import type { ConfigHolder } from "./config-holder.js";
 import {
 	COMPACT_NOW_COMMAND,
@@ -41,7 +35,7 @@ import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFi
 import { isSmartCompactLoaded } from "./smart-compact-extension.js";
 import { permissionBridge, type PermissionAskDetails } from "./permission-bridge.js";
 import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
-import { INNO_SYSTEM_PROMPT, ONBOARDING_GUIDE, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
+import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
 import { syncProvidersForSubagents } from "./provider-sync.js";
 import { toSdkModel } from "./model-registration.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
@@ -82,6 +76,8 @@ export interface InnoExtensionDeps {
 	runRecordStore?: RunRecordStore;
 	/** Additional host-provided tools (e.g. scheduler tools) injected by entrypoints so `agent/` never imports `scheduler/`. */
 	extraTools?: ToolDefinition[];
+	/** Pluggable domain capability factory (memory, channels, skill-generator). Defaults to `createDefaultCapabilities`. */
+	capabilityFactory?: AgentCapabilityFactory;
 	getCurrentSessionId?: () => string;
 	/** Tag the active session as having interacted with a channel (file send, etc.). */
 	recordChannelInteraction?: (channel: ChannelName) => void;
@@ -376,23 +372,23 @@ export function createInnoExtension(
 			}
 		});
 
-		// Memory-layer runtime gates. All default ON; only an explicit `false`
-		// in config.memory disables a layer. Read live from configHolder so the
-		// toggles take effect without a restart.
-		const isL1Enabled = () => configHolder.current.memory?.l1Enabled !== false;
-		const isL2Enabled = () => configHolder.current.memory?.l2Enabled !== false;
-
-		// 2. Register L1 learner tools (gated on config.memory.l1Enabled)
-		const learnerTools = createLearnerTools(
-			paths.learnerDataDir,
-			"default",
-			isL1Enabled,
-			paths.l2DataDir,
-			isL2Enabled,
-		);
-		for (const tool of learnerTools) {
+		// 2. Assemble domain capabilities (L1/L2/L3 memory, channels, skill-generator)
+		// via the injected factory so `inno-extension.ts` stays decoupled from concrete domains.
+		const capabilityFactory = deps?.capabilityFactory ?? createDefaultCapabilities;
+		const capabilities = capabilityFactory({
+			configHolder,
+			paths,
+			channelRegistry,
+			workspaceRegistry: deps?.workspaceRegistry,
+			getCurrentSessionId: deps?.getCurrentSessionId,
+			recordChannelInteraction: deps?.recordChannelInteraction,
+			onSkillsChanged: deps?.onSkillsChanged,
+			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
+		});
+		for (const tool of capabilities.tools) {
 			pi.registerTool(tool);
 		}
+		capabilities.onBoot?.();
 
 		// 2b. Inno slash commands (web + CLI). Unlike the bundled plugins' TUI
 		// overlay commands, these run headless: the handler expands into a normal
@@ -431,50 +427,6 @@ export function createInnoExtension(
 			pi.registerTool(tool);
 		}
 
-		// 3a. Register channel tools (send workspace files out to chat channels)
-		if (channelRegistry) {
-			const channelTools = createChannelTools({
-				channelRegistry,
-				workspaceRegistry: deps?.workspaceRegistry,
-				getCurrentSessionId: deps?.getCurrentSessionId,
-				workspaceDir: paths.workspaceDir,
-				recordChannelInteraction: deps?.recordChannelInteraction,
-			});
-			for (const tool of channelTools) {
-				pi.registerTool(tool);
-			}
-		}
-
-		// 4. Register L2 Wiki memory tools (gated on config.memory.l2Enabled)
-		const l2Memory = getL2Memory(paths.l2DataDir);
-		const l2Tools = createL2Tools(
-			paths.l2DataDir,
-			isL2Enabled,
-			l2Memory,
-			() => resolveActiveWorkspaceDir(paths, deps),
-		);
-		for (const tool of l2Tools) {
-			pi.registerTool(tool);
-		}
-		// Backfill the retrieval index from existing wiki pages; never block boot.
-		// Index sync runs even when L2 is disabled (so re-enabling has no gap).
-		// Aggregate pages remain source-driven; startup must not create model-visible
-		// context that the reference ingest path would not create.
-		void l2Memory.backfill();
-
-		// 4a. Register L3 cross-conversation memory (sqlite-backed recall).
-		// Recall (auto-inject + the l3_recall tool) is gated at runtime on
-		// config.memory.l3Enabled (default on); indexing always runs so the
-		// switch can be flipped back on without a backfill gap.
-		const l3Memory = getL3Memory(paths.l3DataDir, paths.sessionDir);
-		const isL3Enabled = () => configHolder.current.memory?.l3Enabled !== false;
-		const l3Tools = createL3Tools(l3Memory, deps?.getCurrentSessionId, isL3Enabled);
-		for (const tool of l3Tools) {
-			pi.registerTool(tool);
-		}
-		// Backfill the index from existing sessions in the background; never block boot.
-		void l3Memory.backfill();
-
 		// 4b. Register document parsing tools
 		const documentTools = createDocumentTools();
 		for (const tool of documentTools) {
@@ -505,21 +457,6 @@ export function createInnoExtension(
 			for (const tool of officeTools) {
 				pi.registerTool(tool);
 			}
-		}
-
-		// 4e. Register skill-generator tools. Generation is model-driven; these
-		// tools provide bounded evidence extraction, inspection and confirmed saves.
-		const skillGeneratorTools = createSkillGeneratorTools({
-			dataDir: paths.dataDir,
-			sessionDir: paths.sessionDir,
-			skillsDir: paths.skillsDir,
-			l3Memory,
-			isL3Enabled,
-			getWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
-			onSkillsChanged: deps?.onSkillsChanged,
-		});
-		for (const tool of skillGeneratorTools) {
-			pi.registerTool(tool);
 		}
 
 		// 4f. Register practice-lab tools (when workspace registry available)
@@ -614,22 +551,9 @@ export function createInnoExtension(
 			pi.on("before_agent_start", async (event, ctx) => {
 				const sections: string[] = [INNO_SYSTEM_PROMPT];
 
-				// Inject the L1 learner context pack (profile + recent events)
-				// unless the learner has turned L1 off in settings.
-				if (isL1Enabled()) {
-					const profile = loadProfile(paths.learnerDataDir);
-
-					// If the profile is empty (new user), inject the structured
-					// onboarding guide so the agent prioritises building a baseline
-					// learner profile over casual conversation.
-					if (isProfileEmpty(profile)) {
-						sections.push(ONBOARDING_GUIDE);
-					}
-
-					const recentEvents = loadRecentEvents(paths.learnerDataDir, 8);
-					const contextPack = buildContextPack(profile, recentEvents);
-					const contextSection = formatContextPackForPrompt(contextPack);
-					sections.push(contextSection);
+				// Inject domain system context (e.g. L1 learner profile + onboarding guide).
+				if (capabilities.getSystemContextSections) {
+					sections.push(...(await capabilities.getSystemContextSections()));
 				}
 
 				// Inject per-workspace context: agent.md + private skills + linked workspaces.
@@ -671,33 +595,18 @@ export function createInnoExtension(
 					sections.push(WEB_ACCESS_PROMPT_HINT);
 				}
 
-				// Inject threshold-gated cross-conversation recall (L3). Only
-				// injects when past snippets clear the relevance threshold, so
-				// unrelated turns stay clean. Skipped entirely when the user has
-				// turned L3 recall off in settings.
-				// pi-coding-agent@1.7+ BeforeAgentStartEvent is a union of user/custom events;
-				// only user events carry a `prompt` string for L3 recall.
-				if (isL3Enabled() && "prompt" in event && event.prompt) {
-					try {
-						let currentSessionId = "";
-						const sessionFile = ctx.sessionManager.getSessionFile?.();
-						if (sessionFile) currentSessionId = sessionFile.split(/[\\/]/).pop() ?? "";
-						if (!currentSessionId && deps?.getCurrentSessionId) currentSessionId = deps.getCurrentSessionId();
-						const preferredSessionIds = wsContext?.relatedSessionIds.length
-							? new Set(wsContext.relatedSessionIds)
-							: undefined;
-						const recalled = await l3Memory.recall(
-							event.prompt,
-							currentSessionId || undefined,
-							preferredSessionIds ? { preferredSessionIds } : undefined,
-						);
-						const recallSection = formatRecallForPrompt(recalled);
-						if (recallSection) sections.push(recallSection);
-					} catch(err) {
-						// best-effort — recall failures must not block the turn
-						logger.warn({err}, "L3 recall failed (non-fatal)");
-
-					}
+				// Inject turn-specific recall sections (e.g. threshold-gated L3 recall).
+				if (capabilities.getTurnRecallSections && "prompt" in event && event.prompt) {
+					let currentSessionId = "";
+					const sessionFile = ctx.sessionManager.getSessionFile?.();
+					if (sessionFile) currentSessionId = sessionFile.split(/[\\/]/).pop() ?? "";
+					if (!currentSessionId && deps?.getCurrentSessionId) currentSessionId = deps.getCurrentSessionId();
+					const recallSections = await capabilities.getTurnRecallSections({
+						prompt: event.prompt,
+						sessionId: currentSessionId || undefined,
+						relatedSessionIds: wsContext?.relatedSessionIds,
+					});
+					sections.push(...recallSections);
 				}
 
 				// Inject the latest run record for this session, so the agent can
@@ -764,7 +673,7 @@ export function createInnoExtension(
 			try {
 				const sessionFile = ctx.sessionManager.getSessionFile?.();
 				const sessionId = sessionFile ? sessionFile.split(/[\\/]/).pop() ?? "" : "";
-				if (sessionId) await l3Memory.indexById(sessionId);
+				if (sessionId && capabilities.onAgentEnd) await capabilities.onAgentEnd(sessionId);
 			} catch (err) {
 				// best-effort — indexing must not affect the turn
 				logger.warn({ err }, "L3 turn_end indexing failed (non-fatal)");

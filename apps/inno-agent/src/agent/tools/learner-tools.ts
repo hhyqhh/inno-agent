@@ -7,19 +7,19 @@ const StringEnum = <T extends readonly string[]>(
 	values: T,
 	options?: { description?: string; default?: T[number] },
 ) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
-import { loadEvents, loadProfile, saveProfile } from "./profile-store.js";
-import { recordEventAndUpdateProfile } from "./profile-store.js";
-import { buildContextPack } from "./context-pack.js";
-import { patchProfile, updateProfile } from "./profile-updater.js";
-import { createLearningEvent } from "./types.js";
-import { createLearningEvidenceEvent } from "./evidence.js";
+import { loadEvents, loadProfile, saveProfile } from "../../memory/learner/profile-store.js";
+import { recordEventAndUpdateProfile } from "../../memory/learner/profile-store.js";
+import { buildContextPack } from "../../memory/learner/context-pack.js";
+import { patchProfile, updateProfile } from "../../memory/learner/profile-updater.js";
+import { createLearningEvent } from "../../memory/learner/types.js";
+import { createLearningEvidenceEvent } from "../../memory/learner/evidence.js";
 import {
 	applyDerivedKnowledgeState,
 	applyEvidenceToLinkedMisconception,
 	projectLearnerKnowledge,
-} from "./state-engine.js";
-import { loadPrerequisiteEdges } from "./prerequisite-store.js";
-import { evaluateTeachingEntry, formatTeachingEntryDecision } from "./teaching-entry-gate.js";
+} from "../../memory/learner/state-engine.js";
+import { loadPrerequisiteEdges } from "../../memory/learner/prerequisite-store.js";
+import { evaluateTeachingEntry, formatTeachingEntryDecision } from "../../memory/learner/teaching-entry-gate.js";
 import { logger } from "../../logger.js";
 
 // ============================================================================

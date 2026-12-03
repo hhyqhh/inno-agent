@@ -172,7 +172,7 @@ function SessionTitleRow({
 					className={`relative min-w-0 flex-1 overflow-hidden${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
 				>
 					<span
-						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-[550] text-[var(--inno-text)]`}
+						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-medium text-[var(--inno-text)]`}
 						style={marqueeActive ? ({
 							"--inno-title-shift": `-${marqueeShift}px`,
 							"--inno-title-duration": `${titleMarqueeDuration}s`,
@@ -182,7 +182,7 @@ function SessionTitleRow({
 						{titleOverflowing ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
 					</span>
 					{/* Match visible title font-size and font-weight so overflow measurement is exact. */}
-					<span ref={titleMeasureRef} aria-hidden="true" className="inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-[550]">
+					<span ref={titleMeasureRef} aria-hidden="true" className="inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-medium">
 						{session.name}
 					</span>
 				</div>

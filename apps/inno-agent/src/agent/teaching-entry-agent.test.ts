@@ -24,7 +24,7 @@ import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { ensureDir, writeText } from "../storage/file-store.js";
 import { closeL2Memory } from "../memory/l2/l2-memory.js";
-import { closeL3Memory } from "../memory/l3/l3-tools.js";
+import { closeL3Memory } from "../memory/l3/l3-memory.js";
 import { serializeFrontmatter } from "../memory/l2/wiki-maintainer.js";
 import { loadEvents, loadProfile, saveProfile } from "../memory/learner/profile-store.js";
 import { createDefaultProfile } from "../memory/learner/types.js";

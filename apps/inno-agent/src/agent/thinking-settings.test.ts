@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { complete, completeSimple } from "@earendil-works/pi-ai/compat";
 import type { Model } from "@earendil-works/pi-ai";
 import { normalizeModelConfig, setChatThinkingLevel, type InnoConfig, type InnoModelConfig } from "../config.js";
-import { completeWikiLlm } from "../memory/l2/wiki-llm-compat.js";
+import { completeWikiLlm } from "./pi-llm-completer.js";
 import {
 	getConfiguredThinkingLevel,
 	manualThinkingLevelMap,

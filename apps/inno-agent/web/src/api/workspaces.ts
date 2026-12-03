@@ -90,10 +90,6 @@ export async function importWorkspaceZip(file: File, name?: string): Promise<Wor
 	});
 }
 
-export async function renameWorkspace(id: string, name: string): Promise<WorkspaceMeta> {
-	return updateWorkspace(id, { name });
-}
-
 export async function updateWorkspace(id: string, input: WorkspaceConfiguration & { name?: string }): Promise<WorkspaceMeta> {
 	return apiFetch<WorkspaceMeta>(`/api/workspaces/${encodeURIComponent(id)}`, {
 		method: "PATCH",

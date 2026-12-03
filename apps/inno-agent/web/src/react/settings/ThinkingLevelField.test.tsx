@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { InnoThinkingLevel } from "../../types/settings.js";

@@ -1,0 +1,385 @@
+import { basename, join } from "node:path";
+import type { PersistedQuestion } from "../agent/question-bridge.js";
+import { logger } from "../logger.js";
+import {
+	mergeChannels,
+	TOPIC_UPGRADE_MESSAGE_THRESHOLD,
+	type SessionChannel,
+	type SessionChannelMetadata,
+	type SessionMessageSummary,
+	type SessionQuestionMetadata,
+	type SessionSummary,
+	type SessionTopicMetadata,
+} from "../shared/session-model.js";
+import { parseSessionFileAsync } from "../shared/session-parser.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+	updateJsonLockedAsync,
+} from "../storage/file-store.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
+import { stripUploadedImagesPrefix } from "./upload-prefix.js";
+
+export interface SessionMetadataStoreDeps {
+	dataDir: string;
+	getActiveSessionFile: () => string | null | undefined;
+	resolveSessionFile: (sessionDir: string, id: string) => string | null;
+	completePromptOnce: (prompt: string, maxTokens?: number, timeoutMs?: number, thinking?: "lowest" | "default") => Promise<string>;
+}
+
+function cleanGeneratedTopic(raw: string): string {
+	return raw
+		.replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, "")
+		.replace(/^标题[:：]\s*/i, "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 32);
+}
+
+/** Strip machine-injected prefixes (e.g. the image-upload hint prepended to
+ *  user prompts) so titles reflect the user's actual words. */
+function stripInjectedPrefix(content: string): string {
+	return stripUploadedImagesPrefix(content);
+}
+
+function fallbackTopicFromMessages(messages: SessionMessageSummary[], summary: SessionSummary): string {
+	const source = stripInjectedPrefix(messages.find((message) => message.role === "user")?.content || "") || summary.preview || summary.name;
+	const cleaned = source.replace(/\s+/g, " ").trim();
+	return cleaned ? (cleaned.length > 28 ? `${cleaned.slice(0, 28)}...` : cleaned) : "New conversation";
+}
+
+/** Build the dialogue excerpt for topic generation: first 2 + last 4 usable
+ *  messages, consecutive duplicates dropped, machine prefixes stripped, ~2400 chars. */
+function buildTopicExcerpt(messages: SessionMessageSummary[]): string {
+	const usable = messages
+		.map((message) => ({
+			role: message.role,
+			content: stripInjectedPrefix(message.content).replace(/\s+/g, " ").trim(),
+		}))
+		.filter((message) => message.content)
+		.filter((message, index, all) => index === 0 || message.content !== all[index - 1].content);
+	const picked = usable.length <= 6 ? usable : [...usable.slice(0, 2), ...usable.slice(-4)];
+	return picked
+		.map((message) => `${message.role === "user" ? "用户" : "助手"}: ${message.content}`)
+		.join("\n")
+		.slice(0, 2400);
+}
+
+function normalizeQuestionMetadata(
+	stored: Record<string, SessionQuestionMetadata[string] | PersistedQuestion>,
+): SessionQuestionMetadata {
+	return Object.fromEntries(Object.entries(stored).map(([id, question]) => [
+		id, "questionId" in question ? { pending: question } : question,
+	]));
+}
+
+/**
+ * Single owner for all session sidecar metadata files under `<dataDir>/sessions/`:
+ * - `meta.json` (manual & auto-generated session topics)
+ * - `channels.json` (immutable origin & interaction channel badges)
+ * - `questions.json` (pending/archived question cards under cross-process lock)
+ */
+export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
+	const { dataDir, getActiveSessionFile, resolveSessionFile, completePromptOnce } = deps;
+
+	// --- Topic metadata (meta.json) ---
+	let topicMetadataCache: SessionTopicMetadata | null = null;
+	let topicMetadataRevision = "";
+
+	function sessionTopicMetadataPath(): string {
+		return join(dataDir, "sessions", "meta.json");
+	}
+
+	function readSessionTopicMetadata(): SessionTopicMetadata {
+		const path = sessionTopicMetadataPath();
+		const diskRev = getFileRevision(path);
+		if (topicMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== topicMetadataRevision)) {
+			topicMetadataCache = readJson<SessionTopicMetadata>(path, {});
+			topicMetadataRevision = diskRev;
+		}
+		return topicMetadataCache;
+	}
+
+	function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
+		const path = sessionTopicMetadataPath();
+		const entry = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
+		const metadata = { ...readSessionTopicMetadata(), [id]: entry };
+		topicMetadataCache = metadata;
+		// Merge onto latest on-disk meta.json before persisting so concurrent
+		// server instances cannot overwrite each other's session topics.
+		void scheduleJsonUpdate<SessionTopicMetadata>(
+			path,
+			{},
+			(disk) => ({ ...disk, [id]: entry }),
+			(merged) => {
+				topicMetadataCache = merged;
+				topicMetadataRevision = getFileRevision(path);
+			},
+		);
+	}
+
+	function deleteSessionTopic(id: string): void {
+		const path = sessionTopicMetadataPath();
+		const metadata = readSessionTopicMetadata();
+		if (id in metadata) {
+			const next = { ...metadata };
+			delete next[id];
+			topicMetadataCache = next;
+		}
+		void scheduleJsonUpdate<SessionTopicMetadata>(
+			path,
+			{},
+			(disk) => {
+				if (!(id in disk)) return disk;
+				const next = { ...disk };
+				delete next[id];
+				return next;
+			},
+			(merged) => {
+				topicMetadataCache = merged;
+				topicMetadataRevision = getFileRevision(path);
+			},
+		);
+	}
+
+	// --- Pending question persistence (questions.json) ---
+	let questionMetadataCache: SessionQuestionMetadata | null = null;
+	let questionMetadataRevision = "";
+	let questionMetadataWrites: Promise<void> = Promise.resolve();
+
+	async function sessionQuestionMetadataPath(): Promise<string> {
+		const path = await resolveContainedPathAsync(dataDir, "sessions/questions.json");
+		if (!path) throw new Error("Invalid session questionnaire metadata path");
+		return path;
+	}
+
+	async function loadSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+		const path = await sessionQuestionMetadataPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (questionMetadataCache !== null && diskRev === questionMetadataRevision) {
+			return questionMetadataCache;
+		}
+		const stored = await readJsonAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(path, {});
+		const normalized = normalizeQuestionMetadata(stored);
+		questionMetadataCache = normalized;
+		questionMetadataRevision = diskRev;
+		return normalized;
+	}
+
+	function readSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+		return questionMetadataWrites.then(loadSessionQuestionMetadata);
+	}
+
+	/** HTTP handlers and the live bridge share this serialized writer so a
+	 *  cancellation cannot overwrite a concurrently parked question. */
+	function updateSessionQuestionMetadata(
+		update: (metadata: SessionQuestionMetadata) => SessionQuestionMetadata,
+	): Promise<void> {
+		const write = questionMetadataWrites.then(async () => {
+			const path = await sessionQuestionMetadataPath();
+			const saved = await updateJsonLockedAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(
+				path,
+				{},
+				(disk) => {
+					const current = normalizeQuestionMetadata(disk);
+					return update(current);
+				},
+			);
+			questionMetadataCache = normalizeQuestionMetadata(saved);
+			questionMetadataRevision = await getFileRevisionAsync(path);
+		});
+		questionMetadataWrites = write.catch(() => {});
+		return write;
+	}
+
+	// --- Channel metadata (channels.json) ---
+	let channelMetadataCache: SessionChannelMetadata | null = null;
+	let channelMetadataRevision = "";
+
+	function sessionChannelMetadataPath(): string {
+		return join(dataDir, "sessions", "channels.json");
+	}
+
+	function readSessionChannelMetadata(): SessionChannelMetadata {
+		const path = sessionChannelMetadataPath();
+		const diskRev = getFileRevision(path);
+		if (channelMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== channelMetadataRevision)) {
+			channelMetadataCache = readJson<SessionChannelMetadata>(path, {});
+			channelMetadataRevision = diskRev;
+		}
+		return channelMetadataCache;
+	}
+
+	function deleteSessionChannel(id: string): void {
+		const path = sessionChannelMetadataPath();
+		const metadata = readSessionChannelMetadata();
+		if (id in metadata) {
+			const next = { ...metadata };
+			delete next[id];
+			channelMetadataCache = next;
+		}
+		void scheduleJsonUpdate<SessionChannelMetadata>(
+			path,
+			{},
+			(disk) => {
+				if (!(id in disk)) return disk;
+				const next = { ...disk };
+				delete next[id];
+				return next;
+			},
+			(merged) => {
+				channelMetadataCache = merged;
+				channelMetadataRevision = getFileRevision(path);
+			},
+		);
+	}
+
+	function recordCurrentSessionChannel(
+		channel: SessionChannel,
+		explicitSessionId?: string,
+		options?: { setOriginIfEmpty?: boolean },
+	): void {
+		const id = explicitSessionId || (() => {
+			const sessionFile = getActiveSessionFile();
+			return sessionFile ? basename(sessionFile) : "";
+		})();
+		if (!id) return;
+		const path = sessionChannelMetadataPath();
+		const updatedAt = new Date().toISOString();
+		const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
+			channels: mergeChannels(prev?.channels ?? [], [channel]),
+			// origin is the immutable birthplace of the session: set once and never
+			// overwritten. Interaction tagging omits setOriginIfEmpty.
+			origin: prev?.origin ?? (options?.setOriginIfEmpty ? channel : undefined),
+			updatedAt,
+		});
+		const metadata = { ...readSessionChannelMetadata() };
+		metadata[id] = mergeEntry(metadata[id]);
+		channelMetadataCache = metadata;
+		void scheduleJsonUpdate<SessionChannelMetadata>(
+			path,
+			{},
+			(disk) => ({ ...disk, [id]: mergeEntry(disk[id]) }),
+			(merged) => {
+				channelMetadataCache = merged;
+				channelMetadataRevision = getFileRevision(path);
+			},
+		);
+	}
+
+	/**
+	 * A manual "run now" job always happens in a conversation created for it, so
+	 * the session's birthplace IS the scheduler. Override the "web" origin that
+	 * POST /api/sessions stamped at creation time so the sidebar can badge it.
+	 */
+	function recordJobRunSession(sessionId: string): void {
+		if (!sessionId) return;
+		const path = sessionChannelMetadataPath();
+		const updatedAt = new Date().toISOString();
+		const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
+			channels: mergeChannels(prev?.channels ?? [], ["scheduler"]),
+			origin: "scheduler" as SessionChannel,
+			updatedAt,
+		});
+		const metadata = { ...readSessionChannelMetadata() };
+		metadata[sessionId] = mergeEntry(metadata[sessionId]);
+		channelMetadataCache = metadata;
+		void scheduleJsonUpdate<SessionChannelMetadata>(
+			path,
+			{},
+			(disk) => ({ ...disk, [sessionId]: mergeEntry(disk[sessionId]) }),
+			(merged) => {
+				channelMetadataCache = merged;
+				channelMetadataRevision = getFileRevision(path);
+			},
+		);
+	}
+
+	// --- Topic generation ---
+	async function generateSessionTopic(summary: SessionSummary, messages: SessionMessageSummary[]): Promise<string> {
+		const excerpt = buildTopicExcerpt(messages);
+		if (!excerpt) return fallbackTopicFromMessages(messages, summary);
+
+		const prompt = `请用一句简短的中文短语概括下面学习对话中用户的学习目标或任务。
+要求：
+- 只输出标题本身，不要解释
+- 8 到 16 个中文字符
+- 聚焦用户想学的内容或要做的任务，忽略寒暄、客套话和系统提示
+- 不要使用引号、句号或冒号
+
+示例一：
+对话：
+用户: 你好
+助手: 你好！今天想学点什么？
+用户: 我一直搞不清贝叶斯定理，能举个生活中的例子讲讲吗
+标题：贝叶斯定理入门
+
+示例二：
+对话：
+用户: 帮我把这份教案改成 45 分钟公开课的版本
+助手: 好的，我先看看教案的结构……
+标题：教案改编公开课版
+
+对话：
+${excerpt}
+标题：`;
+
+		try {
+			// A title is throwaway metadata: run at lowest thinking level so a
+			// reasoning model cannot spend the budget on a thinking block.
+			const generated = cleanGeneratedTopic(await completePromptOnce(prompt, 1024, 20_000, "lowest"));
+			return generated || fallbackTopicFromMessages(messages, summary);
+		} catch {
+			return fallbackTopicFromMessages(messages, summary);
+		}
+	}
+
+	const pendingAutoTopics = new Set<string>();
+
+	function maybeAutoGenerateTopic(sessionId: string): void {
+		if (!sessionId || pendingAutoTopics.has(sessionId)) return;
+		const existing = readSessionTopicMetadata()[sessionId];
+		if (existing && (!existing.generated || existing.upgraded)) return;
+
+		const sessionPath = resolveSessionFile(join(dataDir, "sessions"), sessionId);
+		if (!sessionPath) return;
+
+		pendingAutoTopics.add(sessionId);
+		void (async () => {
+			try {
+				const parsed = await parseSessionFileAsync(dataDir, sessionPath);
+				if (!parsed || parsed.messages.length < 2) return;
+				if (existing && parsed.messages.length < TOPIC_UPGRADE_MESSAGE_THRESHOLD) return;
+				const topic = await generateSessionTopic(parsed.summary, parsed.messages);
+				writeSessionTopic(sessionId, topic, true, existing ? { upgraded: true } : undefined);
+				logger.info(`[auto-topic] ${sessionId} → ${topic}${existing ? " (upgraded)" : ""}`);
+			} catch (err) {
+				logger.warn({ err }, `auto-topic generation failed for ${sessionId}`);
+			} finally {
+				pendingAutoTopics.delete(sessionId);
+			}
+		})();
+	}
+
+	return {
+		sessionTopicMetadataPath,
+		readSessionTopicMetadata,
+		writeSessionTopic,
+		deleteSessionTopic,
+		readSessionQuestionMetadata,
+		updateSessionQuestionMetadata,
+		sessionChannelMetadataPath,
+		readSessionChannelMetadata,
+		deleteSessionChannel,
+		recordCurrentSessionChannel,
+		recordJobRunSession,
+		generateSessionTopic,
+		maybeAutoGenerateTopic,
+	};
+}
+
+export type SessionMetadataStore = ReturnType<typeof createSessionMetadataStore>;

@@ -130,8 +130,3 @@ export async function screenshotDocument(filePath: string, pageNumbers?: number[
 		);
 	}
 }
-
-/** Check if a file extension is supported for parsing. */
-export function isSupportedFormat(filePath: string): boolean {
-	return SUPPORTED_EXTENSIONS.has(extname(filePath).toLowerCase());
-}

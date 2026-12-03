@@ -14,7 +14,6 @@ import {
 	Input,
 	JobsListSkeleton,
 	promptConfirm,
-	Spinner,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,

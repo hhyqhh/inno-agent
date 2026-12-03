@@ -35,17 +35,9 @@ export function setConfiguredLibreOfficePath(path?: string | null): void {
 	configuredLibreOfficePath = trimmed || null;
 }
 
-export function getConfiguredLibreOfficePath(): string | null {
-	return configuredLibreOfficePath;
-}
-
 export function setManagedLibreOfficeDir(dir?: string | null): void {
 	const trimmed = typeof dir === "string" ? dir.trim() : "";
 	managedLibreOfficeDir = trimmed || null;
-}
-
-export function getManagedLibreOfficeDir(): string | null {
-	return managedLibreOfficeDir;
 }
 
 export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";

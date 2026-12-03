@@ -44,6 +44,7 @@ describe("request-path sync I/O guard", () => {
 
 	const checkedFiles = [
 		...routeFiles,
+		join(SERVER_DIR, "skill-registry.ts"),
 		join(SERVER_DIR, "workspace-switch.ts"),
 		join(SRC_DIR, "content-source", "bundle-source.ts"),
 	];

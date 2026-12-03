@@ -24,7 +24,6 @@ import { appStore } from "../../stores/app-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
-import { btwStore } from "../../stores/btw-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
 

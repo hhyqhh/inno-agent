@@ -519,7 +519,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 
 	return (
 		<div
-			className="inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
+			className="inno-workspace-start inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
 			onDragOver={(event) => {
 				if (event.dataTransfer.types.includes("Files") || event.dataTransfer.types.includes("application/x-inno-start-file")) {
 					event.preventDefault();

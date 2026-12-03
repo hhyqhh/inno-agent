@@ -72,7 +72,7 @@ describe("SkillsPanel generator entry", () => {
 		skillsStore.isLoading = false;
 
 		try {
-			const { getByRole, findByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByRole, findByText } = render(<SkillsPanel />);
 			fireEvent.pointerDown(getByRole("button", { name: /添加/ }));
 			const createItem = await findByText("通过对话创建");
 			fireEvent.click(createItem);
@@ -109,7 +109,7 @@ describe("SkillsPanel friendly descriptions", () => {
 		skillsStore.isLoading = false;
 
 		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
 			expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
 			fireEvent.click(getByRole("tab", { name: /我的技能/ }));
 			expect(getByText("Word 文档")).toBeTruthy();
@@ -139,7 +139,6 @@ describe("SkillsPanel friendly descriptions", () => {
 		const previousSkills = skillsStore.skills;
 		const previousSelected = skillsStore.selectedSkill;
 		const previousTree = skillsStore.skillTree;
-		const previousLoading = skillsStore.isLoading;
 		const previousLoadingTree = skillsStore.isLoadingTree;
 		skillsStore.skills = [docxSkill];
 		skillsStore.selectedSkill = "docx";
@@ -148,7 +147,7 @@ describe("SkillsPanel friendly descriptions", () => {
 		skillsStore.isLoadingTree = false;
 
 		try {
-			const { getByText, queryByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByText, queryByText } = render(<SkillsPanel />);
 			expect(getByText("Word 文档")).toBeTruthy();
 			expect(getByText(friendlyDescription)).toBeTruthy();
 			expect(queryByText(docxSkill.name)).toBeNull();
@@ -196,7 +195,7 @@ describe("SkillsPanel library enhancements", () => {
 		skillsStore.isLoadingLibrary = false;
 
 		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
 			expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
 
 			expect(getByText("Word 文档")).toBeTruthy();
@@ -243,7 +242,7 @@ describe("SkillsPanel library enhancements", () => {
 		skillsStore.isLoadingLibrary = false;
 
 		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
 
 			expect(getByText("精选推荐")).toBeTruthy();
 			expect(queryByText("skill-7")).toBeNull();
@@ -299,7 +298,7 @@ describe("SkillsPanel library enhancements", () => {
 		skillsStore.isLoadingLibrary = false;
 
 		try {
-			const { getByRole, getByText } = render(<SkillsPanel dndManager={undefined as never} />);
+			const { getByRole, getByText } = render(<SkillsPanel />);
 
 			expect(getByRole("progressbar")).toBeTruthy();
 			expect(getByText("已安装")).toBeTruthy();

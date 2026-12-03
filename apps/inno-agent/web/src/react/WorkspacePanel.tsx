@@ -3,7 +3,6 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
-import type { DragDropManager } from "dnd-core";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
@@ -151,14 +150,14 @@ class WorkspaceContentErrorBoundary extends Component<
 
 // Drag tooltip updates must not reconcile the file tree and office editor.
 // Their own store subscriptions still deliver content/selection changes.
-const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, dndManager, showFileTree }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; dndManager: DragDropManager; showFileTree: boolean }) {
+const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, showFileTree }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; showFileTree: boolean }) {
 	const Browser = useMemo(
 		() => lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser }))),
 		[retryKey],
 	);
 	return (
 		<Suspense fallback={<WorkspaceContentFallback />}>
-			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} dndManager={dndManager} />
+			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} />
 		</Suspense>
 	);
 });
@@ -291,7 +290,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		!merged,
 	);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
-	const workspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
 	const conversationActive = merged && mode === "full" && activeSurface === "conversation";
 
@@ -773,7 +771,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 					) : (
 						<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent} t={t}>
 							<Suspense fallback={<WorkspaceContentFallback />}>
-								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
+								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} showFileTree={showFileTree} />
 							</Suspense>
 						</WorkspaceContentErrorBoundary>
 					)

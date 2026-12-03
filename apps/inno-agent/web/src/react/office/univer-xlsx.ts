@@ -150,12 +150,6 @@ function decodeRange(range: string): { s: { r: number; c: number }; e: { r: numb
 	return { s: decode(a), e: decode(b ?? a) };
 }
 
-function excelColToIndex(letters: string): number {
-	let c = 0;
-	for (const ch of letters) c = c * 26 + (ch.charCodeAt(0) - 64);
-	return c - 1;
-}
-
 /** Flattens any ExcelJS cell value object we do not model into display text. */
 function staticText(cell: ExcelJS.Cell, value: ExcelJS.CellValue): string | null {
 	try {

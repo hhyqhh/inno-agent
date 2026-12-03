@@ -1,11 +1,10 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { syncConfig } from "../../agent/pi-runner.js";
 import {
 	isCodemodeEnabled,
 	isComputerUseEnabled,
-	saveConfig,
 	type InnoConfig,
 } from "../../config.js";
+import type { ConfigStore } from "../config-store.js";
 import {
 	inspectOfficeEngine,
 	setConfiguredLibreOfficePath,
@@ -76,10 +75,7 @@ export interface PluginsOverviewResponse {
 
 export interface PluginsRouteContext {
 	paths: RuntimePaths;
-	getConfig: () => InnoConfig;
-	setConfig: (config: InnoConfig) => void;
-	/** Serialized multi-process safe config mutator owned by server.ts. */
-	mutateConfig?: (updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => Promise<InnoConfig>;
+	configStore: ConfigStore;
 	scheduleSkillsReload: () => void;
 }
 
@@ -268,27 +264,15 @@ export async function handlePluginsRoutes(
 	url: string,
 	ctx: PluginsRouteContext,
 ): Promise<boolean> {
-	const { paths } = ctx;
-	const applyConfigUpdate = async (
+	const { paths, configStore } = ctx;
+	const applyConfigUpdate = (
 		updater: (current: InnoConfig) => InnoConfig | void,
-	): Promise<InnoConfig> => {
-		if (ctx.mutateConfig) {
-			return ctx.mutateConfig(updater);
-		}
-		// Fallback for unit tests that inject getConfig/setConfig directly:
-		// always re-read the latest config after async work so concurrent edits are preserved.
-		const latest = ctx.getConfig();
-		const draft = updater(latest) ?? latest;
-		const saved = saveConfig(paths.configPath, draft);
-		ctx.setConfig(saved);
-		syncConfig(saved);
-		return saved;
-	};
+	): Promise<InnoConfig> => configStore.mutate(updater);
 
 	const pathname = url.split("?", 1)[0];
 
 	if (method === "GET" && pathname === "/api/plugins") {
-		const overview = await buildPluginsOverview(ctx.getConfig());
+		const overview = await buildPluginsOverview(configStore.get());
 		json(res, 200, overview);
 		return true;
 	}
@@ -315,7 +299,7 @@ export async function handlePluginsRoutes(
 
 	if (method === "DELETE" && pathname === "/api/plugins/office-engine/managed") {
 		await uninstallManagedLibreOffice(paths.dataDir);
-		const overview = await buildPluginsOverview(ctx.getConfig());
+		const overview = await buildPluginsOverview(configStore.get());
 		json(res, 200, { overview });
 		return true;
 	}
@@ -354,7 +338,7 @@ export async function handlePluginsRoutes(
 		const handleProgress = (progress: LibreOfficeInstallProgress) => {
 			sendEvent("progress", progress);
 			if (progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "error") {
-				void buildPluginsOverview(ctx.getConfig())
+				void buildPluginsOverview(configStore.get())
 					.then((overview) => {
 						sendEvent("complete", { progress, overview });
 					})
@@ -412,7 +396,7 @@ export async function handlePluginsRoutes(
 		}
 
 		const configChanged = hasEnabled || officePathUpdate !== null;
-		let latestConfig = ctx.getConfig();
+		let latestConfig = configStore.get();
 		if (configChanged) {
 			// Apply plugin mutations onto the freshest config *after* async validation
 			// (e.g. inspectOfficeEngine) so concurrent settings edits are never overwritten.

@@ -1,31 +1,17 @@
 import { EventEmitter } from "./event-emitter.js";
 import { ApiError } from "../api/client.js";
 import { streamChat, abortChat, getChatStatus, getChatQueue, streamSessionEvents, submitChatQuestion, submitChatPermission, type ChatQueueItem } from "../api/chat.js";
-import { stopJobRun } from "../api/jobs.js";
 import { getSession } from "../api/sessions.js";
 import type { InlineImage } from "../api/chat.js";
-import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot, WorkspaceFileChange } from "../types/chat.js";
+import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
 import { notebookStore } from "./notebook-store.js";
-import { appStore } from "./app-store.js";
-import { workspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
-import { ensureWindowForPanel } from "./window-expansion.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
 import type { JobRunStreamEvent } from "../types/jobs.js";
 import { restoredQuestionPrompt } from "../utils/questionnaire.js";
 import { skillMessageFromContent } from "../utils/skill-message-collapse.js";
-import { isOfficePreviewAsset, officeFileType } from "../utils/office-deliverables.js";
-import {
-	compactToolPayload,
-	delay,
-	extractToolContent,
-	extractToolFilePath,
-	fileToolActionLabel,
-	fileToolExecutionLabel,
-	isFileWritingTool,
-	languageFromPath,
-	mutatesWiki,
-	pickOpenableWorkspaceChange,
-} from "../utils/chat-tool-stream.js";
+import { compactToolPayload, delay, mutatesWiki } from "../utils/chat-tool-stream.js";
+import { ChatFilePreviewCoordinator, type StreamingTarget } from "./chat-file-preview-coordinator.js";
+import { ChatJobStreamAdapter } from "./chat-job-stream-adapter.js";
 
 function valuesStructurallyEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) return true;
@@ -130,15 +116,8 @@ function createClientRequestId(): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-type StreamingTarget = "chat" | "workspace";
-
-// Flush interval for streaming text/thinking updates. 40ms (~25fps) is the
-// floor for motion to read as continuous rather than stepped; rendering cost
-// per flush is bounded by the block-split in StreamingBubbles (only the
-// incomplete tail re-parses), so a faster cadence is affordable.
+// Flush streaming text and thinking updates about 25 times per second.
 const STREAM_CHANGE_INTERVAL_MS = 40;
-
-type StreamingPreviewPatch = Partial<Pick<StreamingWorkspacePreview, "title" | "path" | "language" | "content" | "status" | "stage">>;
 
 interface ChatStoreEvents {
 	change: void;
@@ -247,24 +226,9 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		blocking: { sessionId: string; turnId: string; questionPending: boolean };
 		message: ChatMessage;
 	}>();
-	/** Live manual job run — same trace rendering as a chat turn, but a separate
-	 *  namespace so it never fights (or locks) an active chat stream. */
-	jobStreaming = false;
-	jobStreamSessionId: string | null = null;
-	jobStreamTrace: ChatTraceStep[] = [];
-	jobStreamText = "";
-	jobStreamStartedAt: string | null = null;
-	jobStreamError = "";
-	private jobUserMessageId: string | null = null;
 	private wikiInvalidated = false;
 	private streamChangeTimer: ReturnType<typeof setTimeout> | null = null;
 	private suppressStreamEmits = false;
-	private workspacePreviewId: string | null = null;
-	private fileToolPaths = new Map<string, string>();
-	private fileToolArgText = new Map<string, string>();
-	private completedFileToolIds = new Set<string>();
-	private previewChangeTimer: ReturnType<typeof setTimeout> | null = null;
-	private pendingPreviewUpdate: { id: string; patch: StreamingPreviewPatch } | null = null;
 	private activeOwner: ActiveStreamOwner | null = null;
 	private ownerGeneration = 0;
 	private currentSessionContext: string | null = null;
@@ -272,6 +236,44 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	 *  resume means the in-flight stream likely died while suspended. */
 	private lastStreamActivityAt = 0;
 	private retryInputBySession = new Map<string, { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments }>();
+
+	private readonly filePreview = new ChatFilePreviewCoordinator({
+		setActivity: (label, detail) => this.setStreamingActivity(label, detail),
+		setStreamingTarget: (target) => { this.streamingTarget = target; },
+		intervalMs: STREAM_CHANGE_INTERVAL_MS,
+	});
+
+	private readonly jobStream = new ChatJobStreamAdapter({
+		getCurrentSessionId: () => this.currentSessionContext,
+		createClientRequestId,
+		getPendingQuestion: () => this.pendingQuestion,
+		setPendingQuestion: (q) => { this.pendingQuestion = q; },
+		getPendingPermission: () => this.pendingPermission,
+		setPendingPermission: (p) => { this.pendingPermission = p; },
+		hasAnsweredPermission: (id) => this.answeredPermissionIds.has(id),
+		appendMessage: (msg) => { this.messages = [...this.messages, msg]; },
+		removeTransientMessageByTurnId: (turnId) => {
+			const index = this.messages.findIndex((message) => message.turnId === turnId && message.transient);
+			if (index < 0) return;
+			this.messages = [...this.messages.slice(0, index), ...this.messages.slice(index + 1)];
+		},
+		emitChange: () => this.emit("change", undefined),
+		scheduleStreamChange: () => this.scheduleStreamChange(),
+		flushStreamChange: () => this.flushStreamChange(),
+	});
+
+	get jobStreaming(): boolean { return this.jobStream.streaming; }
+	set jobStreaming(value: boolean) { this.jobStream.streaming = value; }
+	get jobStreamSessionId(): string | null { return this.jobStream.sessionId; }
+	set jobStreamSessionId(value: string | null) { this.jobStream.sessionId = value; }
+	get jobStreamTrace(): ChatTraceStep[] { return this.jobStream.trace; }
+	set jobStreamTrace(value: ChatTraceStep[]) { this.jobStream.trace = value; }
+	get jobStreamText(): string { return this.jobStream.text; }
+	set jobStreamText(value: string) { this.jobStream.text = value; }
+	get jobStreamStartedAt(): string | null { return this.jobStream.startedAt; }
+	set jobStreamStartedAt(value: string | null) { this.jobStream.startedAt = value; }
+	get jobStreamError(): string { return this.jobStream.error; }
+	set jobStreamError(value: string) { this.jobStream.error = value; }
 
 	/** True only while the active turn is waiting behind a blocker or queued in chatQueue. */
 	get isCurrentTurnQueued(): boolean {
@@ -392,199 +394,44 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	/** Start the live trace for a manual job run in the given conversation. */
 	beginJobStream(sessionId: string): void {
-		if (!sessionId || this.currentSessionContext !== sessionId) return;
-		this.jobStreaming = true;
-		this.jobStreamSessionId = sessionId;
-		this.jobStreamController = new AbortController();
-		this.jobStreamTrace = [];
-		this.jobStreamText = "";
-		this.jobStreamStartedAt = new Date().toISOString();
-		this.jobStreamError = "";
-		this.emit("change", undefined);
+		this.jobStream.begin(sessionId);
 	}
 
 	/** Abort signal of the live job run, consumed by the SSE reader. */
 	get jobStreamSignal(): AbortSignal | null {
-		return this.jobStreamController?.signal ?? null;
+		return this.jobStream.signal;
 	}
 
 	/** Stop button for a live job run: close the SSE stream and tell the
 	 *  server to abort the in-flight prompt. */
 	cancelJobStream(): void {
-		const sessionId = this.jobStreamSessionId;
-		this.jobStreamController?.abort();
-		if (sessionId) {
-			void stopJobRun(sessionId).catch(() => {});
-		}
+		this.jobStream.cancel();
 	}
 
 	/** Whether the live job run belongs to the conversation being viewed. */
 	get jobStreamInCurrentSession(): boolean {
-		return this.jobStreamSessionId !== null && this.jobStreamSessionId === this.currentSessionContext;
+		return this.jobStream.inCurrentSession;
 	}
 
-	private jobStreamController: AbortController | null = null;
-
-	/** Feed one job-run SSE event into the live trace with the same reducer a
-	 *  normal chat turn uses, so the process timeline is identical. */
+	/** Feed one job-run SSE event into the live trace. */
 	applyJobStreamEvent(event: JobRunStreamEvent): void {
-		if (!this.jobStreaming) return;
-		if (event.type === "job_state" || event.type === "job_result") return;
-		// The shared reducer types tool_end.result/isError and error.persisted as
-		// required — the job SSE keeps them optional, so normalize first.
-		const chatEvent: ChatStreamEvent | null = event.type === "tool_end"
-			? { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, result: event.result, isError: event.isError === true }
-			: event.type === "error"
-				? { type: "error", message: event.message, persisted: false }
-				: event;
-		this.jobStreamTrace = applyChatTraceEvent(this.jobStreamTrace, chatEvent, new Date().toISOString());
-		if (event.type === "text_delta") this.jobStreamText += event.delta;
-		else if (event.type === "error") {
-			this.jobStreamError = this.jobStreamError ? `${this.jobStreamError}\n${event.message}` : event.message;
-		}
-		// ask_user_question parks the run — surface the same dialog card a chat
-		// turn would show, scoped to the run turn so the answer routes back.
-		else if (event.type === "question") {
-			this.pendingQuestion = {
-				questionId: event.questionId,
-				params: event.params,
-				sessionId: this.jobStreamSessionId ?? undefined,
-				turnId: event.turnId,
-			};
-		} else if (event.type === "question_resolved") {
-			if (this.pendingQuestion?.questionId === event.questionId) this.pendingQuestion = null;
-		}
-		// A permission gate parks the run the same way — surface the approval
-		// card, scoped to the run turn so the decision routes back.
-		else if (event.type === "permission_request") {
-			if (!this.answeredPermissionIds.has(event.requestId)) {
-				this.pendingPermission = {
-					requestId: event.requestId,
-					source: event.source ?? "tool_call",
-					surface: event.surface ?? null,
-					value: event.value ?? null,
-					toolName: event.toolName ?? null,
-					command: event.command ?? null,
-					path: event.path ?? null,
-					agentName: event.agentName ?? null,
-					forwardedFrom: event.forwardedFrom ?? null,
-					preview: event.preview ?? null,
-					sessionId: this.jobStreamSessionId ?? undefined,
-					turnId: event.turnId,
-				};
-			}
-		} else if (event.type === "permission_resolved") {
-			if (this.pendingPermission?.requestId === event.requestId) this.pendingPermission = null;
-		}
-		this.scheduleStreamChange();
+		this.jobStream.applyEvent(event);
 	}
 
-	/** Show the job prompt as the user turn of the run conversation right away
-	 *  (the server persists the same turn; history reload converges later).
-	 *  Returns the message id so a raced-out run can roll the bubble back. */
 	appendJobUserMessage(sessionId: string, content: string): string | null {
-		const trimmed = content.trim();
-		if (!sessionId || !trimmed || this.currentSessionContext !== sessionId) return null;
-		const messageId = `job-user:${createClientRequestId()}`;
-		this.messages = [...this.messages, {
-			role: "user",
-			content,
-			timestamp: Date.now(),
-			channel: "scheduler",
-			turnId: messageId,
-			transient: true,
-			complete: false,
-		}];
-		this.jobUserMessageId = messageId;
-		this.emit("change", undefined);
-		return messageId;
+		return this.jobStream.appendUserMessage(sessionId, content);
 	}
 
-	/** Silent bail-out for a run that lost a race with the server (slot
-	 *  already settled): remove the optimistic user bubble and leave — no
-	 *  result message, no error, nothing. */
 	discardJobStream(): void {
-		this.flushStreamChange();
-		this.jobStreaming = false;
-		const messageId = this.jobUserMessageId;
-		const sessionId = this.jobStreamSessionId;
-		this.jobStreamSessionId = null;
-		this.jobStreamController = null;
-		this.jobStreamTrace = [];
-		this.jobStreamText = "";
-		this.jobStreamError = "";
-		// Question/permission state is shared with normal chat turns — only
-		// clear cards that belong to this job run's session.
-		if (this.pendingQuestion?.sessionId === sessionId) this.pendingQuestion = null;
-		if (this.pendingPermission?.sessionId === sessionId) this.pendingPermission = null;
-		this.jobUserMessageId = null;
-		if (!messageId) return;
-		const index = this.messages.findIndex((message) => message.turnId === messageId && message.transient);
-		if (index < 0) return;
-		this.messages = [...this.messages.slice(0, index), ...this.messages.slice(index + 1)];
-		this.emit("change", undefined);
+		this.jobStream.discard();
 	}
 
-	/** Common tail of the job-run paths: clear the live namespace and append
-	 *  the settled assistant record, keeping the finalized process timeline so
-	 *  the run history renders exactly like it did while streaming. */
-	private appendSettledJobMessage(
-		jobId: string,
-		content: string,
-		trace: ChatTraceStep[],
-		piStopReason: "stop" | "aborted",
-	): void {
-		const sessionId = this.jobStreamSessionId;
-		const startedAt = this.jobStreamStartedAt;
-		this.jobStreamSessionId = null;
-		this.jobStreamController = null;
-		this.jobStreamTrace = [];
-		this.jobStreamText = "";
-		this.jobStreamError = "";
-		// Question/permission state is shared with normal chat turns — only
-		// clear cards that belong to this job run's session.
-		if (this.pendingQuestion?.sessionId === sessionId) this.pendingQuestion = null;
-		if (this.pendingPermission?.sessionId === sessionId) this.pendingPermission = null;
-		// The settled record belongs to the run's conversation only — never to
-		// whatever other session the user may be viewing by then.
-		if (!sessionId || sessionId !== this.currentSessionContext) return;
-		this.messages = [...this.messages, {
-			role: "assistant",
-			content,
-			timestamp: Date.now(),
-			channel: "scheduler",
-			turnId: `job:${jobId}:${createClientRequestId()}`,
-			trace,
-			traceStartedAt: startedAt ?? undefined,
-			traceFinishedAt: new Date().toISOString(),
-			stopReason: piStopReason,
-			transient: false,
-			complete: true,
-		}];
-		this.emit("change", undefined);
-	}
-
-	/** Stop path: keep the live process timeline as a settled record (tool
-	 *  rows + partial answer) instead of collapsing it into plain text. */
 	settleJobStreamStopped(jobId: string, stoppedLabel: string): void {
-		this.flushStreamChange();
-		this.jobStreaming = false;
-		const text = this.jobStreamText.trim();
-		const trace = applyChatTraceEvent(
-			this.jobStreamTrace,
-			{ type: "aborted", message: stoppedLabel, persisted: false },
-			new Date().toISOString(),
-		);
-		this.appendSettledJobMessage(jobId, text || stoppedLabel, trace, "aborted");
+		this.jobStream.settleStopped(jobId, stoppedLabel);
 	}
 
-	/** Swap the live job trace for the settled result message. The finalized
-	 *  timeline travels with the message so the run stays inspectable. */
 	settleJobStream(jobId: string, content: string): void {
-		this.flushStreamChange();
-		this.jobStreaming = false;
-		const trace = finalizeTraceSteps(this.jobStreamTrace);
-		this.appendSettledJobMessage(jobId, content, trace, "stop");
+		this.jobStream.settle(jobId, content);
 	}
 
 	/**
@@ -1178,7 +1025,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				break;
 			case "text_delta":
 				this.streamingText += event.delta;
-				if (!this.workspacePreviewId) this.setStreamingActivity("正在组织回复");
+				if (!this.filePreview.activePreviewId) this.setStreamingActivity("正在组织回复");
 				this.scheduleStreamChange();
 				break;
 			case "thinking_delta":
@@ -1188,22 +1035,18 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			case "tool_call_start":
 			case "tool_call_delta":
 			case "tool_call_end":
-				this.maybePrepareFileToolPreview(
+				this.filePreview.maybePrepare(
 					event.toolCallId,
 					event.toolName,
 					event.args,
 					"argsDelta" in event ? event.argsDelta : undefined,
 				);
-				// The trace row is created from the assistant's tool-call events,
-				// before the tool has finished generating its arguments or emitted
-				// the question event. Publish the start immediately so the row stays
-				// above the question card for the whole interaction.
 				if (event.type === "tool_call_delta") this.scheduleStreamChange();
 				else this.flushStreamChange();
 				break;
 			case "tool_start":
 				this.flushStreamChange();
-				this.maybeStartFileToolPreview(event.toolCallId, event.toolName, event.args);
+				this.filePreview.maybeStart(event.toolCallId, event.toolName, event.args);
 					this.activeTools = [...this.activeTools.filter((tool) => tool.toolCallId !== event.toolCallId), {
 						toolCallId: event.toolCallId,
 						toolName: event.toolName,
@@ -1217,7 +1060,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					break;
 			case "tool_update": {
 				if (event.args !== undefined) {
-					this.maybePrepareFileToolPreview(event.toolCallId, event.toolName, event.args);
+					this.filePreview.maybePrepare(event.toolCallId, event.toolName, event.args);
 				}
 				const existingTool = this.activeTools.find((tool) => tool.toolCallId === event.toolCallId);
 				const updatedTool: ChatToolRecord = {
@@ -1242,7 +1085,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			}
 			case "tool_end":
 				this.flushStreamChange();
-				this.maybeFinishFileToolPreview(event.toolCallId, event.toolName, event.result, event.isError, owner);
+				this.filePreview.maybeFinish(event.toolCallId, event.toolName, event.result, event.isError, () => this.owns(owner));
 				this.optimisticQuestionToolIds.delete(event.toolCallId);
 				const existingTool = this.completedTools.find((tool) => tool.toolCallId === event.toolCallId)
 					?? this.activeTools.find((tool) => tool.toolCallId === event.toolCallId);
@@ -1274,18 +1117,17 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				this.emitStreamChange();
 				break;
 			case "workspace_change":
-				this.handleWorkspaceChange(event, owner);
+				this.filePreview.handleWorkspaceChange(event, () => this.owns(owner));
 				break;
 			case "error":
 				this.flushStreamChange();
-				this.flushPreviewChange();
+				this.filePreview.markActivePreviewError();
 				// Keep the error separate from the reply text so the UI can render
 				// it as a distinct, collapsible block rather than inline markdown.
 				this.streamingError = this.streamingError
 					? `${this.streamingError}\n${event.message}`
 					: event.message;
 				this.emitStreamChange();
-				if (this.workspacePreviewId) workspaceStore.finishStreamingPreview(this.workspacePreviewId, "error");
 				break;
 			case "question":
 				// Skip replays of questions the user already answered (the backend
@@ -1391,8 +1233,8 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.optimisticQuestionToolIds.clear();
 		this.pendingQuestion = null;
 		this.pendingPermission = null;
-		if (this.workspacePreviewId) workspaceStore.clearStreamingPreview(this.workspacePreviewId);
-		this.resetWorkspaceStreamState();
+		this.filePreview.clearActivePreview();
+		this.filePreview.reset();
 	}
 
 	private setStreamingActivity(label: string, detail = ""): void {
@@ -1400,151 +1242,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.streamingActivity = label;
 		this.streamingActivityDetail = detail;
 		this.scheduleStreamChange();
-	}
-
-	private maybeStartFileToolPreview(toolCallId: string, toolName: string, args: unknown): void {
-		if (!isFileWritingTool(toolName)) {
-			this.setStreamingActivity("正在执行工具", toolName);
-			return;
-		}
-		this.maybePrepareFileToolPreview(toolCallId, toolName, args);
-		this.flushPreviewChange();
-		const rawArgsText = this.fileToolArgText.get(toolCallId);
-		const filePath = this.fileToolPaths.get(toolCallId) ?? extractToolFilePath(args) ?? extractToolFilePath(rawArgsText);
-		this.setStreamingActivity(fileToolExecutionLabel(toolName), filePath ?? "");
-		const previewId = `tool-${toolCallId}`;
-		if (this.workspacePreviewId === previewId) {
-			workspaceStore.updateStreamingPreview(previewId, {
-				stage: fileToolExecutionLabel(toolName),
-				status: "streaming",
-			});
-		}
-	}
-
-	private maybePrepareFileToolPreview(toolCallId: string, toolName: string, args: unknown, argsDelta?: string): void {
-		if (!isFileWritingTool(toolName)) return;
-		const rawArgsText = this.updateToolArgText(toolCallId, argsDelta);
-		const filePath = extractToolFilePath(args) ?? extractToolFilePath(rawArgsText);
-		if (filePath) this.fileToolPaths.set(toolCallId, filePath);
-		const resolvedPath = this.fileToolPaths.get(toolCallId);
-		// Office writes used to steal focus before completion (and render output
-		// opened a second PDF tab). Deliver them as chat cards after the turn.
-		if (resolvedPath && (officeFileType(resolvedPath) || isOfficePreviewAsset(resolvedPath))) return;
-		const content = extractToolContent(args) ?? extractToolContent(rawArgsText);
-		if (!resolvedPath && content === undefined) return;
-		const hasContent = typeof content === "string" && content.length > 0;
-		const id = `tool-${toolCallId}`;
-		const title = resolvedPath
-			? `${fileToolActionLabel(toolName)} ${resolvedPath}`
-			: `${fileToolActionLabel(toolName)}文件`;
-		const language = resolvedPath ? languageFromPath(resolvedPath) : "plaintext";
-		const stage = hasContent ? "正在生成内容" : "正在准备文件";
-		this.setStreamingActivity(stage, resolvedPath ?? "");
-		this.streamingTarget = "workspace";
-		this.workspacePreviewId = id;
-		if (workspaceStore.streamingPreview?.id === id) {
-			this.schedulePreviewChange(id, {
-				title,
-				path: resolvedPath,
-				language,
-				content: content ?? workspaceStore.streamingPreview.content,
-				status: "streaming",
-				stage,
-			});
-		} else {
-			this.flushPreviewChange();
-			void revealWorkspacePreview();
-			workspaceStore.startStreamingPreview({
-				id,
-				title,
-				path: resolvedPath,
-				language,
-				content: content ?? "",
-				stage,
-				source: "tool",
-			});
-		}
-	}
-
-	private maybeFinishFileToolPreview(toolCallId: string, toolName: string, result: unknown, isError: boolean, owner: ActiveStreamOwner): void {
-		if (!isFileWritingTool(toolName)) return;
-		this.flushPreviewChange();
-		const rawArgsText = this.fileToolArgText.get(toolCallId);
-		const filePath = this.fileToolPaths.get(toolCallId) ?? extractToolFilePath(result) ?? extractToolFilePath(rawArgsText);
-		if (filePath && (officeFileType(filePath) || isOfficePreviewAsset(filePath))) {
-			this.fileToolArgText.delete(toolCallId);
-			this.fileToolPaths.delete(toolCallId);
-			return;
-		}
-		if (!filePath && this.workspacePreviewId !== `tool-${toolCallId}`) return;
-		const previewId = `tool-${toolCallId}`;
-		const isActivePreview = this.workspacePreviewId === previewId;
-		if (isActivePreview) {
-			workspaceStore.finishStreamingPreview(previewId, isError ? "error" : "done");
-		}
-		this.fileToolArgText.delete(toolCallId);
-		this.fileToolPaths.delete(toolCallId);
-		if (isActivePreview) this.workspacePreviewId = null;
-		this.streamingTarget = "chat";
-		if (!isError && filePath) {
-			this.completedFileToolIds.add(toolCallId);
-			this.setStreamingActivity("正在刷新文件预览", filePath);
-			void openChangedWorkspacePath(filePath, isActivePreview ? previewId : undefined, () => this.owns(owner));
-		}
-	}
-
-	private handleWorkspaceChange(event: Extract<ChatStreamEvent, { type: "workspace_change" }>, owner: ActiveStreamOwner): void {
-		if (!event.changes.length || (event.toolCallId && this.completedFileToolIds.has(event.toolCallId))) return;
-		const eventPreviewId = event.toolCallId ? `tool-${event.toolCallId}` : null;
-		const previewId = eventPreviewId && this.workspacePreviewId === eventPreviewId ? eventPreviewId : null;
-		const quietOfficeChange = event.toolName?.startsWith("office_") === true;
-		const target = quietOfficeChange ? undefined : pickOpenableWorkspaceChange(event.changes.filter((change) =>
-			!officeFileType(change.path) && !isOfficePreviewAsset(change.path)));
-		this.setStreamingActivity(target ? "正在刷新文件预览" : "正在更新文件列表", target?.path ?? "");
-		if (previewId) workspaceStore.finishStreamingPreview(previewId, "done");
-		if (previewId) {
-			this.streamingTarget = "chat";
-			this.workspacePreviewId = null;
-		}
-		void openChangedWorkspacePath(target?.path, previewId ?? undefined, () => this.owns(owner));
-	}
-
-	private updateToolArgText(toolCallId: string, argsDelta?: string): string {
-		const previous = this.fileToolArgText.get(toolCallId) ?? "";
-		const next = typeof argsDelta === "string" && argsDelta.length > 0 ? previous + argsDelta : previous;
-		if (next !== previous) this.fileToolArgText.set(toolCallId, next);
-		return next;
-	}
-
-	private schedulePreviewChange(id: string, patch: StreamingPreviewPatch): void {
-		if (this.pendingPreviewUpdate && this.pendingPreviewUpdate.id !== id) this.flushPreviewChange();
-		this.pendingPreviewUpdate = {
-			id,
-			patch: { ...(this.pendingPreviewUpdate?.patch ?? {}), ...patch },
-		};
-		if (this.previewChangeTimer) return;
-		this.previewChangeTimer = setTimeout(() => this.flushPreviewChange(), STREAM_CHANGE_INTERVAL_MS);
-	}
-
-	private flushPreviewChange(): void {
-		if (this.previewChangeTimer) clearTimeout(this.previewChangeTimer);
-		this.previewChangeTimer = null;
-		const pending = this.pendingPreviewUpdate;
-		this.pendingPreviewUpdate = null;
-		if (pending) workspaceStore.updateStreamingPreview(pending.id, pending.patch);
-	}
-
-	private resetWorkspaceStreamState(options: { flushPreview?: boolean } = {}): void {
-		if (options.flushPreview) this.flushPreviewChange();
-		else {
-			if (this.previewChangeTimer) clearTimeout(this.previewChangeTimer);
-			this.previewChangeTimer = null;
-			this.pendingPreviewUpdate = null;
-		}
-		this.workspacePreviewId = null;
-		this.fileToolPaths.clear();
-		this.fileToolArgText.clear();
-		this.completedFileToolIds.clear();
 	}
 
 	async submitQuestionResponse(questionId: string, result: QuestionnaireResult): Promise<void> {
@@ -1761,38 +1458,3 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 }
 
 export const chatStore = new ChatStoreImpl();
-
-async function revealWorkspacePreview(): Promise<void> {
-	const currentMode = appStore.workspaceMode;
-	const opensSplitPanel = currentMode !== "full";
-	const targetMode = currentMode === "collapsed" || currentMode === "quarter" ? "half" : currentMode;
-	const targetWidth = appStore.workspaceWidth < 560 ? 640 : appStore.workspaceWidth;
-
-	if (opensSplitPanel) {
-		await ensureWindowForPanel("right", targetWidth, targetMode);
-	}
-
-	appStore.setRightPanelTab("preview");
-	if (appStore.workspaceWidth < 560) appStore.setWorkspaceWidth(640);
-	if (appStore.workspaceMode === "collapsed" || appStore.workspaceMode === "quarter") {
-		appStore.setWorkspaceMode("half");
-	}
-}
-
-async function openChangedWorkspacePath(filePath?: string, previewId?: string, isCurrent: () => boolean = () => true): Promise<void> {
-	try {
-		if (!isCurrent()) return;
-		const workspaceId = workspaceStore.activeWorkspaceId;
-		if (filePath) await revealWorkspacePreview();
-		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
-		if (previewId) workspaceStore.clearStreamingPreview(previewId);
-		await Promise.all([
-			workspaceStore.loadTree(() => workspaceStore.activeWorkspaceId === workspaceId),
-			workspaceStore.loadActivity(),
-		]);
-		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
-		if (filePath) await workspaceStore.selectFile(filePath, isCurrent);
-	} catch {
-		if (previewId && isCurrent()) workspaceStore.finishStreamingPreview(previewId, "error");
-	}
-}

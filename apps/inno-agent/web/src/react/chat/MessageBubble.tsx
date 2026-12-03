@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
 import { AlertTriangle, BellRing, ChevronRight, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { splitContentByBindings } from "../../utils/attachment-render.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
@@ -376,7 +376,6 @@ function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }:
 	resolveUrl?: AttachmentUrlResolver;
 	onOpenFile?: AttachmentOpenHandler;
 }) {
-	const { t } = useTranslation();
 	const { segments, unplaced } = useMemo(
 		() => splitContentByBindings(content, attachments.bindings),
 		[content, attachments.bindings],
@@ -560,27 +559,6 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; className: string }) {	const [open, setOpen] = useState(false);
-	const detail = useMemo(() => {
-		if (!open) return "";
-		return JSON.stringify({
-			args: tool.args,
-			result: tool.result,
-		}, null, 2);
-	}, [open, tool.args, tool.result]);
-
-	return (
-		<details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
-			<summary className={tool.isError ? "cursor-pointer break-words text-[var(--inno-danger)] [overflow-wrap:anywhere]" : "cursor-pointer break-words text-[var(--inno-text-muted)] [overflow-wrap:anywhere]"}>
-				{tool.toolName}
-			</summary>
-			{open ? (
-				<pre className="mt-1 max-h-40 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] [overflow-wrap:anywhere]">{detail}</pre>
-			) : null}
-		</details>
-	);
-}
-
 export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
@@ -645,7 +623,6 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		});
 		return derived.length ? derived : EMPTY_QUESTIONNAIRES;
 	}, [message.tools, suppliedQuestionnaires]);
-	const hasAnsweredQuestionnaire = answeredQuestionnaires.length > 0;
 	const terminalState = useMemo(
 		() => traceTerminalState(message.traceEvents, message.stopReason, message.error),
 		[message.error, message.stopReason, message.traceEvents],

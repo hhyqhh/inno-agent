@@ -5,21 +5,9 @@ import { useTranslation } from "react-i18next";
 import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { Button, IconButton, Spinner } from "../ui/index.js";
-import { SkillBadge, SkillGlyph } from "./SkillGlyph.js";
+import { SkillBadge } from "./SkillGlyph.js";
 
 export type InstallPhase = "idle" | "installing" | "success";
-
-export function SkillCategoryIcon({
-	name,
-	category,
-	size = 18,
-}: {
-	name?: string;
-	category?: string;
-	size?: number;
-}) {
-	return <SkillGlyph name={name} category={category} size={size} />;
-}
 
 /**
  * Tracks a library skill's install progress and post-install confirmation window.

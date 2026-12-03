@@ -812,38 +812,40 @@
 	line-height: 1.4;
 }
 
-/* Exclude docked "Ask on the side" (.inno-btw-docked) at the selector boundary
-   so it inherits the main chat typography & Tailwind utilities directly with
-   zero specificity clashes against .inno-workspace-scope's compact overrides. */
-.inno-workspace-scope .text-xs:not(.inno-btw-docked *) {
+/* Exclude docked "Ask on the side" (.inno-btw-docked) and the workspace start
+   page (.inno-workspace-start) at the selector boundary so both inherit the
+   main typography & Tailwind utilities directly with zero specificity clashes
+   against .inno-workspace-scope's compact overrides. Otherwise start-page text
+   suffers a double downshift under [data-ui-scale="compact"] (11px/10px). */
+.inno-workspace-scope .text-xs:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-micro);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-sm:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-sm:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.45;
 }
 
-.inno-workspace-scope .text-base:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-base:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-caption);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-lg:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-lg:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: calc(var(--inno-ui-font-size) + 1px);
 	line-height: 1.25;
 }
 
-.inno-workspace-scope button:not(.inno-btw-docked *),
-.inno-workspace-scope input:not(.inno-btw-docked *),
-.inno-workspace-scope select:not(.inno-btw-docked *),
-.inno-workspace-scope textarea:not(.inno-btw-docked *) {
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope input:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope select:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope textarea:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope button:not(.inno-btw-docked *) {
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	white-space: nowrap;
 }
 
@@ -851,14 +853,15 @@
 	white-space: normal;
 }
 
-/* Override the compact button font-size rule above so the WorkspaceStartPage
-   header workspace switcher renders at section-heading scale (18px default) instead of 12px. */
-.inno-workspace-scope button.inno-workspace-start-title {
+/* Render the WorkspaceStartPage header workspace switcher at section-heading
+   scale (18px comfortable / 17px compact). */
+.inno-workspace-start button.inno-workspace-start-title {
 	font-size: var(--inno-font-size-body-lg);
 	line-height: 1.3;
 }
 
-.inno-workspace-scope .inno-btw-docked {
+.inno-workspace-scope .inno-btw-docked,
+.inno-workspace-scope .inno-workspace-start {
 	font-size: var(--inno-font-size-body-sm);
 	line-height: var(--inno-line-height-body-sm);
 }

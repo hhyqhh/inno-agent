@@ -48,8 +48,5 @@
 	},
 	"engines": {
 		"node": ">=20.6.0"
-	},
-	"devDependencies": {
-		"@types/pino": "^7.0.4"
 	}
 }

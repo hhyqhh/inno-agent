@@ -5,7 +5,7 @@ import { excelJsToUniver, univerSnapshotToXlsxBytes, univerToExcelJs } from "./u
 async function workbookFromRows(rows: ExcelJS.CellValue[][]): Promise<ExcelJS.Workbook> {
 	const wb = new ExcelJS.Workbook();
 	const ws = wb.addWorksheet("统计");
-	rows.forEach((cells, i) => ws.addRow(cells));
+	rows.forEach((cells) => ws.addRow(cells));
 	return wb;
 }
 

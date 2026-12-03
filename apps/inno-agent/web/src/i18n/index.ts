@@ -2,7 +2,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import zhCN from "./locales/zh-CN.json";
 import en from "./locales/en.json";
-import "../types/desktop.js";
+import "../types/desktop-bridge.js";
 
 const STORAGE_KEY = "inno.locale";
 type SupportedLocale = "zh-CN" | "en";
@@ -41,9 +41,5 @@ function syncDesktopCloseDialogCopy(locale: SupportedLocale): void {
 }
 
 	syncDesktopCloseDialogCopy(getInitialLocale());
-
-export function currentLocale(): string {
-	return i18n.language || "zh-CN";
-}
 
 export default i18n;

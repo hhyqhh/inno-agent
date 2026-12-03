@@ -1,6 +1,5 @@
 import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { useDragDropManager } from "react-dnd";
 import type { AppPage } from "../stores/app-store.js";
 import {
 	CheckInCardSkeleton,
@@ -138,14 +137,11 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 }
 
 function PageContent({ page }: { page: FeaturePageId }) {
-	// The app owns one drag-drop context shared by the workbench and the
-	// workspace panel, so page transitions never register a second HTML5 backend.
-	const dndManager = useDragDropManager();
 	switch (page) {
 		case "notebook":
 			return <Notebook />;
 		case "skills":
-			return <SkillsPanel dndManager={dndManager} />;
+			return <SkillsPanel />;
 		case "plugins":
 			return <PluginsPanel />;
 		case "learner":

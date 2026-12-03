@@ -89,7 +89,7 @@ it("keeps separate queued sessions in the listing while an older session waits f
 	const queuedSessionIds: string[] = [];
 	const releaseQueueFromQuestionBlockedTurn = vi.fn();
 	const ctx = {
-		workspaceRegistry: { getSessionWorkspaceId: () => TEMP_WORKSPACE_ID, resolveWorkspaceDir: () => dir },
+		workspaceRegistry: { getSessionWorkspaceId: () => TEMP_WORKSPACE_ID, isSessionBound: () => false, resolveWorkspaceDir: () => dir },
 		dataDir: dir,
 		sessionFileFromId: (_dir: string, id: string) => join(sessionDir, id),
 		parseSessionFile: (file: string) => parseSessionContent(file, readText(file), new Date().toISOString(), (messages) => messages),

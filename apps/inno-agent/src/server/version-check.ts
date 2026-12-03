@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
 
 export const DEFAULT_UPDATE_REPO = "hhyqhh/inno-agent";
-export const DEFAULT_RELEASES_PAGE = `https://github.com/${DEFAULT_UPDATE_REPO}/releases`;
 
 export interface VersionCheckResult {
 	status: "available" | "not-available" | "skipped" | "error";

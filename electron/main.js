@@ -2,14 +2,20 @@ import { desktopMenuTemplate } from "./desktop-menu.js";
 import { listFileApplications, openFileInApplication } from "./open-with.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
+import {
+  blockUntrustedNavigation as blockUntrustedNavigationGuard,
+  isSafeOpenPath,
+  isTrustedWindowFrame as isTrustedWindowFrameOnPort,
+} from "./ipc-security.js";
+import { createLoadingOverlayController } from "./loading-overlay.js";
+import { createSearchWindowController } from "./search-window.js";
+import { createServerProcessManager, DEFAULT_SERVER_PORT } from "./server-process.js";
 import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
-import { join, dirname, extname, isAbsolute } from "node:path";
+import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 // macOS 上避免未签名 app 触发钥匙串权限弹窗
 app.commandLine.appendSwitch("use-mock-keychain");
@@ -25,8 +31,9 @@ const serverScript = isDev
 const innoHome = join(homedir(), ".inno-agent");
 const configDir = join(innoHome, "config");
 const configPath = join(configDir, "config.json");
-const DEFAULT_PORT = 3000;
-let serverPort = DEFAULT_PORT;
+const loadingHtmlPath = join(__dirname, "loading.html");
+const preloadPath = join(__dirname, "preload.cjs");
+const DEFAULT_PORT = DEFAULT_SERVER_PORT;
 
 // ── 首次启动创建默认配置（不要求 API Key） ────────────────────────────────────
 function ensureConfig() {
@@ -66,17 +73,6 @@ function ensureConfig() {
 
 // ── 全局状态 ──────────────────────────────────────────────────────────────────
 let mainWindow = null;
-let searchWindow = null;
-let loadingView = null;
-let serverProcess = null;
-let serverReady = false;
-let mainAppReady = false;
-let loadingAnimationReadyAt = 0;
-let loadingExitStarted = false;
-let loadingDelayTimer = null;
-let loadingExitTimer = null;
-let loadingFallbackTimer = null;
-let loadingShowFallbackTimer = null;
 let tray = null;
 let isQuitting = false;
 let isCloseDialogOpen = false;
@@ -89,12 +85,7 @@ function clearCloseRequestAckTimer() {
     closeRequestAckTimer = null;
   }
 }
-let pendingSearchNavigation = null;
 let windowResize = null;
-const STARTUP_MIN_ANIMATION_MS = 1400;
-const LOADING_EXIT_DURATION_MS = 340;
-const LOADING_FALLBACK_TIMEOUT_MS = 4500;
-const LOADING_SHOW_FALLBACK_MS = 850;
 
 let desktopMenuCopy = null;
 
@@ -186,7 +177,7 @@ function syncWindowBackgrounds() {
       height: 36,
     });
   }
-  if (searchWindow && !searchWindow.isDestroyed()) searchWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#171717" : "#f5f7fa");
+  searchWindowController.syncBackgroundColor(nativeTheme.shouldUseDarkColors);
 }
 nativeTheme.on("updated", syncWindowBackgrounds);
 
@@ -258,49 +249,18 @@ function isCloseDialogCopy(value) {
     && typeof buttons.cancel === "string";
 }
 
-const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
-  ".app", ".command", ".sh", ".bash", ".zsh", ".exe", ".bat", ".cmd", ".com",
-  ".msi", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".scr", ".lnk",
-  ".pkg", ".dmg", ".workflow", ".scpt", ".applescript", ".desktop", ".appimage",
-]);
-
-function isTrustedLocalOrigin(urlString) {
-  try {
-    const parsed = new URL(urlString);
-    return parsed.origin === `http://localhost:${serverPort}` || parsed.origin === `http://127.0.0.1:${serverPort}`;
-  } catch {
-    return false;
-  }
-}
-
-// Guard privileged desktop IPC so subframes (e.g. preview iframes) or foreign origins cannot invoke it.
 function isTrustedWindowFrame(event, targetWindow) {
-  if (!targetWindow || targetWindow.isDestroyed() || event?.sender !== targetWindow.webContents) return false;
-  const mainFrame = targetWindow.webContents.mainFrame;
-  if (mainFrame && event.senderFrame !== mainFrame) return false;
-  if (event.senderFrame && typeof event.senderFrame.url === "string" && event.senderFrame.url) {
-    if (!isTrustedLocalOrigin(event.senderFrame.url)) return false;
-  }
-  return true;
+  return isTrustedWindowFrameOnPort(event, targetWindow, serverProcessManager.getPort());
 }
 
 function isTrustedMainFrame(event) {
   return isTrustedWindowFrame(event, mainWindow);
 }
 
-function isSafeOpenPath(filePath) {
-  if (typeof filePath !== "string" || filePath.length === 0 || filePath.includes("\0") || !isAbsolute(filePath)) {
-    return false;
-  }
-  return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(filePath).toLowerCase());
-}
-
 function blockUntrustedNavigation(webContents, allowLoadingFile = false) {
-  const loadingUrl = allowLoadingFile ? pathToFileURL(join(__dirname, "loading.html")).href : null;
-  webContents.on("will-navigate", (event, targetUrl) => {
-    if (isTrustedLocalOrigin(targetUrl)) return;
-    if (loadingUrl && targetUrl.startsWith(loadingUrl)) return;
-    event.preventDefault();
+  blockUntrustedNavigationGuard(webContents, {
+    getServerPort: () => serverProcessManager.getPort(),
+    loadingHtmlPath: allowLoadingFile ? loadingHtmlPath : null,
   });
 }
 
@@ -320,7 +280,7 @@ function isWorkspaceFileRequest(event, request) {
 async function resolveWorkspaceFile(request) {
   const params = new URLSearchParams({ path: request.path });
   if (request.workspaceId) params.set("workspaceId", request.workspaceId);
-  const response = await fetch(`http://localhost:${serverPort}/api/workspace/file-location?${params}`, {
+  const response = await fetch(`http://localhost:${serverProcessManager.getPort()}/api/workspace/file-location?${params}`, {
     signal: AbortSignal.timeout(10_000), redirect: "error",
   });
   if (!response.ok) throw new Error("File unavailable");
@@ -412,102 +372,30 @@ ipcMain.on("inno-close-response", (event, payload) => {
   void handleCloseResponse(event, payload);
 });
 
-function isSearchResult(value) {
-  if (!value || typeof value !== "object") return false;
-  if (typeof value.id !== "string" || typeof value.title !== "string"
-    || typeof value.subtitle !== "string" || typeof value.snippet !== "string") return false;
-  if (!["conversation", "workspace", "file", "knowledge"].includes(value.category)) return false;
-  if (value.category === "conversation") return typeof value.sessionId === "string";
-  if (value.category === "workspace") return typeof value.workspaceId === "string";
-  if (value.category === "file") return typeof value.workspaceId === "string" && typeof value.path === "string";
-  return typeof value.path === "string";
-}
-
-function sendPendingSearchNavigation() {
-  if (!pendingSearchNavigation || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) return;
-  const result = pendingSearchNavigation;
-  pendingSearchNavigation = null;
-  mainWindow.webContents.send("inno-search-navigate", result);
-}
-
-function bindSearchShortcut(window) {
-  window.webContents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || input.key?.toLowerCase() !== "k") return;
-    if (!(input.meta || input.control) || input.alt || input.shift) return;
-    event.preventDefault();
-    void window.webContents.executeJavaScript("document.documentElement.dataset.theme")
-      .then((theme) => openSearchWindow(theme === "dark" ? "dark" : "light"))
-      .catch(() => openSearchWindow());
-  });
-}
-
-function openSearchWindow(theme = "light") {
-  const backgroundColor = theme === "dark" ? "#171717" : "#f5f7fa";
-  if (searchWindow && !searchWindow.isDestroyed()) {
-    searchWindow.setBackgroundColor(backgroundColor);
-    if (searchWindow.isMinimized()) searchWindow.restore();
-    searchWindow.show();
-    searchWindow.focus();
-    return;
-  }
-  if (!mainWindow || mainWindow.isDestroyed()) openMainWindow();
-
-  searchWindow = new BrowserWindow({
-    width: 800,
-    height: 640,
-    center: true,
-    minWidth: 560,
-    minHeight: 420,
-    title: "Inno Agent Search",
-    modal: false,
-    titleBarStyle: process.platform === "darwin" ? "hidden" : undefined,
-    trafficLightPosition: process.platform === "darwin" ? { x: 16, y: 12 } : undefined,
-    backgroundColor,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      preload: join(__dirname, "preload.cjs"),
-      zoomFactor: 1,
-    },
-  });
-  blockUntrustedNavigation(searchWindow.webContents);
-  const searchWindowUrl = new URL(`http://localhost:${serverPort}/`);
-  searchWindowUrl.searchParams.set("window", "search");
-  if (process.platform === "darwin") searchWindowUrl.searchParams.set("macTitlebar", "1");
-  searchWindow.loadURL(searchWindowUrl.toString());
-  searchWindow.webContents.on("did-finish-load", () => {
-    if (searchWindow && !searchWindow.isDestroyed()) searchWindow.webContents.setZoomFactor(1);
-  });
-  bindSearchShortcut(searchWindow);
-  searchWindow.on("closed", () => { searchWindow = null; });
-  searchWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const protocol = new URL(url).protocol;
-      if (protocol === "https:" || protocol === "http:") shell.openExternal(url);
-    } catch { /* deny unparseable URL */ }
-    return { action: "deny" };
-  });
-  searchWindow.show();
-  searchWindow.focus();
-}
+const searchWindowController = createSearchWindowController({
+  BrowserWindow,
+  shell,
+  preloadPath,
+  getServerPort: () => serverProcessManager.getPort(),
+  getMainWindow: () => mainWindow,
+  ensureMainWindow: () => openMainWindow(),
+  showMainWindow: () => showMainWindow(),
+  blockUntrustedNavigation: (webContents) => blockUntrustedNavigation(webContents),
+});
 
 ipcMain.handle("inno-open-search-window", (event, theme) => {
   if (!isTrustedMainFrame(event)) return false;
-  openSearchWindow(theme === "dark" ? "dark" : "light");
+  searchWindowController.open(theme === "dark" ? "dark" : "light");
   return true;
 });
 
 ipcMain.on("inno-close-search-window", (event) => {
-  if (isTrustedWindowFrame(event, searchWindow)) searchWindow.close();
+  if (isTrustedWindowFrame(event, searchWindowController.getWindow())) searchWindowController.close();
 });
 
 ipcMain.on("inno-search-open-result", (event, result) => {
-  if (!isTrustedWindowFrame(event, searchWindow) || !isSearchResult(result)) return;
-  pendingSearchNavigation = result;
-  showMainWindow();
-  sendPendingSearchNavigation();
-  searchWindow?.close();
+  if (!isTrustedWindowFrame(event, searchWindowController.getWindow())) return;
+  searchWindowController.handleOpenResult(result);
 });
 
 const MAX_WINDOW_EXPANSION = 1200;
@@ -588,142 +476,31 @@ function getStartupTheme() {
   return nativeTheme.shouldUseDarkColors ? "dark" : "light";
 }
 
-function syncLoadingViewBounds() {
-  if (!mainWindow || mainWindow.isDestroyed() || !loadingView) return;
-  const { width, height } = mainWindow.getContentBounds();
-  loadingView.setBounds({ x: 0, y: 0, width, height });
-}
+const loadingOverlay = createLoadingOverlayController({
+  WebContentsView,
+  loadingHtmlPath,
+  getMainWindow: () => mainWindow,
+  getStartupTheme,
+  isQuitting: () => isQuitting,
+  blockUntrustedNavigation,
+});
 
-function clearLoadingTimers() {
-  if (loadingDelayTimer) {
-    clearTimeout(loadingDelayTimer);
-    loadingDelayTimer = null;
-  }
-  if (loadingExitTimer) {
-    clearTimeout(loadingExitTimer);
-    loadingExitTimer = null;
-  }
-  if (loadingFallbackTimer) {
-    clearTimeout(loadingFallbackTimer);
-    loadingFallbackTimer = null;
-  }
-  if (loadingShowFallbackTimer) {
-    clearTimeout(loadingShowFallbackTimer);
-    loadingShowFallbackTimer = null;
-  }
-}
-
-function destroyLoadingView() {
-  clearLoadingTimers();
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.removeListener("resize", syncLoadingViewBounds);
-    if (loadingView) {
-      try {
-        mainWindow.contentView?.removeChildView?.(loadingView);
-      } catch { /* ignore */ }
-    }
-  }
-  if (loadingView) {
-    try {
-      loadingView.webContents?.close?.();
-    } catch { /* ignore */ }
-    loadingView = null;
-  }
-  loadingAnimationReadyAt = 0;
-  loadingExitStarted = false;
-}
-
-function maybeDismissLoadingView() {
-  if (!loadingView || loadingExitStarted || loadingAnimationReadyAt === 0 || !mainAppReady) return;
-  const remaining = loadingAnimationReadyAt - Date.now();
-  if (remaining > 0) {
-    if (!loadingDelayTimer) {
-      loadingDelayTimer = setTimeout(() => {
-        loadingDelayTimer = null;
-        maybeDismissLoadingView();
-      }, remaining);
-    }
-    return;
-  }
-  loadingExitStarted = true;
-  if (loadingFallbackTimer) {
-    clearTimeout(loadingFallbackTimer);
-    loadingFallbackTimer = null;
-  }
-  try {
-    void loadingView.webContents?.executeJavaScript?.("window.__innoStartExit?.()")?.catch?.(() => {});
-  } catch { /* ignore */ }
-  loadingExitTimer = setTimeout(() => {
-    destroyLoadingView();
-  }, LOADING_EXIT_DURATION_MS);
-}
-
-function scheduleLoadingFallback() {
-  if (!loadingView || loadingExitStarted || loadingFallbackTimer) return;
-  loadingFallbackTimer = setTimeout(() => {
-    loadingFallbackTimer = null;
-    mainAppReady = true;
-    maybeDismissLoadingView();
-  }, LOADING_FALLBACK_TIMEOUT_MS);
-}
-
-function attachLoadingView(win, { deferShow = false } = {}) {
-  if (typeof WebContentsView !== "function" || !win?.contentView?.addChildView) {
-    return false;
-  }
-  destroyLoadingView();
-  mainAppReady = false;
-  loadingAnimationReadyAt = 0;
-  loadingExitStarted = false;
-
-  loadingView = new WebContentsView({
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  blockUntrustedNavigation(loadingView.webContents, true);
-  loadingView.setBackgroundColor("#00000000");
-  win.contentView.addChildView(loadingView);
-  syncLoadingViewBounds();
-  win.on("resize", syncLoadingViewBounds);
-
-  let startedPlay = false;
-  const startLoadingPlayback = () => {
-    if (startedPlay || isQuitting || win.isDestroyed() || !loadingView) return;
-    startedPlay = true;
-    if (loadingShowFallbackTimer) {
-      clearTimeout(loadingShowFallbackTimer);
-      loadingShowFallbackTimer = null;
-    }
-    if (deferShow && !win.isVisible()) {
-      win.show();
-    }
-    try {
-      void loadingView.webContents?.executeJavaScript?.("window.__innoPlayStartup?.()")?.catch?.(() => {});
-    } catch { /* ignore */ }
-    // 窗口已 show 且显式触发播放后才开始计满动画时长，杜绝冷启动预热吞掉首帧
-    loadingAnimationReadyAt = Date.now() + STARTUP_MIN_ANIMATION_MS;
-    maybeDismissLoadingView();
-  };
-
-  // Always arm the playback fallback timer (not only when deferShow is true) so
-  // a failed loading.html load on reopen never leaves loadingAnimationReadyAt stuck at 0.
-  loadingShowFallbackTimer = setTimeout(startLoadingPlayback, LOADING_SHOW_FALLBACK_MS);
-
-  loadingView.webContents.once("did-finish-load", startLoadingPlayback);
-  loadingView.webContents.once("did-fail-load", startLoadingPlayback);
-  void loadingView.webContents.loadFile(join(__dirname, "loading.html"), {
-    query: { theme: getStartupTheme(), waitPlay: "1" },
-  });
-  return true;
-}
+const serverProcessManager = createServerProcessManager({
+  app,
+  dialog,
+  serverScript,
+  innoHome,
+  configDir,
+  configPath,
+  defaultPort: DEFAULT_PORT,
+  isQuitting: () => isQuitting,
+  onFailureBeforeDialog: () => loadingOverlay.destroy(),
+});
 
 function loadMainAppIntoWindow() {
   if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
-  const appUrl = new URL(`http://localhost:${serverPort}/`);
-  if (loadingView) {
+  const appUrl = new URL(`http://localhost:${serverProcessManager.getPort()}/`);
+  if (loadingOverlay.hasView()) {
     appUrl.searchParams.set("electronShell", "1");
   }
   appUrl.searchParams.set("startupTheme", getStartupTheme());
@@ -732,8 +509,7 @@ function loadMainAppIntoWindow() {
 
 ipcMain.on("inno-startup-ready", (event) => {
   if (!isTrustedMainFrame(event)) return;
-  mainAppReady = true;
-  maybeDismissLoadingView();
+  loadingOverlay.markAppReady();
 });
 
 // ── 主窗口 ────────────────────────────────────────────────────────────────────
@@ -748,7 +524,7 @@ function getConfiguredCloseBehavior() {
 
 async function rememberCloseBehavior(closeBehavior) {
   try {
-    const response = await fetch(`http://localhost:${serverPort}/api/settings/close-behavior`, {
+    const response = await fetch(`http://localhost:${serverProcessManager.getPort()}/api/settings/close-behavior`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ closeBehavior }),
@@ -784,46 +560,6 @@ function quitApplication() {
   // If called from the window's `close` event, wait until the current event
   // finishes before asking Electron to close the window again.
   setImmediate(() => app.quit());
-}
-
-/**
- * Probe a port using the same wildcard bind as the HTTP server. The probe is
- * closed before returning; the server child receives the selected port and
- * owns the real listener.
- */
-function probePort(port) {
-  return new Promise((resolve, reject) => {
-    const probe = createNetServer();
-    probe.once("error", reject);
-    probe.listen(port, () => {
-      const address = probe.address();
-      const selectedPort = address && typeof address === "object" ? address.port : port;
-      probe.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve(selectedPort);
-      });
-    });
-  });
-}
-
-/**
- * Keep the conventional port when possible, but let the desktop app coexist
- * with a separately started dev server, Docker container, or another Inno
- * instance. Without this negotiation the child exits with EADDRINUSE while
- * the renderer may accidentally attach to the other process on port 3000.
- */
-async function selectServerPort() {
-  try {
-    return await probePort(DEFAULT_PORT);
-  } catch (error) {
-    if (error?.code !== "EADDRINUSE") throw error;
-    const fallbackPort = await probePort(0);
-    console.warn(`[server] port ${DEFAULT_PORT} is busy; using port ${fallbackPort}`);
-    return fallbackPort;
-  }
 }
 
 async function showNativeCloseDialog() {
@@ -868,7 +604,7 @@ async function askCloseBehavior() {
   // Only delegate to the in-page modal when the main app is visible and ready
   // (no loadingView covering it). Fall back to the native dialog if the renderer
   // fails to acknowledge within CLOSE_REQUEST_ACK_TIMEOUT_MS (e.g. crashed/hung/error boundary).
-  if (serverReady && !loadingView && !mainWindow.webContents.isLoading()) {
+  if (serverProcessManager.isReady() && !loadingOverlay.hasView() && !mainWindow.webContents.isLoading()) {
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
     clearCloseRequestAckTimer();
@@ -887,7 +623,7 @@ async function askCloseBehavior() {
 function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) {
   if (mainWindow) { mainWindow.focus(); return; }
 
-  const canAttachOverlay = showLoadingOverlay && !serverReady
+  const canAttachOverlay = showLoadingOverlay && !serverProcessManager.isReady()
     && typeof WebContentsView === "function";
 
   mainWindow = new BrowserWindow({
@@ -921,7 +657,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      preload: join(__dirname, "preload.cjs"),
+      preload: preloadPath,
       zoomFactor: 1,
     },
   });
@@ -938,7 +674,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     windowResize = null;
     isCloseDialogOpen = false;
     clearCloseRequestAckTimer();
-    destroyLoadingView();
+    loadingOverlay.destroy();
   });
   mainWindow.webContents.on("did-start-loading", () => {
     windowResize = null;
@@ -946,21 +682,21 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     clearCloseRequestAckTimer();
   });
   mainWindow.webContents.on("did-fail-load", () => {
-    if (loadingView) destroyLoadingView();
+    if (loadingOverlay.hasView()) loadingOverlay.destroy();
   });
   mainWindow.on("leave-full-screen", () => {
     if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send("inno-full-screen-change", false);
   });
 
-  if (showLoadingOverlay && !serverReady) {
-    if (!attachLoadingView(mainWindow, { deferShow })) {
+  if (showLoadingOverlay && !serverProcessManager.isReady()) {
+    if (!loadingOverlay.attach(mainWindow, { deferShow })) {
       if (deferShow && !mainWindow.isVisible()) mainWindow.show();
-      mainWindow.loadFile(join(__dirname, "loading.html"), {
+      mainWindow.loadFile(loadingHtmlPath, {
         query: { theme: getStartupTheme() },
       });
     }
   } else {
-    mainWindow.loadURL(`http://localhost:${serverPort}`);
+    mainWindow.loadURL(`http://localhost:${serverProcessManager.getPort()}`);
   }
 
   // Chromium remembers per-origin page zoom. Reset it for the local app so a
@@ -969,12 +705,12 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.setZoomFactor(1);
     }
-    if (serverReady && loadingView) {
-      scheduleLoadingFallback();
+    if (serverProcessManager.isReady() && loadingOverlay.hasView()) {
+      loadingOverlay.scheduleFallback();
     }
-    sendPendingSearchNavigation();
+    searchWindowController.sendPendingNavigation();
   });
-  bindSearchShortcut(mainWindow);
+  searchWindowController.bindShortcut(mainWindow);
 
   // 原生右键菜单：Electron 默认不弹出系统菜单，这里补上文本编辑的基础项。
   mainWindow.webContents.on("context-menu", (event, params) => {
@@ -1009,7 +745,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     }
   });
   mainWindow.on("closed", () => {
-    destroyLoadingView();
+    loadingOverlay.destroy();
     clearCloseRequestAckTimer();
     isCloseDialogOpen = false;
     windowResize = null;
@@ -1032,112 +768,13 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
 
 function showMainWindow() {
   if (!mainWindow) {
-    openMainWindow({ showLoadingOverlay: !serverReady });
+    openMainWindow({ showLoadingOverlay: !serverProcessManager.isReady() });
     return;
   }
 
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-}
-
-// ── 启动后端服务器 ────────────────────────────────────────────────────────────
-async function startServer(onReady) {
-  let serverOutput = "";
-  let failureReported = false;
-  let poll = null;
-
-  const appendServerOutput = (chunk) => {
-    serverOutput = `${serverOutput}${chunk.toString()}`.slice(-8000);
-  };
-  const reportFailure = (message) => {
-    if (failureReported || isQuitting) return;
-    failureReported = true;
-    if (poll) {
-      clearInterval(poll);
-      poll = null;
-    }
-    destroyLoadingView();
-    const output = serverOutput.trim();
-    const detail = output
-      ? `${message}\n\n后端输出：\n${output}\n\n日志目录：${join(innoHome, "data", "log")}`
-      : `${message}\n\n日志目录：${join(innoHome, "data", "log")}`;
-    dialog.showErrorBox("Inno Agent 服务启动失败", detail);
-  };
-
-  try {
-    serverPort = await selectServerPort();
-  } catch (error) {
-    reportFailure(`无法为后端服务分配端口：${error instanceof Error ? error.message : String(error)}`);
-    return;
-  }
-  if (isQuitting) return;
-
-  process.env.INNO_HOME = innoHome;
-  process.env.INNO_CONFIG_DIR = configDir;
-  process.env.INNO_CONFIG_FILE = configPath;
-  process.env.INNO_DATA_DIR = join(innoHome, "data");
-  process.env.INNO_SKILLS_DIR = join(innoHome, "skills");
-  process.env.INNO_WORKSPACE_DIR = join(homedir(), "Documents");
-  process.env.INNO_PORT = String(serverPort);
-
-  serverProcess = spawn(process.execPath, [serverScript, "--server", "--port", String(serverPort)], {
-    // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
-    // capabilities like computer-use (see plugins.computerUse in config.ts).
-    // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and
-    // Feishu/WeChat channels immediately without waiting for the first UI request.
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      INNO_DESKTOP: "1",
-      INNO_EAGER_BOOT: "1",
-      ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: process.resourcesPath } : {}),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  serverProcess.stdout.on("data", (d) => {
-    appendServerOutput(d);
-    console.log("[server]", d.toString());
-  });
-  serverProcess.stderr.on("data", (d) => {
-    appendServerOutput(d);
-    console.error("[server]", d.toString());
-  });
-
-  serverProcess.on("error", (error) => {
-    appendServerOutput(error.stack || error.message);
-    reportFailure(`无法启动后端进程：${error.message}`);
-  });
-
-  serverProcess.on("exit", (code, signal) => {
-    if (isQuitting) return;
-    if (code !== 0 && code !== null) {
-      reportFailure(`服务器进程以代码 ${code} 退出。`);
-    } else if (signal) {
-      reportFailure(`服务器进程被信号 ${signal} 终止。`);
-    } else if (!serverReady) {
-      reportFailure("服务器进程在就绪前意外退出。");
-    }
-  });
-
-  // 轮询 /health，最多等待 30s
-  let elapsed = 0;
-  poll = setInterval(async () => {
-    try {
-      const r = await fetch(`http://localhost:${serverPort}/health`);
-      if (r.ok) {
-        clearInterval(poll);
-        poll = null;
-        onReady?.();
-      }
-    } catch { /* 还未就绪 */ }
-    elapsed += 500;
-    if (elapsed >= 30000) {
-      serverProcess?.kill();
-      reportFailure("后端服务在 30 秒内未能就绪。");
-    }
-  }, 500);
 }
 
 function createTrayIcon() {
@@ -1176,8 +813,7 @@ app.whenReady().then(async () => {
   ensureConfig();
   syncThemeFromConfig();
   openMainWindow({ showLoadingOverlay: true, deferShow: true });
-  startServer(() => {
-    serverReady = true;
+  void serverProcessManager.start(() => {
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
     // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
     loadMainAppIntoWindow();
@@ -1194,40 +830,9 @@ app.on("activate", () => {
   showMainWindow();
 });
 
-let quitServerWaitDone = false;
-
 app.on("before-quit", (event) => {
   isQuitting = true;
   clearCloseRequestAckTimer();
-  destroyLoadingView();
-  const proc = serverProcess;
-  if (!proc || proc.exitCode !== null || quitServerWaitDone) return;
-
-  // Delay process exit briefly so the backend server can finish graceful
-  // shutdown (HTTP/WS close + channel stop + async JSON sidecar flush) before
-  // falling back to SIGKILL. Timeout (4.5s) sits above server.ts's desktop
-  // exit budget (2.5s server close + 1.5s async flush).
-  event?.preventDefault?.();
-  quitServerWaitDone = true;
-  let settled = false;
-  const finishQuit = () => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(forceKillTimer);
-    if (typeof app.exit === "function") app.exit(0);
-  };
-  const forceKillTimer = setTimeout(() => {
-    try {
-      if (proc.exitCode === null) proc.kill("SIGKILL");
-    } catch { /* process already exited */ }
-    finishQuit();
-  }, 4_500);
-  forceKillTimer.unref?.();
-
-  proc.once("exit", finishQuit);
-  try {
-    if (!proc.killed) proc.kill();
-  } catch {
-    finishQuit();
-  }
+  loadingOverlay.destroy();
+  serverProcessManager.handleBeforeQuit(event);
 });

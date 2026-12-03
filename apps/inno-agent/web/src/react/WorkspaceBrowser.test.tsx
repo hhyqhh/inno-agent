@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useDragDropManager } from "react-dnd";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -30,8 +29,7 @@ Object.defineProperties(HTMLDialogElement.prototype, {
 });
 
 function Browser({ onPreviewFile = vi.fn(), variant = "sidebar" }: { onPreviewFile?: (width: number) => void; variant?: "sidebar" | "workspace" | "preview" }) {
-	const dndManager = useDragDropManager();
-	return <WorkspaceBrowser variant={variant} dndManager={dndManager} onPreviewFile={onPreviewFile} />;
+	return <WorkspaceBrowser variant={variant} onPreviewFile={onPreviewFile} />;
 }
 
 describe("Sidebar workspace browser", () => {

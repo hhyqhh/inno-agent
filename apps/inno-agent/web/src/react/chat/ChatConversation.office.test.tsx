@@ -9,7 +9,6 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => ({ t }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({ MarkdownArtifact: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock("./StreamingBubbles.js", () => ({ StreamingBubbles: () => null }));
 vi.mock("./JobStreamBubbles.js", () => ({ JobStreamBubbles: () => null }));
 vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("./TodoWidget.js", () => ({ TodoWidget: () => null, extractTodoTasks: () => null }));

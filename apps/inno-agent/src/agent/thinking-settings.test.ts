@@ -12,7 +12,7 @@ import {
 	setThinkingLevelResolver,
 	THINKING_LEVELS,
 	thinkingPreferenceFor,
-} from "./thinking-settings.js";
+} from "../shared/thinking-settings.js";
 
 afterEach(() => setThinkingLevelResolver(() => undefined));
 const config: InnoModelConfig = { id: "gpt-6.1-sol", name: "GPT", reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 };

@@ -27,8 +27,8 @@ import type { SkillDisplayCopies, SkillDisplayInput } from "../skill-display-cop
 export interface SkillsRouteContext {
 	skillsDir: string;
 	scheduleSkillsReload: () => void;
-	listProjectSkills: () => unknown[];
-	setSkillEnabled: (name: string, enabled: boolean) => void;
+	listProjectSkills: () => unknown[] | Promise<unknown[]>;
+	setSkillEnabled: (name: string, enabled: boolean) => void | Promise<void>;
 	installSkillZip: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
 	installSkillMarkdown: (fileName: string, data: Buffer) => Promise<{ name: string; filePath: string }> | { name: string; filePath: string };
 	listSkillLibrary: (forceRefresh?: boolean) => Promise<SkillLibraryItem[]>;
@@ -72,7 +72,7 @@ export async function handleSkillsRoutes(
 		// Do not call reloadResources() here — it is queued behind the agent
 		// loop, so it stalls while an LLM turn is streaming. Listing from
 		// disk is enough for displaying the panel.
-		json(res, 200, ctx.listProjectSkills());
+		json(res, 200, await ctx.listProjectSkills());
 		return true;
 	}
 
@@ -114,8 +114,8 @@ export async function handleSkillsRoutes(
 		const skill = ext === ".zip"
 			? await ctx.installSkillZip(fileName, data)
 			: await ctx.installSkillMarkdown(fileName, data);
-		ctx.setSkillEnabled(skill.name, true);
-		const installed = ctx.listProjectSkills().find((entry) => (entry as { name: string }).name === skill.name);
+		await ctx.setSkillEnabled(skill.name, true);
+		const installed = (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === skill.name);
 		json(res, 201, installed ?? { name: skill.name });
 		ctx.scheduleSkillsReload();
 		return true;
@@ -123,7 +123,7 @@ export async function handleSkillsRoutes(
 
 	if (method === "POST" && url === "/api/skills/reload") {
 		ctx.scheduleSkillsReload();
-		json(res, 200, { reloaded: true, skills: ctx.listProjectSkills() });
+		json(res, 200, { reloaded: true, skills: await ctx.listProjectSkills() });
 		return true;
 	}
 
@@ -165,8 +165,8 @@ export async function handleSkillsRoutes(
 		}
 		try {
 			const installed = await ctx.importSkillFromLibrary(skillName);
-			ctx.setSkillEnabled(installed.name, true);
-			const entry = ctx.listProjectSkills().find((s) => (s as { name: string }).name === installed.name);
+			await ctx.setSkillEnabled(installed.name, true);
+			const entry = (await ctx.listProjectSkills()).find((s) => (s as { name: string }).name === installed.name);
 			json(res, 201, entry ?? { name: installed.name });
 			ctx.scheduleSkillsReload();
 		} catch (err) {
@@ -186,10 +186,10 @@ export async function handleSkillsRoutes(
 		}
 		const body = (await readBody(req)) as Record<string, unknown>;
 		if (typeof body.enabled === "boolean") {
-			ctx.setSkillEnabled(name, body.enabled);
+			await ctx.setSkillEnabled(name, body.enabled);
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, ctx.listProjectSkills().find((entry) => (entry as { name: string }).name === name));
+		json(res, 200, (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === name));
 		return true;
 	}
 
@@ -202,7 +202,7 @@ export async function handleSkillsRoutes(
 			return true;
 		}
 		await rm(skillDir, { recursive: true, force: true });
-		ctx.setSkillEnabled(name, true);
+		await ctx.setSkillEnabled(name, true);
 		ctx.scheduleSkillsReload();
 		json(res, 204, null);
 		return true;

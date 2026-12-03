@@ -25,6 +25,5 @@ export * from "./Tabs.js";
 export * from "./TimePicker.js";
 export * from "./Tooltip.js";
 export * from "./WorkbenchPage.js";
-export * from "./input.js";
 export * from "./motion.js";
 export * from "./useScrollEdgeFade.js";

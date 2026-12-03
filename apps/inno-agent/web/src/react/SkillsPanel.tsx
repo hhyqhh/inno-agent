@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps } from "react-arborist";
-import { RefreshCw, Upload, Trash2, ChevronLeft, ChevronRight, File, FileText, FileType, Folder, FolderOpen, Globe, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Check, FileCode2, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, MessageSquarePlus, EyeOff } from "lucide-react";
+import { RefreshCw, Upload, Trash2, ChevronLeft, ChevronRight, File, FileText, FileType, Folder, FolderOpen, Globe, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, FileCode2, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, MessageSquarePlus, EyeOff } from "lucide-react";
 import { skillsStore } from "../stores/skills-store.js";
 import { appStore } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
@@ -15,7 +14,6 @@ import { normalizeMarkdownMath } from "../utils/markdown-math.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Spinner } from "./ui/Spinner.js";
 import { WorkingLogo } from "./ui/index.js";
 import { LazyCodeEditor } from "./LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "./LazyMarkdownEditor.js";
@@ -279,14 +277,12 @@ function SkillDetail({
 	onBack,
 	onUse,
 	onRequestDelete,
-	dndManager,
 }: {
 	skill: SkillInfo;
 	displayCopy?: SkillDisplayCopy;
 	onBack: () => void;
 	onUse: () => void;
 	onRequestDelete: () => void;
-	dndManager: DragDropManager;
 }) {
 	const { t, i18n } = useTranslation();
 	const friendlyName = getFriendlySkillName(skill.name, i18n.language, displayCopy);
@@ -495,7 +491,7 @@ function pickFeaturedNames(library: SkillLibraryItem[], exclude: Set<string>, ra
 	return picked.map((item) => item.name);
 }
 
-export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
+export function SkillsPanel() {
 	const { t, i18n } = useTranslation();
 	const uploadRef = useRef<HTMLInputElement | null>(null);
 	const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -690,7 +686,6 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 						onBack={() => skillsStore.deselectSkill()}
 						onUse={() => setScenarioSkillName(activeSkill.name)}
 						onRequestDelete={() => setPendingDeleteName(activeSkill.name)}
-						dndManager={dndManager}
 					/>
 				</div>
 				<SkillScenarioModal

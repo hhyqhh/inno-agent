@@ -382,6 +382,37 @@
 	font-weight: 600;
 }
 
+.inno-question-card-header .inno-question-header-tabs {
+	gap: 14px;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger {
+	min-height: 24px;
+	padding: 2px 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 500;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger::after {
+	display: none;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: transparent;
+	color: var(--inno-text);
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: transparent;
+	color: var(--inno-text);
+	font-weight: 600;
+}
+
 /* Flat process lines (WorkBuddy anatomy): a light-gray one-liner with a 14px
    leading icon. No cards, borders or inner scroll window; prose keeps its
    normal body position between lines. */

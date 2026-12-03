@@ -4,7 +4,7 @@ type RouteHandler = (req: IncomingMessage, res: ServerResponse, method: string, 
 
 export type RouteHandlers = Record<
 	| "checkins" | "jobs" | "channels" | "skills" | "plugins" | "sessions" | "search" | "wiki" | "learner"
-	| "workspaces" | "presets" | "practice" | "settings" | "commands" | "btw" | "chat",
+	| "workspaces" | "presets" | "practice" | "settings" | "mcp" | "commands" | "btw" | "chat",
 	RouteHandler
 >;
 
@@ -34,7 +34,7 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		{ prefix: "/api/runs", handler: handlers.practice },
 		{ prefix: "/api/settings", handler: handlers.settings },
 		{ prefix: "/api/version", handler: handlers.settings },
-		{ prefix: "/api/mcp", handler: handlers.settings },
+		{ prefix: "/api/mcp", handler: handlers.mcp },
 		{ prefix: "/api/commands", handler: handlers.commands },
 		{ prefix: "/api/btw", handler: handlers.btw },
 		{ prefix: "/api/chat", handler: handlers.chat },

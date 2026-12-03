@@ -472,6 +472,7 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("measures the threshold against the desktop's left-side expansion capacity", async () => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, max, onModeChange, layout } = startDrag();
 		await act(async () => { await Promise.resolve(); });
@@ -524,6 +525,7 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it.each(["light", "dark"])("keeps the toolbar attached to the preview edge across deferred resizing and reversal (%s)", async (theme) => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, layout } = startDrag(theme, "half", 517);
 		await act(async () => { await Promise.resolve(); });
@@ -553,6 +555,7 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("backs the real question/terminal widths and stops after the plus before fixed window controls", async () => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, layout } = startDrag();
 		await act(async () => { await Promise.resolve(); });
@@ -778,7 +781,7 @@ describe("Workspace deferred resize handoff", () => {
 	const savedSidebar = appStore.sidebarCollapsed;
 	beforeEach(() => {
 		appStore.sidebarCollapsed = true;
-		vi.stubGlobal("innerWidth", 1200);
+		vi.stubGlobal("innerWidth", 1065);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	});
 	afterEach(() => {
@@ -829,15 +832,15 @@ describe("Workspace deferred resize handoff", () => {
 			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(true);
 			// Native left growth changes renderer-local X, while screen-space X
 			// stays at release. The body uses each newly available increment.
-			vi.stubGlobal("innerWidth", 1290);
+			vi.stubGlobal("innerWidth", 1155);
 			fireEvent.resize(window);
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("522px");
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("678px");
-			vi.stubGlobal("innerWidth", 1380);
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("675px");
+			vi.stubGlobal("innerWidth", 1245);
 			fireEvent.resize(window);
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("768px");
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("765px");
 			expect(onCommit).not.toHaveBeenCalled();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("612px");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(true);
@@ -845,7 +848,7 @@ describe("Workspace deferred resize handoff", () => {
 			await flushFrame();
 			await flushFrame();
 			expect(onCommit).toHaveBeenCalledExactlyOnceWith(768);
-			expect(layout.getAttribute("data-width")).toBe("768");
+			expect(layout.getAttribute("data-width")).toBe("765");
 			expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(false);
@@ -863,7 +866,7 @@ describe("Workspace deferred resize handoff", () => {
 		await act(async () => { resolveExpansion(false); });
 		await flushFrame();
 		await flushFrame();
-		expect(layout.getAttribute("data-width")).toBe("588");
+		expect(layout.getAttribute("data-width")).toBe("585");
 		expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 		expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(false);
 	});
@@ -875,7 +878,7 @@ describe("Workspace deferred resize handoff", () => {
 		resizePointer(window, "pointerup", 432);
 		await flushFrame();
 		expect(onResizingChange).toHaveBeenLastCalledWith(true);
-		vi.stubGlobal("innerWidth", 1380);
+		vi.stubGlobal("innerWidth", 1245);
 		fireEvent.resize(window);
 		expect(onResizingChange).toHaveBeenLastCalledWith(true);
 		await act(async () => { resolveExpansion(true); });
@@ -899,7 +902,7 @@ describe("Workspace deferred resize handoff", () => {
 		resizePointer(window, "pointerup", 432);
 		await flushFrame();
 		unmount();
-		vi.stubGlobal("innerWidth", 1380);
+		vi.stubGlobal("innerWidth", 1245);
 		await act(async () => { resolveExpansion(true); });
 		await flushFrame();
 		await flushFrame();

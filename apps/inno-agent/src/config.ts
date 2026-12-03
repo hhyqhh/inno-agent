@@ -2,7 +2,6 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RuntimePaths } from "./runtime.js";
 import { DEFAULT_SCHEDULER_TIMEZONE } from "./shared/scheduler-defaults.js";
 import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 
@@ -923,13 +922,6 @@ export function deleteModel(config: InnoConfig, providerId: string, modelId: str
 	return normalizeConfig(config);
 }
 
-export function getConfiguredPort(config: InnoConfig, override?: number): number {
-	if (override) return override;
-	const envPort = process.env.INNO_PORT ? Number.parseInt(process.env.INNO_PORT, 10) : undefined;
-	if (envPort && Number.isFinite(envPort)) return envPort;
-	return config.server?.port ?? 3000;
-}
-
 /**
  * Computer-use gate. Desktop GUI control only makes sense on a local install:
  * default-on under the Electron desktop app (INNO_DESKTOP=1, set by
@@ -955,50 +947,4 @@ export function isCodemodeEnabled(config: InnoConfig): boolean {
 /** Smart Compact is bundled and enabled unless explicitly opted out. */
 export function isSmartCompactEnabled(config: InnoConfig): boolean {
 	return config.plugins?.smartCompact?.enabled !== false;
-}
-
-/**
- * Get the data directory path for the project.
- */
-export function getDataDir(projectDir: string): string {
-	return join(projectDir, "data");
-}
-
-export function getRuntimeDataDir(paths: RuntimePaths): string {
-	return paths.dataDir;
-}
-
-/**
- * Get the learner data directory path.
- */
-export function getLearnerDataDir(projectDir: string): string {
-	return join(projectDir, "data", "learner");
-}
-
-/**
- * Get the session directory path.
- */
-export function getSessionDir(projectDir: string): string {
-	return join(projectDir, "data", "sessions");
-}
-
-/**
- * Get the jobs directory path.
- */
-export function getJobsDir(projectDir: string): string {
-	return join(projectDir, "data", "jobs");
-}
-
-/**
- * Get the Inno Agent skills directory loaded by the PI resource loader.
- */
-export function getSkillsDir(projectDir: string): string {
-	return join(projectDir, ".inno", "skills");
-}
-
-/**
- * Get the L2 Wiki memory data directory path.
- */
-export function getL2DataDir(projectDir: string): string {
-	return join(projectDir, "data", "l2");
 }

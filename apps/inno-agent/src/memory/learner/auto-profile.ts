@@ -446,23 +446,6 @@ export interface ApplyLearningEventOptions {
 	updateSummary?: boolean;
 }
 
-export function learningEventSummarySentence(event: LearningEvent): string | undefined {
-	const conceptIds = event.context.concept_ids ?? [];
-	const label =
-		typeof event.payload.topic === "string"
-			? event.payload.topic
-			: typeof event.payload.concept === "string"
-				? event.payload.concept
-				: typeof event.payload.goal === "string"
-					? event.payload.goal
-					: typeof event.payload.goal_description === "string"
-						? event.payload.goal_description
-						: conceptIds[0];
-
-	if (!label) return undefined;
-	return `最近记录：${label}（${event.event_type}，${event.timestamp.slice(0, 10)}）。`;
-}
-
 export function applyLearningEventToProfile(
 	profile: LearnerProfile,
 	event: LearningEvent,

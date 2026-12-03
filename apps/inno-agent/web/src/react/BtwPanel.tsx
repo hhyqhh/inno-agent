@@ -28,7 +28,6 @@ import {
 	PromptButton,
 	pushNotice,
 	TabPanel,
-	Tabs,
 	Tooltip,
 } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";

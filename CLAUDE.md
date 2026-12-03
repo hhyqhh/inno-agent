@@ -246,8 +246,8 @@ Presets are fetched from the remote content hub and cached locally under `<dataD
 
 Three layers, all file-backed under `dataDir`:
 
-- **L1 learner profile** (`src/memory/learner/`): evidence-driven profile + event log. `profile-store.ts` persists learner state; `profile-updater.ts`/`auto-profile.ts` mutate the profile from tool calls. Summarized into a `ContextPack` (via `context-pack.ts`) injected each turn. The learner can inspect and edit their profile directly. `rebuild-profile.ts` (`rebuildProfileFromEvents`) replays recorded learning events into the profile — useful after upgrading L1 rules.
-- **L2 wiki memory** (`src/memory/l2/`): a structured wiki. Core storage: `manifest-store.ts`, `raw-store.ts`. Wiki ops: `wiki-maintainer.ts` (frontmatter), `wiki-linker.ts`, `wiki-links.ts`, `wiki-query.ts`, `wiki-graph.ts` (knowledge graph with `graphology` + community detection via `graphology-communities-louvain`). Search/indexing: `l2-index-store.ts`, `l2-indexer.ts`, `l2-search.ts`, `l2-memory.ts`; asynchronous wiki enumeration lives in `wiki-page-files.ts`. The memory owner serializes index backfill, updates and removals. Agent interface: `l2-tools.ts`. Also: `summarizer.ts`, `source-converter.ts`, `document-parser.ts` (PDF, Office, images), `overview.ts`. Exposed to both agent tools and web UI via `/api/wiki/*`.
+- **L1 learner profile** (`src/memory/learner/`): evidence-driven profile + event log. `profile-store.ts` persists learner state; `profile-updater.ts`/`auto-profile.ts` mutate the profile from tool calls. Summarized into a `ContextPack` (via `context-pack.ts`) injected each turn. The learner can inspect and edit their profile directly.
+- **L2 wiki memory** (`src/memory/l2/`): a structured wiki. Core storage: `manifest-store.ts`, `raw-store.ts`. Wiki ops: `wiki-maintainer.ts` (frontmatter), `wiki-linker.ts`, `wiki-links.ts`, `wiki-query.ts`, `wiki-graph.ts` (knowledge graph with `graphology` + community detection via `graphology-communities-louvain`). Search/indexing: `l2-index-store.ts`, `l2-indexer.ts`, `l2-search.ts`, `l2-memory.ts`; asynchronous wiki enumeration lives in `wiki-page-files.ts`. The memory owner serializes index backfill, updates and removals. Agent interface: `l2-tools.ts`. Also: `summarizer.ts`, `source-converter.ts`, `document-parser.ts` (PDF, Office, images). Exposed to both agent tools and web UI via `/api/wiki/*`.
 - **L3 cross-conversation recall** (`src/memory/l3/`): indexes PI session JSONL files into SQLite (`node:sqlite`) with FTS5 full-text search for lexical retrieval. `sqlite-store.ts` manages schema migrations, including message entry IDs and index versions. `indexer.ts` asynchronously extracts the active conversation branch; obsolete index versions force reindexing even when file mtimes are unchanged. `l3-tools.ts` shares initialization/backfill and serializes index updates. `recall.ts` retains its length and relevance thresholds for prompt injection (`l3_recall` tool). When `node:sqlite`/FTS5 is unavailable, L3 recall is disabled; UI keyword search reads current source files independently of the recall index.
 
 ### Scheduler
@@ -310,7 +310,7 @@ Static frontend is served from `paths.webDistDir = apps/inno-agent/web/dist` whe
 
 In-browser terminal (xterm.js over WebSocket) scoped to a workspace. `terminal-session-manager.ts` manages PTY sessions via `node-pty` (`local-pty-backend.ts`). `run-record-store.ts` persists run records that the agent can read (via practice tools in `agent/practice-tools.ts`), enabling the agent to observe command outputs in the Practice Lab.
 
-`command-resolver.ts` maps file extensions to default shell run commands for the Practice Lab: `.py` → `python`, `.js/.mjs/.cjs` → `node`, `.ts/.tsx` → `npx tsx`, `.sh/.bash/.zsh` → `bash`. Handles path quoting for shell safety.
+`web/src/react/terminal/RunButton.tsx` maps supported workspace file extensions to default shell commands.
 
 ### Workspace management (`src/workspace/`)
 
@@ -473,7 +473,6 @@ Centralized in `apps/inno-agent/src/config.ts`:
 - `normalizeContentHubConfig` — fills missing hub fields from built-in defaults.
 - `normalizeMemoryConfig` — all three layers default to `true`.
 - `saveConfig`, `setDefaultModel`, `upsertProvider`, `deleteProvider`, `deleteModel` — config mutation helpers. `deleteModel` has a last-model-per-provider safety guard.
-- `getConfiguredPort` — resolves port from override > `INNO_PORT` env > config > 3000.
 
 All config writes should go through these helpers rather than directly writing the JSON file.
 

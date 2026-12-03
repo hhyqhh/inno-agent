@@ -7,19 +7,6 @@ export interface InlineImage {
 	mimeType: string;
 }
 
-export async function postChat(prompt: string, sessionId?: string | null, images?: InlineImage[], attachments?: ChatAttachments): Promise<string> {
-	const res = await apiFetch<{ response: string }>("/api/chat", {
-		method: "POST",
-		body: JSON.stringify({
-			prompt,
-			sessionId: sessionId ?? undefined,
-			images: images?.length ? images : undefined,
-			attachments: attachments && (attachments.bindings.length || attachments.loose.length) ? attachments : undefined,
-		}),
-	});
-	return res.response;
-}
-
 export function streamChat(
 	prompt: string,
 	sessionId: string,

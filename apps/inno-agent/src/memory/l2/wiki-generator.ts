@@ -166,10 +166,8 @@ function trimForPrompt(value: string, maximum: number): string {
 }
 
 export function buildPrompt(
-	entry: ManifestEntry,
 	sourceIdentity: string,
 	sourcePagePath: string,
-	sourceContent: string,
 	schema: string,
 	purpose: string,
 	index: string,
@@ -373,7 +371,7 @@ export function canonicalizeGeneratedPagePath(rel: string, content: string, sour
 	return `${rel.slice(0, rel.lastIndexOf("/") + 1)}${slug}.md`;
 }
 
-function normalizeGeneratedPage(rel: string, content: string, entry: ManifestEntry, promptSourceIdentity: string): string {
+function normalizeGeneratedPage(content: string, entry: ManifestEntry, promptSourceIdentity: string): string {
 	let modelVisibleContent = sanitizeGeneratedWikiPage(content);
 	const parsed = parseFrontmatter(modelVisibleContent);
 	const today = currentWikiDate();
@@ -443,7 +441,6 @@ export function shouldRunDedicatedReviewStage(generation: string): boolean {
 
 export function buildTruncatedRepairPrompt(
 	paths: string[],
-	entry: ManifestEntry,
 	sourceIdentity: string,
 	analysis: string,
 	sourceContext: string,
@@ -628,7 +625,7 @@ async function writeGeneratedFileBlocks(
 			}
 			continue;
 		}
-		const normalized = normalizeGeneratedPage(rel, sanitizeGeneratedWikiPage(block.content), entry, sourceIdentity);
+		const normalized = normalizeGeneratedPage(sanitizeGeneratedWikiPage(block.content), entry, sourceIdentity);
 		const routingIssue = validateWikiPageRouting(rel, normalized, routing);
 		if (routingIssue) {
 			warnings.push(`Dropped \"${rel}\" \u2014 ${routingIssue.message}`);
@@ -714,7 +711,7 @@ export async function generateRichWikiPages(
 		const response = await complete(
 			model,
 			{
-				systemPrompt: buildPrompt(entry, sourceIdentity, sourcePagePath, generationSourceContext, context.schema, context.purpose ?? "", context.index, context.overview ?? ""),
+				systemPrompt: buildPrompt(sourceIdentity, sourcePagePath, context.schema, context.purpose ?? "", context.index, context.overview ?? ""),
 				messages: [{ role: "user" as const, content: [{ type: "text" as const, text: buildUserPrompt(sourceIdentity, analysis, generationSourceContext) }], timestamp: Date.now() }],
 			},
 			withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens, temperature: 0.1, reasoning: "off", timeoutMs: 600_000, signal: withTimeout(signal) }),
@@ -753,7 +750,7 @@ export async function generateRichWikiPages(
 		if (unrecoveredTruncatedPaths.length > 0) {
 			try {
 				const repairResponse = await complete(model, {
-					systemPrompt: buildTruncatedRepairPrompt(unrecoveredTruncatedPaths, entry, sourceIdentity, analysis, generationSourceContext, context.schema, context.purpose ?? "", maxContextSize),
+					systemPrompt: buildTruncatedRepairPrompt(unrecoveredTruncatedPaths, sourceIdentity, analysis, generationSourceContext, context.schema, context.purpose ?? "", maxContextSize),
 					messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "Regenerate the requested FILE blocks now. Start immediately with `---FILE:`." }], timestamp: Date.now() }],
 					}, withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens, temperature: 0.1, reasoning: "off", timeoutMs: 600_000, signal: withTimeout(signal) }));
 					throwIfAborted(signal);
@@ -786,7 +783,7 @@ export async function generateRichWikiPages(
 		// Keep a valid source page as a fallback when the model omits that FILE block.
 		if (!pages.includes(sourcePagePath)) {
 			throwIfAborted(signal);
-			const fallback = normalizeGeneratedPage(sourcePagePath, [
+			const fallback = normalizeGeneratedPage([
 				"---", "type: source", `title: ${JSON.stringify(`Source: ${sourceIdentity}`)}`, "tags: []", "related: []",
 				`sources: [${JSON.stringify(sourceIdentity)}]`, `source_ids: [${JSON.stringify(entry.id)}]`, "---", `# Source: ${sourceIdentity}`, "", analysis || "(Analysis not available)",
 			].join("\n"), entry, sourceIdentity);

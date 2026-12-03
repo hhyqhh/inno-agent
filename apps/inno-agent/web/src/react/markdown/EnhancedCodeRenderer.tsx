@@ -19,7 +19,6 @@ import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from 
 import { appStore } from "../../stores/app-store.js";
 import { terminalStore } from "../../stores/terminal-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,

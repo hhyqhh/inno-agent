@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createRouteDispatcher, requiresAgent, type RouteHandlers } from "./route-dispatch.js";
 
 const routesDir = join(import.meta.dirname, "routes");
-// Fonts is a settings sub-handler; its HTTP routes are tested in fonts.test.ts.
-const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && file !== "fonts.ts");
+// Settings sub-handlers delegated by settings.ts; their URLs are verified under the settings domain.
+const SETTINGS_SUB_ROUTE_FILES = new Set(["fonts.ts", "settings-providers.ts", "settings-ui.ts"]);
+const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !SETTINGS_SUB_ROUTE_FILES.has(file));
 const req = {} as IncomingMessage;
 const res = {} as ServerResponse;
 
@@ -25,6 +26,7 @@ function makeHandlers() {
 		presets: vi.fn<RouteHandlers["presets"]>().mockResolvedValue(false),
 		practice: vi.fn<RouteHandlers["practice"]>().mockResolvedValue(false),
 		settings: vi.fn<RouteHandlers["settings"]>().mockResolvedValue(false),
+		mcp: vi.fn<RouteHandlers["mcp"]>().mockResolvedValue(false),
 		commands: vi.fn<RouteHandlers["commands"]>().mockResolvedValue(false),
 		btw: vi.fn<RouteHandlers["btw"]>().mockResolvedValue(false),
 		chat: vi.fn<RouteHandlers["chat"]>().mockResolvedValue(false),
@@ -51,6 +53,18 @@ function routePatterns(file: string): string[] {
 	return [...patterns].map((pattern) => pattern.replace(/:[A-Za-z]\w*/g, "route-probe"));
 }
 
+function domainRoutePatterns(domain: string): string[] {
+	if (domain === "settings") {
+		return [...new Set([
+			...routePatterns("settings.ts"),
+			...routePatterns("settings-providers.ts"),
+			...routePatterns("settings-ui.ts"),
+			...routePatterns("fonts.ts"),
+		])];
+	}
+	return routePatterns(`${domain}.ts`);
+}
+
 describe("route prefix dispatch", () => {
 	it("registers every route domain and every registry entry covers a declared URL", () => {
 		const handlers = makeHandlers();
@@ -58,7 +72,7 @@ describe("route prefix dispatch", () => {
 		expect(routeFiles.map((file) => file.slice(0, -3)).sort()).toEqual(Object.keys(handlers).sort());
 		for (const { prefix, handler } of registry) {
 			const domain = Object.entries(handlers).find(([, candidate]) => candidate === handler)![0];
-			expect(routePatterns(`${domain}.ts`).some((pattern) => pattern.split("?", 1)[0].split("/", 3).join("/") === prefix), prefix)
+			expect(domainRoutePatterns(domain).some((pattern) => pattern.split("?", 1)[0].split("/", 3).join("/") === prefix), prefix)
 				.toBe(true);
 		}
 	});
@@ -68,7 +82,7 @@ describe("route prefix dispatch", () => {
 		const domain = file.slice(0, -3) as keyof RouteHandlers;
 		handlers[domain].mockResolvedValue(true);
 		const { dispatch } = createRouteDispatcher(handlers);
-		const patterns = routePatterns(file);
+		const patterns = domainRoutePatterns(domain);
 		expect(patterns.length).toBeGreaterThan(0);
 		for (const url of patterns) {
 			vi.clearAllMocks();

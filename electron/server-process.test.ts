@@ -1,0 +1,182 @@
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServerProcessManager, selectServerPort } from "./server-process.js";
+
+function createFakeChildProcess() {
+	const proc = Object.assign(new EventEmitter(), {
+		stdout: new EventEmitter(),
+		stderr: new EventEmitter(),
+		exitCode: null as number | null,
+		killed: false,
+		kill: vi.fn(function (this: any, _signal?: string) {
+			this.killed = true;
+			return true;
+		}),
+	});
+	return proc;
+}
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+describe("electron/server-process", () => {
+	it("falls back to an ephemeral port when the default port is busy", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const probe = vi.fn(async (port: number) => {
+			if (port === 3000) {
+				const err: NodeJS.ErrnoException = new Error("busy");
+				err.code = "EADDRINUSE";
+				throw err;
+			}
+			return 45123;
+		});
+		expect(await selectServerPort(3000, probe)).toBe(45123);
+		expect(probe).toHaveBeenNthCalledWith(1, 3000);
+		expect(probe).toHaveBeenNthCalledWith(2, 0);
+		warn.mockRestore();
+	});
+
+	it("marks ready once /health responds ok and stops polling", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const fetchImpl = vi.fn()
+			.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+			.mockResolvedValueOnce({ ok: true });
+		const onReady = vi.fn();
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, exit: vi.fn() },
+			dialog: { showErrorBox: vi.fn() },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => false,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: fetchImpl as any,
+			selectPortImpl: async () => 3123,
+			envTarget: {},
+		});
+
+		await manager.start(onReady);
+		expect(manager.getPort()).toBe(3123);
+		expect(manager.isReady()).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(500);
+		expect(onReady).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(500);
+		expect(onReady).toHaveBeenCalledOnce();
+		expect(manager.isReady()).toBe(true);
+
+		// Further timer ticks must not keep polling /health.
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
+
+	it("waits for graceful backend exit on before-quit and clears startup poll timer", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const appExit = vi.fn();
+		const showErrorBox = vi.fn();
+		const fetchImpl = vi.fn().mockRejectedValue(new Error("starting"));
+		let quitting = false;
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, exit: appExit },
+			dialog: { showErrorBox },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => quitting,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: fetchImpl as any,
+			selectPortImpl: async () => 3000,
+			envTarget: {},
+		});
+
+		await manager.start(vi.fn());
+		quitting = true;
+		const event = { preventDefault: vi.fn() };
+		expect(manager.handleBeforeQuit(event)).toBe(true);
+		expect(event.preventDefault).toHaveBeenCalledOnce();
+		expect(child.kill).toHaveBeenCalledExactlyOnceWith();
+
+		// Quitting during startup must stop /health polling immediately.
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(fetchImpl).not.toHaveBeenCalled();
+
+		// Backend exits cleanly before the 4.5s SIGKILL deadline.
+		child.exitCode = 0;
+		child.emit("exit", 0, null);
+		expect(appExit).toHaveBeenCalledExactlyOnceWith(0);
+
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(child.kill).toHaveBeenCalledTimes(1);
+		expect(showErrorBox).not.toHaveBeenCalled();
+	});
+
+	it("falls back to SIGKILL if backend hangs past the graceful quit window", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const appExit = vi.fn();
+		let quitting = false;
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, exit: appExit },
+			dialog: { showErrorBox: vi.fn() },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => quitting,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
+			selectPortImpl: async () => 3000,
+			envTarget: {},
+		});
+
+		await manager.start(vi.fn());
+		quitting = true;
+		const event = { preventDefault: vi.fn() };
+		manager.handleBeforeQuit(event);
+
+		await vi.advanceTimersByTimeAsync(4500);
+		expect(child.kill).toHaveBeenNthCalledWith(1);
+		expect(child.kill).toHaveBeenNthCalledWith(2, "SIGKILL");
+		expect(appExit).toHaveBeenCalledExactlyOnceWith(0);
+	});
+
+	it("invokes onFailureBeforeDialog and shows error dialog when child exits unexpectedly", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const showErrorBox = vi.fn();
+		const onFailureBeforeDialog = vi.fn();
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, exit: vi.fn() },
+			dialog: { showErrorBox },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => false,
+			onFailureBeforeDialog,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: vi.fn().mockRejectedValue(new Error("down")) as any,
+			selectPortImpl: async () => 3000,
+			envTarget: {},
+		});
+
+		await manager.start(vi.fn());
+		child.stderr.emit("data", Buffer.from("boom"));
+		child.exitCode = 1;
+		child.emit("exit", 1, null);
+
+		expect(onFailureBeforeDialog).toHaveBeenCalledOnce();
+		expect(showErrorBox).toHaveBeenCalledOnce();
+		expect(showErrorBox.mock.calls[0][1]).toContain("boom");
+	});
+});

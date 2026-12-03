@@ -597,11 +597,6 @@ export class SmartInputEngine {
 		return selectionBoundsOf(this.ta, value);
 	}
 
-	private selectionOverlaps(start: number, end: number): boolean {
-		const selection = this.selectionBounds(this.ta.value);
-		return selection !== null && selection.start < end && selection.end > start;
-	}
-
 	private renderMirror(value: string, kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
 		const selection = this.selectionBounds(value);
 		this.lastSelection = selection;

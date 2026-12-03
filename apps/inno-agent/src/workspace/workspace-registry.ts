@@ -473,10 +473,6 @@ export class WorkspaceRegistry {
 		this.mutateRegistry((disk) => ({ ...disk, migratedUnboundToDefault: true }));
 	}
 
-	renameWorkspace(id: string, name: string): WorkspaceMeta | null {
-		return this.updateWorkspace(id, { name });
-	}
-
 	updateWorkspace(id: string, input: WorkspaceConfiguration & { name?: string }): WorkspaceMeta | null {
 		const reg = this.loadRegistry();
 		const ws = reg.workspaces.find((w) => w.id === id);

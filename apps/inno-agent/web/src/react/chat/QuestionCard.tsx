@@ -140,7 +140,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 					<div className="inno-question-card-header flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--inno-border)] px-4 py-2">
 						{questions.length > 1 ? (
 							<Tabs id={tabsId} value={String(activeTab)} onValueChange={(value) => onTabChange(Number(value))}
-								ariaLabel={t("question.questions")} className="min-w-0 flex-1"
+								ariaLabel={t("question.questions")} variant="pill" size="compact" className="inno-question-header-tabs min-w-0 flex-1"
 								items={questions.map((question, index) => ({
 									value: String(index),
 									ariaLabel: question.header,

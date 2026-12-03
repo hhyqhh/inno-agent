@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { PptxPreviewResult, WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree, WorkspaceTreeNode } from "../types/workspace.js";
+import type { WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree, WorkspaceTreeNode } from "../types/workspace.js";
 
 function qs(workspaceId?: string): string {
 	return workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
@@ -22,18 +22,6 @@ export async function getWorkspaceFile(path: string, workspaceId?: string, force
 	if (workspaceId) params.set("workspaceId", workspaceId);
 	if (forceText) params.set("forceText", "1");
 	return apiFetch<WorkspaceFileDetail>(`/api/workspace/file?${params.toString()}`);
-}
-
-export interface WorkspaceFileExcerpt {
-	supported: boolean;
-	excerpt: string;
-	meta?: string;
-}
-
-export async function getWorkspaceFileExcerpt(path: string, workspaceId?: string): Promise<WorkspaceFileExcerpt> {
-	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
-	if (workspaceId) params.set("workspaceId", workspaceId);
-	return apiFetch<WorkspaceFileExcerpt>(`/api/workspace/file-excerpt?${params.toString()}`);
 }
 
 export async function createWorkspaceItem(path: string, type: "file" | "directory", workspaceId?: string): Promise<WorkspaceTreeNode> {
@@ -152,13 +140,6 @@ export function workspaceFolderZipUrl(path: string, workspaceId?: string): strin
 	if (workspaceId) params.set("workspaceId", workspaceId);
 	const qs = params.toString();
 	return `/api/workspace/download-folder${qs ? `?${qs}` : ""}`;
-}
-
-/** Fetch a pptx rendered to per-slide SVG. */
-export async function getPptxPreview(path: string, workspaceId?: string): Promise<PptxPreviewResult> {
-	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
-	if (workspaceId) params.set("workspaceId", workspaceId);
-	return apiFetch<PptxPreviewResult>(`/api/workspace/pptx-preview?${params.toString()}`);
 }
 
 /**

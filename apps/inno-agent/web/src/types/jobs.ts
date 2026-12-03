@@ -85,14 +85,3 @@ export type JobRunStreamEvent =
 
 export type CreateJobInput = Omit<ScheduledJob, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "nextRunAt" | "runAt"> & { scheduledDate?: string };
 export type UpdateJobInput = Partial<Omit<ScheduledJob, "runAt">> & { scheduledDate?: string | null };
-
-export const TASK_TYPE_LABELS: Record<TaskType, string> = {
-	daily_review: "Daily Review",
-	weekly_summary: "Weekly Summary",
-	graphify_update: "Graph Update",
-	learner_profile_reflection: "Profile Reflection",
-	spaced_review: "Spaced Review",
-	check_in_reminder: "Check-in Reminder",
-	push_reminder: "Push Reminder",
-	custom_prompt: "Custom Prompt",
-};

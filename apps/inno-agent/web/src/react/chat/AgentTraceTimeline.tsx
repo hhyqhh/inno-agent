@@ -527,7 +527,6 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	pendingQuestion,
 	trailingCard,
 }: AgentTraceTimelineProps) {
-	const transition = useUITransition("modal");
 	const reducedMotion = useReducedMotion();
 	const { t } = useTranslation();
 	const taskProcessDisplay = useStoreSnapshot(

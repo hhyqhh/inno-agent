@@ -557,7 +557,7 @@ interface LearnerStateProjectionMeta {
 - `profile-updater.ts`：直接 patch 掌握度改为写入 `manual_override` 事件；
 - `context-pack.ts`：注入动态 `retrievability`、状态标签、证据摘要、建议动作和与当前任务相关的关键前置判断，避免全量展开知识图谱；
 - `learner-tools.ts`：增加结构化 `record_learning_evidence`，限制模型直接提交 `mastery_delta`；
-- `rebuild-profile.ts`：从空投影确定性重放，而不是在现有画像上合并。
+- 需要重建画像投影时，从空投影确定性重放事件。
 
 ### 10.2 API
 

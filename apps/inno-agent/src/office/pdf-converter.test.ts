@@ -26,7 +26,7 @@ beforeEach(async () => {
 		const child = Object.assign(new EventEmitter(), { unref: vi.fn(), kill: () => { server?.close(); return true; } });
 		return child;
 	}) as unknown as typeof spawn);
-	vi.mocked(execFile).mockImplementation(((path: string, args: string[], options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+	vi.mocked(execFile).mockImplementation(((_path: string, args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
 		const output = join(args[args.indexOf("--outdir") + 1], "document.pdf");
 		void (fail ? Promise.reject(new Error("timeout")) : writeFile(output, "%PDF-1.7\n")).then(() => callback(null, "", ""), (e) => callback(e, "", ""));
 		return {};

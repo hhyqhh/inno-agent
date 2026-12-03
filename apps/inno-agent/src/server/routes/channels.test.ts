@@ -5,6 +5,7 @@ import { ChannelRegistry } from "../../channels/channel.js";
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
+import { createMemoryConfigStore } from "../config-store.js";
 import { handleChannelsRoutes } from "./channels.js";
 import { handleSettingsRoutes } from "./settings.js";
 
@@ -41,12 +42,12 @@ describe("channels live bridge token & settings hot-reload", () => {
 		let currentToken: string | undefined = "token-v1";
 		const registry = new ChannelRegistry();
 		const dispatcher = { handle: vi.fn(async () => {}) } as unknown as PersonalChannelDispatcher;
+		const configStore = createMemoryConfigStore({ providers: {}, bridge: currentToken ? { token: currentToken } : undefined } as InnoConfig);
 		const ctx = {
 			channelRegistry: registry,
 			dataDir: "/tmp/inno-test-data",
 			configPath: "/tmp/inno-test-config.json",
-			getConfig: () => ({ providers: {}, bridge: currentToken ? { token: currentToken } : undefined }) as InnoConfig,
-			setConfig: vi.fn(),
+			configStore,
 			getDispatcher: () => dispatcher,
 			getBridgeToken: () => currentToken,
 			reloadFeishuChannel: vi.fn(async () => {}),
@@ -73,7 +74,7 @@ describe("channels live bridge token & settings hot-reload", () => {
 	});
 
 	it("invokes reloadChannels when provided on PUT /api/settings/channels", async () => {
-		let config = { providers: {} } as InnoConfig;
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const reloadFeishuChannel = vi.fn(async () => {});
 		const reloadChannels = vi.fn(async () => {});
 		const res = makeRes();
@@ -87,8 +88,7 @@ describe("channels live bridge token & settings hot-reload", () => {
 			"/api/settings/channels",
 			{
 				paths: { configPath: "/tmp/inno-config.json" } as RuntimePaths,
-				getConfig: () => config,
-				setConfig: (next) => { config = next; },
+				configStore,
 				reloadFeishuChannel,
 				reloadChannels,
 				scheduleSkillsReload: vi.fn(),

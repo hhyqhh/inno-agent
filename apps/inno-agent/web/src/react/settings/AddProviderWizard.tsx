@@ -57,7 +57,6 @@ interface ConnectionForm {
 
 interface TokenOverride { contextWindow: string; maxTokens: string }
 
-const labelCls = "mb-1 block text-xs font-medium text-[var(--inno-text-muted)]";
 const chipCls = "rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]";
 const accentChipCls = "rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]";
 // Selected candidate rows already use `--inno-accent-soft` as their background;

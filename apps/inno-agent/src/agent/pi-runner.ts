@@ -13,23 +13,20 @@ import {
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
 	type AgentSessionRuntimeDiagnostic,
-	type CompactionResult,
 	type ExtensionFactory,
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import { complete, completeSimple, stream, streamSimple } from "@earendil-works/pi-ai/compat";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
-import { basename, dirname, join, resolve } from "node:path";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { toSdkModel } from "./model-registration.js";
 import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
-import { loadSmartCompactExtension, isSmartCompactLoaded } from "./smart-compact-extension.js";
-import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
+import { loadSmartCompactExtension } from "./smart-compact-extension.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
 import {
 	eventErrorMessage,
@@ -42,23 +39,52 @@ import {
 	withAttachmentContext,
 	type NativeImageRetryCallbacks,
 } from "./native-image-fallback.js";
+import {
+	createPromptQueue,
+	finalizePromptRun,
+	isQueueTaskCancelled,
+	QueueTaskCancelledError,
+	type PromptRunLifecycle,
+	type PromptRunOutcome,
+} from "./prompt-queue.js";
+import { applyDefaultProviderTimeout, syncCodemodeDefaultTools } from "./pi-settings-sync.js";
+import { compactSessionManually, runManualCompactionWithDeps } from "./compaction-runner.js";
+import {
+	createSideCompletionRunner,
+	type SideQuestionInput,
+	type SideQuestionResult,
+	type SideQuestionStreamCallbacks,
+	type SideThinking,
+} from "./side-completion.js";
 
 export {
+	compactSessionManually,
+	finalizePromptRun,
 	isNativeImageCapabilityError,
 	isNativeImagePayloadError,
 	isOversizedPayloadError,
+	isQueueTaskCancelled,
 	nativeImageModelKey,
+	QueueTaskCancelledError,
+	syncCodemodeDefaultTools,
 	type NativeImageRetryCallbacks,
+	type PromptRunLifecycle,
+	type PromptRunOutcome,
+	type SideQuestionInput,
+	type SideQuestionResult,
+	type SideQuestionStreamCallbacks,
+	type SideThinking,
 };
 import type { InnoConfig } from "../config.js";
-import { isCodemodeEnabled, isSmartCompactEnabled } from "../config.js";
+import { isCodemodeEnabled } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { ensureDir } from "../storage/file-store.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import { logger } from "../logger.js";
 
 let _runtime: AgentSessionRuntime | null = null;
-let _queue: Promise<void> = Promise.resolve();
+const _promptQueue = createPromptQueue();
+const enqueue = _promptQueue.enqueue;
 let _workspaceDir = "";
 let _sessionDir = "";
 let _currentCwd = "";
@@ -69,6 +95,16 @@ let _activePromptToken: string | null = null;
 let _promptEventObserver: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null = null;
 /** Provider IDs registered into the active model registry by Inno's config. */
 const _registeredProviderIds = new Set<string>();
+
+const _sideCompletion = createSideCompletionRunner({
+	getRuntime: () => _runtime,
+	getConfig: () => _configHolder?.current ?? null,
+});
+
+export const completePromptOnce = _sideCompletion.completePromptOnce;
+export const completeSideQuestion = _sideCompletion.completeSideQuestion;
+export const completeSideQuestionDetailed = _sideCompletion.completeSideQuestionDetailed;
+export const streamSideQuestion = _sideCompletion.streamSideQuestion;
 
 /**
  * pi >= 0.80.8 removed `modelRegistry` from AgentSession/AgentSessionServices
@@ -136,153 +172,12 @@ async function switchToSession(sessionPath: string, opts?: { force?: boolean; cw
 	_currentCwd = desiredCwd;
 }
 
-/** Error thrown when a queued task is cancelled before it starts executing. */
-export class QueueTaskCancelledError extends Error {
-	constructor(message = "Queue task was cancelled before it started") {
-		super(message);
-		this.name = "QueueTaskCancelledError";
-	}
-}
-
 export type SessionEditErrorCode = "entry_not_found" | "not_user_message" | "not_active_branch";
 
 export class SessionEditError extends Error {
 	constructor(public readonly code: SessionEditErrorCode, message: string) {
 		super(message);
 		this.name = "SessionEditError";
-	}
-}
-
-export function isQueueTaskCancelled(err: unknown): boolean {
-	return err instanceof QueueTaskCancelledError;
-}
-
-function enqueue<T>(task: () => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T> {
-	// A cancelled task must NEVER execute once its slot arrives — otherwise
-	// ops whose caller already gave up (client disconnected / timed out)
-	// would run later in a jumbled order (ghost sessions, surprise session
-	// switches). Cancellation is also EAGER: the returned promise rejects as
-	// soon as the signal fires, so HTTP handlers waiting on a queued op can
-	// answer 409 immediately instead of hanging until the slot frees up.
-	// See https://github.com/hhyqhh/inno-agent/issues/124.
-	return new Promise<T>((resolve, reject) => {
-		const signal = opts?.signal;
-		let settled = false;
-		const onAbort = () => {
-			if (settled) return;
-			settled = true;
-			reject(new QueueTaskCancelledError());
-		};
-		if (signal) {
-			if (signal.aborted) {
-				reject(new QueueTaskCancelledError());
-				return;
-			}
-			signal.addEventListener("abort", onAbort, { once: true });
-		}
-		const guarded = () => {
-			if (signal?.aborted) return Promise.reject(new QueueTaskCancelledError());
-			return task();
-		};
-		const run = _queue.then(guarded, guarded);
-		_queue = run.then(() => undefined, () => undefined);
-		const cleanup = () => signal?.removeEventListener("abort", onAbort);
-		run.then(
-			(value) => { cleanup(); if (!settled) { settled = true; resolve(value); } },
-			(err) => { cleanup(); if (!settled) { settled = true; reject(err); } },
-		);
-	});
-}
-
-/**
- * Initialize an AgentSessionRuntime for server use.
- * This matches CLI's PI runtime model (runtime + services + session replacement).
- */
-/**
- * Sync the managed `+codemode` entry in PI's settings.json `defaultTools`
- * with the `plugins.codemode.enabled` toggle. Codemode registers its tool
- * inactive; `defaultTools` is the activation mechanism for both entry points
- * (server sessions resolve the loadout from SettingsManager, CLI `main()`
- * reads the same settings.json), so this one key covers both modes.
- *
- * Rules:
- * - enabled: append `+codemode` to an all-`+/-` list (or create the key);
- *   append plain `codemode` to a plain-name list (the two forms cannot be
- *   mixed per pi's `--tools` semantics).
- * - disabled: remove the `+codemode`/`codemode` entries we manage; if the
- *   list becomes empty the key is deleted. A hand-added codemode entry is
- *   treated as managed too — this key is owned by the toggle, like the
- *   managed permission-system template.
- *
- * Called from both server (initSession) and CLI (cli.ts) bootstrap, before
- * SettingsManager is constructed.
- */
-export function syncCodemodeDefaultTools(agentDir: string, enabled: boolean): void {
-	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown> = {};
-	if (existsSync(settingsPath)) {
-		try {
-			settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-		} catch {
-			// corrupt file — start from an empty object below
-			settings = {};
-		}
-	}
-	const current = Array.isArray(settings.defaultTools)
-		? (settings.defaultTools as unknown[]).filter((e): e is string => typeof e === "string")
-		: undefined;
-	let next: string[] | undefined;
-	if (enabled) {
-		if (current === undefined) {
-			next = ["+codemode"];
-		} else if (current.some((e) => e === "+codemode" || e === "codemode")) {
-			return; // already active — leave the file untouched
-		} else {
-			const isAdjustForm = current.every((e) => e.startsWith("+") || e.startsWith("-"));
-			next = [...current, isAdjustForm ? "+codemode" : "codemode"];
-		}
-	} else {
-		if (current === undefined) return; // nothing to remove
-		next = current.filter((e) => e !== "+codemode" && e !== "codemode");
-		if (next.length === current.length) return; // not present — untouched
-	}
-	if (next !== undefined && next.length > 0) {
-		settings.defaultTools = next;
-	} else {
-		delete settings.defaultTools;
-	}
-	writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
-	logger.info({ enabled, path: settingsPath }, "codemode defaultTools synced");
-}
-
-/**
- * Write a default {@code retry.provider.timeoutMs} into the PI SDK settings
- * file when none is configured yet.  This gives every provider request a hard
- * deadline so that stalled LLM connections don't leak when the HTTP client
- * (gateway / browser) has already disconnected.
- *
- * When the user already has an explicit value in settings.json it is left
- * untouched.
- */
-function applyDefaultProviderTimeout(agentDir: string, defaultMs: number): void {
-	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown> = {};
-	if (existsSync(settingsPath)) {
-		try {
-			settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-		} catch {
-			// corrupt file — overwrite below
-		}
-	}
-	const retry = (settings.retry ??= {}) as Record<string, unknown>;
-	const provider = (retry.provider ??= {}) as Record<string, unknown>;
-	if (provider.timeoutMs === undefined) {
-		provider.timeoutMs = defaultMs;
-		writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
-		logger.info(
-			{ timeoutMs: defaultMs, path: settingsPath },
-			"provider retry timeoutMs set to default",
-		);
 	}
 }
 
@@ -764,67 +659,6 @@ export function appendAssistantNotificationInSession(sessionPath: string, text: 
 	});
 }
 
-function formatCompactionNotification(result: CompactionResult | undefined): string {
-	if (!result) return "上下文压缩完成。";
-	const before = result.tokensBefore;
-	const after = result.estimatedTokensAfter;
-	if (typeof before === "number" && typeof after === "number") {
-		return `上下文压缩完成：约 ${before.toLocaleString("en-US")} → ${after.toLocaleString("en-US")} tokens。`;
-	}
-	return "上下文压缩完成。";
-}
-
-/** Execute one manual compaction and wait until Pi has committed or rejected it. */
-export async function compactSessionManually(
-	session: AgentSession,
-	useSmartCompact: boolean,
-	onEvent: StreamEventCallback,
-): Promise<CompactionResult | undefined> {
-	let sawManualStart = false;
-	let compactionResult: CompactionResult | undefined;
-	let markStarted: () => void = () => {};
-	const started = new Promise<void>((resolve) => { markStarted = resolve; });
-	let markSettled: (error?: Error) => void = () => {};
-	const settled = new Promise<Error | undefined>((resolve) => { markSettled = resolve; });
-	const unsubscribe = session.subscribe((event) => {
-		onEvent(event);
-		if (event.type === "compaction_start" && event.reason === "manual") {
-			sawManualStart = true;
-			markStarted();
-		} else if (event.type === "compaction_end" && event.reason === "manual") {
-			compactionResult = event.result;
-			markSettled(event.result ? undefined : new Error(event.errorMessage ?? "Compaction cancelled"));
-		}
-	});
-	try {
-		if (!useSmartCompact) return await session.compact();
-		await session.prompt("/smart-compact fast");
-		// ctx.compact() starts after an abort/idle await, so the start event may
-		// trail command return by one event-loop turn.
-		if (!sawManualStart) {
-			await Promise.race([started, new Promise<void>((resolve) => setTimeout(resolve, 50))]);
-		}
-		if (!sawManualStart) {
-			throw new Error("Smart Compact did not start compaction; the session may be too small or no summary model is available");
-		}
-		const compactionError = await settled;
-		if (compactionError) throw compactionError;
-		return compactionResult;
-	} finally {
-		unsubscribe();
-	}
-}
-
-/**
- * Execute /compact-now without creating a model chat turn.
- *
- * Smart Compact's own headless command forces a Fast compaction below the
- * automatic threshold. Its command returns after requesting application, not
- * after Pi commits the compaction, so this runner also waits for the matching
- * manual compaction_end event. A zero-usage assistant notification makes the
- * completed action visible in canonical history and gives the web stream a
- * persistable terminal result.
- */
 export function runManualCompactionInSession(
 	sessionPath: string,
 	_prompt: string,
@@ -833,50 +667,24 @@ export function runManualCompactionInSession(
 	lifecycle?: PromptRunLifecycle,
 	cwdOverride?: string,
 ): Promise<string> {
-	return enqueue(async () => {
-		let outcome: PromptRunOutcome = { type: "error", error: new Error("Compaction did not start") };
-		let fullText = "";
-		try {
-			await switchToSession(sessionPath, { cwdOverride });
-			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
-				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
-			} else {
-				_activePromptToken = lifecycle?.token ?? null;
-				await lifecycle?.onStart?.();
-				const session = getSession();
-				try {
-					const useSmartCompact = Boolean(
-						_configHolder && isSmartCompactEnabled(_configHolder.current) && isSmartCompactLoaded(),
-					);
-					const compactionResult = await compactSessionManually(session, useSmartCompact, (event) => {
-						notifyPromptEvent(event);
-						onEvent(event);
-					});
-					fullText = formatCompactionNotification(compactionResult);
-					// Once Pi commits compaction, cancellation cannot roll it back. Keep
-					// the visible notification and terminal result consistent with history.
-					appendAssistantNotification(fullText, "compaction");
-					outcome = { type: "completed", fullText };
-				} catch (error) {
-					outcome = lifecycle?.isCancellationRequested?.()
-						? { type: "aborted", reason: "cancelled", error, fullText }
-						: { type: "error", error, fullText };
-				}
-			}
-		} catch (error) {
-			outcome = lifecycle?.isCancellationRequested?.()
-				? { type: "aborted", reason: "cancelled", error, fullText }
-				: { type: "error", error, fullText };
-		}
-
-		try {
-			await finalizePromptRun(outcome, lifecycle, sessionPath);
-		} finally {
-			if (_activePromptToken === lifecycle?.token) _activePromptToken = null;
-		}
-		if (outcome.type === "error") throw outcome.error instanceof Error ? outcome.error : new Error("Compaction failed");
-		return outcome.fullText ?? "";
-	});
+	return runManualCompactionWithDeps(
+		{
+			enqueue,
+			switchToSession,
+			getSession,
+			getConfig: () => _configHolder?.current ?? null,
+			notifyPromptEvent,
+			appendAssistantNotification,
+			setActivePromptToken: (token) => { _activePromptToken = token; },
+			clearActivePromptTokenIfMatches: (token) => {
+				if (_activePromptToken === token) _activePromptToken = null;
+			},
+		},
+		sessionPath,
+		onEvent,
+		lifecycle,
+		cwdOverride,
+	);
 }
 
 /**
@@ -1116,47 +924,68 @@ export function getLoadedSkills() {
 }
 
 /**
- * Run a prompt through the session and collect the full text response.
- * Optionally pass images (base64 encoded) for multimodal input.
- * `imageFallbackPrompt` is sent instead of `prompt` when the images cannot go
- * to the model natively (text-only model or provider rejection).
+ * Callback type for streaming events from the AgentSession.
  */
-export async function runPrompt(
-	prompt: string,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-	attachmentContext?: string,
-): Promise<string> {
-	// See expandInnoSlashCommand for why Inno commands can't ride
-	// session.prompt()'s extension-command dispatch. The fallback twin must
-	// be expanded too: text-only models run fallbackPrompt ?? prompt, and the
-	// routes always build it from the raw (unexpanded) text.
-	prompt = expandInnoSlashCommand(prompt) ?? prompt;
-	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
-	const session = getSession();
+export type StreamEventCallback = (event: AgentSessionEvent) => void;
 
+interface PromptExecutionResult {
+	output: string;
+	streamError: string | undefined;
+}
+
+/**
+ * Shared prompt executor used by runPrompt, runPromptStreaming, and
+ * runPromptStreamingInSession: wires observability, native-image payload
+ * fallback suppression, retry logging, and terminal stream error capture.
+ */
+async function executeSessionPrompt(params: {
+	session: AgentSession;
+	prompt: string;
+	images?: ImageContent[];
+	imageFallbackPrompt?: string;
+	attachmentContext?: string;
+	onEvent?: StreamEventCallback;
+	logLabel: string;
+	logMeta?: Record<string, unknown>;
+	logAutoRetry?: boolean;
+}): Promise<PromptExecutionResult> {
+	const { session, prompt, images, imageFallbackPrompt, attachmentContext, onEvent, logLabel, logMeta, logAutoRetry = true } = params;
 	let output = "";
 	let streamError: string | undefined;
 	const promptStartTime = Date.now();
+	const nativeImages = nativeImagesForSession(session, images);
+	let nativeAttemptRejected = false;
+	let retryingWithoutNativeImages = false;
 
-	// Observability: agent lifecycle + tool-call details
 	const promptObserver = createPromptObserver({ promptStartTime });
 	const obsUnsub = session.subscribe(promptObserver);
 
 	const unsubscribe = session.subscribe((event) => {
 		notifyPromptEvent(event);
+		if (onEvent) {
+			if (!retryingWithoutNativeImages && isNativeImagePayloadError(eventErrorMessage(event))) {
+				nativeAttemptRejected = true;
+			}
+			if (!nativeAttemptRejected || retryingWithoutNativeImages) {
+				onEvent(event);
+			}
+		}
+		if (event.type === "message_end") {
+			const terminalError = eventErrorMessage(event);
+			if (terminalError) streamError = terminalError;
+		}
 		if (event.type === "message_update") {
 			const ev = event.assistantMessageEvent;
 			if (ev.type === "text_delta") {
 				output += ev.delta;
 			} else if (ev.type === "error") {
 				streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-				logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPrompt");
+				logger.error(
+					{ errorMessage: streamError, stopReason: ev.error.stopReason, ...logMeta, elapsedMs: Date.now() - promptStartTime },
+					`LLM API stream error in ${logLabel}`,
+				);
 			}
-		} else if (event.type === "message_end") {
-			const terminalError = eventErrorMessage(event);
-			if (terminalError) streamError = terminalError;
-		} else if (event.type === "auto_retry_start") {
+		} else if (logAutoRetry && event.type === "auto_retry_start") {
 			obsLogger.warn({
 				event: "auto_retry_start",
 				attempt: event.attempt,
@@ -1165,54 +994,69 @@ export async function runPrompt(
 				errorMessage: event.errorMessage,
 				elapsedMs: Date.now() - promptStartTime,
 			}, "LLM API call failed, auto-retrying...");
-		} else if (event.type === "auto_retry_end") {
+		} else if (logAutoRetry && event.type === "auto_retry_end") {
 			if (event.success) {
-				obsLogger.info({
-					event: "auto_retry_end",
-					success: true,
-					attempt: event.attempt,
-				}, "LLM API auto-retry succeeded");
+				obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
 			} else {
-				obsLogger.error({
-					event: "auto_retry_end",
-					success: false,
-					finalError: event.finalError,
-					elapsedMs: Date.now() - promptStartTime,
-				}, "LLM API auto-retry failed");
+				obsLogger.error(
+					{ event: "auto_retry_end", success: false, finalError: event.finalError, elapsedMs: Date.now() - promptStartTime },
+					"LLM API auto-retry failed",
+				);
 			}
 		}
 	});
 
 	try {
-		const nativeImages = nativeImagesForSession(session, images);
-		const resetAttempt = () => {
-			output = "";
-			streamError = undefined;
-		};
 		await withAttachmentContext(session, attachmentContext, () =>
 			promptWithNativeImageFallback(session, prompt, nativeImages, {
-				onRetry: resetAttempt,
-				onFallback: resetAttempt,
+				onRetry: () => {
+					nativeAttemptRejected = false;
+					output = "";
+					streamError = undefined;
+				},
+				onFallback: () => {
+					retryingWithoutNativeImages = true;
+					output = "";
+					streamError = undefined;
+				},
 			}, imageFallbackPrompt));
 	} finally {
 		unsubscribe();
 		obsUnsub();
 	}
 
-	if (streamError) {
-		throw new Error(streamError);
-	}
+	return { output, streamError };
+}
 
+/**
+ * Run a prompt through the session and collect the full text response.
+ */
+export async function runPrompt(
+	prompt: string,
+	images?: ImageContent[],
+	imageFallbackPrompt?: string,
+	attachmentContext?: string,
+): Promise<string> {
+	prompt = expandInnoSlashCommand(prompt) ?? prompt;
+	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
+	const { output, streamError } = await executeSessionPrompt({
+		session: getSession(),
+		prompt,
+		images,
+		imageFallbackPrompt,
+		attachmentContext,
+		logLabel: "runPrompt",
+	});
+
+	if (streamError) throw new Error(streamError);
 	if (!output.trim()) {
 		obsLogger.warn({ event: "empty_output", fn: "runPrompt" }, "runPrompt returned empty output — the model may have produced no text or an API error may have been swallowed");
 	}
-
 	return output.trim();
 }
 
 /**
  * Run a prompt with serialized access (only one prompt at a time).
- * All concurrent calls are queued and executed sequentially.
  */
 export function runPromptSerialized(
 	prompt: string,
@@ -1224,9 +1068,7 @@ export function runPromptSerialized(
 }
 
 /**
- * Atomically switch to a specific session file and run a prompt, all within
- * a single enqueue slot.  This prevents other queued operations from changing
- * the active session between the switch and the prompt execution.
+ * Atomically switch to a specific session file and run a prompt in one queue slot.
  */
 export function runPromptInSession(
 	sessionPath: string,
@@ -1242,379 +1084,6 @@ export function runPromptInSession(
 }
 
 /**
- * Complete a small prompt through the current model without appending anything
- * to the active chat session. Useful for UI metadata such as session titles.
- *
- * IMPORTANT: this is a stateless side-channel completion and must NOT go through
- * the shared prompt/session `enqueue` queue. It makes its own network call that
- * `abortCurrentPrompt()` cannot cancel, so queueing it would let a slow/dead API
- * hold the queue and block `createNewSession` / `switchSessionFile` / chat — the
- * exact "new conversation hangs, sidebar won't load" lockup. We also hard-cap it
- * with an abortable timeout so it can never wait on the provider's long default.
- *
- * `thinking` selects the level for this side call: `"lowest"` for throwaway
- * metadata such as titles, `"default"` for tasks that should reason at the
- * model's configured default level. With no level to apply, the legacy raw
- * completion is kept.
- */
-const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
-
-/** Which thinking level a side-channel completion runs at. */
-export type SideThinking = "lowest" | "default";
-
-export async function completePromptOnce(prompt: string, maxTokens = 64, timeoutMs = 20_000, thinking: SideThinking = "default"): Promise<string> {
-	if (!_runtime) {
-		logger.warn("completePromptOnce skipped: runtime not initialized");
-		return "";
-	}
-	const session = _runtime.session;
-	const model = session.model;
-	if (!model) {
-		logger.warn("completePromptOnce skipped: no active model");
-		return "";
-	}
-
-	const auth = await registryOf(session).getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) {
-		logger.warn({ modelId: model.id, provider: model.provider, authOk: auth.ok }, "completePromptOnce skipped: missing auth");
-		return "";
-	}
-
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const promptStartTime = Date.now();
-	const level = thinking === "lowest"
-		? getSupportedThinkingLevels(model)[0]
-		: resolveDefaultThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
-	try {
-		const context = {
-			messages: [
-				{
-					role: "user" as const,
-					content: [{ type: "text" as const, text: prompt }],
-					timestamp: Date.now(),
-				},
-			],
-		};
-		const options = {
-			apiKey: auth.apiKey,
-			headers: auth.headers,
-			maxTokens,
-			signal: controller.signal,
-			timeoutMs,
-			onPayload: (payload: unknown) => {
-				// DeepSeek Flash thinks by default. PI omits the thinking toggle
-				// when the model is configured with reasoning=false, so thinking can
-				// exhaust the entire output budget before a draft or title is
-				// emitted. Models that do reason get their level from the catalog.
-				if (!model.reasoning && model.api === "openai-completions" && model.id === "deepseek-flash"
-					&& URL.canParse(model.baseUrl) && new URL(model.baseUrl).hostname === "api.deepseek.com"
-					&& payload && typeof payload === "object") {
-					return { ...payload, thinking: { type: "disabled" } };
-				}
-				return undefined;
-			},
-		};
-		// The raw completion ignores the provider-neutral reasoning key; the
-		// simple adapter applies it (the same split the L2 Wiki path uses).
-		const response = level === undefined
-			? await complete(model, context, options)
-			: await completeSimple(model, context, { ...options, reasoning: level === "off" ? undefined : level });
-
-		const text = response.content
-			.filter((item): item is { type: "text"; text: string } => item.type === "text")
-			.map((item) => item.text)
-			.join("\n")
-			.trim();
-
-		// Anthropic-compatible gateways sometimes close SSE cleanly without emitting
-		// the final `message_stop` event. PI marks that as stopReason="error" even when
-		// the full text arrived; accept it if text was emitted (mirrors wiki-llm-compat).
-		const acceptedCleanEof = response.stopReason === "error" && response.errorMessage === ANTHROPIC_CLEAN_EOF_ERROR && text.length > 0;
-		if (response.stopReason === "error" && !acceptedCleanEof) {
-			logger.warn(
-				{ modelId: model.id, api: model.api, errorMessage: response.errorMessage, stopReason: response.stopReason, elapsedMs: Date.now() - promptStartTime },
-				"completePromptOnce received error stopReason",
-			);
-			return "";
-		}
-		if (!text) {
-			logger.warn(
-				{
-					modelId: model.id,
-					api: model.api,
-					stopReason: response.stopReason,
-					contentTypes: response.content.map((item) => item.type),
-					elapsedMs: Date.now() - promptStartTime,
-				},
-				"completePromptOnce returned empty text",
-			);
-		}
-		return text;
-	} catch (err) {
-		// best-effort metadata generation — timeout/abort/network errors are non-fatal
-		logger.warn({ err, modelId: model.id, api: model.api, elapsedMs: Date.now() - promptStartTime }, "completePromptOnce failed (non-fatal)");
-		return "";
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-/**
- * Answer a "btw" side question without touching the active chat session.
- *
- * Same side-channel discipline as completePromptOnce (own network call, own
- * abortable timeout, NEVER through the shared `enqueue` queue — the whole
- * point of btw is that it works while the main turn is streaming), but the
- * request carries a read-only digest of the recent conversation plus the
- * follow-up thread, so the answer is grounded in what the learner is looking
- * at. Tool-less by design: fast, safe, and never mutates the workspace.
- *
- * Returns "" on any failure (best-effort; the route maps that to a 502).
- */
-export interface SideQuestionResult {
-	answer: string;
-	thinking?: string;
-	startedAt: string;
-	finishedAt: string;
-}
-
-export interface SideQuestionInput {
-	contextDigest: string;
-	thread: Array<{ question: string; answer: string }>;
-	question: string;
-	maxTokens?: number;
-	timeoutMs?: number;
-	signal?: AbortSignal;
-	modelOverride?: { provider: string; id: string };
-	thinkingLevelOverride?: import("@earendil-works/pi-ai").ModelThinkingLevel;
-	systemPromptOverride?: string;
-}
-
-export interface SideQuestionStreamCallbacks {
-	onThinkingDelta?: (delta: string) => void;
-	onTextDelta?: (delta: string) => void;
-}
-
-function buildSideQuestionPayload(input: SideQuestionInput, model: Model<any>) {
-	const messages: Array<UserMessage | AssistantMessage> = [];
-	if (input.contextDigest) {
-		messages.push({
-			role: "user" as const,
-			content: [{ type: "text" as const, text: input.contextDigest }],
-			timestamp: Date.now(),
-		});
-	}
-	for (const exchange of input.thread) {
-		messages.push(
-			{ role: "user" as const, content: [{ type: "text" as const, text: exchange.question }], timestamp: Date.now() },
-			{
-				role: "assistant" as const,
-				content: [{ type: "text" as const, text: exchange.answer }],
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, totalTokens: 0 },
-				stopReason: "stop" as const,
-				timestamp: Date.now(),
-			} as AssistantMessage,
-		);
-	}
-	messages.push({
-		role: "user" as const,
-		content: [{ type: "text" as const, text: input.question }],
-		timestamp: Date.now(),
-	});
-
-	// The side answer is conversation content, so it runs at the chat level
-	// unless this btw tab explicitly picked its own local thinking level.
-	const chatLevel = input.thinkingLevelOverride !== undefined
-		? input.thinkingLevelOverride
-		: resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model);
-	const context = {
-		systemPrompt: input.systemPromptOverride ?? [
-			"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
-			"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
-			"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",
-			"用中文回答,除非学生用其他语言提问。",
-		].join("\n"),
-		messages,
-	};
-	return { chatLevel, context };
-}
-
-function extractSideQuestionParts(content: AssistantMessage["content"]): { answer: string; thinking: string } {
-	const answer = content
-		.filter((item): item is { type: "text"; text: string } => item.type === "text")
-		.map((item) => item.text)
-		.join("\n")
-		.trim();
-	const thinking = content
-		.filter((item): item is { type: "thinking"; thinking: string } => item.type === "thinking" && typeof (item as { thinking?: unknown }).thinking === "string")
-		.map((item) => item.thinking)
-		.join("\n\n")
-		.trim();
-	return { answer, thinking };
-}
-
-export async function completeSideQuestion(input: SideQuestionInput): Promise<string | SideQuestionResult> {
-	return completeSideQuestionDetailed(input);
-}
-
-export async function completeSideQuestionDetailed(input: SideQuestionInput): Promise<SideQuestionResult> {
-	const startedAt = new Date().toISOString();
-	if (!_runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	const session = _runtime.session;
-	const registry = registryOf(session);
-	const model = input.modelOverride
-		? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-		: session.model;
-	if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-
-	const auth = await registry.getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-
-	const timeoutMs = input.timeoutMs ?? 60_000;
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const abortFromCaller = () => controller.abort(input.signal?.reason);
-	input.signal?.addEventListener("abort", abortFromCaller, { once: true });
-	if (input.signal?.aborted) controller.abort(input.signal.reason);
-	const promptStartTime = Date.now();
-	try {
-		const { chatLevel, context } = buildSideQuestionPayload(input, model);
-		const options = {
-			apiKey: auth.apiKey,
-			headers: auth.headers,
-			maxTokens: input.maxTokens ?? 2048,
-			signal: controller.signal,
-			timeoutMs,
-		};
-		const response = chatLevel === undefined
-			? await complete(model, context, options)
-			: await completeSimple(model, context, { ...options, reasoning: chatLevel === "off" ? undefined : chatLevel });
-
-		if (response.stopReason === "error" || response.stopReason === "aborted") {
-			logger.warn({ errorMessage: response.errorMessage, stopReason: response.stopReason }, "completeSideQuestion received error stopReason");
-			return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-		}
-		const { answer, thinking } = extractSideQuestionParts(response.content);
-		return {
-			answer,
-			...(thinking ? { thinking } : {}),
-			startedAt,
-			finishedAt: new Date().toISOString(),
-		};
-	} catch (err) {
-		if (!controller.signal.aborted) {
-			logger.warn({ err, elapsedMs: Date.now() - promptStartTime }, "completeSideQuestion failed (non-fatal)");
-		}
-		return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	} finally {
-		clearTimeout(timer);
-		input.signal?.removeEventListener("abort", abortFromCaller);
-	}
-}
-
-/**
- * Stream a stateless side-channel answer ("随便问问") via pi-ai stream/streamSimple,
- * invoking delta callbacks as thinking and text tokens arrive.
- */
-export async function streamSideQuestion(
-	input: SideQuestionInput & SideQuestionStreamCallbacks,
-): Promise<SideQuestionResult> {
-	const startedAt = new Date().toISOString();
-	if (!_runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	const session = _runtime.session;
-	const registry = registryOf(session);
-	const model = input.modelOverride
-		? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-		: session.model;
-	if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-
-	const auth = await registry.getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-
-	const timeoutMs = input.timeoutMs ?? 60_000;
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const abortFromCaller = () => controller.abort(input.signal?.reason);
-	input.signal?.addEventListener("abort", abortFromCaller, { once: true });
-	if (input.signal?.aborted) controller.abort(input.signal.reason);
-	const promptStartTime = Date.now();
-	let streamedAnswer = "";
-	let streamedThinking = "";
-	try {
-		const { chatLevel, context } = buildSideQuestionPayload(input, model);
-		const options = {
-			apiKey: auth.apiKey,
-			headers: auth.headers,
-			maxTokens: input.maxTokens ?? 2048,
-			signal: controller.signal,
-			timeoutMs,
-		};
-		const eventStream = chatLevel === undefined
-			? stream(model, context, options)
-			: streamSimple(model, context, { ...options, reasoning: chatLevel === "off" ? undefined : chatLevel });
-
-		let finalMessage: AssistantMessage | null = null;
-		for await (const event of eventStream) {
-			if (controller.signal.aborted) break;
-			if (event.type === "thinking_delta" && event.delta) {
-				streamedThinking += event.delta;
-				input.onThinkingDelta?.(event.delta);
-			} else if (event.type === "text_delta" && event.delta) {
-				streamedAnswer += event.delta;
-				input.onTextDelta?.(event.delta);
-			} else if (event.type === "done") {
-				finalMessage = event.message;
-			} else if (event.type === "error") {
-				if (!controller.signal.aborted) {
-					logger.warn({ errorMessage: event.error.errorMessage, reason: event.reason }, "streamSideQuestion received error event");
-				}
-				return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-			}
-		}
-
-		if (controller.signal.aborted) {
-			const partialAnswer = streamedAnswer.trim();
-			const partialThinking = streamedThinking.trim();
-			return {
-				answer: partialAnswer,
-				...(partialThinking ? { thinking: partialThinking } : {}),
-				startedAt,
-				finishedAt: new Date().toISOString(),
-			};
-		}
-
-		const extracted = finalMessage ? extractSideQuestionParts(finalMessage.content) : null;
-		const answer = (extracted?.answer || streamedAnswer).trim();
-		const thinking = (extracted?.thinking || streamedThinking).trim();
-		return {
-			answer,
-			...(thinking ? { thinking } : {}),
-			startedAt,
-			finishedAt: new Date().toISOString(),
-		};
-	} catch (err) {
-		if (!controller.signal.aborted) {
-			logger.warn({ err, elapsedMs: Date.now() - promptStartTime }, "streamSideQuestion failed (non-fatal)");
-		}
-		return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-	} finally {
-		clearTimeout(timer);
-		input.signal?.removeEventListener("abort", abortFromCaller);
-	}
-}
-
-/**
- * Callback type for streaming events from the AgentSession.
- */
-export type StreamEventCallback = (event: AgentSessionEvent) => void;
-
-/**
  * Run a prompt with streaming — forwards all AgentEvents via onEvent callback.
  * Serialized: only one prompt runs at a time.
  */
@@ -1627,97 +1096,19 @@ export function runPromptStreaming(
 	prompt = expandInnoSlashCommand(prompt) ?? prompt;
 	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
 	return enqueue(async () => {
-		const session = getSession();
-		let output = "";
-		let streamError: string | undefined;
-		const promptStartTime = Date.now();
-		const nativeImages = nativeImagesForSession(session, images);
-		let nativeAttemptRejected = false;
-		let retryingWithoutNativeImages = false;
-
-		// Observability: agent lifecycle + tool-call details
-		const promptObserver = createPromptObserver({ promptStartTime });
-		const obsUnsub = session.subscribe(promptObserver);
-
-		const unsubscribe = session.subscribe((event) => {
-			notifyPromptEvent(event);
-			if (
-				!retryingWithoutNativeImages &&
-				isNativeImagePayloadError(eventErrorMessage(event))
-			) {
-				nativeAttemptRejected = true;
-			}
-			if (!nativeAttemptRejected || retryingWithoutNativeImages) {
-				onEvent(event);
-			}
-			// The PI SDK converts provider failures into a terminal assistant
-			// message (message_end, stopReason "error") instead of throwing —
-			// capture it so the outcome reflects the failure. A rejected native
-			// attempt also lands here but is cleared by the fallback callback.
-			if (event.type === "message_end") {
-				const terminalError = eventErrorMessage(event);
-				if (terminalError) streamError = terminalError;
-			}
-			if (event.type === "message_update") {
-				const ev = event.assistantMessageEvent;
-				if (ev.type === "text_delta") {
-					output += ev.delta;
-				} else if (ev.type === "error") {
-					streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-					logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPromptStreaming");
-				}
-			} else if (event.type === "auto_retry_start") {
-				obsLogger.warn({
-					event: "auto_retry_start",
-					attempt: event.attempt,
-					maxAttempts: event.maxAttempts,
-					delayMs: event.delayMs,
-					errorMessage: event.errorMessage,
-					elapsedMs: Date.now() - promptStartTime,
-				}, "LLM API call failed, auto-retrying...");
-			} else if (event.type === "auto_retry_end") {
-				if (event.success) {
-					obsLogger.info({
-						event: "auto_retry_end",
-						success: true,
-						attempt: event.attempt,
-					}, "LLM API auto-retry succeeded");
-				} else {
-					obsLogger.error({
-						event: "auto_retry_end",
-						success: false,
-						finalError: event.finalError,
-						elapsedMs: Date.now() - promptStartTime,
-					}, "LLM API auto-retry failed");
-				}
-			}
+		const { output, streamError } = await executeSessionPrompt({
+			session: getSession(),
+			prompt,
+			images,
+			imageFallbackPrompt,
+			onEvent,
+			logLabel: "runPromptStreaming",
 		});
-		try {
-			await promptWithNativeImageFallback(session, prompt, nativeImages, {
-				onRetry: () => {
-					nativeAttemptRejected = false;
-					output = "";
-					streamError = undefined;
-				},
-				onFallback: () => {
-					retryingWithoutNativeImages = true;
-					output = "";
-					streamError = undefined;
-				},
-			}, imageFallbackPrompt);
-		} finally {
-			unsubscribe();
-			obsUnsub();
-		}
 
-		if (streamError) {
-			throw new Error(streamError);
-		}
-
+		if (streamError) throw new Error(streamError);
 		if (!output.trim()) {
 			obsLogger.warn({ event: "empty_output", fn: "runPromptStreaming" }, "runPromptStreaming returned empty output — the model may have produced no text or an API error may have been swallowed");
 		}
-
 		return output.trim();
 	});
 }
@@ -1739,7 +1130,6 @@ export function runPromptStreamingInSession(
 	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
 	return enqueue(async () => {
 		let output = "";
-		let streamError: string | undefined;
 		let outcome: PromptRunOutcome = { type: "error", error: new Error("Prompt did not start") };
 		try {
 			await switchToSession(sessionPath, { cwdOverride });
@@ -1748,61 +1138,22 @@ export function runPromptStreamingInSession(
 			} else {
 				_activePromptToken = lifecycle?.token ?? null;
 				await lifecycle?.onStart?.();
-				const session = getSession();
-				const promptStartTime = Date.now();
-				const nativeImages = nativeImagesForSession(session, images);
-				let nativeAttemptRejected = false;
-				let retryingWithoutNativeImages = false;
-				const promptObserver = createPromptObserver({ promptStartTime });
-				const obsUnsub = session.subscribe(promptObserver);
-				const unsubscribe = session.subscribe((event) => {
-					notifyPromptEvent(event);
-					if (
-						!retryingWithoutNativeImages &&
-						isNativeImagePayloadError(eventErrorMessage(event))
-					) {
-						nativeAttemptRejected = true;
-					}
-					if (!nativeAttemptRejected || retryingWithoutNativeImages) {
-						onEvent(event);
-					}
-					// See runPromptStreaming: terminal provider failures arrive as
-					// message_end with stopReason "error", not as thrown errors.
-					if (event.type === "message_end") {
-						const terminalError = eventErrorMessage(event);
-						if (terminalError) streamError = terminalError;
-					}
-					if (event.type === "message_update") {
-						const ev = event.assistantMessageEvent;
-						if (ev.type === "text_delta") output += ev.delta;
-						else if (ev.type === "error") {
-							streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-							logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, sessionPath, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPromptStreamingInSession");
-						}
-					}
+				const result = await executeSessionPrompt({
+					session: getSession(),
+					prompt,
+					images,
+					imageFallbackPrompt,
+					attachmentContext,
+					onEvent,
+					logLabel: "runPromptStreamingInSession",
+					logMeta: { sessionPath },
+					logAutoRetry: false,
 				});
-				try {
-					await withAttachmentContext(session, attachmentContext, () =>
-						promptWithNativeImageFallback(session, prompt, nativeImages, {
-							onRetry: () => {
-								nativeAttemptRejected = false;
-								output = "";
-								streamError = undefined;
-							},
-							onFallback: () => {
-								retryingWithoutNativeImages = true;
-								output = "";
-								streamError = undefined;
-							},
-						}, imageFallbackPrompt));
-				} finally {
-					unsubscribe();
-					obsUnsub();
-				}
+				output = result.output;
 				if (lifecycle?.isCancellationRequested?.()) {
 					outcome = { type: "aborted", reason: "cancelled", fullText: output.trim() };
-				} else if (streamError) {
-					outcome = { type: "error", error: new Error(streamError), fullText: output.trim() };
+				} else if (result.streamError) {
+					outcome = { type: "error", error: new Error(result.streamError), fullText: output.trim() };
 				} else {
 					outcome = { type: "completed", fullText: output.trim() };
 				}
@@ -1824,40 +1175,4 @@ export function runPromptStreamingInSession(
 		if (outcome.type === "error") throw outcome.error instanceof Error ? outcome.error : new Error("Prompt failed");
 		return outcome.fullText ?? "";
 	});
-}
-
-export type PromptRunOutcome =
-	| { type: "completed"; fullText: string }
-	| { type: "error"; error: unknown; fullText?: string }
-	| { type: "aborted"; reason: string; error?: unknown; fullText?: string };
-
-export interface PromptRunLifecycle {
-	token?: string;
-	shouldStart?: () => boolean | Promise<boolean>;
-	isCancellationRequested?: () => boolean;
-	onStart?: () => void | Promise<void>;
-	onFinish: (outcome: PromptRunOutcome) => void | Promise<void>;
-	onFinalizeFailure: (outcome: PromptRunOutcome, error: unknown) => void | Promise<void>;
-}
-
-/** Complete primary/fallback finalization before the caller releases its queue slot. */
-export async function finalizePromptRun(
-	outcome: PromptRunOutcome,
-	lifecycle: PromptRunLifecycle | undefined,
-	sessionPath = "",
-): Promise<void> {
-	if (!lifecycle) return;
-	try {
-		await lifecycle.onFinish(outcome);
-	} catch (error) {
-		try {
-			await lifecycle.onFinalizeFailure(outcome, error);
-		} catch (finalizeError) {
-			try {
-				logger.error({ error, finalizeError, sessionPath }, "prompt finalization fallback failed");
-			} catch {
-				// Logging must not widen the serialized finalization boundary.
-			}
-		}
-	}
 }

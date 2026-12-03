@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useDragDropManager } from "react-dnd";
 import { appStore } from "../stores/app-store.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
@@ -32,7 +31,7 @@ vi.mock("./office/WordEditor.js", () => ({
 	}),
 }));
 
-function Browser() { return <WorkspaceBrowser variant="workspace" dndManager={useDragDropManager()} />; }
+function Browser() { return <WorkspaceBrowser variant="workspace" />; }
 
 describe("Inline Word editor workspace ownership", () => {
 	let width: number;
@@ -88,13 +87,11 @@ describe("Inline Word editor workspace ownership", () => {
 		expect(lifecycle.mount).toHaveBeenCalledOnce();
 	});
 
-	it("offers the DOCX edit entry as a ghost button with the shared tooltip", async () => {
+	it("offers the DOCX edit entry as a primary pill button with the shared tooltip", async () => {
 		render(<InnoDndProvider><Browser /></InnoDndProvider>);
 		const edit = screen.getByRole("button", { name: "Edit" });
-		expect(edit.className).toContain("inno-ghost-button");
-		expect(edit.className).not.toContain("inno-secondary-button");
-		// The hint rides the shared tooltip (keyboard focus included), so the
-		// enabled trigger must not also expose a native title bubble.
+		expect(edit.className).toContain("inno-ui-button");
+		expect(edit.className).toContain("inno-filebar-edit-pill");
 		expect(edit.getAttribute("title")).toBeNull();
 		fireEvent.focus(edit);
 		expect((await screen.findByRole("tooltip")).textContent).toBe("Edit");
@@ -308,8 +305,8 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("does not let a mounted or unmounted sidebar instance overwrite the preview close guard", async () => {
-		function PreviewOnly() { return <WorkspaceBrowser variant="preview" dndManager={useDragDropManager()} />; }
-		function SidebarOnly() { return <WorkspaceBrowser variant="sidebar" dndManager={useDragDropManager()} />; }
+		function PreviewOnly() { return <WorkspaceBrowser variant="preview" />; }
+		function SidebarOnly() { return <WorkspaceBrowser variant="sidebar" />; }
 
 		render(<InnoDndProvider><PreviewOnly /></InnoDndProvider>);
 		await openEditorFor("report.docx", "owner");

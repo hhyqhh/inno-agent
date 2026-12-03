@@ -14,10 +14,6 @@ export interface FlowAtom {
 
 // Chromium/WebKit renders the native green copy badge around the pointer. Keep
 // the app-owned feedback just outside that badge instead of leaving a visible gap.
-export const DRAG_FEEDBACK_OFFSET_X = 22;
-export const DRAG_FEEDBACK_OFFSET_Y = 8;
-export const DRAG_FEEDBACK_RING_SIZE = 20;
-
 /**
  * Resolve a caret offset from the pre-measured flow atoms. The textarea sits
  * above the mirror and makes caretRangeFromPoint unreliable, so line selection
@@ -68,15 +64,6 @@ export function autoScrollDelta(
 		return Math.min(24, Math.max(6, distance * 0.65));
 	}
 	return 0;
-}
-
-/** Clamp the drag-following status pill inside the viewport, clear of the native badge. */
-export function clampDropStatusPosition(x: number, y: number, width: number, height: number): { left: number; top: number } {
-	const left = Math.max(8, Math.min(x + DRAG_FEEDBACK_OFFSET_X, window.innerWidth - width - 8));
-	// Center with the 20px dwell ring so a taller status bar is not pushed downward.
-	const centeredTop = y + DRAG_FEEDBACK_OFFSET_Y - Math.max(0, (height - DRAG_FEEDBACK_RING_SIZE) / 2);
-	const top = Math.max(8, Math.min(centeredTop, window.innerHeight - height - 8));
-	return { left, top };
 }
 
 export type SmartPanelSide = "top" | "bottom";

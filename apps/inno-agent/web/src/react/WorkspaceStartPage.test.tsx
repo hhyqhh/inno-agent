@@ -79,7 +79,8 @@ afterEach(() => {
 describe("File start page", () => {
 	it.each(["light", "dark"])("merges recent and modified files and preserves subdued drafts in %s mode", (theme) => {
 		document.documentElement.dataset.theme = theme;
-		render(<WorkspaceStartPage />);
+		const { container } = render(<WorkspaceStartPage />);
+		expect(container.firstElementChild?.classList.contains("inno-workspace-start")).toBe(true);
 		expect(screen.getByText("Current project")).toBeTruthy();
 		expect(screen.queryByText("private.md")).toBeNull();
 		const recent = screen.getByRole("region", { name: "workspaceStart.recent" });

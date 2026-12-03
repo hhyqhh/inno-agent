@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import { applyChatThinkingLevel, syncConfig } from "../../agent/pi-runner.js";
+import { createMemoryConfigStore } from "../config-store.js";
 import { handleSettingsRoutes } from "./settings.js";
 
 const piRunner = vi.hoisted(() => ({
@@ -42,10 +43,15 @@ describe("thinking level settings route", () => {
 			writeHead: vi.fn((code: number) => { status = code; }),
 			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
 		} as unknown as ServerResponse;
+		const configStore = createMemoryConfigStore(config, {
+			onSync: (next) => {
+				config = next;
+				syncConfig(next);
+			},
+		});
 		const ctx = {
 			paths: { configPath: "/tmp/inno-config.json" },
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			reloadFeishuChannel: vi.fn(),
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),

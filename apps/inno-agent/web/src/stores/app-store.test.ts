@@ -44,12 +44,12 @@ it("reserves the Web sidebar rail and pinned width when fitting a preview", () =
 		appStore.sidebarCollapsed = false;
 		appStore.workspaceMode = "half";
 		appStore.setWorkspaceWidth(600);
-		expect(appStore.workspaceWidth).toBe(342);
+		expect(appStore.workspaceWidth).toBe(477);
 		expect(appStore.sidebarCollapsed).toBe(false);
 
-		viewport.innerWidth = 1000;
+		viewport.innerWidth = 961;
 		appStore.setWorkspaceWidth(600);
-		expect(appStore.workspaceWidth).toBe(388);
+		expect(appStore.workspaceWidth).toBe(484);
 		expect(appStore.sidebarCollapsed).toBe(true);
 	} finally {
 		Object.assign(appStore, previous);

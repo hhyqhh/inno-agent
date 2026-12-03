@@ -71,13 +71,6 @@ export async function getSkillContent(name: string): Promise<{ name: string; con
 	return apiFetch<{ name: string; content: string }>(`/api/skills/${encodeURIComponent(name)}/content`);
 }
 
-export async function saveSkillContent(name: string, content: string): Promise<{ name: string; saved: boolean }> {
-	return apiFetch<{ name: string; saved: boolean }>(`/api/skills/${encodeURIComponent(name)}/content`, {
-		method: "PUT",
-		body: JSON.stringify({ content }),
-	});
-}
-
 export async function getSkillTree(name: string): Promise<{ name: string; children: WorkspaceTreeNode[] }> {
 	return apiFetch<{ name: string; children: WorkspaceTreeNode[] }>(`/api/skills/${encodeURIComponent(name)}/tree`);
 }

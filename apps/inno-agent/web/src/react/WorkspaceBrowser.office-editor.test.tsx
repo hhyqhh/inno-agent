@@ -1,7 +1,6 @@
 import { forwardRef, memo, useImperativeHandle, useState } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { useDragDropManager } from "react-dnd";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
@@ -18,7 +17,7 @@ vi.mock("./office/OfficeEditorSession.js", () => ({ OfficeEditorSession: memo(fo
     return <input data-active={active} aria-label={file.path} value={draft} onChange={(event) => setDraft(event.target.value)} />;
 })) }));
 vi.mock("./office/XlsxPreview.js", () => ({ default: () => <div>Workbook preview</div> }));
-function Browser() { return <WorkspaceBrowser variant="preview" dndManager={useDragDropManager()} />; }
+function Browser() { return <WorkspaceBrowser variant="preview" />; }
 afterEach(() => { cleanup(); workspaceStore.wordEditCloseGuard = null; workspaceStore.previewTabs = []; workspaceStore.activePreviewPath = null; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 it("keeps distinct mounted drafts when editing a second file and switching back", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

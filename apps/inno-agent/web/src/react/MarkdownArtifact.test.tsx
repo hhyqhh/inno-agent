@@ -373,7 +373,7 @@ describe("MarkdownArtifact", () => {
 			fireEvent.pointerDown(panSurface, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
 			expect(panSurface.className).toContain("is-dragging");
 			fireEvent.pointerMove(panSurface, { clientX: 140, clientY: 130, movementX: 40, movementY: 30 });
-			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe("translate3d(40px, 30px, 0) scale(1)"));
+			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toMatch(/^translate3d\(40px,\s*30px,\s*0(?:px)?\)\s*scale\(1\)$/));
 			fireEvent.pointerUp(panSurface, { pointerId: 1, clientX: 140, clientY: 130 });
 			fireEvent.click(getByRole("button", { name: "重置视图" }));
 			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe(""));

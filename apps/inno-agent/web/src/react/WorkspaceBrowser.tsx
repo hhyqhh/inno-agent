@@ -1,8 +1,7 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { AlertTriangle, ArrowLeft, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { AlertTriangle, ArrowLeft, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, PanelLeftClose, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
@@ -48,7 +47,6 @@ import {
 	isCsvName,
 	isEditable,
 	langFromName,
-	officeFormatFromName,
 	type ArtifactFilter,
 } from "./workspace/workspace-file-utils.js";
 import { CodeEditorPane, MarkdownEditorPane, Preview, StreamingPreviewPane } from "./workspace/WorkspacePreviewPanes.js";
@@ -627,7 +625,7 @@ function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[]; onConf
 
 /* ---------- Main Component ---------- */
 
-export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspace" }: { onPreviewFile?: PreviewFileHandler; dndManager: DragDropManager; variant?: "workspace" | "sidebar" | "preview" }) {
+export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onPreviewFile?: PreviewFileHandler; variant?: "workspace" | "sidebar" | "preview" }) {
 	const { t } = useTranslation();
 	const isSidebar = variant === "sidebar";
 	const isPreview = variant === "preview";

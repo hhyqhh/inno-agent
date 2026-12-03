@@ -55,10 +55,6 @@ export function getLibreOfficeInstallProgress(): LibreOfficeInstallProgress {
 	return { ...currentProgress };
 }
 
-export function isLibreOfficeInstallActive(): boolean {
-	return activeAbort !== null;
-}
-
 export function subscribeLibreOfficeInstall(listener: ProgressListener): () => void {
 	listeners.add(listener);
 	return () => {

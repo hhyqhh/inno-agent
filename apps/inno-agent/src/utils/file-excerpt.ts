@@ -46,11 +46,6 @@ function cacheSet(key: string, value: FileExcerptResult): void {
 	excerptCache.set(key, value);
 }
 
-export function isExcerptSupportedExt(filePath: string): boolean {
-	const ext = extname(filePath).toLowerCase();
-	return TEXT_EXTENSIONS.has(ext) || OOXML_EXTENSIONS.has(ext);
-}
-
 function decodeXmlEntities(text: string): string {
 	return text
 		.replace(/&lt;/g, "<")

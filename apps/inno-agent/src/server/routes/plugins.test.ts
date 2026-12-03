@@ -3,17 +3,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { saveConfig } from "../../config.js";
 import { inspectOfficeEngine, setConfiguredLibreOfficePath } from "../../office/engine-locator.js";
+import { createMemoryConfigStore } from "../config-store.js";
 import { capturePluginRuntimeBaseline, handlePluginsRoutes, resetPluginRuntimeBaselineForTest } from "./plugins.js";
 
-vi.mock("../../agent/pi-runner.js", () => ({
-	syncConfig: vi.fn(),
-}));
-vi.mock("../../config.js", async (original) => ({
-	...await original<typeof import("../../config.js")>(),
-	saveConfig: vi.fn((_path, config) => config),
-}));
 vi.mock("../../office/engine-locator.js", () => ({
 	inspectOfficeEngine: vi.fn(),
 	setConfiguredLibreOfficePath: vi.fn(),
@@ -49,11 +42,10 @@ describe("plugins routes", () => {
 	});
 
 	it("returns all 6 real plugins with office engine inspection", async () => {
-		let config = { providers: {} } as InnoConfig;
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 		const { res, end, writeHead } = makeRes();
@@ -74,29 +66,29 @@ describe("plugins routes", () => {
 	});
 
 	it("toggles built-in office editor plugin and persists to config.plugins", async () => {
-		let config = { providers: {} } as InnoConfig;
+		const onSync = vi.fn();
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig, { onSync });
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 		const { res, end, writeHead } = makeRes();
 
 		expect(await handlePluginsRoutes(makeReq({ enabled: false }), res, "PUT", "/api/plugins/word-editor", ctx)).toBe(true);
 		expect(writeHead).toHaveBeenCalledWith(200, expect.anything());
-		expect(config.plugins?.wordEditor?.enabled).toBe(false);
-		expect(saveConfig).toHaveBeenCalledOnce();
+		expect(configStore.get().plugins?.wordEditor?.enabled).toBe(false);
+		expect(onSync).toHaveBeenCalledOnce();
 		const body = JSON.parse(end.mock.calls[0][0]);
 		expect(body.plugin.enabled).toBe(false);
 	});
 
 	it("rejects invalid custom LibreOffice path and persists valid path", async () => {
-		let config = { providers: {} } as InnoConfig;
+		const onSync = vi.fn();
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig, { onSync });
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 
@@ -104,7 +96,7 @@ describe("plugins routes", () => {
 		const bad = makeRes();
 		expect(await handlePluginsRoutes(makeReq({ path: "/bad/soffice" }), bad.res, "PUT", "/api/plugins/office-engine", ctx)).toBe(true);
 		expect(bad.writeHead).toHaveBeenCalledWith(400, expect.anything());
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(onSync).not.toHaveBeenCalled();
 
 		// Valid path -> 200 and persisted
 		vi.mocked(inspectOfficeEngine).mockResolvedValue({
@@ -120,15 +112,14 @@ describe("plugins routes", () => {
 		expect(await handlePluginsRoutes(makeReq({ path: "/opt/lo/soffice" }), good.res, "PUT", "/api/plugins/office-engine", ctx)).toBe(true);
 		expect(good.writeHead).toHaveBeenCalledWith(200, expect.anything());
 		expect(setConfiguredLibreOfficePath).toHaveBeenCalledWith("/opt/lo/soffice");
-		expect(config.plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
+		expect(configStore.get().plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
 	});
 
 	it("returns 404 for unknown plugin id", async () => {
-		let config = { providers: {} } as InnoConfig;
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 		const { res, writeHead } = makeRes();
@@ -138,12 +129,12 @@ describe("plugins routes", () => {
 	});
 
 	it("clears restartRequired when a restart-scoped plugin is toggled back to its boot state", async () => {
-		let config = { providers: {}, plugins: { officeEngine: { enabled: true } } } as InnoConfig;
-		capturePluginRuntimeBaseline(config);
+		const initial = { providers: {}, plugins: { officeEngine: { enabled: true } } } as InnoConfig;
+		capturePluginRuntimeBaseline(initial);
+		const configStore = createMemoryConfigStore(initial);
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 
@@ -157,10 +148,10 @@ describe("plugins routes", () => {
 	});
 
 	it("preserves concurrent config mutations while office-engine inspection is in flight", async () => {
-		let config = {
+		const configStore = createMemoryConfigStore({
 			providers: {},
 			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
-		} as InnoConfig;
+		} as InnoConfig);
 		let resolveInspect!: () => void;
 		const inspectGate = new Promise<void>((resolve) => { resolveInspect = resolve; });
 		vi.mocked(inspectOfficeEngine).mockImplementation(async () => {
@@ -178,13 +169,7 @@ describe("plugins routes", () => {
 
 		const ctx = {
 			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
-			mutateConfig: async (updater: (cur: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => {
-				const draft = (await updater(config)) ?? config;
-				config = draft;
-				return config;
-			},
+			configStore,
 			scheduleSkillsReload: vi.fn(),
 		};
 
@@ -194,12 +179,12 @@ describe("plugins routes", () => {
 		// Yield so the route enters inspectOfficeEngine(), then simulate a concurrent settings update.
 		await Promise.resolve();
 		await Promise.resolve();
-		config = { ...config, ui: { ...config.ui!, theme: "dark" } };
+		await configStore.mutate((current) => ({ ...current, ui: { ...current.ui!, theme: "dark" } }));
 
 		resolveInspect();
 		expect(await pending).toBe(true);
 		expect(writeHead).toHaveBeenCalledWith(200, expect.anything());
-		expect(config.plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
-		expect(config.ui?.theme).toBe("dark");
+		expect(configStore.get().plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
+		expect(configStore.get().ui?.theme).toBe("dark");
 	});
 });

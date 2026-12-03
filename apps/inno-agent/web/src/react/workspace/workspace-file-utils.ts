@@ -87,13 +87,6 @@ export function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], 
 	return out;
 }
 
-export function artifactTone(file: { kind: WorkspaceFileKind; format?: WorkspaceOfficeFormat }): { bg: string; fg: string } {
-	if (file.kind === "office") return { bg: "var(--inno-accent-soft)", fg: "var(--inno-accent)" };
-	if (file.kind === "pdf") return { bg: "var(--inno-danger-bg)", fg: "var(--inno-danger)" };
-	if (file.kind === "image") return { bg: "var(--inno-success-bg)", fg: "var(--inno-success)" };
-	return { bg: "var(--inno-chip-bg)", fg: "var(--inno-text-subtle)" };
-}
-
 export function artifactToneForName(name: string): { bg: string; fg: string } {
 	const lower = name.toLowerCase();
 	if (FILTER_EXTS.images.some((ext) => lower.endsWith(ext))) return { bg: "var(--inno-success-bg)", fg: "var(--inno-success)" };

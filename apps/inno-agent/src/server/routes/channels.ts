@@ -6,24 +6,21 @@ import { feishuRegistrationBegin, feishuRegistrationPoll } from "../../channels/
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
 import type { ChannelName } from "../../channels/types.js";
 import { WeChatChannel } from "../../channels/wechat/wechat-channel.js";
-import { syncConfig } from "../../agent/pi-runner.js";
-import { saveConfig, type InnoConfig } from "../../config.js";
+import type { InnoConfig } from "../../config.js";
 import { logger } from "../../logger.js";
+import type { ConfigStore } from "../config-store.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 
 /**
- * Mutable server state the channels routes touch. `config` and
- * `wechatChannel` are reassigned at runtime (QR login flows), so they are
- * accessed through getters/setters rather than captured by value.
+ * Mutable server state the channels routes touch. Config mutations go through
+ * the single serialized `configStore` owner; `wechatChannel` is reassigned at
+ * runtime during QR login flows.
  */
 export interface ChannelsRouteContext {
 	channelRegistry: ChannelRegistry;
 	dataDir: string;
 	configPath: string;
-	getConfig: () => InnoConfig;
-	setConfig: (config: InnoConfig) => void;
-	/** Serialized multi-process safe config mutator owned by server.ts. */
-	mutateConfig?: (updater: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>) => Promise<InnoConfig>;
+	configStore: ConfigStore;
 	getDispatcher: () => PersonalChannelDispatcher | null;
 	getBridgeToken: () => string | undefined;
 	reloadFeishuChannel: () => Promise<void>;
@@ -176,13 +173,7 @@ export async function handleChannelsRoutes(
 						},
 					},
 				});
-				if (ctx.mutateConfig) {
-					await ctx.mutateConfig(applyFeishu);
-				} else {
-					const saved = saveConfig(ctx.configPath, applyFeishu(ctx.getConfig()));
-					ctx.setConfig(saved);
-					syncConfig(saved);
-				}
+				await ctx.configStore.mutate(applyFeishu);
 				await ctx.reloadFeishuChannel();
 			}
 			json(res, 200, { status: result.status });
@@ -198,7 +189,7 @@ export async function handleChannelsRoutes(
 		// Lazily create the WeChat channel if not yet instantiated
 		let wechatChannel = ctx.getWechatChannel();
 		if (!wechatChannel) {
-			wechatChannel = new WeChatChannel(ctx.dataDir, ctx.getConfig().channels?.wechat);
+			wechatChannel = new WeChatChannel(ctx.dataDir, ctx.configStore.get().channels?.wechat);
 			channelRegistry.register(wechatChannel);
 			ctx.setWechatChannel(wechatChannel);
 		}

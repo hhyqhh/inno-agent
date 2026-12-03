@@ -19,6 +19,7 @@ describe("PromptHost", () => {
 			first = promptConfirm({ message: "Delete item?", confirmLabel: "Delete", danger: true });
 		});
 		expect(screen.getByRole("alertdialog")).toBeTruthy();
+		expect(screen.getByRole("alertdialog").tagName).toBe("DIALOG");
 		expect(screen.getByText("Delete item?")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 		await expect(first).resolves.toBe(true);

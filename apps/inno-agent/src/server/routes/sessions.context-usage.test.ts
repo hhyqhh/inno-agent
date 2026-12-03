@@ -7,7 +7,7 @@ import { handleSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 import { getSession, getCurrentSessionId } from "../../agent/pi-runner.js";
 vi.mock("../../agent/pi-runner.js", () => ({
 	getSession: vi.fn(), getCurrentSessionId: vi.fn(), applyWorkspaceCwd: vi.fn(),
-	branchSessionBeforeUserMessage: vi.fn(), createNewSession: vi.fn(), SessionEditError: class extends Error {}, switchSessionFile: vi.fn(),
+	branchSessionBeforeUserMessage: vi.fn(), detachActiveSession: vi.fn(), SessionEditError: class extends Error {}, switchSessionFile: vi.fn(),
 }));
 let dir: string;
 let ctx: SessionsRouteContext;

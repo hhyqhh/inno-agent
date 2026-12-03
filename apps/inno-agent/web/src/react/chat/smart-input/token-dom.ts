@@ -259,13 +259,108 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 	mirror.prepend(layer);
 }
 
-export function probeTextWidth(hitLayer: HTMLElement, text: string, chip: boolean): number {
+interface ProbeStyleMetrics {
+	font: string;
+	chrome: number;
+	canUseCanvas: boolean;
+}
+
+interface HitLayerProbeCache {
+	chipStyle?: ProbeStyleMetrics;
+	taStyle?: ProbeStyleMetrics;
+	widths: Map<string, number>;
+}
+
+const PROBE_CACHE_LIMIT = 512;
+const probeCaches = new WeakMap<HTMLElement, HitLayerProbeCache>();
+let measureCanvasCtx: CanvasRenderingContext2D | null | undefined;
+
+function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
+	if (measureCanvasCtx !== undefined) return measureCanvasCtx;
+	if (typeof document === "undefined") {
+		measureCanvasCtx = null;
+		return null;
+	}
+	try {
+		const canvas = document.createElement("canvas");
+		measureCanvasCtx = canvas.getContext("2d");
+	} catch {
+		measureCanvasCtx = null;
+	}
+	return measureCanvasCtx;
+}
+
+function getProbeStyleMetrics(hitLayer: HTMLElement, chip: boolean): ProbeStyleMetrics {
+	let cache = probeCaches.get(hitLayer);
+	if (!cache) {
+		cache = { widths: new Map() };
+		probeCaches.set(hitLayer, cache);
+	}
+	const existing = chip ? cache.chipStyle : cache.taStyle;
+	if (existing) return existing;
+
 	const probe = document.createElement("span");
 	probe.className = chip ? "inno-smart-chip-probe" : "inno-smart-ta-probe";
-	probe.textContent = text;
+	probe.textContent = "M";
 	hitLayer.appendChild(probe);
-	const width = probe.getBoundingClientRect().width;
+	const computed = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+		? window.getComputedStyle(probe)
+		: null;
+	const rectWidth = probe.getBoundingClientRect().width;
 	probe.remove();
+
+	const fontStyle = computed?.fontStyle || "normal";
+	const fontWeight = computed?.fontWeight || (chip ? "600" : "400");
+	const fontSize = computed?.fontSize || "";
+	const fontFamily = computed?.fontFamily || "";
+	const font = fontSize && fontFamily ? `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}` : "";
+	const chrome = computed
+		? (Number.parseFloat(computed.paddingLeft) || 0)
+			+ (Number.parseFloat(computed.paddingRight) || 0)
+			+ (Number.parseFloat(computed.borderLeftWidth) || 0)
+			+ (Number.parseFloat(computed.borderRightWidth) || 0)
+		: 0;
+	const letterSpacing = computed?.letterSpacing || "normal";
+	const ctx = getMeasureCanvasContext();
+	let canUseCanvas = false;
+	if (ctx && font && rectWidth > 0 && (letterSpacing === "normal" || letterSpacing === "0px")) {
+		ctx.font = font;
+		canUseCanvas = ctx.measureText("M").width > 0;
+	}
+
+	const metrics: ProbeStyleMetrics = { font, chrome, canUseCanvas };
+	if (chip) cache.chipStyle = metrics;
+	else cache.taStyle = metrics;
+	return metrics;
+}
+
+export function probeTextWidth(hitLayer: HTMLElement, text: string, chip: boolean): number {
+	let cache = probeCaches.get(hitLayer);
+	if (!cache) {
+		cache = { widths: new Map() };
+		probeCaches.set(hitLayer, cache);
+	}
+	const key = `${chip ? "c" : "t"}:${text}`;
+	const cached = cache.widths.get(key);
+	if (cached !== undefined) return cached;
+
+	const metrics = getProbeStyleMetrics(hitLayer, chip);
+	let width: number;
+	if (metrics.canUseCanvas) {
+		const ctx = getMeasureCanvasContext()!;
+		ctx.font = metrics.font;
+		width = ctx.measureText(text).width + metrics.chrome;
+	} else {
+		const probe = document.createElement("span");
+		probe.className = chip ? "inno-smart-chip-probe" : "inno-smart-ta-probe";
+		probe.textContent = text;
+		hitLayer.appendChild(probe);
+		width = probe.getBoundingClientRect().width;
+		probe.remove();
+	}
+
+	if (cache.widths.size >= PROBE_CACHE_LIMIT) cache.widths.clear();
+	cache.widths.set(key, width);
 	return width;
 }
 

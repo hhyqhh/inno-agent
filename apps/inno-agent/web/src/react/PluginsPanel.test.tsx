@@ -191,4 +191,17 @@ describe("PluginsPanel", () => {
 		});
 		expect(queryByText("返回插件市场")).toBeNull();
 	});
+
+	it("auto-focuses office-engine detail view and starts install when requested from preview", async () => {
+		const installSpy = vi.spyOn(pluginsStore, "startOfficeInstall").mockResolvedValue(undefined);
+		pluginsStore.requestOfficeEngineInstall();
+		const { getByText } = render(<PluginsPanel />);
+
+		await waitFor(() => {
+			expect(getByText("返回插件市场")).toBeTruthy();
+			expect(installSpy).toHaveBeenCalledOnce();
+		});
+		expect(pluginsStore.pendingFocusPluginId).toBeNull();
+		expect(pluginsStore.pendingAutoInstallOffice).toBe(false);
+	});
 });

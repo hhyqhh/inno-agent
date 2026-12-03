@@ -15,12 +15,15 @@ export const PopoverTrigger = forwardRef<ComponentRef<typeof PopoverPrimitive.Tr
 	},
 );
 
-type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>;
+type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
+	/** Optional portal mount target (e.g. a node inside a native top-layer `<dialog>`). */
+	container?: HTMLElement | null;
+};
 
 export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Content>, PopoverContentProps>(
-	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, onCloseAutoFocus, ...props }, ref) {
+	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, container, onCloseAutoFocus, ...props }, ref) {
 		return (
-			<PopoverPrimitive.Portal>
+			<PopoverPrimitive.Portal container={container ?? undefined}>
 				<PopoverPrimitive.Content
 					ref={ref}
 					className={`inno-popover-surface inno-ui-popover-content${className ? ` ${className}` : ""}`}

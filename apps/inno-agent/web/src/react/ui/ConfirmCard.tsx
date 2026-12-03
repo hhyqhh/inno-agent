@@ -2,10 +2,13 @@ import { forwardRef, type ButtonHTMLAttributes, type MouseEventHandler, type Rea
 
 export type PromptButtonVariant = "secondary" | "danger" | "primary";
 
+// Follow design.md: neutral high-contrast primary CTA (--inno-primary-bg/fg) and
+// theme-adaptive foreground (--inno-primary-fg) on solid danger so dark mode
+// (--inno-danger: #f39a92) never pairs light pink with white text.
 const PROMPT_BUTTON_VARIANTS: Record<PromptButtonVariant, string> = {
 	secondary: "bg-[var(--inno-surface-muted)] text-[var(--inno-text)] hover:bg-[var(--inno-border)]",
-	danger: "bg-[var(--inno-danger)] font-medium text-white transition-opacity hover:opacity-90",
-	primary: "bg-[var(--inno-accent)] font-medium text-white transition-opacity hover:opacity-90",
+	danger: "bg-[var(--inno-danger)] font-medium text-[var(--inno-primary-fg)] transition-opacity hover:opacity-90",
+	primary: "bg-[var(--inno-primary-bg)] font-medium text-[var(--inno-primary-fg)] hover:bg-[var(--inno-primary-bg-hover)]",
 };
 
 /** Pill-shaped action button shared by confirmation/prompt dialogs. */
@@ -17,7 +20,7 @@ export const PromptButton = forwardRef<
 		<button
 			ref={ref}
 			type={type}
-			className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-[18px] px-5 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${PROMPT_BUTTON_VARIANTS[variant]} ${className}`}
+			className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full px-5 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${PROMPT_BUTTON_VARIANTS[variant]} ${className}`}
 			{...props}
 		>
 			{children}
@@ -63,7 +66,7 @@ export function ConfirmCard({
 			aria-modal={ariaModal}
 			aria-label={ariaLabel}
 			aria-labelledby={ariaLabelledBy}
-			className={`rounded-[20px] border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-2xl ${className}`}
+			className={`rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)] ${className}`}
 			onClick={onClick}
 		>
 			<div className="mb-3 flex items-center gap-2.5 text-base font-semibold text-[var(--inno-text)]">

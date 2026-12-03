@@ -17,8 +17,12 @@ import {
 	agentDisplayName,
 	buildKwHitButton,
 	buildSlotChipElement,
+	measureKwHitGeometry,
+	measureSlotChipGeometry,
 	sessionDisplayName,
 	type HitLayerHost,
+	type KwHitGeometry,
+	type SlotChipGeometry,
 } from "./hit-layer.js";
 import { BubblePointerReorderController } from "./pointer-reorder.js";
 import { SlotBindingsController } from "./slot-bindings.js";
@@ -107,9 +111,18 @@ export class SmartInputEngine {
 	private renderedKeywords: KwRange[] = [];
 	private renderedSlots: Array<{ start: number; end: number; slotId: number }> = [];
 	private lastLayerWidth: number | null = null;
-	private lastSelection: { start: number; end: number } | null = null;
+	private lastScrollbarGutter: number | null = null;
+	private lastScrollTop: number | null = null;
+	private lastSelection: { start: number; end: number } | null | undefined = undefined;
+	private plainTextNode: Text | null = null;
+	private mirrorIsPlainText = false;
+	private lastMirrorHtml: string | null = null;
+	private lastSlotSnapshot: { slotCount: number; boundFileCount: number } | null = null;
 	private selectionRenderScheduled = false;
 	private syncFrame: number | null = null;
+	private resizeFrame: number | null = null;
+	private resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
+	private composing = false;
 	private detached = false;
 	private readonly tooltip = new SmartTooltipController();
 	private readonly dragFollowerCtrl: DragFollowerController;
@@ -192,6 +205,8 @@ export class SmartInputEngine {
 	attach(): void {
 		const ta = this.ta;
 		ta.addEventListener("input", this.handleInput);
+		ta.addEventListener("compositionstart", this.handleCompositionStart);
+		ta.addEventListener("compositionend", this.handleCompositionEnd);
 		ta.addEventListener("beforeinput", this.atomicity.handleBeforeInput);
 		ta.addEventListener("copy", this.clipboard.handleCopy);
 		ta.addEventListener("cut", this.clipboard.handleCut);
@@ -203,7 +218,7 @@ export class SmartInputEngine {
 		ta.addEventListener("mousedown", this.atomicity.handleMouseDown);
 		ta.addEventListener("scroll", this.handleScroll);
 		document.addEventListener("selectionchange", this.handleDocumentSelectionChange);
-		window.addEventListener("resize", this.sync);
+		window.addEventListener("resize", this.handleWindowResize);
 		this.sync();
 	}
 
@@ -235,7 +250,47 @@ export class SmartInputEngine {
 			cancelAnimationFrame(this.syncFrame);
 			this.syncFrame = null;
 		}
+		if (this.resizeFrame !== null) {
+			cancelAnimationFrame(this.resizeFrame);
+			this.resizeFrame = null;
+		}
+		if (this.resizeDeferTimer !== null) {
+			clearTimeout(this.resizeDeferTimer);
+			this.resizeDeferTimer = null;
+		}
 	}
+
+	private handleWindowResize = (): void => {
+		if (this.detached) return;
+		const isDragging = typeof document !== "undefined"
+			&& (document.body.classList.contains("workspace-resizing")
+				|| document.body.classList.contains("inno-ui-resizing-columns"));
+		if (isDragging) {
+			if (this.resizeFrame !== null) {
+				cancelAnimationFrame(this.resizeFrame);
+				this.resizeFrame = null;
+			}
+			if (this.resizeDeferTimer !== null) clearTimeout(this.resizeDeferTimer);
+			this.resizeDeferTimer = setTimeout(() => {
+				this.resizeDeferTimer = null;
+				this.sync();
+			}, 150);
+			return;
+		}
+		if (this.resizeDeferTimer !== null) {
+			clearTimeout(this.resizeDeferTimer);
+			this.resizeDeferTimer = null;
+		}
+		if (this.resizeFrame !== null) return;
+		if (typeof requestAnimationFrame === "function") {
+			this.resizeFrame = requestAnimationFrame(() => {
+				this.resizeFrame = null;
+				this.sync();
+			});
+		} else {
+			this.sync();
+		}
+	};
 
 	private scheduleFrameSync(): void {
 		if (this.syncFrame !== null) return;
@@ -293,6 +348,8 @@ export class SmartInputEngine {
 		this.pointerReorder.cancel();
 		this.tooltip.destroy();
 		this.ta.removeEventListener("input", this.handleInput);
+		this.ta.removeEventListener("compositionstart", this.handleCompositionStart);
+		this.ta.removeEventListener("compositionend", this.handleCompositionEnd);
 		this.ta.removeEventListener("beforeinput", this.atomicity.handleBeforeInput);
 		this.ta.removeEventListener("copy", this.clipboard.handleCopy);
 		this.ta.removeEventListener("cut", this.clipboard.handleCut);
@@ -304,31 +361,81 @@ export class SmartInputEngine {
 		this.ta.removeEventListener("mousedown", this.atomicity.handleMouseDown);
 		this.ta.removeEventListener("scroll", this.handleScroll);
 		document.removeEventListener("selectionchange", this.handleDocumentSelectionChange);
-		window.removeEventListener("resize", this.sync);
+		window.removeEventListener("resize", this.handleWindowResize);
 		this.mirror.innerHTML = "";
 		this.hit.innerHTML = "";
+		this.plainTextNode = null;
+		this.mirrorIsPlainText = false;
+		this.lastMirrorHtml = null;
+		this.lastSelection = undefined;
+		this.lastScrollbarGutter = null;
+		this.lastScrollTop = null;
+		this.lastSlotSnapshot = null;
 		this.renderedKeywords = [];
 		this.renderedSlots = [];
 		this.opts.callbacks.onWorkspaceHighlight(null);
 	}
 
 	private emitSnapshot(): void {
-		this.opts.callbacks.onSlotsSnapshot({
-			slotCount: this.slots.length,
-			boundFileCount: this.slots.reduce((sum, slot) => sum + slot.files.length, 0),
-		});
+		const slotCount = this.slots.length;
+		const boundFileCount = this.slots.reduce((sum, slot) => sum + slot.files.length, 0);
+		if (
+			!this.lastSlotSnapshot
+			|| this.lastSlotSnapshot.slotCount !== slotCount
+			|| this.lastSlotSnapshot.boundFileCount !== boundFileCount
+		) {
+			this.lastSlotSnapshot = { slotCount, boundFileCount };
+			this.opts.callbacks.onSlotsSnapshot({ slotCount, boundFileCount });
+		}
 		this.opts.callbacks.onChange();
 	}
 
 	// ── input / IME ─────────────────────────────────────────────────────────
 
+	private handleCompositionStart = (): void => {
+		this.composing = true;
+	};
+
+	private handleCompositionEnd = (): void => {
+		this.composing = false;
+		if (this.detached) return;
+		this.cancelPendingSync();
+		this.sync();
+	};
+
+	/**
+	 * Lightweight mirror-only update during IME composition: keep the visible
+	 * mirror text in sync (preserving existing slot spans so PUA tokens never
+	 * flash), while skipping keyword regex analysis, hit-layer DOM rebuilds,
+	 * and React snapshot callbacks until compositionend commits the text.
+	 */
+	private syncComposing(): void {
+		if (this.detached) return;
+		const value = this.ta.value;
+		if (this.slots.length === 0) {
+			this.renderMirror(value, [], []);
+			return;
+		}
+		const slotRanges: Array<{ start: number; end: number; slotId: number }> = [];
+		TOKEN_RE.lastIndex = 0;
+		let match: RegExpExecArray | null;
+		while ((match = TOKEN_RE.exec(value))) {
+			const slotId = match[1].codePointAt(0)! - 0xE000;
+			if (this.slots.some((slot) => slot.id === slotId)) {
+				slotRanges.push({ start: match.index, end: match.index + match[0].length, slotId });
+			}
+		}
+		this.renderMirror(value, [], slotRanges);
+	}
+
 	private handleInput = (event: Event): void => {
 		this.cancelPendingSync();
-		// IME composition: sync the mirror immediately so composition text
-		// renders through the mirror and tokens never flash as raw glyphs.
+		// IME composition: update only the mirror text immediately so composition
+		// stays responsive without running keyword regexes, hit-layer rebuilds,
+		// or React onChange callbacks on every pinyin keystroke.
 		const inputEvent = event as InputEvent;
-		if (inputEvent.isComposing) {
-			this.sync();
+		if (this.composing || inputEvent.isComposing) {
+			this.syncComposing();
 			return;
 		}
 		// Pasting can fire repeatedly before the typing debounce expires. Flush
@@ -367,13 +474,17 @@ export class SmartInputEngine {
 	};
 
 	private renderSelectionState(immediate = false): void {
-		// selectionchange fires dozens of times per second while dragging a
-		// mouse selection; coalesce into one rebuild per frame and skip when
-		// the selection did not actually move.
-		const start = this.ta.selectionStart ?? 0;
-		const end = this.ta.selectionEnd ?? start;
-		if (this.lastSelection && start === this.lastSelection.start && end === this.lastSelection.end) return;
-		this.lastSelection = { start, end };
+		// selectionchange fires on every collapsed caret move (arrow keys, click)
+		// as well as while dragging a selection. Compare normalized non-empty
+		// selection bounds (null when collapsed) so moving a caret without an
+		// active selection skips rebuilding the mirror completely.
+		const next = this.selectionBounds(this.ta.value);
+		const sameSelection = (this.lastSelection === null && next === null)
+			|| (this.lastSelection != null && next !== null
+				&& this.lastSelection.start === next.start
+				&& this.lastSelection.end === next.end);
+		if (sameSelection) return;
+		this.lastSelection = next;
 		if (immediate) {
 			this.selectionRenderScheduled = false;
 			this.renderMirror(this.ta.value, this.renderedKeywords, this.renderedSlots);
@@ -395,21 +506,23 @@ export class SmartInputEngine {
 	private applyScrollOffset(): boolean {
 		const layerWidth = this.ta.clientWidth;
 		const scrollbarGutter = Math.max(0, this.ta.offsetWidth - this.ta.clientWidth);
+		const scrollTop = this.ta.scrollTop;
 		const layoutChanged = this.lastLayerWidth !== null && this.lastLayerWidth !== layerWidth;
 		this.lastLayerWidth = layerWidth;
-		const transform = `translateY(${-this.ta.scrollTop}px)`;
-		// The mirror and the hit layer share the same coordinate system. Moving
-		// only the mirror makes text scroll while bubbles stay pinned to the old
-		// line; keep both layers on the same scroll offset.
-		// When the textarea reaches its maximum height, its native vertical
-		// scrollbar takes horizontal space from text wrapping. The absolutely
-		// positioned layers do not have that scrollbar, so reserve the measured
-		// gutter on both layers to keep their line breaks and caret coordinates
-		// identical to the textarea's.
-		this.mirror.style.right = `${scrollbarGutter}px`;
-		this.hit.style.right = `${scrollbarGutter}px`;
-		this.mirror.style.transform = transform;
-		this.hit.style.transform = transform;
+		// The mirror and the hit layer share the same coordinate system. Only
+		// mutate style properties when gutter or scrollTop actually changed.
+		if (this.lastScrollbarGutter !== scrollbarGutter) {
+			this.lastScrollbarGutter = scrollbarGutter;
+			const gutterPx = `${scrollbarGutter}px`;
+			this.mirror.style.right = gutterPx;
+			this.hit.style.right = gutterPx;
+		}
+		if (this.lastScrollTop !== scrollTop) {
+			this.lastScrollTop = scrollTop;
+			const transform = `translateY(${-scrollTop}px)`;
+			this.mirror.style.transform = transform;
+			this.hit.style.transform = transform;
+		}
 		return layoutChanged;
 	}
 
@@ -490,18 +603,50 @@ export class SmartInputEngine {
 	}
 
 	private renderMirror(value: string, kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
-		this.mirror.innerHTML = buildMirrorHtml(value, kws, slots, this.slots, this.selectionBounds(value));
+		const selection = this.selectionBounds(value);
+		this.lastSelection = selection;
+		// Fast path for ordinary plain-text typing (no keywords, slots, or active
+		// selection): update a single reused Text node instead of parsing/rebuilding
+		// innerHTML and scanning for selection rects on every keystroke.
+		if (kws.length === 0 && slots.length === 0 && selection === null) {
+			const nextText = `${value}\n`;
+			if (!this.mirrorIsPlainText || !this.plainTextNode || this.plainTextNode.parentNode !== this.mirror) {
+				this.mirror.classList.remove("has-selection-rects");
+				this.plainTextNode = this.mirror.ownerDocument.createTextNode(nextText);
+				this.mirror.replaceChildren(this.plainTextNode);
+				this.mirrorIsPlainText = true;
+				this.lastMirrorHtml = null;
+			} else if (this.plainTextNode.data !== nextText) {
+				this.plainTextNode.data = nextText;
+			}
+			this.applyScrollOffset();
+			return;
+		}
+		const html = buildMirrorHtml(value, kws, slots, this.slots, selection);
+		if (this.mirrorIsPlainText || html !== this.lastMirrorHtml) {
+			this.mirrorIsPlainText = false;
+			this.plainTextNode = null;
+			this.lastMirrorHtml = html;
+			this.mirror.innerHTML = html;
+			this.applyScrollOffset();
+			paintSelectionRects(this.mirror);
+			return;
+		}
 		this.applyScrollOffset();
-		paintSelectionRects(this.mirror);
 	}
 
 	private renderHitLayer(kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
-		this.tooltip.hide();
-		this.hit.innerHTML = "";
-		// A native text selection that partially crosses a keyword splits that
-		// keyword into multiple `.inno-smart-kw` spans in the mirror. Group by
-		// `[start, end)` instead of indexing positionally so later keywords never
-		// shift onto the wrong span.
+		if (kws.length === 0 && slots.length === 0) {
+			this.tokRects = [];
+			if (this.hit.childElementCount > 0) {
+				this.tooltip.hide();
+				this.hit.textContent = "";
+			}
+			return;
+		}
+		// Read-all then write-all: measure every mirror span BEFORE mutating
+		// this.hit, then build off-DOM in a DocumentFragment and commit once so
+		// multiple keywords/bubbles never interleave layout reads and writes.
 		const kwSpansByRange = new Map<string, HTMLElement[]>();
 		for (const span of Array.from(this.mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"))) {
 			const key = `${span.dataset.smartKwStart ?? ""}:${span.dataset.smartKwEnd ?? ""}`;
@@ -514,23 +659,49 @@ export class SmartInputEngine {
 			slotSpanById.set(Number(span.dataset.slotId), span);
 		}
 
+		const measuredKws: Array<{ kw: KwRange; spans: HTMLElement[]; geom: KwHitGeometry }> = [];
 		for (const kw of kws) {
 			const spans = kwSpansByRange.get(`${kw.start}:${kw.end}`);
-			if (spans && spans.length > 0) this.hit.appendChild(this.makeKwHit(spans, kw));
+			if (spans && spans.length > 0) {
+				measuredKws.push({ kw, spans, geom: measureKwHitGeometry(spans) });
+			}
 		}
-		this.tokRects = [];
+
+		const selection = this.selectionBounds(this.ta.value);
+		const measuredSlots: Array<{
+			range: { start: number; end: number; slotId: number };
+			span: HTMLElement;
+			slot: Slot;
+			geom: SlotChipGeometry;
+			selected: boolean;
+		}> = [];
 		for (const slotRange of slots) {
 			const span = slotSpanById.get(slotRange.slotId);
 			const slot = this.slots.find((entry) => entry.id === slotRange.slotId);
 			if (!span || !slot) continue;
-			this.hit.appendChild(this.makeSlotChip(span, slot, this.selectionOverlaps(slotRange.start, slotRange.end)));
+			const geom = measureSlotChipGeometry(span);
+			const selected = selection !== null && selection.start < slotRange.end && selection.end > slotRange.start;
+			measuredSlots.push({ range: slotRange, span, slot, geom, selected });
+		}
+
+		const fragment = this.hit.ownerDocument.createDocumentFragment();
+		const host = this.hitLayerHost();
+		for (const entry of measuredKws) {
+			fragment.appendChild(this.makeKwHit(entry.spans, entry.kw, entry.geom, host));
+		}
+		this.tokRects = [];
+		for (const entry of measuredSlots) {
+			fragment.appendChild(this.makeSlotChip(entry.span, entry.slot, entry.selected, entry.geom, host));
 			this.tokRects.push({
-				start: slotRange.start,
-				end: slotRange.end,
-				x0: span.offsetLeft,
-				x1: span.offsetLeft + span.getBoundingClientRect().width,
+				start: entry.range.start,
+				end: entry.range.end,
+				x0: entry.geom.offsetLeft,
+				x1: entry.geom.offsetLeft + entry.geom.spanWidth,
 			});
 		}
+
+		this.tooltip.hide();
+		this.hit.replaceChildren(fragment);
 	}
 
 	private syncChipSelection(): void {
@@ -593,8 +764,8 @@ export class SmartInputEngine {
 		};
 	}
 
-	private makeKwHit(spans: HTMLElement[], kw: KwRange): HTMLElement {
-		return buildKwHitButton(this.hitLayerHost(), spans, kw);
+	private makeKwHit(spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry, host?: HitLayerHost): HTMLElement {
+		return buildKwHitButton(host ?? this.hitLayerHost(), spans, kw, premeasured);
 	}
 
 	stopDwellFollower(): void {
@@ -628,8 +799,8 @@ export class SmartInputEngine {
 		return matches.find((rule) => rule.isPreset === true) ?? matches[0];
 	}
 
-	private makeSlotChip(span: HTMLElement, slot: Slot, selected: boolean): HTMLElement {
-		return buildSlotChipElement(this.hitLayerHost(), span, slot, selected);
+	private makeSlotChip(span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry, host?: HitLayerHost): HTMLElement {
+		return buildSlotChipElement(host ?? this.hitLayerHost(), span, slot, selected, premeasured);
 	}
 
 	// ── slot operations ─────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ import type { SkillInfo } from "../../types/skills.js";
 import { skillsStore } from "../../stores/skills-store.js";
 import { workspacesStore } from "../../stores/workspaces-store.js";
 import { WorkingLogo } from "../chat/WorkingLogo.js";
-import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner, Textarea, Tooltip } from "../ui/index.js";
+import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner, Textarea, Tooltip, useScrollEdgeFade } from "../ui/index.js";
 import "./home.css";
 
 type Page = "describe" | "manual" | "loading" | "review";
@@ -52,6 +52,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	const request = useRef<AbortController | null>(null);
 	const submit = useRef(false);
 	const heading = useRef<HTMLHeadingElement>(null);
+	const scrollBodyRef = useScrollEdgeFade<HTMLDivElement>();
 	const describeInputRef = useRef<HTMLTextAreaElement>(null);
 	const inlineAiInputRef = useRef<HTMLInputElement>(null);
 	const title = workspace ? t("home.editWorkspace") : t("workspace.newWorkspace");
@@ -238,12 +239,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 				</div>
 				<div className="inno-ws-dialog-header-actions">
 					{!workspace && (page === "manual" || page === "describe") ? (
-						<SegmentedControl<Page> value={page} ariaLabel={t("home.configurationMode")} onValueChange={(next) => { setError(""); setPage(next); }} items={[
+						<SegmentedControl<Page> shape="pill" size="compact" value={page} ariaLabel={t("home.configurationMode")} onValueChange={(next) => { setError(""); setPage(next); }} items={[
 							{ value: "describe", label: t("home.describe") },
 							{ value: "manual", label: t("home.manual") },
 						]} />
 					) : null}
-					<IconButton aria-label={t("common.cancel")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
+					<IconButton shape="pill" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
 				</div>
 			</header>
 			<form className="inno-home-dialog-form" onSubmit={(event) => {
@@ -251,7 +252,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 				if (page === "describe") void runDraftRequest(description, false);
 				else if (editingForm) void save();
 			}}>
-				<div className="inno-ws-dialog-body">
+				<div ref={scrollBodyRef} className="inno-ws-dialog-body inno-scroll-edge-fade">
 					<motion.div key={page} initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
 						{page === "describe" ? (
 							<div className="inno-ws-describe">
@@ -267,7 +268,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 										rows={5}
 										maxLength={4000}
 										placeholder={t("home.workspacePrompt")}
-										className="resize-none"
+										className="resize-none rounded-xl px-3.5 py-2.5"
 										value={description}
 										onChange={(event) => setDescription(event.target.value)}
 										onKeyDown={(event) => {
@@ -323,7 +324,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 										<span className="text-sm font-medium">
 											{t("home.name")}<span className="inno-ws-required" aria-hidden="true">*</span>
 										</span>
-										<Input value={name} maxLength={120} placeholder={t("home.namePlaceholder")} onChange={(event) => setName(event.target.value)} required />
+										<Input className="h-10 rounded-xl px-3.5" value={name} maxLength={120} placeholder={t("home.namePlaceholder")} onChange={(event) => setName(event.target.value)} required />
 									</label>
 
 									<label className="inno-ws-field">
@@ -331,7 +332,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											<span className="text-sm font-medium">{t("home.purpose")}</span>
 											<span className="text-xs text-[var(--inno-text-subtle)]">{t("home.optional")} · {t("home.purposeHint")}</span>
 										</span>
-										<Textarea className="resize-none" rows={2} maxLength={2000} placeholder={t("home.purposePlaceholder")} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+										<Textarea className="resize-none rounded-xl px-3.5 py-2.5" rows={2} maxLength={2000} placeholder={t("home.purposePlaceholder")} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
 									</label>
 								</section>
 
@@ -614,11 +615,11 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 					</div>
 					<div className="inno-ws-dialog-footer-right">
 						{page === "loading" ? (
-							<Button onClick={stopGeneration}>{t("common.cancel")}</Button>
+							<Button shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
 						) : (
 							<>
-								<Button disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
-								<Button type="submit" variant="primary" disabled={page === "describe" ? !description.trim() : !name.trim() || busy}>
+								<Button shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
+								<Button type="submit" variant="primary" shape="pill" disabled={page === "describe" ? !description.trim() : !name.trim() || busy}>
 									{page === "describe" ? <><Sparkles size={15} />{t("home.generate")}</> : workspace ? t("common.save") : title}
 								</Button>
 							</>

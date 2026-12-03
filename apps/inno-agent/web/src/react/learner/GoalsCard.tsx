@@ -76,7 +76,7 @@ export function GoalsCard({
 		<>
 			<section
 				data-learner-section="goals"
-				className="space-y-3 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
+				className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
 			>
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex min-w-0 items-baseline gap-2">
@@ -148,7 +148,7 @@ export function GoalsCard({
 										onClick={() => void toggleDone(goal)}
 										className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors ${
 											done
-												? "border-[var(--inno-success)] bg-[var(--inno-success)] text-white"
+												? "border-[var(--inno-success)] bg-[var(--inno-success)] text-[var(--inno-primary-fg)]"
 												: "border-[var(--inno-border-strong)] hover:border-[var(--inno-text)]"
 										}`}
 									>
@@ -319,31 +319,32 @@ export function NewGoalDialog({
 		<Dialog
 			label={isEditing ? t("profile.goals.editTitle") : t("profile.goals.newTitle")}
 			onClose={onClose}
-			className="m-auto max-h-[88vh] w-full max-w-[460px] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-0 text-[var(--inno-text)] shadow-xl backdrop:bg-black/40"
+			className="m-auto max-h-[88vh] w-[min(480px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
 			<div ref={setDialogContainer} className="flex max-h-[88vh] flex-col">
-				<div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--inno-border)] px-6 py-4">
+				<div className="flex shrink-0 items-start justify-between gap-3 px-6 pb-2 pt-5">
 					<div>
-						<h3 className="text-base font-semibold text-[var(--inno-text)]">
+						<h3 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">
 							{isEditing ? t("profile.goals.editTitle") : t("profile.goals.newTitle")}
 						</h3>
 						<p className="mt-0.5 text-xs text-[var(--inno-text-subtle)]">
 							{t("profile.goals.newSubtitle")}
 						</p>
 					</div>
-					<IconButton aria-label={t("common.cancel")} size="xs" onClick={onClose}>
+					<IconButton aria-label={t("common.close")} title={t("common.close")} size="xs" shape="pill" onClick={onClose}>
 						<X size={16} />
 					</IconButton>
 				</div>
 
-				<div className="inno-stable-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+				<div className="inno-stable-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-3">
 					<div className="space-y-1.5">
-						<label htmlFor="learner-goal-title" className="block text-xs font-medium text-[var(--inno-text)]">
+						<label htmlFor="learner-goal-title" className="block text-sm font-medium text-[var(--inno-text)]">
 							{t("profile.goals.nameLabel")}
 						</label>
 						<Input
 							id="learner-goal-title"
 							data-autofocus
+							className="h-10 rounded-xl px-3.5 text-sm"
 							placeholder={t("profile.goals.namePlaceholder") ?? ""}
 							value={title}
 							onChange={(e) => setTitle(e.target.value)}
@@ -352,11 +353,11 @@ export function NewGoalDialog({
 
 					<div className="grid grid-cols-2 gap-3">
 						<div className="space-y-1.5">
-							<span className="block text-xs font-medium text-[var(--inno-text)]">
+							<span className="block text-sm font-medium text-[var(--inno-text)]">
 								{t("profile.goals.type")}
 							</span>
 							<Select value={type} onValueChange={(v) => setType(v as GoalType)}>
-								<SelectTrigger className="min-h-9 w-full text-sm">
+								<SelectTrigger className="min-h-10 w-full rounded-xl px-3.5 text-sm">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent container={dialogContainer}>
@@ -368,11 +369,11 @@ export function NewGoalDialog({
 						</div>
 
 						<div className="space-y-1.5">
-							<span className="block text-xs font-medium text-[var(--inno-text)]">
+							<span className="block text-sm font-medium text-[var(--inno-text)]">
 								{t("profile.goals.priority")}
 							</span>
 							<Select value={priorityTier} onValueChange={(v) => setPriorityTier(v as PriorityTier)}>
-								<SelectTrigger className="min-h-9 w-full text-sm">
+								<SelectTrigger className="min-h-10 w-full rounded-xl px-3.5 text-sm">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent container={dialogContainer}>
@@ -386,25 +387,27 @@ export function NewGoalDialog({
 
 					<div className="space-y-1.5">
 						<div className="flex items-center justify-between gap-2">
-							<label htmlFor="learner-goal-criteria" className="block text-xs font-medium text-[var(--inno-text)]">
+							<label htmlFor="learner-goal-criteria" className="block text-sm font-medium text-[var(--inno-text)]">
 								{t("profile.goals.successCriteria")}{" "}
-								<span className="font-normal text-[var(--inno-text-subtle)]">
+								<span className="text-xs font-normal text-[var(--inno-text-subtle)]">
 									{t("profile.goals.successCriteriaHint")}
 								</span>
 							</label>
 							<Button
 								variant="ghost"
 								size="xs"
+								shape="pill"
 								disabled={generating || saving}
 								onClick={() => void handleGenerateCriteria()}
 							>
 								{generating ? <Spinner size={12} /> : null}
-								<span>{generating ? "生成中…" : "AI 辅助生成"}</span>
+								<span>{generating ? t("profile.goals.generating", "生成中…") : t("profile.goals.aiAssist", "AI 辅助生成")}</span>
 							</Button>
 						</div>
 						<Textarea
 							id="learner-goal-criteria"
 							rows={3}
+							className="rounded-xl px-3.5 py-2.5 text-sm"
 							placeholder={t("profile.goals.successCriteriaPlaceholder") ?? ""}
 							value={criteriaText}
 							onChange={(e) => setCriteriaText(e.target.value)}
@@ -412,17 +415,17 @@ export function NewGoalDialog({
 					</div>
 
 					{error ? (
-						<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
+						<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2 text-xs text-[var(--inno-danger)]">
 							{error}
 						</div>
 					) : null}
 				</div>
 
-				<div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--inno-border)] px-6 py-3.5">
-					<Button variant="secondary" size="sm" onClick={onClose}>
+				<div className="flex shrink-0 items-center justify-end gap-2.5 px-6 pb-5 pt-3">
+					<Button variant="secondary" size="sm" shape="pill" className="px-5" onClick={onClose}>
 						{t("common.cancel")}
 					</Button>
-					<Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSave()}>
+					<Button variant="primary" size="sm" shape="pill" className="px-5" disabled={saving} onClick={() => void handleSave()}>
 						{saving ? t("common.saving") : t("common.save")}
 					</Button>
 				</div>

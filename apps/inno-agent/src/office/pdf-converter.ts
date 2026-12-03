@@ -131,7 +131,10 @@ export class OfficePdfConverter {
 		try {
 			const source = await officePath(job, `document${extension}`);
 			await writeFile(source, content);
-			await exec(this.soffice, [this.profile, "--headless", "--convert-to", "pdf:writer_pdf_Export", "--outdir", job, source],
+			const filter = extension === ".ppt" || extension === ".pptx"
+				? "pdf:impress_pdf_Export"
+				: "pdf:writer_pdf_Export";
+			await exec(this.soffice, [this.profile, "--headless", "--convert-to", filter, "--outdir", job, source],
 				{ env: this.env, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
 			await rename(await officePath(job, "document.pdf"), output);
 			// Periodically retire the layout engine to bound resident memory growth.

@@ -1,6 +1,7 @@
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
 import type { DragDropManager } from "dnd-core";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
@@ -76,7 +77,12 @@ function waitForWindowLayoutToSettle(): Promise<void> {
 }
 
 class WorkspaceContentErrorBoundary extends Component<
-	{ resetKey: string; onRetry(): void; children: ReactNode },
+	{
+		resetKey: string;
+		onRetry(): void;
+		t: TFunction;
+		children: ReactNode;
+	},
 	{ error: Error | null }
 > {
 	state: { error: Error | null } = { error: null };
@@ -98,14 +104,15 @@ class WorkspaceContentErrorBoundary extends Component<
 
 	render() {
 		if (this.state.error) {
+			const { t } = this.props;
 			return (
 				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-					<div className="text-sm font-medium text-[var(--inno-text)]">Panel failed to load</div>
+					<div className="text-sm font-medium text-[var(--inno-text)]">{t("workspacePanel.loadFailed", "面板加载失败")}</div>
 					<div className="max-w-sm text-xs text-[var(--inno-text-muted)]">
-						Switch tabs or close and reopen the panel to try again.
+						{t("workspacePanel.loadFailedHint", "请切换标签页，或关闭后重新打开面板重试。")}
 					</div>
 					{this.state.error.message ? (
-						<div className="max-w-sm break-words text-[10px] text-[var(--inno-danger)]">
+						<div className="max-w-sm break-words text-xs text-[var(--inno-danger)]">
 							{this.state.error.message}
 						</div>
 					) : null}
@@ -125,7 +132,7 @@ class WorkspaceContentErrorBoundary extends Component<
 							this.props.onRetry();
 						}}
 					>
-						Retry panel
+						{t("workspacePanel.retryPanel", "重试面板")}
 					</Button>
 					<Button
 						variant="ghost"
@@ -133,7 +140,7 @@ class WorkspaceContentErrorBoundary extends Component<
 						className="underline underline-offset-2"
 						onClick={() => window.location.reload()}
 					>
-						Refresh page
+						{t("workspacePanel.refreshPage", "刷新页面")}
 					</Button>
 				</div>
 			);
@@ -764,7 +771,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 					) : activeSurface === "terminal" ? (
 						<TerminalDockedPanel />
 					) : (
-						<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent}>
+						<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent} t={t}>
 							<Suspense fallback={<WorkspaceContentFallback />}>
 								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
 							</Suspense>

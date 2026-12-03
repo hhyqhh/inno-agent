@@ -69,7 +69,7 @@
 	height: 32px;
 	padding: 0 10px;
 	border: 1px solid var(--inno-border);
-	border-radius: 6px;
+	border-radius: 8px;
 	background: var(--inno-surface);
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-sm);
@@ -106,7 +106,8 @@
 	opacity: 0.56;
 }
 
-.inno-ui-input--bare {
+.inno-ui-input--bare,
+.inno-ui-textarea--bare {
 	width: auto;
 	height: auto;
 	min-height: 0;
@@ -117,11 +118,17 @@
 	box-shadow: none;
 }
 
-.inno-ui-input--bare:hover:not(:disabled) {
+.inno-ui-textarea--bare {
+	width: 100%;
+}
+
+.inno-ui-input--bare:hover:not(:disabled),
+.inno-ui-textarea--bare:hover:not(:disabled) {
 	border-color: transparent;
 }
 
-.inno-ui-input--bare:focus-visible {
+.inno-ui-input--bare:focus-visible,
+.inno-ui-textarea--bare:focus-visible {
 	border-color: transparent;
 	outline: none;
 	box-shadow: none;
@@ -150,7 +157,7 @@
 	min-width: 0;
 	padding: 6px 10px;
 	border: 1px solid var(--inno-border);
-	border-radius: 6px;
+	border-radius: 8px;
 	background: var(--inno-surface);
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-sm);
@@ -160,14 +167,31 @@
 }
 
 :where(.inno-ui-checkbox) {
-	width: 14px;
-	height: 14px;
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-grid;
+	place-content: center;
+	width: 15px;
+	height: 15px;
 	flex: 0 0 auto;
 	border: 1px solid var(--inno-border-strong);
-	border-radius: 3px;
-	background: var(--inno-surface);
-	accent-color: var(--inno-accent);
+	border-radius: 4px;
+	background-color: var(--inno-surface);
 	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-checkbox:hover:not(:disabled):not(:checked) {
+	border-color: var(--inno-text-subtle);
+}
+
+.inno-ui-checkbox:checked {
+	border-color: var(--inno-accent);
+	background-color: var(--inno-accent);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2 4.9 8.6 9.5 3.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
 }
 
 .inno-ui-checkbox:focus-visible {
@@ -303,12 +327,6 @@
 	width: 1px;
 	background: color-mix(in srgb, var(--inno-border) 75%, transparent);
 	pointer-events: none;
-}
-
-.inno-sidebar-session-preview-fade {
-	text-overflow: clip;
-	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 44px), transparent 100%);
-	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 44px), transparent 100%);
 }
 
 .inno-sidebar-session-actions-container {
@@ -575,6 +593,7 @@
 }
 
 .inno-ui-segmented-control {
+	position: relative;
 	display: inline-flex;
 	flex: 0 0 auto;
 	align-items: center;
@@ -585,8 +604,28 @@
 	background: var(--inno-surface-muted);
 }
 
+/* Gliding active-item thumb for default horizontal SegmentedControl (Tabs.tsx measures
+   active option offsetLeft/offsetWidth). Must be position: absolute in the base rule so
+   shape="default" does not lay it out as a static flex child and shift options right. */
+.inno-ui-segmented-control__thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	z-index: 0;
+	border: 1px solid var(--inno-border);
+	border-radius: 6px;
+	background: var(--inno-surface);
+	box-shadow: var(--inno-shadow-soft);
+	pointer-events: none;
+	transition:
+		transform var(--inno-dur-modal) var(--inno-ease-out),
+		width var(--inno-dur-modal) var(--inno-ease-out);
+}
+
 .inno-ui-segmented-control__option {
 	position: relative;
+	z-index: 1;
 	overflow: hidden;
 	display: inline-flex;
 	min-height: 26px;
@@ -623,6 +662,13 @@
 	color: var(--inno-text);
 }
 
+.inno-ui-segmented-control[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-ui-segmented-control[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	border-color: transparent;
+	background: transparent;
+	box-shadow: none;
+}
+
 .inno-ui-segmented-control--pill {
 	position: relative;
 	padding: 3px;
@@ -633,18 +679,12 @@
 }
 
 .inno-ui-segmented-control--pill .inno-ui-segmented-control__thumb {
-	position: absolute;
 	top: 3px;
 	bottom: 3px;
-	left: 0;
-	z-index: 0;
+	border: none;
 	border-radius: 999px;
 	background: var(--inno-settings-control-bg, var(--inno-surface));
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.04);
-	pointer-events: none;
-	transition:
-		transform var(--inno-dur-modal) var(--inno-ease-out),
-		width var(--inno-dur-modal) var(--inno-ease-out);
 }
 
 .inno-ui-segmented-control--pill .inno-ui-segmented-control__option {
@@ -682,7 +722,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.inno-ui-segmented-control--pill .inno-ui-segmented-control__thumb {
+	.inno-ui-segmented-control__thumb {
 		transition: none;
 	}
 }

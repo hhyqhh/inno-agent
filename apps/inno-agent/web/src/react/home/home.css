@@ -1,9 +1,40 @@
 .inno-home-shortcuts {
+	--inno-home-card-divider: color-mix(in srgb, var(--inno-border) 68%, transparent);
+	--inno-home-footer-bg: color-mix(in srgb, var(--inno-surface-muted) 42%, var(--inno-surface));
+	--inno-home-footer-hover: color-mix(in srgb, var(--inno-surface-muted) 86%, var(--inno-surface));
+	--inno-home-chip-bg: color-mix(in srgb, var(--inno-surface-muted) 56%, var(--inno-surface));
+	--inno-home-chip-border: color-mix(in srgb, var(--inno-border) 84%, transparent);
 	display: flex;
 	flex: 1 1 auto;
 	flex-direction: column;
 	min-height: 0;
 	margin-top: 28px;
+}
+:root[data-theme="dark"] .inno-home-shortcuts,
+[data-theme="dark"] .inno-home-shortcuts {
+	--inno-home-footer-bg: color-mix(in srgb, var(--inno-background) 42%, var(--inno-surface));
+	--inno-home-footer-hover: var(--inno-surface-muted);
+	--inno-home-chip-bg: color-mix(in srgb, var(--inno-surface-muted) 64%, var(--inno-surface));
+}
+
+/* Scope folder gradient tokens directly on the SVG so portaled dialogs
+   (mounted on document.body outside .inno-home-shortcuts) inherit them too. */
+.inno-home-folder-svg {
+	--inno-home-folder-back: #8f9bb0;
+	--inno-home-folder-top: #c7d0df;
+	--inno-home-folder-bot: #aab6ca;
+	--inno-home-folder-edge: rgba(255, 255, 255, 0.72);
+	--inno-home-folder-stroke: rgba(30, 41, 59, 0.18);
+	display: block;
+	flex: none;
+}
+:root[data-theme="dark"] .inno-home-folder-svg,
+[data-theme="dark"] .inno-home-folder-svg {
+	--inno-home-folder-back: #4d5565;
+	--inno-home-folder-top: #7e879a;
+	--inno-home-folder-bot: #616a7d;
+	--inno-home-folder-edge: rgba(255, 255, 255, 0.24);
+	--inno-home-folder-stroke: rgba(255, 255, 255, 0.14);
 }
 
 .inno-home-shortcuts-header,
@@ -159,25 +190,60 @@
 	color: var(--inno-accent);
 }
 
+.inno-home-add-slot {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-height: 108px;
+	padding: 12px;
+	border: 1px dashed color-mix(in srgb, var(--inno-border-strong) 72%, transparent);
+	border-radius: 12px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	cursor: pointer;
+	transition:
+		border-color var(--inno-dur-ui) var(--inno-ease-out),
+		background-color var(--inno-dur-ui) var(--inno-ease-out),
+		color var(--inno-dur-ui) var(--inno-ease-out);
+}
+.inno-home-add-slot:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-home-footer-bg);
+	color: var(--inno-text-muted);
+}
+.inno-home-add-slot:focus-visible {
+	outline: none;
+	border-color: var(--inno-accent);
+	box-shadow: var(--inno-ring);
+}
+.inno-home-add-slot:disabled {
+	cursor: not-allowed;
+	opacity: 0.52;
+}
+
 .inno-home-card {
-	--inno-home-card-content-top: 16px;
+	--inno-home-card-content-top: 14px;
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	min-height: 88px;
+	min-height: 108px;
 	min-width: 0;
 	contain: layout style;
-	border: 1px solid var(--inno-border);
+	border: 1px solid color-mix(in srgb, var(--inno-text) 9%, transparent);
 	border-radius: 12px;
-	background: var(--inno-surface-raised);
-	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 4%, transparent);
+	background: var(--inno-surface);
+	box-shadow:
+		0 1px 1px color-mix(in srgb, var(--inno-text) 2.5%, transparent),
+		0 2px 6px color-mix(in srgb, var(--inno-text) 2%, transparent);
 	user-select: none;
 	-webkit-touch-callout: none;
 	transition:
 		background-color var(--inno-dur-ui) var(--inno-ease-out),
 		border-color var(--inno-dur-ui) var(--inno-ease-out),
-		box-shadow var(--inno-dur-ui) var(--inno-ease-out),
-		transform var(--inno-dur-ui) var(--inno-ease-out);
+		box-shadow var(--inno-dur-ui) var(--inno-ease-out);
 }
 :is([data-window-resizing], [data-window-layout-resizing]) .inno-home-card {
 	transition: none;
@@ -186,8 +252,9 @@
 .inno-home-card:hover {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-surface);
-	box-shadow: 0 4px 12px color-mix(in srgb, var(--inno-text) 6%, transparent);
-	transform: translateY(-1px);
+	box-shadow:
+		0 2px 4px color-mix(in srgb, var(--inno-text) 4%, transparent),
+		0 8px 20px color-mix(in srgb, var(--inno-text) 4.5%, transparent);
 }
 
 .inno-home-card[data-size="wide"] { grid-column: span 2; }
@@ -201,12 +268,20 @@
 }
 
 .inno-home-card[aria-current="true"] {
-	border-color: color-mix(in srgb, var(--inno-accent) 42%, var(--inno-border));
-	background: color-mix(in srgb, var(--inno-accent-soft) 52%, var(--inno-surface));
+	border-color: color-mix(in srgb, var(--inno-accent) 34%, var(--inno-border));
+	background: color-mix(in srgb, var(--inno-accent) 4%, var(--inno-surface));
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 3%, transparent);
+}
+.inno-home-card[aria-current="true"] .inno-home-folder-svg {
+	--inno-home-folder-back: color-mix(in srgb, var(--inno-accent) 72%, var(--inno-text));
+	--inno-home-folder-top: color-mix(in srgb, var(--inno-accent) 42%, #ffffff);
+	--inno-home-folder-bot: color-mix(in srgb, var(--inno-accent) 88%, var(--inno-text));
+	--inno-home-folder-stroke: color-mix(in srgb, var(--inno-accent) 26%, transparent);
 }
 .inno-home-card[aria-current="true"]:hover {
-	border-color: color-mix(in srgb, var(--inno-accent) 58%, var(--inno-border));
-	background: color-mix(in srgb, var(--inno-accent-soft) 68%, var(--inno-surface));
+	border-color: color-mix(in srgb, var(--inno-accent) 48%, var(--inno-border));
+	background: color-mix(in srgb, var(--inno-accent) 5%, var(--inno-surface));
+	box-shadow: 0 4px 14px color-mix(in srgb, var(--inno-text) 5%, transparent);
 }
 
 .inno-home-card-skeleton {
@@ -247,16 +322,13 @@
 	border-radius: 4px;
 }
 
-/* Float cleanly in the top-right corner with soft all-around feathering.
-   Only enable backdrop-filter and feather shadow while visible so idle cards
-   do not keep 6+ permanent GPU blur/shadow layers alive during window resize. */
+/* Float cleanly in the top-right corner without background feathering. */
 .inno-home-card-menu {
 	position: absolute;
 	inset-block-start: 8px;
 	inset-inline-end: 8px;
 	z-index: 1;
 	border-radius: 8px;
-	background: color-mix(in srgb, var(--inno-surface) 88%, transparent);
 	opacity: 0;
 	pointer-events: none;
 	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
@@ -270,15 +342,6 @@
 .inno-home-card-menu:has([aria-expanded="true"]) {
 	opacity: 1;
 	pointer-events: auto;
-	box-shadow: 0 0 10px 6px color-mix(in srgb, var(--inno-surface) 92%, transparent);
-	backdrop-filter: blur(6px);
-}
-.inno-home-card[aria-current="true"]:hover .inno-home-card-menu,
-.inno-home-card[aria-current="true"][data-dragging] .inno-home-card-menu,
-.inno-home-card[aria-current="true"]:has(:focus-visible) .inno-home-card-menu,
-.inno-home-card[aria-current="true"] .inno-home-card-menu:has([aria-expanded="true"]) {
-	background: color-mix(in srgb, var(--inno-accent-soft) 52%, var(--inno-surface));
-	box-shadow: 0 0 10px 6px color-mix(in srgb, var(--inno-accent-soft) 52%, var(--inno-surface));
 }
 @media (hover: none) {
 	.inno-home-card-menu {
@@ -311,10 +374,10 @@
 	align-items: stretch;
 	justify-content: flex-start;
 	flex-direction: column;
-	gap: 6px;
+	gap: 7px;
 	min-width: 0;
 	height: auto;
-	padding: var(--inno-home-card-content-top) 12px 11px;
+	padding: var(--inno-home-card-content-top) 14px 12px;
 	border: 0;
 	border-radius: 11px;
 	background: transparent;
@@ -322,7 +385,7 @@
 	white-space: normal;
 }
 .inno-home-card .inno-home-card-hit.has-session-action {
-	padding-bottom: 4px;
+	padding-bottom: 10px;
 }
 .inno-home-card .inno-home-card-hit:hover:not(:disabled) {
 	background: transparent;
@@ -340,22 +403,18 @@
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 28px;
-	height: 28px;
-	border-radius: 8px;
-	background: var(--inno-surface-muted);
+	width: 20px;
+	height: 20px;
+	background: transparent;
 	color: var(--inno-text-muted);
-	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+	transition: color var(--inno-dur-ui) var(--inno-ease-out);
 }
 .inno-home-card-icon[data-kind="reminder"] {
-	background: color-mix(in srgb, var(--inno-warning) 12%, transparent);
-	color: var(--inno-warning);
+	color: var(--inno-text-muted);
 }
 .inno-home-card[aria-current="true"] .inno-home-card-icon[data-kind="workspace"] {
-	background: var(--inno-accent-soft);
 	color: var(--inno-accent);
 }
-.inno-home-card-icon > svg { stroke-width: 1.75; }
 
 .inno-home-card-name {
 	display: -webkit-box;
@@ -363,14 +422,12 @@
 	-webkit-line-clamp: 2;
 	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
-	line-height: 1.32;
+	letter-spacing: -0.01em;
+	line-height: 1.35;
 	color: var(--inno-text);
 	overflow: hidden;
 	white-space: normal;
 	overflow-wrap: anywhere;
-}
-.inno-home-card[aria-current="true"] .inno-home-card-name {
-	color: var(--inno-accent);
 }
 
 .inno-home-card-details .inno-home-detail-chip > span,
@@ -383,18 +440,17 @@
 .inno-home-card-note {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 1;
+	-webkit-line-clamp: 2;
 	overflow: hidden;
 	overflow-wrap: anywhere;
 	font-size: var(--inno-font-size-body-xs);
 	font-weight: 400;
-	line-height: 1.4;
-	color: var(--inno-text-muted);
+	line-height: 1.48;
+	color: var(--inno-text-subtle);
 }
 
 .inno-home-card-meta,
 .inno-home-card-placeholder {
-	margin-top: auto;
 	font-size: var(--inno-font-size-body-xs);
 	font-weight: 400;
 	line-height: 1.3;
@@ -407,14 +463,15 @@
 	display: flex;
 	flex: none;
 	align-items: center;
-	gap: 5px;
-	width: calc(100% - 12px);
+	gap: 6px;
+	width: 100%;
 	min-width: 0;
-	margin: 0 6px 6px;
-	padding: 4px 6px;
+	margin: 0;
+	padding: 8px 14px;
 	border: 0;
-	border-radius: 7px;
-	background: transparent;
+	border-top: 1px solid var(--inno-home-card-divider);
+	border-radius: 0 0 11px 11px;
+	background: var(--inno-home-footer-bg);
 	color: var(--inno-text-subtle);
 	font-size: var(--inno-font-size-body-xs);
 	font-weight: 400;
@@ -424,12 +481,12 @@
 	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-home-card-session-btn:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
+	background: var(--inno-home-footer-hover);
 	color: var(--inno-text);
 }
 .inno-home-card-session-btn:focus-visible {
 	outline: none;
-	box-shadow: var(--inno-ring);
+	box-shadow: inset 0 0 0 2px var(--inno-accent);
 }
 .inno-home-card-session-btn:disabled {
 	cursor: not-allowed;
@@ -437,7 +494,7 @@
 }
 .inno-home-card-session-btn > svg {
 	flex: none;
-	opacity: 0.72;
+	opacity: 0.62;
 }
 .inno-home-card-session-title {
 	flex: 1;
@@ -450,56 +507,67 @@
 	flex: none;
 	font-size: var(--inno-font-size-micro);
 	font-variant-numeric: tabular-nums;
-	opacity: 0.8;
+	opacity: 0.72;
 	white-space: nowrap;
 }
 .inno-home-session-arrow {
-	opacity: 0;
+	opacity: 0.45;
 	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-home-card-session-btn:hover:not(:disabled) .inno-home-session-arrow,
 .inno-home-card-session-btn:focus-visible .inno-home-session-arrow {
-	opacity: 0.85;
-	transform: translate(1px, -1px);
+	opacity: 0.92;
+	transform: translateX(2px);
 }
 
 .inno-home-card-details {
 	display: flex;
-	flex-direction: column;
-	justify-content: center;
-	align-items: stretch;
-	gap: 5px;
-	margin-block: var(--inno-home-card-content-top) 10px;
-	padding-inline: 10px 12px;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-content: center;
+	align-items: center;
+	gap: 6px;
+	margin-block: 14px;
+	padding-inline: 14px;
 	min-width: 0;
-	border-inline-start: 1px solid var(--inno-border);
+	border-inline-start: 1px solid var(--inno-home-card-divider);
 }
 .inno-home-card-details .inno-home-detail-chip {
 	justify-content: flex-start;
+	max-width: 100%;
 	min-height: 24px;
-	padding: 0 8px;
-	gap: 5px;
+	padding: 0 9px;
+	gap: 4px;
+	border: 1px solid var(--inno-home-chip-border);
 	border-radius: 6px;
-	background: var(--inno-surface-muted);
+	background: var(--inno-home-chip-bg);
 	font-size: var(--inno-font-size-body-xs);
 	font-weight: 400;
 	color: var(--inno-text-muted);
 }
 .inno-home-card-details .inno-home-detail-chip:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface-muted);
 	color: var(--inno-text);
+}
+.inno-home-detail-slash {
+	flex: none;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: var(--inno-font-size-micro);
+	opacity: 0.55;
 }
 .inno-home-detail-icon {
 	flex: none;
-	opacity: 0.7;
+	opacity: 0.65;
 }
 
 .inno-home-board[data-columns="1"] .inno-home-wide { grid-template-columns: minmax(0, 1fr); }
 .inno-home-board[data-columns="1"] .inno-home-card-details {
-	margin: 0 12px 10px;
+	margin: 0 14px 12px;
 	padding-inline: 0;
-	padding-top: 8px;
+	padding-top: 10px;
 	border-inline-start: 0;
-	border-block-start: 1px solid var(--inno-border);
+	border-block-start: 1px solid var(--inno-home-card-divider);
 }
 
 .inno-home-overview-header {
@@ -548,28 +616,32 @@
 	max-height: 85dvh;
 	overflow: hidden;
 	border: 1px solid var(--inno-border);
-	border-radius: 12px;
-	background: var(--inno-surface);
+	border-radius: 16px;
+	background: var(--inno-background);
 	color: var(--inno-text);
 }
 .inno-home-dialog:not([open]) { display: none; }
 .inno-home-dialog-header, .inno-home-dialog-footer { padding: 12px 16px; flex: none; }
 .inno-home-dialog-header { border-bottom: 1px solid var(--inno-border); }
 .inno-home-dialog-footer { border-top: 1px solid var(--inno-border); justify-content: flex-end; flex-wrap: wrap; }
-.inno-home-dialog-form { display: flex; flex-direction: column; min-height: 0; }
+.inno-home-dialog-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .inno-home-dialog-body { display: grid; align-content: start; min-height: 0; gap: 16px; padding: 16px; overflow-y: auto; }
 .inno-home-loading { min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
-/* WorkspaceConfigurationDialog */
+/* WorkspaceConfigurationDialog — fixed height prevents frame jump when toggling Describe / Manual */
 .inno-ws-dialog {
-	width: min(600px, calc(100vw - 24px));
+	width: min(600px, calc(100vw - 32px));
+	height: min(620px, calc(100dvh - 48px));
+	border-radius: 16px;
+	background: var(--inno-background);
 	box-shadow: var(--inno-shadow-panel);
 }
 
 .inno-ws-dialog-header {
-	padding: 14px 20px;
+	padding: 20px 24px 10px;
 	gap: 12px;
+	border-bottom: none;
 	flex-wrap: wrap;
 }
 
@@ -617,8 +689,9 @@
 .inno-ws-dialog-body {
 	display: flex;
 	flex-direction: column;
+	flex: 1;
 	gap: 20px;
-	padding: 20px;
+	padding: 12px 24px 16px;
 	min-width: 0;
 	min-height: 0;
 	overflow-y: auto;
@@ -628,9 +701,10 @@
 }
 
 .inno-ws-dialog-footer {
-	padding: 12px 20px;
+	padding: 12px 24px 20px;
 	justify-content: space-between;
-	background: var(--inno-surface-raised);
+	border-top: none;
+	background: transparent;
 }
 
 .inno-ws-dialog-footer-left,
@@ -1103,38 +1177,122 @@
 
 /* Add Card Picker Dialog */
 .inno-home-picker-dialog {
-	width: min(460px, calc(100vw - 24px));
+	width: min(468px, calc(100vw - 24px));
+	border-color: color-mix(in srgb, var(--inno-text) 10%, transparent);
+	border-radius: 14px;
+	box-shadow: var(--inno-shadow-panel);
+}
+
+.inno-home-picker-top {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px 16px 14px;
+	border-bottom: 1px solid color-mix(in srgb, var(--inno-border) 78%, transparent);
+}
+
+.inno-home-picker-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 }
 
 .inno-home-picker-search {
 	flex: none;
-	padding: 12px 16px;
-	border-bottom: 1px solid var(--inno-border);
+}
+
+.inno-home-picker-search .inno-home-picker-search-input {
+	height: 36px;
+	border-color: transparent;
+	border-radius: 9px;
+	background: color-mix(in srgb, var(--inno-surface-muted) 82%, transparent);
+	font-size: var(--inno-font-size-caption);
+}
+.inno-home-picker-search .inno-home-picker-search-input:hover:not(:disabled) {
+	border-color: color-mix(in srgb, var(--inno-border-strong) 62%, transparent);
+}
+.inno-home-picker-search .inno-home-picker-search-input:focus {
+	border-color: color-mix(in srgb, var(--inno-border-strong) 88%, transparent);
+	background: color-mix(in srgb, var(--inno-surface-muted) 64%, var(--inno-surface));
+}
+
+.inno-home-picker-clear {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 6px;
+	margin-block: auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-home-picker-clear:hover {
+	background: color-mix(in srgb, var(--inno-text) 8%, transparent);
+	color: var(--inno-text);
 }
 
 .inno-home-picker-list {
-	flex: 1;
+	flex: 1 1 auto;
 	min-height: 160px;
-	max-height: 360px;
+	max-height: min(460px, 60dvh);
 	overflow-y: auto;
-	padding: 8px;
+	overflow-anchor: none;
+	overscroll-behavior: contain;
+	padding: 10px 10px 12px;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+}
+.inno-home-picker-list::-webkit-scrollbar {
+	width: 8px;
+}
+.inno-home-picker-list::-webkit-scrollbar-track {
+	background: transparent;
+}
+.inno-home-picker-list::-webkit-scrollbar-thumb {
+	border: 2px solid transparent;
+	border-radius: 999px;
+	background: var(--inno-scrollbar-thumb);
+	background-clip: padding-box;
+}
+.inno-home-picker-list:hover::-webkit-scrollbar-thumb {
+	background: var(--inno-scrollbar-thumb-hover);
+	background-clip: padding-box;
 }
 
 .inno-home-picker-group {
+	flex: none;
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 4px;
 }
 
 .inno-home-picker-group-label {
-	padding: 4px 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px 10px 4px;
 	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 	letter-spacing: 0.02em;
 	color: var(--inno-text-subtle);
+}
+
+.inno-home-picker-group-count {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.72;
 }
 
 .inno-home-picker-items {
@@ -1149,10 +1307,17 @@
 	justify-content: flex-start;
 	gap: 10px;
 	width: 100%;
-	min-height: 38px;
+	min-height: 40px;
 	padding: 6px 10px;
-	border-radius: 8px;
+	border-radius: 9px;
 	text-align: start;
+}
+.inno-home-picker-item[data-added]:disabled {
+	opacity: 1;
+	cursor: default;
+}
+.inno-home-picker-item[data-added] .inno-home-picker-label {
+	color: var(--inno-text-muted);
 }
 
 .inno-home-picker-icon {
@@ -1160,25 +1325,40 @@
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 24px;
-	height: 24px;
-	border-radius: 6px;
-	background: var(--inno-surface-muted);
+	width: 22px;
+	height: 22px;
+	background: transparent;
 	color: var(--inno-text-muted);
 }
 .inno-home-picker-icon[data-kind="reminder"] {
-	background: color-mix(in srgb, var(--inno-warning) 12%, transparent);
-	color: var(--inno-warning);
+	color: var(--inno-text-muted);
+}
+
+.inno-home-picker-copy {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
 }
 
 .inno-home-picker-label {
-	flex: 1;
-	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: var(--inno-font-size-caption);
+	font-weight: 500;
+	line-height: 1.3;
 	color: var(--inno-text);
+}
+
+.inno-home-picker-meta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.3;
+	color: var(--inno-text-subtle);
 }
 
 .inno-home-picker-badge {
@@ -1186,11 +1366,13 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	padding: 2px 8px;
-	border-radius: 999px;
-	background: var(--inno-surface-muted);
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 7px;
+	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-micro);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 400;
 }
 
 .inno-home-picker-add {
@@ -1198,23 +1380,48 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
+	height: 26px;
+	padding: 0 10px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: var(--inno-surface-muted);
 	font-size: var(--inno-font-size-body-xs);
-	color: var(--inno-accent);
-	opacity: 0;
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+	font-weight: 500;
+	color: var(--inno-text);
+	transition:
+		border-color var(--inno-dur-fast) var(--inno-ease-out),
+		background-color var(--inno-dur-fast) var(--inno-ease-out),
+		color var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-home-picker-item:hover:not(:disabled) .inno-home-picker-add,
 .inno-home-picker-item:focus-visible:not(:disabled) .inno-home-picker-add {
-	opacity: 1;
+	border-color: color-mix(in srgb, var(--inno-accent) 32%, transparent);
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
 }
 
 .inno-home-picker-empty {
-	padding: 28px 16px;
+	padding: 36px 16px;
 	text-align: center;
 }
 
 .inno-home-picker-footer {
-	justify-content: flex-end;
+	justify-content: space-between;
+	padding: 11px 16px;
+	border-top-color: color-mix(in srgb, var(--inno-border) 78%, transparent);
+	background: color-mix(in srgb, var(--inno-surface-muted) 38%, var(--inno-surface));
+}
+:root[data-theme="dark"] .inno-home-picker-footer,
+[data-theme="dark"] .inno-home-picker-footer {
+	background: color-mix(in srgb, var(--inno-background) 38%, var(--inno-surface));
+}
+
+.inno-home-picker-footer-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-subtle);
 }
 
 /* Anchor the welcome greeting and composer at a balanced lower position based on
@@ -1256,7 +1463,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.inno-home-card-menu { transition: none; }
+	.inno-home-card-menu,
+	.inno-home-session-arrow { transition: none; }
+	.inno-home-card-session-btn:hover:not(:disabled) .inno-home-session-arrow,
+	.inno-home-card-session-btn:focus-visible .inno-home-session-arrow { transform: none; }
 	.inno-home-card,
 	.inno-home-card:hover {
 		transition: none;

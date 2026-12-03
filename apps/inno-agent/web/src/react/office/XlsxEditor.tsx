@@ -1,5 +1,6 @@
 /** Inline XLSX editing with IronCalc (Rust/WASM engine + React workbook UI). */
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { darkThemeVariables, init as initWorkbookWasm, IronCalc } from "@ironcalc/workbook";
 import "@ironcalc/workbook/style.css";
 import initXlsxWasm, { Model as XlsxModel } from "@ironcalc/wasm-xlsx";
@@ -20,6 +21,9 @@ function ensureIronCalcReady(): Promise<void> {
 }
 
 const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(function XlsxEditor({ file, onReadyChange, onInteract }, ref) {
+	const { t } = useTranslation();
+	const tRef = useRef(t);
+	tRef.current = t;
 	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const modelRef = useRef<XlsxModel | null>(null);
@@ -41,12 +45,12 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 
 		void (async () => {
 			try {
-				if (!file.url) throw new Error("Workbook URL is missing");
+				if (!file.url) throw new Error(tRef.current("officeEditor.workbookUrlMissing", "表格地址缺失"));
 				const [res] = await Promise.all([
 					fetch(file.url, { signal: abort.signal }),
 					ensureIronCalcReady(),
 				]);
-				if (!res.ok) throw new Error(`Failed to load workbook (${res.status})`);
+				if (!res.ok) throw new Error(`${tRef.current("officeEditor.workbookLoadFailed", "表格加载失败")} (${res.status})`);
 				const buf = await res.arrayBuffer();
 				if (cancelled) return;
 				const bytes = new Uint8Array(buf);
@@ -91,11 +95,11 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 
 	useImperativeHandle(ref, () => ({
 		getSourceBytes: () => {
-			if (!sourceRef.current) throw new Error("No original workbook");
+			if (!sourceRef.current) throw new Error(tRef.current("officeEditor.noSourceWorkbook", "未加载原始表格"));
 			return sourceRef.current;
 		},
 		exportBytes: async () => {
-			if (!modelRef.current) throw new Error("Editor is not ready");
+			if (!modelRef.current) throw new Error(tRef.current("officeEditor.notReady", "编辑器尚未就绪"));
 			return modelRef.current.toXlsx();
 		},
 	}), []);

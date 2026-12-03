@@ -1,5 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appStore } from "../../stores/app-store.js";
+import { pluginsStore } from "../../stores/plugins-store.js";
+import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import DocxPreview from "./DocxPreview.js";
@@ -80,9 +83,37 @@ const previewUrl = "/api/workspace/word-preview?path=report.docx&v=version1";
 const pdfResponse = () => ({ ok: true, json: async () => ({ url: previewUrl, size: 123 }) });
 const rawDocxResponse = () => ({ ok: true, arrayBuffer: async () => new Uint8Array([80, 75, 3, 4]).buffer });
 
+function setOfficePluginStatus(status: "available" | "missing") {
+	pluginsStore.hasLoaded = true;
+	pluginsStore.isLoading = false;
+	pluginsStore.officeInstallProgress = null;
+	pluginsStore.pendingFocusPluginId = null;
+	pluginsStore.pendingAutoInstallOffice = false;
+	pluginsStore.plugins = [
+		{
+			id: "office-engine",
+			category: "office",
+			enabled: status === "available",
+			builtin: true,
+			restartRequired: false,
+			tools: [],
+			source: { author: "LibreOffice", project: "LibreOffice", license: "MPL-2.0", url: "" },
+			config: {
+				officeEngine: {
+					status,
+					source: status === "available" ? "managed" : "none",
+					platform: "darwin",
+				},
+			},
+		} as unknown as PluginDescriptor,
+	];
+}
+
 beforeEach(() => {
 	mockInstances.length = 0;
 	nextLoadImpl = null;
+	appStore.setPage("chat", "none");
+	setOfficePluginStatus("available");
 	vi.stubGlobal("fetch", vi.fn((url: string) => {
 		if (String(url).includes("/api/workspace/raw")) return Promise.resolve(rawDocxResponse());
 		return Promise.resolve(pdfResponse());
@@ -122,11 +153,24 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 	it("allows switching a .docx to LibreOffice PDF view and back to fast preview", async () => {
 		render(<DocxPreview file={docxFile} />);
 		await waitFor(() => expect(screen.getByText("/ 5")).toBeTruthy());
-		fireEvent.click(screen.getByRole("button", { name: "preview.wordSwitchToPdf" }));
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordSwitchToPdf" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
 		await waitFor(() => expect(screen.getByTitle(docxFile.name).getAttribute("data-url")).toBe(previewUrl));
 		expect(fetch).toHaveBeenCalledWith(`${docxFile.previewUrl}&metadata=1`, expect.objectContaining({ cache: "no-store" }));
-		fireEvent.click(screen.getByRole("button", { name: "preview.wordSwitchToFast" }));
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordSwitchToFast" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordFastView/ }));
 		await waitFor(() => expect(mockInstances).toHaveLength(2));
+	});
+
+	it("navigates to Plugins and queues LibreOffice auto-install when missing", async () => {
+		setOfficePluginStatus("missing");
+		render(<DocxPreview file={docxFile} />);
+		await waitFor(() => expect(screen.getByText("/ 5")).toBeTruthy());
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordSwitchToPdf" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
+		expect(appStore.page).toBe("plugins");
+		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
+		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
 	});
 
 	it("shows retry and PDF fallback when .docx Canvas rendering fails", async () => {
@@ -144,11 +188,16 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		expect(mockInstances).toHaveLength(0);
 	});
 
-	it.each(["light", "dark"])("shows actionable LibreOffice engine errors for legacy .doc in %s mode", async (theme) => {
+	it.each(["light", "dark"])("shows actionable LibreOffice engine errors and install action for legacy .doc in %s mode", async (theme) => {
 		document.documentElement.dataset.theme = theme;
+		setOfficePluginStatus("missing");
 		vi.mocked(fetch).mockResolvedValueOnce({ ok: false, json: async () => ({ code: "WORD_ENGINE_UNAVAILABLE" }) } as Response);
 		render(<DocxPreview file={legacyDocFile} />);
 		expect((await screen.findByRole("alert")).textContent).toContain("preview.wordEngineMissing");
+		fireEvent.click(screen.getByRole("button", { name: /preview.wordInstallEngine/ }));
+		expect(appStore.page).toBe("plugins");
+		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
+		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: /preview.wordRetry/ }));
 		await screen.findByTitle(legacyDocFile.name);
 	});

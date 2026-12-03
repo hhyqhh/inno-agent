@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
 import type { JobRunRecord } from "../../types/jobs.js";
 import { JobRunHistorySkeleton } from "../ui/index.js";
@@ -30,6 +31,7 @@ function formatDuration(ms?: number): string {
 }
 
 export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
+	const { t } = useTranslation();
 	const [selectedRun, setSelectedRun] = useState<JobRunRecord | null>(null);
 
 	if (isLoading && runs.length === 0) {
@@ -39,7 +41,7 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 	if (runs.length === 0) {
 		return (
 			<div className="rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-12 text-center text-xs text-[var(--inno-text-subtle)]">
-				还没有执行记录
+				{t("jobs.runs.empty", "还没有执行记录")}
 			</div>
 		);
 	}
@@ -56,13 +58,17 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 								? "bg-[var(--inno-accent)]"
 								: "bg-[var(--inno-text-subtle)]";
 					const statusLabel = run.status === "success"
-						? "成功"
+						? t("jobs.runs.statusSuccess", "成功")
 						: run.status === "error"
-							? "失败"
+							? t("jobs.runs.statusError", "失败")
 							: run.status === "running"
-								? "运行中"
-								: "已跳过";
-					const triggerLabel = run.trigger === "manual" ? "手动" : run.trigger === "api" ? "API" : "定时";
+								? t("jobs.runs.statusRunning", "运行中")
+								: t("jobs.runs.statusSkipped", "已跳过");
+					const triggerLabel = run.trigger === "manual"
+						? t("jobs.runs.triggerManual", "手动")
+						: run.trigger === "api"
+							? "API"
+							: t("jobs.runs.triggerScheduled", "定时");
 					const detail = run.error || run.outputPreview;
 
 					return (

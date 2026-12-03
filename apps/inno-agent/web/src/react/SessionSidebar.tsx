@@ -53,7 +53,7 @@ import {
 } from "lucide-react";
 import { appStore, type AppPage } from "../stores/app-store.js";
 import { prefetchPage } from "./page-prefetch.js";
-import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth, WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
+import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth, WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
@@ -383,7 +383,19 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		});
 		if (!containsPointer) preview.schedulePointerClose();
 	}, [onResizingChange, preview.schedulePointerClose]);
-	const resizeSidebar = useCallback((width: number) => appStore.setSidebarWidth(width), []);
+	// Drive transient sidebar drag widths directly via the layout root's CSS
+	// variable (matching WorkspacePanel) instead of calling appStore.setSidebarWidth
+	// every rAF frame, which wrote localStorage synchronously and re-rendered the
+	// entire App/ChatCenter tree at 60fps. Commit to appStore once on release.
+	const previewSidebarWidth = useCallback((width: number) => {
+		const layoutEl = (desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout");
+		if (layoutEl) {
+			layoutEl.style.setProperty("--sidebar-content-w", `min(${width}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`);
+		}
+	}, []);
+	const commitSidebarWidth = useCallback((width: number) => {
+		appStore.setSidebarWidth(width);
+	}, []);
 	const handleExpandAnimationEnd = useCallback(() => {
 		if (expandTimerRef.current !== null) {
 			window.clearTimeout(expandTimerRef.current);
@@ -1533,7 +1545,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex items-center gap-2 min-w-0">
 						{!workbenchSidebar ? (
-							<div className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[10px] font-semibold text-[var(--inno-text)] shadow-sm">
+							<div className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[length:var(--inno-font-size-2xs)] font-semibold text-[var(--inno-text)] shadow-sm">
 								IA
 							</div>
 						) : null}
@@ -1919,7 +1931,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 							value={layout.sidebarWidth}
 							min={DESKTOP_SIDEBAR_MIN_WIDTH}
 							max={maximumChatSidebarWidth}
-							onValueChange={resizeSidebar}
+							onValueChange={previewSidebarWidth}
+							onValueCommit={commitSidebarWidth}
 							onResizeStart={startSidebarResize}
 							onResizeEnd={finishSidebarResize}
 							aria-label={t("sidebar.resize")}
@@ -1957,7 +1970,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 								value={layout.sidebarWidth}
 								min={DESKTOP_SIDEBAR_MIN_WIDTH}
 								max={maximumNotebookSidebarWidth}
-								onValueChange={resizeSidebar}
+								onValueChange={previewSidebarWidth}
+								onValueCommit={commitSidebarWidth}
 								onResizeStart={startSidebarResize}
 								onResizeEnd={finishSidebarResize}
 								aria-label={t("sidebar.resize")}

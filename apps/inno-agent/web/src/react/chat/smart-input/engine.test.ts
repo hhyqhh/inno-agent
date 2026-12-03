@@ -894,4 +894,91 @@ describe("SmartInputEngine token editing", () => {
 			hitLayer.remove();
 		}
 	});
+
+	it("reuses a single text node on plain-text typing and skips mirror rebuild on collapsed caret moves", () => {
+		const { engine, textarea, mirror, hitLayer } = makeEngine("hello world");
+		try {
+			engine.attach();
+			const initialNode = mirror.firstChild;
+			expect(initialNode?.nodeType).toBe(Node.TEXT_NODE);
+			expect(initialNode?.textContent).toBe("hello world\n");
+			expect(hitLayer.childElementCount).toBe(0);
+
+			// Plain-text update reuses the same Text node without rebuilding DOM.
+			textarea.value = "hello world!";
+			engine.syncNow();
+			expect(mirror.firstChild).toBe(initialNode);
+			expect(initialNode?.textContent).toBe("hello world!\n");
+
+			// Moving a collapsed caret (no active selection) must not touch mirror DOM.
+			const replaceSpy = vi.spyOn(mirror, "replaceChildren");
+			textarea.focus();
+			textarea.setSelectionRange(2, 2);
+			document.dispatchEvent(new Event("selectionchange"));
+			textarea.setSelectionRange(5, 5);
+			document.dispatchEvent(new Event("selectionchange"));
+			expect(replaceSpy).not.toHaveBeenCalled();
+			expect(mirror.firstChild).toBe(initialNode);
+			replaceSpy.mockRestore();
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("defers keyword analysis, hit-layer rebuilds, and onChange callbacks during IME composition", () => {
+		const onChange = vi.fn();
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		document.body.append(textarea, mirror, hitLayer);
+		const engine = new SmartInputEngine({
+			textarea,
+			mirror,
+			hitLayer,
+			labels: () => ({ kwHitTitle: "" }),
+			data: {
+				getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: false }),
+				getRules: () => [makeRule("pdf")],
+				takeAttachment: () => undefined,
+				returnAttachment: () => undefined,
+			},
+			callbacks: {
+				onChange,
+				onSlotsSnapshot: () => undefined,
+				onOpenStatusPanel: () => undefined,
+				onOpenFillMenu: () => undefined,
+				onBubbleContextMenu: () => undefined,
+				onWorkspaceHighlight: () => undefined,
+			},
+		});
+		try {
+			engine.attach();
+			onChange.mockClear();
+
+			textarea.dispatchEvent(new Event("compositionstart"));
+			textarea.value = "cha'kan'pdf";
+			const composingInput = new Event("input");
+			Object.defineProperty(composingInput, "isComposing", { value: true });
+			textarea.dispatchEvent(composingInput);
+
+			// Mirror reflects live pinyin text, but keyword hit-layer and React onChange wait for compositionend.
+			expect(mirror.textContent).toBe("cha'kan'pdf\n");
+			expect(hitLayer.querySelector(".inno-smart-kw-hit")).toBeNull();
+			expect(onChange).not.toHaveBeenCalled();
+
+			textarea.value = "查看pdf";
+			textarea.dispatchEvent(new Event("compositionend"));
+			expect(mirror.querySelector(".inno-smart-kw")).not.toBeNull();
+			expect(hitLayer.querySelector(".inno-smart-kw-hit")).not.toBeNull();
+			expect(onChange).toHaveBeenCalledTimes(1);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
 });

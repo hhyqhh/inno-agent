@@ -206,6 +206,68 @@ describe("chat welcome shortcuts", () => {
 		expect(screen.getByRole("button", { name: "interactive-webpage" })).toBeTruthy();
 	});
 
+	it("renders the crafted folder icon, spans the session footer across wide cards, and balances partial rows with an add-card slot", () => {
+		sessionsStore.sessions = [
+			{
+				id: "s-wide",
+				name: "Grade 5 fraction lesson",
+				createdAt: "2026-11-28T07:00:00.000Z",
+				updatedAt: "2026-11-28T07:27:00.000Z",
+				messageCount: 3,
+				preview: "lesson",
+				channels: ["web"],
+			},
+		];
+		homeShortcutsStore.update([
+			{ key: "workspace:ws-wide", size: "wide" },
+		]);
+		const workspaces = [
+			{
+				id: "ws-wide",
+				name: "Math Prep",
+				purpose: "Prepare grade-5 math lesson plans",
+				relPath: "math-prep",
+				createdAt: "2026-11-20T00:00:00.000Z",
+				updatedAt: "2026-11-28T00:00:00.000Z",
+				isTemp: false,
+				skillNames: ["k12-lesson-planning"],
+				sessionIds: ["s-wide"],
+			},
+		];
+
+		const { container } = render(
+			<TooltipProvider delayDuration={0}>
+				<HomeShortcuts workspaces={workspaces} selectedId="ws-wide" onSelect={vi.fn()} onOpenSession={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />
+			</TooltipProvider>,
+		);
+
+		const card = container.querySelector(".inno-home-card");
+		expect(card?.getAttribute("aria-current")).toBe("true");
+		expect(card?.querySelector(".inno-home-folder-svg")).toBeTruthy();
+		expect(card?.querySelector(".inno-home-card-selected-badge")).toBeNull();
+		// Session footer should be a direct child of the card so it spans across both wide columns.
+		const sessionBtn = card?.querySelector(":scope > .inno-home-card-session-btn");
+		expect(sessionBtn).toBeTruthy();
+
+		// 1 wide card occupies 2 of 3 columns -> trailing add-card slot appears and opens the picker.
+		const addSlot = container.querySelector<HTMLButtonElement>(".inno-home-add-slot");
+		expect(addSlot).toBeTruthy();
+		fireEvent.click(addSlot!);
+		const dialog = screen.getByRole("dialog", { name: "home.addCard" });
+		expect(dialog).toBeTruthy();
+		// Search input uses data-autofocus so native showModal() focuses it directly without scrolling the list.
+		expect(within(dialog).getByPlaceholderText("home.searchCards").hasAttribute("data-autofocus")).toBe(true);
+		expect(within(dialog).getByText("Prepare grade-5 math lesson plans")).toBeTruthy();
+	});
+
+	it("defines folder icon gradient tokens directly on .inno-home-folder-svg for portaled dialogs", async () => {
+		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const folderSvg = homeCss.match(/\.inno-home-folder-svg\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(folderSvg).toContain("--inno-home-folder-top:");
+		expect(folderSvg).toContain("--inno-home-folder-bot:");
+		expect(folderSvg).toContain("--inno-home-folder-back:");
+	});
+
 	it("lets wrapped workspace content and the recent session contribute to the card height", async () => {
 		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
 		const board = homeCss.match(/\.inno-home-board\s*\{([^}]*)\}/)?.[1];
@@ -244,7 +306,7 @@ describe("chat welcome shortcuts", () => {
 		expect(viewport).toBeTruthy();
 		expect(viewport?.className).toContain("overflow-hidden");
 		expect(viewport?.className).not.toContain("overflow-y-auto");
-		expect(viewport?.querySelector(".inno-home-board.inno-scroll-bottom-fade")).toBeTruthy();
+		expect(viewport?.querySelector(".inno-home-board.inno-scroll-edge-fade")).toBeTruthy();
 
 		const { readAppCss } = await import("../../read-app-css.test-helper.js");
 		const appCss = await readAppCss();

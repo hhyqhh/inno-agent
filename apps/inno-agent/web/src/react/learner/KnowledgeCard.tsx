@@ -109,7 +109,7 @@ export function KnowledgeCard({
 		return (
 			<section
 				data-learner-section="knowledge"
-				className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--inno-border)] bg-[var(--inno-surface)] px-6 py-12 text-center"
+				className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--inno-border)] bg-[var(--inno-surface)] px-6 py-12 text-center"
 			>
 				<p className="text-sm font-medium text-[var(--inno-text)]">{t("profile.knowledge.empty")}</p>
 				<p className="max-w-sm text-xs text-[var(--inno-text-subtle)]">
@@ -187,7 +187,7 @@ export function KnowledgeCard({
 			) : null}
 
 			{/* Unified Split-Pane Workbench: fixed desktop height prevents layout jump when filtering or switching concepts */}
-			<div className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:h-[460px] lg:grid-cols-12">
+			<div className="grid grid-cols-1 overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:h-[460px] lg:grid-cols-12">
 				{/* Left 5-col: Concept index */}
 				<div className="flex min-h-0 flex-col border-b border-[var(--inno-border)] lg:col-span-5 lg:border-b-0 lg:border-r">
 					<div className="shrink-0 space-y-2.5 border-b border-[var(--inno-border)] p-3.5">

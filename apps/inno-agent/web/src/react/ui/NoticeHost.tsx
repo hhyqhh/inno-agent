@@ -505,13 +505,21 @@ function isVisibleRegion(el: HTMLElement | null): el is HTMLElement {
 }
 
 function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
-	if (typeof document === "undefined" || scope === "window") return null;
+	if (typeof document === "undefined") return null;
+	const findSettingsDialog = () => {
+		const el = document.querySelector<HTMLElement>(".inno-settings-dialog");
+		return isVisibleRegion(el) ? el : null;
+	};
 	const findWorkspace = () => {
 		const el = document.querySelector<HTMLElement>('#workspace-preview[data-state="open"]');
 		return isVisibleRegion(el) ? el : null;
 	};
 	const findChat = () => {
 		const el = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
+		return isVisibleRegion(el) ? el : null;
+	};
+	const findNotebook = () => {
+		const el = document.querySelector<HTMLElement>(".inno-desktop-notebook-content");
 		return isVisibleRegion(el) ? el : null;
 	};
 	const findBtw = () => {
@@ -526,7 +534,14 @@ function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
 	if (scope === "workspace") return findWorkspace() ?? findChat();
 	if (scope === "btw") return findBtw() ?? findWorkspace() ?? findChat();
 	if (scope === "chat") return findChat();
-	return findFeaturePanel() ?? findChat() ?? findWorkspace();
+	// When the centered settings modal is open, anchor to the full viewport so
+	// notices stay centered over the modal instead of shifting right toward the
+	// underlying chat/workbench region.
+	if (findSettingsDialog()) return null;
+	// Exclude the left navigation rail and session sidebar from global/auto
+	// centering: anchor over the active main content pane (feature page, chat,
+	// notebook, or full-screen workspace preview).
+	return findFeaturePanel() ?? findChat() ?? findNotebook() ?? findWorkspace();
 }
 
 function measureScopeAnchor(scope: NoticeScope): AnchorBox | null {
@@ -578,25 +593,43 @@ function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems
 			setAnchorStyle(null);
 			return;
 		}
+		let rafId: number | null = null;
 		const measure = () => {
-			setAnchorStyle(measureScopeAnchor(scope));
+			rafId = null;
+			const next = measureScopeAnchor(scope);
+			setAnchorStyle((prev) => (
+				prev === next || (
+					prev !== null && next !== null
+					&& prev.left === next.left
+					&& prev.top === next.top
+					&& prev.maxWidth === next.maxWidth
+				)
+					? prev
+					: next
+			));
+		};
+		const scheduleMeasure = () => {
+			if (typeof window.requestAnimationFrame !== "function") {
+				measure();
+				return;
+			}
+			if (rafId !== null) return;
+			rafId = window.requestAnimationFrame(measure);
 		};
 		measure();
 		// Re-measure on the next frame in case the triggering action also switched
 		// tabs or mounted a toolbar (e.g. "存为笔记" opening a preview file bar).
-		const rafId = typeof window.requestAnimationFrame === "function"
-			? window.requestAnimationFrame(measure)
-			: null;
+		scheduleMeasure();
 		const anchorEl = resolveScopeAnchorElement(scope);
-		const observer = typeof ResizeObserver !== "undefined" && anchorEl ? new ResizeObserver(measure) : null;
+		const observer = typeof ResizeObserver !== "undefined" && anchorEl ? new ResizeObserver(scheduleMeasure) : null;
 		if (observer && anchorEl) observer.observe(anchorEl);
-		window.addEventListener("resize", measure);
+		window.addEventListener("resize", scheduleMeasure);
 		return () => {
 			if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
 				window.cancelAnimationFrame(rafId);
 			}
 			observer?.disconnect();
-			window.removeEventListener("resize", measure);
+			window.removeEventListener("resize", scheduleMeasure);
 		};
 	}, [scope, scopeItems.length]);
 

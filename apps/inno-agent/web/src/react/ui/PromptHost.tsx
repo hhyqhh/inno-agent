@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmCard, PromptButton } from "./ConfirmCard.js";
+import { Dialog } from "./Dialog.js";
 
 export interface PromptConfirmOptions {
 	title?: string;
@@ -175,37 +175,37 @@ export function PromptHost() {
 		(current.kind === "confirm" ? t("common.confirm", "确认") : t("common.ok", "知道了"));
 	const cancelLabel = current.kind === "confirm" ? (current.cancelLabel ?? t("common.cancel", "取消")) : "";
 
-	return createPortal(
-		<div
-			ref={overlayRef}
-			className="inno-modal-backdrop fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4"
-			onClick={() => settleCurrent(false)}
+	// Render via shared <Dialog> (native top-layer showModal) so imperative
+	// prompts always stack above open <Dialog> modals such as AddProviderWizard.
+	return (
+		<Dialog
+			role={current.danger ? "alertdialog" : "dialog"}
+			label={title}
+			className="inno-prompt-dialog"
+			onClose={() => settleCurrent(false)}
 		>
-			<ConfirmCard
-				role={current.danger ? "alertdialog" : "dialog"}
-				ariaModal
-				ariaLabel={title}
-				icon={promptIcon(current)}
-				title={title}
-				description={<span className="whitespace-pre-line">{current.message}</span>}
-				onClick={(event) => event.stopPropagation()}
-				actions={
-					<>
-						{current.kind === "confirm" ? (
-							<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
-								{cancelLabel}
+			<div ref={overlayRef}>
+				<ConfirmCard
+					icon={promptIcon(current)}
+					title={title}
+					description={<span className="whitespace-pre-line">{current.message}</span>}
+					actions={
+						<>
+							{current.kind === "confirm" ? (
+								<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
+									{cancelLabel}
+								</PromptButton>
+							) : null}
+							<PromptButton
+								variant={current.danger ? "danger" : "primary"}
+								onClick={() => settleCurrent(true)}
+							>
+								{confirmLabel}
 							</PromptButton>
-						) : null}
-						<PromptButton
-							variant={current.danger ? "danger" : "primary"}
-							onClick={() => settleCurrent(true)}
-						>
-							{confirmLabel}
-						</PromptButton>
-					</>
-				}
-			/>
-		</div>,
-		document.body,
+						</>
+					}
+				/>
+			</div>
+		</Dialog>
 	);
 }

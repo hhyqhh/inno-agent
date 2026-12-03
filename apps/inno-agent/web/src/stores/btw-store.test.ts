@@ -316,4 +316,51 @@ describe("BtwStore", () => {
 		await store.ask("s1", "   ");
 		expect(mocks.askBtwStream).not.toHaveBeenCalled();
 	});
+
+	it("throttles rapid streaming deltas and preserves historical exchange references", async () => {
+		vi.useFakeTimers();
+		try {
+			mocks.askBtwStream.mockResolvedValueOnce({ answer: "历史回答" });
+			await store.ask("s1", "历史问题");
+			const historical = store.threadFor("s1")[0];
+			const tabId = store.tabsFor("s1")[0].id;
+
+			let emitEvent!: (event: BtwStreamEvent) => void;
+			let resolveStream!: (value: { answer: string }) => void;
+			mocks.askBtwStream.mockImplementationOnce((_s: string, _q: string, _t: unknown[], onEvent: (event: BtwStreamEvent) => void) => {
+				emitEvent = onEvent;
+				return new Promise((resolve) => {
+					resolveStream = resolve;
+				});
+			});
+
+			const req = store.ask("s1", tabId, "新问题");
+			await Promise.resolve();
+
+			let changeCount = 0;
+			const off = store.on("change", () => { changeCount += 1; });
+			mocks.saveBtwState.mockClear();
+
+			emitEvent({ type: "text_delta", delta: "A" });
+			emitEvent({ type: "text_delta", delta: "B" });
+			emitEvent({ type: "text_delta", delta: "C" });
+			expect(store.threadFor("s1")[0]).toBe(historical);
+			expect(store.threadFor("s1")[1].answer).toBe("ABC");
+			// Leading emit fires immediately; subsequent deltas within 40ms coalesce.
+			expect(changeCount).toBe(1);
+
+			// Auto-scroll during streaming updates in place without scheduling persistence.
+			store.setScrollTop("s1", tabId, 240);
+			expect(store.tabFor("s1", tabId)?.scrollTop).toBe(240);
+			vi.advanceTimersByTime(50);
+			expect(changeCount).toBe(2);
+			expect(mocks.saveBtwState).not.toHaveBeenCalled();
+
+			off();
+			resolveStream({ answer: "ABC" });
+			await req;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

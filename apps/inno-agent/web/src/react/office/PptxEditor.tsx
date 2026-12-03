@@ -1,5 +1,6 @@
 /** PPTist bridge with correlated exports and deterministic teardown. */
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 interface PendingExport {
@@ -9,6 +10,9 @@ interface PendingExport {
     timer: ReturnType<typeof setTimeout>;
 }
 const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(function PptxEditor({ file, onReadyChange, onInteract, onSaveRequest }, ref) {
+    const { t } = useTranslation();
+    const tRef = useRef(t);
+    tRef.current = t;
     const iframe = useRef<HTMLIFrameElement>(null);
     const source = useRef<Uint8Array | null>(null);
     const pending = useRef<PendingExport | null>(null);
@@ -24,7 +28,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
         let cancelled = false;
         let importStarted = false;
         const abort = new AbortController();
-        const loadTimer = setTimeout(() => setError("Presentation loading timed out"), 90_000);
+        const loadTimer = setTimeout(() => setError(tRef.current("officeEditor.pptxLoadTimeout", "演示文稿加载超时")), 90_000);
         setLoaded(false);
         callbacks.current.onReadyChange?.(false);
         const onMessage = async (event: MessageEvent) => {
@@ -35,7 +39,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
                 importStarted = true;
                 try {
                     const response = await fetch(file.url ?? "", { signal: abort.signal });
-                    if (!response.ok) throw new Error(`Failed to load presentation (${response.status})`);
+                    if (!response.ok) throw new Error(`${tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败")} (${response.status})`);
                     const buffer = await response.arrayBuffer();
                     if (!cancelled) source.current = new Uint8Array(buffer.slice(0));
                     if (!cancelled) iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
@@ -49,7 +53,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
             if (data.type === "pptist:save-request") callbacks.current.onSaveRequest?.();
             if (data.type === "pptist:change") callbacks.current.onInteract?.();
             if (data.type === "pptist:error") {
-                setError(String(data.error ?? "PPTist failed"));
+                setError(String(data.error ?? tRef.current("officeEditor.pptxFailed", "演示文稿编辑器异常")));
                 const call = pending.current;
                 if (call && call.id === data.requestId) { clearTimeout(call.timer); pending.current = null; call.reject(new Error(String(data.error))); }
             }
@@ -73,11 +77,11 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 
     useImperativeHandle(ref, () => ({
         getSourceBytes: () => {
-            if (!source.current) throw new Error("No original presentation");
+            if (!source.current) throw new Error(tRef.current("officeEditor.noSourcePptx", "未加载原始演示文稿"));
             return source.current;
         },
         exportBytes: async () => {
-            if (!loaded || pending.current) throw new Error("Editor is not ready");
+            if (!loaded || pending.current) throw new Error(tRef.current("officeEditor.notReady", "编辑器尚未就绪"));
             // A request id prevents an export that arrived after its timeout
             // from satisfying a later save with the wrong document bytes.
             const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -85,7 +89,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
                 const timer = setTimeout(() => {
                     if (pending.current?.id !== id) return;
                     pending.current = null;
-                    reject(new Error("Export timed out"));
+                    reject(new Error(tRef.current("officeEditor.exportTimeout", "导出超时")));
                 }, 60_000);
                 pending.current = { id, timer, resolve, reject };
                 iframe.current?.contentWindow?.postMessage({ type: "pptist:export", requestId: id }, origin);

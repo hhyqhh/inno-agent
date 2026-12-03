@@ -188,6 +188,23 @@ export function DropdownMenuOptionItem({ icon, label, className = "", ...props }
 	);
 }
 
+type DropdownMenuSubItemProps = Omit<DropdownMenuSubTriggerProps, "children"> & {
+	icon?: ReactNode;
+	label: ReactNode;
+	value?: ReactNode;
+};
+
+/** Submenu trigger row with optional icon, label, current-value hint, and trailing chevron. */
+export function DropdownMenuSubItem({ icon, label, value, ...props }: DropdownMenuSubItemProps) {
+	return (
+		<DropdownMenuSubTrigger {...props}>
+			{icon ? <span className="inno-ui-menu-item-icon" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-item-label">{label}</span>
+			{value ? <span className="inno-ui-menu-subtrigger-value">{value}</span> : null}
+		</DropdownMenuSubTrigger>
+	);
+}
+
 type DropdownMenuActionItemProps = Omit<DropdownMenuItemProps, "children"> & {
 	icon?: ReactNode;
 	label: ReactNode;

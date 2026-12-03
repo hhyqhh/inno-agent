@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { Dialog, IconButton } from "../ui/index.js";
 import { EVENT_TYPE_LABELS, type ParsedRecord, toneBadgeClass } from "./profile-utils.js";
@@ -9,27 +10,28 @@ export function RecentRecordsDialog({
 	records: ParsedRecord[];
 	onClose: () => void;
 }) {
+	const { t } = useTranslation();
 	return (
 		<Dialog
-			label="最近记录"
+			label={t("profile.recentRecordsDialog.title", "最近记录")}
 			onClose={onClose}
-			className="m-auto w-full max-w-[540px] rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-0 text-[var(--inno-text)] shadow-xl backdrop:bg-black/40"
+			className="m-auto w-[min(540px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
-			<div className="flex items-center justify-between border-b border-[var(--inno-border)] px-5 py-4">
+			<div className="flex items-start justify-between px-6 pb-2 pt-5">
 				<div>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">最近记录</h3>
+					<h3 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">{t("profile.recentRecordsDialog.title", "最近记录")}</h3>
 					<p className="mt-0.5 text-xs text-[var(--inno-text-subtle)]">
-						共 {records.length} 条自动沉淀的学习事件
+						{t("profile.recentRecordsDialog.subtitle", "共 {{count}} 条自动沉淀的学习事件", { count: records.length })}
 					</p>
 				</div>
-				<IconButton aria-label="关闭" size="xs" onClick={onClose}>
+				<IconButton aria-label={t("common.close", "关闭")} size="xs" shape="pill" onClick={onClose}>
 					<X size={16} />
 				</IconButton>
 			</div>
-			<div className="max-h-[62vh] overflow-y-auto px-5 py-3">
+			<div className="max-h-[62vh] overflow-y-auto px-6 pb-5 pt-2">
 				{records.length === 0 ? (
 					<p className="py-10 text-center text-sm text-[var(--inno-text-subtle)]">
-						暂无最近记录
+						{t("profile.recentRecordsDialog.empty", "暂无最近记录")}
 					</p>
 				) : (
 					<ul className="divide-y divide-[var(--inno-border)]">

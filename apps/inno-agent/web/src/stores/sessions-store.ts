@@ -571,23 +571,18 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	}
 
 	async deleteSession(id: string): Promise<void> {
-		const result = await deleteSession(id);
+		await deleteSession(id);
 		this._messageCache.delete(id);
 		this._pendingQuestionCache.delete(id);
 		chatStore.acknowledgeSessionCompletion?.(id);
 		this.sessions = this.sessions.filter((session) => session.id !== id);
 		if (this.currentSessionId === id) {
-			if (result.newActiveId) {
-				await this.openSession(result.newActiveId, { historyMode: "replace" });
-			} else {
-				this.syncSessionUrl(null, "replace");
-				this.showWelcomeFromHistory();
-			}
+			// Return directly to the welcome home page instead of opening a
+			// replacement empty session after deleting the active conversation.
+			this.syncSessionUrl(null, "replace");
+			this.showWelcomeFromHistory();
 		}
 		this.emit("change", undefined);
-		if (result.newActiveId) {
-			void this.refresh();
-		}
 	}
 }
 

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	listSessions: vi.fn(),
 	getSession: vi.fn(),
 	createSession: vi.fn(),
+	deleteSession: vi.fn(),
 	activateSession: vi.fn(),
 	getChatStatus: vi.fn(),
 	preloadMermaidMarkdownRuntime: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock("../api/sessions.js", () => ({
 	createSession: mocks.createSession,
 	activateSession: mocks.activateSession,
 	archiveSession: vi.fn(),
-	deleteSession: vi.fn(),
+	deleteSession: mocks.deleteSession,
 	generateSessionName: vi.fn(),
 	unarchiveSession: vi.fn(),
 	updateSessionName: vi.fn(),
@@ -83,6 +84,7 @@ describe("SessionsStore navigation", () => {
 					pushState: vi.fn((_state, _title, url: URL) => { href = url.toString(); }),
 					replaceState: vi.fn((_state, _title, url: URL) => { href = url.toString(); }),
 				},
+				dispatchEvent: vi.fn(),
 			},
 		});
 		mocks.listSessions.mockResolvedValue([]);
@@ -340,5 +342,25 @@ describe("SessionsStore navigation", () => {
 
 		expect(createdId).toBeNull();
 		expect(store.currentSessionId).toBe("existing.jsonl");
+	});
+
+	it("returns directly to the welcome home page after deleting the active session", async () => {
+		mocks.getSession.mockResolvedValue(session("active.jsonl"));
+		mocks.deleteSession.mockResolvedValue({ id: "active.jsonl", deleted: true, newActiveId: null });
+		const store = new SessionsStoreImpl();
+		store.sessions = [session("active.jsonl"), session("other.jsonl")];
+		await store.openSession("active.jsonl", { historyMode: "replace" });
+		expect(store.currentSessionId).toBe("active.jsonl");
+		expect(store.isWelcomeView).toBe(false);
+
+		await store.deleteSession("active.jsonl");
+
+		expect(mocks.deleteSession).toHaveBeenCalledWith("active.jsonl");
+		expect(store.currentSessionId).toBeNull();
+		expect(store.isWelcomeView).toBe(true);
+		expect(store.sessions.map((s) => s.id)).toEqual(["other.jsonl"]);
+		expect(new URL(window.location.href).searchParams.get("session")).toBeNull();
+		expect(mocks.chatDetach).toHaveBeenCalled();
+		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith([]);
 	});
 });

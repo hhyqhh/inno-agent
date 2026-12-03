@@ -77,7 +77,7 @@ export function BioCard({
 	return (
 		<section
 			data-learner-section="summary"
-			className="space-y-3 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
+			className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 className="text-sm font-semibold text-[var(--inno-text)]">
@@ -226,7 +226,7 @@ export function MisconceptionsCard({
 	return (
 		<section
 			data-learner-section="misconceptions"
-			className="space-y-3 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
+			className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
@@ -406,7 +406,7 @@ export function PreferencesCard({
 	return (
 		<section
 			data-learner-section="preferences"
-			className="space-y-4 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
+			className="space-y-4 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 className="text-sm font-semibold text-[var(--inno-text)]">

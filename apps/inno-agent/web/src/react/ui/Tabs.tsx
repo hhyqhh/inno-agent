@@ -212,7 +212,7 @@ export function SegmentedControl<Value extends string>({
 	items,
 	ariaLabel,
 	variant = "default",
-	shape = "default",
+	shape,
 	size = "default",
 	disabled = false,
 	orientation = "horizontal",
@@ -284,6 +284,8 @@ export function SegmentedControl<Value extends string>({
 		return () => observer.disconnect();
 	}, [variant, orientation, selectedIndex, items.length]);
 
+	const resolvedShape = shape ?? (variant === "default" ? "pill" : "default");
+
 	return (
 		<div
 			ref={groupRef}
@@ -294,7 +296,7 @@ export function SegmentedControl<Value extends string>({
 			data-option-count={visibleItems.length}
 			data-selected-index={selectedIndex}
 			data-has-thumb={thumb ? "true" : undefined}
-			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${shape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${className ? ` ${className}` : ""}`}
+			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${resolvedShape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{thumb ? (
 				<span

@@ -92,7 +92,7 @@ export function SkillDetailModal({
 		<Dialog
 			label={friendlyName}
 			onClose={onClose}
-			className="m-auto w-[min(600px,calc(100vw-32px))] max-h-[82vh] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-soft)] backdrop:bg-black/30"
+			className="m-auto w-[min(600px,calc(100vw-32px))] max-h-[82vh] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
 			<div className="flex max-h-[82vh] flex-col">
 				{/* Header */}
@@ -117,7 +117,7 @@ export function SkillDetailModal({
 					<div className="flex shrink-0 items-center gap-3 pt-0.5">
 						{skill && onToggleEnabled ? (
 							<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
-								<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已禁用")}</span>
+								<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已停用")}</span>
 								<Switch
 									checked={skill.enabled}
 									onChange={onToggleEnabled}

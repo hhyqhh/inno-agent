@@ -65,6 +65,23 @@ const TERMINAL_THEMES: Record<ThemeId, ITheme> = {
 	},
 };
 
+/** Resolve live CSS theme tokens for xterm surface/foreground/cursor so terminal stays synced with themes.css. */
+function resolveTerminalTheme(themeId: ThemeId): ITheme {
+	const base = TERMINAL_THEMES[themeId];
+	if (typeof window === "undefined" || typeof document === "undefined") return base;
+	const styles = getComputedStyle(document.documentElement);
+	const cssBg = styles.getPropertyValue("--inno-workspace-bg").trim() || styles.getPropertyValue("--inno-background").trim();
+	const cssFg = styles.getPropertyValue("--inno-text").trim();
+	const cssAccent = styles.getPropertyValue("--inno-accent").trim();
+	return {
+		...base,
+		background: cssBg || base.background,
+		foreground: cssFg || base.foreground,
+		cursor: cssAccent || base.cursor,
+		cursorAccent: cssBg || base.cursorAccent,
+	};
+}
+
 /**
  * Mounts an xterm.js instance for a specific terminal tab and wires it to
  * terminalStore. Replays the tab's retained output buffer on mount so switching
@@ -86,7 +103,7 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 			cursorWidth: 2,
 			cursorBlink: true,
 			convertEol: true,
-			theme: TERMINAL_THEMES[themeStore.current],
+			theme: resolveTerminalTheme(themeStore.current),
 			scrollback: 5000,
 		});
 		const fit = new FitAddon();
@@ -150,7 +167,7 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 
 		// React to theme switches live.
 		const offTheme = themeStore.on("change", () => {
-			term.options.theme = TERMINAL_THEMES[themeStore.current];
+			term.options.theme = resolveTerminalTheme(themeStore.current);
 		});
 
 		return () => {

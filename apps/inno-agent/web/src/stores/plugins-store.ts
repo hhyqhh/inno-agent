@@ -38,7 +38,36 @@ class PluginsStoreImpl extends EventEmitter<PluginsStoreEvents> {
 	savingIds = new Set<PluginId>();
 	isCheckingOffice = false;
 	officeInstallProgress: LibreOfficeInstallProgress | null = null;
+	pendingFocusPluginId: PluginId | null = null;
+	pendingAutoInstallOffice = false;
 	private unsubscribeInstall: (() => void) | null = null;
+
+	/**
+	 * Queue navigation into the Plugins page focused on `office-engine` and
+	 * automatically kick off the managed LibreOffice install when needed.
+	 */
+	requestOfficeEngineInstall(): void {
+		this.pendingFocusPluginId = "office-engine";
+		this.pendingAutoInstallOffice = true;
+		this.emit("change", undefined);
+	}
+
+	consumePendingNavigation(): { focusPluginId: PluginId | null; autoInstallOffice: boolean } {
+		const result = {
+			focusPluginId: this.pendingFocusPluginId,
+			autoInstallOffice: this.pendingAutoInstallOffice,
+		};
+		if (result.focusPluginId !== null || result.autoInstallOffice) {
+			this.pendingFocusPluginId = null;
+			this.pendingAutoInstallOffice = false;
+		}
+		return result;
+	}
+
+	isOfficeAvailable(): boolean {
+		const officePlugin = (this.plugins ?? []).find((p) => p.id === "office-engine");
+		return officePlugin?.config?.officeEngine?.status === "available";
+	}
 
 	private attachInstallStream(): void {
 		if (this.unsubscribeInstall) return;
@@ -74,10 +103,10 @@ class PluginsStoreImpl extends EventEmitter<PluginsStoreEvents> {
 		this.emit("change", undefined);
 		try {
 			const data = await getPluginsOverview();
-			this.plugins = data.plugins;
-			this.platform = data.platform;
+			this.plugins = Array.isArray(data?.plugins) ? data.plugins : [];
+			this.platform = data?.platform ?? "";
 			this.hasLoaded = true;
-			const officePlugin = data.plugins.find((p) => p.id === "office-engine");
+			const officePlugin = this.plugins.find((p) => p.id === "office-engine");
 			const remoteProgress = officePlugin?.config?.officeInstallProgress ?? null;
 			if (remoteProgress && remoteProgress.stage !== "idle") {
 				this.officeInstallProgress = remoteProgress;

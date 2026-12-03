@@ -343,18 +343,18 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			await workspaceStore.createItem(parentPath, name, "file");
 			await workspaceStore.selectFile(targetPath, undefined, state.workspaceId, { replaceStartTab: true });
 		} catch (err) {
-			pushNotice({ id: "start-create-err", scope: "workspace", tone: "danger", title: "创建失败", description: err instanceof Error ? err.message : undefined, duration: 3200 });
+			pushNotice({ id: "start-create-err", scope: "workspace", tone: "danger", title: t("workspaceStart.createFailed", "创建失败"), description: err instanceof Error ? err.message : undefined, duration: 3200 });
 		}
 	};
 
 	const handleConfirmCreateDir = async () => {
 		const trimmed = newDirName.trim();
 		if (!trimmed) {
-			setCreateDirError("请输入文件夹名称");
+			setCreateDirError(t("workspaceStart.folderNameRequired", "请输入文件夹名称"));
 			return;
 		}
 		if (trimmed.includes("/") || trimmed.includes("\\") || trimmed === "." || trimmed === "..") {
-			setCreateDirError("文件夹名称不能包含斜杠或特殊路径符号");
+			setCreateDirError(t("workspaceStart.folderNameInvalid", "文件夹名称不能包含斜杠或特殊路径符号"));
 			return;
 		}
 		setCreatingDir(true);
@@ -368,9 +368,9 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			setKind("all");
 			setQuery("");
 			setFolderFilter(trimmed);
-			pushNotice({ id: "start-mkdir", scope: "workspace", tone: "success", title: `已创建文件夹 ${trimmed}`, duration: 2400 });
+			pushNotice({ id: "start-mkdir", scope: "workspace", tone: "success", title: t("workspaceStart.folderCreated", "已创建文件夹 {{name}}", { name: trimmed }), duration: 2400 });
 		} catch (err) {
-			setCreateDirError(err instanceof Error ? err.message : "创建失败，请重试");
+			setCreateDirError(err instanceof Error ? err.message : t("workspaceStart.createRetry", "创建失败，请重试"));
 		} finally {
 			setCreatingDir(false);
 		}
@@ -386,11 +386,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				id: "start-upload",
 				scope: "workspace",
 				tone: "success",
-				title: destination ? `已上传 ${list.length} 个文件到 ${destination}/` : `已上传 ${list.length} 个文件`,
+				title: destination
+					? t("workspaceStart.uploadedToDir", "已上传 {{count}} 个文件到 {{dir}}/", { count: list.length, dir: destination })
+					: t("workspaceStart.uploadedCount", "已上传 {{count}} 个文件", { count: list.length }),
 				duration: 2400,
 			});
 		} catch (err) {
-			pushNotice({ id: "start-upload-err", scope: "workspace", tone: "danger", title: "上传失败", description: err instanceof Error ? err.message : undefined, duration: 3200 });
+			pushNotice({ id: "start-upload-err", scope: "workspace", tone: "danger", title: t("workspaceStart.uploadFailed", "上传失败"), description: err instanceof Error ? err.message : undefined, duration: 3200 });
 		}
 	};
 
@@ -405,7 +407,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		const internalPath = event.dataTransfer.getData("application/x-inno-start-file");
 		if (internalPath && targetDir && !internalPath.startsWith(`${targetDir}/`)) {
 			void workspaceStore.moveItem(internalPath, targetDir).then(() => {
-				pushNotice({ id: "start-move", scope: "workspace", tone: "success", title: `已移动到 ${targetDir}/`, duration: 2200 });
+				pushNotice({ id: "start-move", scope: "workspace", tone: "success", title: t("workspaceStart.movedToDir", "已移动到 {{dir}}/", { dir: targetDir }), duration: 2200 });
 			});
 		}
 	};
@@ -546,16 +548,16 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				<div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]/70 backdrop-blur-[1px]">
 					<span className="rounded-lg bg-[var(--inno-surface)] px-4 py-2 text-sm font-medium text-[var(--inno-text)] shadow-sm">
 						{scope === "current" && folderFilter
-							? `松手放入当前文件夹「${folderFilter}/」`
-							: `松手上传到「${workspaceName(state.workspaceId)}」`}
+							? t("workspaceStart.dropIntoFolder", "松手放入当前文件夹「{{folder}}/」", { folder: folderFilter })
+							: t("workspaceStart.dropIntoWorkspace", "松手上传到「{{workspace}}」", { workspace: workspaceName(state.workspaceId) })}
 					</span>
 				</div>
 			) : null}
 
 			{createDirOpen ? (
-				<Dialog scoped label="新建文件夹" onClose={() => { if (!creatingDir) setCreateDirOpen(false); }}>
+				<Dialog scoped label={t("workspaceStart.newFolder", "新建文件夹")} onClose={() => { if (!creatingDir) setCreateDirOpen(false); }}>
 					<form
-						className="flex w-full max-w-[360px] flex-col gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-4 text-[var(--inno-text)] shadow-lg"
+						className="flex w-full max-w-[360px] flex-col gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-4 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 						onSubmit={(event) => {
 							event.preventDefault();
 							void handleConfirmCreateDir();
@@ -563,7 +565,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 					>
 						<div className="flex items-center gap-2 text-sm font-medium">
 							<FolderClosed size={16} className="text-[var(--inno-text-muted)]" aria-hidden="true" />
-							<span>新建文件夹</span>
+							<span>{t("workspaceStart.newFolder", "新建文件夹")}</span>
 						</div>
 						<Input
 							data-autofocus
@@ -572,17 +574,17 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 								setNewDirName(event.target.value);
 								if (createDirError) setCreateDirError("");
 							}}
-							placeholder="输入文件夹名称…"
-							aria-label="文件夹名称"
+							placeholder={t("workspaceStart.folderNamePlaceholder", "输入文件夹名称…")}
+							aria-label={t("workspaceStart.folderNameLabel", "文件夹名称")}
 							disabled={creatingDir}
 						/>
 						{createDirError ? <p role="alert" className="text-xs text-[var(--inno-danger)]">{createDirError}</p> : null}
 						<div className="flex items-center justify-end gap-2 pt-1">
 							<Button type="button" size="sm" variant="secondary" disabled={creatingDir} onClick={() => setCreateDirOpen(false)}>
-								取消
+								{t("common.cancel", "取消")}
 							</Button>
 							<Button type="submit" size="sm" variant="primary" disabled={creatingDir || !newDirName.trim()}>
-								{creatingDir ? "创建中…" : "创建并打开"}
+								{creatingDir ? t("workspaceStart.creating", "创建中…") : t("workspaceStart.createAndOpen", "创建并打开")}
 							</Button>
 						</div>
 					</form>
@@ -598,7 +600,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 								<DropdownMenuTrigger asChild>
 									<button
 										type="button"
-										className="-ml-2 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xl font-semibold tracking-tight text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
+										className="inno-workspace-start-title -ml-2 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 font-semibold tracking-tight text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
 									>
 										<span className="truncate">{workspaceName(state.workspaceId)}</span>
 										<ChevronDown size={18} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />

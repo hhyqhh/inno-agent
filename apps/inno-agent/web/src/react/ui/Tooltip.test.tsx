@@ -83,4 +83,17 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 		act(() => trigger.focus());
 		expect(await screen.findByRole("tooltip")).toBeTruthy();
 	});
+
+	it("does not force synchronous layout on idle pointermove over triggers", () => {
+		render(
+			<Tooltip label="Settings">
+				<button type="button">Settings</button>
+			</Tooltip>,
+		);
+		const trigger = screen.getByRole("button", { name: "Settings" });
+		const rectSpy = vi.spyOn(trigger, "getBoundingClientRect");
+		fireEvent.pointerMove(trigger, { clientX: 10, clientY: 12 });
+		fireEvent.pointerMove(trigger, { clientX: 18, clientY: 20 });
+		expect(rectSpy).not.toHaveBeenCalled();
+	});
 });

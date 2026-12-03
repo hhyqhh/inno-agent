@@ -123,7 +123,7 @@ describe("ConversationMinimap", () => {
 		expect(buttons).toHaveLength(5);
 		// With trackHeight=600, 5 turns span 40px -> firstY=280, last markerY=320.
 		const lastButton = buttons[4]!;
-		expect(lastButton.style.top).toBe("320px");
+		expect(lastButton.style.transform).toContain("translateY(320px)");
 	});
 
 	it("adapts visible turn count to track height instead of capping at 11", async () => {

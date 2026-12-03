@@ -11,6 +11,7 @@ const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const CACHE_BYTES = 256 * 1024 * 1024;
 const CACHE_AGE = 7 * 24 * 60 * 60 * 1000;
 const PIPELINE_VERSION = "word-pdf-v4-grid-metrics";
+const SUPPORTED_EXTENSIONS = new Set([".doc", ".docx", ".ppt", ".pptx"]);
 
 export class WordPreviewError extends Error {
 	constructor(public readonly code: string, public readonly status: number, message: string) { super(message); }
@@ -59,7 +60,7 @@ export class WordPreviewService {
 		const source = await resolveContainedPathAsync(workspaceDir, relativePath);
 		if (!source) throw new WordPreviewError("WORD_FILE_NOT_FOUND", 404, "Workspace file not found.");
 		const extension = extname(source).toLowerCase();
-		if (extension !== ".doc" && extension !== ".docx") throw new WordPreviewError("WORD_FORMAT_UNSUPPORTED", 415, "Only DOC and DOCX previews are supported.");
+		if (!SUPPORTED_EXTENSIONS.has(extension)) throw new WordPreviewError("WORD_FORMAT_UNSUPPORTED", 415, "Only DOC, DOCX, PPT and PPTX previews are supported.");
 		const info = await stat(source, { bigint: true }).catch(() => null);
 		if (!info?.isFile()) throw new WordPreviewError("WORD_FILE_NOT_FOUND", 404, "Workspace file not found.");
 		if (info.size > MAX_WORD_BYTES) throw new WordPreviewError("WORD_PREVIEW_TOO_LARGE", 413, "Word document is too large to preview.");

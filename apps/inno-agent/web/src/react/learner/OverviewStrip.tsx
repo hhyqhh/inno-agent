@@ -53,7 +53,6 @@ export function LearnerKpiStrip({
 		label: string;
 		value: string;
 		sub: string;
-		dotClass: string;
 		tooltip?: string;
 	}[] = [
 		{
@@ -61,7 +60,6 @@ export function LearnerKpiStrip({
 			label: t("profile.kpi.avgProficiency"),
 			value: `${avgMastery}%`,
 			sub: t("profile.kpi.masteredCount", { mastered: masteredCount, total: knowledge.length }),
-			dotClass: "bg-[var(--inno-accent)]",
 			tooltip: t("profile.kpi.avgProficiencyHint"),
 		},
 		{
@@ -69,26 +67,23 @@ export function LearnerKpiStrip({
 			label: t("profile.kpi.dueReview"),
 			value: `${dueCount}`,
 			sub: dueCount > 0 ? t("profile.kpi.dueReviewSub") : t("profile.kpi.dueReviewEmpty"),
-			dotClass: dueCount > 0 ? "bg-[var(--inno-warning)]" : "bg-[var(--inno-border-strong)]",
 		},
 		{
 			id: "misconceptions",
 			label: t("profile.kpi.openPitfalls"),
 			value: `${openMisconceptionsCount}`,
 			sub: openMisconceptionsCount > 0 ? t("profile.kpi.openPitfallsSub") : t("profile.kpi.openPitfallsEmpty"),
-			dotClass: openMisconceptionsCount > 0 ? "bg-[var(--inno-danger)]" : "bg-[var(--inno-border-strong)]",
 		},
 		{
 			id: "goals",
 			label: t("profile.kpi.activeGoals"),
 			value: `${activeGoalsCount}`,
 			sub: goals.length > 0 ? t("profile.kpi.totalGoals", { total: goals.length }) : t("profile.kpi.noGoalsSub"),
-			dotClass: activeGoalsCount > 0 ? "bg-[var(--inno-success)]" : "bg-[var(--inno-border-strong)]",
 		},
 	];
 
 	return (
-		<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+		<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
 			{items.map((item) => (
 				<button
 					key={item.id}
@@ -96,21 +91,18 @@ export function LearnerKpiStrip({
 					onClick={() => onAction?.(item.id)}
 					className="group flex flex-col gap-1.5 px-5 py-4 text-left transition-colors hover:bg-[var(--inno-surface-muted)]/50"
 				>
-					<div className="flex items-center justify-between gap-2">
-						<div className="flex items-center gap-1.5 text-xs font-medium text-[var(--inno-text-muted)]">
-							<span className="truncate">{item.label}</span>
-							{item.tooltip ? (
-								<Tooltip label={item.label} description={item.tooltip}>
-									<span
-										className="inline-flex shrink-0 text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-										onClick={(e) => e.stopPropagation()}
-									>
-										<Info size={12} aria-hidden="true" />
-									</span>
-								</Tooltip>
-							) : null}
-						</div>
-						<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${item.dotClass}`} aria-hidden="true" />
+					<div className="flex items-center gap-1.5 text-xs font-medium text-[var(--inno-text-muted)]">
+						<span className="truncate">{item.label}</span>
+						{item.tooltip ? (
+							<Tooltip label={item.label} description={item.tooltip}>
+								<span
+									className="inline-flex shrink-0 text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+									onClick={(e) => e.stopPropagation()}
+								>
+									<Info size={12} aria-hidden="true" />
+								</span>
+							</Tooltip>
+						) : null}
 					</div>
 					<div className="text-2xl font-semibold leading-none tracking-tight tabular-nums text-[var(--inno-text)]">
 						{item.value}
@@ -156,7 +148,7 @@ export function TodayFocusCard({
 	return (
 		<section
 			data-learner-section="today-focus"
-			className="rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
+			className="rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5"
 		>
 			<div className="mb-3 flex items-baseline justify-between gap-2">
 				<div className="flex items-baseline gap-2">

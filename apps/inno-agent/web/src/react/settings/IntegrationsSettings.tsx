@@ -1,46 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Database, KeyRound, Globe, Search, ChevronDown } from "lucide-react";
 import { settingsStore } from "../../stores/settings-store.js";
 import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.js";
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import { Button, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
-import { SettingsSection, SettingsGroup, SettingsCollapsibleCard, SettingsStatusBadge } from "./primitives.js";
-
-/** Lifted labeled field tile shared across all integration forms. */
-function FieldTile({
-	label,
-	dot,
-	action,
-	children,
-	className = "",
-}: {
-	label: string;
-	dot?: "success" | "neutral";
-	action?: ReactNode;
-	children: ReactNode;
-	className?: string;
-}) {
-	return (
-		<div className={`grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)] ${className}`}>
-			<div className="flex items-center justify-between gap-2">
-				<div className="flex min-w-0 items-center gap-1.5">
-					{dot ? (
-						<span
-							className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-								dot === "success" ? "bg-[var(--inno-success)]" : "bg-[var(--inno-border-strong)]"
-							}`}
-							aria-hidden="true"
-						/>
-					) : null}
-					<span className="truncate text-xs font-medium text-[var(--inno-text-muted)]">{label}</span>
-				</div>
-				{action}
-			</div>
-			{children}
-		</div>
-	);
-}
+import { SettingsSection, SettingsGroup, SettingsCollapsibleCard, SettingsStatusBadge, SettingsFieldTile } from "./primitives.js";
 
 /* ---------- Content Hub (source for skill library + presets) ---------- */
 
@@ -131,43 +96,43 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 				{type === "github" ? (
 					<div className="grid gap-2.5">
 						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-							<FieldTile label={t("settings.contentHub.owner", "所有者 (Owner)")}>
-								<Input size="sm" variant="bare" value={owner} onChange={(e) => { setOwner(e.target.value); setSaved(false); }} placeholder="owner" autoComplete="off" className="text-xs" />
-							</FieldTile>
-							<FieldTile label={t("settings.contentHub.repo", "仓库名 (Repo)")}>
-								<Input size="sm" variant="bare" value={repo} onChange={(e) => { setRepo(e.target.value); setSaved(false); }} placeholder="repo" autoComplete="off" className="text-xs" />
-							</FieldTile>
-							<FieldTile label={t("settings.contentHub.ref", "分支 / Ref")}>
-								<Input size="sm" variant="bare" value={ref} onChange={(e) => { setRef(e.target.value); setSaved(false); }} placeholder="main" autoComplete="off" className="text-xs" />
-							</FieldTile>
+							<SettingsFieldTile label={t("settings.contentHub.owner", "所有者（Owner）")}>
+								<Input size="sm" variant="bare" className="w-full text-xs" value={owner} onChange={(e) => { setOwner(e.target.value); setSaved(false); }} placeholder="owner" autoComplete="off" />
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.contentHub.repo", "仓库名（Repo）")}>
+								<Input size="sm" variant="bare" className="w-full text-xs" value={repo} onChange={(e) => { setRepo(e.target.value); setSaved(false); }} placeholder="repo" autoComplete="off" />
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.contentHub.ref", "分支 / Ref")}>
+								<Input size="sm" variant="bare" className="w-full text-xs" value={ref} onChange={(e) => { setRef(e.target.value); setSaved(false); }} placeholder="main" autoComplete="off" />
+							</SettingsFieldTile>
 						</div>
 						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-							<FieldTile label={t("settings.contentHub.skillsPath", "技能库路径")}>
-								<Input size="sm" variant="bare" value={skillsPath} onChange={(e) => { setSkillsPath(e.target.value); setSaved(false); }} placeholder="skill-library" autoComplete="off" className="text-xs" />
-							</FieldTile>
-							<FieldTile label={t("settings.contentHub.presetsPath", "预设工作区路径")}>
-								<Input size="sm" variant="bare" value={presetsPath} onChange={(e) => { setPresetsPath(e.target.value); setSaved(false); }} placeholder="workspace-templates" autoComplete="off" className="text-xs" />
-							</FieldTile>
+							<SettingsFieldTile label={t("settings.contentHub.skillsPath", "技能库路径")}>
+								<Input size="sm" variant="bare" className="w-full text-xs" value={skillsPath} onChange={(e) => { setSkillsPath(e.target.value); setSaved(false); }} placeholder="skill-library" autoComplete="off" />
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.contentHub.presetsPath", "预设工作区路径")}>
+								<Input size="sm" variant="bare" className="w-full text-xs" value={presetsPath} onChange={(e) => { setPresetsPath(e.target.value); setSaved(false); }} placeholder="workspace-templates" autoComplete="off" />
+							</SettingsFieldTile>
 						</div>
 					</div>
 				) : (
-					<FieldTile label={t("settings.contentHub.baseUrl", "服务地址 (Base URL)")}>
-						<Input size="sm" variant="bare" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setSaved(false); }} placeholder="https://hub.example.com" autoComplete="off" className="text-xs" />
-					</FieldTile>
+					<SettingsFieldTile label={t("settings.contentHub.baseUrl", "接口地址（Base URL）")}>
+						<Input size="sm" variant="bare" className="w-full text-xs" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setSaved(false); }} placeholder="https://hub.example.com" autoComplete="off" />
+					</SettingsFieldTile>
 				)}
 
-				<FieldTile label={t("settings.contentHub.tokenLabel", "访问令牌（可选）")}>
+				<SettingsFieldTile label={t("settings.contentHub.tokenLabel", "访问令牌（可选）")}>
 					<Input
 						size="sm"
 						variant="bare"
+						className="w-full text-xs"
 						type="password"
 						value={token}
 						onChange={(e) => { setToken(e.target.value); setSaved(false); }}
 						placeholder={t("settings.contentHub.tokenPlaceholder", "私有仓库或提高 GitHub API 速率限制") ?? ""}
 						autoComplete="off"
-						className="text-xs"
 					/>
-				</FieldTile>
+				</SettingsFieldTile>
 
 				<div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
 					<Button
@@ -178,7 +143,7 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 						onClick={() => void handleSave()}
 						className="shrink-0"
 					>
-						{saving ? t("common.loading") : saved ? t("settings.github.saved", "已保存") : t("common.save")}
+						{saving ? t("common.saving", "保存中…") : saved ? t("settings.github.saved", "已保存") : t("common.save")}
 					</Button>
 				</div>
 			</div>
@@ -262,37 +227,37 @@ function OcrSettings({ settings }: { settings: InnoSettings }) {
 			open={open}
 			onToggle={() => setOpen((v) => !v)}
 		>
-			<div className="grid gap-3.5">
+			<div className="grid gap-3">
 				<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-					<FieldTile
-						label={t("settings.ocr.tokenLabel", "API Token")}
+					<SettingsFieldTile
+						label={t("settings.ocr.tokenLabel", "访问令牌")}
 						dot={hasExistingToken ? "success" : "neutral"}
 					>
 						<Input
 							size="sm"
 							variant="bare"
+							className="w-full text-xs"
 							type="password"
 							value={token}
 							onChange={(e) => { setToken(e.target.value); setTokenDirty(true); setSaved(false); }}
 							placeholder={hasExistingToken ? maskedToken : (t("settings.ocr.tokenPlaceholder", "Bearer Token") ?? "")}
 							autoComplete="off"
-							className="text-xs"
 						/>
-					</FieldTile>
-					<FieldTile label={t("settings.ocr.modelLabel", "识别模型")}>
+					</SettingsFieldTile>
+					<SettingsFieldTile label={t("settings.ocr.modelLabel", "识别模型")}>
 						<Input
 							size="sm"
 							variant="bare"
+							className="w-full text-xs"
 							value={model}
 							onChange={(e) => { setModel(e.target.value); setSaved(false); }}
 							placeholder={t("settings.ocr.modelPlaceholder", "PaddleOCR-VL-1.6") ?? ""}
 							autoComplete="off"
-							className="text-xs"
 						/>
-					</FieldTile>
+					</SettingsFieldTile>
 				</div>
 
-				<FieldTile label={t("settings.ocr.baseUrlLabel", "接口地址 (Endpoint)")}>
+				<SettingsFieldTile label={t("settings.ocr.baseUrlLabel", "接口地址（Endpoint）")}>
 					<Input
 						size="sm"
 						variant="bare"
@@ -300,9 +265,9 @@ function OcrSettings({ settings }: { settings: InnoSettings }) {
 						onChange={(e) => { setBaseUrl(e.target.value); setSaved(false); }}
 						placeholder={t("settings.ocr.baseUrlPlaceholder", "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs") ?? ""}
 						autoComplete="off"
-						className="font-mono text-xs"
+						className="w-full font-mono text-xs"
 					/>
-				</FieldTile>
+				</SettingsFieldTile>
 
 				<div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
 					{hasExistingToken ? (
@@ -325,7 +290,7 @@ function OcrSettings({ settings }: { settings: InnoSettings }) {
 						onClick={() => void handleSave()}
 						className="shrink-0"
 					>
-						{saving ? t("common.loading") : saved ? t("settings.ocr.saved", "已保存") : t("common.save")}
+						{saving ? t("common.saving", "保存中…") : saved ? t("settings.ocr.saved", "已保存") : t("common.save")}
 					</Button>
 				</div>
 			</div>
@@ -400,36 +365,36 @@ function TavilySettings({ settings }: { settings: InnoSettings }) {
 			open={open}
 			onToggle={() => setOpen((v) => !v)}
 		>
-			<div className="grid gap-3.5">
-				<FieldTile
+			<div className="grid gap-3">
+				<SettingsFieldTile
 					label="Tavily API Key"
 					dot={hasExistingKey ? "success" : "neutral"}
-					action={
-						hasExistingKey ? (
-							<button
-								type="button"
-								disabled={saving}
-								onClick={() => void handleClear()}
-								className="shrink-0 text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-danger)] disabled:opacity-50"
-							>
-								{t("settings.tavily.clear", "清除")}
-							</button>
-						) : null
-					}
 				>
 					<Input
 						size="sm"
 						variant="bare"
+						className="w-full text-xs"
 						type="password"
 						value={apiKey}
 						onChange={(e) => { setApiKey(e.target.value); setKeyDirty(true); setSaved(false); }}
 						placeholder={hasExistingKey ? maskedKey : (t("settings.tavily.placeholder", "tvly-…") ?? "")}
 						autoComplete="off"
-						className="text-xs"
 					/>
-				</FieldTile>
+				</SettingsFieldTile>
 
 				<div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+					{hasExistingKey ? (
+						<Button
+							variant="secondary"
+							size="xs"
+							shape="pill"
+							disabled={saving}
+							onClick={() => void handleClear()}
+							className="shrink-0"
+						>
+							{t("settings.tavily.clear", "清除")}
+						</Button>
+					) : null}
 					<Button
 						variant="primary"
 						size="xs"
@@ -438,7 +403,7 @@ function TavilySettings({ settings }: { settings: InnoSettings }) {
 						onClick={() => void handleSave()}
 						className="shrink-0"
 					>
-						{saving ? t("common.loading") : saved ? t("settings.tavily.saved", "已保存") : t("common.save")}
+						{saving ? t("common.saving", "保存中…") : saved ? t("settings.tavily.saved", "已保存") : t("common.save")}
 					</Button>
 				</div>
 			</div>
@@ -554,9 +519,13 @@ function WebResearchSettings() {
 						>
 							<SelectTrigger className="min-w-44 text-xs" aria-label={t("settings.webResearch.defaultProvider", "默认搜索源")}><SelectValue /></SelectTrigger>
 							<SelectContent>
-								<SelectOption value="auto" label="auto（自动选择）" />
+								<SelectOption value="auto" label={t("settings.webResearch.autoOption", "auto（自动选择）")} />
 								{data.providers.map((p) => (
-									<SelectOption key={p.id} value={p.id} label={`${p.id}${p.configured ? " ✓" : p.kind === "none" ? `（${t("settings.webResearch.keyless", "免配置")}）` : ""}`} />
+									<SelectOption
+										key={p.id}
+										value={p.id}
+										label={p.configured ? `${p.id} ✓` : p.kind === "none" ? t("settings.webResearch.providerKeylessOption", "{{id}}（免配置）", { id: p.id }) : p.id}
+									/>
 								))}
 							</SelectContent>
 						</Select>
@@ -564,34 +533,29 @@ function WebResearchSettings() {
 
 					<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 						{visibleKeyProviders.map((p) => (
-							<div
+							<SettingsFieldTile
 								key={p.id}
-								className="grid gap-1.5 rounded-xl bg-[var(--inno-settings-control-bg)] px-3 py-2.5 shadow-[var(--inno-settings-control-shadow)]"
-							>
-								<div className="flex items-center justify-between gap-2">
-									<div className="flex min-w-0 items-center gap-1.5">
-										<span
-											className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-												p.configured ? "bg-[var(--inno-success)]" : "bg-[var(--inno-border-strong)]"
-											}`}
-											aria-hidden="true"
-										/>
-										<span className="truncate text-xs font-medium capitalize text-[var(--inno-text)]">{p.id}</span>
-									</div>
-									{p.configured ? (
-										<button
-											type="button"
+								label={p.id}
+								dot={p.configured ? "success" : "neutral"}
+								className="[&_span]:capitalize"
+								action={
+									p.configured ? (
+										<Button
+											variant="ghost"
+											size="compact"
 											disabled={saving}
 											onClick={() => void handleClear(p.id)}
-											className="shrink-0 text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-danger)] disabled:opacity-50"
+											className="shrink-0 text-[var(--inno-text-subtle)] hover:text-[var(--inno-danger)]"
 										>
 											{t("settings.webResearch.clear", "清除")}
-										</button>
-									) : null}
-								</div>
+										</Button>
+									) : null
+								}
+							>
 								<Input
 									size="sm"
 									variant="bare"
+									className="w-full text-xs"
 									type={p.kind === "key" ? "password" : "text"}
 									value={draft[p.id] ?? ""}
 									onChange={(e) => {
@@ -600,24 +564,24 @@ function WebResearchSettings() {
 									}}
 									placeholder={p.configured ? p.maskedValue : p.kind === "url" ? "https://searxng.example.com" : "API Key"}
 									autoComplete="off"
-									className="text-xs"
 								/>
-							</div>
+							</SettingsFieldTile>
 						))}
 					</div>
 
 					{orderedKeyProviders.length > 6 ? (
 						<div>
-							<button
-								type="button"
+							<Button
+								variant="ghost"
+								size="xs"
+								shape="pill"
 								onClick={() => setShowAllProviders((v) => !v)}
-								className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-settings-control-bg)] hover:text-[var(--inno-text)]"
 							>
 								<ChevronDown size={13} className={`transition-transform duration-150 ${showAllProviders ? "rotate-180" : ""}`} />
 								{showAllProviders
 									? t("settings.webResearch.showLess", "收起更多搜索源")
 									: t("settings.webResearch.showMore", "展开更多 {{count}} 个搜索源", { count: hiddenCount })}
-							</button>
+							</Button>
 						</div>
 					) : null}
 
@@ -633,7 +597,7 @@ function WebResearchSettings() {
 							onClick={() => void handleSave()}
 							className="shrink-0"
 						>
-							{saving ? t("common.loading") : saved ? t("settings.webResearch.saved", "已保存") : t("common.save")}
+							{saving ? t("common.saving", "保存中…") : saved ? t("settings.webResearch.saved", "已保存") : t("common.save")}
 						</Button>
 					</div>
 				</div>

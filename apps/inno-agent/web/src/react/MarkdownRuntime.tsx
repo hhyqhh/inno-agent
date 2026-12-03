@@ -165,6 +165,11 @@ const MAX_ANIMATED_CONTENT_LENGTH = 24 * 1024;
 // Allow the trailing characters' fadeIn animation (180ms + stagger backlog)
 // to finish naturally after streaming ends instead of snapping to full opacity.
 const STREAM_ANIMATION_SETTLE_MS = 360;
+// Only opt into Streamdown's per-block dir="auto" detection when the content
+// actually contains RTL scripts (Hebrew/Arabic/Syriac/Thaana); otherwise
+// Streamdown runs detectTextDirection across every block on every 25Hz flush
+// and wraps each block in an extra display:contents div.
+const RTL_CHAR_RE = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
 
 function prefersReducedMotion(): boolean {
 	return typeof window !== "undefined"
@@ -230,6 +235,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 		return () => window.clearTimeout(timer);
 	}, [isSettling]);
 	const shouldAnimate = requestedAnimate || isSettling;
+	const hasRtl = useMemo(() => RTL_CHAR_RE.test(content), [content]);
 	return (
 		<Streamdown
 			mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
@@ -237,7 +243,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 			normalizeHtmlIndentation
 			isAnimating={shouldAnimate}
 			animated={shouldAnimate ? STREAMING_ANIMATION : false}
-			dir="auto"
+			dir={hasRtl ? "auto" : undefined}
 			plugins={plugins}
 			remarkPlugins={REMARK_PLUGINS}
 			rehypePlugins={rehypePlugins}

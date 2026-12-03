@@ -215,9 +215,12 @@ export function Tooltip({
 			setOpen(false);
 		},
 		onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
-			pointerPositionRef.current = { x: event.clientX, y: event.clientY };
-			const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-			triggerBoundsRef.current = { left, right, top, bottom };
+			// Avoid forced synchronous layout (getBoundingClientRect) on every
+			// pointermove across all Tooltip triggers; bounds are measured only
+			// when dismissTooltip enters pointer-watch mode.
+			if (suppressUntilPointerMoveRef.current) {
+				pointerPositionRef.current = { x: event.clientX, y: event.clientY };
+			}
 			childProps.onPointerMove?.(event);
 		},
 	} as never);
@@ -244,7 +247,7 @@ export function Tooltip({
 
 	useEffect(() => {
 		if (!open) return;
-		const dismissOnWindowBlur = () => dismissTooltip(true);
+		const dismissOnWindowBlur = () => dismissTooltip(true, undefined, undefined, triggerNodeRef.current ?? undefined);
 		window.addEventListener("blur", dismissOnWindowBlur);
 		return () => window.removeEventListener("blur", dismissOnWindowBlur);
 	}, [open]);

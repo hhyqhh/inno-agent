@@ -47,7 +47,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 				</time>
 			) : null}
 			{completed ? (
-				<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--inno-accent)]">
+				<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none text-[var(--inno-accent)]">
 					<Check size={11} strokeWidth={2.5} aria-hidden="true" />
 					{t(restored ? "question.submitted" : "question.answered")}
 				</span>

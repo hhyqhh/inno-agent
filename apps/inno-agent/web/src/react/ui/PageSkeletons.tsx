@@ -146,7 +146,7 @@ export function PluginsBodySkeleton() {
 									<Skeleton className="h-3 w-5/6" />
 									<Skeleton className="h-3 w-2/5" />
 								</div>
-								<Skeleton className="h-5 w-9 shrink-0 rounded-full" />
+								<Skeleton className="h-7 w-14 shrink-0 rounded-full" />
 							</div>
 						))}
 					</div>
@@ -160,7 +160,7 @@ export function LearnerBodySkeleton() {
 	return (
 		<div className="space-y-5" role="status" aria-busy="true">
 			{/* Unified 4-column KPI strip matching LearnerKpiStrip */}
-			<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+			<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
 				{Array.from({ length: 4 }).map((_, index) => (
 					<div key={index} className="space-y-2.5 p-4">
 						<Skeleton className="h-3 w-16" />

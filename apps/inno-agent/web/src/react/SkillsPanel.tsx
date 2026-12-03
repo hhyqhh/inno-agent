@@ -183,7 +183,7 @@ function SkillFileNode({ node, style, dragHandle }: NodeRendererProps<ArboristNo
 				{nodeIcon(node.data.name, isDir, node.isOpen)}
 			</span>
 			<FileName name={node.data.name} className="min-w-0 flex-1" />
-			{node.isLeaf && <span className="text-[10px] opacity-50">{formatSize(node.data.size)}</span>}
+			{node.isLeaf && <span className="text-[length:var(--inno-font-size-2xs)] opacity-50">{formatSize(node.data.size)}</span>}
 		</div>
 	);
 }
@@ -218,15 +218,15 @@ function SkillFilePane({ skillName, onToggleSidebar, sidebarOpen }: { skillName:
 						</IconButton>
 						<div className="min-w-0">
 							<FileName name={state.file.name} className="text-sm font-medium" />
-							<div className="truncate text-[10px] text-[var(--inno-text-muted)]">{t("files.editing", "Editing")} · {state.file.path}</div>
+							<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">{t("files.editing", "Editing")} · {state.file.path}</div>
 						</div>
 					</div>
 					<div className="flex items-center gap-1.5">
-						<Button variant="primary" size="xs" disabled={state.isSaving} onClick={() => void skillsStore.saveFile()}>
-							<Save size={12} /> {t("common.save", "Save")}
-						</Button>
 						<Button variant="ghost" size="xs" disabled={state.isSaving} onClick={() => skillsStore.cancelEditing()}>
 							<X size={12} /> {t("common.cancel", "Cancel")}
+						</Button>
+						<Button variant="primary" size="xs" disabled={state.isSaving} onClick={() => void skillsStore.saveFile()}>
+							<Save size={12} /> {t("common.save", "Save")}
 						</Button>
 					</div>
 				</div>
@@ -250,7 +250,7 @@ function SkillFilePane({ skillName, onToggleSidebar, sidebarOpen }: { skillName:
 					</IconButton>
 					<div className="min-w-0">
 						{state.file ? <FileName name={state.file.name} className="text-sm font-medium" /> : <div className="text-sm font-medium">{t("preview.noFile", "No file selected")}</div>}
-						<div className="truncate text-[10px] text-[var(--inno-text-muted)]">
+						<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
 							{state.file ? `${state.file.path} · ${formatSize(state.file.size)}` : t("preview.selectFile", "Select a file to preview")}
 						</div>
 					</div>
@@ -352,8 +352,8 @@ function SkillDetail({
 						size="sm"
 						shape="pill"
 						className="shrink-0"
-						aria-label={t("common.back", "返回")}
-						title={t("common.back", "返回")}
+						aria-label={t("skills.backToList", "返回")}
+						title={t("skills.backToList", "返回")}
 						onClick={onBack}
 					>
 						<ChevronLeft size={16} />
@@ -708,7 +708,7 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 					<Dialog
 						label={t("skills.deleteConfirmTitle", "删除技能")}
 						onClose={() => setPendingDeleteName(null)}
-						className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-soft)] backdrop:bg-black/30"
+						className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 					>
 						<h3 className="text-base font-semibold text-[var(--inno-text)]">
 							{t("skills.deleteConfirmTitle", "删除技能")}
@@ -1126,7 +1126,7 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 				<Dialog
 					label={t("skills.deleteConfirmTitle", "删除技能")}
 					onClose={() => setPendingDeleteName(null)}
-					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-soft)] backdrop:bg-black/30"
+					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 				>
 					<h3 className="text-base font-semibold text-[var(--inno-text)]">
 						{t("skills.deleteConfirmTitle", "删除技能")}

@@ -11,6 +11,32 @@
 	mask-image: none;
 }
 
+.inno-scroll-edge-fade {
+	--inno-scroll-fade-size: 24px;
+	--inno-scroll-bottom-fade-size: var(--inno-scroll-fade-size);
+	--inno-scroll-fade-top: 0px;
+	--inno-scroll-fade-bottom: 0px;
+	mask-image: linear-gradient(
+		to bottom,
+		transparent 0,
+		var(--inno-text) var(--inno-scroll-fade-top),
+		var(--inno-text) calc(100% - var(--inno-scroll-fade-bottom)),
+		transparent 100%
+	);
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-top="true"] {
+	--inno-scroll-fade-top: var(--inno-scroll-fade-size);
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-bottom="true"] {
+	--inno-scroll-fade-bottom: var(--inno-scroll-fade-size);
+}
+
+:is([data-window-resizing], [data-window-layout-resizing]) .inno-scroll-edge-fade {
+	mask-image: none;
+}
+
 :root {
 	/* UI typography scale — single source of truth following ZCode's --ui-font-size
 	   pattern. Never mutate html { font-size }; scale interface text strictly via
@@ -33,6 +59,7 @@
 	--inno-line-height-body-lg: calc(var(--inno-ui-font-size) + 14px);
 	--inno-font-weight-regular: 400;
 	--inno-font-weight-medium: 500;
+	--inno-font-weight-semibold: 600;
 	--inno-font-weight-bold: 700;
 
 	/* Route Tailwind's common text utilities through the same scale. */
@@ -46,6 +73,8 @@
 	--text-base--line-height: var(--inno-line-height-body-md);
 	--text-lg: var(--inno-font-size-body-lg);
 	--text-lg--line-height: var(--inno-line-height-body-lg);
+	--text-xl: calc(var(--inno-ui-font-size) + 6px);
+	--text-xl--line-height: calc(var(--inno-ui-font-size) + 14px);
 }
 
 :root[data-ui-scale="compact"] {
@@ -143,7 +172,8 @@
 	color: var(--inno-text);
 	background: var(--inno-background);
 	font-synthesis-weight: none;
-	text-rendering: optimizeLegibility;
+	/* Avoid global optimizeLegibility: forcing HarfBuzz kerning/ligatures on
+	   every text node adds significant layout/shaping cost during streaming. */
 }
 
 * {

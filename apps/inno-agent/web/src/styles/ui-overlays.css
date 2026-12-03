@@ -241,9 +241,26 @@
 	justify-content: flex-start;
 }
 
-.inno-ui-menu-subtrigger-icon {
+.inno-ui-menu-subtrigger[data-state="open"] {
+	background: var(--inno-surface-muted);
+}
+
+.inno-ui-menu-subtrigger-value {
+	flex: 0 0 auto;
 	margin-left: auto;
 	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	white-space: nowrap;
+}
+
+.inno-ui-menu-subtrigger-icon {
+	margin-left: auto;
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+}
+
+.inno-ui-menu-subtrigger-value + .inno-ui-menu-subtrigger-icon {
+	margin-left: 2px;
 }
 
 .inno-ui-menu-item-indicator {
@@ -437,18 +454,26 @@
 }
 
 .inno-ui-searchable-select-option:hover:not([aria-disabled="true"]),
-.inno-ui-searchable-select-option[data-active="true"]:not([aria-disabled="true"]):not([data-selected="true"]) {
+.inno-ui-searchable-select-option[data-active="true"]:not([aria-disabled="true"]) {
 	background: var(--inno-surface-muted);
 }
 
-.inno-ui-searchable-select-action:hover:not(:disabled):not([data-selected="true"]) {
+.inno-ui-searchable-select-action:hover:not(:disabled) {
 	background: var(--inno-surface-muted);
 }
 
+/* Follow design.md: selected choices keep body text color and a neutral check
+   indicator rather than painting a persistent accent background. */
 .inno-ui-searchable-select-option[data-selected="true"],
 .inno-ui-searchable-select-action[data-selected="true"] {
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
+	background: transparent;
+	color: var(--inno-text);
+}
+
+.inno-ui-searchable-select-option[data-selected="true"]:hover:not([aria-disabled="true"]),
+.inno-ui-searchable-select-option[data-selected="true"][data-active="true"]:not([aria-disabled="true"]),
+.inno-ui-searchable-select-action[data-selected="true"]:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
 }
 
 .inno-ui-searchable-select-icon {
@@ -489,7 +514,7 @@
 
 .inno-ui-searchable-select-check {
 	flex: 0 0 auto;
-	color: var(--inno-accent);
+	color: var(--inno-text-muted);
 }
 
 .inno-ui-searchable-select-group-label {
@@ -946,24 +971,25 @@ dialog.inno-dialog.inno-search-overlay[open],
 
 /* Keep inputs/textareas inside tinted settings cards lifted on control surface */
 .inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare),
-.inno-settings-dialog .inno-settings-card .inno-ui-textarea {
+.inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare) {
 	background: var(--inno-settings-control-bg);
 	border-color: var(--inno-settings-divider);
 }
 
 .inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):focus-visible,
-.inno-settings-dialog .inno-settings-card .inno-ui-textarea:focus-visible {
+.inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare):focus-visible {
 	border-color: var(--inno-border-strong);
 }
 
-/* Secondary buttons inside tinted cards lift to the control surface */
-.inno-settings-dialog .inno-settings-card .inno-ui-button--secondary {
+/* Secondary buttons inside tinted cards lift to the control surface.
+   Matches Button.tsx's actual `.inno-secondary-button` variant class. */
+.inno-settings-dialog .inno-settings-card .inno-secondary-button {
 	background: var(--inno-settings-control-bg);
 	border-color: var(--inno-settings-divider);
 	box-shadow: var(--inno-settings-control-shadow);
 }
 
-.inno-settings-dialog .inno-settings-card .inno-ui-button--secondary:hover:not(:disabled) {
+.inno-settings-dialog .inno-settings-card .inno-secondary-button:hover:not(:disabled) {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-settings-control-bg);
 }
@@ -1021,6 +1047,11 @@ dialog.inno-dialog.inno-search-overlay[open],
 	box-shadow: none;
 }
 
+/* Unified default modal backdrop for native top-layer <Dialog> instances. */
+dialog.inno-dialog:not(.inno-dialog--scoped):not(.inno-search-overlay)::backdrop {
+	background: rgba(0, 0, 0, 0.4);
+}
+
 /* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
    dialog chrome so ConfirmCard owns surface, radius, border, and shadow. */
 .inno-prompt-dialog {
@@ -1030,17 +1061,16 @@ dialog.inno-dialog.inno-search-overlay[open],
 	border: 0;
 	background: transparent;
 }
-.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .inno-prompt-dialog:not([open]) { display: none; }
 
-/* File delete confirmation (shared Dialog in the body top layer). Tailwind
-   preflight resets the UA dialog `margin: auto`, so centering is restored
-   here; the backdrop keeps the black/20 mask of the old hand-rolled overlay. */
+/* Standard centered modal dialog (shared Dialog in the body top layer). Tailwind
+   preflight resets the UA dialog `margin: auto`, so centering is restored here. */
 .inno-confirm-dialog {
 	margin: auto;
 	max-width: calc(100vw - 32px);
 }
-.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.2); }
+.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .inno-confirm-dialog:not([open]) { display: none; }
 
 /* WorkspaceSwitchConfirm dialog — clean table-aligned confirmation modal. */
@@ -1082,7 +1112,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 }
 
 .inno-ws-switch-dialog__notice {
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.6;
 	color: var(--inno-text-subtle);
 }
@@ -1142,7 +1172,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 	padding: 8px 14px;
 	border-top: 1px solid var(--inno-border);
 	background: color-mix(in srgb, var(--inno-surface-muted) 40%, transparent);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.5;
 	color: var(--inno-text-subtle);
 }

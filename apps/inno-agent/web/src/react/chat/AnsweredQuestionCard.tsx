@@ -46,14 +46,14 @@ export function OptionRow({
 				aria-hidden="true"
 				className={`inno-question-indicator mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center border transition-colors ${multi ? "rounded-[4px]" : "rounded-full"} ${
 					selected
-						? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-white"
+						? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-[var(--inno-primary-fg)]"
 						: "border-[var(--inno-border-strong)] bg-[var(--inno-surface)]"
 				}`}
 			>
 				{selected ? (
 					multi || readOnly
 						? <Check size={10} strokeWidth={3} />
-						: <span className="h-1.5 w-1.5 rounded-full bg-white" />
+						: <span className="h-1.5 w-1.5 rounded-full bg-[var(--inno-primary-fg)]" />
 				) : null}
 			</span>
 			<span className="min-w-0 flex-1">
@@ -144,12 +144,12 @@ export function AnsweredQuestionCard({ questionnaire, restored = false, createdA
 				</span>
 				<span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal">
 					{questionCount > 1 ? (
-						<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--inno-text-muted)]">
+						<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none text-[var(--inno-text-muted)]">
 							{t("question.questionCount", "{{count}} 题", { count: questionCount })}
 						</span>
 					) : null}
 					{askedTime ? <time dateTime={createdAt} className="text-[var(--inno-text-subtle)]">{askedTime}</time> : null}
-					<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--inno-accent)]">
+					<span className="inline-flex items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none text-[var(--inno-accent)]">
 						<Check size={11} strokeWidth={2.5} aria-hidden="true" />
 						{t(restored ? "question.submitted" : "question.answered")}
 					</span>
@@ -201,7 +201,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 			</span>
 			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal">
 				{questions.length > 1 ? (
-					<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--inno-text-muted)]">
+					<span className="rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none text-[var(--inno-text-muted)]">
 						{t("question.questionCount", "{{count}} 题", { count: questions.length })}
 					</span>
 				) : null}

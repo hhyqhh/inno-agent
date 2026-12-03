@@ -163,7 +163,7 @@ function UninstallPluginDialog({
 		<Dialog
 			label={dialogTitle}
 			onClose={onClose}
-			className="m-auto w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-soft)] backdrop:bg-black/30"
+			className="m-auto w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
 			<h3 className="text-base font-semibold text-[var(--inno-text)]">
 				{dialogTitle}
@@ -978,6 +978,7 @@ export function PluginsPanel() {
 	const [query, setQuery] = useState("");
 	const [selectedId, setSelectedId] = useState<PluginId | null>(null);
 	const [uninstallTargetId, setUninstallTargetId] = useState<PluginId | null>(null);
+	const autoInstallQueuedRef = useRef(false);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
 	const state = useStoreSnapshot(pluginsStore, () => ({
@@ -988,12 +989,32 @@ export function PluginsPanel() {
 		error: pluginsStore.error,
 		isCheckingOffice: pluginsStore.isCheckingOffice,
 		officeInstallProgress: pluginsStore.officeInstallProgress,
+		pendingFocusPluginId: pluginsStore.pendingFocusPluginId,
+		pendingAutoInstallOffice: pluginsStore.pendingAutoInstallOffice,
 		savingVersion: pluginsStore.savingIds.size,
 	}));
 
 	useEffect(() => {
 		void pluginsStore.load();
 	}, []);
+
+	// Consume cross-page deep links (e.g. "Install LibreOffice" from document preview):
+	// focus the target plugin detail view and trigger managed installation once loaded.
+	useEffect(() => {
+		if (state.pendingFocusPluginId || state.pendingAutoInstallOffice) {
+			const { focusPluginId, autoInstallOffice } = pluginsStore.consumePendingNavigation();
+			if (focusPluginId) setSelectedId(focusPluginId);
+			if (autoInstallOffice) autoInstallQueuedRef.current = true;
+		}
+		if (!autoInstallQueuedRef.current || !state.hasLoaded) return;
+		autoInstallQueuedRef.current = false;
+		const officePlugin = state.plugins.find((p) => p.id === "office-engine");
+		const status = officePlugin?.config?.officeEngine?.status;
+		const supported = officePlugin?.config?.officeInstallSupported !== false;
+		if (officePlugin && status !== "available" && supported && !pluginsStore.isOfficeInstalling()) {
+			void handleStartOfficeInstall();
+		}
+	}, [state.pendingFocusPluginId, state.pendingAutoInstallOffice, state.hasLoaded, state.plugins]);
 
 	const enabledCount = useMemo(
 		() => state.plugins.filter((p) => p.enabled).length,

@@ -989,16 +989,16 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	outline-offset: -1px;
 }
 
-/* ── Settings: smart input rule manager ── */
+/* ── Settings: smart input rule manager (aligned with --inno-settings-* hierarchy) ── */
 .inno-smart-set-card {
-	padding: 14px;
+	padding: 20px;
 }
 .inno-smart-set-card-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	margin-bottom: 10px;
+	margin-bottom: 12px;
 }
 .inno-smart-set-count {
 	display: inline-flex;
@@ -1006,29 +1006,28 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	min-height: 20px;
 	padding: 2px 8px;
 	border-radius: 9999px;
-	background: var(--inno-surface-muted);
+	background: var(--inno-settings-control-bg);
 	color: var(--inno-text-muted);
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 16px;
 }
 .inno-smart-set-list {
 	display: grid;
-	gap: 8px;
+	gap: 10px;
 }
 .inno-smart-set-row {
 	display: grid;
 	min-width: 0;
 	gap: 10px;
-	padding: 11px 12px 12px;
-	border-radius: 8px;
-	border: 1px solid color-mix(in srgb, var(--inno-border) 72%, transparent);
-	background: color-mix(in srgb, var(--inno-surface) 82%, var(--inno-surface-muted));
-	transition: border-color var(--inno-dur-fast) var(--inno-ease-out), background var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--inno-settings-divider);
+	background: var(--inno-settings-control-bg);
+	box-shadow: var(--inno-settings-control-shadow);
+	transition: border-color var(--inno-dur-fast) var(--inno-ease-out), background var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-smart-set-row:hover {
 	border-color: var(--inno-border-strong);
-	background: var(--inno-surface-raised);
-	box-shadow: 0 2px 8px rgba(31, 35, 40, 0.04);
 }
 .inno-smart-set-row.is-new {
 	border-color: color-mix(in srgb, var(--inno-accent) 35%, transparent);
@@ -1103,12 +1102,12 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 .inno-smart-set-mode {
 	display: inline-flex;
 	max-width: 180px;
-	padding: 3px 7px;
+	padding: 2px 8px;
 	overflow: hidden;
-	border-radius: 5px;
-	background: var(--inno-surface-muted);
+	border-radius: 6px;
+	background: var(--inno-settings-card-bg);
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 16px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1117,7 +1116,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	min-width: 0;
 	flex: 1 1 auto;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 }
 .inno-smart-set-format-grid {
@@ -1126,18 +1125,18 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	gap: 10px;
 	min-width: 0;
 	padding-top: 10px;
-	border-top: 1px solid color-mix(in srgb, var(--inno-border) 68%, transparent);
+	border-top: 1px solid var(--inno-settings-divider);
 }
 .inno-smart-set-format-block {
 	min-width: 0;
-	padding: 8px 9px;
-	border: 1px solid color-mix(in srgb, var(--inno-border) 68%, transparent);
-	border-radius: 7px;
-	background: color-mix(in srgb, var(--inno-surface) 72%, var(--inno-surface-muted));
+	padding: 8px 10px;
+	border: 1px solid var(--inno-settings-divider);
+	border-radius: 8px;
+	background: var(--inno-settings-card-bg);
 }
 .inno-smart-set-format-block.is-exclude {
 	border-style: dashed;
-	background: color-mix(in srgb, var(--inno-surface-muted) 64%, var(--inno-surface));
+	background: var(--inno-settings-card-bg);
 }
 .inno-smart-set-format-head {
 	display: inline-flex;
@@ -1157,14 +1156,14 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	gap: 8px;
 	margin-bottom: 6px;
 	color: var(--inno-text-muted);
-	font-size: var(--inno-font-size-2xs);
-	font-weight: 600;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
 	line-height: 16px;
 }
 .inno-smart-set-format-count {
 	flex: 0 0 auto;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	font-weight: 400;
 }
 .inno-smart-set-format-values {

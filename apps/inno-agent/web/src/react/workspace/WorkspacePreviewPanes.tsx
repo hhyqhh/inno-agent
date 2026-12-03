@@ -14,16 +14,34 @@ import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimit
 const PptxPreview = lazy(() => import("../office/PptxPreview.js"));
 const DocxPreview = lazy(() => import("../office/DocxPreview.js"));
 const XlsxPreview = lazy(() => import("../office/XlsxPreview.js"));
+const PdfPreview = lazy(() => import("../office/PdfPreview.js"));
 
 const MAX_STREAMING_MARKDOWN_FORMAT_CHARS = 160_000;
+const PLAIN_STREAMING_INTERVAL_MS = 100;
 
-function streamingMarkdownInterval(contentLength: number): number {
+function streamingPreviewInterval(contentLength: number, isMarkdown: boolean): number {
+	if (!isMarkdown) return PLAIN_STREAMING_INTERVAL_MS;
 	if (contentLength < 40_000) return 240;
 	if (contentLength < 100_000) return 420;
 	return 700;
 }
 
-function useStreamingMarkdownSnapshot(content: string, enabled: boolean): string {
+function countLines(text: string): number {
+	if (!text) return 0;
+	let count = 1;
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code === 10) {
+			count += 1;
+		} else if (code === 13) {
+			count += 1;
+			if (text.charCodeAt(i + 1) === 10) i += 1;
+		}
+	}
+	return count;
+}
+
+function useStreamingPreviewSnapshot(content: string, enabled: boolean, isMarkdown: boolean): string {
 	const [snapshot, setSnapshot] = useState(content);
 	const latestContentRef = useRef(content);
 	const timerRef = useRef<number | null>(null);
@@ -40,14 +58,14 @@ function useStreamingMarkdownSnapshot(content: string, enabled: boolean): string
 		if (timerRef.current !== null) return;
 
 		const elapsed = performance.now() - lastSnapshotAtRef.current;
-		const delay = Math.max(0, streamingMarkdownInterval(content.length) - elapsed);
+		const delay = Math.max(0, streamingPreviewInterval(content.length, isMarkdown) - elapsed);
 		timerRef.current = window.setTimeout(() => {
 			timerRef.current = null;
 			lastSnapshotAtRef.current = performance.now();
 			const next = latestContentRef.current;
 			setSnapshot((current) => current === next ? current : next);
 		}, delay);
-	}, [content, enabled]);
+	}, [content, enabled, isMarkdown]);
 
 	useEffect(() => () => {
 		if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -60,7 +78,7 @@ function useStreamingMarkdownSnapshot(content: string, enabled: boolean): string
 const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, showCursor }: { content: string; showCursor: boolean }) {
 	const normalizedContent = useMemo(() => normalizeMarkdownMath(content), [content]);
 	return (
-		<div className="px-4 py-3 text-[13px] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
+		<div className="px-4 py-3 text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
 			<markdown-artifact content={normalizedContent} />
 			{showCursor ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
 		</div>
@@ -102,7 +120,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 					))}
 				</tbody>
 			</table>
-			<div className="mt-2 text-[10px] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
+			<div className="mt-2 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
 		</div>
 	);
 }
@@ -175,7 +193,7 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 				{pages.map((p) => (
 					<div key={p.pageNumber} className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
 						{pages.length > 1 ? (
-							<div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
+							<div className="mb-2 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
 								{t("preview.page", "Page")} {p.pageNumber}
 							</div>
 						) : null}
@@ -207,11 +225,16 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 	if (file.kind === "markdown") return <div className="workspace-scroll h-full overflow-y-auto p-5"><markdown-artifact content={normalizeMarkdownMath(file.content ?? "")} /></div>;
 	if (file.kind === "html") return <HtmlPreview file={file} />;
 	if (file.kind === "pdf") {
-		const baseUrl = file.url ?? "";
-		const pdfUrl = baseUrl
-			? `${baseUrl}${baseUrl.includes("#") ? "&" : "#"}view=FitH&zoom=page-width`
-			: "";
-		return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" src={pdfUrl} title={file.name} />;
+		const pdfUrl = file.url ?? "";
+		if (!pdfUrl) {
+			return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.docxFailed")}</div>;
+		}
+		const fallback = (
+			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
+				{t("preview.loadingFile")}
+			</div>
+		);
+		return <Suspense fallback={fallback}><PdfPreview url={pdfUrl} name={file.name} /></Suspense>;
 	}
 	if (file.kind === "image") {
 		return (
@@ -283,15 +306,14 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 	const isMarkdownPreview = isStreamingMarkdownPreview(preview);
 	const shouldFormatMarkdown = isMarkdownPreview
 		&& (!isStreaming || preview.content.length <= MAX_STREAMING_MARKDOWN_FORMAT_CHARS);
-	const markdownSnapshot = useStreamingMarkdownSnapshot(
+	// Throttle both markdown and plain/code streaming previews so rapid SSE chunks
+	// do not re-count lines and force scrollHeight layout on every single token.
+	const visibleContent = useStreamingPreviewSnapshot(
 		preview.content,
-		isStreaming && shouldFormatMarkdown,
+		isStreaming,
+		shouldFormatMarkdown,
 	);
-	const visibleContent = shouldFormatMarkdown ? markdownSnapshot : preview.content;
-	const lineCount = useMemo(
-		() => visibleContent ? visibleContent.split(/\r\n|\r|\n/).length : 0,
-		[visibleContent],
-	);
+	const lineCount = useMemo(() => countLines(visibleContent), [visibleContent]);
 	const statusLabel = isStreaming
 		? preview.stage ?? t("preview.streamingGenerating", "正在生成")
 		: preview.status === "error"
@@ -328,7 +350,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					<span className={`inno-stream-status-dot ${isStreaming ? "is-streaming" : ""}`} />
 					<div className="min-w-0">
 						<div className="truncate text-sm font-medium">{preview.title}</div>
-						<div className="truncate text-[10px] text-[var(--inno-text-muted)]">
+						<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
 							{statusLabel}
 							{preview.path ? ` · ${preview.path}` : ""}
 							{lineCount ? ` · ${lineCount} ${t("preview.streamingLines", "行")}` : ""}
@@ -361,7 +383,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 				</div>
 			</div>
 			<div ref={scrollRef} className="workspace-scroll min-h-0 flex-1 overflow-auto bg-[var(--inno-surface)]">
-				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[10px] text-[var(--inno-text-muted)]">
+				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
 					<Sparkles size={12} className="shrink-0 text-[var(--inno-accent)]" />
 					<span className="truncate">{t("preview.streamingHint", "长内容正在右侧生成，聊天区只保留摘要。")}</span>
 				</div>
@@ -369,8 +391,8 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					shouldFormatMarkdown ? (
 						<MarkdownStreamSnapshot content={visibleContent} showCursor={isStreaming} />
 					) : (
-						<pre className="min-h-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12px] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
-							{preview.content}
+						<pre className="min-h-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
+							{visibleContent}
 							{isStreaming ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
 						</pre>
 					)

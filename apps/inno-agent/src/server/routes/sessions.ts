@@ -6,7 +6,7 @@ import { buildContextUsage, unavailableContextUsage } from "../../agent/context-
 import {
 	branchSessionBeforeUserMessage,
 	createEmptySessionFile,
-	createNewSession,
+	detachActiveSession,
 	getActivePromptToken,
 	getCurrentSessionId,
 	getSession,
@@ -797,13 +797,13 @@ export async function handleSessionsRoutes(
 			return true;
 		}
 		const sessionId = basename(sessionPath);
-		// If deleting the currently active session, swap to a fresh one
-		// first so the agent runtime doesn't keep writing to a deleted file.
-		let newActiveId: string | null = null;
+		// If deleting the currently active session, detach the runtime to a lazy
+		// unmaterialized session first so the agent doesn't keep referencing the
+		// deleted file, without creating an empty .jsonl on disk.
 		if (getCurrentSessionId() === sessionId) {
 			releaseQueueFromQuestionBlockedTurn("");
-			newActiveId = await runQueueOpWithTimeout(req, res, (signal) => createNewSession({ signal }));
-			if (newActiveId === null) return true; // 409 session_busy already sent (or client gone)
+			const detached = await runQueueOpWithTimeout(req, res, (signal) => detachActiveSession({ signal }));
+			if (detached === null) return true; // 409 session_busy already sent (or client gone)
 		}
 
 		// If this session is the sole owner of a temp workspace, remove the
@@ -857,7 +857,7 @@ export async function handleSessionsRoutes(
 		} catch (err) {
 			logger.warn({ err }, "session delete cleanup failed");
 		}
-		json(res, 200, { id: sessionId, deleted: true, newActiveId });
+		json(res, 200, { id: sessionId, deleted: true, newActiveId: null });
 		return true;
 	}
 

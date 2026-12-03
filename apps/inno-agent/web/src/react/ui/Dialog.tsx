@@ -8,12 +8,13 @@ import { focusWithoutTooltip, suppressTooltipForFocusRestoration } from "./Toolt
  * CSS positions it inside the surrounding panel (e.g. the workspace preview
  * pane) and the mask covers only that panel.
  */
-export function Dialog({ children, label, className, onClose, scoped = false }: {
+export function Dialog({ children, label, className, onClose, scoped = false, role }: {
 	children: ReactNode;
 	label: string;
 	className?: string;
 	/** Render in place and confine the modal to the surrounding panel. */
 	scoped?: boolean;
+	role?: "dialog" | "alertdialog";
 	onClose: () => void;
 }) {
 	const ref = useRef<HTMLDialogElement>(null);
@@ -34,11 +35,13 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			}
 			// Suppress tooltip on programmatic initial focus (e.g. when showModal() lands on a close IconButton).
 			suppressTooltipForFocusRestoration();
-			dialog.showModal();
+			if (typeof dialog.showModal === "function") dialog.showModal();
+			else dialog.open = true;
 			return () => {
 				if (!dialog.open) return;
 				suppressTooltipForFocusRestoration();
-				dialog.close();
+				if (typeof dialog.close === "function") dialog.close();
+				else dialog.open = false;
 			};
 		}
 		// Mirror showModal() modality inside the panel: everything outside this
@@ -56,7 +59,8 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			}
 		};
 		isolate(document.body);
-		dialog.show();
+		if (typeof dialog.show === "function") dialog.show();
+		else dialog.open = true;
 		const focusTarget = dialog.querySelector<HTMLElement>(
 			"[autofocus]:not(:disabled), [data-autofocus]:not(:disabled), button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
 		);
@@ -69,7 +73,10 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 		window.addEventListener("keydown", escape);
 		return () => {
 			window.removeEventListener("keydown", escape);
-			if (dialog.open) dialog.close();
+			if (dialog.open) {
+				if (typeof dialog.close === "function") dialog.close();
+				else dialog.open = false;
+			}
 			inertNodes.forEach(([node, inert]) => { node.inert = inert; });
 			if (previousFocus instanceof HTMLElement) focusWithoutTooltip(previousFocus);
 		};
@@ -80,7 +87,7 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 		scoped ? "inno-dialog--scoped" : "",
 		className ?? "",
 	].filter(Boolean).join(" ");
-	const dialogElement = <dialog ref={ref} aria-label={label} aria-modal={true} tabIndex={-1} className={dialogClassName}
+	const dialogElement = <dialog ref={ref} role={role} aria-label={label} aria-modal={true} tabIndex={-1} className={dialogClassName}
 		onCancel={(event) => { event.preventDefault(); onClose(); }}
 		onPointerDown={(event) => { backdropPointerDownRef.current = event.target === event.currentTarget; }}
 		onClick={(event) => {

@@ -117,4 +117,33 @@ describe("SettingsOverlay", () => {
 		expect(header.className).not.toContain("max-md:");
 		expect(header.className).toContain("max-[440px]:hidden");
 	});
+
+	it("ignores backdrop clicks started inside the modal and Escape when a top-layer dialog is open", () => {
+		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		appStore.openSettings("general");
+		const { container } = render(<SettingsOverlay />);
+		const backdrop = container.querySelector(".inno-modal-backdrop") as HTMLElement;
+		const dialog = screen.getByRole("dialog", { name: "settings.title" });
+
+		// Dragging text selection from inside the modal onto the backdrop must not close Settings.
+		fireEvent.pointerDown(dialog);
+		fireEvent.click(backdrop);
+		expect(appStore.settingsOpen).toBe(true);
+
+		// Escape while a nested native <dialog open> (e.g. AddProviderWizard / PromptHost) is mounted must not close Settings.
+		const nested = document.createElement("dialog");
+		nested.open = true;
+		document.body.appendChild(nested);
+		try {
+			fireEvent.keyDown(window, { key: "Escape" });
+			expect(appStore.settingsOpen).toBe(true);
+		} finally {
+			nested.remove();
+		}
+
+		// Direct pointerdown + click on the backdrop closes Settings.
+		fireEvent.pointerDown(backdrop);
+		fireEvent.click(backdrop);
+		expect(appStore.settingsOpen).toBe(false);
+	});
 });

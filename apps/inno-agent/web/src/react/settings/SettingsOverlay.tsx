@@ -67,6 +67,7 @@ export function SettingsOverlay() {
 	}));
 
 	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const backdropPointerDownRef = useRef(false);
 	const [isScrolled, setIsScrolled] = useState(false);
 
 	// Revalidate settings each time the overlay opens.
@@ -81,11 +82,14 @@ export function SettingsOverlay() {
 		setIsScrolled(false);
 	}, [settingsOpen, activeSettingsTab]);
 
-	// ESC closes the overlay.
+	// ESC closes the overlay only when no nested top-layer <dialog> (such as
+	// AddProviderWizard or PromptHost) is currently open above it.
 	useEffect(() => {
 		if (!settingsOpen) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") appStore.closeSettings();
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if (document.querySelector("dialog[open]")) return;
+			appStore.closeSettings();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -102,10 +106,20 @@ export function SettingsOverlay() {
 
 	return (
 		<div
-			className={`inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-[clamp(10px,2.5vw,16px)] backdrop-blur-[2px] max-[440px]:p-0 ${
+			className={`inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-[clamp(10px,2.5vw,16px)] backdrop-blur-[2px] max-[440px]:p-0 ${
 				hasMacWindowControls ? "min-[441px]:pt-[var(--inno-window-chrome-height)]" : ""
 			}`}
-			onClick={() => appStore.closeSettings()}
+			onPointerDown={(event) => {
+				backdropPointerDownRef.current = event.target === event.currentTarget;
+			}}
+			onClick={(event) => {
+				// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses Settings.
+				const startedOnBackdrop = backdropPointerDownRef.current;
+				backdropPointerDownRef.current = false;
+				if (event.target === event.currentTarget && startedOnBackdrop) {
+					appStore.closeSettings();
+				}
+			}}
 		>
 			{/* 980x680 floating modal with a grouped left nav.
 				Narrow desktop windows (>=441px, including Electron's 480px minimum)
@@ -115,8 +129,7 @@ export function SettingsOverlay() {
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("settings.title")}
-				className="inno-settings-dialog relative flex h-[min(680px,100%)] w-[min(980px,100%)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[0_20px_60px_rgba(0,0,0,0.18)] max-[440px]:h-[var(--inno-viewport-height,100dvh)] max-[440px]:w-full max-[440px]:flex-col max-[440px]:rounded-none max-[440px]:border-0"
-				onClick={(event) => event.stopPropagation()}
+				className="inno-settings-dialog relative flex h-[min(680px,100%)] w-[min(980px,100%)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[var(--inno-shadow-panel)] max-[440px]:h-[var(--inno-viewport-height,100dvh)] max-[440px]:w-full max-[440px]:flex-col max-[440px]:rounded-none max-[440px]:border-0"
 			>
 				{hasMacWindowControls ? (
 					<div

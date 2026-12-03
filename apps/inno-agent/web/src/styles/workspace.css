@@ -94,12 +94,76 @@
 }
 
 .inno-sidebar-user-menu {
-	width: min(224px, calc(100vw - 16px));
+	width: min(244px, calc(100vw - 16px));
 	padding: 6px;
 }
 
+.inno-sidebar-user-menu-header {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 8px 8px;
+}
+
+.inno-sidebar-user-menu-avatar {
+	display: flex;
+	width: 34px;
+	height: 34px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid var(--inno-border);
+	border-radius: 9999px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-micro);
+	font-weight: var(--inno-font-weight-semibold);
+	user-select: none;
+}
+
+.inno-sidebar-user-menu-meta {
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.inno-sidebar-user-menu-name {
+	overflow: hidden;
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-semibold);
+	line-height: 1.35;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-sidebar-user-menu-version {
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.3;
+}
+
 .inno-sidebar-user-menu-option {
-	min-height: 34px;
+	min-height: 36px;
+	padding: 6px 10px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-medium);
+}
+
+.inno-sidebar-user-menu-option .inno-ui-menu-item-icon {
+	color: var(--inno-text);
+}
+
+.inno-sidebar-user-submenu {
+	width: min(220px, calc(100vw - 16px));
+	padding: 6px;
+}
+
+.inno-sidebar-user-sub-options {
+	min-width: 156px;
+	padding: 6px;
 }
 
 .inno-workspace-sort-menu {
@@ -785,6 +849,13 @@
 	white-space: normal;
 }
 
+/* Override the compact button font-size rule above so the WorkspaceStartPage
+   header workspace switcher renders at section-heading scale (18px default) instead of 12px. */
+.inno-workspace-scope button.inno-workspace-start-title {
+	font-size: var(--inno-font-size-body-lg);
+	line-height: 1.3;
+}
+
 .inno-workspace-scope .inno-btw-docked {
 	font-size: var(--inno-font-size-body-sm);
 	line-height: var(--inno-line-height-body-sm);
@@ -801,27 +872,32 @@
 }
 
 .inno-sidebar-title-fade {
-	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
-	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+}
+
+.inno-sidebar-title-fade--marquee {
+	-webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6px, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	mask-image: linear-gradient(to right, transparent 0%, #000 6px, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
 }
 
 .inno-sidebar-title-marquee-tail {
 	display: inline-block;
-	width: 16px;
+	width: 2px;
 }
 
 .inno-sidebar-title-marquee {
 	display: block;
 	width: max-content;
 	white-space: nowrap;
-	animation: inno-sidebar-title-marquee var(--inno-title-duration, 8s) linear 1 forwards;
+	animation: inno-sidebar-title-marquee var(--inno-title-duration, 8s) linear infinite alternate;
 }
 
 @keyframes inno-sidebar-title-marquee {
-	0% {
+	0%, 10% {
 		transform: translateX(0);
 	}
-	100% {
+	90%, 100% {
 		transform: translateX(var(--inno-title-shift, 0px));
 	}
 }
@@ -992,6 +1068,10 @@
 	.inno-sidebar-title-marquee {
 		animation: none;
 	}
+	.inno-sidebar-title-fade--marquee {
+		-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+		mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	}
 	.inno-sidebar-file-chevron,
 	.inno-sidebar-file-row {
 		transition: none;
@@ -1017,7 +1097,27 @@
 	color: var(--inno-text);
 	font-family: inherit;
 }
-.inno-word-save-state { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
+.inno-word-save-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
+.inno-word-save-dot { width: 6px; height: 6px; border-radius: 9999px; flex-shrink: 0; background: var(--inno-success); }
+.inno-word-save-state.is-dirty { color: var(--inno-warning); font-weight: 500; }
+.inno-word-save-state.is-dirty .inno-word-save-dot { background: var(--inno-warning); }
+.inno-filebar-divider { width: 1px; height: 14px; background: var(--inno-border-strong); flex-shrink: 0; }
+/* High-contrast neutral ink pill for the primary "Edit" CTA in preview headers. */
+.inno-filebar-edit-pill.inno-ui-button {
+	padding-inline: 12px;
+	background: var(--inno-text);
+	color: var(--inno-surface);
+	border-color: transparent;
+}
+.inno-filebar-edit-pill.inno-ui-button:hover:not(:disabled) {
+	background: var(--inno-text);
+	opacity: 0.88;
+}
+.inno-filebar-save-pill.is-saved.inno-ui-button {
+	background: color-mix(in srgb, var(--inno-success) 13%, transparent);
+	color: var(--inno-success);
+	border-color: transparent;
+}
 .inno-word-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .inno-word-loading { position: absolute; inset: 0; z-index: 51; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--inno-workspace-bg); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
 .inno-word-editor .inno-word-docx {
@@ -1077,11 +1177,12 @@
 .inno-word-confirm-card { width: min(480px, calc(100% - 32px)); }
 
 /* The preview pane is the size container for the shared file bar: in narrow
-   panes (half/quarter layout, small windows) the bar collapses to icon-only
-   actions instead of pushing buttons out of the pane. Accessible names live
-   on the buttons, so hiding the text labels keeps them usable. */
+   panes the bar collapses to icon-only actions instead of pushing buttons out
+   of the pane. Since the filename lives in the tab strip above, ~420px fits
+   leading controls plus labeled actions across ZH/EN preview & edit modes;
+   accessible names stay on the buttons when labels hide below 420px. */
 .inno-workspace-preview-pane { container-type: inline-size; }
-@container (max-width: 560px) {
+@container (max-width: 420px) {
 	.inno-workspace-filebar .inno-filebar-action-label { display: none; }
 }
 @container (max-width: 380px) {

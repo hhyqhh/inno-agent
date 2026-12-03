@@ -36,6 +36,8 @@ export interface WorkspaceFileDetail {
 	url?: string;
 	/** Word: converted PDF bytes. PPTX: per-slide SVG JSON. */
 	previewUrl?: string;
+	/** PPTX: optional LibreOffice high-fidelity PDF endpoint. */
+	pdfPreviewUrl?: string;
 }
 
 /** One slide of a pptx rendered to SVG. */

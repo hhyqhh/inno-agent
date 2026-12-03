@@ -841,12 +841,40 @@ function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete
 		}
 
 		let cancelled = false;
+		let rafId = 0;
+		let deferTimer = 0;
 		setRuntimeError("");
+		const runResize = () => {
+			rafId = 0;
+			deferTimer = 0;
+			if (!cancelled) chartRef.current?.resize();
+		};
 		// The observer must live in this effect, not a mount-only one: when the
 		// component mounts on an incomplete streaming fence, hostRef is still
 		// null and an empty-deps effect would never attach once the host div
-		// appears on completion.
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => chartRef.current?.resize());
+		// appears on completion. Coalesce resize via rAF and defer while a
+		// column splitter is being dragged to avoid 60fps SVG chart redraws.
+		const observer = typeof ResizeObserver === "undefined"
+			? null
+			: new ResizeObserver(() => {
+				const dragging = typeof document !== "undefined"
+					&& (document.body.classList.contains("workspace-resizing")
+						|| document.body.classList.contains("inno-ui-resizing-columns"));
+				if (dragging) {
+					if (rafId !== 0) {
+						window.cancelAnimationFrame(rafId);
+						rafId = 0;
+					}
+					if (deferTimer !== 0) window.clearTimeout(deferTimer);
+					deferTimer = window.setTimeout(runResize, 150);
+					return;
+				}
+				if (deferTimer !== 0) {
+					window.clearTimeout(deferTimer);
+					deferTimer = 0;
+				}
+				if (rafId === 0) rafId = window.requestAnimationFrame(runResize);
+			});
 		observer?.observe(host);
 		void import("echarts").then((echarts) => {
 			if (cancelled || !hostRef.current) return;
@@ -858,6 +886,8 @@ function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete
 		});
 		return () => {
 			cancelled = true;
+			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			if (deferTimer !== 0) window.clearTimeout(deferTimer);
 			observer?.disconnect();
 		};
 	}, [isIncomplete, parsed]);

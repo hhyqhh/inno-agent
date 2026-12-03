@@ -2410,12 +2410,6 @@ inno-app-shell {
 		padding-left: 64px;
 	}
 
-	input,
-	textarea,
-	select {
-		font-size: max(16px, 1em);
-	}
-
 	/* The shared toolbar also renders in browsers. Do not reserve macOS
 	   traffic-light space on phones, or the toggle covers the page title. */
 	.app-layout--browser {
@@ -2473,6 +2467,16 @@ inno-app-shell {
 
 	.inno-composer-subrow::-webkit-scrollbar {
 		display: none;
+	}
+}
+
+/* Keep the 16px iOS auto-zoom floor scoped to touch devices so narrow desktop
+   Electron windows do not enlarge form controls when resized <= 960px. */
+@media (max-width: 960px) and (pointer: coarse) {
+	input,
+	textarea,
+	select {
+		font-size: max(16px, 1em);
 	}
 }
 

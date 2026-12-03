@@ -141,9 +141,9 @@ function TerminalStatusFooter({
 			{tab.cwd ? <TerminalCwdChip cwd={tab.cwd} /> : <span />}
 			<div className="ml-auto flex shrink-0 items-center gap-2">
 				{tab.error ? (
-					<span className="truncate text-[11px] text-[var(--inno-danger)]">{tab.error}</span>
+					<span className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-danger)]">{tab.error}</span>
 				) : (
-					<span className="text-[11px] text-[var(--inno-text-subtle)]">{statusLabel}</span>
+					<span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{statusLabel}</span>
 				)}
 			</div>
 		</div>
@@ -206,8 +206,12 @@ export function TerminalDrawer() {
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [dragging, setDragging] = useState(false);
 	const savedHeightBeforeExpandRef = useRef<number>(DEFAULT_DRAWER_HEIGHT);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const dragCleanupRef = useRef<(() => void) | null>(null);
 
 	useEffect(() => () => {
+		dragCleanupRef.current?.();
+		dragCleanupRef.current = null;
 		document.body.classList.remove("terminal-resizing");
 	}, []);
 
@@ -223,26 +227,45 @@ export function TerminalDrawer() {
 	const onResizePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0) return;
 		event.preventDefault();
+		dragCleanupRef.current?.();
 		const startY = event.clientY;
 		const startHeight = drawerHeight;
+		let latestHeight = startHeight;
+		let rafId = 0;
 		setDragging(true);
 		setIsExpanded(false);
 		document.body.classList.add("terminal-resizing");
 
-		const onMove = (moveEvent: PointerEvent) => {
-			const delta = startY - moveEvent.clientY;
-			setDrawerHeight(clampHeight(startHeight + delta));
+		// Drive transient drawer height directly on the DOM element via rAF
+		// instead of calling setDrawerHeight on every raw pointermove event;
+		// commit React state and localStorage once on pointerup.
+		const applyHeight = () => {
+			rafId = 0;
+			if (bodyRef.current) bodyRef.current.style.height = `${latestHeight}px`;
 		};
-		const onUp = (upEvent: PointerEvent) => {
-			document.body.classList.remove("terminal-resizing");
-			setDragging(false);
-			const finalHeight = clampHeight(startHeight + (startY - upEvent.clientY));
-			setDrawerHeight(finalHeight);
-			saveDrawerHeight(finalHeight);
+		const onMove = (moveEvent: PointerEvent) => {
+			latestHeight = clampHeight(startHeight + (startY - moveEvent.clientY));
+			if (rafId === 0) rafId = window.requestAnimationFrame(applyHeight);
+		};
+		const cleanup = () => {
+			if (rafId !== 0) {
+				window.cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
+			document.body.classList.remove("terminal-resizing");
+			dragCleanupRef.current = null;
 		};
+		const onUp = (upEvent: PointerEvent) => {
+			const finalHeight = clampHeight(startHeight + (startY - upEvent.clientY));
+			cleanup();
+			setDragging(false);
+			setDrawerHeight(finalHeight);
+			saveDrawerHeight(finalHeight);
+		};
+		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -445,6 +468,7 @@ export function TerminalDrawer() {
 			</div>
 
 			<div
+				ref={bodyRef}
 				className="flex min-h-0 flex-col max-md:h-[38dvh]"
 				style={{ height: `${drawerHeight}px` }}
 			>

@@ -14,6 +14,7 @@ import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
+	SegmentedControl,
 	Spinner,
 	Tooltip,
 } from "../ui/index.js";
@@ -434,11 +435,35 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			attributeFilter: ["data-theme", "class"],
 		});
 
+		let resizeRafId = 0;
+		let resizeDeferTimer = 0;
+		const runGraphResize = () => {
+			resizeRafId = 0;
+			resizeDeferTimer = 0;
+			if (activeRef.current && cyRef.current) {
+				cyRef.current.resize();
+			}
+		};
 		const resizeObserver = typeof ResizeObserver !== "undefined"
 			? new ResizeObserver(() => {
-				if (activeRef.current && cyRef.current) {
-					cyRef.current.resize();
+				if (!activeRef.current || !cyRef.current) return;
+				const dragging = typeof document !== "undefined"
+					&& (document.body.classList.contains("workspace-resizing")
+						|| document.body.classList.contains("inno-ui-resizing-columns"));
+				if (dragging) {
+					if (resizeRafId !== 0) {
+						window.cancelAnimationFrame(resizeRafId);
+						resizeRafId = 0;
+					}
+					if (resizeDeferTimer !== 0) window.clearTimeout(resizeDeferTimer);
+					resizeDeferTimer = window.setTimeout(runGraphResize, 150);
+					return;
 				}
+				if (resizeDeferTimer !== 0) {
+					window.clearTimeout(resizeDeferTimer);
+					resizeDeferTimer = 0;
+				}
+				if (resizeRafId === 0) resizeRafId = window.requestAnimationFrame(runGraphResize);
 			})
 			: null;
 		resizeObserver?.observe(containerRef.current);
@@ -548,6 +573,8 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 		cyRef.current = cy;
 		return () => {
 			themeObserver.disconnect();
+			if (resizeRafId !== 0) window.cancelAnimationFrame(resizeRafId);
+			if (resizeDeferTimer !== 0) window.clearTimeout(resizeDeferTimer);
 			resizeObserver?.disconnect();
 			if (rafRef.current !== null) {
 				cancelAnimationFrame(rafRef.current);
@@ -729,37 +756,33 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				) : null}
 			</div>
 
-			<div
-				role="radiogroup"
-				aria-label={t("notebook.graph.colorMode")}
-				className="flex items-center gap-0.5 rounded-full bg-[var(--inno-surface-muted)] p-0.5 text-xs"
-			>
-				{(
-					[
-						{ value: "community" as const, label: t("notebook.graph.colorCommunity"), icon: <Network size={12} /> },
-						{ value: "type" as const, label: t("notebook.graph.colorType"), icon: <Tag size={12} /> },
-					]
-				).map((opt) => {
-					const isSelected = colorMode === opt.value;
-					return (
-						<button
-							key={opt.value}
-							type="button"
-							role="radio"
-							aria-checked={isSelected}
-							onClick={() => setColorMode(opt.value)}
-							className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors ${
-								isSelected
-									? "bg-[var(--inno-surface)] font-medium text-[var(--inno-text)]"
-									: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-							}`}
-						>
-							{opt.icon}
-							<span>{opt.label}</span>
-						</button>
-					);
-				})}
-			</div>
+			<SegmentedControl
+				value={colorMode}
+				onValueChange={setColorMode}
+				ariaLabel={t("notebook.graph.colorMode")}
+				shape="pill"
+				size="compact"
+				items={[
+					{
+						value: "community",
+						label: (
+							<span className="inline-flex items-center gap-1.5">
+								<Network size={12} />
+								<span>{t("notebook.graph.colorCommunity")}</span>
+							</span>
+						),
+					},
+					{
+						value: "type",
+						label: (
+							<span className="inline-flex items-center gap-1.5">
+								<Tag size={12} />
+								<span>{t("notebook.graph.colorType")}</span>
+							</span>
+						),
+					},
+				]}
+			/>
 
 			<Popover>
 				<PopoverTrigger asChild>

@@ -480,9 +480,9 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 								key={slot.key}
 								aria-hidden="true"
 								data-minimap-ellipsis={slot.key}
-								className="pointer-events-none absolute left-1.5 flex h-2.5 w-5 -translate-y-1/2 items-center gap-[2px] pl-0.5"
-								initial={reduceMotion ? false : { top: markerY, opacity: 0 }}
-								animate={{ top: markerY, opacity: 0.55 }}
+								className="pointer-events-none absolute -top-[5px] left-1.5 flex h-2.5 w-5 items-center gap-[2px] pl-0.5"
+								initial={reduceMotion ? false : { y: markerY, opacity: 0 }}
+								animate={{ y: markerY, opacity: 0.55 }}
 								exit={{ opacity: 0 }}
 								transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38, mass: 0.45 }}
 							>
@@ -507,11 +507,12 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 						<motion.button
 							key={slot.key}
 							type="button"
-							className="group absolute left-1.5 flex h-2.5 w-9 -translate-y-1/2 items-center rounded-sm outline-none"
-							// Include `top` in `initial` so newly mounted markers start at their
-							// target `markerY` instead of interpolating from `top: auto` (0px).
-							initial={reduceMotion ? false : { top: markerY, opacity: 0, x: -6 }}
-							animate={{ top: markerY, opacity: 1, x: 0 }}
+							className="group absolute -top-[5px] left-1.5 flex h-2.5 w-9 items-center rounded-sm outline-none"
+							// Animate compositor-only `y` (with static -top-[5px] centering for
+							// h-2.5 = 10px) instead of layout-triggering `top`, and include `y`
+							// in `initial` so newly mounted markers start at `markerY`.
+							initial={reduceMotion ? false : { y: markerY, opacity: 0, x: -6 }}
+							animate={{ y: markerY, opacity: 1, x: 0 }}
 							exit={reduceMotion ? { opacity: 0, pointerEvents: "none" } : { opacity: 0, x: -4, pointerEvents: "none" }}
 							transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38, mass: 0.45 }}
 							aria-label={t("chat.minimap.jumpToTurn", { count: turn.index + 1, title: plainPreview(turn.userMessage?.content ?? "", 60) })}
@@ -523,9 +524,9 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							onClick={() => jumpToTurn(turn)}
 						>
 							<motion.span
-								className="block h-[3px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)]"
+								className="block h-[3px] w-[20px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)]"
 								animate={{
-									width: tickWidth,
+									scaleX: tickWidth / 20,
 									backgroundColor: tickColor,
 									opacity: tickOpacity,
 								}}
@@ -553,7 +554,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							onMouseLeave={schedulePreviewClose}
 						>
 							<div className="max-h-[216px] -translate-y-1/2 overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-surface)_94%,transparent)] p-3.5 text-left shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-xl">
-							<div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--inno-text-subtle)]">
+							<div className="mb-2 flex items-center gap-2 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-[0.08em] text-[var(--inno-text-subtle)]">
 								<span>{t("chat.minimap.turn", { count: hoveredTurn.index + 1 })}</span>
 								<span className="h-0.5 w-0.5 rounded-full bg-[var(--inno-border-strong)]" />
 								<span className="inline-flex items-center gap-1 normal-case tracking-normal">
@@ -566,7 +567,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 								<div className="mt-2 line-clamp-3 text-xs leading-5 text-[var(--inno-text-muted)]">{answerPreview}</div>
 							) : null}
 							{fileNames.length > 0 || toolNames.length > 0 || imageCount > 0 ? (
-								<div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--inno-border)] pt-2.5 text-[10px] text-[var(--inno-text-muted)]">
+								<div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--inno-border)] pt-2.5 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
 									{fileNames.slice(0, 2).map((fileName) => (
 										<span key={fileName} className="inline-flex max-w-[150px] items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] px-1.5 py-1">
 											<FileText size={12} className="shrink-0" />

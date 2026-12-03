@@ -222,7 +222,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: var(--text-sm);
-	line-height: var(--text-xs--line-height);
+	line-height: var(--text-sm--line-height);
 	font-weight: 500;
 }
 

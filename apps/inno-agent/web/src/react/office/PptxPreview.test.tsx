@@ -1,5 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appStore } from "../../stores/app-store.js";
+import { pluginsStore } from "../../stores/plugins-store.js";
+import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import PptxPreview from "./PptxPreview.js";
@@ -57,14 +60,28 @@ vi.mock("@silurus/ooxml/pptx", () => ({
 		scrollInstances.push(inst);
 		return inst;
 	}),
-	PptxViewer: vi.fn().mockImplementation(function (this: unknown, _canvas: HTMLCanvasElement, opts: Record<string, unknown> = {}) {
+	PptxViewer: vi.fn().mockImplementation(function (this: unknown, canvas: HTMLCanvasElement, opts: Record<string, unknown> = {}) {
+		// Mirror @silurus/ooxml's canvas-viewer-mechanics reparenting of <canvas>
+		// into an internal wrapper, which previously triggered React removeChild crashes.
+		const originalParent = canvas.parentNode;
+		const wrapper = document.createElement("div");
+		wrapper.dataset.ooxmlWrapper = "1";
+		if (originalParent) {
+			originalParent.insertBefore(wrapper, canvas);
+			wrapper.appendChild(canvas);
+		}
 		const inst = {
 			opts,
 			load: vi.fn(async () => {
 				const cb = opts.onSlideChange as ((index: number, total: number, complete: boolean) => void) | undefined;
 				cb?.(0, 12, true);
 			}),
-			destroy: vi.fn(),
+			destroy: vi.fn(() => {
+				if (originalParent && wrapper.parentNode === originalParent) {
+					originalParent.insertBefore(canvas, wrapper);
+					wrapper.remove();
+				}
+			}),
 			goToSlide: vi.fn().mockResolvedValue(undefined),
 			zoomIn: vi.fn().mockResolvedValue(undefined),
 			zoomOut: vi.fn().mockResolvedValue(undefined),
@@ -77,6 +94,7 @@ vi.mock("@silurus/ooxml/pptx", () => ({
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("./PdfPreview.js", () => ({ default: ({ url, name }: { url: string; name: string }) => <div title={name} data-url={url} /> }));
 
 const pptxFile: WorkspaceFileDetail = {
 	path: "deck.pptx",
@@ -88,15 +106,54 @@ const pptxFile: WorkspaceFileDetail = {
 	updatedAt: "v1",
 	url: "/api/workspace/raw?path=deck.pptx",
 	previewUrl: "/api/workspace/pptx-preview?path=deck.pptx",
+	pdfPreviewUrl: "/api/workspace/word-preview?path=deck.pptx",
 };
+
+const pdfStreamUrl = "/api/workspace/word-preview?path=deck.pptx&v=v1";
+
+function setOfficePluginStatus(status: "available" | "missing") {
+	pluginsStore.hasLoaded = true;
+	pluginsStore.isLoading = false;
+	pluginsStore.officeInstallProgress = null;
+	pluginsStore.pendingFocusPluginId = null;
+	pluginsStore.pendingAutoInstallOffice = false;
+	pluginsStore.plugins = [
+		{
+			id: "office-engine",
+			category: "office",
+			enabled: status === "available",
+			builtin: true,
+			restartRequired: false,
+			tools: [],
+			source: { author: "LibreOffice", project: "LibreOffice", license: "MPL-2.0", url: "" },
+			config: {
+				officeEngine: {
+					status,
+					source: status === "available" ? "managed" : "none",
+					platform: "darwin",
+				},
+			},
+		} as unknown as PluginDescriptor,
+	];
+}
 
 beforeEach(() => {
 	scrollInstances.length = 0;
 	singleInstances.length = 0;
 	nextScrollLoadImpl = null;
-	vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-		ok: true,
-		json: async () => ({ slides: [{ index: 1, svg: "<svg></svg>" }], canvasPx: [960, 540] }),
+	appStore.setPage("chat", "none");
+	setOfficePluginStatus("available");
+	vi.stubGlobal("fetch", vi.fn((url: string) => {
+		if (String(url).includes("/api/workspace/word-preview")) {
+			return Promise.resolve({
+				ok: true,
+				json: async () => ({ url: pdfStreamUrl, size: 1024 }),
+			});
+		}
+		return Promise.resolve({
+			ok: true,
+			json: async () => ({ slides: [{ index: 1, svg: "<svg></svg>" }], canvasPx: [960, 540] }),
+		});
 	}));
 });
 
@@ -118,15 +175,47 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it("toggles between continuous scroll and single-slide mode and cleans up workers", async () => {
+	it("toggles between continuous scroll and single-slide mode (and back) without DOM removeChild errors", async () => {
 		render(<PptxPreview file={pptxFile} />);
 		await waitFor(() => expect(screen.getByText("/ 12")).toBeTruthy());
-		fireEvent.click(screen.getByRole("button", { name: "preview.pptxSingleView" }));
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
+		expect(await screen.findByRole("separator")).toBeTruthy();
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.pptxSingleView/ }));
 		await waitFor(() => expect(singleInstances).toHaveLength(1));
 		expect(scrollInstances[0].destroy).toHaveBeenCalledTimes(1);
 		expect(singleInstances[0].fitWidth).toHaveBeenCalledTimes(1);
 		fireEvent.click(screen.getByRole("button", { name: "preview.nextPage" }));
 		expect(singleInstances[0].goToSlide).toHaveBeenCalledWith(1);
+
+		// Switching back from single-slide (where PptxViewer reparented <canvas>) to scroll must not throw.
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxSingleView" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.pptxScrollView/ }));
+		await waitFor(() => expect(scrollInstances).toHaveLength(2));
+		expect(singleInstances[0].destroy).toHaveBeenCalledTimes(1);
+	});
+
+	it("switches to LibreOffice high-fidelity PDF view and back to fast preview", async () => {
+		render(<PptxPreview file={pptxFile} />);
+		await waitFor(() => expect(screen.getByText("/ 12")).toBeTruthy());
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
+		await waitFor(() => expect(screen.getByTitle(pptxFile.name).getAttribute("data-url")).toBe(pdfStreamUrl));
+		expect(fetch).toHaveBeenCalledWith(`${pptxFile.pdfPreviewUrl}&metadata=1`, expect.objectContaining({ cache: "no-store" }));
+
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordPdfView" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.pptxScrollView/ }));
+		await waitFor(() => expect(scrollInstances).toHaveLength(2));
+	});
+
+	it("navigates to Plugins and queues LibreOffice auto-install when engine is missing", async () => {
+		setOfficePluginStatus("missing");
+		render(<PptxPreview file={pptxFile} />);
+		await waitFor(() => expect(screen.getByText("/ 12")).toBeTruthy());
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
+		expect(appStore.page).toBe("plugins");
+		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
+		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
 	});
 
 	it("falls back to legacy Python SVG endpoint on user action when Canvas rendering fails", async () => {

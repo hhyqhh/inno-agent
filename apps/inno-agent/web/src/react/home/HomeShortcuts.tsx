@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Bell, Check, Ellipsis, Folder, FolderPlus, Link2, MessageSquare, Plus, Puzzle, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock, Ellipsis, FolderPlus, Link2, MessageSquare, Plus, Search, X } from "lucide-react";
 import { DragDropProvider } from "@dnd-kit/react";
 import { isSortable, useSortable } from "@dnd-kit/react/sortable";
 import type { SessionMeta } from "../../api/sessions.js";
@@ -11,13 +11,48 @@ import { appStore } from "../../stores/app-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { Button, Dialog, IconButton, Input, MenuOption, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Tooltip } from "../ui/index.js";
+import { Button, Dialog, IconButton, Input, MenuOption, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Tooltip, useScrollEdgeFade } from "../ui/index.js";
 import { panelDragSensors } from "../ui/PanelDrag.js";
 import { moveShortcut } from "./shortcut-layout.js";
 import "./home.css";
 
 const reminderPrefix = "reminder:";
 const workspacePrefix = "workspace:";
+
+/** Crafted layered folder glyph styled via theme tokens in home.css (replaces boxed outline folder). */
+function WorkspaceFolderIcon({ size = 20 }: { size?: number }) {
+	const gradientId = useId();
+	return (
+		<svg className="inno-home-folder-svg" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+			<defs>
+				<linearGradient id={gradientId} x1="12" y1="7" x2="12" y2="20" gradientUnits="userSpaceOnUse">
+					<stop offset="0%" stopColor="var(--inno-home-folder-top)" />
+					<stop offset="100%" stopColor="var(--inno-home-folder-bot)" />
+				</linearGradient>
+			</defs>
+			<path
+				d="M3 6.6C3 5.44 3.94 4.5 5.1 4.5h3.95c.62 0 1.21.28 1.6.76l1.05 1.29H18.9c1.16 0 2.1.94 2.1 2.1v1.85H3V6.6Z"
+				fill="var(--inno-home-folder-back)"
+			/>
+			<rect
+				x="2.5"
+				y="7.8"
+				width="19"
+				height="12.2"
+				rx="2.6"
+				fill={`url(#${gradientId})`}
+				stroke="var(--inno-home-folder-stroke)"
+				strokeWidth="0.75"
+			/>
+			<path
+				d="M4.8 8.65h14.4"
+				stroke="var(--inno-home-folder-edge)"
+				strokeWidth="0.9"
+				strokeLinecap="round"
+			/>
+		</svg>
+	);
+}
 
 function SortableShortcut({ card, index, disabled, kind, selected, children }: {
 	card: ShortcutCard;
@@ -63,6 +98,8 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	const [range, setRange] = useState("week");
 	const [columns, setColumns] = useState(3);
 	const board = useRef<HTMLDivElement>(null);
+	useScrollEdgeFade(board);
+	const pickerList = useRef<HTMLDivElement>(null);
 	const pendingFocus = useRef<ShortcutKey | undefined>(undefined);
 	const addButton = useRef<HTMLButtonElement>(null);
 
@@ -105,6 +142,8 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	const arranged = cards.filter((card) =>
 		card.key === "reminders" || workspaceByKey.has(card.key) || reminderByKey.has(card.key) || isCardPending(card));
 	const hasPending = arranged.some(isCardPending);
+	const usedSlots = arranged.reduce((sum, card) => sum + (columns > 1 && card.size === "wide" ? 2 : 1), 0);
+	const showAddSlot = arranged.length > 0 && !hasPending && columns > 1 && usedSlots % columns !== 0;
 
 	useEffect(() => {
 		void jobsStore.load();
@@ -134,6 +173,10 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, []);
+
+	useLayoutEffect(() => {
+		if (picker && pickerList.current) pickerList.current.scrollTop = 0;
+	}, [picker]);
 
 	useLayoutEffect(() => {
 		if (!pendingFocus.current) return;
@@ -177,26 +220,41 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	};
 
 	const normalizedQuery = query.trim().toLowerCase();
-	const matchesQuery = (label: string) => !normalizedQuery || label.toLowerCase().includes(normalizedQuery);
+	const matchesQuery = (label: string, meta = "") =>
+		!normalizedQuery || label.toLowerCase().includes(normalizedQuery) || meta.toLowerCase().includes(normalizedQuery);
 	const pickerGroups = [
 		{
 			id: "overview",
 			heading: t("home.groupOverview"),
-			items: [{ key: "reminders" as const, label: t("home.upcoming"), kind: "reminder" as const }].filter((item) => matchesQuery(item.label)),
+			items: [{ key: "reminders" as const, label: t("home.upcoming"), meta: "", kind: "reminder" as const }]
+				.filter((item) => matchesQuery(item.label, item.meta)),
 		},
 		{
 			id: "workspaces",
 			heading: t("home.groupWorkspaces"),
 			items: visibleWorkspaces
-				.map((workspace) => ({ key: `workspace:${workspace.id}` as const, label: workspace.name, kind: "workspace" as const }))
-				.filter((item) => matchesQuery(item.label)),
+				.map((workspace) => {
+					const skillCount = new Set([...(workspace.skillNames ?? []), ...(workspace.privateSkillNames ?? [])]).size;
+					const linkCount = workspace.linkedWorkspaceIds?.filter((id) => workspaceByKey.has(workspacePrefix + id)).length ?? 0;
+					const summary = workspace.purpose?.trim() || [
+						skillCount ? t("home.skillCount", { count: skillCount }) : "",
+						linkCount ? t("home.linkCount", { count: linkCount }) : "",
+					].filter(Boolean).join(" · ");
+					return { key: `workspace:${workspace.id}` as const, label: workspace.name, meta: summary, kind: "workspace" as const };
+				})
+				.filter((item) => matchesQuery(item.label, item.meta)),
 		},
 		{
 			id: "reminders",
 			heading: t("home.groupReminders"),
 			items: reminders
-				.map((job) => ({ key: `reminder:${job.id}` as const, label: job.name, kind: "reminder" as const }))
-				.filter((item) => matchesQuery(item.label)),
+				.map((job) => ({
+					key: `reminder:${job.id}` as const,
+					label: job.name,
+					meta: job.enabled ? "" : t("common.disabled"),
+					kind: "reminder" as const,
+				}))
+				.filter((item) => matchesQuery(item.label, item.meta)),
 		},
 	].filter((group) => group.items.length > 0);
 
@@ -221,7 +279,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				next.splice(index, 0, moved);
 				reorder(next);
 			}}>
-		<div className="inno-home-board inno-scroll-bottom-fade" data-columns={columns} data-has-cards={arranged.length > 0 ? "true" : undefined} aria-busy={hasPending || undefined} ref={board}>
+		<div className="inno-home-board inno-scroll-edge-fade" data-columns={columns} data-has-cards={arranged.length > 0 ? "true" : undefined} aria-busy={hasPending || undefined} ref={board}>
 			{arranged.map((card, index) => {
 				if (isCardPending(card)) {
 					return <article key={card.key} className="inno-home-card inno-home-card-skeleton" data-size={card.size} data-skeleton="true" aria-hidden="true">
@@ -248,18 +306,20 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				const forward = moveShortcut(arranged, index, index + 1, columns);
 				const selected = Boolean(workspace?.id && workspace.id === selectedId);
 				const workspacePurpose = workspace?.purpose?.trim() || "";
+				const showWideDetails = Boolean(workspace && card.size === "wide" && (linked.length || workspaceSkills.length));
 				const hasSessionAction = Boolean(workspace && latestSession);
+				const showMetaText = Boolean(metaParts && !(showWideDetails && workspacePurpose));
 				const cardHit = <Button variant="ghost" className={`inno-home-card-hit${hasSessionAction ? " has-session-action" : ""}`} onClick={() => workspace ? onSelect(workspace.id) : openJobs(reminder!.id)} disabled={disabled && Boolean(workspace)}>
 					<span className="inno-home-card-title">
 						<span className="inno-home-card-icon" data-kind={workspace ? "workspace" : "reminder"} aria-hidden="true">
-							{workspace ? <Folder size={14} /> : <Bell size={14} />}
+							{workspace ? <WorkspaceFolderIcon /> : <Clock size={16} strokeWidth={1.5} />}
 						</span>
 						<strong className="inno-home-card-name">{title}</strong>
 					</span>
 					{workspace ? <>
 						{workspacePurpose ? <span className="inno-home-card-note">{workspacePurpose}</span> : null}
-						{metaParts ? <span className="inno-home-card-meta">{metaParts}</span>
-							: !latestSession && !workspacePurpose ? <span className="inno-home-card-placeholder">{t("home.noSessions")}</span> : null}
+						{showMetaText ? <span className="inno-home-card-meta">{metaParts}</span>
+							: !latestSession && !workspacePurpose && !showWideDetails ? <span className="inno-home-card-placeholder">{t("home.noSessions")}</span> : null}
 					</> : <span className="inno-home-card-meta">{reminder?.enabled ? clock(reminder.nextRunAt) ?? t("home.noReminders") : t("common.disabled")}</span>}
 				</Button>;
 				return <SortableShortcut key={card.key} card={card} index={index} disabled={hasPending}
@@ -271,7 +331,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 							<PopoverContent align="end" side="bottom" sideOffset={4} className="inno-home-card-popover">
 								{workspace || reminder ? <Button variant="ghost" size="xs" onClick={() => { setOpenMenu(undefined); workspace ? onEdit(workspace) : openJobs(reminder!.id); }}>{t(workspace ? "home.editWorkspace" : "home.editReminder")}</Button> : null}
 								<div className="inno-home-options-row"><span>{t("home.width")}</span>
-									<SegmentedControl<ShortcutCard["size"]> value={card.size} ariaLabel={t("home.width")} items={[{ value: "standard", label: t("home.standard") }, { value: "wide", label: t("home.wide") }]}
+									<SegmentedControl<ShortcutCard["size"]> shape="pill" size="compact" value={card.size} ariaLabel={t("home.width")} items={[{ value: "standard", label: t("home.standard") }, { value: "wide", label: t("home.wide") }]}
 										onValueChange={(size) => { setOpenMenu(undefined); homeShortcutsStore.update(cards.map((item) => item.key === card.key ? { ...item, size } : item)); }} />
 								</div>
 								<div className="inno-home-options-row"><span>{t("home.order")}</span><div className="flex">
@@ -282,52 +342,54 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 							</PopoverContent>
 						</Popover>
 					</div>
-					{workspace || reminder ? <div className={workspace && card.size === "wide" && (linked.length || workspaceSkills.length) ? "inno-home-wide" : "inno-home-card-main"}>
-						<div className="inno-home-card-body">
-							{workspace && workspacePurpose ? (
-								<Tooltip
-									label={workspace.name}
-									description={workspacePurpose}
-									side="top"
-									sideOffset={8}
-									open={dragging || openMenu === card.key ? false : undefined}
-								>
-									{cardHit}
-								</Tooltip>
-							) : cardHit}
-							{workspace && latestSession ? (
-								<button
-									type="button"
-									data-card-control
-									className="inno-home-card-session-btn"
-									disabled={disabled}
-									onClick={() => onOpenSession?.(latestSession.id)}
-								>
-									<MessageSquare size={12} aria-hidden="true" />
-									<span className="inno-home-card-session-title">{latestSession.name || latestSession.preview}</span>
-									{shortTime(latestSession.updatedAt)}
-									<ArrowUpRight size={12} className="inno-home-session-arrow" aria-hidden="true" />
-								</button>
-							) : null}
+					{workspace || reminder ? <>
+						<div className={showWideDetails ? "inno-home-wide" : "inno-home-card-main"}>
+							<div className="inno-home-card-body">
+								{workspace && workspacePurpose ? (
+									<Tooltip
+										label={workspace.name}
+										description={workspacePurpose}
+										side="top"
+										sideOffset={8}
+										open={dragging || openMenu === card.key ? false : undefined}
+									>
+										{cardHit}
+									</Tooltip>
+								) : cardHit}
+							</div>
+							{showWideDetails && workspace ? <div data-card-control className="inno-home-card-details">
+								{workspaceSkills.slice(0, 2).map((name) => (
+									<Button key={name} variant="ghost" size="xs" className="inno-home-detail-chip" onClick={() => onEdit(workspace)}>
+										<span className="inno-home-detail-slash" aria-hidden="true">/</span>
+										<span>{name}</span>
+									</Button>
+								))}
+								{linked.slice(0, 2).map((item) => (
+									<Button key={item.id} variant="ghost" size="xs" className="inno-home-detail-chip" disabled={disabled} onClick={() => onSelect(item.id)}>
+										<Link2 size={11} strokeWidth={1.6} className="inno-home-detail-icon" aria-hidden="true" />
+										<span>{item.name}</span>
+									</Button>
+								))}
+							</div> : null}
 						</div>
-						{workspace && card.size === "wide" && (linked.length || workspaceSkills.length) ? <div data-card-control className="inno-home-card-details">
-							{workspaceSkills.slice(0, 2).map((name) => (
-								<Button key={name} variant="ghost" size="xs" className="inno-home-detail-chip" onClick={() => onEdit(workspace)}>
-									<Puzzle size={12} className="inno-home-detail-icon" aria-hidden="true" />
-									<span>{name}</span>
-								</Button>
-							))}
-							{linked.slice(0, 2).map((item) => (
-								<Button key={item.id} variant="ghost" size="xs" className="inno-home-detail-chip" disabled={disabled} onClick={() => onSelect(item.id)}>
-									<Link2 size={12} className="inno-home-detail-icon" aria-hidden="true" />
-									<span>{item.name}</span>
-								</Button>
-							))}
-						</div> : null}
-					</div> : <>
+						{workspace && latestSession ? (
+							<button
+								type="button"
+								data-card-control
+								className="inno-home-card-session-btn"
+								disabled={disabled}
+								onClick={() => onOpenSession?.(latestSession.id)}
+							>
+								<MessageSquare size={12} strokeWidth={1.5} aria-hidden="true" />
+								<span className="inno-home-card-session-title">{latestSession.name || latestSession.preview}</span>
+								{shortTime(latestSession.updatedAt)}
+								<ChevronRight size={12} strokeWidth={1.6} className="inno-home-session-arrow" aria-hidden="true" />
+							</button>
+						) : null}
+					</> : <>
 						<div className="inno-home-overview-header" data-card-control>
 							<span className="inno-home-card-title">
-								<span className="inno-home-card-icon" data-kind="reminder" aria-hidden="true"><Bell size={14} /></span>
+								<span className="inno-home-card-icon" data-kind="reminder" aria-hidden="true"><Clock size={16} strokeWidth={1.5} /></span>
 								<strong className="inno-home-card-name">{title}</strong>
 							</span>
 							<Select value={range} onValueChange={setRange}>
@@ -346,6 +408,10 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 					</>}
 				</SortableShortcut>;
 			})}
+			{showAddSlot ? <button type="button" className="inno-home-add-slot" aria-label={t("home.emptyAction")} disabled={disabled} onClick={() => { setQuery(""); setPicker(true); }}>
+				<Plus size={14} aria-hidden="true" />
+				<span aria-hidden="true">{t("home.addCard")}</span>
+			</button> : null}
 			{!arranged.length ? <button type="button" className="inno-home-empty" disabled={disabled} onClick={() => { setQuery(""); setPicker(true); }}>
 				<span className="inno-home-empty-icon" aria-hidden="true"><Plus size={15} /></span>
 				<span className="inno-home-empty-text">{t("home.empty")}</span>
@@ -354,31 +420,59 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 		</div>
 		</DragDropProvider>
 		{picker ? <Dialog label={t("home.addCard")} className="inno-confirm-dialog inno-home-dialog inno-home-picker-dialog" onClose={() => setPicker(false)}>
-			<header className="inno-home-dialog-header">
-				<h2 className="text-base font-semibold">{t("home.addCard")}</h2>
-				<IconButton size="xs" aria-label={t("common.cancel")} onClick={() => setPicker(false)}><X size={16} /></IconButton>
-			</header>
-			<div className="inno-home-picker-search">
-				<div className="relative">
-					<Search size={15} className="inno-ui-input-leading-adornment" aria-hidden="true" />
-					<Input hasLeadingAdornment autoFocus value={query} aria-label={t("home.searchCards")} placeholder={t("home.searchCards")} onChange={(event) => setQuery(event.target.value)} />
+			<div className="inno-home-picker-top">
+				<header className="inno-home-picker-header">
+					<h2 className="text-base font-semibold tracking-tight">{t("home.addCard")}</h2>
+					<IconButton size="xs" aria-label={t("common.close")} onClick={() => setPicker(false)}><X size={15} /></IconButton>
+				</header>
+				<div className="inno-home-picker-search">
+					<div className="relative">
+						<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
+						<Input
+							className="inno-home-picker-search-input"
+							hasLeadingAdornment
+							hasTrailingAdornment={Boolean(query)}
+							data-autofocus
+							autoFocus
+							value={query}
+							aria-label={t("home.searchCards")}
+							placeholder={t("home.searchCards")}
+							onChange={(event) => setQuery(event.target.value)}
+						/>
+						{query ? (
+							<IconButton
+								size="compact"
+								className="inno-home-picker-clear"
+								aria-label={t("globalSearch.clear")}
+								onClick={() => setQuery("")}
+							>
+								<X size={13} aria-hidden="true" />
+							</IconButton>
+						) : null}
+					</div>
 				</div>
 			</div>
-			<div className="inno-home-picker-list">
+			<div ref={pickerList} className="inno-home-picker-list">
 				{pickerGroups.length ? pickerGroups.map((group) => (
 					<div key={group.id} className="inno-home-picker-group">
-						<div className="inno-home-picker-group-label">{group.heading}</div>
+						<div className="inno-home-picker-group-label">
+							<span>{group.heading}</span>
+							<span className="inno-home-picker-group-count">{group.items.length}</span>
+						</div>
 						<div className="inno-home-picker-items">
 							{group.items.map((item) => {
 								const added = cards.some((card) => card.key === item.key);
-								return <MenuOption key={item.key} className="inno-home-picker-item" disabled={added}
+								return <MenuOption key={item.key} className="inno-home-picker-item" data-added={added || undefined} disabled={added}
 									onClick={() => homeShortcutsStore.add(item.key)}>
 									<span className="inno-home-picker-icon" data-kind={item.kind} aria-hidden="true">
-										{item.kind === "workspace" ? <Folder size={14} /> : <Bell size={14} />}
+										{item.kind === "workspace" ? <WorkspaceFolderIcon size={20} /> : <Clock size={16} strokeWidth={1.5} />}
 									</span>
-									<span className="inno-home-picker-label">{item.label}</span>
-									{added ? <span className="inno-home-picker-badge"><Check size={12} aria-hidden="true" />{t("home.added")}</span>
-										: <span className="inno-home-picker-add" aria-hidden="true"><Plus size={14} />{t("common.add")}</span>}
+									<span className="inno-home-picker-copy">
+										<span className="inno-home-picker-label">{item.label}</span>
+										{item.meta ? <span className="inno-home-picker-meta">{item.meta}</span> : null}
+									</span>
+									{added ? <span className="inno-home-picker-badge"><Check size={12} strokeWidth={2.2} aria-hidden="true" />{t("home.added")}</span>
+										: <span className="inno-home-picker-add" aria-hidden="true"><Plus size={13} strokeWidth={2} />{t("common.add")}</span>}
 								</MenuOption>;
 							})}
 						</div>
@@ -386,7 +480,11 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				)) : <p className="inno-home-picker-empty text-sm text-[var(--inno-text-muted)]">{t("home.noMatches")}</p>}
 			</div>
 			<footer className="inno-home-dialog-footer inno-home-picker-footer">
-				<Button variant="ghost" size="sm" onClick={() => setPicker(false)}>{t("common.done")}</Button>
+				<span className="inno-home-picker-footer-meta">
+					<span>{t("home.shortcuts")}</span>
+					<span className="inno-home-shortcuts-count">{arranged.length}</span>
+				</span>
+				<Button variant="secondary" size="sm" onClick={() => setPicker(false)}>{t("common.done")}</Button>
 			</footer>
 		</Dialog> : null}
 	</section>;

@@ -23,7 +23,7 @@
 - `apps/inno-agent/src/`:后端(Node16 ESM,相对导入带 `.js` 扩展名)。入口 `server.ts` / `cli.ts` / `runtime.ts`(运行期路径统一在 `runtime.ts` 管理,不硬编码);子目录包括 `server/`(HTTP 辅助与 `server/routes/` 路由域)、`chat/`(SSE 映射与流注册表)、`agent/`(pi-runner 会话编排与工具装配)、`memory/`(l1/l2/l3 三层记忆,l3 用 sqlite)、`channels/`(飞书/微信渠道)、`scheduler/`、`checkins/`、`content-source/`、`presets/`、`workspace/`、`terminal/`、`office/`(LibreOffice UNO / PDF 渲染)、`skill-generator/`、`mcp/`、`shared/`、`storage/`(file-store,唯一的 JSON/JSONL IO 层,无对外依赖)、`utils/`(path-safety、process-fallback 等)。
 - `apps/inno-agent/web/src/`:React 前端。新组件放在 `react/`;共享控件在 `react/ui/`,统一从 `react/ui/index.ts` 导入;语义 token 与主题变量在 `app.css` / `themes.css` / `styles/*.css`。
 - `electron/`:桌面壳(main.js / preload.cjs);`apps/showcase/`:案例回放站。
-- `design.md`:GUI 设计规范。修改 `web/src/` 下任何界面前先读它;复用共享组件与语义 token,不在业务组件手写按钮/输入/菜单样式,不新增裸色值和一次性字号,light/dark 两套主题都要验证。
+- `design.md`:GUI 设计规范。修改 `web/src/` 下任何界面前先读它;复用共享组件与语义 token,不在业务组件手写按钮/输入/菜单样式,不新增裸色值和一次性字号,light/dark 两套主题都要验证。前端 UI 改动涉及视觉、交互、token、布局或共享组件变更时,与用户确认后同步更新 `design.md`(并清理过时描述)。
 - `CLAUDE.md`:各子系统架构细节、环境变量与打包约定按需查阅,本文档仅保留常驻硬约束。
 
 ## 实现与验证

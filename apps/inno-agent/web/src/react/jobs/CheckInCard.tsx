@@ -4,8 +4,7 @@ import { getCheckInHistory, getCheckInStatus, skipOccurrence } from "../../api/c
 import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../types/checkins.js";
 import { jobsStore } from "../../stores/jobs-store.js";
 import { findJobById, runJobInConversation } from "./runJobInConversation.js";
-import { CheckInCardBodySkeleton } from "../ui/index.js";
-import { pushNotice } from "../ui/index.js";
+import { CheckInCardBodySkeleton, pushNotice, SegmentedControl } from "../ui/index.js";
 import { CheckInHeatmap, type CheckInFilterMode, type CheckInRange } from "./CheckInHeatmap.js";
 import { CheckInDayDetail } from "./CheckInDayDetail.js";
 
@@ -14,15 +13,15 @@ interface CheckInCardProps {
 	refreshSignal?: number;
 }
 
-const RANGE_OPTIONS: Array<{ value: CheckInRange; label: string }> = [
-	{ value: "7d", label: "7天" },
-	{ value: "30d", label: "1个月" },
-	{ value: "1y", label: "1年" },
+const RANGE_OPTIONS: Array<{ value: CheckInRange; labelKey: string; defaultLabel: string }> = [
+	{ value: "7d", labelKey: "jobs.checkIn.range7d", defaultLabel: "7 天" },
+	{ value: "30d", labelKey: "jobs.checkIn.range30d", defaultLabel: "1 个月" },
+	{ value: "1y", labelKey: "jobs.checkIn.range1y", defaultLabel: "1 年" },
 ];
 
-const MODE_OPTIONS: Array<{ value: CheckInFilterMode; label: string }> = [
-	{ value: "all", label: "全部" },
-	{ value: "checkin", label: "仅打卡" },
+const MODE_OPTIONS: Array<{ value: CheckInFilterMode; labelKey: string; defaultLabel: string }> = [
+	{ value: "all", labelKey: "jobs.checkIn.modeAll", defaultLabel: "全部" },
+	{ value: "checkin", labelKey: "jobs.checkIn.modeCheckIn", defaultLabel: "仅打卡" },
 ];
 
 function localTodayKey(): string {
@@ -153,7 +152,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			pushNotice({
 				id: `checkin-skipped:${occurrence.occurrenceId}`,
 				tone: "neutral",
-				title: `已跳过今日「${occurrence.jobName}」`,
+				title: t("jobs.checkIn.skippedNotice", "已跳过今日「{{name}}」", { name: occurrence.jobName }),
 				duration: 2400,
 			});
 			await refresh();
@@ -168,8 +167,8 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 	const headerStatusText = !status || status.dayStatus === "no_tasks"
 		? ""
 		: status.todayCheckedIn
-			? `今日已打卡（${status.completedCount}/${status.requiredCount}）`
-			: `今日已完成 ${status.completedCount}/${status.requiredCount} 项必做任务`;
+			? t("jobs.checkIn.todayCheckedIn", "今日已打卡（{{completed}}/{{required}}）", { completed: status.completedCount, required: status.requiredCount })
+			: t("jobs.checkIn.todayProgress", "今日已完成 {{completed}}/{{required}} 项必做任务", { completed: status.completedCount, required: status.requiredCount });
 
 	return (
 		<section
@@ -179,7 +178,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			{/* 顶部单行：标题 + 今日状态 + 统计 + 时间范围与维度切换 */}
 			<div className="mb-4 flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-2.5">
-					<h2 className="text-sm font-semibold text-[var(--inno-text)]">学习打卡</h2>
+					<h2 className="text-sm font-semibold text-[var(--inno-text)]">{t("jobs.checkIn.cardTitle", "学习打卡")}</h2>
 					{headerStatusText ? (
 						<span className={`text-xs ${status?.todayCheckedIn ? "text-[var(--inno-success)]" : "text-[var(--inno-text-subtle)]"}`}>
 							{headerStatusText}
@@ -189,57 +188,33 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 
 				<div className="flex flex-wrap items-center gap-3 text-xs text-[var(--inno-text-subtle)]">
 					<span>
-						当前连续 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? 0}</strong> 天
+						{t("jobs.checkIn.currentStreakPrefix", "当前连续")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span>
-						累计 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? 0}</strong> 天
+						{t("jobs.checkIn.totalCountPrefix", "累计")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span>
-						最长 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? 0}</strong> 天
+						{t("jobs.checkIn.longestStreakPrefix", "最长")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span className="h-3 w-px bg-[var(--inno-border)]" />
 
-					{/* 时间范围：7天 / 1个月 / 1年 */}
-					<div className="flex items-center gap-0.5 rounded-full bg-[var(--inno-surface-muted)] p-0.5">
-						{RANGE_OPTIONS.map((opt) => {
-							const active = range === opt.value;
-							return (
-								<button
-									key={opt.value}
-									type="button"
-									onClick={() => setRange(opt.value)}
-									className={`cursor-pointer rounded-full px-2.5 py-0.5 transition-colors ${
-										active
-											? "bg-[var(--inno-surface)] font-medium text-[var(--inno-text)]"
-											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-									}`}
-								>
-									{opt.label}
-								</button>
-							);
-						})}
-					</div>
+					<SegmentedControl<CheckInRange>
+						shape="pill"
+						size="compact"
+						ariaLabel={t("jobs.checkIn.rangeLabel", "时间范围")}
+						value={range}
+						onValueChange={setRange}
+						items={RANGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey, opt.defaultLabel) }))}
+					/>
 
-					{/* 维度切换：全部 / 仅打卡 */}
-					<div className="flex items-center gap-1">
-						{MODE_OPTIONS.map((opt) => {
-							const active = mode === opt.value;
-							return (
-								<button
-									key={opt.value}
-									type="button"
-									onClick={() => setMode(opt.value)}
-									className={`cursor-pointer rounded-full px-2 py-0.5 transition-colors ${
-										active
-											? "bg-[var(--inno-surface-muted)] font-medium text-[var(--inno-text)]"
-											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-									}`}
-								>
-									{opt.label}
-								</button>
-							);
-						})}
-					</div>
+					<SegmentedControl<CheckInFilterMode>
+						shape="pill"
+						size="compact"
+						ariaLabel={t("jobs.checkIn.modeLabel", "统计维度")}
+						value={mode}
+						onValueChange={setMode}
+						items={MODE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey, opt.defaultLabel) }))}
+					/>
 				</div>
 			</div>
 

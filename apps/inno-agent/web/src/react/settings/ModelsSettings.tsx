@@ -7,7 +7,7 @@ import { settingsStore } from "../../stores/settings-store.js";
 import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } from "../../types/settings.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { Button, Checkbox, IconButton, Input, promptConfirm, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
-import { SettingsSection, SettingsGroup, SettingsCard } from "./primitives.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsFieldTile } from "./primitives.js";
 import { formatTokens, modelKey } from "./shared.js";
 import { AddProviderWizard, EditProviderDialog, ProviderIcon } from "./AddProviderWizard.js";
 import { findPreset } from "./provider-presets.js";
@@ -15,7 +15,11 @@ import { findCatalogModel } from "./model-catalog.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { vendorIconForModel } from "./vendor-icons.js";
 
-const apiOptions = ["openai-completions", "openai-responses", "anthropic-messages"];
+const API_PROTOCOL_OPTIONS = [
+	{ value: "openai-completions", label: "OpenAI Chat" },
+	{ value: "openai-responses", label: "OpenAI Responses" },
+	{ value: "anthropic-messages", label: "Anthropic" },
+];
 
 const labelCls = "mb-1 block text-xs font-medium text-[var(--inno-text-muted)]";
 
@@ -135,7 +139,7 @@ function ModelEditForm({ model, settings, onClose }: {
 			});
 			onClose();
 		} catch (err) {
-			setFormError(err instanceof Error ? err.message : "Save failed");
+			setFormError(err instanceof Error ? err.message : t("common.saveFailed", "保存失败"));
 		} finally {
 			setSaving(false);
 		}
@@ -156,33 +160,29 @@ function ModelEditForm({ model, settings, onClose }: {
 					<X size={14} />
 				</IconButton>
 			</div>
-			<div className="grid grid-cols-2 gap-3">
-				<div>
-					<label className={labelCls}>{t("settings.form.modelId")}</label>
-					<Input size="sm" value={form.modelId} onChange={(e) => setForm({ ...form, modelId: e.target.value })} />
-				</div>
-				<div>
-					<label className={labelCls}>{t("settings.form.modelName")}</label>
-					<Input size="sm" placeholder={presetMeta?.name ?? ""} value={form.modelName} onChange={(e) => setForm({ ...form, modelName: e.target.value })} />
-				</div>
-				<div className="col-span-2">
-					<label className={labelCls}>
-						{t("settings.form.apiKey")} {provider?.apiKey ? <span className="font-normal text-[var(--inno-text-subtle)]">(••••••••)</span> : null}
-					</label>
-					<Input size="sm" type="password" placeholder={provider?.apiKey ? t("settings.form.apiKeyPreserved") ?? "" : ""} value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
-				</div>
-				<div className="col-span-2">
-					<label className={labelCls}>{t("settings.form.baseUrl")}</label>
-					<Input size="sm" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
-				</div>
-				<div>
-					<label className={labelCls}>{t("settings.form.contextWindow")}</label>
-					<Input size="sm" placeholder={presetMeta ? String(presetMeta.contextWindow) : ""} value={form.contextWindow} onChange={(e) => setForm({ ...form, contextWindow: e.target.value })} />
-				</div>
-				<div>
-					<label className={labelCls}>{t("settings.form.maxTokens")}</label>
-					<Input size="sm" placeholder={presetMeta ? String(presetMeta.maxTokens) : ""} value={form.maxTokens} onChange={(e) => setForm({ ...form, maxTokens: e.target.value })} />
-				</div>
+			<div className="grid grid-cols-2 gap-2.5">
+				<SettingsFieldTile label={t("settings.form.modelId")}>
+					<Input size="sm" variant="bare" className="w-full font-mono text-xs" value={form.modelId} onChange={(e) => setForm({ ...form, modelId: e.target.value })} />
+				</SettingsFieldTile>
+				<SettingsFieldTile label={t("settings.form.modelName")}>
+					<Input size="sm" variant="bare" className="w-full text-xs" placeholder={presetMeta?.name ?? ""} value={form.modelName} onChange={(e) => setForm({ ...form, modelName: e.target.value })} />
+				</SettingsFieldTile>
+				<SettingsFieldTile
+					className="col-span-2"
+					label={t("settings.form.apiKey")}
+					badge={provider?.apiKey ? "(••••••••)" : undefined}
+				>
+					<Input size="sm" variant="bare" className="w-full text-xs" type="password" placeholder={provider?.apiKey ? t("settings.form.apiKeyPreserved") ?? "" : ""} value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
+				</SettingsFieldTile>
+				<SettingsFieldTile className="col-span-2" label={t("settings.form.baseUrl")}>
+					<Input size="sm" variant="bare" className="w-full font-mono text-xs" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
+				</SettingsFieldTile>
+				<SettingsFieldTile label={t("settings.form.contextWindow")}>
+					<Input size="sm" variant="bare" className="w-full text-xs tabular-nums" placeholder={presetMeta ? String(presetMeta.contextWindow) : ""} value={form.contextWindow} onChange={(e) => setForm({ ...form, contextWindow: e.target.value })} />
+				</SettingsFieldTile>
+				<SettingsFieldTile label={t("settings.form.maxTokens")}>
+					<Input size="sm" variant="bare" className="w-full text-xs tabular-nums" placeholder={presetMeta ? String(presetMeta.maxTokens) : ""} value={form.maxTokens} onChange={(e) => setForm({ ...form, maxTokens: e.target.value })} />
+				</SettingsFieldTile>
 			</div>
 
 			<div className="mt-3 flex flex-wrap items-center gap-3">
@@ -199,11 +199,11 @@ function ModelEditForm({ model, settings, onClose }: {
 			{showAdvanced && (
 				<div className="mt-3 grid gap-3 rounded-xl bg-[var(--inno-settings-control-bg)] p-3.5 shadow-[var(--inno-settings-control-shadow)]">
 					<div>
-						<label className={labelCls}>{t("settings.form.apiType", "API Type")}</label>
+						<label className={labelCls}>{t("settings.wizard.protocol", "接口协议")}</label>
 						<Select value={form.api} onValueChange={(api) => setForm({ ...form, api })}>
-							<SelectTrigger className="w-full text-xs" aria-label={t("settings.form.apiType", "API Type")}><SelectValue /></SelectTrigger>
+							<SelectTrigger className="w-full text-xs" aria-label={t("settings.wizard.protocol", "接口协议")}><SelectValue /></SelectTrigger>
 							<SelectContent>
-								{apiOptions.map((api) => <SelectOption key={api} value={api} label={api} />)}
+								{API_PROTOCOL_OPTIONS.map((opt) => <SelectOption key={opt.value} value={opt.value} label={opt.label} />)}
 							</SelectContent>
 						</Select>
 					</div>
@@ -231,7 +231,7 @@ function ModelEditForm({ model, settings, onClose }: {
 						{t("common.cancel", "取消")}
 					</Button>
 					<Button variant="primary" size="xs" shape="pill" disabled={saving} onClick={() => void handleSave()}>
-						{saving ? t("settings.savingProvider") : t("settings.saveProvider")}
+						{saving ? t("common.saving", "保存中…") : t("common.save", "保存")}
 					</Button>
 				</div>
 			</div>
@@ -446,7 +446,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 														aria-label={t("common.delete", "删除")}
 														onClick={() => {
 															void promptConfirm({
-																message: t("settings.confirmDelete", { id: `${model.provider}/${model.id}` }) ?? "",
+																message: t("settings.confirmDeleteModel", "确定删除模型「{{id}}」吗？此操作不可撤销。", { id: `${model.provider}/${model.id}` }),
 																confirmLabel: t("common.delete", "删除"),
 																danger: true,
 															}).then((confirmed) => {

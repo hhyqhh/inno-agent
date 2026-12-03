@@ -882,12 +882,13 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 		setDraftHasContent(el.value.trim().length > 0);
-		// Safari drops in-progress IME composition (e.g. Chinese/Japanese input)
-		// when the textarea's height/overflow/selection is mutated mid-composition,
-		// which is what resizeInput does. Defer the resize until compositionend.
+		// During IME composition (e.g. Chinese/Japanese pinyin), keep draft
+		// updates local to the textarea and defer slash-palette parsing + height
+		// resize until compositionend so long pinyin runs never trigger React
+		// re-renders or drop composition in Safari.
 		if (isComposingRef.current) return;
+		syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 		scheduleResizeInput();
 	}, [scheduleResizeInput, syncSlashDraft]);
 
@@ -897,8 +898,14 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 
 	const handleCompositionEnd = useCallback(() => {
 		isComposingRef.current = false;
+		const el = inputRef.current;
+		if (el) {
+			draftRef.current = el.value;
+			setDraftHasContent(el.value.trim().length > 0);
+			syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
+		}
 		scheduleResizeInput();
-	}, [scheduleResizeInput]);
+	}, [scheduleResizeInput, syncSlashDraft]);
 
 	// ── Smart input engine (便捷输入) ─────────────────────────────────────
 	const smartInputState = useStoreSnapshot(settingsStore, () => ({
@@ -948,8 +955,9 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		syncSlashDraft(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
+		if (isComposingRef.current) return;
+		syncSlashDraft(el.value);
 		scheduleResizeInput();
 	}, [scheduleResizeInput, syncSlashDraft]);
 
@@ -1897,9 +1905,15 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 		/>
 	);
 
-	const questionHint = chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null;
-	const busyBlocker = sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null;
-	const queuePanel = (
+	const questionHint = useMemo(
+		() => chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null,
+		[chat.pendingQuestion],
+	);
+	const busyBlocker = useMemo(
+		() => sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null,
+		[sessions.busyBlocker],
+	);
+	const queuePanel = useMemo(() => (
 		<QueuePanel
 			isWelcome={isWelcome}
 			queueBlocker={chat.queueBlocker}
@@ -1908,7 +1922,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			currentSessionId={sessions.currentSessionId}
 			sessions={sessions.list}
 		/>
-	);
+	), [isWelcome, chat.queueBlocker, chat.blockerResolved, chat.chatQueue, sessions.currentSessionId, sessions.list]);
 
 	// Conversation header (InnoSpark anatomy): session topic + workspace switcher +
 	// right-panel toggle. The panel flip mirrors the workspace panel's own
@@ -1916,17 +1930,20 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 	const currentSessionMeta = sessions.list.find((session) => session.id === sessions.currentSessionId);
 	const headerWorkspaceId = activeWorkspaceId ?? tempWorkspaceId ?? null;
 	const headerWorkspace = workspaces.list.find((workspace) => workspace.id === headerWorkspaceId);
-	const headerWorkspaceControl = sessions.currentSessionId ? (
+	const headerWorkspaceBusy = isSwitchingWorkspace || Boolean(workspaceSwitchPreview);
+	const headerWorkspaceDisabled = chat.isSending || chat.jobStreaming || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker);
+	const headerWorkspaceKind = headerWorkspace?.isTemp ? "temp" : "workspace";
+	const headerWorkspaceControl = useMemo(() => sessions.currentSessionId ? (
 		<WorkspaceSwitcher
 			workspaces={workspaces.list}
 			selectedWorkspaceId={headerWorkspaceId}
-			selectedKind={headerWorkspace?.isTemp ? "temp" : "workspace"}
-			busy={isSwitchingWorkspace || Boolean(workspaceSwitchPreview)}
-			disabled={chat.isSending || chat.jobStreaming || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker)}
+			selectedKind={headerWorkspaceKind}
+			busy={headerWorkspaceBusy}
+			disabled={headerWorkspaceDisabled}
 			conversationMode
 			onChange={handleWorkspaceChange}
 		/>
-	) : null;
+	) : null, [sessions.currentSessionId, workspaces.list, headerWorkspaceId, headerWorkspaceKind, headerWorkspaceBusy, headerWorkspaceDisabled, handleWorkspaceChange]);
 	const workspaceSwitchModal = !isWelcome && (workspaceSwitchPhase === "loading" || workspaceSwitchPreview) ? (
 		<WorkspaceSwitchConfirm
 			preview={workspaceSwitchPreview}
@@ -1940,7 +1957,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			onCancel={closeWorkspaceSwitch}
 		/>
 	) : null;
-	const btwControl = !isWelcome && sessions.currentSessionId ? (
+	const btwControl = useMemo(() => !isWelcome && sessions.currentSessionId ? (
 		<div className="flex items-center gap-2">
 			<Tooltip label={t("btw.title")} side="bottom">
 				<button
@@ -1966,7 +1983,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost, terminalControl, 
 			</Tooltip>
 			{terminalControl}
 		</div>
-	) : undefined;
+	) : undefined, [isWelcome, sessions.currentSessionId, btwPanelOpen, terminalControl, t]);
 	const smartOverlayNode = smartInputEnabled ? (
 		<SmartInputOverlay
 			engine={engineRef.current}

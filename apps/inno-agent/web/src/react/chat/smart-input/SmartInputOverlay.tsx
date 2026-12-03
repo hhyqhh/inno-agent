@@ -75,9 +75,12 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 
 	return (
 		<Tooltip label={name}>
-		<span ref={titleViewportRef} className="inno-smart-agent-skill-title">
+		<span
+			ref={titleViewportRef}
+			className={`inno-smart-agent-skill-title${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
+		>
 			<span
-				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"}${titleOverflowing ? " inno-sidebar-title-fade" : ""} font-medium text-[var(--inno-text)]`}
+				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-medium text-[var(--inno-text)]`}
 				style={marqueeActive ? ({
 					"--inno-title-shift": `-${marqueeShift}px`,
 					"--inno-title-duration": `${titleMarqueeDuration}s`,

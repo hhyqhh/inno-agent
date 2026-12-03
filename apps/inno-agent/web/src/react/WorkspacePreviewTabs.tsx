@@ -275,8 +275,8 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 				ref={verticalTriggerRef}
 				size="xs"
 				className={`inno-workspace-vertical-trigger shrink-0 ${verticalOpen ? "is-open" : ""}`}
-				title="展开所有标签页"
-				aria-label="展开所有标签页"
+				title={t("workspaceTabs.expandAll", "展开所有标签页")}
+				aria-label={t("workspaceTabs.expandAll", "展开所有标签页")}
 				aria-expanded={verticalOpen}
 				aria-haspopup="dialog"
 				onClick={() => setVerticalOpen((prev) => !prev)}
@@ -357,7 +357,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 						<motion.div
 							ref={verticalPopoverRef}
 							role="dialog"
-							aria-label="打开的标签页"
+							aria-label={t("workspaceTabs.openTabs", "打开的标签页")}
 							className="inno-workspace-vertical-popover"
 							style={{ top: popoverPos.top, left: popoverPos.left }}
 							initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -6, scale: 0.98 }}
@@ -372,8 +372,8 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 									className="inno-workspace-vertical-search-input"
 									value={verticalQuery}
 									onChange={(event) => setVerticalQuery(event.target.value)}
-									placeholder="搜索打开的标签页..."
-									aria-label="筛选标签"
+									placeholder={t("workspaceTabs.searchPlaceholder", "搜索打开的标签页…")}
+									aria-label={t("workspaceTabs.filterLabel", "筛选标签")}
 								/>
 								<span className="inno-workspace-vertical-count">{totalOpenTabs}</span>
 							</div>
@@ -410,7 +410,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 								) : null}
 								{filteredFileTabs.length > 0 ? (
 									<div className="inno-workspace-vertical-group">
-										<div className="inno-workspace-vertical-group-label">文件与页面</div>
+										<div className="inno-workspace-vertical-group-label">{t("workspaceTabs.filesAndPages", "文件与页面")}</div>
 										{filteredFileTabs.map((tab) => {
 											const isStart = isStartTab(tab);
 											const name = isStart ? t("workspaceStart.tab") : tab.name;
@@ -471,7 +471,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 									</div>
 								) : null}
 								{filteredBtwTabs.length === 0 && filteredTerminalTabs.length === 0 && filteredFileTabs.length === 0 ? (
-									<div className="py-6 text-center text-xs text-[var(--inno-text-subtle)]">没有匹配的标签页</div>
+									<div className="py-6 text-center text-xs text-[var(--inno-text-subtle)]">{t("workspaceTabs.noMatchingTabs", "没有匹配的标签页")}</div>
 								) : null}
 							</div>
 							<div className="inno-workspace-vertical-footer">
@@ -482,7 +482,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 										onClick={openNewBtwInWorkspace}
 									>
 										<MessageCircleQuestion size={13} strokeWidth={1.8} className="text-[var(--inno-accent)]" />
-										<span>新建{t("btw.title")}</span>
+										<span>{t("workspaceTabs.newBtw", "新建随便问问")}</span>
 									</button>
 								) : null}
 								<button
@@ -499,7 +499,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 									onClick={() => { workspaceStore.newStartPage(); setVerticalOpen(false); }}
 								>
 									<Plus size={13} strokeWidth={1.8} />
-									<span>新建起始页</span>
+									<span>{t("workspaceTabs.newStartPage", "新建起始页")}</span>
 								</button>
 							</div>
 						</motion.div>

@@ -799,32 +799,21 @@
 	position: absolute;
 	inset: 0;
 	pointer-events: none;
-	color: transparent;
-	/* High-contrast highlight sweep: light theme washes muted text toward surface
-	   brightness (--inno-background); dark theme sweeps bright --inno-text highlight. */
-	background-image: linear-gradient(105deg,
-		transparent 30%,
-		color-mix(in srgb, var(--inno-background) 78%, transparent) 50%,
-		transparent 70%);
-	background-position: 140% 0;
-	background-size: 240% 100%;
-	background-repeat: no-repeat;
-	background-clip: text;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+	/* Use a compositor-only opacity pulse instead of animating background-position
+	   with background-clip: text, which cannot be GPU-composited in Chromium and
+	   triggered main-thread repaints every frame while streaming. */
+	color: color-mix(in srgb, var(--inno-background) 78%, transparent);
 	font: inherit;
 	line-height: inherit;
 	white-space: inherit;
 	overflow-wrap: inherit;
 	word-break: inherit;
-	animation: inno-trace-shimmer 2.4s linear infinite;
+	will-change: opacity;
+	animation: inno-trace-shimmer 1.8s ease-in-out infinite;
 }
 
 :root[data-theme="dark"] .inno-trace-title-shimmer {
-	background-image: linear-gradient(105deg,
-		transparent 30%,
-		color-mix(in srgb, var(--inno-text) 85%, transparent) 50%,
-		transparent 70%);
+	color: color-mix(in srgb, var(--inno-text) 85%, transparent);
 }
 
 .inno-latest-row {
@@ -838,6 +827,7 @@
 }
 
 .inno-latest-button {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -854,10 +844,26 @@
 	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
 }
 
+.inno-latest-button[data-active="true"] {
+	border-color: transparent;
+}
+
 .inno-latest-button:hover {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
+}
+
+.inno-latest-button[data-active="true"]:hover {
+	border-color: transparent;
+}
+
+.inno-latest-ring {
+	position: absolute;
+	inset: -1px;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
 }
 
 @keyframes inno-trace-spin {
@@ -865,8 +871,8 @@
 }
 
 @keyframes inno-trace-shimmer {
-	0% { background-position: 140% 0; }
-	65%, 100% { background-position: -140% 0; }
+	0%, 100% { opacity: 0.14; }
+	50% { opacity: 0.92; }
 }
 
 @keyframes inno-mermaid-loading-spin {
@@ -895,7 +901,13 @@
 		color: var(--inno-accent);
 	}
 	.inno-trace-title-shimmer {
-		background: none;
+		opacity: 0;
+	}
+	.inno-latest-ring :is(svg, circle) {
+		animation: none;
+	}
+	.inno-latest-ring circle:last-child {
+		stroke-dasharray: 25 75;
 	}
 }
 

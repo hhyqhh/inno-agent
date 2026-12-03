@@ -6,9 +6,8 @@ import { settingsStore } from "../../stores/settings-store.js";
 import { feishuQrRegister, feishuQrStatus, wechatQrLogin, wechatQrStatus, wechatStatus } from "../../api/settings.js";
 import type { InnoSettings, ChannelsSettingsPayload, PersonalBridgeChannelConfig } from "../../types/settings.js";
 import { Button, Checkbox, Input, Switch, Textarea } from "../ui/index.js";
-import { SettingsSection, SettingsCard, SettingsStatusBadge } from "./primitives.js";
+import { SettingsSection, SettingsCard, SettingsStatusBadge, SettingsFieldTile } from "./primitives.js";
 
-const labelCls = "mb-0.5 block text-xs text-[var(--inno-text-muted)]";
 const checkCls = "flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]";
 
 /* ---------- Shared channel building blocks ---------- */
@@ -123,15 +122,15 @@ function AccessControl({ personalOnly, onPersonalOnlyChange, userIds, onUserIdsC
 					{t("settings.channels.personalOnly")}
 				</label>
 			)}
-			<div>
-				<label className={labelCls}>{t("settings.channels.allowedUserIds")}</label>
+			<SettingsFieldTile label={t("settings.channels.allowedUserIds")}>
 				<Textarea
-					className="h-14 resize-y"
+					variant="bare"
+					className="h-14 resize-y text-xs"
 					placeholder={t("settings.channels.allowedUserIdsHint") ?? ""}
 					value={userIds}
 					onChange={(e) => onUserIdsChange(e.target.value)}
 				/>
-			</div>
+			</SettingsFieldTile>
 		</div>
 	);
 }
@@ -193,7 +192,7 @@ function FeishuChannel({ settings, state, onStateChange }: {
 			}, (interval || 5) * 1000);
 		} catch (err) {
 			setQrState(null);
-			setQrError(err instanceof Error ? err.message : "QR registration failed");
+			setQrError(err instanceof Error ? err.message : t("settings.channels.feishu.qrRegisterFailed", "扫码绑定发起失败"));
 		}
 	}, [onStateChange]);
 
@@ -253,15 +252,16 @@ function FeishuChannel({ settings, state, onStateChange }: {
 
 			{state.enabled ? (
 				<div className="grid gap-3">
-					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<div>
-							<label className={labelCls}>{t("settings.channels.feishu.appId")}</label>
-							<Input size="sm" value={state.appId} onChange={(e) => onStateChange({ appId: e.target.value })} />
-						</div>
-						<div>
-							<label className={labelCls}>{t("settings.channels.feishu.appSecret")} {settings.feishu?.appSecret && <span className="text-[var(--inno-text-subtle)]">(••••)</span>}</label>
-							<Input size="sm" type="password" placeholder={t("settings.channels.feishu.appSecretHint") ?? ""} value={state.appSecret} onChange={(e) => onStateChange({ appSecret: e.target.value })} />
-						</div>
+					<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+						<SettingsFieldTile label={t("settings.channels.feishu.appId")}>
+							<Input size="sm" variant="bare" className="w-full text-xs" value={state.appId} onChange={(e) => onStateChange({ appId: e.target.value })} />
+						</SettingsFieldTile>
+						<SettingsFieldTile
+							label={t("settings.channels.feishu.appSecret")}
+							badge={settings.feishu?.appSecret ? "(••••)" : undefined}
+						>
+							<Input size="sm" variant="bare" className="w-full text-xs" type="password" placeholder={t("settings.channels.feishu.appSecretHint") ?? ""} value={state.appSecret} onChange={(e) => onStateChange({ appSecret: e.target.value })} />
+						</SettingsFieldTile>
 					</div>
 					<AccessControl
 						personalOnly={state.personalOnly}
@@ -334,7 +334,7 @@ function WechatChannel({ state, onStateChange }: {
 			}, 2000);
 		} catch (err) {
 			setQrStatus(null);
-			setQrError(err instanceof Error ? err.message : "QR login failed");
+			setQrError(err instanceof Error ? err.message : t("settings.channels.wechat.qrLoginFailed", "微信扫码登录发起失败"));
 		}
 	}, []);
 
@@ -493,7 +493,7 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 			setSaveMsg(t("settings.channels.saved"));
 			setTimeout(() => setSaveMsg(null), 3000);
 		} catch (err) {
-			setFormError(err instanceof Error ? err.message : "Save failed");
+			setFormError(err instanceof Error ? err.message : t("common.saveFailed", "保存失败"));
 		} finally {
 			setSaving(false);
 		}
@@ -519,8 +519,9 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 					{qqEnabled && (
 						<div className="grid grid-cols-2 gap-2">
 							<div className="col-span-2">
-								<label className={labelCls}>{t("settings.channels.sidecarBaseUrl")}</label>
-								<Input size="sm" value={qqSidecarUrl} onChange={(e) => setQqSidecarUrl(e.target.value)} />
+								<SettingsFieldTile label={t("settings.channels.sidecarBaseUrl")}>
+									<Input size="sm" variant="bare" className="w-full text-xs" value={qqSidecarUrl} onChange={(e) => setQqSidecarUrl(e.target.value)} />
+								</SettingsFieldTile>
 							</div>
 							<div className="col-span-2">
 								<AccessControl

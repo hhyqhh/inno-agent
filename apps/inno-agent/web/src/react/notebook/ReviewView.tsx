@@ -9,6 +9,7 @@ import type { WikiReview } from "../../types/wiki.js";
 import {
 	Button,
 	IconButton,
+	Input,
 	Tooltip,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
@@ -105,14 +106,22 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 				? (optionKey ? t(optionKey, { defaultValue: optionLabel }) : optionLabel)
 				: "";
 			const pageRefs = review.pages?.length ? review.pages.join(", ") : "";
-			const prompt = t("notebook.reviews.chatPrompt", {
-				action: localizedAction,
-				type: t(`notebook.reviews.types.${review.type}`, { defaultValue: review.type }),
-				title: review.title,
-				description: review.description,
-				pages: pageRefs,
-				defaultValue: `请帮我处理笔记本中的这条待审阅事项${localizedAction ? `（${localizedAction}）` : ""}：\n- 类型：${review.type}\n- 标题：${review.title}\n- 说明：${review.description}${pageRefs ? `\n- 相关页面：${pageRefs}` : ""}`,
-			});
+			const prompt = localizedAction
+				? t("notebook.reviews.chatPrompt", {
+					action: localizedAction,
+					type: t(`notebook.reviews.types.${review.type}`, { defaultValue: review.type }),
+					title: review.title,
+					description: review.description,
+					pages: pageRefs,
+					defaultValue: `请帮我处理笔记本中的这条待审阅事项（${localizedAction}）：\n- 类型：${review.type}\n- 标题：${review.title}\n- 说明：${review.description}${pageRefs ? `\n- 相关页面：${pageRefs}` : ""}`,
+				})
+				: t("notebook.reviews.chatPromptDefault", {
+					type: t(`notebook.reviews.types.${review.type}`, { defaultValue: review.type }),
+					title: review.title,
+					description: review.description,
+					pages: pageRefs,
+					defaultValue: `请帮我处理笔记本中的这条待审阅事项：\n- 类型：${review.type}\n- 标题：${review.title}\n- 说明：${review.description}${pageRefs ? `\n- 相关页面：${pageRefs}` : ""}`,
+				});
 			appStore.setPage("chat");
 			void chatStore.send(prompt);
 		} finally {
@@ -161,19 +170,20 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 
 					<div className={WORKBENCH_PAGE_SEARCH_CLASS}>
 						<Search size={13} aria-hidden="true" className="shrink-0 text-[var(--inno-text-subtle)]" />
-						<input
+						<Input
+							variant="bare"
 							type="text"
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							placeholder={t("notebook.reviews.searchPlaceholder", "搜索待审阅…")}
-							className="min-w-0 flex-1 bg-transparent text-xs text-[var(--inno-text)] placeholder:text-[var(--inno-text-subtle)] focus:outline-none"
+							className="min-w-0 flex-1 text-xs"
 						/>
 						{query ? (
 							<IconButton
 								size="compact"
 								shape="pill"
-								aria-label={t("common.clear", "清空")}
-								title={t("common.clear", "清空")}
+								aria-label={t("common.clear", "清除")}
+								title={t("common.clear", "清除")}
 								onClick={() => setQuery("")}
 							>
 								<X size={12} />

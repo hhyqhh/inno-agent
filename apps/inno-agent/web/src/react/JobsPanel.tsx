@@ -8,12 +8,13 @@ import { listJobRuns } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
 import type { CheckInStatus } from "../types/checkins.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Spinner } from "./ui/Spinner.js";
 import {
 	Button,
 	IconButton,
+	Input,
 	JobsListSkeleton,
 	promptConfirm,
+	Spinner,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -322,19 +323,23 @@ export function JobsPanel() {
 						<div className="flex items-center">
 							{searchOpen ? (
 								<div className={WORKBENCH_PAGE_SEARCH_CLASS}>
-									<input
+									<Search size={13} aria-hidden="true" className="shrink-0 text-[var(--inno-text-subtle)]" />
+									<Input
 										ref={searchInputRef}
+										variant="bare"
 										type="text"
 										value={query}
 										onChange={(e) => setQuery(e.target.value)}
-										placeholder="搜索定时任务..."
-										className="min-w-0 flex-1 bg-transparent text-xs text-[var(--inno-text)] placeholder:text-[var(--inno-text-subtle)] focus:outline-none"
+										placeholder={t("jobs.searchPlaceholder", "搜索定时任务…")}
+										aria-label={t("jobs.searchLabel", "搜索定时任务")}
+										className="min-w-0 flex-1 text-xs"
 									/>
 									{query ? (
 										<IconButton
 											size="compact"
-											aria-label={t("common.clear", "Clear")}
-											title={t("common.clear", "Clear")}
+											shape="pill"
+											aria-label={t("common.clear", "清除")}
+											title={t("common.clear", "清除")}
 											onClick={() => setQuery("")}
 										>
 											<X size={12} />
@@ -345,8 +350,8 @@ export function JobsPanel() {
 							<IconButton
 								size="sm"
 								shape="pill"
-								aria-label="搜索定时任务"
-								title="搜索定时任务"
+								aria-label={t("jobs.searchLabel", "搜索定时任务")}
+								title={t("jobs.searchLabel", "搜索定时任务")}
 								onClick={() => {
 									if (searchOpen && !query) setSearchOpen(false);
 									else setSearchOpen(true);

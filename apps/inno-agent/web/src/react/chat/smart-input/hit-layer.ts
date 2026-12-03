@@ -82,18 +82,22 @@ function ruleAccepts(rule: SmartInputRule, name: string): boolean {
 	return nameMatchesRule(name, rule);
 }
 
-/** Build one interactive keyword hit-zone button positioned over its mirror spans. */
-export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange): HTMLElement {
-	const button = document.createElement("button");
-	const spanSelector = `span.inno-smart-kw[data-smart-kw-start="${kw.start}"][data-smart-kw-end="${kw.end}"]`;
-	const currentSpans = (): HTMLElement[] => Array.from(host.mirror.querySelectorAll<HTMLElement>(spanSelector));
-	const setHot = (hot: boolean): void => {
-		for (const current of currentSpans()) current.classList.toggle("is-hot", hot);
-	};
-	button.type = "button";
-	button.className = `inno-smart-kw-hit${kw.kind === "agent" ? " is-agent" : ""}`;
-	button.dataset.smartKwStart = String(kw.start);
-	button.dataset.smartKwEnd = String(kw.end);
+export interface KwHitGeometry {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+export interface SlotChipGeometry {
+	left: number;
+	top: number;
+	width: number;
+	offsetLeft: number;
+	spanWidth: number;
+}
+
+export function measureKwHitGeometry(spans: HTMLElement[]): KwHitGeometry {
 	const first = spans[0]!;
 	const last = spans[spans.length - 1]!;
 	const firstRect = first.getBoundingClientRect();
@@ -106,10 +110,43 @@ export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: K
 	const bottom = Math.max(
 		...spans.map((entry) => entry.offsetTop + (entry === first ? firstRect.height : entry === last ? lastRect.height : entry.getBoundingClientRect().height)),
 	);
-	button.style.left = `${left}px`;
-	button.style.top = `${top}px`;
-	button.style.width = `${Math.max(0, right - left)}px`;
-	button.style.height = `${Math.max(0, bottom - top)}px`;
+	return {
+		left,
+		top,
+		width: Math.max(0, right - left),
+		height: Math.max(0, bottom - top),
+	};
+}
+
+export function measureSlotChipGeometry(span: HTMLElement): SlotChipGeometry {
+	const spanRect = span.getBoundingClientRect();
+	const offsetLeft = span.offsetLeft;
+	return {
+		left: offsetLeft + BUBBLE_SEAM_PX,
+		top: span.offsetTop + (span.offsetHeight - 20) / 2,
+		width: Math.max(0, spanRect.width - BUBBLE_SEAM_PX * 2),
+		offsetLeft,
+		spanWidth: spanRect.width,
+	};
+}
+
+/** Build one interactive keyword hit-zone button positioned over its mirror spans. */
+export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry): HTMLElement {
+	const button = document.createElement("button");
+	const spanSelector = `span.inno-smart-kw[data-smart-kw-start="${kw.start}"][data-smart-kw-end="${kw.end}"]`;
+	const currentSpans = (): HTMLElement[] => Array.from(host.mirror.querySelectorAll<HTMLElement>(spanSelector));
+	const setHot = (hot: boolean): void => {
+		for (const current of currentSpans()) current.classList.toggle("is-hot", hot);
+	};
+	button.type = "button";
+	button.className = `inno-smart-kw-hit${kw.kind === "agent" ? " is-agent" : ""}`;
+	button.dataset.smartKwStart = String(kw.start);
+	button.dataset.smartKwEnd = String(kw.end);
+	const geom = premeasured ?? measureKwHitGeometry(spans);
+	button.style.left = `${geom.left}px`;
+	button.style.top = `${geom.top}px`;
+	button.style.width = `${geom.width}px`;
+	button.style.height = `${geom.height}px`;
 	const labels = host.getLabels();
 	host.tooltip.bind(
 		button,
@@ -195,7 +232,7 @@ export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: K
 }
 
 /** Build one interactive inline bubble chip aligned to its mirror token span. */
-export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean): HTMLElement {
+export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry): HTMLElement {
 	const chip = document.createElement("div");
 	const isAgent = slot.bubbleType === "agent";
 	const isSession = slot.bubbleType === "session";
@@ -240,11 +277,10 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 		"--smart-bc",
 		isAgent ? "var(--smart-type-agent, var(--inno-accent))" : isSession ? "var(--smart-type-session, #0ea5e9)" : KIND_COLORS[kindFromRule(slot.rule)],
 	);
-	const spanRect = span.getBoundingClientRect();
-	const bubbleWidth = Math.max(0, spanRect.width - BUBBLE_SEAM_PX * 2);
-	chip.style.left = `${span.offsetLeft + BUBBLE_SEAM_PX}px`;
-	chip.style.top = `${span.offsetTop + (span.offsetHeight - 20) / 2}px`;
-	chip.style.width = `${bubbleWidth}px`;
+	const geom = premeasured ?? measureSlotChipGeometry(span);
+	chip.style.left = `${geom.left}px`;
+	chip.style.top = `${geom.top}px`;
+	chip.style.width = `${geom.width}px`;
 	chip.innerHTML = isAgent
 		? `${agentIconMarkup(slot.agentCommand ?? slot.word)}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
 		: isSession

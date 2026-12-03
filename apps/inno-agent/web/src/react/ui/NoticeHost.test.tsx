@@ -171,4 +171,71 @@ describe("NoticeHost", () => {
 			workspacePane.remove();
 		}
 	});
+
+	it("anchors window-scoped notices over the chat pane (excluding the left sidebar) and falls back to full viewport when settings modal is open", () => {
+		const chatPane = document.createElement("main");
+		chatPane.className = "inno-desktop-chat-content";
+		chatPane.getBoundingClientRect = () => ({
+			left: 300,
+			top: 40,
+			right: 900,
+			bottom: 840,
+			width: 600,
+			height: 800,
+			x: 300,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		document.body.append(chatPane);
+
+		try {
+			const { unmount } = render(<NoticeHost />);
+			act(() => {
+				pushNotice({ scope: "window", title: "全局更新提示" });
+			});
+
+			const windowHost = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="window"]');
+			expect(windowHost).toBeTruthy();
+			// chat width=600 => maxWidth=560, left=300+(600-560)/2=320, top=40+10=50
+			expect(windowHost?.style.left).toBe("320px");
+			expect(windowHost?.style.right).toBe("auto");
+			expect(windowHost?.style.width).toBe("560px");
+			expect(windowHost?.style.top).toBe("50px");
+
+			unmount();
+			clearNotices();
+
+			const settingsDialog = document.createElement("div");
+			settingsDialog.className = "inno-settings-dialog";
+			settingsDialog.getBoundingClientRect = () => ({
+				left: 150,
+				top: 60,
+				right: 1130,
+				bottom: 740,
+				width: 980,
+				height: 680,
+				x: 150,
+				y: 60,
+				toJSON: () => ({}),
+			});
+			document.body.append(settingsDialog);
+
+			try {
+				render(<NoticeHost />);
+				act(() => {
+					pushNotice({ scope: "window", title: "设置内全局提示" });
+				});
+
+				const modalWindowHost = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="window"]');
+				expect(modalWindowHost).toBeTruthy();
+				// No inline left/top when settings modal is open -> falls back to viewport-centered CSS
+				expect(modalWindowHost?.style.left).toBe("");
+				expect(modalWindowHost?.style.top).toBe("");
+			} finally {
+				settingsDialog.remove();
+			}
+		} finally {
+			chatPane.remove();
+		}
+	});
 });

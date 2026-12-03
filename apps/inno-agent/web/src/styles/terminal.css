@@ -64,7 +64,7 @@
 	padding: 0 10px 0 12px;
 	background: var(--inno-terminal-header-bg);
 	border-bottom: 1px solid var(--inno-terminal-divider);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	color: var(--inno-text-muted);
 	user-select: none;
 }
@@ -94,7 +94,7 @@
 	border: 1px solid transparent;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 500;
 	white-space: nowrap;
 	cursor: pointer;
@@ -148,7 +148,7 @@
 	padding: 0 12px;
 	background: var(--inno-terminal-bg);
 	border-top: 1px solid var(--inno-terminal-divider);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-text-subtle);
 	user-select: none;
 }
@@ -167,7 +167,7 @@
 	background: transparent;
 	color: var(--inno-text-subtle);
 	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	cursor: pointer;
 	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
 }

@@ -711,3 +711,50 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		expect(view.container.querySelector(".inno-user-message")).toBe(userBubbleA);
 	});
 });
+
+it("shows a looping progress ring on the jump-to-latest button while streaming or waiting for user answer", () => {
+	const view = renderWithTooltipProvider(
+		<ChatConversation {...baseProps()} showLatestButton />,
+	);
+	const button = () => screen.getByRole("button", { name: "回到最新位置" });
+	expect(button().getAttribute("data-active")).toBeNull();
+	expect(button().querySelector(".inno-latest-ring")).toBeNull();
+
+	// AI streaming
+	view.rerender(<ChatConversation {...baseProps({ isSending: true })} showLatestButton />);
+	expect(button().getAttribute("data-active")).toBe("true");
+	expect(button().querySelector(".inno-latest-ring svg")?.getAttribute("width")).toBe("30");
+
+	// Job streaming in current session
+	view.rerender(
+		<ChatConversation
+			{...baseProps({ isSending: false, jobStreaming: true, jobStreamInCurrentSession: true })}
+			showLatestButton
+		/>,
+	);
+	expect(button().getAttribute("data-active")).toBe("true");
+	expect(button().querySelector(".inno-latest-ring")).toBeTruthy();
+
+	// Waiting for user answer (e.g. pending question after turn pauses or restores)
+	view.rerender(
+		<ChatConversation
+			{...baseProps({
+				isSending: false,
+				pendingQuestion: {
+					questionId: "q-ring",
+					params: {
+						questions: [{ header: "确认", question: "继续吗？", options: [{ label: "是", description: "" }] }],
+					},
+				},
+			})}
+			showLatestButton
+		/>,
+	);
+	expect(button().getAttribute("data-active")).toBe("true");
+	expect(button().querySelector(".inno-latest-ring")).toBeTruthy();
+
+	// Idle again
+	view.rerender(<ChatConversation {...baseProps({ isSending: false, pendingQuestion: null })} showLatestButton />);
+	expect(button().getAttribute("data-active")).toBeNull();
+	expect(button().querySelector(".inno-latest-ring")).toBeNull();
+});

@@ -5,6 +5,7 @@ import { settingsStore } from "../../stores/settings-store.js";
 import { probeProviderModels } from "../../api/settings.js";
 import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from "../../types/settings.js";
 import { Button, Checkbox, Collapsible, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
+import { SettingsFieldTile } from "./primitives.js";
 import { formatTokens } from "./shared.js";
 import { PROVIDER_PRESETS, findPreset, type ProviderPreset } from "./provider-presets.js";
 import { BrandIcon } from "./BrandIcon.js";
@@ -59,6 +60,9 @@ interface TokenOverride { contextWindow: string; maxTokens: string }
 const labelCls = "mb-1 block text-xs font-medium text-[var(--inno-text-muted)]";
 const chipCls = "rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]";
 const accentChipCls = "rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]";
+// Selected candidate rows already use `--inno-accent-soft` as their background;
+// lift accent chips onto the control surface so pills stay legible in both themes.
+const checkedAccentChipCls = "rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)] shadow-[var(--inno-settings-control-shadow)]";
 
 function connectionFromPreset(preset: ProviderPreset): ConnectionForm {
 	return {
@@ -335,7 +339,7 @@ function AddModelDialog({
 			});
 			onClose();
 		} catch (err) {
-			setFormError(err instanceof Error ? err.message : "Save failed");
+			setFormError(err instanceof Error ? err.message : t("common.saveFailed", "保存失败"));
 		} finally {
 			setSaving(false);
 		}
@@ -446,12 +450,12 @@ function AddModelDialog({
 										</span>
 										<span className="flex shrink-0 flex-col items-end justify-center gap-1 text-right text-xs">
 											{added > 0 ? (
-												<span className="rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--inno-success)]">
+												<span className="rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium text-[var(--inno-success)]">
 													{t("settings.wizard.addedCount", { count: added, defaultValue: "已添加 {{count}}" })}
 												</span>
 											) : null}
 											{count > 0 ? (
-												<span className="text-[11px] tabular-nums text-[var(--inno-text-subtle)]">
+												<span className="text-[length:var(--inno-font-size-micro)] tabular-nums text-[var(--inno-text-subtle)]">
 													{t("settings.wizard.presetCount", { count, defaultValue: "{{count}} 个预置" })}
 												</span>
 											) : null}
@@ -473,8 +477,7 @@ function AddModelDialog({
 						{/* Credentials & Connection card */}
 						<section className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
 							{isCustom ? (
-								<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
-									<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.wizard.customName", "提供方名称")}</label>
+								<SettingsFieldTile label={t("settings.wizard.customName", "提供方名称")}>
 									<Input
 										size="sm"
 										variant="bare"
@@ -483,18 +486,20 @@ function AddModelDialog({
 										value={conn.providerId}
 										onChange={(e) => setConn({ ...conn, providerId: e.target.value })}
 									/>
-								</div>
+								</SettingsFieldTile>
 							) : null}
 
-							<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
-								<div className="flex items-center justify-between gap-2">
-									<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.apiKey")}</label>
-									{preset.consoleUrl ? (
+							<SettingsFieldTile
+								as="div"
+								label={t("settings.form.apiKey")}
+								action={
+									preset.consoleUrl ? (
 										<a className="inline-flex items-center gap-0.5 text-xs text-[var(--inno-accent)] hover:underline" href={preset.consoleUrl} target="_blank" rel="noreferrer">
 											{t("settings.wizard.getApiKey", "获取 API Key")} <ExternalLink size={10} />
 										</a>
-									) : null}
-								</div>
+									) : null
+								}
+							>
 								<div className="flex items-center gap-2">
 									<Input
 										size="sm"
@@ -502,6 +507,7 @@ function AddModelDialog({
 										className="min-w-0 flex-1 text-sm"
 										type="password"
 										autoComplete="off"
+										aria-label={t("settings.form.apiKey")}
 										placeholder={providers[providerKey] ? t("settings.form.apiKeyPreserved") ?? "" : "sk-..."}
 										value={conn.apiKey}
 										onChange={(e) => setConn({ ...conn, apiKey: e.target.value })}
@@ -511,7 +517,7 @@ function AddModelDialog({
 										{t("settings.wizard.testAndFetch", "测试连接")}
 									</Button>
 								</div>
-							</div>
+							</SettingsFieldTile>
 
 							{probeInfo ? (
 								<div className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium ${probeInfo.ok ? "bg-[var(--inno-success-bg)] text-[var(--inno-success)]" : "bg-[var(--inno-danger-bg)] text-[var(--inno-danger)]"}`}>
@@ -539,8 +545,7 @@ function AddModelDialog({
 
 								<Collapsible open={showConnection} duration="modal">
 									<div className="grid gap-3 pt-2">
-										<div className="grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
-											<label className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.baseUrl")}</label>
+										<SettingsFieldTile label={t("settings.form.baseUrl")}>
 											<Input
 												size="sm"
 												variant="bare"
@@ -550,7 +555,7 @@ function AddModelDialog({
 												value={conn.baseUrl}
 												onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
 											/>
-										</div>
+										</SettingsFieldTile>
 
 										<div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
 											<span className="text-xs font-medium text-[var(--inno-text-muted)]">
@@ -600,6 +605,7 @@ function AddModelDialog({
 										{visibleCandidates.map((m) => {
 											const added = !isEditMode && existingIds.has(m.id);
 											const checked = selected.has(m.id);
+											const rowAccentChipCls = checked ? checkedAccentChipCls : accentChipCls;
 											const o = overrides[m.id];
 											const ctx = Number(o?.contextWindow ?? m.contextWindow) || 0;
 											const out = Number(o?.maxTokens ?? m.maxTokens) || 0;
@@ -624,7 +630,7 @@ function AddModelDialog({
 															<span className="min-w-0 flex-1">
 																<span className="flex flex-wrap items-center gap-1.5">
 																	<span className="truncate text-sm font-medium text-[var(--inno-text)]">{displayName(m, candidates)}</span>
-																	{m.recommended ? <span className={accentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
+																	{m.recommended ? <span className={rowAccentChipCls}>{t("settings.wizard.recommended", "推荐")}</span> : null}
 																	{added ? <span className={chipCls}>{t("settings.wizard.added", "已添加")}</span> : null}
 																</span>
 																<span className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -636,8 +642,8 @@ function AddModelDialog({
 															<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">
 																{formatTokens(ctx)} · {formatTokens(out)}
 															</span>
-															{m.reasoning ? <span className={accentChipCls}>{t("settings.form.reasoning")}</span> : null}
-															{m.supportsImages ? <span className={accentChipCls}>{t("settings.wizard.vision", "视觉")}</span> : null}
+															{m.reasoning ? <span className={rowAccentChipCls}>{t("settings.form.reasoning")}</span> : null}
+															{m.supportsImages ? <span className={rowAccentChipCls}>{t("settings.wizard.vision", "视觉")}</span> : null}
 														</div>
 														{!added ? (
 															<IconButton
@@ -653,14 +659,12 @@ function AddModelDialog({
 													</div>
 													{adjusting === m.id ? (
 														<div className="relative grid grid-cols-2 gap-2.5 px-3.5 py-3 before:pointer-events-none before:absolute before:inset-x-3.5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
-															<div>
-																<label className={labelCls}>{t("settings.form.contextWindow")}</label>
-																<Input size="sm" className="w-full" inputMode="numeric" value={o?.contextWindow ?? String(m.contextWindow)} onChange={(e) => setOverride(m.id, { contextWindow: e.target.value }, m)} />
-															</div>
-															<div>
-																<label className={labelCls}>{t("settings.form.maxTokens")}</label>
-																<Input size="sm" className="w-full" inputMode="numeric" value={o?.maxTokens ?? String(m.maxTokens)} onChange={(e) => setOverride(m.id, { maxTokens: e.target.value }, m)} />
-															</div>
+															<SettingsFieldTile label={t("settings.form.contextWindow")}>
+																<Input size="sm" variant="bare" className="w-full text-xs tabular-nums" inputMode="numeric" value={o?.contextWindow ?? String(m.contextWindow)} onChange={(e) => setOverride(m.id, { contextWindow: e.target.value }, m)} />
+															</SettingsFieldTile>
+															<SettingsFieldTile label={t("settings.form.maxTokens")}>
+																<Input size="sm" variant="bare" className="w-full text-xs tabular-nums" inputMode="numeric" value={o?.maxTokens ?? String(m.maxTokens)} onChange={(e) => setOverride(m.id, { maxTokens: e.target.value }, m)} />
+															</SettingsFieldTile>
 														</div>
 													) : null}
 												</li>

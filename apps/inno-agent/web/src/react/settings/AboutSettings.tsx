@@ -139,7 +139,7 @@ export function AboutSettings() {
 				});
 			case "error":
 				return t("settings.update.errorDesc", "检查失败：{{error}}", {
-					error: updateState.error ?? "Network error",
+					error: updateState.error ?? t("common.networkError", "网络错误"),
 				});
 			default:
 				return t("settings.update.idleDesc", "当前版本 v{{version}} · 发布源 GitHub Releases", {
@@ -178,7 +178,7 @@ export function AboutSettings() {
 							href={updateState.releaseUrl || RELEASES_URL}
 							target="_blank"
 							rel="noreferrer"
-							className="inno-ui-button inno-ui-button--xs inno-ui-button--pill inno-primary-button"
+							className="inline-flex min-h-7 items-center justify-center gap-1.5 rounded-full bg-[var(--inno-primary-bg)] px-3 text-xs font-medium text-[var(--inno-primary-fg)] transition-colors hover:bg-[var(--inno-primary-bg-hover)]"
 						>
 							{t("settings.update.goDownload", "前往下载")}
 							<ExternalLink size={12} />
@@ -230,7 +230,7 @@ export function AboutSettings() {
 					</span>
 					<div className="min-w-0">
 						<div className="flex flex-wrap items-center gap-2">
-							<span className="text-base font-semibold tracking-tight text-[var(--inno-text)]">InnoAgent</span>
+							<span className="text-base font-semibold tracking-tight text-[var(--inno-text)]">Inno Agent</span>
 							<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 font-mono text-xs font-medium text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
 								v{packageJson.version}
 							</span>
@@ -273,7 +273,7 @@ export function AboutSettings() {
 						{updateState.status === "downloading" ? (
 							<div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--inno-settings-divider)]">
 								<div
-									className="h-full rounded-full bg-[var(--inno-switch-on)] transition-all duration-150"
+									className="h-full rounded-full bg-[var(--inno-accent)] transition-all duration-150"
 									style={{ width: `${Math.max(4, Math.min(100, updateState.progress ?? 0))}%` }}
 								/>
 							</div>

@@ -204,7 +204,7 @@ describe("Sidebar workspace browser", () => {
 		expect(workspaceStore.editBuffer).toBe("Edited content");
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(save).toHaveBeenCalledOnce();
-		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
 		expect(screen.getByText("Original content")).toBeTruthy();
 	});
 
@@ -316,5 +316,13 @@ describe("Sidebar workspace browser", () => {
 		const css = await readFile("apps/inno-agent/web/src/styles/workspace.css", "utf8");
 		expect(css).toMatch(/\.inno-workspace-tree-pane \[role="treeitem"\]\s*\{[^}]*min-width:\s*0\s*!important;/);
 		expect(css).toMatch(/\.inno-workspace-tree-pane \[role="tree"\] > div\s*\{[^}]*overflow-x:\s*hidden\s*!important;/);
+	});
+
+	it("renders the arborist tree with width 100% so sidebar dragging updates filename truncation live", () => {
+		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const tree = container.querySelector<HTMLElement>('[role="tree"]');
+		expect(tree?.style.width).toBe("100%");
+		const list = tree?.firstElementChild as HTMLElement | null;
+		expect(list?.style.width).toBe("100%");
 	});
 });

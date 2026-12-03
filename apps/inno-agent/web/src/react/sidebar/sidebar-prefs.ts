@@ -251,8 +251,8 @@ export function channelClass(channel: SessionChannel): string {
 		web: "bg-[var(--inno-surface-muted)] text-[var(--inno-text)]",
 		feishu: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 		scheduler: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)] ring-1 ring-[var(--inno-warning-border)]/60",
-		qq: "bg-cyan-50 text-cyan-600 ring-1 ring-cyan-200/60",
-		wechat: "bg-lime-50 text-lime-600 ring-1 ring-lime-200/60",
+		qq: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
+		wechat: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 		unknown: "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]",
 	};
 	return classes[channel] ?? classes.unknown;

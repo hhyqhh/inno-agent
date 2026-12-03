@@ -23,6 +23,8 @@ interface BtwStoreEvents {
 
 const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 const STOPPED_ERROR = "已停止生成";
+const BTW_STREAM_EMIT_MS = 40;
+const BTW_SCROLL_PERSIST_MS = 1200;
 const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: [] };
 let nextId = 1;
 
@@ -93,6 +95,8 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 	private requestControllers = new Map<string, AbortController>();
 	private userStoppedExchanges = new Set<string>();
 	private bootInitialized = false;
+	private streamEmitTimer: ReturnType<typeof setTimeout> | null = null;
+	private lastStreamEmitAt = -BTW_STREAM_EMIT_MS;
 
 	panelOpen = false;
 	minimized = false;
@@ -377,7 +381,16 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 	}
 
 	setScrollTop(sessionId: string, tabId: string, scrollTop: number): void {
-		this.updateTab(sessionId, tabId, (tab) => ({ ...tab, scrollTop: Math.max(0, scrollTop) }), false);
+		const tab = this.tabFor(sessionId, tabId);
+		if (!tab) return;
+		const next = Math.max(0, Math.round(scrollTop));
+		if (Math.abs(tab.scrollTop - next) < 1) return;
+		// Mutate scrollTop in place instead of cloneTab() + immediate 180ms persist:
+		// setScrollTop runs on every native scroll event and streaming auto-scroll,
+		// and does not emit "change" to React subscribers.
+		tab.scrollTop = next;
+		const hasPending = tab.exchanges.some((exchange) => exchange.status === "pending");
+		if (!hasPending) this.schedulePersist(sessionId, BTW_SCROLL_PERSIST_MS);
 	}
 
 	setWindowGeometry(geometry: BtwWindowGeometry): void {
@@ -591,13 +604,13 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
 						...ex,
 						thinking: `${ex.thinking ?? ""}${event.delta}`,
-					}));
+					}), true);
 					break;
 				case "text_delta":
 					this.updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
 						...ex,
 						answer: `${ex.answer}${event.delta}`,
-					}));
+					}), true);
 					break;
 				default:
 					break;
@@ -689,7 +702,32 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		return this.tabFor(sessionId, tabId)?.exchanges.find((exchange) => exchange.id === exchangeId) ?? null;
 	}
 
+	private clearStreamEmit(): void {
+		if (this.streamEmitTimer !== null) {
+			clearTimeout(this.streamEmitTimer);
+			this.streamEmitTimer = null;
+		}
+	}
+
+	private scheduleStreamEmit(): void {
+		const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+		const elapsed = now - this.lastStreamEmitAt;
+		if (elapsed >= BTW_STREAM_EMIT_MS && this.streamEmitTimer === null) {
+			this.lastStreamEmitAt = now;
+			this.emit("change", undefined);
+			return;
+		}
+		if (this.streamEmitTimer !== null) return;
+		const delay = Math.max(0, BTW_STREAM_EMIT_MS - elapsed);
+		this.streamEmitTimer = setTimeout(() => {
+			this.streamEmitTimer = null;
+			this.lastStreamEmitAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+			this.emit("change", undefined);
+		}, delay);
+	}
+
 	private updateExchange(sessionId: string, tabId: string, exchangeId: string, patch: Partial<BtwExchange>): void {
+		this.clearStreamEmit();
 		this.updateTab(sessionId, tabId, (tab) => ({
 			...tab,
 			exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? { ...exchange, ...patch } : exchange),
@@ -702,19 +740,27 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		tabId: string,
 		exchangeId: string,
 		updater: (exchange: BtwExchange) => BtwExchange,
+		throttleEmit = false,
 	): void {
 		const current = this.sessions.get(sessionId);
 		if (!current) return;
 		const index = current.tabs.findIndex((tab) => tab.id === tabId);
 		if (index < 0) return;
+		// Shallow-copy only the affected tab and target exchange so historical
+		// exchange object references stay stable for React.memo row components.
 		const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index
 			? {
-				...cloneTab(tab),
+				...tab,
 				exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? updater(cloneExchange(exchange)) : exchange),
 			}
 			: tab);
 		this.sessions.set(sessionId, { ...current, tabs });
-		this.emit("change", undefined);
+		if (throttleEmit) {
+			this.scheduleStreamEmit();
+		} else {
+			this.clearStreamEmit();
+			this.emit("change", undefined);
+		}
 	}
 
 	private updateTab(
@@ -727,7 +773,10 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		if (!current) return;
 		const index = current.tabs.findIndex((tab) => tab.id === tabId);
 		if (index < 0) return;
-		const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index ? update(cloneTab(tab)) : tab);
+		// Shallow-copy tab rather than deep-cloning every exchange so unchanged
+		// historical exchange references stay stable for React.memo during typing
+		// (setDraft) and streaming; every updateTab caller constructs new objects.
+		const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index ? update({ ...tab }) : tab);
 		this.sessions.set(sessionId, { ...current, tabs });
 		if (emit) this.emit("change", undefined);
 		this.schedulePersist(sessionId);

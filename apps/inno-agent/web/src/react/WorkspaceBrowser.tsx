@@ -1,8 +1,8 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { AlertTriangle, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { AlertTriangle, ArrowLeft, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
@@ -26,13 +26,14 @@ import {
 	IconButton,
 	Input,
 	PromptButton,
+	pushNotice,
 	Tooltip,
 	Spinner,
 } from "./ui/index.js";
 import { getLongPressHandlers } from "./ui/long-press.js";
 import { FileName } from "./FileName.js";
 import { WorkspaceOpenWithMenu } from "./WorkspaceOpenWithMenu.js";
-import { WorkspaceFileBar } from "./WorkspaceFileBar.js";
+import { WorkspaceFileBar, WorkspaceFileBarLeadingContext } from "./WorkspaceFileBar.js";
 import type { WordEditorHandle } from "./office/WordEditor.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "./office/OfficeEditorSession.js";
 import { buildDragFilePanel, hiddenDragImage } from "./chat/smart-input/drag-utils.js";
@@ -121,6 +122,24 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 	}));
 
 	const canEdit = state.file != null && isEditable(state.file.kind);
+	const [previewLeading, setPreviewLeading] = useState<ReactNode>(null);
+
+	useEffect(() => {
+		setPreviewLeading(null);
+	}, [state.activePreviewPath]);
+
+	const handleSaveTextFile = useCallback(async () => {
+		const fileName = state.file?.name;
+		await workspaceStore.saveFile();
+		if (fileName && !workspaceStore.previewError && !workspaceStore.error) {
+			pushNotice({
+				id: "workspace-file-saved",
+				scope: "workspace",
+				tone: "success",
+				title: t("wordEditor.savedToast", "已保存 {{name}}", { name: fileName }),
+			});
+		}
+	}, [state.file?.name, t]);
 
 	if (state.streamingPreview) {
 		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
@@ -137,26 +156,35 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 		const isMd = state.file.kind === "markdown";
 		return (
 			<div className="flex h-full flex-col">
-				<WorkspaceFileBar name={state.file.name} path={state.file.path} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen}>
+				<WorkspaceFileBar
+					name={state.file.name}
+					path={state.file.path}
+					onToggleSidebar={onToggleSidebar}
+					sidebarOpen={sidebarOpen}
+					leading={
+						<Button
+							size="xs"
+							variant="ghost"
+							shape="pill"
+							aria-label={t("wordEditor.back", "返回预览")}
+							disabled={state.isSaving}
+							onClick={() => workspaceStore.cancelEditing()}
+						>
+							<ArrowLeft size={14} />
+							<span className="inno-filebar-action-label">{t("wordEditor.back", "返回预览")}</span>
+						</Button>
+					}
+				>
 					<Button
 						size="xs"
 						variant="primary"
+						shape="pill"
 						aria-label={t("common.save", "Save")}
 						disabled={state.isSaving}
-						onClick={() => void workspaceStore.saveFile()}
+						onClick={() => void handleSaveTextFile()}
 					>
-						<Save size={14} />
+						<Check size={13} />
 						<span className="inno-filebar-action-label">{t("common.save", "Save")}</span>
-					</Button>
-					<Button
-						size="xs"
-						variant="secondary"
-						aria-label={t("common.cancel", "Cancel")}
-						disabled={state.isSaving}
-						onClick={() => workspaceStore.cancelEditing()}
-					>
-						<X size={14} />
-						<span className="inno-filebar-action-label">{t("common.cancel", "Cancel")}</span>
 					</Button>
 				</WorkspaceFileBar>
 				{/* Reusing CodeMirror across file tabs merges their undo histories.
@@ -172,10 +200,20 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 		);
 	}
 
+	const defaultLeading = state.file?.kind === "pdf" ? (
+		<span className="text-xs text-[var(--inno-text-subtle)]">{t("preview.pdfDocMeta", "PDF 文档")}</span>
+	) : null;
+
 	// Read-only view
 	return (
 		<div className="flex h-full flex-col">
-			<WorkspaceFileBar name={state.file?.name ?? t("preview.noFile", "No file selected")} path={state.file?.path} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen}>
+			<WorkspaceFileBar
+				name={state.file?.name ?? t("preview.noFile", "No file selected")}
+				path={state.file?.path}
+				leading={previewLeading ?? defaultLeading}
+				onToggleSidebar={onToggleSidebar}
+				sidebarOpen={sidebarOpen}
+			>
 				{state.file && state.fileWorkspaceId === state.workspaceId ? <RunButton filePath={state.file.path} /> : null}
 				{state.file ? <WorkspaceOpenWithMenu
 					key={previewTabKey({ path: state.file.path, workspaceId: state.fileWorkspaceId })}
@@ -187,18 +225,20 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
 					}}
 				/> : null}
-				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
-					<Pencil size={14} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
+				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
+					<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 				</Button> : null}
 				{(state.file?.format === "pptx" && officeEditorPlugins.pptxEnabled) || (state.file?.format === "xlsx" && officeEditorPlugins.xlsxEnabled) ? (
-					<Button variant="ghost" size="xs" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
-						<Pencil size={14} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
+					<Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
+						<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 					</Button>
 				) : null}
 				{canEdit && (
 					<Button
-						variant="secondary"
+						variant="primary"
 						size="xs"
+						shape="pill"
+						className="inno-filebar-edit-pill"
 						onClick={() => workspaceStore.startEditing()}
 					>
 						<Pencil size={12} />
@@ -207,9 +247,11 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 				)}
 			</WorkspaceFileBar>
 			<div className="workspace-scroll min-h-0 flex-1 overflow-auto">
-				{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
-				{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}
-				{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <Spinner size={18} /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
+				<WorkspaceFileBarLeadingContext.Provider value={setPreviewLeading}>
+					{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
+					{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}
+					{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <Spinner size={18} /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
+				</WorkspaceFileBarLeadingContext.Provider>
 			</div>
 		</div>
 	);
@@ -307,6 +349,15 @@ const WorkspaceMultiSelectContext = createContext<WorkspaceMultiSelectState>({
 	exit: () => undefined,
 });
 
+interface WorkspaceTreeNodeContextValue {
+	isSidebar: boolean;
+	onPreviewFile?: PreviewFileHandler;
+}
+
+const WorkspaceTreeNodeContext = createContext<WorkspaceTreeNodeContextValue>({
+	isSidebar: false,
+});
+
 function collectSelectedWorkspaceFiles(nodes: ArboristNode[], selectedIds: ReadonlySet<string>, out: WorkspaceDragItem[] = []): WorkspaceDragItem[] {
 	for (const node of nodes) {
 		if (node.isLeaf && selectedIds.has(node.path)) {
@@ -341,7 +392,8 @@ function createWorkspaceDragImage(items: ReadonlyArray<WorkspaceDragItem>): HTML
 	return buildDragFilePanel(items, true);
 }
 
-function Node({ node, style, dragHandle, onPreviewFile, isSidebar = false }: NodeRendererProps<ArboristNode> & { onPreviewFile?: PreviewFileHandler; isSidebar?: boolean }) {
+function Node({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
+	const { isSidebar, onPreviewFile } = useContext(WorkspaceTreeNodeContext);
 	const rowRef = useRef<HTMLDivElement>(null);
 	const isDir = !node.isLeaf;
 	const isFileDragSource = node.isLeaf && !node.isEditing;
@@ -455,7 +507,7 @@ function Node({ node, style, dragHandle, onPreviewFile, isSidebar = false }: Nod
 				<span
 					className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
 						selected
-							? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-white"
+							? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-[var(--inno-primary-fg)]"
 							: "border-[var(--inno-border)] bg-[var(--inno-surface)]"
 					}`}
 					role="checkbox"
@@ -557,7 +609,7 @@ function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[]; onConf
 				className="w-[min(400px,88vw)]"
 				icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 				title={t("files.confirmDelete", "Delete?")}
-				description={names.length === 1 ? names[0] : `${names.length} items`}
+				description={names.length === 1 ? names[0] : t("files.selectedItemsCount", "{{count}} 个项目", { count: names.length })}
 				actions={
 					<>
 						<PromptButton variant="secondary" onClick={onCancel}>
@@ -584,7 +636,6 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const rootRef = useRef<HTMLDivElement>(null);
 	const treeContainerRef = useRef<HTMLDivElement>(null);
 	const [treeHeight, setTreeHeight] = useState(400);
-	const [treeWidth, setTreeWidth] = useState(260);
 	const [compactTree, setCompactTree] = useState(false);
 	const [sidebarOpen, setSidebarOpen] = useState(
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
@@ -781,13 +832,26 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		if (isSidebar || isPreview) return;
 		const el = rootRef.current;
 		if (!el) return;
-		// The border box stays the same when the layout changes its padding
-		// and column sizes, so it cannot oscillate around the breakpoint.
-		const updateTreeLayout = () => setCompactTree(el.getBoundingClientRect().width < CONTENT_REVEAL_WIDTH);
-		const ro = new ResizeObserver(updateTreeLayout);
+		// Read ResizeObserver borderBoxSize/contentRect instead of calling
+		// getBoundingClientRect() to avoid forced synchronous layout during
+		// splitter drags, and coalesce updates to one per animation frame.
+		let rafId = 0;
+		const applyWidth = (width: number) => setCompactTree(width < CONTENT_REVEAL_WIDTH);
+		const ro = new ResizeObserver(([entry]) => {
+			if (!entry) return;
+			const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			rafId = window.requestAnimationFrame(() => {
+				rafId = 0;
+				applyWidth(width);
+			});
+		});
 		ro.observe(el);
-		updateTreeLayout();
-		return () => ro.disconnect();
+		applyWidth(el.getBoundingClientRect().width);
+		return () => {
+			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			ro.disconnect();
+		};
 	}, [isSidebar, isPreview]);
 
 	useLayoutEffect(() => {
@@ -808,23 +872,59 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 		return () => narrowScreen.removeEventListener("change", closeSidebarOnNarrowScreen);
 	}, [isSidebar, isPreview]);
 
-	// Measure tree container size for react-window (required by react-arborist).
+	// Measure tree container height for react-window (required by react-arborist).
+	// Width uses CSS "100%" so dragging column splitters reflows filename truncation live without React re-renders.
 	// Filtering unmounts the virtualized tree; observe its new container on return.
 	useLayoutEffect(() => {
 		const el = treeContainerRef.current;
 		if (!el) return;
+		let rafId = 0;
+		let deferTimer = 0;
+		let latestHeight = 0;
+		let committedHeight = 0;
+		const commitHeight = () => {
+			rafId = 0;
+			deferTimer = 0;
+			const nextHeight = Math.max(1, Math.floor(latestHeight));
+			if (nextHeight === committedHeight) return;
+			committedHeight = nextHeight;
+			setTreeHeight(nextHeight);
+		};
 		const ro = new ResizeObserver(([entry]) => {
-			if (entry) {
-				// The browser stays mounted while the outer panel is collapsed.
-				// ResizeObserver reports 0 for a display:none ancestor; keep
-				// react-arborist on a valid positive viewport until the panel is
-				// visible and the observer reports its real size.
-				setTreeHeight(Math.max(1, Math.floor(entry.contentRect.height)));
-				setTreeWidth(Math.max(180, Math.floor(entry.contentRect.width)));
+			if (!entry) return;
+			// The browser stays mounted while the outer panel is collapsed.
+			// ResizeObserver reports 0 for a display:none ancestor; keep
+			// react-arborist on a valid positive viewport until the panel is
+			// visible and the observer reports its real size.
+			const nextHeight = entry.contentRect.height;
+			if (nextHeight <= 0) return;
+			latestHeight = nextHeight;
+			if (Math.max(1, Math.floor(latestHeight)) === committedHeight) return;
+			const isSplitterDragging = document.body.classList.contains("workspace-resizing")
+				|| document.body.classList.contains("inno-ui-resizing-columns");
+			if (isSplitterDragging) {
+				// Defer react-arborist viewport height re-renders while the user is
+				// actively dragging a column splitter (matching PdfPreview/TerminalView).
+				if (rafId !== 0) {
+					window.cancelAnimationFrame(rafId);
+					rafId = 0;
+				}
+				if (deferTimer !== 0) window.clearTimeout(deferTimer);
+				deferTimer = window.setTimeout(commitHeight, 150);
+				return;
 			}
+			if (deferTimer !== 0) {
+				window.clearTimeout(deferTimer);
+				deferTimer = 0;
+			}
+			if (rafId === 0) rafId = window.requestAnimationFrame(commitHeight);
 		});
 		ro.observe(el);
-		return () => ro.disconnect();
+		return () => {
+			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			if (deferTimer !== 0) window.clearTimeout(deferTimer);
+			ro.disconnect();
+		};
 	}, [showFlatList, state.isLoadingTree]);
 
 	// Smart input linkage: highlight (and scroll to) tree rows whose paths the
@@ -1032,6 +1132,11 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const addSelectedFile = useCallback((path: string) => {
 		setSelectedFileIds((current) => current.includes(path) ? current : [...current, path]);
 	}, []);
+
+	const treeNodeContext = useMemo<WorkspaceTreeNodeContextValue>(() => ({
+		isSidebar,
+		onPreviewFile: onPreviewFile ? openTreePreview : undefined,
+	}), [isSidebar, onPreviewFile, openTreePreview]);
 
 	const multiSelectState = useMemo<WorkspaceMultiSelectState>(() => ({
 		enabled: multiSelectMode,
@@ -1305,12 +1410,16 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 					) : (
 						<>
 							{/* Always mount the Tree (even when empty) so treeRef is available
-							    for root-level create actions from the context menu. */}
+							    for root-level create actions from the context menu. Pass the
+							    stable Node component reference directly instead of an inline
+							    arrow function so react-window does not unmount/remount every
+							    visible row on WorkspaceBrowser re-renders. */}
+							<WorkspaceTreeNodeContext.Provider value={treeNodeContext}>
 							<WorkspaceMultiSelectContext.Provider value={multiSelectState}>
 								<Tree<ArboristNode>
 									ref={treeRef}
 									data={arboristData}
-									width={treeWidth}
+									width="100%"
 									height={treeHeight}
 									indent={16}
 									rowHeight={isSidebar ? 36 : 28}
@@ -1325,9 +1434,10 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 									onDelete={onDelete}
 									onMove={onMove}
 								>
-									{(nodeProps) => <Node {...nodeProps} isSidebar={isSidebar} onPreviewFile={onPreviewFile ? openTreePreview : undefined} />}
+									{Node}
 								</Tree>
 							</WorkspaceMultiSelectContext.Provider>
+							</WorkspaceTreeNodeContext.Provider>
 							{!arboristData.length && (
 								<div className="pointer-events-none absolute left-0 top-0 p-3 text-xs text-[var(--inno-text-muted)]">
 									{t("preview.empty", "Empty workspace")}

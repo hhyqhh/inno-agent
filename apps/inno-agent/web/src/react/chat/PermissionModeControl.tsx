@@ -8,11 +8,11 @@ import {
 	DropdownMenuTrigger,
 	Checkbox,
 	ConfirmCard,
+	Dialog,
 	IconButton,
 	PromptButton,
 } from "../ui/index.js";
 import { AlertTriangle, ChevronDown, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
-import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -139,19 +139,17 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 				<DropdownMenuSeparator />
 				<p className="inno-permission-menu-note">{t("settings.permissions.denyFloorNote")}</p>
 			</DropdownMenuContent>
-			{riskOpen && typeof document !== "undefined" ? createPortal(
-				<div
-					className="inno-modal-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
-					onClick={() => setRiskOpen(false)}
+			{riskOpen && typeof document !== "undefined" ? (
+				<Dialog
+					role="alertdialog"
+					label={t("settings.permissions.risk.title")}
+					className="inno-prompt-dialog"
+					onClose={() => setRiskOpen(false)}
 				>
 					<ConfirmCard
-						role="alertdialog"
-						ariaModal
-						ariaLabel={t("settings.permissions.risk.title")}
 						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 						title={t("settings.permissions.risk.title")}
 						description={t("settings.permissions.risk.body")}
-						onClick={(event) => event.stopPropagation()}
 						actions={
 							<>
 								<PromptButton variant="secondary" onClick={() => setRiskOpen(false)}>
@@ -169,15 +167,13 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 					>
 						<label className="flex cursor-pointer select-none items-center gap-2 text-sm text-[var(--inno-text)]">
 							<Checkbox
-								className="h-[15px] w-[15px] accent-[var(--inno-send-bg)]"
 								checked={riskAccepted}
 								onChange={(event) => setRiskAccepted(event.target.checked)}
 							/>
 							{t("settings.permissions.risk.checkbox")}
 						</label>
 					</ConfirmCard>
-				</div>,
-				document.body,
+				</Dialog>
 			) : null}
 		</DropdownMenu>
 	);

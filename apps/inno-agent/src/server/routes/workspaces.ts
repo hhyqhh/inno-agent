@@ -226,8 +226,10 @@ export async function handleWorkspacesRoutes(
 			const format = kind === "office" ? officeFormat(filePath) : undefined;
 			// Word uses fixed-page PDF previews; HTML reflow changed its print layout.
 			let previewUrl: string | undefined;
+			let pdfPreviewUrl: string | undefined;
 			if (format === "pptx") {
 				previewUrl = `/api/workspace/pptx-preview?workspaceId=${encodeURIComponent(wsId)}&path=${encodeURIComponent(relPath)}`;
+				pdfPreviewUrl = `/api/workspace/word-preview?workspaceId=${encodeURIComponent(wsId)}&path=${encodeURIComponent(relPath)}`;
 			} else if (format === "doc" || format === "docx") {
 				previewUrl = `/api/workspace/word-preview?workspaceId=${encodeURIComponent(wsId)}&path=${encodeURIComponent(relPath)}`;
 			}
@@ -241,6 +243,7 @@ export async function handleWorkspacesRoutes(
 				updatedAt: stat.mtime.toISOString(),
 				url: rawUrl,
 				previewUrl,
+				pdfPreviewUrl,
 			});
 			return true;
 		}

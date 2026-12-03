@@ -1,4 +1,5 @@
 .inno-pdf-preview {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -7,28 +8,45 @@
 	background: var(--inno-workspace-bg);
 	container-type: inline-size;
 }
+/* Floating liquid-glass reading dock anchored at the bottom center of the
+   document viewport so the top bar stays single-row across all file types. */
 .inno-pdf-toolbar {
-	display: flex;
-	flex-wrap: wrap;
+	position: absolute;
+	bottom: 16px;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 20;
+	display: inline-flex;
+	flex-wrap: nowrap;
 	align-items: center;
-	justify-content: space-between;
-	flex-shrink: 0;
-	gap: 4px 12px;
-	padding: 8px 12px;
-	border-bottom: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	font-size: var(--text-sm);
+	gap: 4px;
+	max-width: calc(100% - 24px);
+	padding: 4px 8px;
+	border-radius: 9999px;
+	border: 1px solid var(--inno-border-strong);
+	background: color-mix(in srgb, var(--inno-surface) 84%, transparent);
+	backdrop-filter: blur(16px) saturate(150%);
+	-webkit-backdrop-filter: blur(16px) saturate(150%);
+	box-shadow: var(--inno-shadow-panel, var(--inno-shadow-soft));
+	font-size: var(--text-xs, 12px);
 }
-.inno-pdf-control-group { display: flex; align-items: center; gap: 4px; }
-.inno-pdf-page-input.inno-ui-input { width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
-.inno-pdf-page-count { min-width: 32px; color: var(--inno-text-subtle); font-variant-numeric: tabular-nums; }
-.inno-pdf-zoom { min-width: 48px; text-align: center; color: var(--inno-text-muted); font-variant-numeric: tabular-nums; }
+.inno-pdf-toolbar-divider {
+	width: 1px;
+	height: 14px;
+	margin-inline: 2px;
+	background: var(--inno-border-strong);
+	flex-shrink: 0;
+}
+.inno-pdf-control-group { display: flex; align-items: center; gap: 2px; }
+.inno-pdf-page-input.inno-ui-input { width: 40px; height: 24px; padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; border-radius: 9999px; }
+.inno-pdf-page-count { min-width: 24px; color: var(--inno-text-subtle); font-variant-numeric: tabular-nums; font-size: var(--text-xs, 12px); }
+.inno-pdf-zoom { min-width: 44px; text-align: center; color: var(--inno-text-muted); font-variant-numeric: tabular-nums; }
 .inno-pdf-body { position: relative; display: flex; flex: 1; min-height: 0; }
 .inno-pdf-main { position: relative; flex: 1; min-width: 0; }
-.inno-pdf-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+.inno-pdf-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 64px; }
 .inno-pdf-scroll:focus-visible { outline: 2px solid var(--inno-accent); outline-offset: -2px; }
 /* Theme the reading surface, preserving the document's original paper and ink. */
-.inno-pdf-preview .pdfViewer { padding: 12px 0; }
+.inno-pdf-preview .pdfViewer { padding: 12px 0 64px; }
 /* Tailwind preflight sets border-box globally. PDF.js measures paper as a
    content box: otherwise its 9px borders shrink the canvas by 18px while the
    text layer keeps the full viewport size, offsetting selection and links. */
@@ -55,17 +73,24 @@
 .inno-pdf-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 24px; background: var(--inno-workspace-bg); color: var(--inno-text-muted); font-size: var(--text-sm); }
 @container (max-width: 460px) {
 	.inno-pdf-fit-label { display: none; }
-	.inno-pdf-toolbar { padding-inline: 8px; gap: 4px 8px; }
-	.inno-pdf-page-input.inno-ui-input { width: 40px; }
-	.inno-pdf-page-count { min-width: 28px; }
-	.inno-pdf-zoom { min-width: 40px; }
+	.inno-pdf-toolbar { padding: 3px 6px; gap: 2px; }
+	.inno-pdf-page-input.inno-ui-input { width: 34px; }
+	.inno-pdf-page-count { min-width: 22px; }
+	.inno-pdf-zoom { min-width: 38px; }
 }
 @container (max-width: 640px) {
-	.inno-pdf-navigation { position: absolute; inset-block: 0; left: 0; z-index: 5; max-width: 80%; box-shadow: var(--inno-shadow-panel); }
+	.inno-pdf-navigation { position: absolute; inset-block: 0; left: 0; z-index: 25; max-width: 80%; box-shadow: var(--inno-shadow-panel); }
 }
 .inno-ooxml-host { position: absolute; inset: 0; overflow: hidden; }
 .inno-ooxml-host:focus-visible { outline: 2px solid var(--inno-accent); outline-offset: -2px; }
-.inno-ooxml-single-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; overscroll-behavior: contain; }
+.inno-ooxml-single-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px 16px 68px; overscroll-behavior: contain; }
 .inno-ooxml-single-stage:focus-visible { outline: 2px solid var(--inno-accent); outline-offset: -2px; }
 .inno-ooxml-single-stage canvas { display: block; max-width: 100%; box-shadow: var(--inno-shadow-soft); }
-.inno-ooxml-mode-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--inno-border); background: var(--inno-surface-muted); font-size: var(--text-xs); color: var(--inno-text-muted); }
+.inno-doc-standalone-bar {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	padding: 6px 12px;
+	border-bottom: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+}

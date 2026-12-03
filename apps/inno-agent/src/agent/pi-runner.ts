@@ -1064,6 +1064,22 @@ export async function createNewSession(opts?: { signal?: AbortSignal }): Promise
 }
 
 /**
+ * Detach the runtime from its current session file without materializing a new
+ * `.jsonl` on disk. Used when deleting the currently active session so the
+ * runtime stops referencing the deleted file while returning the UI to the
+ * welcome page instead of leaving an empty ghost session behind.
+ * Relies on PI SDK's lazy file creation in `newSession()` (the file is only
+ * created on the first assistant message).
+ */
+export async function detachActiveSession(opts?: { signal?: AbortSignal }): Promise<void> {
+	if (!_runtime) return;
+	await enqueue(async () => {
+		await _runtime!.newSession();
+		_currentCwd = _workspaceDir;
+	}, opts);
+}
+
+/**
  * Create a new empty session JSONL file on disk without touching the singleton
  * `_runtime` or entering `_queue`. Used by the Web UI so creating a new
  * conversation never blocks on (or gets 409 from) an in-flight chat turn in

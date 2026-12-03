@@ -38,6 +38,7 @@ function parseBtwBroughtBackContent(content: string): { question: string; answer
 }
 
 function BtwBroughtBackRecord({ content, time, animateEntry }: { content: string; time: string; animateEntry: boolean }) {
+	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const parsed = parseBtwBroughtBackContent(content);
 	const question = parsed?.question ?? "";
@@ -57,7 +58,7 @@ function BtwBroughtBackRecord({ content, time, animateEntry }: { content: string
 						className="inline-flex w-fit max-w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--inno-surface-muted)]"
 					>
 						<MessageCircleQuestion size={14} strokeWidth={1.85} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
-						<span className="shrink-0 font-medium text-[var(--inno-text)]">已从随便问问带入</span>
+						<span className="shrink-0 font-medium text-[var(--inno-text)]">{t("chat.btwBroughtIn.badge", "已从随便问问带入")}</span>
 						{time ? (
 							<span className="ml-1 shrink-0 tabular-nums text-[var(--inno-text-subtle)]">{time}</span>
 						) : null}
@@ -72,12 +73,12 @@ function BtwBroughtBackRecord({ content, time, animateEntry }: { content: string
 					<div className="space-y-3 text-sm">
 						{question ? (
 							<div className="flex flex-col gap-1">
-								<span className="text-xs font-medium text-[var(--inno-text-subtle)]">提问</span>
+								<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("chat.btwBroughtIn.question", "提问")}</span>
 								<div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text)]">{question}</div>
 							</div>
 						) : null}
 						<div className="flex flex-col gap-1">
-							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">回答</span>
+							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("chat.btwBroughtIn.answer", "回答")}</span>
 							<div className="text-sm leading-relaxed text-[var(--inno-text)]">
 								<MarkdownArtifact content={answer} compact />
 							</div>
@@ -456,7 +457,7 @@ export function ErrorBlock({ error }: { error: string }) {
 				{localizedRequestError(error, t) ?? t("chat.trace.steps.requestFailed", "请求失败")}
 				{isLong ? <span className="text-[var(--inno-danger)]">· {t("chat.trace.details.expandError", "点击展开")}</span> : null}
 			</summary>
-			<pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--inno-danger)]">{error}</pre>
+			<pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] leading-relaxed text-[var(--inno-danger)]">{error}</pre>
 		</details>
 	);
 }
@@ -519,7 +520,7 @@ function AssistantContent({ content }: { content: string }) {
 					<MarkdownArtifact content={trimmed} />
 				</div>
 			) : (
-				<pre className="max-h-36 overflow-hidden whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--inno-text-muted)] [overflow-wrap:anywhere]">
+				<pre className="max-h-36 overflow-hidden whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] leading-relaxed text-[var(--inno-text-muted)] [overflow-wrap:anywhere]">
 					{preview}
 					{trimmed.length > preview.length ? "\n\n…" : ""}
 				</pre>
@@ -574,7 +575,7 @@ export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; c
 				{tool.toolName}
 			</summary>
 			{open ? (
-				<pre className="mt-1 max-h-40 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] [overflow-wrap:anywhere]">{detail}</pre>
+				<pre className="mt-1 max-h-40 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] [overflow-wrap:anywhere]">{detail}</pre>
 			) : null}
 		</details>
 	);

@@ -111,27 +111,28 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 
 	return (
 		<div className="flex h-full flex-col bg-[var(--inno-surface)]">
-			{sheetNames.length > 1 ? (
-				<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2 py-1">
-					{sheetNames.map((name, i) => (
-						<button
-							key={name}
-							onClick={() => setActive(i)}
-							className={`shrink-0 rounded px-2.5 py-1 text-xs ${i === active ? "bg-[var(--inno-surface)] font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface)]"}`}
-						>
-							{name}
-						</button>
-					))}
-				</div>
-			) : null}
 			{truncated ? (
-				<div className="shrink-0 bg-[var(--inno-warning-bg)] px-3 py-1 text-[11px] text-[var(--inno-warning)]">
+				<div className="shrink-0 bg-[var(--inno-warning-bg)] px-3 py-1 text-xs text-[var(--inno-warning)]">
 					{t("preview.xlsxLargeSheetWarning", "Large sheet — showing first {{n}} rows", { n: MAX_ROWS })}
 				</div>
 			) : null}
 			<div className="workspace-scroll flex-1 overflow-auto p-3">
 				<div ref={tableRef} />
 			</div>
+			{sheetNames.length > 1 ? (
+				<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5">
+					{sheetNames.map((name, i) => (
+						<button
+							key={name}
+							type="button"
+							onClick={() => setActive(i)}
+							className={`shrink-0 rounded-full px-3 py-0.5 text-xs font-medium transition-colors ${i === active ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"}`}
+						>
+							{name}
+						</button>
+					))}
+				</div>
+			) : null}
 		</div>
 	);
 }

@@ -182,3 +182,51 @@ export function SettingsCollapsibleCard({
 		</SettingsCard>
 	);
 }
+
+/**
+ * Lifted labeled field tile shared across settings forms.
+ * Wraps bare `<Input variant="bare" />` or `<Textarea variant="bare" />` inside
+ * a soft borderless control surface with focus-within ring feedback.
+ */
+export function SettingsFieldTile({
+	label,
+	badge,
+	dot,
+	action,
+	as = "label",
+	children,
+	className = "",
+}: {
+	label: ReactNode;
+	badge?: ReactNode;
+	dot?: "success" | "neutral";
+	action?: ReactNode;
+	/** Use "div" when the tile wraps a non-labelable custom control or multiple buttons. */
+	as?: "label" | "div";
+	children: ReactNode;
+	className?: string;
+}) {
+	const Tag = as;
+	return (
+		<Tag
+			className={`grid gap-1 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)] transition-shadow focus-within:ring-1 focus-within:ring-[var(--inno-border-strong)] ${className}`}
+		>
+			<div className="flex items-center justify-between gap-2">
+				<div className="flex min-w-0 items-center gap-1.5">
+					{dot ? (
+						<span
+							className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+								dot === "success" ? "bg-[var(--inno-success)]" : "bg-[var(--inno-border-strong)]"
+							}`}
+							aria-hidden="true"
+						/>
+					) : null}
+					<span className="truncate text-xs font-medium text-[var(--inno-text-muted)]">{label}</span>
+					{badge ? <span className="shrink-0 text-xs font-normal text-[var(--inno-text-subtle)]">{badge}</span> : null}
+				</div>
+				{action}
+			</div>
+			{children}
+		</Tag>
+	);
+}

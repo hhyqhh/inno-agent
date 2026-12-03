@@ -240,7 +240,7 @@ export function CheckInHeatmap({
 									onClick={() => onSelectDate(cell.key)}
 									className={`flex h-10 cursor-pointer items-center justify-between rounded-lg px-2 text-xs transition-colors ${cellLevelStyle(cell.level)} ${
 										isSelected ? "ring-1.5 ring-[var(--inno-accent)] ring-offset-1 ring-offset-[var(--inno-surface)]" : ""
-									} ${onDarkFill ? "text-white" : "text-[var(--inno-text)]"}`}
+									} ${onDarkFill ? "text-[var(--inno-primary-fg)]" : "text-[var(--inno-text)]"}`}
 								>
 									<span className="font-medium tabular-nums">
 										{isToday ? "今天" : `${cell.date.getMonth() + 1}/${cell.date.getDate()}`}

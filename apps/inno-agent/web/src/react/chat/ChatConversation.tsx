@@ -2,6 +2,8 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDown, Sparkles } from "lucide-react";
+import { Ring } from "ldrs/react";
+import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
@@ -128,6 +130,7 @@ interface ChatConversationProps {
 		activeTools?: ChatToolRecord[];
 		completedTools?: ChatToolRecord[];
 		pendingQuestion: PendingQuestion | null;
+		pendingPermission?: unknown;
 	};
 	/** Collapse user messages to their first line (job-prompt turns). */
 	collapseUserMessages?: boolean;
@@ -483,6 +486,7 @@ export const ChatConversation = memo(function ChatConversation({
 	}, [chat.messages, conversationTurns]);
 	const liveChatTurn = chat.isSending && !chat.isRestoringQuestionTurn && !chat.jobStreamInCurrentSession;
 	const liveJobTurn = chat.jobStreaming && chat.jobStreamInCurrentSession;
+	const showLatestActivityRing = liveChatTurn || liveJobTurn || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 	const settledLiveJobTurn = useDeferredValue(liveJobTurn);
 	const traceTurnPresentation = useMemo(() => {
 		const coveredAssistantIndexes = new Set<number>();
@@ -871,9 +875,15 @@ export const ChatConversation = memo(function ChatConversation({
 							<button
 								type="button"
 								className="inno-latest-button"
+								data-active={showLatestActivityRing ? "true" : undefined}
 								aria-label={t("chat.trace.jumpToLatest", "回到最新位置")}
 								onClick={onJumpToLatest}
 							>
+								{showLatestActivityRing ? (
+									<span className="inno-latest-ring" aria-hidden="true">
+										<Ring size={30} stroke={2} speed={1.6} bgOpacity={0.18} color="var(--inno-accent)" />
+									</span>
+								) : null}
 								<ArrowDown size={15} aria-hidden="true" />
 							</button>
 						</div>

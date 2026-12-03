@@ -9,7 +9,7 @@ export const WORKBENCH_PAGE_TOPBAR_CLASS = "flex min-h-9 flex-wrap items-center 
 export const WORKBENCH_PAGE_ACTIONS_CLASS = "flex flex-wrap items-center gap-2";
 
 export const WORKBENCH_PAGE_SEARCH_CLASS =
-	"mr-1 flex h-8 w-[200px] items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3";
+	"mr-1 flex h-8 w-[200px] items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 transition-colors focus-within:border-[var(--inno-border-strong)]";
 
 export const WORKBENCH_PAGE_TAB_COUNT_CLASS =
 	"text-sm font-medium text-[var(--inno-text-subtle)] tabular-nums";

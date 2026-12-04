@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- Node.js >= 20.6.0
+- Node.js >= 22.19.0
 - 已 `npm install` 并 `npm run build`（在仓库根目录执行）
 - `runtime/config/config.json` 已配置（参考 `config.example.json`，至少填好一个 provider 的 `apiKey`）
 

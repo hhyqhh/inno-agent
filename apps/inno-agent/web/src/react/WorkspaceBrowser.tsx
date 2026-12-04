@@ -244,7 +244,9 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 					</Button>
 				)}
 			</WorkspaceFileBar>
-			<div className="workspace-scroll min-h-0 flex-1 overflow-auto">
+			{/* Inner previews (PDF/OOXML/Markdown/code/image) manage their own scrollbars;
+			    keeping workspace-scroll here reserves an empty right-edge scrollbar gutter. */}
+			<div className="min-h-0 flex-1 overflow-hidden">
 				<WorkspaceFileBarLeadingContext.Provider value={setPreviewLeading}>
 					{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
 					{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}

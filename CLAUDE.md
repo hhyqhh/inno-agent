@@ -4,7 +4,7 @@ This file is the concise entry point for Claude Code and other AI assistants wor
 
 ## Repository Layout
 
-This is an npm workspaces monorepo (Node.js >= 20.6.0, ES modules; >= 22.5 recommended for `node:sqlite` L3 recall and `>= 22.19` for Smart Compact) for **Inno Agent**, a personal learning agent built on the PI SDK (`@earendil-works/pi-*`).
+This is an npm workspaces monorepo (Node.js >= 22.19.0, ES modules; provides built-in `node:sqlite` for L2/L3 indexing and Smart Compact) for **Inno Agent**, a personal learning agent built on the PI SDK (`@earendil-works/pi-*`).
 
 - `apps/inno-agent/` — backend (CLI + Node HTTP server), TypeScript, compiles to `dist/` (`dist/cli.js` / `dist/server.js`).
 - `apps/inno-agent/web/` — frontend (`inno-agent-web`, React 19 + legacy Lit + Tailwind 4 + Vite).

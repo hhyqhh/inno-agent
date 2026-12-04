@@ -1,0 +1,59 @@
+name: CI
+
+# 触发方式：
+#   1. 针对 main 分支的 Pull Request
+#   2. 推送到 main 分支
+#   3. GitHub 页面手动触发
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests & release checks
+        run: |
+          npm test
+          npm run test:release
+          node scripts/sync-version.cjs --check
+
+      - name: Build backend (tsc)
+        run: npm --workspace inno-agent run build
+
+      - name: Build frontend (vite)
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm --workspace inno-agent-web run build
+
+      - name: Build showcase
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run showcase:build

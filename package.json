@@ -39,7 +39,7 @@
 		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs"
 	},
 	"engines": {
-		"node": ">=20.6.0"
+		"node": ">=22.19.0"
 	},
 	"build": {
 		"appId": "com.inno.agent",

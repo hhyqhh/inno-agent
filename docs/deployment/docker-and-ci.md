@@ -17,9 +17,11 @@
 
 ---
 
-## CI/CD 发版工作流（`.github/workflows/`）
+## CI/CD 工作流（`.github/workflows/`）
 
-所有桌面发版工作流均以 `npm test`、`npm run test:release`、`node scripts/sync-version.cjs --check` 与 `npm run showcase:build` 作为前置门禁：
+- **`ci.yml`**：针对 `main` 的 `pull_request` / `push`（及手动触发）自动运行持续集成门禁，在 `ubuntu-latest`（Node 22）上执行 `npm test`、`npm run test:release`、`node scripts/sync-version.cjs --check`，以及后端 `tsc`、前端 `vite` 与 `showcase:build` 构建校验。
+
+所有桌面发版工作流同样以 `npm test`、`npm run test:release`、`node scripts/sync-version.cjs --check` 与 `npm run showcase:build` 作为前置门禁：
 
 - **`release-mac.yml`**：在 `macos-14`（ARM64）上执行签名与公证，输出 `.dmg`、`.zip`、`.blockmap` 与 `latest-mac.yml`（供 `electron-updater` 自动更新）。详情见 [electron-and-mac-release.md](./electron-and-mac-release.md)。
 - **`release-win.yml`**：在 `windows-latest`（x64）上构建 NSIS 安装包与 MSI（含 `.blockmap` 与 `latest.yml`）。

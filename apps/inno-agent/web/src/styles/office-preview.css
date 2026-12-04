@@ -94,3 +94,31 @@
 	border-bottom: 1px solid var(--inno-border);
 	background: var(--inno-surface);
 }
+/* Use symmetric both-edges guttering (overriding workspace-scroll's single-edge
+   gutter and @silurus/ooxml's inline scrollbar-gutter: stable) so centered
+   document pages keep equal left and right margins when the vertical scrollbar
+   is shown. */
+.inno-pdf-scroll,
+.inno-ooxml-single-stage,
+.inno-ooxml-host > div > div {
+	scrollbar-gutter: stable both-edges !important;
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+}
+.inno-ooxml-host > div > div::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+.inno-ooxml-host > div > div::-webkit-scrollbar-track {
+	background: transparent;
+}
+.inno-ooxml-host > div > div::-webkit-scrollbar-thumb {
+	border: 2px solid transparent;
+	border-radius: 999px;
+	background: var(--inno-scrollbar-thumb);
+	background-clip: padding-box;
+}
+.inno-ooxml-host > div > div:hover::-webkit-scrollbar-thumb {
+	background: var(--inno-scrollbar-thumb-hover);
+	background-clip: padding-box;
+}

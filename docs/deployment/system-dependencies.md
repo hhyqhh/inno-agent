@@ -10,7 +10,7 @@
 
 | 依赖包 | 用途 | 备注 |
 |--------|------|------|
-| `node` (>= 20.6.0，推荐 >= 22.5) | JavaScript 运行时 | 22.5+ 内置 `node:sqlite`，支持 L3 跨对话记忆 |
+| `node` (>= 22.19.0) | JavaScript 运行时 | 内置 `node:sqlite`（支持 L2/L3 检索索引）并满足 Smart Compact 运行时要求 |
 | `npm` | 包管理器 | 随 Node.js 一起安装 |
 | `python3` | `node-pty` 的 `node-gyp` 编译 | node-pty 在 Linux 上可能需要从源码编译 |
 | `make` | `node-pty` 的 `node-gyp` 编译 | 同上 |
@@ -102,11 +102,12 @@ macOS 上使用系统内置工具，无需额外安装：
 - `sandbox-exec` — macOS App Sandbox 内核级执行（系统内置）
 - `log stream` — 监控沙箱违规事件（系统内置）
 
-### 3.3 L3 跨对话记忆
+### 3.3 L2/L3 检索索引与 Smart Compact
 
 | 依赖 | 要求 | 降级行为 |
 |------|------|----------|
-| `node:sqlite` | Node.js >= 22.5.0 | 低于 22.5 时 **L3 记忆功能自动禁用**，不影响其他功能 |
+| `node:sqlite`（含 FTS5） | Node.js >= 22.5.0（项目最低要求 >= 22.19.0） | 不可用时 **L2/L3 SQLite 索引自动禁用**，不影响其他功能 |
+| Smart Compact 运行时 | Node.js >= 22.19.0 | 低于 22.19 时自动回退为 Pi 原生 compaction |
 
 ### 3.4 文档解析（parse_document 工具）
 
@@ -299,7 +300,7 @@ Inno Agent
 ├── [运行时必要] bash ───────────────── PTY 终端 Shell
 ├── [运行时必要] unzip ──────────────── 技能包安装、ZIP 校验
 ├── [运行时必要] zip ────────────────── 工作区下载打包
-├── [运行时可选] Node.js >= 22.5 ────── L3 跨对话记忆 (node:sqlite)
+├── [运行时必要] Node.js >= 22.19.0 ──── L2/L3 索引 (node:sqlite) + Smart Compact
 ├── [运行时可选] bwrap ──────────────── Linux Sandbox 命名空间隔离
 ├── [运行时可选] socat ──────────────── Linux Sandbox 网络代理
 ├── [运行时可选] ripgrep ────────────── Linux Sandbox 危险文件扫描
@@ -311,7 +312,7 @@ Inno Agent
 ├── [原生模块] @hyzyla/pdfium ───────── PDF 解析 (C++→WASM)
 ├── [原生模块] tesseract.js ─────────── OCR 文字识别 (C++→WASM)
 │
-├── [构建时] node >= 20.6 ───────────── TypeScript 编译 + 运行时
+├── [构建时] node >= 22.19.0 ────────── TypeScript 编译 + 运行时
 ├── [构建时] python3 ────────────────── node-pty node-gyp 编译
 ├── [构建时] make ───────────────────── node-pty node-gyp 编译
 ├── [构建时] g++ ────────────────────── node-pty C++ 源码编译
@@ -325,7 +326,7 @@ Inno Agent
 | 问题现象 | 可能原因 | 解决方法 |
 |----------|----------|----------|
 | PTY 终端无法连接（`posix_spawnp failed`） | `spawn-helper` 缺少可执行权限 | `chmod +x node_modules/node-pty/prebuilds/<platform>/spawn-helper` |
-| L3 记忆功能不工作 | Node.js 版本 < 22.5 | 升级到 Node.js 22.5+，或忽略（L3 功能可选） |
+| L2/L3 检索索引或 Smart Compact 未启用 | Node.js 版本 < 22.19.0 或构建缺少 SQLite FTS5 | 升级到官方 Node.js >= 22.19.0 |
 | 技能包上传失败 | 缺少 `unzip` 命令 | `apt-get install -y unzip` |
 | 工作区下载 ZIP 失败 | 缺少 `zip` 命令 | `apt-get install -y zip` |
 | 沙箱模式启动失败 | 缺少 `bwrap`/`socat`/`ripgrep` | `apt-get install -y bubblewrap socat ripgrep` |

@@ -204,3 +204,15 @@ describe("window resize paint and clip-path guards", () => {
 		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
 	});
 });
+
+describe("office preview scrollbar alignment", () => {
+	it("uses symmetric both-edges scrollbar guttering and themed scrollbars on preview containers", async () => {
+		const css = await readAppCss();
+		const scrollRule = css.match(/\.inno-pdf-scroll,\s*\.inno-ooxml-single-stage,\s*\.inno-ooxml-host > div > div\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(scrollRule).toContain("scrollbar-gutter: stable both-edges !important");
+		expect(scrollRule).toContain("scrollbar-width: thin");
+		expect(scrollRule).toContain("scrollbar-color: var(--inno-scrollbar-thumb) transparent");
+		expect(css).toMatch(/\.inno-ooxml-host > div > div::-webkit-scrollbar-track\s*\{[^}]*background:\s*transparent/);
+		expect(css).toMatch(/\.inno-ooxml-host > div > div::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--inno-scrollbar-thumb\)/);
+	});
+});

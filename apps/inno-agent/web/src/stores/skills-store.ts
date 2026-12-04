@@ -29,7 +29,6 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	isSaving = false;
 
 	// Remote skill library state
-	libraryOpen = false;
 	library: SkillLibraryItem[] = [];
 	isLoadingLibrary = false;
 	libraryError: string | null = null;
@@ -153,17 +152,6 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	}
 
 	/* --- Remote skill library --- */
-
-	openLibrary() {
-		this.libraryOpen = true;
-		this.emit("change", undefined);
-		void this.loadLibrary();
-	}
-
-	closeLibrary() {
-		this.libraryOpen = false;
-		this.emit("change", undefined);
-	}
 
 	async loadLibrary(forceRefresh = false) {
 		this.isLoadingLibrary = true;

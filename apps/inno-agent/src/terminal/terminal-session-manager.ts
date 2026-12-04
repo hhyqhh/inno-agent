@@ -1,6 +1,6 @@
 import { localPtyBackend, type PtySession } from "./local-pty-backend.js";
 import type { RunRecordStore } from "./run-record-store.js";
-import type { RunRecord } from "./terminal-types.js";
+import type { RunRecord } from "../shared/terminal-types.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { logger } from "../logger.js";
 
@@ -128,16 +128,6 @@ export class TerminalSessionManager {
 
 	get(id: string): TerminalSession | undefined {
 		return this.byTerminalId.get(id);
-	}
-
-	getByInnoSession(sessionId: string): TerminalSession | undefined {
-		const ids = this.bySessionIds.get(sessionId);
-		if (!ids) return undefined;
-		for (const id of ids) {
-			const ts = this.byTerminalId.get(id);
-			if (ts) return ts;
-		}
-		return undefined;
 	}
 
 	close(id: string): void {

@@ -31,7 +31,7 @@ Hybrid React 19 + legacy Lit (mounts `main.tsx` → `react/App.tsx`). All new co
 - **Theme & i18n**: Light/dark CSS variables in `web/src/themes.css` (`localStorage` key `inno.theme`, synced via `PUT /api/settings/theme`). `i18next` + `react-i18next` in `web/src/i18n/` (`zh-CN` default + `en`, `localStorage` key `inno.locale`).
 - **Office Preview & Editors**:
   - DOCX: `@silurus/ooxml` Canvas/WASM preview (default) + LibreOffice PDF.js fallback; in-place editing via `@docx-editor.dev/*` (`WordEditor`).
-  - XLSX / PPTX: Univer / ExcelJS (`univer-xlsx.ts`) and embedded PPTist (`scripts/prepare-pptist.sh`), wrapped in `OfficeEditorSession` and exported via `OfficeEditorHandle` with `.backup-` safety copies on overwrite. See [workspace-and-office-editors.md](../features/workspace-and-office-editors.md).
+  - XLSX / PPTX use IronCalc and embedded PPTist. `OfficeEditorSession` hosts each editor and saves bytes exported through `OfficeEditorHandle`. [Workspace and Office editors](../features/workspace-and-office-editors.md)
 
 ### Vite Config (`apps/inno-agent/web/vite.config.ts`)
 

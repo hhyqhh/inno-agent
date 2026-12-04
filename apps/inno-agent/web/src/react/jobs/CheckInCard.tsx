@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCheckInHistory, getCheckInStatus, skipOccurrence } from "../../api/checkins.js";
-import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../types/checkins.js";
+import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../../../src/shared/checkin-contract.js";
 import { jobsStore } from "../../stores/jobs-store.js";
 import { findJobById, runJobInConversation } from "./runJobInConversation.js";
 import { CheckInCardBodySkeleton, pushNotice, SegmentedControl } from "../ui/index.js";

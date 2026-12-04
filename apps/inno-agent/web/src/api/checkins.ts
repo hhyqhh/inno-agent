@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { CheckInHistoryDay, CheckInStatus } from "../types/checkins.js";
+import type { CheckInHistoryDay, CheckInStatus } from "../../../src/shared/checkin-contract.js";
 
 export function getCheckInStatus(): Promise<CheckInStatus> {
 	return apiFetch<CheckInStatus>("/api/checkins/today");

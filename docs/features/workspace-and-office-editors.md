@@ -25,7 +25,7 @@
 
 ## Excel（`.xlsx`）与 PPT（`.pptx`）编辑保存
 
-- **引擎**：Excel 采用 Univer（Apache-2.0，ExcelJS ↔ Univer 在 `univer-xlsx.ts`）；PPT 采用嵌入式 PPTist（AGPL-3.0，`postMessage` 桥接，通过 `scripts/prepare-pptist.sh` 生成）。均通过 `OfficeEditorSession` 持有挂载实例并在切换页签时保留草稿，通过 `OfficeEditorHandle` 导出完整原生文件字节。
+- **引擎**：Excel 由 `XlsxEditor.tsx` 接入 IronCalc，使用其 WASM 模型导入和导出 XLSX。PPT 采用嵌入式 PPTist（AGPL-3.0），通过 `postMessage` 桥接，由 `scripts/prepare-pptist.sh` 生成。两者均通过 `OfficeEditorSession` 保持编辑器实例挂载，在切换页签时保留草稿，并通过 `OfficeEditorHandle` 导出完整文件字节。
 - **保存与备份策略**：
   - 编辑模式仅提供「保存」和「保存备份」两个操作；「保存」直接更新原文件（不再额外弹窗确认，也不在原文件旁自动生成备份文件）；「保存备份」另存为 `原名 - 备份.xlsx/pptx`（重名递增编号，历史自动备份不进入最近文件列表）。
   - 保存版本依据编辑器载入时的实际字节校验，避免旧预览时间戳误报冲突；真实外部修改冲突时保留当前草稿并提示保存备份。`PUT /api/workspace/file` 串行写入并在覆写前创建独占 `.backup-` 副本，备份失败则取消覆写。

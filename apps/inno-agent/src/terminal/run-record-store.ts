@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureDir, readJson, writeJson } from "../storage/file-store.js";
-import type { RunRecord } from "./terminal-types.js";
+import type { RunRecord } from "../shared/terminal-types.js";
 import { logger } from "../logger.js";
 
 /** Cap how much of a log file we'll slurp into memory when building a tail. */

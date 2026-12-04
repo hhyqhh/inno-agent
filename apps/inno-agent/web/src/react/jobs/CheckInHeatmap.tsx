@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { CheckInHistoryDay } from "../../types/checkins.js";
+import type { CheckInHistoryDay } from "../../../../src/shared/checkin-contract.js";
 import { Tooltip } from "../ui/index.js";
 
 export type CheckInRange = "7d" | "30d" | "1y";

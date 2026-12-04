@@ -496,7 +496,6 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		sessionsStore.sessions = [];
 		sessionsStore.isLoading = false;
 		sessionsStore.currentSessionId = null;
-		sessionsStore.channelFilter = null;
 		sessionsStore.searchQuery = "";
 		sessionsStore.pendingNewSession = false;
 		sessionsStore.preselectedWorkspaceId = undefined;

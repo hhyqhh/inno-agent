@@ -1,5 +1,5 @@
 import { Check, Circle, CircleAlert, SkipForward } from "lucide-react";
-import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../types/checkins.js";
+import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../../../src/shared/checkin-contract.js";
 import { Button } from "../ui/index.js";
 import { Spinner } from "../ui/Spinner.js";
 import { CheckInProgressRing } from "./CheckInProgressRing.js";

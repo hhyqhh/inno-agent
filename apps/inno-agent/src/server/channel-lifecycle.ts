@@ -188,5 +188,3 @@ export function createChannelLifecycle(deps: ChannelLifecycleDeps) {
 		stopRealtimeChannels,
 	};
 }
-
-export type ChannelLifecycle = ReturnType<typeof createChannelLifecycle>;

@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { writeRunFile } from "../terminal/run-file.js";
 import type { TerminalSessionManager } from "../terminal/terminal-session-manager.js";
-import type { ClientTerminalEvent, ServerTerminalEvent } from "../terminal/terminal-types.js";
+import type { ClientTerminalEvent, ServerTerminalEvent } from "../shared/terminal-types.js";
 import { validateHttpRequestSecurity } from "./http-security.js";
 
 function rejectUpgrade(socket: Duplex, statusCode: number, statusText: string, message = statusText): void {

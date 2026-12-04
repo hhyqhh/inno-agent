@@ -6,7 +6,7 @@ import { workspaceStore } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { listJobRuns } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
-import type { CheckInStatus } from "../types/checkins.js";
+import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,

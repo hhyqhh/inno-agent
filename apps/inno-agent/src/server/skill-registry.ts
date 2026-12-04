@@ -227,5 +227,3 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 		invalidateLibraryContentCache,
 	};
 }
-
-export type SkillRegistryService = ReturnType<typeof createSkillRegistry>;

@@ -19,7 +19,7 @@ export interface OfficeEditorProps {
     onSaveRequest?: () => void;
 	/**
 	 * Reports real content changes inside the editor (PPTist deck mutations,
-	 * Univer sheet mutations). Plain selections, scrolling and paging do not
+	 * IronCalc sheet mutations). Plain selections, scrolling and paging do not
 	 * fire it, so the file bar's 未保存 hint tracks actual edits only.
 	 */
 	onInteract?: () => void;

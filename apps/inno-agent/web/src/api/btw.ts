@@ -31,30 +31,6 @@ export interface BtwAskResponse {
 	refs?: BtwReference[];
 }
 
-/** Ask a side question ("顺便问问") against a session or globally. The answer
- *  is a stateless side-channel completion — it never enters the session file. */
-export async function askBtwDetailed(
-	sessionId: string,
-	question: string,
-	thread: BtwThreadTurn[],
-	signal?: AbortSignal,
-	options?: BtwAskOptions,
-): Promise<BtwAskResponse> {
-	return apiFetch<BtwAskResponse>("/api/btw/ask", {
-		method: "POST",
-		body: JSON.stringify({
-			sessionId,
-			question,
-			thread,
-			...(options?.investigate ? { investigate: true } : {}),
-			...(options?.activeWorkspaceId !== undefined ? { activeWorkspaceId: options.activeWorkspaceId } : {}),
-			...(options?.modelOverride ? { modelOverride: options.modelOverride } : {}),
-			...(options?.thinkingLevelOverride ? { thinkingLevelOverride: options.thinkingLevelOverride } : {}),
-		}),
-		signal,
-	});
-}
-
 export type BtwStreamEvent =
 	| { type: "start"; startedAt: string }
 	| { type: "trace_step"; step: ChatTraceStep }

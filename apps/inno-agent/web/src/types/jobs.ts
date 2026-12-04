@@ -1,3 +1,5 @@
+import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
+
 export type TaskType =
 	| "daily_review"
 	| "weekly_summary"
@@ -61,7 +63,7 @@ export interface JobRunResult {
 	error?: string;
 	pushedToChannel?: string;
 	runId: string;
-	checkInStatus?: import("./checkins.js").CheckInStatus;
+	checkInStatus?: CheckInStatus;
 }
 
 /** Normalized events emitted while a manual job run is streaming to chat. */

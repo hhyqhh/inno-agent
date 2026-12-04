@@ -168,13 +168,8 @@ async function readConfigFileAsync(filePath: string): Promise<McpConfigFile> {
 	return parsed;
 }
 
-/** Read the managed config, tolerating absence; throws on corrupt JSON. */
-export async function readManagedMcpConfig(paths: RuntimePaths): Promise<McpConfigFile> {
-	return readConfigFileAsync(getManagedMcpConfigPath(paths));
-}
-
 /** Atomic write (tmp + rename) of the managed config via file-store. */
-export async function writeManagedMcpConfig(paths: RuntimePaths, config: McpConfigFile): Promise<void> {
+async function writeManagedMcpConfig(paths: RuntimePaths, config: McpConfigFile): Promise<void> {
 	// 0o600: server entries commonly carry API keys / bearer tokens in env.
 	await writeJsonAsync(getManagedMcpConfigPath(paths), config, { mode: 0o600 });
 }

@@ -11,29 +11,16 @@ import {
 	isLearningJob,
 	occurrenceIdFor,
 	type CheckInDayStatus,
+	type CheckInHistoryDay,
+	type CheckInHistoryItem,
 	type CheckInJobStatus,
 	type CheckInOccurrence,
 	type CheckInOccurrenceResult,
-	type CheckInOccurrenceStatus,
 	type CheckInStatus,
 	type CheckInStorePort,
 	type RecordCheckInOccurrenceInput,
 	type TodayLearningPlan,
 } from "../shared/checkin-contract.js";
-
-export {
-	isLearningJob,
-	occurrenceIdFor,
-	type CheckInDayStatus,
-	type CheckInJobStatus,
-	type CheckInOccurrence,
-	type CheckInOccurrenceResult,
-	type CheckInOccurrenceStatus,
-	type CheckInStatus,
-	type CheckInStorePort,
-	type RecordCheckInOccurrenceInput,
-	type TodayLearningPlan,
-};
 
 const CHECKINS_FILE = "checkins.json";
 const OCCURRENCES_FILE = "occurrences.json";
@@ -43,24 +30,6 @@ export interface CheckInRecord {
 	date: string;
 	checkedInAt: string;
 	completedOccurrenceIds: string[];
-}
-
-export interface CheckInHistoryItem {
-	occurrenceId: string;
-	jobId: string;
-	jobName: string;
-	scheduledAt: string;
-	status: CheckInOccurrenceStatus;
-	error?: string;
-}
-
-export interface CheckInHistoryDay {
-	date: string;
-	checkedIn: boolean;
-	checkedInAt?: string;
-	completedCount: number;
-	totalCount: number;
-	items: CheckInHistoryItem[];
 }
 
 interface OccurrenceRecord extends RecordCheckInOccurrenceInput {

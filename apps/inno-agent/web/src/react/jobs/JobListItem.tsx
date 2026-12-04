@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Pencil, Play, Trash2 } from "lucide-react";
 import { requiresCheckIn, type ScheduledJob } from "../../types/jobs.js";
-import type { CheckInJobStatus } from "../../types/checkins.js";
+import type { CheckInJobStatus } from "../../../../src/shared/checkin-contract.js";
 import { Button, IconButton, Switch } from "../ui/index.js";
 import { Spinner } from "../ui/Spinner.js";
 

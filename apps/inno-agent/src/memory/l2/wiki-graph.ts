@@ -2,7 +2,7 @@
  * Wiki link graph builder + graph analysis.
  *
  * Builds the resolved `[[link]]` graph for the `/api/wiki/graph` endpoint, and
- * computes algorithmic graph metrics used for maintenance and the overview:
+ * computes algorithmic graph metrics used for maintenance:
  *   - filename-id link resolution
  *   - node degree (resolved links only)
  *   - Louvain communities + modularity + per-community cohesion
@@ -124,13 +124,12 @@ function inferTypeFromPath(wikiPath: string): string {
 }
 
 /** Read all wiki pages (excluding the generated overview). */
-function readAllPages(l2DataDir: string, includeQueries = false): PageRecord[] {
+function readAllPages(l2DataDir: string): PageRecord[] {
 	const pages: PageRecord[] = [];
 	for (const wikiPath of listWikiPagePaths(l2DataDir)) {
 		if (wikiPath === OVERVIEW_PATH) continue;
 		const { frontmatter, body } = parseFrontmatter(readText(join(l2DataDir, wikiPath)));
 		if (!frontmatter) continue;
-		if (!includeQueries && frontmatter.type === "query") continue;
 		pages.push({
 			path: wikiPath,
 			title: frontmatter.title || basename(wikiPath, extname(wikiPath)),
@@ -170,7 +169,7 @@ function buildRetrievalAdjacency(pages: PageRecord[]): { outgoing: Map<string, S
  * links remain maintenance findings and never become graph nodes.
  */
 export function buildWikiGraph(l2DataDir: string): WikiGraph {
-	const allPages = readAllPages(l2DataDir, true);
+	const allPages = readAllPages(l2DataDir);
 	const pages = allPages.filter((page) => page.type !== "query");
 	const alias = buildAliasIndex(pages);
 	const pageByPath = new Map(pages.map((p) => [p.path, p]));
@@ -319,37 +318,5 @@ export function buildWikiGraph(l2DataDir: string): WikiGraph {
 		edges,
 		maintenance: { missing, orphans, duplicates, contested },
 		communities: { count: commMembers.size, modularity: Number(modularity.toFixed(4)), lowCohesion },
-	};
-}
-
-export interface WikiGraphStats {
-	totalPages: number;
-	typeCounts: Record<string, number>;
-	topByDegree: { title: string; type: string; degree: number }[];
-	maintenance: WikiGraphMaintenance;
-	communities: WikiGraphCommunities;
-}
-
-/**
- * Per-type counts + degree ranking over the real page nodes, plus the graph's
- * maintenance/community analysis. Used by the overview generator.
- */
-export function computeWikiGraphStats(graph: WikiGraph, topN = 15): WikiGraphStats {
-	const pageNodes = graph.nodes.filter((n) => n.type !== "tag" && n.id.startsWith("wiki/"));
-
-	const typeCounts: Record<string, number> = {};
-	for (const n of pageNodes) typeCounts[n.type] = (typeCounts[n.type] ?? 0) + 1;
-
-	const topByDegree = pageNodes
-		.map((n) => ({ title: n.title, type: n.type, degree: n.degree ?? 0 }))
-		.sort((a, b) => b.degree - a.degree || a.title.localeCompare(b.title, "zh-CN"))
-		.slice(0, topN);
-
-	return {
-		totalPages: pageNodes.length,
-		typeCounts,
-		topByDegree,
-		maintenance: graph.maintenance,
-		communities: graph.communities,
 	};
 }

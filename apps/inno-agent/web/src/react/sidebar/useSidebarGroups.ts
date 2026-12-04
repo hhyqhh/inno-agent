@@ -36,7 +36,6 @@ export interface UseSidebarGroupsParams {
 	currentSessionId: string | null;
 	activeWorkspaceId: string | null;
 	searchQuery: string;
-	channelFilter: string | null;
 	sessionListScrollRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -51,11 +50,10 @@ export function useSidebarGroups({
 	currentSessionId,
 	activeWorkspaceId,
 	searchQuery,
-	channelFilter,
 	sessionListScrollRef,
 }: UseSidebarGroupsParams) {
 	const { t } = useTranslation();
-	const workspaceFiltering = Boolean(searchQuery || channelFilter);
+	const workspaceFiltering = Boolean(searchQuery);
 
 	const savedCollapsedGroupsRef = useRef<Set<string> | null | undefined>(undefined);
 	if (savedCollapsedGroupsRef.current === undefined) {
@@ -150,12 +148,11 @@ export function useSidebarGroups({
 		const CHANNEL_WS_ORDER = ["channel-feishu", "channel-wechat", "channel-cli"];
 		const channelGroups = new Map<string, WsGroup>();
 		const sortableGroups: WsGroup[] = [];
-		const filtering = !!searchQuery || !!channelFilter;
 		for (const w of workspaces) {
 			if (w.isTemp) continue;
 			const sessions = byWs.get(w.id) ?? [];
 			const isChannel = CHANNEL_WS_ORDER.includes(w.id);
-			if (sessions.length === 0 && (isChannel || filtering)) continue;
+			if (sessions.length === 0 && (isChannel || workspaceFiltering)) continue;
 			const latestSessionAt = sessions.reduce((latest, session) => {
 				const timestamp = Date.parse(session.updatedAt);
 				return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
@@ -216,7 +213,7 @@ export function useSidebarGroups({
 			flatSessions: visibleFlatSessions,
 			sessionWorkspaceBadges: badges,
 		};
-	}, [workspaces, filteredSessions, searchQuery, channelFilter, t, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
+	}, [workspaces, filteredSessions, workspaceFiltering, t, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
 
 	const allWorkspaceGroups = useMemo(() => [...pinnedGroups, ...groups], [pinnedGroups, groups]);
 	const hasExpandedConversations = (!recentSectionCollapsed && recentSessions.length > 0)

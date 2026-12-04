@@ -51,7 +51,6 @@ describe("useSidebarGroups pinned workspace drag", () => {
 				currentSessionId: "s-pin-1",
 				activeWorkspaceId: "pin-1",
 				searchQuery: "",
-				channelFilter: null,
 				sessionListScrollRef: scrollRef,
 			}),
 		);

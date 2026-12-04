@@ -117,13 +117,6 @@ export async function saveMcpSettings(enabled: boolean): Promise<InnoSettings> {
 	});
 }
 
-export async function saveGithubSettings(token: string): Promise<InnoSettings> {
-	return apiFetch<InnoSettings>("/api/settings/github", {
-		method: "PUT",
-		body: JSON.stringify({ token }),
-	});
-}
-
 export interface OcrSettingsPayload {
 	token: string;
 	model?: string;

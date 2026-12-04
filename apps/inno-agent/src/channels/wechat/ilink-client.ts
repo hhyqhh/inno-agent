@@ -229,13 +229,6 @@ export class ILinkClient {
 		});
 	}
 
-	clearAuth(): void {
-		this.token = "";
-		this.botId = "";
-		this.updatesBuf = "";
-		this.save();
-	}
-
 	static extractText(msg: ILinkMessage): string {
 		return (msg.item_list ?? [])
 			.filter((item) => item.type === ITEM_TEXT && item.text_item?.text)

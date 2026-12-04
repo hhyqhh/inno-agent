@@ -112,7 +112,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		isLoading: sessionsStore.isLoading,
 		openingSessionId: sessionsStore.openingSessionId,
 		isWelcome: sessionsStore.isWelcomeView,
-		channelFilter: sessionsStore.channelFilter,
 		searchQuery: sessionsStore.searchQuery,
 		filteredSessions: sessionsStore.filteredSessions,
 	}));
@@ -152,7 +151,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		currentSessionId: state.currentSessionId,
 		activeWorkspaceId: wsActive.activeWorkspaceId,
 		searchQuery: state.searchQuery,
-		channelFilter: state.channelFilter,
 		sessionListScrollRef,
 	});
 
@@ -738,8 +736,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						hasOpenedFlatSessions={groupState.hasOpenedFlatSessions}
 						sidebarDndVisible={sidebarDndVisible}
 						workspaceFiltering={groupState.workspaceFiltering}
-						searchQuery={state.searchQuery}
-						channelFilter={state.channelFilter}
 						workspaces={wsState.list}
 						pinnedGroups={groupState.pinnedGroups}
 						groups={groupState.groups}

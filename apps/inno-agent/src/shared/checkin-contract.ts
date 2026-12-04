@@ -1,5 +1,5 @@
 /**
- * Shared contract between `scheduler/` and `checkins/`.
+ * Shared check-in types for the scheduler, store, and web client.
  * Keeping pure types, helpers, and the structural `CheckInStorePort` here
  * keeps the module graph strictly unidirectional (`checkins -> scheduler`,
  * never `scheduler -> checkins`).
@@ -25,6 +25,24 @@ export interface CheckInJobStatus {
 	jobName: string;
 	taskType: string;
 	occurrences: CheckInOccurrence[];
+}
+
+export interface CheckInHistoryItem {
+	occurrenceId: string;
+	jobId: string;
+	jobName: string;
+	scheduledAt: string;
+	status: CheckInOccurrenceStatus;
+	error?: string;
+}
+
+export interface CheckInHistoryDay {
+	date: string;
+	checkedIn: boolean;
+	checkedInAt?: string;
+	completedCount: number;
+	totalCount: number;
+	items: CheckInHistoryItem[];
 }
 
 export interface TodayLearningPlan {

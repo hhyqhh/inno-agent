@@ -2,7 +2,7 @@ import { EventEmitter } from "./event-emitter.js";
 import { homeShortcutsStore } from "./home-shortcuts-store.js";
 import { workspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
-import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveMarkdownSettings, saveUpdatePreferences, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
+import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveMarkdownSettings, saveUpdatePreferences, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
 import type { InnoThinkingLevel, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
 
@@ -46,7 +46,6 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	isSavingProvider = false;
 	isSavingChannels = false;
 	isSavingMemory = false;
-	isSavingGithub = false;
 	isSavingOcr = false;
 	isSavingTavily = false;
 	isSavingContentHub = false;
@@ -398,22 +397,6 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 			throw err;
 		} finally {
 			this.isSavingUpdatePrefs = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	async saveGithub(token: string): Promise<void> {
-		this.isSavingGithub = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			this.settings = await saveGithubSettings(token);
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to save GitHub settings";
-			this.emit("change", undefined);
-			throw err;
-		} finally {
-			this.isSavingGithub = false;
 			this.emit("change", undefined);
 		}
 	}

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Terminal WebSocket protocol types.
+// Terminal WebSocket and run history contracts.
 // ---------------------------------------------------------------------------
 
 export type ClientTerminalEvent =

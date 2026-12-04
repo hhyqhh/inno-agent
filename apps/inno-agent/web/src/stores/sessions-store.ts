@@ -10,7 +10,6 @@ import {
 	unarchiveSession as apiUnarchiveSession,
 	updateSessionName,
 	type CreateSessionInput,
-	type SessionChannel,
 	type SessionMeta,
 } from "../api/sessions.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
@@ -58,7 +57,6 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	/** Incremented after the backend runtime finishes activating a session so
 	 * context-usage can make one definitive refresh after navigation. */
 	contextUsageRevision = 0;
-	channelFilter: SessionChannel | null = null;
 	searchQuery = "";
 	/** When true, ChatCenter shows the workspace chooser instead of opening a session. */
 	pendingNewSession = false;
@@ -101,31 +99,11 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	}
 
 	get filteredSessions(): SessionMeta[] {
-		let list = this.sessions;
-		if (this.channelFilter) {
-			const ch = this.channelFilter;
-			list = list.filter((s) => s.channels.includes(ch));
-		}
-		if (this.searchQuery) {
-			const q = this.searchQuery.toLowerCase();
-			list = list.filter(
-				(s) => s.name.toLowerCase().includes(q) || s.preview.toLowerCase().includes(q),
-			);
-		}
-		return list;
-	}
-
-	get availableChannels(): SessionChannel[] {
-		const channels = new Set<SessionChannel>();
-		for (const s of this.sessions) {
-			for (const ch of s.channels) channels.add(ch);
-		}
-		return Array.from(channels).sort();
-	}
-
-	setChannelFilter(channel: SessionChannel | null) {
-		this.channelFilter = channel;
-		this.emit("change", undefined);
+		if (!this.searchQuery) return this.sessions;
+		const query = this.searchQuery.toLowerCase();
+		return this.sessions.filter(
+			(session) => session.name.toLowerCase().includes(query) || session.preview.toLowerCase().includes(query),
+		);
 	}
 
 	setSearchQuery(query: string) {
@@ -418,12 +396,6 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	setPreselectedWorkspace(workspaceId?: string | null): void {
 		if (this.preselectedWorkspaceId === workspaceId) return;
 		this.preselectedWorkspaceId = workspaceId;
-		this.emit("change", undefined);
-	}
-
-	cancelPendingNewSession(): void {
-		this.pendingNewSession = false;
-		this.preselectedWorkspaceId = undefined;
 		this.emit("change", undefined);
 	}
 

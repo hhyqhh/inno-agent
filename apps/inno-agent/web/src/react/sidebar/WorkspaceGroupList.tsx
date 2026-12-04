@@ -44,8 +44,6 @@ export interface WorkspaceGroupListProps {
 	hasOpenedFlatSessions: boolean;
 	sidebarDndVisible: boolean;
 	workspaceFiltering: boolean;
-	searchQuery: string;
-	channelFilter: string | null;
 	workspaces: WorkspaceMeta[];
 	pinnedGroups: WsGroup[];
 	groups: WsGroup[];
@@ -107,8 +105,6 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		hasOpenedFlatSessions,
 		sidebarDndVisible,
 		workspaceFiltering,
-		searchQuery,
-		channelFilter,
 		workspaces,
 		pinnedGroups,
 		groups,
@@ -447,7 +443,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 				<div data-sidebar-list-view="sessions" hidden={sidebarListMode !== "sessions"}>
 					{flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
 						<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
-							{searchQuery || channelFilter ? t("sidebar.noMatch") : t("sidebar.noSessions")}
+							{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 						</div>
 					) : (
 						<>

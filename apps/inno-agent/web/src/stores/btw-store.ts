@@ -687,17 +687,6 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		this.flushPersistence(sessionId);
 	}
 
-	clearThread(sessionId: string): void {
-		const current = this.sessions.get(sessionId);
-		if (!current) return;
-		for (const tab of current.tabs) {
-			for (const exchange of tab.exchanges) this.requestControllers.get(exchange.id)?.abort();
-		}
-		this.sessions.delete(sessionId);
-		this.emit("change", undefined);
-		this.flushPersistence(sessionId);
-	}
-
 	private exchangeFor(sessionId: string, tabId: string, exchangeId: string): BtwExchange | null {
 		return this.tabFor(sessionId, tabId)?.exchanges.find((exchange) => exchange.id === exchangeId) ?? null;
 	}

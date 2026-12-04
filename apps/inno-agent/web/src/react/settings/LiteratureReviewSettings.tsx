@@ -8,7 +8,25 @@ import type {
 	LiteratureReviewSettingsPatch,
 } from "../../types/settings.js";
 import { probeLiteratureReviewSettings, saveLiteratureReviewSettings } from "../../api/settings.js";
-import { Button, Input, Switch } from "../ui/index.js";
+import {
+	Button,
+	Collapsible,
+	Input,
+	Select,
+	SelectContent,
+	SelectOption,
+	SelectTrigger,
+	SelectValue,
+	Switch,
+} from "../ui/index.js";
+import {
+	SettingsCollapsibleCard,
+	SettingsFieldTile,
+	SettingsRow,
+	SettingsStatusBadge,
+} from "./primitives.js";
+
+const FOLLOW_CURRENT_VALUE = "__follow_current__";
 
 const EMPTY_SETTINGS: LiteratureReviewSettings = {
 	enabled: false,
@@ -21,11 +39,11 @@ const EMPTY_SETTINGS: LiteratureReviewSettings = {
 };
 
 function selectionValue(provider: string, model: string): string {
-	return provider && model ? JSON.stringify([provider, model]) : "";
+	return provider && model ? JSON.stringify([provider, model]) : FOLLOW_CURRENT_VALUE;
 }
 
 function parseSelection(value: string): { provider: string; model: string } {
-	if (!value) return { provider: "", model: "" };
+	if (!value || value === FOLLOW_CURRENT_VALUE) return { provider: "", model: "" };
 	const [provider, model] = JSON.parse(value) as [string, string];
 	return { provider, model };
 }
@@ -34,6 +52,7 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 	const { t } = useTranslation();
 	const saved = settings.literatureReview ?? EMPTY_SETTINGS;
 	const [open, setOpen] = useState(false);
+	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const [data, setData] = useState<LiteratureReviewSettings>(saved);
 	const [enabled, setEnabled] = useState(saved.enabled);
 	const [chatProvider, setChatProvider] = useState(saved.chatProvider);
@@ -93,6 +112,21 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 	}), [data]);
 	const dirty = JSON.stringify(patch) !== JSON.stringify(savedPatch);
 	const models = settings.configuredModels ?? settings.availableModels ?? [];
+	const currentSelection = selectionValue(chatProvider, chatModel);
+	const hasCurrentModelOption = !chatProvider
+		|| !chatModel
+		|| models.some((model) => model.provider === chatProvider && model.id === chatModel);
+	const statusTone = !data.enabled
+		? "neutral"
+		: data.embedding.configured
+			? "success"
+			: "warning";
+	const statusLabel = data.enabled
+		? t("common.enabled")
+		: t("settings.literatureReview.disabled");
+	const summaryText = data.enabled
+		? t(data.embedding.configured ? "settings.literatureReview.ready" : "settings.literatureReview.searchOnly")
+		: undefined;
 
 	function changed() {
 		setSavedVisible(false);
@@ -135,86 +169,225 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 	}
 
 	return (
-		<div className="min-w-0 rounded-lg bg-[var(--inno-surface)] p-4">
-			<button className="inno-settings-card-toggle flex w-full min-w-0 items-start gap-2 text-left" onClick={() => setOpen((value) => !value)}>
-				<BookOpen size={16} className="mt-0.5 shrink-0 text-[var(--inno-text)]" />
-				<div className="min-w-0 flex-1">
-					<h4 className="break-words text-sm font-medium text-[var(--inno-text)]">{t("settings.literatureReview.title")}</h4>
-					<p className="mt-1 max-w-full break-words text-xs leading-relaxed text-[var(--inno-text-muted)]">{t("settings.literatureReview.desc")}</p>
-					{!open && (
-						<p className="mt-1 break-all text-xs leading-relaxed text-[var(--inno-text-subtle)]">
-							{t(data.enabled ? (data.embedding.configured ? "settings.literatureReview.ready" : "settings.literatureReview.searchOnly") : "settings.literatureReview.disabled")}
-						</p>
-					)}
-				</div>
-				<ChevronDown size={14} className={`mt-1 shrink-0 text-[var(--inno-text-subtle)] transition-transform ${open ? "rotate-180" : ""}`} />
-			</button>
+		<SettingsCollapsibleCard
+			icon={<BookOpen size={15} />}
+			title={t("settings.literatureReview.title")}
+			description={t("settings.literatureReview.desc")}
+			summary={summaryText}
+			badge={
+				<SettingsStatusBadge tone={statusTone} dot={data.enabled}>
+					{statusLabel}
+				</SettingsStatusBadge>
+			}
+			open={open}
+			onToggle={() => setOpen((value) => !value)}
+		>
+			<div className="grid gap-4">
+				<SettingsRow
+					label={t("settings.literatureReview.enable")}
+					description={t("settings.literatureReview.enableDesc")}
+					hint={!saved.runtimeSupported ? t("settings.literatureReview.unsupported") : undefined}
+					hintTone="danger"
+					control={
+						<Switch
+							checked={enabled}
+							aria-label={t("settings.literatureReview.enable")}
+							onChange={(value) => { setEnabled(value); changed(); }}
+						/>
+					}
+				/>
 
-			{open ? (
-				<div className="mt-4 grid gap-3">
-					<div className="flex items-center justify-between gap-3">
-						<div>
-							<div className="text-xs font-medium text-[var(--inno-text)]">{t("settings.literatureReview.enable")}</div>
-							<div className="mt-0.5 text-xs text-[var(--inno-text-muted)]">{t("settings.literatureReview.enableDesc")}</div>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<div className="min-w-0">
+						<div className="text-xs font-medium text-[var(--inno-text)]">
+							{t("settings.literatureReview.chatModel")}
 						</div>
-						<Switch checked={enabled} aria-label={t("settings.literatureReview.enable")} onChange={(value) => { setEnabled(value); changed(); }} />
 					</div>
-
-					{!saved.runtimeSupported && <p className="text-xs text-[var(--inno-danger,var(--inno-accent))]">{t("settings.literatureReview.unsupported")}</p>}
-
-					<label className="grid gap-1 text-xs text-[var(--inno-text-muted)]">
-						{t("settings.literatureReview.chatModel")}
-						<select
+					<Select
+						value={currentSelection}
+						onValueChange={changeSelection}
+					>
+						<SelectTrigger
+							className="min-w-48 max-w-full text-xs"
 							aria-label={t("settings.literatureReview.chatModel")}
-							className="h-9 rounded-md border border-[var(--inno-border)] bg-[var(--inno-card-bg)] px-2.5 text-sm text-[var(--inno-text)]"
-							value={selectionValue(chatProvider, chatModel)}
-							onChange={(event) => changeSelection(event.target.value)}
 						>
-							<option value="">{t("settings.literatureReview.followCurrent")}</option>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectOption value={FOLLOW_CURRENT_VALUE} label={t("settings.literatureReview.followCurrent")} />
+							{!hasCurrentModelOption ? (
+								<SelectOption value={currentSelection} label={`${chatModel} · ${chatProvider}`} />
+							) : null}
 							{models.map((model) => (
-								<option key={`${model.provider}\0${model.id}`} value={selectionValue(model.provider, model.id)}>{model.name} · {model.provider}</option>
+								<SelectOption
+									key={`${model.provider}\0${model.id}`}
+									value={selectionValue(model.provider, model.id)}
+									label={`${model.name} · ${model.provider}`}
+								/>
 							))}
-						</select>
-					</label>
+						</SelectContent>
+					</Select>
+				</div>
 
-					<div className="border-t border-[var(--inno-border)] pt-3 text-xs font-medium text-[var(--inno-text)]">{t("settings.literatureReview.embeddingTitle")}</div>
-					<p className="-mt-2 text-xs leading-relaxed text-[var(--inno-text-muted)]">{t("settings.literatureReview.embeddingDesc")}</p>
-					<Input size="sm" aria-label={t("settings.literatureReview.embeddingBaseUrl")} value={embeddingBaseUrl} onChange={(event) => { setEmbeddingBaseUrl(event.target.value); changed(); }} placeholder="https://api.example.com/v1" autoComplete="off" />
-					<div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-2">
-						<Input size="sm" aria-label={t("settings.literatureReview.embeddingModel")} value={embeddingModel} onChange={(event) => { setEmbeddingModel(event.target.value); changed(); }} placeholder={t("settings.literatureReview.embeddingModelPlaceholder") ?? ""} autoComplete="off" />
-						<Input size="sm" aria-label={t("settings.literatureReview.embeddingApiKey")} type="password" value={embeddingApiKey} onChange={(event) => { setEmbeddingApiKey(event.target.value); changed(); }} placeholder={t("settings.literatureReview.apiKeyOptional") ?? ""} autoComplete="off" />
+				<div className="grid gap-2.5 border-t border-[var(--inno-settings-divider)] pt-3.5">
+					<div>
+						<div className="text-xs font-medium text-[var(--inno-text)]">
+							{t("settings.literatureReview.embeddingTitle")}
+						</div>
+						<p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+							{t("settings.literatureReview.embeddingDesc")}
+						</p>
 					</div>
 
-					<details className="rounded-md border border-[var(--inno-border)] px-3 py-2">
-						<summary className="cursor-pointer text-xs text-[var(--inno-text-muted)]">{t("settings.literatureReview.advanced")}</summary>
-						<div className="mt-3 grid gap-2">
-							<Input size="sm" aria-label={t("settings.literatureReview.semanticScholarApiKey")} type="password" value={semanticScholarApiKey} onChange={(event) => { setSemanticScholarApiKey(event.target.value); changed(); }} placeholder={t("settings.literatureReview.semanticScholarApiKey") ?? ""} autoComplete="off" />
-							<Input size="sm" aria-label={t("settings.literatureReview.mailto")} value={mailto} onChange={(event) => { setMailto(event.target.value); changed(); }} placeholder={t("settings.literatureReview.mailtoPlaceholder") ?? ""} autoComplete="off" />
-						</div>
-					</details>
+					<SettingsFieldTile
+						label={t("settings.literatureReview.embeddingBaseUrl")}
+						dot={data.embedding.configured ? "success" : "neutral"}
+					>
+						<Input
+							size="sm"
+							variant="bare"
+							className="w-full font-mono text-xs"
+							aria-label={t("settings.literatureReview.embeddingBaseUrl")}
+							value={embeddingBaseUrl}
+							onChange={(event) => { setEmbeddingBaseUrl(event.target.value); changed(); }}
+							placeholder="https://api.example.com/v1"
+							autoComplete="off"
+						/>
+					</SettingsFieldTile>
 
-					<p className="text-xs leading-relaxed text-[var(--inno-text-subtle)]">{t("settings.literatureReview.privacy")}</p>
-					{error && <p role="alert" className="break-words text-xs text-[var(--inno-danger,var(--inno-accent))]">{error}</p>}
-					{probe && (
-						<div className="grid gap-1 rounded-md border border-[var(--inno-border)] p-3 text-xs" aria-live="polite">
-							{(["chat", "embedding"] as const).map((key) => (
-								<div key={key} className={probe[key].ok ? "text-[var(--inno-success,var(--inno-accent))]" : "text-[var(--inno-danger,var(--inno-accent))]"}>
-									{t(`settings.literatureReview.probe.${key}`)}: {probe[key].message}
-								</div>
-							))}
-						</div>
-					)}
-					<div className="flex flex-wrap items-center gap-2">
-						<Button variant="primary" disabled={saving || testing || !dirty} onClick={() => void handleSave()}>
-							{saving ? t("common.loading") : savedVisible && !dirty ? t("settings.literatureReview.saved") : t("common.save")}
+					<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+						<SettingsFieldTile label={t("settings.literatureReview.embeddingModel")}>
+							<Input
+								size="sm"
+								variant="bare"
+								className="w-full text-xs"
+								aria-label={t("settings.literatureReview.embeddingModel")}
+								value={embeddingModel}
+								onChange={(event) => { setEmbeddingModel(event.target.value); changed(); }}
+								placeholder={t("settings.literatureReview.embeddingModelPlaceholder") ?? ""}
+								autoComplete="off"
+							/>
+						</SettingsFieldTile>
+						<SettingsFieldTile label={t("settings.literatureReview.embeddingApiKey")}>
+							<Input
+								size="sm"
+								variant="bare"
+								className="w-full text-xs"
+								aria-label={t("settings.literatureReview.embeddingApiKey")}
+								type="password"
+								value={embeddingApiKey}
+								onChange={(event) => { setEmbeddingApiKey(event.target.value); changed(); }}
+								placeholder={t("settings.literatureReview.apiKeyOptional") ?? ""}
+								autoComplete="off"
+							/>
+						</SettingsFieldTile>
+					</div>
+				</div>
+
+				<div className="grid gap-2.5">
+					<div>
+						<Button
+							variant="ghost"
+							size="xs"
+							shape="pill"
+							aria-expanded={advancedOpen}
+							onClick={() => setAdvancedOpen((value) => !value)}
+						>
+							<ChevronDown size={13} className={`transition-transform duration-150 ${advancedOpen ? "rotate-180" : ""}`} />
+							{t("settings.literatureReview.advanced")}
 						</Button>
-						<Button variant="secondary" disabled={saving || testing} onClick={() => void handleProbe()}>
+					</div>
+					<Collapsible open={advancedOpen} duration="ui">
+						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							<SettingsFieldTile label={t("settings.literatureReview.semanticScholarApiKey")}>
+								<Input
+									size="sm"
+									variant="bare"
+									className="w-full text-xs"
+									aria-label={t("settings.literatureReview.semanticScholarApiKey")}
+									type="password"
+									value={semanticScholarApiKey}
+									onChange={(event) => { setSemanticScholarApiKey(event.target.value); changed(); }}
+									placeholder={t("settings.literatureReview.semanticScholarApiKey") ?? ""}
+									autoComplete="off"
+								/>
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.literatureReview.mailto")}>
+								<Input
+									size="sm"
+									variant="bare"
+									className="w-full text-xs"
+									aria-label={t("settings.literatureReview.mailto")}
+									value={mailto}
+									onChange={(event) => { setMailto(event.target.value); changed(); }}
+									placeholder={t("settings.literatureReview.mailtoPlaceholder") ?? ""}
+									autoComplete="off"
+								/>
+							</SettingsFieldTile>
+						</div>
+					</Collapsible>
+				</div>
+
+				{error ? (
+					<p role="alert" className="break-words text-xs text-[var(--inno-danger)]">
+						{error}
+					</p>
+				) : null}
+
+				{probe ? (
+					<div
+						className="grid gap-1.5 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 text-xs shadow-[var(--inno-settings-control-shadow)]"
+						aria-live="polite"
+					>
+						{(["chat", "embedding"] as const).map((key) => (
+							<div
+								key={key}
+								className={`flex items-start gap-2 ${probe[key].ok ? "text-[var(--inno-success)]" : "text-[var(--inno-danger)]"}`}
+							>
+								<span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+								<span className="min-w-0 break-words">
+									{t(`settings.literatureReview.probe.${key}`)}: {probe[key].message}
+								</span>
+							</div>
+						))}
+					</div>
+				) : null}
+
+				<div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+					<div className="grid min-w-0 flex-1 gap-0.5">
+						<p className="text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+							{t("settings.literatureReview.privacy")}
+						</p>
+						{savedVisible ? (
+							<p className="text-xs text-[var(--inno-text-muted)]">
+								{t("settings.literatureReview.restartHint")}
+							</p>
+						) : null}
+					</div>
+					<div className="flex shrink-0 flex-wrap items-center gap-2">
+						<Button
+							variant="secondary"
+							size="xs"
+							shape="pill"
+							disabled={saving || testing}
+							onClick={() => void handleProbe()}
+							className="shrink-0"
+						>
 							{testing ? t("settings.literatureReview.testing") : t("settings.literatureReview.test")}
 						</Button>
-						{savedVisible && <span className="text-[11px] text-[var(--inno-text-muted)]">{t("settings.literatureReview.restartHint")}</span>}
+						<Button
+							variant="primary"
+							size="xs"
+							shape="pill"
+							disabled={saving || testing || !dirty}
+							onClick={() => void handleSave()}
+							className="shrink-0"
+						>
+							{saving ? t("common.loading") : savedVisible && !dirty ? t("settings.literatureReview.saved") : t("common.save")}
+						</Button>
 					</div>
 				</div>
-			) : null}
-		</div>
+			</div>
+		</SettingsCollapsibleCard>
 	);
 }

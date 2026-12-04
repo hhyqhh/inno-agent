@@ -6,6 +6,7 @@ import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import { Button, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCollapsibleCard, SettingsStatusBadge, SettingsFieldTile } from "./primitives.js";
+import { LiteratureReviewSettingsCard } from "./LiteratureReviewSettings.js";
 
 /* ---------- Content Hub (source for skill library + presets) ---------- */
 
@@ -524,7 +525,7 @@ function WebResearchSettings() {
 									<SelectOption
 										key={p.id}
 										value={p.id}
-										label={p.configured ? `${p.id} ✓` : p.kind === "none" ? t("settings.webResearch.providerKeylessOption", "{{id}}（免配置）", { id: p.id }) : p.id}
+										label={p.configured ? `${p.id} ✓` : p.kind === "none" || p.keyOptional ? t("settings.webResearch.providerKeylessOption", "{{id}}（免配置）", { id: p.id }) : p.id}
 									/>
 								))}
 							</SelectContent>
@@ -562,7 +563,7 @@ function WebResearchSettings() {
 										setDraft((prev) => ({ ...prev, [p.id]: e.target.value }));
 										setSaved(false);
 									}}
-									placeholder={p.configured ? p.maskedValue : p.kind === "url" ? "https://searxng.example.com" : "API Key"}
+									placeholder={p.configured ? p.maskedValue : p.kind === "url" ? "https://searxng.example.com" : p.keyOptional ? `API Key (${t("settings.webResearch.optional", "可选")})` : "API Key"}
 									autoComplete="off"
 								/>
 							</SettingsFieldTile>
@@ -618,6 +619,7 @@ export function IntegrationsSettings({ settings }: { settings: InnoSettings }) {
 			<SettingsGroup title={t("settings.groups.webSearch", "联网检索")}>
 				<WebResearchSettings />
 				<TavilySettings settings={settings} />
+				<LiteratureReviewSettingsCard settings={settings} />
 			</SettingsGroup>
 
 			<SettingsGroup title={t("settings.groups.mediaAndContent", "多媒体与内容源")}>

@@ -70,11 +70,11 @@ Single source of truth for all runtime paths. Precedence: **CLI flag → env var
 | `--port` | `INNO_PORT` | `3000` |
 | `--eager` / `--no-eager` | `INNO_EAGER_BOOT` (`1`/`true`) | `false` (`1` in Electron) |
 
-Derived directories under `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l3/`, `channels/`, `preset-cache/`. `applyRuntimeEnvironment` exports `PI_CODING_AGENT_SESSION_DIR` and sets `PI_CODING_AGENT_DIR` to `configDir`.
+Derived directories under `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l3/`, `channels/`, `preset-cache/`, `literature-review/`. `applyRuntimeEnvironment` exports `PI_CODING_AGENT_SESSION_DIR` and sets `PI_CODING_AGENT_DIR` to `configDir`.
 
 ## Configuration Files
 
-- **Main config (`<configDir>/config.json`, template `config.example.json`)**: Manages `defaultProvider`, `defaultModel`, `providers`, `server`, `channels` (`feishu`, `wechat`, `qq`), `bridge`, `subagents`, `plugins` (`todo`, `permissionSystem`, `webAccess`, `smartCompact`, `codemode`, `computerUse`, `officeEngine`), `mcp`, `contentHub`, `memory`, `ocrApi`, `tavily`, `ui`. All config writes must go through `apps/inno-agent/src/config.ts` helpers (`normalizeConfig`, `saveConfig`, `setDefaultModel`, `upsertProvider`, `deleteProvider`, `deleteModel`) or `ConfigStore.mutate`.
+- **Main config (`<configDir>/config.json`, template `config.example.json`)**: Manages `defaultProvider`, `defaultModel`, `providers`, `server`, `channels` (`feishu`, `wechat`, `qq`), `bridge`, `subagents`, `plugins` (`todo`, `permissionSystem`, `webAccess`, `smartCompact`, `codemode`, `computerUse`, `officeEngine`, `literatureReview`), `mcp`, `contentHub`, `memory`, `ocrApi`, `tavily`, `literatureReview`, `ui`. All config writes must go through `apps/inno-agent/src/config.ts` helpers (`normalizeConfig`, `saveConfig`, `setDefaultModel`, `upsertProvider`, `deleteProvider`, `deleteModel`) or `ConfigStore.mutate`.
 - **PI runtime settings (`<configDir>/settings.json`)**: Managed by `agent/pi-settings-sync.ts` (`retry.provider.timeoutMs`, `defaultTools` for `+codemode`). Exception: `pi-smart-compact` reads only `~/.pi/agent/settings.json`.
 - **Managed MCP (`<configDir>/mcp-adapter.json`)**: Managed by `mcp/mcp-config-store.ts` (never `mcp.json`).
 

@@ -22,6 +22,12 @@ import {
 	type InnoSmartInputConfig,
 } from "../../config.js";
 import { logger } from "../../logger.js";
+import {
+	applyLiteratureReviewSettingsPatch,
+	getLiteratureReviewSettingsView,
+	probeLiteratureReviewConnections,
+	type LiteratureReviewSettingsPatch,
+} from "../../agent/literature-review-config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
 import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
@@ -194,6 +200,9 @@ export async function buildSafeSettings(config: InnoConfig) {
 			enabled: isCodemodeEnabled(config),
 		},
 		smartCompact: await getSmartCompactSettingsViewAsync(config),
+		// Overrides the raw config block so embedding/Semantic Scholar secrets
+		// are never exposed by the top-level spread above.
+		literatureReview: getLiteratureReviewSettingsView(config),
 	};
 }
 
@@ -482,6 +491,30 @@ export async function handleSettingsRoutes(
 		return true;
 	}
 
+	// --- Literature review settings. Extension registration is restart-scoped;
+	// model and embedding changes therefore take effect on the next restart. ---
+	if (method === "POST" && url === "/api/settings/literature-review/test") {
+		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+		try {
+			json(res, 200, await probeLiteratureReviewConnections(configStore.get(), body));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
+	if (method === "PUT" && url === "/api/settings/literature-review") {
+		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+		try {
+			const updatedConfig = await configStore.mutate((current) => applyLiteratureReviewSettingsPatch(current, body));
+			json(res, 200, getLiteratureReviewSettingsView(updatedConfig));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
+	// --- Web research settings (pi-web-access providers: web_research / source_check / fetch_content) ---
 	if (method === "GET" && url === "/api/settings/web-access") {
 		json(res, 200, await getWebAccessSettingsViewAsync(paths.configDir));
 		return true;

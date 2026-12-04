@@ -258,6 +258,23 @@ export interface PersonalILinkChannelConfig extends PersonalChannelConfig {
 	mode?: "ilink";
 }
 
+/** Remote model settings for the optional pi-literature-review integration. */
+export interface InnoLiteratureReviewConfig {
+	/** Configured provider/model used for paper Q&A and synthesis. Empty means the active Pi model. */
+	chatProvider?: string;
+	chatModel?: string;
+	/** OpenAI-compatible embeddings endpoint. No Ollama fallback is configured by Inno. */
+	embedding?: {
+		baseUrl?: string;
+		apiKey?: string;
+		model?: string;
+	};
+	/** Optional Semantic Scholar key; without it that search source is skipped. */
+	semanticScholarApiKey?: string;
+	/** Contact email used by Unpaywall/OpenAlex polite pools for open-access lookup. */
+	mailto?: string;
+}
+
 export interface InnoConfig {
 	defaultProvider: string;
 	defaultModel: string;
@@ -309,6 +326,8 @@ export interface InnoConfig {
 	tavily?: {
 		apiKey: string;
 	};
+	/** Literature search, open-access PDFs, and grounded paper Q&A. */
+	literatureReview?: InnoLiteratureReviewConfig;
 	/**
 	 * Third-party PI extensions bundled with inno-agent. All default to
 	 * enabled; set `enabled: false` to opt out without uninstalling.
@@ -364,6 +383,10 @@ export interface InnoConfig {
 	 *   ON; managed defaults in ~/.pi/agent/settings.json (the only file read
 	 *   by the plugin) target roughly 300K tokens on large-window models. Its agent-facing tools are off
 	 *   by default to avoid overlapping inno's L1/L2/L3 memory tools.
+	 * - `literatureReview` (pi-literature-review): multi-source paper search,
+	 *   open-access selection, citation graphs and grounded PDF synthesis.
+	 *   Default OFF. Requires Node 22.19+ and uses only explicitly configured
+	 *   remote OpenAI-compatible embeddings for synthesis; no Ollama download.
 	 */
 	plugins?: {
 		todo?: { enabled?: boolean };
@@ -376,6 +399,7 @@ export interface InnoConfig {
 		xlsxEditor?: { enabled?: boolean };
 		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
+		literatureReview?: { enabled?: boolean };
 	};
 }
 
@@ -718,6 +742,7 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		scheduler: normalizeSchedulerConfig(config.scheduler),
 		ocrApi: config.ocrApi,
 		tavily: config.tavily,
+		literatureReview: config.literatureReview,
 		plugins: config.plugins,
 	} as InnoConfig;
 }
@@ -964,4 +989,9 @@ export function isCodemodeEnabled(config: InnoConfig): boolean {
 /** Smart Compact is bundled and enabled unless explicitly opted out. */
 export function isSmartCompactEnabled(config: InnoConfig): boolean {
 	return config.plugins?.smartCompact?.enabled !== false;
+}
+
+/** Literature review is an explicit opt-in because synthesis needs an embeddings service. */
+export function isLiteratureReviewEnabled(config: InnoConfig): boolean {
+	return config.plugins?.literatureReview?.enabled === true;
 }

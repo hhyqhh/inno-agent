@@ -9,6 +9,7 @@ import {
 	findConversationDisclosureAnchorTarget,
 	resolveChatScrollUpdate,
 } from "./chat-scroll.js";
+import { observeConversationLayout } from "./conversation-layout.js";
 
 export interface UseChatScrollParams {
 	currentSessionId: string | null;
@@ -109,34 +110,30 @@ export function useChatScroll({
 		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
 	}, [isLoadingHistory, pinBottomWithinDisclosureCeiling]);
 
-	const scheduleStickToBottom = useCallback(() => {
+	const handleFollowBottom = useCallback(() => {
 		capturePendingQuestionAnchor();
 		if (isLoadingHistory) return;
-		if (stickToBottomFrameRef.current !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			syncBottomState();
-			return;
-		}
-		stickToBottomFrameRef.current = requestAnimationFrame(() => {
-			stickToBottomFrameRef.current = null;
-			syncBottomState();
-		});
+		syncBottomState();
 	}, [capturePendingQuestionAnchor, isLoadingHistory, syncBottomState]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
 		const content = el?.querySelector<HTMLElement>("[data-conversation-content]");
 		if (!el || !content) return;
-		const observer = new ResizeObserver(scheduleStickToBottom);
-		observer.observe(content);
+		const stopObserving = observeConversationLayout(
+			el,
+			content,
+			() => shouldStickToBottomRef.current,
+			handleFollowBottom,
+		);
 		return () => {
-			observer.disconnect();
+			stopObserving();
 			if (stickToBottomFrameRef.current !== null) {
 				cancelAnimationFrame(stickToBottomFrameRef.current);
 				stickToBottomFrameRef.current = null;
 			}
 		};
-	}, [scheduleStickToBottom, currentSessionId, isWelcome]);
+	}, [handleFollowBottom, currentSessionId, isWelcome]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;

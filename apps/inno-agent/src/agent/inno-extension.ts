@@ -33,6 +33,7 @@ import { createTavilyTools } from "./tavily-tools.js";
 import { ensureWebAccessConfigAsync, resolvePiAiJitiAliases } from "./web-access-config.js";
 import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "./permission-system-config.js";
 import { isSmartCompactLoaded } from "./smart-compact-extension.js";
+import { loadLiteratureReviewExtension } from "./literature-review-extension.js";
 import { permissionBridge, type PermissionAskDetails } from "./permission-bridge.js";
 import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
 import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
@@ -967,6 +968,15 @@ export function createInnoExtension(
 			} catch (err) {
 				logger.warn({ err }, "Failed to load pi-computer-use extension");
 			}
+		}
+
+		// 13. Literature review (pi-literature-review): opt-in, Node 22.19+.
+		// Only the headless-capable search/citation/selection/synthesis tools are
+		// loaded; upstream TUI commands and its standalone browser are excluded.
+		try {
+			await loadLiteratureReviewExtension(pi, configHolder.current, paths);
+		} catch (err) {
+			logger.warn({ err }, "Failed to load pi-literature-review extension");
 		}
 	};
 }

@@ -1780,6 +1780,38 @@
 				"disabled": "disabled"
 			}
 		},
+		"literatureReview": {
+			"title": "Literature Search & Paper Reading",
+			"desc": "Search arXiv, Crossref, OpenAlex and Semantic Scholar, download open-access PDFs, and read papers through Q&A and synthesis with page-level citations.",
+			"disabled": "Disabled",
+			"ready": "Enabled · search, PDF Q&A and synthesis available",
+			"searchOnly": "Enabled · no embeddings configured; search and downloads only",
+			"enable": "Enable literature tools",
+			"enableDesc": "Register paper search, open-access downloads and synthesis tools; restart after saving.",
+			"unsupported": "This extension requires Node.js 22.19 or newer on the server.",
+			"chatModel": "Paper Q&A and synthesis model",
+			"followCurrent": "Follow the active chat model",
+			"embeddingTitle": "Remote embeddings (OpenAI-compatible)",
+			"embeddingDesc": "Required for PDF Q&A and synthesis. There is no Ollama fallback; search and downloads work without it.",
+			"embeddingBaseUrl": "Embedding Base URL",
+			"embeddingModel": "Embedding model",
+			"embeddingModelPlaceholder": "e.g. text-embedding-3-small / bge-m3",
+			"embeddingApiKey": "Embedding API Key",
+			"apiKeyOptional": "API Key (optional for unauthenticated services)",
+			"advanced": "Advanced search options",
+			"semanticScholarApiKey": "Semantic Scholar API Key (optional)",
+			"mailto": "Unpaywall contact email",
+			"mailtoPlaceholder": "Contact email for open-access lookup (optional)",
+			"privacy": "Queries go to scholarly data sources; PDF Q&A sends relevant excerpts to the selected chat and embedding providers.",
+			"saved": "Saved",
+			"restartHint": "Restart the server to apply",
+			"test": "Test connections",
+			"testing": "Testing…",
+			"probe": {
+				"chat": "Chat model",
+				"embedding": "Embedding"
+			}
+		},
 		"webResearch": {
 			"title": "Web Research (web_research)",
 			"desc": "Multi-angle, multi-provider web research and fact checking (source_check). Supports 20+ providers incl. Tavily / Brave / Exa / Perplexity; DuckDuckGo needs no key. Coexists with the Tavily quick search below.",
@@ -1790,6 +1822,7 @@
 			"keyless": "no key needed",
 			"showMore": "Show more providers",
 			"showLess": "Show fewer providers",
+			"optional": "optional",
 			"clear": "Clear",
 			"saved": "Saved",
 			"hint": "More providers and advanced options can be edited directly in web-search.json under the config directory."

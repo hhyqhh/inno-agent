@@ -1780,6 +1780,38 @@
 				"disabled": "已停用"
 			}
 		},
+		"literatureReview": {
+			"title": "文献检索与论文精读",
+			"desc": "检索 arXiv、Crossref、OpenAlex 和 Semantic Scholar，下载开放获取 PDF，并通过带页码引用的问答与综述精读论文。",
+			"disabled": "未启用",
+			"ready": "已启用 · 检索、PDF 问答与综述可用",
+			"searchOnly": "已启用 · 未配置 Embedding，仅检索与下载可用",
+			"enable": "启用文献工具",
+			"enableDesc": "注册文献检索、开放获取下载与论文综述工具；保存后重启生效。",
+			"unsupported": "当前 Node.js 版本不支持此扩展，需要 Node.js 22.19 或更高版本。",
+			"chatModel": "论文问答与综述模型",
+			"followCurrent": "跟随当前对话模型",
+			"embeddingTitle": "远程 Embedding（OpenAI-compatible）",
+			"embeddingDesc": "PDF 问答和综述需要此服务；不配置也不会回退到 Ollama，检索与下载仍可使用。",
+			"embeddingBaseUrl": "Embedding Base URL",
+			"embeddingModel": "Embedding 模型",
+			"embeddingModelPlaceholder": "例如 text-embedding-3-small / bge-m3",
+			"embeddingApiKey": "Embedding API Key",
+			"apiKeyOptional": "API Key（无认证服务可留空）",
+			"advanced": "检索高级选项",
+			"semanticScholarApiKey": "Semantic Scholar API Key（可选）",
+			"mailto": "Unpaywall 联系邮箱",
+			"mailtoPlaceholder": "用于开放获取查询的联系邮箱（可选）",
+			"privacy": "检索词会发送给学术数据源；PDF 问答会把相关论文片段发送给所选聊天与 Embedding 服务。",
+			"saved": "已保存",
+			"restartHint": "重启服务后生效",
+			"test": "测试连接",
+			"testing": "测试中…",
+			"probe": {
+				"chat": "聊天模型",
+				"embedding": "Embedding"
+			}
+		},
 		"webResearch": {
 			"title": "深度调研 (web_research)",
 			"desc": "多角度、多源头联网调研与事实核查（source_check），支持 Tavily / Brave / Exa / Perplexity 等 20+ 搜索源；DuckDuckGo 免配置兜底。与下方 Tavily 快速搜索并存。",
@@ -1790,6 +1822,7 @@
 			"keyless": "免配置",
 			"showMore": "展开更多搜索源",
 			"showLess": "收起更多搜索源",
+			"optional": "可选",
 			"clear": "清除",
 			"saved": "已保存",
 			"hint": "更多搜索源与高级选项可直接编辑配置目录下的 web-search.json。"

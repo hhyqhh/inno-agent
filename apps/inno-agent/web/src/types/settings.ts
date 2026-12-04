@@ -132,6 +132,39 @@ export interface SmartCompactSettingsPatch {
 	preset?: SmartCompactPreset;
 }
 
+export interface LiteratureReviewSettings {
+	enabled: boolean;
+	runtimeSupported: boolean;
+	chatProvider: string;
+	chatModel: string;
+	embedding: {
+		baseUrl: string;
+		model: string;
+		apiKey: string; // masked
+		configured: boolean;
+	};
+	semanticScholarApiKey: string; // masked
+	mailto: string;
+}
+
+export interface LiteratureReviewSettingsPatch {
+	enabled?: boolean;
+	chatProvider?: string;
+	chatModel?: string;
+	embedding?: {
+		baseUrl?: string;
+		model?: string;
+		apiKey?: string;
+	};
+	semanticScholarApiKey?: string;
+	mailto?: string;
+}
+
+export interface LiteratureReviewProbeResult {
+	chat: { ok: boolean; message: string };
+	embedding: { ok: boolean; message: string; dimensions?: number };
+}
+
 export interface InnoSettings {
 	defaultProvider: string;
 	defaultModel: string;
@@ -180,6 +213,7 @@ export interface InnoSettings {
 		xlsxEditor?: { enabled?: boolean };
 		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
+		literatureReview?: { enabled?: boolean };
 	};
 	/** Effective computer-use state from the backend (resolves the
 	 *  INNO_DESKTOP default; `explicit` is the user's override, null = unset). */
@@ -190,6 +224,7 @@ export interface InnoSettings {
 	/** Effective Smart Compact state. Presets map to roughly 153K/297K/504K
 	 * tokens on large windows; smaller windows use the same percentages. */
 	smartCompact?: SmartCompactSettings;
+	literatureReview?: LiteratureReviewSettings;
 	smartInput?: SmartInputSettings;
 	mcp?: { enabled: boolean };
 	ui?: {
@@ -222,6 +257,7 @@ export interface WebAccessProvider {
 	kind: WebAccessProviderKind;
 	configured: boolean;
 	maskedValue: string; // "****abcd", empty when unconfigured or kind === "none"
+	keyOptional?: boolean; // works without a credential; the key only raises limits
 }
 
 /** Served by GET /api/settings/web-access (backed by <configDir>/web-search.json). */

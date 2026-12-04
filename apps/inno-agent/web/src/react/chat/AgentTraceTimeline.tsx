@@ -324,18 +324,36 @@ const LiveTraceBody = memo(function LiveTraceBody({ content, stabilizeHeight, an
 	const bodyRef = useCallback((el: HTMLDivElement | null) => {
 		if (!el || !stabilizeHeight || typeof ResizeObserver === "undefined") return;
 		let tallestHeight = 0;
+		let measuredWidth: number | undefined;
 		let frame: number | null = null;
 		const applyWatermark = () => {
 			frame = null;
-			const minHeight = `${tallestHeight}px`;
+			const minHeight = tallestHeight > 0 ? `${tallestHeight}px` : "";
 			if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
 		};
 		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			if (!entry) return;
+			// The watermark only protects reparses at the same line width. A
+			// narrow window's height must not become empty space after widening.
+			const width = entry.contentRect?.width;
+			if (typeof width === "number") {
+				if (width <= 0) return;
+				if (width !== measuredWidth) {
+					measuredWidth = width;
+					tallestHeight = 0;
+					if (frame !== null && typeof cancelAnimationFrame === "function") {
+						cancelAnimationFrame(frame);
+					}
+					frame = null;
+					el.style.minHeight = "";
+				}
+			}
 			// Prefer the observer entry's contentRect height to avoid a forced
 			// synchronous offsetHeight reflow, and defer writing minHeight to rAF
 			// so mutating style inside the observer never triggers a second
 			// synchronous layout pass in the same frame.
-			const measured = entries[0]?.contentRect?.height;
+			const measured = entry.contentRect?.height;
 			const height = Math.ceil(typeof measured === "number" ? measured : el.offsetHeight);
 			if (height <= tallestHeight) return;
 			tallestHeight = height;

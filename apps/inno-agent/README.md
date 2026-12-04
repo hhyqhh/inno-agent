@@ -184,7 +184,9 @@ web/                  # 前端 (React + Lit + Tailwind + Vite)
 | PATCH | `/api/skills/:name` | 启用/关闭 Skill |
 | DELETE | `/api/skills/:name` | 删除 Skill |
 | POST | `/api/skills/reload` | 重新加载 PI 资源 |
-| GET | `/api/settings` | 配置信息 |
+| GET | `/api/settings` | 配置信息（密钥脱敏） |
+| PUT | `/api/settings/literature-review` | 保存文献工具开关、PI 模型与远程 Embedding 配置，重启生效 |
+| POST | `/api/settings/literature-review/test` | 测试草稿中的聊天模型与 Embedding 连接，不保存配置 |
 | GET/POST/PATCH/DELETE | `/api/jobs[/:id]` | 定时任务 CRUD |
 | POST | `/api/jobs/:id/run` | 立即执行任务 |
 | GET | `/api/jobs/status` | 定时任务总览状态 |

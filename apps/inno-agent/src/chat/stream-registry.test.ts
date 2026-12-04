@@ -135,7 +135,8 @@ describe("StreamRegistry", () => {
 		});
 		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
 		const terminal = registry.finishTurn(state, "completed", { type: "done", fullText: "x".repeat(300_000) }, { persisted: true });
-		expect((terminal?.event.fullText as string).length).toBeLessThan(300_000);
+		expect(terminal).toBeDefined();
+		expect(((terminal?.event.fullText as string | undefined) ?? "").length).toBeLessThan(300_000);
 		const snapshot = registry.toPublicSnapshot(state);
 		expect(snapshot).not.toHaveProperty("workspaceRoot");
 		expect(snapshot.inputSnapshot.images[0].previewUrl).toContain("/api/workspace/raw?");

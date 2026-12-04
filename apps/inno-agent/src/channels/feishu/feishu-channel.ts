@@ -142,7 +142,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				?.open_id as string | undefined;
 
 			if (this.allowedUserIds && senderId && !this.allowedUserIds.has(senderId)) {
-				console.debug(`[feishu] ignoring message from non-allowed user: ${senderId}`);
+				logger.debug({ senderId }, "[feishu] ignoring message from non-allowed user");
 				return null;
 			}
 

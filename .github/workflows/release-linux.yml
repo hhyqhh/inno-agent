@@ -24,11 +24,11 @@ jobs:
     steps:
       # ── 1. 检出代码 ──────────────────────────────────────────────────────────
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # ── 2. 安装 Node.js ──────────────────────────────────────────────────────
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -79,7 +79,7 @@ jobs:
 
       # ── 9. 上传产物（可在 Actions 页面直接下载，不走 Release） ───────────────
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: InnoAgent-${{ steps.pkg.outputs.version }}-linux
           path: |
@@ -91,7 +91,7 @@ jobs:
       # ── 10. 创建 / 更新 GitHub Release（仅 tag 触发时） ─────────────────────
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: "Inno Agent v${{ steps.pkg.outputs.version }}"
           files: |

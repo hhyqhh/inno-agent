@@ -1083,7 +1083,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				this.scheduleStreamChange();
 				break;
 			}
-			case "tool_end":
+			case "tool_end": {
 				this.flushStreamChange();
 				this.filePreview.maybeFinish(event.toolCallId, event.toolName, event.result, event.isError, () => this.owns(owner));
 				this.optimisticQuestionToolIds.delete(event.toolCallId);
@@ -1116,6 +1116,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				}
 				this.emitStreamChange();
 				break;
+			}
 			case "workspace_change":
 				this.filePreview.handleWorkspaceChange(event, () => this.owns(owner));
 				break;

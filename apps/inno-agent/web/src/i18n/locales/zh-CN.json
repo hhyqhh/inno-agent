@@ -97,12 +97,6 @@
 		"clearSearch": "清除搜索",
 		"linksHint": "对话时可只读参考关联工作区的资料与私有技能"
 	},
-  "officeEditor": {
-      "copyName": "备份",
-      "saveCopy": "保存备份",
-      "copySaved": "备份已保存",
-      "copyPath": "备份文件："
-  },
 	"workspaceStart": {
 		"tab": "起始页",
 		"open": "打开文件起始页",
@@ -2629,6 +2623,10 @@
 		"refreshPage": "刷新页面"
 	},
 	"officeEditor": {
+		"copyName": "备份",
+		"saveCopy": "保存备份",
+		"copySaved": "备份已保存",
+		"copyPath": "备份文件：",
 		"pptxLoadTimeout": "演示文稿加载超时",
 		"pptxLoadFailed": "演示文稿加载失败",
 		"pptxFailed": "演示文稿编辑器异常",

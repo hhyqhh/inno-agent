@@ -12,6 +12,7 @@
 	],
 	"main": "electron/main.js",
 	"scripts": {
+		"lint": "biome lint .",
 		"test": "vitest run",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
 		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
@@ -69,6 +70,7 @@
 			"!node_modules/.vite/**/*",
 			"!node_modules/.vite-temp/**/*",
 			"!node_modules/.vitest-cache/**/*",
+			"!node_modules/@biomejs{,/**/*}",
 			"!node_modules/electron{,/**/*}",
 			"!node_modules/electron-builder{,/**/*}",
 			"!node_modules/app-builder-lib{,/**/*}",
@@ -175,6 +177,7 @@
 		}
 	},
 	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
 		"@tailwindcss/vite": "^4.1.7",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/react": "^16.3.3",

@@ -45,7 +45,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
                     if (!cancelled) iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
                 } catch (err) { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); }
             }
-            if (data.type === "pptist:loaded" && source.current && data.snapshot?.slides instanceof Array) {
+            if (data.type === "pptist:loaded" && source.current && Array.isArray(data.snapshot?.slides)) {
                 clearTimeout(loadTimer);
                 setLoaded(true);
                 callbacks.current.onReadyChange?.(true);

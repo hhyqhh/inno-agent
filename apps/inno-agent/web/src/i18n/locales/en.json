@@ -97,12 +97,6 @@
 		"clearSearch": "Clear search",
 		"linksHint": "Read-only access to linked workspace files and skills in chat"
 	},
-  "officeEditor": {
-      "copyName": "Backup",
-      "saveCopy": "Save backup",
-      "copySaved": "Backup saved",
-      "copyPath": "Backup file:"
-  },
 	"workspaceStart": {
 		"tab": "Start",
 		"open": "Open file start page",
@@ -2630,6 +2624,10 @@
 		"refreshPage": "Refresh page"
 	},
 	"officeEditor": {
+		"copyName": "Backup",
+		"saveCopy": "Save backup",
+		"copySaved": "Backup saved",
+		"copyPath": "Backup file:",
 		"pptxLoadTimeout": "Presentation loading timed out",
 		"pptxLoadFailed": "Failed to load presentation",
 		"pptxFailed": "Presentation editor error",

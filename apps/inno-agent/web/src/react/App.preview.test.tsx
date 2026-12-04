@@ -12,19 +12,31 @@ import type { ChatCenter } from "./ChatCenter.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
 import { useStoreSnapshot } from "./hooks.js";
 
-const mocks = vi.hoisted(() => ({ ensure: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ensure: vi.fn(), chatRenders: vi.fn(), wsRenders: vi.fn() }));
 vi.mock("../stores/window-expansion.js", () => ({
 	ensureWindowForPanel: mocks.ensure,
 	isProgrammaticWindowExpanding: () => false,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("./ChatCenter.js", () => ({
-	ChatCenter: ({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => <output data-testid="chat-search-target">{searchTarget?.entryId}</output>,
-}));
+vi.mock("./ChatCenter.js", async () => {
+	const { memo } = await import("react");
+	return {
+		ChatCenter: memo(({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => {
+			mocks.chatRenders();
+			return <output data-testid="chat-search-target">{searchTarget?.entryId}</output>;
+		}),
+	};
+});
 vi.mock("./FeaturePage.js", () => ({ FeaturePage: () => null }));
-vi.mock("./WorkspacePanel.js", () => ({
-	WorkspacePanel: ({ showFileTree, merged }: { showFileTree?: boolean; merged?: boolean }) => <div data-testid="workspace-panel" data-file-tree={showFileTree} data-merged={merged} />,
-}));
+vi.mock("./WorkspacePanel.js", async () => {
+	const { memo } = await import("react");
+	return {
+		WorkspacePanel: memo(({ showFileTree, merged }: { showFileTree?: boolean; merged?: boolean }) => {
+			mocks.wsRenders();
+			return <div data-testid="workspace-panel" data-file-tree={showFileTree} data-merged={merged} />;
+		}),
+	};
+});
 vi.mock("./WorkspacePreviewTabs.js", async (importOriginal) => ({
 	...await importOriginal<typeof import("./WorkspacePreviewTabs.js")>(),
 	WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output>,
@@ -46,7 +58,7 @@ vi.mock("./SearchPanel.js", () => ({
 vi.mock("./SessionSidebar.js", () => ({
 	startNewChat: vi.fn(),
 	SessionSidebar: ({ chatContent, workspaceContent, overlayOpen, onDismissOverlay, onPreviewFile, onResizingChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
-		const layout = useStoreSnapshot(appStore, () => ({ mode: appStore.workspaceMode, width: appStore.workspaceWidth }));
+		const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
 		const surface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
 		return <>
 			<output data-testid="sidebar-overlay-open">{String(Boolean(overlayOpen))}</output>
@@ -54,7 +66,7 @@ vi.mock("./SessionSidebar.js", () => ({
 			<button onClick={() => void onPreviewFile(560)}>Open file</button>
 			<button onClick={() => onResizingChange?.(true)}>Start sidebar drag</button>
 			<button onClick={() => onResizingChange?.(false)}>End sidebar drag</button>
-			<DesktopWorkbench mode={layout.mode} workspaceWidth={layout.width} conversationActive={surface === "conversation"} chatContent={chatContent} workspaceContent={workspaceContent} />
+			<DesktopWorkbench mode={mode} conversationActive={surface === "conversation"} chatContent={chatContent} workspaceContent={workspaceContent} />
 		</>;
 	},
 }));
@@ -354,6 +366,67 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		} finally {
 			if (previousTheme === null) document.documentElement.removeAttribute("data-theme");
 			else document.documentElement.setAttribute("data-theme", previousTheme);
+		}
+	});
+
+	it("updates --inno-workspace-width directly without re-rendering ChatCenter/WorkspacePanel or synchronously persisting storage", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+		vi.stubGlobal("innerWidth", 1200);
+		appStore.workspaceMode = "half";
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+		try {
+			const { container } = render(<App />);
+			const layout = container.querySelector<HTMLElement>(".app-layout")!;
+			mocks.chatRenders.mockClear();
+			mocks.wsRenders.mockClear();
+			setItemSpy.mockClear();
+
+			for (const [width, expectedCssWidth] of [
+				[900, "423px"],
+				[860, "383px"],
+				[828, "351px"],
+				[800, "323px"],
+			] as const) {
+				act(() => {
+					vi.stubGlobal("innerWidth", width);
+					fireEvent.resize(window);
+				});
+				expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe(expectedCssWidth);
+			}
+
+			expect(mocks.chatRenders).not.toHaveBeenCalled();
+			expect(mocks.wsRenders).not.toHaveBeenCalled();
+			expect(setItemSpy).not.toHaveBeenCalled();
+
+			// Crossing from half -> quarter updates mode once; subsequent quarter shrinks keep 0 re-renders.
+			act(() => {
+				vi.stubGlobal("innerWidth", 780);
+				fireEvent.resize(window);
+			});
+			expect(appStore.workspaceMode).toBe("quarter");
+			const quarterStartWsRenders = mocks.wsRenders.mock.calls.length;
+			for (const [width, expectedCssWidth] of [
+				[760, "283px"],
+				[725, "248px"],
+			] as const) {
+				act(() => {
+					vi.stubGlobal("innerWidth", width);
+					fireEvent.resize(window);
+				});
+				expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe(expectedCssWidth);
+			}
+			expect(mocks.chatRenders).not.toHaveBeenCalled();
+			expect(mocks.wsRenders).toHaveBeenCalledTimes(quarterStartWsRenders);
+			expect(setItemSpy).not.toHaveBeenCalled();
+
+			act(() => {
+				vi.advanceTimersByTime(220);
+			});
+			expect(setItemSpy).toHaveBeenCalledTimes(1);
+			expect(setItemSpy).toHaveBeenCalledWith("inno.workspaceWidth", "248");
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 });

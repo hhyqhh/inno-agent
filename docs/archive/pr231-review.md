@@ -30,7 +30,7 @@
 
 ### R1 · [P1] BTW 首次加载失败后可能覆盖持久化历史
 
-**代码位置**：`/Users/haohao/local path/project/inno-agent-open/apps/inno-agent/web/src/stores/btw-store.ts:154–159`
+**代码位置**：`<repo>/apps/inno-agent/web/src/stores/btw-store.ts:154–159`
 
 #### 问题
 

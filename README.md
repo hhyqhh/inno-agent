@@ -113,7 +113,7 @@ npm run dev:server & npm run web:dev
 
 ## Configuration
 
-Optional per-model reasoning effort is described in [Reasoning effort](docs/reasoning-effort.md).
+Optional per-model reasoning effort is described in [Reasoning effort](./docs/features/reasoning-effort.md).
 
 `runtime/config/config.json` (template: [`config.example.json`](./config.example.json)):
 
@@ -156,7 +156,7 @@ Both CLI and server resolve paths through `apps/inno-agent/src/runtime.ts`. Prec
 
 ### Permissions & Sandbox
 
-Two independent guardrails control what the agent's tools can do. The **permission layer** (pi-permission-system, on by default) gates tool calls with allow/ask/deny rules — `ask` pops an approval card in the web UI (allow once / allow for session / deny). Three policy modes — `default` (asks on non-allowlisted bash), `auto` (approves bash), `yolo` (approves everything) — switchable from the shield button in the composer toolbar, persisted as `plugins.permissionSystem.mode`, effective immediately without restart. A hard-deny floor (destructive commands, `~/.ssh/*`, `*.env`, …) applies in every mode. The **sandbox layer** (pi-sandbox, opt-in via `--sandbox`) enforces filesystem/network limits at the OS level (sandbox-exec on macOS, bubblewrap on Linux) — a permission approval never overrides it. Full details and configuration: [docs/PERMISSIONS_AND_SANDBOX.md](./docs/PERMISSIONS_AND_SANDBOX.md).
+Two independent guardrails control what the agent's tools can do. The **permission layer** (pi-permission-system, on by default) gates tool calls with allow/ask/deny rules — `ask` pops an approval card in the web UI (allow once / allow for session / deny). Three policy modes — `default` (asks on non-allowlisted bash), `auto` (approves bash), `yolo` (approves everything) — switchable from the shield button in the composer toolbar, persisted as `plugins.permissionSystem.mode`, effective immediately without restart. A hard-deny floor (destructive commands, `~/.ssh/*`, `*.env`, …) applies in every mode. The **sandbox layer** (pi-sandbox, opt-in via `--sandbox`) enforces filesystem/network limits at the OS level (sandbox-exec on macOS, bubblewrap on Linux) — a permission approval never overrides it. Full details and configuration: [docs/features/permissions-and-sandbox.md](./docs/features/permissions-and-sandbox.md).
 
 ### Computer Use
 
@@ -233,7 +233,7 @@ INNO_PORT=3000 \
 npm run server
 ```
 
-A [`Dockerfile`](./Dockerfile) and [`docker-compose.yml`](./docker-compose.yml) are provided as starting points; see [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md) for the full dependency reference. Desktop packaging notes are in [`ELECTRON_BUILD.md`](./ELECTRON_BUILD.md).
+A [`Dockerfile`](./Dockerfile) and [`docker-compose.yml`](./docker-compose.yml) are provided as starting points; see [`docs/deployment/system-dependencies.md`](./docs/deployment/system-dependencies.md) for the full dependency reference. Desktop packaging notes are in [`docs/deployment/electron-and-mac-release.md`](./docs/deployment/electron-and-mac-release.md).
 
 ## Showcase — Session Replay Site
 
@@ -253,13 +253,13 @@ Exported cases land in `runtime/data/showcase-exports/cases/` with automatic pat
 
 ## Use Cases & Docs
 
-- [Skill Tutorial — Building a Workspace Agent](./docs/use-cases/skill-tutorial.md) — use `agent.md` and `.skills/` to build a custom learning agent scoped to a workspace.
+- [Skill Tutorial — Building a Workspace Agent](./docs/guides/skill-tutorial.md) — use `agent.md` and `.skills/` to build a custom learning agent scoped to a workspace.
 - [QUICKSTART.md](./QUICKSTART.md) — 5-minute setup guide (中文).
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md) — backend API route table (中文).
 
 ## Contributing
 
-Issues and PRs are welcome. Before opening a PR, run `npm run build` locally — the TypeScript build doubles as the sanity check (no lint/test runner is wired up yet). Keep changes focused, match the existing code style, and update docs when behavior changes.
+Issues and PRs are welcome. Before opening a PR, run `npm run build` and `npm test` locally. Keep changes focused, match the existing code style, and update docs when behavior changes.
 
 ## Community
 

@@ -6,6 +6,7 @@ import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { IconButton } from "./ui/index.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { terminalStore } from "../stores/terminal-store.js";
+import { sessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
@@ -18,9 +19,11 @@ import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const previewRenders = vi.hoisted(() => vi.fn());
+const throwInBrowser = vi.hoisted(() => ({ current: false }));
 vi.mock("./WorkspaceBrowser.js", () => ({
 	WorkspaceBrowser: ({ variant }: { variant: string }) => {
 		previewRenders();
+		if (throwInBrowser.current) throw new Error("Simulated preview crash");
 		return <article aria-label="File preview" data-variant={variant}>Preview content</article>;
 	},
 }));
@@ -908,5 +911,60 @@ describe("Workspace deferred resize handoff", () => {
 		await flushFrame();
 		expect(onCommit).not.toHaveBeenCalled();
 		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
+	});
+
+	it("does not mark the fullscreen workspace panel inert when there is no active conversation", () => {
+		sessionsStore.currentSessionId = null;
+		workspaceStore.setActiveSurface("conversation");
+
+		const { container } = render(
+			<InnoDndProvider>
+				<WorkspacePanel
+					mode="full"
+					width={640}
+					merged
+					showFileTree={false}
+					onModeChange={vi.fn()}
+					onWidthChange={vi.fn()}
+					onPreviewFile={vi.fn()}
+				/>
+			</InnoDndProvider>,
+		);
+		const aside = container.querySelector("#workspace-preview");
+		expect(aside?.hasAttribute("inert")).toBe(false);
+		expect(aside?.getAttribute("aria-hidden")).toBeNull();
+	});
+
+	it("recovers WorkspaceContentErrorBoundary automatically when switching active surface or tab", async () => {
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		throwInBrowser.current = true;
+		workspaceStore.openStartPage();
+
+		render(
+			<InnoDndProvider>
+				<WorkspacePanel
+					mode="half"
+					width={520}
+					merged
+					showFileTree={false}
+					onModeChange={vi.fn()}
+					onWidthChange={vi.fn()}
+					onPreviewFile={vi.fn()}
+				/>
+			</InnoDndProvider>,
+		);
+
+		expect(await screen.findByText("workspacePanel.loadFailed")).toBeTruthy();
+
+		throwInBrowser.current = false;
+		act(() => {
+			workspaceStore.setActiveSurface("terminal");
+		});
+		act(() => {
+			workspaceStore.setActiveSurface("preview");
+		});
+
+		expect(await screen.findByLabelText("File preview")).toBeTruthy();
+		consoleError.mockRestore();
 	});
 });

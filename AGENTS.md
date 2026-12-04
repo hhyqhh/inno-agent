@@ -23,8 +23,8 @@
 - `apps/inno-agent/src/`:后端(Node16 ESM,相对导入带 `.js` 扩展名)。入口 `server.ts` / `cli.ts` / `runtime.ts`(运行期路径统一在 `runtime.ts` 管理,不硬编码);子目录包括 `server/`(HTTP 辅助与 `server/routes/` 路由域)、`chat/`(SSE 映射与流注册表)、`agent/`(pi-runner 会话编排与工具装配)、`memory/`(l1/l2/l3 三层记忆,l3 用 sqlite)、`channels/`(飞书/微信渠道)、`scheduler/`、`checkins/`、`content-source/`、`presets/`、`workspace/`、`terminal/`、`office/`(LibreOffice UNO / PDF 渲染)、`skill-generator/`、`mcp/`、`shared/`、`storage/`(file-store,唯一的 JSON/JSONL IO 层,无对外依赖)、`utils/`(path-safety、process-fallback 等)。
 - `apps/inno-agent/web/src/`:React 前端。新组件放在 `react/`;共享控件在 `react/ui/`,统一从 `react/ui/index.ts` 导入;语义 token 与主题变量在 `app.css` / `themes.css` / `styles/*.css`。
 - `electron/`:桌面壳(main.js / preload.cjs);`apps/showcase/`:案例回放站。
-- `design.md`:GUI 设计规范。修改 `web/src/` 下任何界面前先读它;复用共享组件与语义 token,不在业务组件手写按钮/输入/菜单样式,不新增裸色值和一次性字号,light/dark 两套主题都要验证。前端 UI 改动涉及视觉、交互、token、布局或共享组件变更时,与用户确认后同步更新 `design.md`(并清理过时描述)。
-- `CLAUDE.md`:各子系统架构细节、环境变量与打包约定按需查阅,本文档仅保留常驻硬约束。
+- `DESIGN.md`:全局 GUI 设计规范(Tokens、共享控件、动效与文案红线)。修改 `web/src/` 下任何界面前先读它,具体页面交互细节按需查阅 `docs/features/` 下对应规格;复用 `react/ui/index.ts` 与语义 token,不在业务组件手写按钮/输入/菜单样式,不新增裸色值和一次性字号,light/dark 两套主题都要验证。UI 改动涉及视觉、交互或组件变更,或涉及跨模块性能约束与公开状态流转的重量级改动时,与用户确认后同步更新对应专题文档。
+- `CLAUDE.md` 与 `docs/`:AI 助手精简工作入口及专题文档索引(`docs/README.md`)。按需阅读 `docs/architecture/`、`docs/features/`、`docs/deployment/`;不要在根目录文档中堆砌或重复已有专题详情,不写入易腐烂的静态测试数/文件行数,一次性审查报告只留在 PR 评论或只读归档 `docs/archive/`。
 
 ## 实现与验证
 
@@ -35,6 +35,8 @@
 - 跨模块依赖保持单向:`storage` 不依赖任何兄弟模块;`memory` / `agent` / `channels` / `scheduler` 不得依赖 `server/`;新的跨模块共享逻辑放 `shared/` 或 `utils/`,不放 `server/`。
 - 新增 SSE 端点必须带心跳、监听 `res` 的 close 与 error 并在断开时清理订阅和定时器;新增 WebSocket 端点必须在关闭时释放对应资源。
 - 修改持久化文件时确认并发安全:同一文件的读-改-写只保留一条写入路径,Web 请求与渠道 dispatcher 不得各自直写同一 sidecar。
+- 高频窗口/分栏几何尺寸(如 `--inno-workspace-width`、`--inno-chat-reserved-width`、`--sidebar-content-w`)通过 CSS 变量直接写入 DOM 节点,禁止接入 React `useStoreSnapshot` 或作为高频 props 触发全树重渲染;缩放过程使用防抖/非持久化写入(`persist = false`),避免逐像素同步写 `localStorage`。
+- 业务组件避免新增会同步读取布局属性(`getComputedStyle` / `getBoundingClientRect` / `scrollWidth` / `scrollHeight`)的 `window` `resize` 监听器;自适应测量应使用布局后 `ResizeObserver`,并在 `isLiveLayoutResizing()` 或 `[data-window-expanding]` 期间防抖或推迟状态更新。
 
 ## 日志
 

@@ -264,6 +264,7 @@ export interface InnoConfig {
 	providers: Record<string, InnoProviderConfig>;
 	server?: {
 		port: number;
+		host?: string;
 	};
 	feishu?: {
 		appId: string;
@@ -750,6 +751,22 @@ export function resolveConfigFilePath(configPathOrDir: string): string {
 	return configPathOrDir.endsWith(".json")
 		? configPathOrDir
 		: join(configPathOrDir, "config.json");
+}
+
+/**
+ * Best-effort startup read of `server.host` from `config.json` without
+ * triggering full config validation or permission/migration side effects
+ * before lazy server bootstrap.
+ */
+export function readConfiguredServerHost(configPathOrDir: string): string | undefined {
+	const configPath = resolveConfigFilePath(configPathOrDir);
+	try {
+		const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as { server?: { host?: unknown } };
+		const host = typeof parsed?.server?.host === "string" ? parsed.server.host.trim() : "";
+		return host || undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export function getConfigFileRevision(configPathOrDir: string): string {

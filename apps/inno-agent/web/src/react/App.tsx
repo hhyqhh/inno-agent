@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Terminal as TerminalIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
@@ -107,8 +107,17 @@ function MainApp() {
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		sidebarWidth: appStore.sidebarWidth,
 		workspaceMode: appStore.workspaceMode,
-		workspaceWidth: appStore.workspaceWidth,
 	}));
+	const appLayoutRef = useRef<HTMLDivElement | null>(null);
+	useEffect(() => {
+		let prevWidth = appStore.workspaceWidth;
+		return appStore.on("change", () => {
+			const nextWidth = appStore.workspaceWidth;
+			if (nextWidth === prevWidth) return;
+			prevWidth = nextWidth;
+			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${nextWidth}px`);
+		});
+	}, []);
 	const narrowWindowPanelMode = useStoreSnapshot(
 		settingsStore,
 		() => settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
@@ -301,7 +310,7 @@ function MainApp() {
 				appStore.setWorkspaceMode(fitted.workspaceMode);
 			}
 			if (fitted.workspaceWidth !== appStore.workspaceWidth) {
-				appStore.setWorkspaceWidth(fitted.workspaceWidth);
+				appStore.setWorkspaceWidth(fitted.workspaceWidth, undefined, false);
 			}
 		};
 		const onResize = () => {
@@ -618,7 +627,7 @@ function MainApp() {
 		}
 		if (isDirectNarrowMode) {
 			setSidebarOverlayOpen(false);
-			const requestedWidth = Math.max(app.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
 			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
 			ensureWorkspaceOpenSurface();
 			appStore.setWorkspaceMode(mode);
@@ -632,7 +641,7 @@ function MainApp() {
 			// Opening the file area is a deliberate transition into the split
 			// workspace view. Restore the reference width when an older saved
 			// value is only wide enough for the narrow single-pane fallback.
-			const requestedWidth = Math.max(app.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
 			let revealedDuringExpansion = false;
 			const result = await ensureWindowForPanel("right", requestedWidth, "half", {
 				onExpansionStart: isDesktopWindow
@@ -659,7 +668,7 @@ function MainApp() {
 			// an explicit hint.
 			if (appStore.workspaceMode === "collapsed") showWorkspaceNarrowHint();
 		})();
-	}, [app.workspaceMode, app.workspaceWidth, beginRightWindowExpansion, isDesktopWindow, isDirectNarrowMode, showWorkspaceNarrowHint]);
+	}, [app.workspaceMode, beginRightWindowExpansion, isDesktopWindow, isDirectNarrowMode, showWorkspaceNarrowHint]);
 	// Native menus send semantic actions back to the existing renderer owners.
 	useEffect(() => window.innoDesktop?.onDesktopMenuAction?.((action) => {
 		switch (action) {
@@ -694,19 +703,28 @@ function MainApp() {
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface, !isDesktopWindow);
 	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
+	const chatElement = useMemo(() => (
+		chatVisible
+			? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
+			: undefined
+	), [chatVisible, openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget]);
+	const workspaceTabsElement = useMemo(() => (
+		workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined
+	), [workbenchLayout, workspaceResizing, sidebarResizing]);
 	const browserConversation = browserFullscreen && hasOpenConversation && workspaceSurface === "conversation";
-	const workspacePanel = <WorkspacePanel
-		mode={app.workspaceMode}
-		width={app.workspaceWidth}
-		merged={workbenchLayout}
-		showFileTree={!workbenchLayout}
-		showTerminalToggle={!workbenchLayout}
-		conversationVisible={browserConversation}
-		onModeChange={setWorkspaceMode}
-		onWidthChange={setWorkspaceWidth}
-		onResizingChange={setWorkspaceResizing}
-		onPreviewFile={openFilePreview}
-	/>;
+	const workspacePanel = useMemo(() => (
+		<WorkspacePanel
+			mode={app.workspaceMode}
+			merged={workbenchLayout}
+			showFileTree={!workbenchLayout}
+			showTerminalToggle={!workbenchLayout}
+			conversationVisible={browserConversation}
+			onModeChange={setWorkspaceMode}
+			onWidthChange={setWorkspaceWidth}
+			onResizingChange={setWorkspaceResizing}
+			onPreviewFile={openFilePreview}
+		/>
+	), [app.workspaceMode, browserConversation, openFilePreview, setWorkspaceMode, setWorkspaceWidth, workbenchLayout]);
 
 	return (
 		<LayoutGroup id="inno-workbench">
@@ -714,11 +732,12 @@ function MainApp() {
 			<InnoDndProvider>
 				{isWindowsDesktop ? <WindowsTitleBar onNewChat={startNewChat} /> : null}
 				<div
+					ref={appLayoutRef}
 					data-window-expanding={windowExpanding?.side}
 					data-workspace-conversation={browserConversation || undefined}
 					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${!isDesktopWindow && workbenchLayout ? " app-layout--browser-workbench" : ""}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""}${notebookVisible ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 					style={{
-						"--inno-workspace-width": `${app.workspaceWidth}px`,
+						"--inno-workspace-width": `${appStore.workspaceWidth}px`,
 						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
 						"--sidebar-content-w": `min(${app.sidebarWidth}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`,
 						...(windowExpanding?.chatWidth !== undefined ? { "--inno-expanding-chat-w": `${windowExpanding.chatWidth}px` } : {}),
@@ -737,9 +756,7 @@ function MainApp() {
 						onExpandSidebar={openSidebar}
 						onOpenSearch={openSearch}
 						workspaceContent={chatVisible ? workspacePanel : undefined}
-						chatContent={chatVisible
-							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
-							: undefined}
+						chatContent={chatElement}
 						notebookContent={workbenchLayout && notebookVisible
 							? <Suspense fallback={<PageSkeleton page="notebook" />}><Notebook desktopManagedSidebar /></Suspense>
 							: undefined}
@@ -758,7 +775,7 @@ function MainApp() {
 						pageTitleCount={workbenchLayout && notebookVisible && notebookPageCount > 0 ? notebookPageCount : undefined}
 						hasOpenConversation={hasOpenConversation}
 						terminalControl={desktopTerminalControl}
-						workspaceTabs={workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined}
+						workspaceTabs={workspaceTabsElement}
 						workspaceMode={app.workspaceMode}
 						workspaceFullLabel={t("workspace.full")}
 						workspaceRestoreLabel={t("workspace.half")}

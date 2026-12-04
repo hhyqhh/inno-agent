@@ -1,6 +1,7 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { AttachmentBinding, AttachmentRef } from "../../../types/chat.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
+import { isLiveLayoutResizing } from "../../hooks.js";
 import { activeRules, nameMatchesRule, sameRuleFormat } from "./kinds.js";
 import {
 	analyzeKeywords,
@@ -262,10 +263,7 @@ export class SmartInputEngine {
 
 	private handleWindowResize = (): void => {
 		if (this.detached) return;
-		const isDragging = typeof document !== "undefined"
-			&& (document.body.classList.contains("workspace-resizing")
-				|| document.body.classList.contains("inno-ui-resizing-columns"));
-		if (isDragging) {
+		if (isLiveLayoutResizing()) {
 			if (this.resizeFrame !== null) {
 				cancelAnimationFrame(this.resizeFrame);
 				this.resizeFrame = null;

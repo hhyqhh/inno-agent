@@ -48,6 +48,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionPolicyMode } from "../config.js";
 import { logger } from "../logger.js";
+import { writeJsonAsync } from "../storage/file-store.js";
 
 /**
  * Resolve a file inside an installed package to an absolute path, walking up
@@ -185,6 +186,13 @@ export function writePermissionPolicyConfig(configDir: string, mode: PermissionP
 	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
 	mkdirSync(dirname(configPath), { recursive: true });
 	writeFileSync(configPath, JSON.stringify(buildPermissionPolicy(mode), null, 2) + "\n", "utf-8");
+	logger.info({ configPath, mode }, "wrote pi-permission-system policy");
+}
+
+/** Non-blocking atomic write for HTTP request paths (`PUT /api/settings/permissions`). */
+export async function writePermissionPolicyConfigAsync(configDir: string, mode: PermissionPolicyMode): Promise<void> {
+	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+	await writeJsonAsync(configPath, buildPermissionPolicy(mode));
 	logger.info({ configPath, mode }, "wrote pi-permission-system policy");
 }
 

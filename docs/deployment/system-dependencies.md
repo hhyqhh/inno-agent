@@ -29,9 +29,9 @@
 
 | 工具 | 绝对路径 | 调用位置 | 用途 |
 |------|----------|----------|------|
-| **unzip** | `/usr/bin/unzip` | [`server.ts:642`](apps/inno-agent/src/server.ts#L642) [`server.ts:719`](apps/inno-agent/src/server.ts#L719) | 1. 技能包 ZIP 解压安装<br>2. ZIP 文件内容校验（`unzip -Z1`） |
-| **zip** | `/usr/bin/zip` | [`server.ts:688`](apps/inno-agent/src/server.ts#L688) | 工作区目录下载时打包为 ZIP 归档 |
-| **bash** | `/bin/bash` | [`local-pty-backend.ts:72`](apps/inno-agent/src/terminal/local-pty-backend.ts#L72) | PTY 终端默认 Shell（当 `$SHELL` 未设置时的回退） |
+| **unzip** | `/usr/bin/unzip` | [`server.ts:642`](../../apps/inno-agent/src/server.ts#L642) [`server.ts:719`](../../apps/inno-agent/src/server.ts#L719) | 1. 技能包 ZIP 解压安装<br>2. ZIP 文件内容校验（`unzip -Z1`） |
+| **zip** | `/usr/bin/zip` | [`server.ts:688`](../../apps/inno-agent/src/server.ts#L688) | 工作区目录下载时打包为 ZIP 归档 |
+| **bash** | `/bin/bash` | [`local-pty-backend.ts:72`](../../apps/inno-agent/src/terminal/local-pty-backend.ts#L72) | PTY 终端默认 Shell（当 `$SHELL` 未设置时的回退） |
 
 > ⚠️ **注意**：当前 Dockerfile 的 runtime 阶段只安装了 `unzip`，缺少 `zip`。如需支持工作区下载功能，需补充安装 `zip`。
 
@@ -94,7 +94,7 @@ apt-get update && apt-get install -y unzip zip bash && rm -rf /var/lib/apt/lists
 
 `apply-seccomp`（seccomp-bpf 过滤器）已由 `@carderne/sandbox-runtime` 捆绑在 `vendor/seccomp/` 中，无需单独安装。预编译版本仅支持 **x64** 和 **ARM64** 架构。
 
-> **参考**: [pi-sandbox/index.ts:60](node_modules/pi-sandbox/index.ts#L60) 明确注明 *"Linux also requires: bubblewrap, socat, ripgrep"*
+> **参考**: `node_modules/pi-sandbox/index.ts:60` 明确注明 *"Linux also requires: bubblewrap, socat, ripgrep"*
 
 ### 3.2 Sandbox 沙箱模式（macOS）
 
@@ -282,7 +282,7 @@ apt-get install -y bubblewrap socat ripgrep
 
 ### 5.3 node-pty spawn-helper 可执行权限
 
-`node-pty` 的 `spawn-helper` 二进制文件在 npm 安装后可能缺少可执行权限。项目代码中包含运行时自动修复（[`local-pty-backend.ts:8-44`](apps/inno-agent/src/terminal/local-pty-backend.ts#L8-L44)），但 Electron 打包时需在 `afterPack` 钩子中处理（[`scripts/after-pack.cjs`](scripts/after-pack.cjs)）。
+`node-pty` 的 `spawn-helper` 二进制文件在 npm 安装后可能缺少可执行权限。项目代码中包含运行时自动修复（[`local-pty-backend.ts:8-44`](../../apps/inno-agent/src/terminal/local-pty-backend.ts#L8-L44)），但 Electron 打包时需在 `afterPack` 钩子中处理（[`scripts/after-pack.cjs`](../../scripts/after-pack.cjs)）。
 
 Docker 镜像中通常在构建阶段 `npm install` 后权限正常，无需额外处理。如果遇到 PTY 终端连接失败（`posix_spawnp failed`），执行以下命令修复：
 

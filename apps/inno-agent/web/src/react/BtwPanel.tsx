@@ -16,6 +16,7 @@ import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { AgentTraceTimeline } from "./chat/AgentTraceTimeline.js";
 import { ModelPicker } from "./chat/ModelPicker.js";
 import {
+	Button,
 	ConfirmCard,
 	Dialog,
 	DropdownMenu,
@@ -121,14 +122,15 @@ const BtwExchangeItem = memo(function BtwExchangeItem({
 				) : exchange.status === "error" ? (
 					<span className="flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 text-[var(--inno-danger)]">
 						<span className="min-w-0 flex-1 text-xs">{t("btw.error", { message: exchange.error ?? "" })}</span>
-						<button
-							type="button"
-							className="flex shrink-0 items-center gap-1 rounded-md border border-[var(--inno-border)] px-2 py-1 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface)]"
+						<Button
+							variant="secondary"
+							size="compact"
+							className="shrink-0"
 							onClick={() => onRetry(exchange.id)}
 						>
 							<RotateCcw size={12} aria-hidden="true" />
 							{t("btw.retry")}
-						</button>
+						</Button>
 					</span>
 				) : (
 					<>
@@ -200,29 +202,27 @@ const BtwExchangeItem = memo(function BtwExchangeItem({
 										{t("btw.broughtBack")}
 									</span>
 								) : (
-									<Tooltip label={t("btw.bringBackHint")}>
-										<button
-											type="button"
-											className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
-											disabled={bringingBackBusy}
-											title={bringingBackBusy ? t("btw.bringBackHint") : undefined}
-											onClick={() => onBringBack(exchange)}
-										>
-											{isBringingBack ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
-											{t("btw.bringBack")}
-										</button>
-									</Tooltip>
+									<Button
+										variant="ghost"
+										size="xs"
+										disabled={bringingBackBusy}
+										title={t("btw.bringBackHint")}
+										onClick={() => onBringBack(exchange)}
+									>
+										{isBringingBack ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
+										{t("btw.bringBack")}
+									</Button>
 								)
 							) : null}
-							<button
-								type="button"
-								className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50"
+							<Button
+								variant="ghost"
+								size="xs"
 								disabled={savingNoteBusy}
 								onClick={() => onSaveAsNote(exchange)}
 							>
 								{isSavingNote ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
 								<span>{t("btw.saveAsNote", "存为笔记")}</span>
-							</button>
+							</Button>
 						</div>
 					</>
 				)}
@@ -920,21 +920,21 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					<p className="text-sm font-medium text-[var(--inno-text)]">{t("btw.loadErrorTitle")}</p>
 					<p className="text-xs leading-5 text-[var(--inno-text-muted)]">{t("btw.loadErrorDetail")}</p>
 					<div className="mt-1 flex items-center gap-2">
-						<button
-							type="button"
-							className="flex items-center gap-1.5 rounded-md border border-[var(--inno-border)] px-3 py-1.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
+						<Button
+							variant="secondary"
+							size="xs"
 							onClick={() => void btwStore.openOrRestore(sessionId)}
 						>
 							<RotateCcw size={12} aria-hidden="true" />
 							{t("btw.retry")}
-						</button>
-						<button
-							type="button"
-							className="rounded-md px-3 py-1.5 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)]"
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
 							onClick={() => btwStore.togglePanel(false)}
 						>
 							{t("btw.cancel")}
-						</button>
+						</Button>
 					</div>
 				</div>
 			) : activeTab ? (
@@ -943,14 +943,15 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				<div className="pointer-events-none absolute right-4 top-3 z-10">
 					<DropdownMenu open={dockedMenuOpen} onOpenChange={setDockedMenuOpen}>
 						<DropdownMenuTrigger asChild>
-							<button
-								type="button"
-								className={`inno-btw-docked-more pointer-events-auto flex h-7 w-7 items-center justify-center rounded-lg text-[var(--inno-text-muted)] transition-all ${dockedMenuOpen ? "is-open" : ""}`}
+							<IconButton
+								size="xs"
+								variant="ghost"
+								className={`inno-btw-docked-more pointer-events-auto h-7 w-7 ${dockedMenuOpen ? "is-open" : ""}`}
 								aria-label={t("btw.menu.moreActions", "更多操作")}
 								title={t("btw.menu.moreActions", "更多操作")}
 							>
 								<MoreHorizontal size={16} strokeWidth={1.8} />
-							</button>
+							</IconButton>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" sideOffset={6} className="min-w-[164px]">
 							<DropdownMenuItem onSelect={() => { if (sessionId) btwStore.createTab(sessionId); }}>
@@ -1027,14 +1028,15 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							onKeyDown={handleKeyDown}
 						/>
 						<div className="flex items-center justify-between gap-2 pt-0.5">
-							<button
-								type="button"
-								className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+							<Button
+								variant="ghost"
+								size="xs"
+								className="shrink-0"
 								title={t("btw.investigateHint", "开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件")}
 								onClick={() => btwStore.setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
 							>
 								{activeTab.investigate ? t("btw.investigateOn", "全局调查（只读）") : t("btw.investigateOff", "纯快问")}
-							</button>
+							</Button>
 							<div className="flex items-center gap-1">
 								{modelOptions.length > 0 ? (
 									<ModelPicker

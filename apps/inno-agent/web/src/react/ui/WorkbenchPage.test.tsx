@@ -29,9 +29,12 @@ describe("WorkbenchPageTabCount", () => {
 		}
 	});
 
-	it("includes inline-flex alignment in workbenchPageTabClass", () => {
+	it("includes inline-flex alignment and nowrap guard in workbenchPageTabClass", () => {
 		expect(workbenchPageTabClass(true)).toContain("inline-flex");
 		expect(workbenchPageTabClass(true)).toContain("gap-1.5");
+		expect(workbenchPageTabClass(true)).toContain("shrink-0");
+		expect(workbenchPageTabClass(true)).toContain("whitespace-nowrap");
 		expect(workbenchPageTabClass(false)).toContain("inline-flex");
+		expect(workbenchPageTabClass(false)).toContain("whitespace-nowrap");
 	});
 });

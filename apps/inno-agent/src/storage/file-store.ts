@@ -371,7 +371,7 @@ export async function updateJsonLockedAsync<T>(
  * Atomic replacement serialized per file path so concurrent async writers
  * never race on the shared `.tmp` sibling file.
  */
-export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void> {
+export async function writeJsonAsync<T>(filePath: string, data: T, options?: { mode?: number }): Promise<void> {
 	const previous = activeJsonWrites.get(filePath);
 	// Drop any older queued snapshot/patch since this explicit write supersedes it.
 	pendingJsonWrites.delete(filePath);
@@ -386,7 +386,7 @@ export async function writeJsonAsync<T>(filePath: string, data: T): Promise<void
 				// Previous failure must not block the newer write.
 			}
 		}
-		await writeJsonPayloadAtomic(filePath, payload);
+		await writeJsonPayloadAtomic(filePath, payload, options?.mode);
 	})();
 	activeJsonWrites.set(filePath, current);
 	try {
@@ -539,16 +539,8 @@ export async function flushAllJsonWrites(): Promise<void> {
 }
 
 /** Atomic async text write (unique tmp + rename) for non-blocking request paths. */
-export async function writeTextAsync(filePath: string, content: string): Promise<void> {
-	await mkdir(dirname(filePath), { recursive: true });
-	const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(temporaryPath, content, "utf-8");
-		await rename(temporaryPath, filePath);
-	} catch (err) {
-		await unlink(temporaryPath).catch(() => {});
-		throw err;
-	}
+export async function writeTextAsync(filePath: string, content: string, options?: { mode?: number }): Promise<void> {
+	await writeJsonPayloadAtomic(filePath, content, options?.mode);
 }
 
 export async function readJsonlAsync<T>(filePath: string): Promise<T[]> {

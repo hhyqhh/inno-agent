@@ -18,10 +18,10 @@ export const panelDragSensors = [
 	KeyboardSensor,
 ];
 
-export const PanelDragHandle = forwardRef<HTMLButtonElement, { label: string; className?: string }>(function PanelDragHandle({ label, className }, ref) {
+export const PanelDragHandle = forwardRef<HTMLButtonElement, { label: string; className?: string; size?: "xs" | "compact" }>(function PanelDragHandle({ label, className, size = "xs" }, ref) {
 	return (
-		<IconButton ref={ref} size="xs" aria-label={label} className={`shrink-0 touch-none cursor-grab active:cursor-grabbing${className ? ` ${className}` : ""}`}>
-			<GripVertical size={14} aria-hidden="true" />
+		<IconButton ref={ref} size={size} aria-label={label} className={`shrink-0 touch-none cursor-grab active:cursor-grabbing${className ? ` ${className}` : ""}`}>
+			<GripVertical size={size === "compact" ? 13 : 14} aria-hidden="true" />
 		</IconButton>
 	);
 });

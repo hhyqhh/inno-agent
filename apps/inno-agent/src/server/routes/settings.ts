@@ -2,15 +2,15 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
-import { writePermissionPolicyConfig } from "../../agent/permission-system-config.js";
+import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
-	getSmartCompactSettingsView,
+	getSmartCompactSettingsViewAsync,
 	isSmartCompactPreset,
-	updateSmartCompactPreset,
+	updateSmartCompactPresetAsync,
 } from "../../agent/smart-compact-extension.js";
 import {
-	getWebAccessSettingsView,
-	updateWebAccessSettings,
+	getWebAccessSettingsViewAsync,
+	updateWebAccessSettingsAsync,
 } from "../../agent/web-access-config.js";
 import {
 	isCodemodeEnabled,
@@ -90,7 +90,7 @@ function describeThinkingLevels(
 	return { thinkingLevels: levels, thinkingLabels };
 }
 
-export function buildSafeSettings(config: InnoConfig) {
+export async function buildSafeSettings(config: InnoConfig) {
 	// Settings are available while Agent extensions are still initializing.
 	const session = getSessionIfInitialized();
 	const currentModel = session?.model;
@@ -193,7 +193,7 @@ export function buildSafeSettings(config: InnoConfig) {
 		codemode: {
 			enabled: isCodemodeEnabled(config),
 		},
-		smartCompact: getSmartCompactSettingsView(config),
+		smartCompact: await getSmartCompactSettingsViewAsync(config),
 	};
 }
 
@@ -215,7 +215,7 @@ export async function handleSettingsRoutes(
 	const subRouteDeps = { configStore, buildSafeSettings };
 
 	if (method === "GET" && url === "/api/settings") {
-		json(res, 200, buildSafeSettings(configStore.get()));
+		json(res, 200, await buildSafeSettings(configStore.get()));
 		return true;
 	}
 
@@ -286,7 +286,7 @@ export async function handleSettingsRoutes(
 			logger.warn({ err }, "channels hot-reload failed");
 		}
 
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -315,7 +315,7 @@ export async function handleSettingsRoutes(
 				},
 			};
 		});
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -329,7 +329,7 @@ export async function handleSettingsRoutes(
 			...current,
 			plugins: { ...current.plugins, computerUse: { enabled: body.enabled as boolean } },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -343,7 +343,7 @@ export async function handleSettingsRoutes(
 			...current,
 			plugins: { ...current.plugins, codemode: { enabled: body.enabled as boolean } },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -363,7 +363,7 @@ export async function handleSettingsRoutes(
 		}
 		let updatedConfig = configStore.get();
 		try {
-			if (body.preset !== undefined) updateSmartCompactPreset(body.preset);
+			if (body.preset !== undefined) await updateSmartCompactPresetAsync(body.preset);
 			if (typeof body.enabled === "boolean") {
 				updatedConfig = await configStore.mutate((current) => ({
 					...current,
@@ -378,7 +378,7 @@ export async function handleSettingsRoutes(
 			json(res, 500, { error: "Failed to update Smart Compact settings" });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -397,14 +397,14 @@ export async function handleSettingsRoutes(
 			},
 		}));
 		try {
-			writePermissionPolicyConfig(paths.configDir, mode);
+			await writePermissionPolicyConfigAsync(paths.configDir, mode);
 		} catch (err) {
 			logger.warn({ err }, "failed to write permission policy config");
 			json(res, 500, { error: "Failed to write permission policy config" });
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -412,7 +412,7 @@ export async function handleSettingsRoutes(
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, smartInput: next }));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -423,7 +423,7 @@ export async function handleSettingsRoutes(
 			return true;
 		}
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, mcp: { enabled: body.enabled as boolean } }));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -439,7 +439,7 @@ export async function handleSettingsRoutes(
 			return { ...current, github: token ? { token } : undefined };
 		});
 		ctx.invalidateContentSource();
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -461,7 +461,7 @@ export async function handleSettingsRoutes(
 					: { token, model: model || undefined, baseUrl: baseUrl || undefined },
 			};
 		});
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -476,12 +476,12 @@ export async function handleSettingsRoutes(
 			const apiKey = incoming.startsWith("****") ? (current.tavily?.apiKey ?? "") : incoming;
 			return { ...current, tavily: apiKey ? { apiKey } : undefined };
 		});
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
 	if (method === "GET" && url === "/api/settings/web-access") {
-		json(res, 200, getWebAccessSettingsView(paths.configDir));
+		json(res, 200, await getWebAccessSettingsViewAsync(paths.configDir));
 		return true;
 	}
 
@@ -495,7 +495,7 @@ export async function handleSettingsRoutes(
 			json(res, 400, { error: "values must be an object keyed by provider id" });
 			return true;
 		}
-		const view = updateWebAccessSettings(paths.configDir, {
+		const view = await updateWebAccessSettingsAsync(paths.configDir, {
 			provider: body.provider as string | undefined,
 			values: body.values as Record<string, string> | undefined,
 		});
@@ -526,7 +526,7 @@ export async function handleSettingsRoutes(
 			};
 		});
 		ctx.invalidateContentSource();
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 

@@ -188,11 +188,15 @@
 	user-select: none;
 }
 
-/* Scale the greeting smoothly with the welcome viewport width so it stays on
-   a single line down to the minimum desktop window width. */
+/* Keep the Chinese welcome greeting strong down to narrow widths, and isolate
+   the tighter scaling for longer English copy so it stays on one line. */
 .inno-chat-welcome-heading h1 {
-	font-size: clamp(18px, 4.4cqi, 28px);
+	font-size: clamp(24px, 5.8cqi, 28px);
 	white-space: nowrap;
+}
+
+:lang(en) .inno-chat-welcome-heading h1 {
+	font-size: clamp(18px, 4.4cqi, 28px);
 }
 
 /* The Electron welcome state uses a text-only greeting with more air above

@@ -217,8 +217,9 @@ export default defineConfig({
 			"/api": {
 				// Avoid Windows resolving localhost to ::1 while the Node server is
 				// listening on IPv4, which otherwise turns every dev API call into 502.
+				// Preserve the incoming Host header (do not set changeOrigin: true) so
+				// backend Origin/Host validation sees matching localhost:5173 headers.
 				target: "http://127.0.0.1:3000",
-				changeOrigin: true,
 				ws: true,
 			},
 			"/health": "http://127.0.0.1:3000",

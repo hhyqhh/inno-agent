@@ -13,7 +13,7 @@
 你的内容目录                      本地服务 (:8787)                inno-agent 后端 (:3000)
 content/                          server.mjs                       contentHub.type = "bundle"
 ├── skill-library/<id>/SKILL.md   ──扫描──►  GET /index.json   ◄──  baseUrl = http://localhost:8787
-└── workspace-templates/<id>/     ──打包──►  GET /…/<id>.tar.gz ◄──  简单模式预设卡片 / 技能库
+└── workspace-templates/<id>/     ──打包──►  GET /…/<id>.tar.gz ◄──  预设工作区 / 技能库
     ├── preset.json
     ├── agent.md
     └── .skills/

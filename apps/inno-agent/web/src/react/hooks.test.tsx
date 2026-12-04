@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+import { isLiveLayoutResizing, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -127,5 +127,17 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 			for (const observer of MockResizeObserver.instances) observer.trigger(preview);
 		});
 		expect(preview.getAttribute("data-overflowing")).toBe("true");
+	});
+
+	it("treats window resizing attributes as active live layout resizing", () => {
+		expect(isLiveLayoutResizing()).toBe(false);
+		document.body.dataset.windowLayoutResizing = "";
+		expect(isLiveLayoutResizing()).toBe(true);
+		delete document.body.dataset.windowLayoutResizing;
+
+		document.body.dataset.windowResizing = "e";
+		expect(isLiveLayoutResizing()).toBe(true);
+		delete document.body.dataset.windowResizing;
+		expect(isLiveLayoutResizing()).toBe(false);
 	});
 });

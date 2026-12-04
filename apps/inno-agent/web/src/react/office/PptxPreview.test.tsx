@@ -226,4 +226,26 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		await waitFor(() => expect(fetch).toHaveBeenCalledWith(pptxFile.previewUrl));
 		expect(await screen.findByText("preview.pptxSlide")).toBeTruthy();
 	});
+
+	it("sanitizes legacy SVG slide markup before rendering", async () => {
+		nextScrollLoadImpl = () => Promise.reject(new Error("unsupported slide"));
+		vi.stubGlobal("fetch", vi.fn(async () => ({
+			ok: true,
+			json: async () => ({
+				slides: [{
+					index: 1,
+					svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><rect width="10" height="10" /></svg>',
+				}],
+				canvasPx: [960, 540],
+			}),
+		})));
+		const { container } = render(<PptxPreview file={pptxFile} />);
+		await screen.findByRole("alert");
+		fireEvent.click(screen.getByRole("button", { name: "preview.pptxUseLegacySvg" }));
+		await screen.findByText("preview.pptxSlide");
+		const slideHost = container.querySelector(".pptx-slide")!;
+		expect(slideHost.innerHTML).toContain("<rect");
+		expect(slideHost.innerHTML).not.toContain("<script");
+		expect(slideHost.innerHTML).not.toContain("onload");
+	});
 });

@@ -65,14 +65,18 @@ export interface ArboristNode {
 	children?: ArboristNode[];
 }
 
+export const ARBORIST_INTERNAL_ROOT_ID = "__REACT_ARBORIST_INTERNAL_ROOT__";
+
 export function toArboristNodes(nodes: WorkspaceTreeNode[]): ArboristNode[] {
-	return nodes.map((node) => ({
-		id: node.path || node.name,
-		name: node.name,
-		isLeaf: node.type === "file",
-		path: node.path,
-		size: node.size,
-		updatedAt: node.updatedAt,
-		children: node.children ? toArboristNodes(node.children) : undefined,
-	}));
+	return nodes
+		.filter((node) => node.name !== ARBORIST_INTERNAL_ROOT_ID && node.path !== ARBORIST_INTERNAL_ROOT_ID)
+		.map((node) => ({
+			id: node.path || node.name,
+			name: node.name,
+			isLeaf: node.type === "file",
+			path: node.path,
+			size: node.size,
+			updatedAt: node.updatedAt,
+			children: node.children ? toArboristNodes(node.children) : undefined,
+		}));
 }

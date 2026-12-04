@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
-import { setDefaultModel } from "./config.js";
+import { readConfiguredServerHost, setDefaultModel } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { ensureDir, flushAllJsonWrites, readText } from "./storage/file-store.js";
@@ -41,6 +41,7 @@ import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { CronScheduler } from "./scheduler/cron-scheduler.js";
 import { HttpError, json } from "./server/http-helpers.js";
+import { isLoopbackHost, validateHttpRequestSecurity } from "./server/http-security.js";
 import { serveStatic } from "./server/static-serve.js";
 import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
@@ -86,7 +87,7 @@ import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
 import { withoutPendingSessionQuestion, type SessionChannel } from "./shared/session-model.js";
 import { logger } from "./logger.js";
-import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
+import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
 import { questionBridge } from "./agent/question-bridge.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
@@ -107,10 +108,15 @@ const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
 await applyRuntimeEnvironment(paths, { prepareEnvironment: prependLibreOfficeToPath });
 
-// Port is resolved from CLI / env only — config.json is read lazily.
+// Port and host are resolved before lazy bootstrap (`--host > INNO_HOST > server.host > 127.0.0.1`).
 const port = parsed.options.port
 	?? (process.env.INNO_PORT ? Number.parseInt(process.env.INNO_PORT, 10) : undefined)
 	?? 3000;
+const host = resolveServerHost(
+	parsed.options,
+	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
+);
+const loopbackOnly = isLoopbackHost(host);
 
 const configStore = createFileConfigStore(paths.configPath, {
 	onSync: (next) => syncConfig(next),
@@ -238,7 +244,7 @@ async function ensureBootstrapped(): Promise<void> {
 		setManagedLibreOfficeDir(getManagedLibreOfficeRoot(dataDir));
 		setConfiguredLibreOfficePath(config.plugins?.officeEngine?.path);
 		applyProviderProxyBypass(config);
-		seedManagedMcpConfig(paths);
+		await seedManagedMcpConfig(paths);
 
 		ensureDir(paths.learnerDataDir);
 		ensureDir(paths.sessionDir);
@@ -569,7 +575,18 @@ const server = createServer(async (req, response) => {
 	res.once("close", logAccess);
 
 	try {
-		if (method === "GET" && (url === "/health" || url === "/api/health")) {
+		if (method === "GET" && path === "/health") {
+			json(res, 200, { status: "ok" });
+			return;
+		}
+
+		const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
+		if (!securityCheck.ok) {
+			json(res, securityCheck.statusCode ?? 403, { error: securityCheck.error ?? "Forbidden" });
+			return;
+		}
+
+		if (method === "GET" && path === "/api/health") {
 			json(res, 200, { status: "ok" });
 			return;
 		}
@@ -607,7 +624,7 @@ const server = createServer(async (req, response) => {
 	}
 });
 
-const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null));
+const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null), { loopbackOnly });
 
 questionBridge.setPersistence({
 	save: (sessionId, question) => sessionMetaStore.updateSessionQuestionMetadata((meta) => ({
@@ -654,9 +671,19 @@ process.once("exit", stopWordPreviews);
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 
-server.listen(port, () => {
+server.listen(port, host, () => {
+	const addr = server.address();
+	const boundPort = addr && typeof addr === "object" ? addr.port : port;
+	const boundHost = addr && typeof addr === "object" ? addr.address : host;
+	const displayHost = boundHost.includes(":") ? `[${boundHost}]` : boundHost;
 	void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
-	logger.info({ port, eagerBoot }, `[inno-server] listening on http://localhost:${port}`);
+	logger.info({ host: boundHost, port: boundPort, eagerBoot }, `[inno-server] listening on http://${displayHost}:${boundPort}`);
+	if (!isLoopbackHost(boundHost)) {
+		logger.warn(
+			{ host: boundHost, port: boundPort },
+			"[inno-server] listening on a non-loopback address without authentication; ensure access is protected by a firewall, VPN, or authenticated reverse proxy",
+		);
+	}
 	if (eagerBoot) {
 		void ensureBootstrapped().catch((err) => {
 			logger.warn({ err }, "[inno-server] eager bootstrap failed");

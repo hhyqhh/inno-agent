@@ -1,11 +1,22 @@
-# macOS 签名与公证发布
+# Electron 桌面端说明与 macOS 签名公证发布
 
-## 已配置的签名身份
+## 桌面壳运行机制与目录
+
+桌面端主进程代码位于 `electron/` 目录（主要包含 `main.js`、`server-process.js`、`loading-overlay.js`、`updater.js`、`desktop-menu.js`、`search-window.js`、`open-with.js`、`ipc-security.js` 等）：
+
+- 首次启动会在 `~/.inno-agent/config/config.json` 写入默认配置（API Key 为空），用户在应用内设置页填写即可。
+- `electron/main.js` 以 `ELECTRON_RUN_AS_NODE=1`、`INNO_DESKTOP=1`、`INNO_EAGER_BOOT=1` 派生 Node 后端子进程（直接加载 asar 内的依赖与产物），默认优先使用 3000 端口，若已被占用则自动选择空闲端口，轮询 `/health` 就绪后关闭加载页并打开主界面。
+- 因默认开启 `INNO_EAGER_BOOT=1`，桌面端即便仅在托盘/后台运行也会立即启动定时任务及飞书/微信渠道；退出时最多等待 4.5s 让后端完成优雅关闭。
+- 构建与打包钩子：`scripts/after-pack.cjs`（修复 `node-pty` `spawn-helper` 执行权限）、`scripts/sync-version.cjs`（同步 workspaces 与 lockfile 版本）、`scripts/prepare-libreoffice.sh` / `.ps1`（打入内置 LibreOffice 到 `extraResources`）、`scripts/prepare-pptist.sh`（生成内置 PPTist 编辑资产）。
+
+---
+
+## macOS 签名身份
 
 - Developer ID Application: Hao Hao (Q5N3RF9WVC)
 - Team ID：`Q5N3RF9WVC`
 - 本机证书路径：`<repo>/runtime/inno-agent-developer-id.p12`（原 `$HOME/Documents/` 位置受 macOS TCC 保护，终端/CI 脚本读不到，已迁至 gitignored 的 runtime/）
-- 本机默认 Apple ID：`hhyqhh@126.com`（可用环境变量 `APPLE_ID` 覆盖）
+- 本机默认 Apple ID：`<your-apple-id>`（通过环境变量 `APPLE_ID` 传入）
 
 `.p12` 包含私钥，不能提交 Git、作为 Release 附件，或发送到聊天中。
 证书安装/文件存在不代表已验证密码或完成应用签名。当前证书到期时间为

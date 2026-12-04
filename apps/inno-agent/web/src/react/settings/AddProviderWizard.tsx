@@ -415,14 +415,16 @@ function AddModelDialog({
 								onChange={(e) => setPickQuery(e.target.value)}
 							/>
 							{pickQuery ? (
-								<button
-									type="button"
+								<IconButton
+									size="compact"
+									variant="ghost"
+									shape="pill"
 									aria-label={t("common.clear", "清空")}
 									onClick={() => setPickQuery("")}
-									className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-control-bg)] hover:text-[var(--inno-text)]"
+									className="h-5 w-5 shrink-0"
 								>
 									<X size={12} />
-								</button>
+								</IconButton>
 							) : null}
 						</div>
 					</div>

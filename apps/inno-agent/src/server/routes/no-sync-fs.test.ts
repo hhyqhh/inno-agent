@@ -47,13 +47,35 @@ describe("request-path sync I/O guard", () => {
 		join(SERVER_DIR, "skill-registry.ts"),
 		join(SERVER_DIR, "workspace-switch.ts"),
 		join(SRC_DIR, "content-source", "bundle-source.ts"),
+		join(SRC_DIR, "mcp", "mcp-config-store.ts"),
 	];
+
+	const BANNED_SYNC_CONFIG_HELPERS = [
+		"writePermissionPolicyConfig",
+		"getWebAccessSettingsView",
+		"updateWebAccessSettings",
+		"getSmartCompactSettingsView",
+		"updateSmartCompactPreset",
+	];
+	const BANNED_SYNC_HELPER_PATTERN = new RegExp(`\\b(${BANNED_SYNC_CONFIG_HELPERS.join("|")})\\b`, "g");
 
 	it("forbids synchronous FS and child-process calls in all route handlers and request helpers", () => {
 		const violations: string[] = [];
 		for (const filePath of checkedFiles) {
 			const cleaned = stripComments(readFileSync(filePath, "utf-8"));
 			const matches = [...cleaned.matchAll(BANNED_PATTERN)].map((m) => m[1]);
+			if (matches.length > 0) {
+				violations.push(`${filePath}: ${[...new Set(matches)].join(", ")}`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("forbids importing synchronous config helpers in HTTP route handlers", () => {
+		const violations: string[] = [];
+		for (const filePath of routeFiles) {
+			const cleaned = stripComments(readFileSync(filePath, "utf-8"));
+			const matches = [...cleaned.matchAll(BANNED_SYNC_HELPER_PATTERN)].map((m) => m[1]);
 			if (matches.length > 0) {
 				violations.push(`${filePath}: ${[...new Set(matches)].join(", ")}`);
 			}

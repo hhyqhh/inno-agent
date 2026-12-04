@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { FileCode2, FileText, FolderOpen, Image, List, LoaderCircle, MessageCircleQuestion, MessageSquare, Plus, Search, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
@@ -13,13 +13,13 @@ import { TERMINAL_STATUS_DOT, fallbackWorkspaceAfterTerminalLeaves } from "./ter
 import { sessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { getConversationTitle } from "./chat/conversation-title.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { isLiveLayoutResizing, useStoreSnapshot } from "./hooks.js";
 import { ContextMenu, IconButton, Tabs, focusWithoutTooltip, getTabTriggerId, type ContextMenuItem, useUITransition } from "./ui/index.js";
 
 export const WORKSPACE_PREVIEW_TABS_ID = "workspace-previews";
 export const STREAMING_PREVIEW_TAB = "__generated-preview__";
 
-export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean }) {
+export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean }) {
 	const { t } = useTranslation();
 	const transition = useUITransition("layout");
 	const reducedMotion = useReducedMotion();
@@ -88,6 +88,8 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 		}
 	}, [mode, hasConversation, btwTabVisible, terminalTabVisible, state.surface]);
 	useEffect(() => {
+		if (resizing || isLiveLayoutResizing()) return;
+		if (typeof document !== "undefined" && document.querySelector(".app-layout[data-window-expanding]")) return;
 		const strip = root.current?.querySelector<HTMLElement>(".inno-workspace-tabs-strip");
 		const activeEl = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
 		// Use inline: "center" so clicking the leftmost/rightmost visible tab
@@ -97,14 +99,41 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 			inline: "center",
 			behavior: reducedMotion ? "auto" : "smooth",
 		});
-	}, [value, state.tabs.length, btwTabVisible, reducedMotion]);
+	}, [value, state.tabs.length, btwTabVisible, reducedMotion, resizing]);
 	useEffect(() => {
 		const strip = root.current?.querySelector<HTMLElement>(".inno-workspace-tabs-strip");
 		if (!strip) return;
+		let settleTimer = 0;
+		let frame = 0;
 		const updateFade = () => {
 			const left = strip.scrollLeft > 2;
 			const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
 			setScrollFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+		};
+		const scheduleFade = () => {
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
+			// Reading scrollLeft/clientWidth/scrollWidth on synchronous resize handlers forces a
+			// full-document pre-layout reflow (60ms+ hitch on shrink); observe post-layout via
+			// ResizeObserver and defer updates while the window is actively resizing or expanding.
+			if (isLiveLayoutResizing() || strip.closest(".app-layout[data-window-expanding]")) {
+				if (frame) {
+					cancelAnimationFrame(frame);
+					frame = 0;
+				}
+				settleTimer = window.setTimeout(() => {
+					settleTimer = 0;
+					updateFade();
+				}, 150);
+				return;
+			}
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				updateFade();
+			});
 		};
 		const onWheel = (event: WheelEvent) => {
 			if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
@@ -114,13 +143,22 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 			updateFade();
 		};
 		updateFade();
-		strip.addEventListener("scroll", updateFade, { passive: true });
+		strip.addEventListener("scroll", scheduleFade, { passive: true });
 		strip.addEventListener("wheel", onWheel, { passive: false });
-		window.addEventListener("resize", updateFade);
+		let resizeObserver: ResizeObserver | null = null;
+		if (typeof ResizeObserver === "function") {
+			resizeObserver = new ResizeObserver(scheduleFade);
+			resizeObserver.observe(strip);
+		} else {
+			window.addEventListener("resize", scheduleFade);
+		}
 		return () => {
-			strip.removeEventListener("scroll", updateFade);
+			if (frame) cancelAnimationFrame(frame);
+			if (settleTimer) window.clearTimeout(settleTimer);
+			strip.removeEventListener("scroll", scheduleFade);
 			strip.removeEventListener("wheel", onWheel);
-			window.removeEventListener("resize", updateFade);
+			resizeObserver?.disconnect();
+			window.removeEventListener("resize", scheduleFade);
 		};
 	}, [state.tabs.length, btwTabVisible, value]);
 	useEffect(() => {
@@ -510,4 +548,4 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 			{ctxMenu && <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={menuItems()} onClose={() => setCtxMenu(null)} />}
 		</div>
 	);
-}
+});

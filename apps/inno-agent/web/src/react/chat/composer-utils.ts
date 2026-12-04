@@ -75,10 +75,56 @@ function parseCssPixels(value: string): number {
 	return Number.isFinite(parsed) ? parsed : 0;
 }
 
-const composerMeasurements = new WeakMap<HTMLTextAreaElement, { value: string; placeholder: string; geometry: string; height: number }>();
+const composerMeasurements = new WeakMap<
+	HTMLTextAreaElement,
+	{ value: string; placeholder: string; geometry: string; height: number; minHeight: number; uiScale: string; inlineStyleKey: string }
+>();
+
+let coarsePointerMedia: MediaQueryList | null | undefined;
+function isCoarseNarrowViewport(): boolean {
+	if (typeof window === "undefined" || window.innerWidth > 960) return false;
+	if (coarsePointerMedia === undefined) {
+		coarsePointerMedia = typeof window.matchMedia === "function"
+			? window.matchMedia("(pointer: coarse)")
+			: null;
+	}
+	return Boolean(coarsePointerMedia?.matches);
+}
 
 /** Resize using the browser's actual wrapped-text height and keep the caret stable. */
 export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
+	const previous = composerMeasurements.get(el);
+	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const inlineStyleKey = [
+		el.style.fontSize,
+		el.style.lineHeight,
+		el.style.padding,
+		el.style.paddingTop,
+		el.style.paddingBottom,
+		el.style.border,
+		el.style.borderTopWidth,
+		el.style.borderBottomWidth,
+	].join("|");
+
+	// Fast path BEFORE getComputedStyle(el): when an empty draft was already
+	// measured at its empty floor height (which may exceed 2*lineHeight due to
+	// CSS min-height), width changes during window dragging or panel transitions
+	// cannot change empty height, whereas reading getComputedStyle(el).width
+	// forces a synchronous document reflow every frame.
+	if (
+		!isCoarseNarrowViewport()
+		&& el.value === ""
+		&& previous
+		&& previous.value === ""
+		&& previous.placeholder === el.placeholder
+		&& previous.uiScale === uiScale
+		&& previous.inlineStyleKey === inlineStyleKey
+		&& el.style.height === `${previous.height}px`
+		&& el.style.overflowY === "hidden"
+	) {
+		return previous.minHeight;
+	}
+
 	const styles = window.getComputedStyle(el);
 	const fontSize = parseCssPixels(styles.fontSize) || 14;
 	const lineHeight = parseCssPixels(styles.lineHeight) || fontSize * 1.25;
@@ -89,7 +135,6 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const width = styles.width;
 	const geometry = [width, styles.fontFamily, styles.fontWeight, styles.letterSpacing, fontSize, lineHeight,
 		styles.paddingLeft, styles.paddingRight, styles.borderLeftWidth, styles.borderRightWidth, verticalPadding, verticalBorder].join("|");
-	const previous = composerMeasurements.get(el);
 	// ResizeObserver and session commits can remeasure the same draft. Resetting
 	// its height on those calls forces a synchronous layout in scrollHeight.
 	if (previous?.geometry === geometry && previous.value === el.value && previous.placeholder === el.placeholder) return minHeight;
@@ -99,8 +144,7 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const previousOverflowY = el.style.overflowY;
 
 	// Fast path when the draft is empty and already pinned to the single-line
-	// floor: width changes during window dragging cannot change empty wrapped
-	// height, so skip resetting height to "auto" and reading scrollHeight.
+	// floor (e.g. coarse narrow viewports): skip resetting height to "auto" and reading scrollHeight.
 	if (
 		el.value === ""
 		&& previous
@@ -110,7 +154,7 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 		&& previousHeight === `${minHeight}px`
 		&& previousOverflowY === "hidden"
 	) {
-		composerMeasurements.set(el, { value: "", placeholder: el.placeholder, geometry, height: minHeight });
+		composerMeasurements.set(el, { value: "", placeholder: el.placeholder, geometry, height: minHeight, minHeight, uiScale, inlineStyleKey });
 		return minHeight;
 	}
 
@@ -129,7 +173,7 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	if (isGrowingSameGeometry && previous) {
 		const measured = el.scrollHeight + verticalBorder;
 		if (measured <= previous.height) {
-			composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: previous.height });
+			composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: previous.height, minHeight, uiScale, inlineStyleKey });
 			return minHeight;
 		}
 		contentHeight = measured;
@@ -147,7 +191,7 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	el.style.overflowY = nextOverflowY;
 	el.style.overflowX = "hidden";
 	if (parseCssPixels(width) > 0 && contentHeight > verticalBorder) {
-		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: nextHeight });
+		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: nextHeight, minHeight, uiScale, inlineStyleKey });
 	} else {
 		composerMeasurements.delete(el);
 	}

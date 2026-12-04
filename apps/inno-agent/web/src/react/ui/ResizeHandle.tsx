@@ -7,7 +7,7 @@ interface ResizeHandleProps {
 	axis?: "x" | "y";
 	value: number;
 	min: number;
-	max: number;
+	max: number | (() => number);
 	onValueChange: (value: number) => void;
 	onValueCommit?: (value: number) => void;
 	onResizeStart?: () => void;
@@ -16,6 +16,8 @@ interface ResizeHandleProps {
 	"aria-controls"?: string;
 }
 
+const resolveMax = (max: number | (() => number)) => (typeof max === "function" ? max() : max);
+
 /** Edge splitter with pointer capture, keyboard sizing and cancel. */
 export function ResizeHandle(props: ResizeHandleProps) {
 	const axis = props.axis ?? "x";
@@ -23,7 +25,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 	current.current = props;
 	const start = useRef<{ pointerId: number; coordinate: number; value: number; lastValue: number; element: HTMLElement } | null>(null);
 	const [resizing, setResizing] = useState(false);
-	const clamp = (value: number) => Math.max(current.current.min, Math.min(current.current.max, Math.round(value)));
+	const clamp = (value: number) => Math.max(current.current.min, Math.min(resolveMax(current.current.max), Math.round(value)));
 
 	useEffect(() => {
 		if (!resizing) return;
@@ -131,7 +133,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			aria-label={props["aria-label"]}
 			aria-controls={props["aria-controls"]}
 			aria-valuemin={props.min}
-			aria-valuemax={props.max}
+			aria-valuemax={resolveMax(props.max)}
 			aria-valuenow={props.value}
 			data-resizing={resizing || undefined}
 			onPointerDown={(event) => {
@@ -153,7 +155,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 				const step = event.shiftKey ? 32 : 8;
 				const next = event.key === (axis === "y" ? "ArrowUp" : "ArrowLeft") ? props.value - step
 					: event.key === (axis === "y" ? "ArrowDown" : "ArrowRight") ? props.value + step
-						: event.key === "Home" ? props.min : event.key === "End" ? props.max : null;
+						: event.key === "Home" ? props.min : event.key === "End" ? resolveMax(props.max) : null;
 				if (next === null) return;
 				event.preventDefault();
 				const value = clamp(next);

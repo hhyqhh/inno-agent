@@ -102,7 +102,7 @@ npm run dev:server & npm run web:dev
 
 ## 配置
 
-模型的可选推理强度设置及接口兼容说明见[推理强度配置](docs/reasoning-effort.md)。
+模型的可选推理强度设置及接口兼容说明见[推理强度配置](./docs/features/reasoning-effort.md)。
 
 `runtime/config/config.json`(模板:[`config.example.json`](./config.example.json)):
 
@@ -217,17 +217,17 @@ INNO_PORT=3000 \
 npm run server
 ```
 
-提供 [`Dockerfile`](./Dockerfile) 与 [`docker-compose.yml`](./docker-compose.yml) 作为起点;完整依赖说明见 [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md)。桌面打包说明见 [`ELECTRON_BUILD.md`](./ELECTRON_BUILD.md)。
+提供 [`Dockerfile`](./Dockerfile) 与 [`docker-compose.yml`](./docker-compose.yml) 作为起点;完整依赖说明见 [`docs/deployment/system-dependencies.md`](./docs/deployment/system-dependencies.md)。桌面打包说明见 [`docs/deployment/electron-and-mac-release.md`](./docs/deployment/electron-and-mac-release.md)。
 
 ## 使用案例与文档
 
-- [技能教程 —— 构建工作区 Agent](./docs/use-cases/skill-tutorial.md)——用 `agent.md` 和 `.skills/` 构建工作区范围的自定义学习 agent。
+- [技能教程 —— 构建工作区 Agent](./docs/guides/skill-tutorial.md)——用 `agent.md` 和 `.skills/` 构建工作区范围的自定义学习 agent。
 - [QUICKSTART.md](./QUICKSTART.md)——5 分钟上手指南。
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md)——后端 API 路由表。
 
 ## 贡献
 
-欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run build`——TypeScript 构建兼作健全性检查(暂未配置 lint/测试流程)。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
+欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run build` 与 `npm test`。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
 
 ## 社区
 

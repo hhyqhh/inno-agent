@@ -937,6 +937,60 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		expect(betaSecond.getAttribute("aria-expanded")).toBe("true");
 		expect(screen.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
 	});
+
+	it("keeps pinned workspace drag handles inside hover actions rather than permanently visible at rest", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		workspacesStore.workspaces = [
+			{ id: "pin-1", name: "Pinned One", relPath: "pin-1", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp },
+			{ id: "pin-2", name: "Pinned Two", relPath: "pin-2", isTemp: false, sessionIds: ["s-2"], createdAt: timestamp, updatedAt: timestamp },
+		];
+		localStorage.setItem("inno.sidebarPinnedWorkspaces", JSON.stringify(["pin-1", "pin-2"]));
+		sessionsStore.sessions = [
+			makeSession("s-1", "Chat 1", timestamp, { workspaceId: "pin-1" }),
+			makeSession("s-2", "Chat 2", timestamp, { workspaceId: "pin-2" }),
+		];
+
+		const { container } = render(<Layout />);
+		const handles = screen.getAllByRole("button", { name: "common.movePanel" });
+		expect(handles).toHaveLength(2);
+		for (const handle of handles) {
+			const actions = handle.closest(".inno-sidebar-workspace-actions");
+			expect(actions).toBeTruthy();
+			expect(actions?.classList.contains("opacity-0")).toBe(true);
+			expect(actions?.classList.contains("inno-sidebar-workspace-actions--compact-flow")).toBe(false);
+		}
+
+		const firstHeader = container.querySelector('[data-workspace-id="pin-1"]')!;
+		fireEvent.mouseEnter(firstHeader);
+		const firstActions = handles[0].closest(".inno-sidebar-workspace-actions")!;
+		expect(firstActions.classList.contains("inno-sidebar-workspace-actions--compact-flow")).toBe(true);
+	});
+
+	it("renders session card titles at regular weight (400) by default and medium weight (500) when active", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.sessions = [
+			makeSession("s-active", "Active chat", timestamp),
+			makeSession("s-idle", "Idle chat", timestamp),
+		];
+		sessionsStore.currentSessionId = "s-active";
+
+		const { container } = render(<Layout />);
+		const activeCard = container.querySelector('[data-session-id="s-active"]')!;
+		const idleCard = container.querySelector('[data-session-id="s-idle"]')!;
+		const activeTitles = Array.from(activeCard.querySelectorAll(".inno-sidebar-title"));
+		const idleTitles = Array.from(idleCard.querySelectorAll(".inno-sidebar-title"));
+
+		expect(activeTitles).toHaveLength(2);
+		for (const el of activeTitles) {
+			expect(el.classList.contains("font-medium")).toBe(true);
+			expect(el.classList.contains("font-normal")).toBe(false);
+		}
+		expect(idleTitles).toHaveLength(2);
+		for (const el of idleTitles) {
+			expect(el.classList.contains("font-normal")).toBe(true);
+			expect(el.classList.contains("font-medium")).toBe(false);
+		}
+	});
 });
 
 describe("Web sidebar message and file navigation", () => {

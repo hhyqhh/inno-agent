@@ -180,3 +180,27 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(closed).toContain("transition-delay: var(--inno-dur-modal)");
 	});
 });
+
+describe("workspace configuration dialog narrow layout", () => {
+	it("keeps the close button in the top row while wrapping the mode switcher left-aligned on narrow screens", async () => {
+		const css = await readAppCss();
+		const narrowBlock = css.match(/@media \(max-width: 580px\)\s*\{([\s\S]*?)\n\}\n\n@media \(max-width: 520px\)/)?.[1] ?? "";
+		expect(narrowBlock).toContain(".inno-ws-dialog-title-group");
+		expect(narrowBlock).toMatch(/\.inno-ws-dialog-close\s*\{[^}]*order:\s*2/);
+		expect(narrowBlock).toMatch(/\.inno-ws-dialog-mode-switch\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;[^}]*justify-content:\s*flex-start/);
+		expect(narrowBlock).toMatch(/\.inno-ws-dialog-subtitle\s*\{[^}]*white-space:\s*normal/);
+		expect(css).toMatch(/\.inno-ws-describe-meta\s*\{[^}]*flex-wrap:\s*wrap/);
+		expect(css).toMatch(/\.inno-ws-empty-skills\s*\{[^}]*flex-wrap:\s*wrap/);
+		expect(css).toMatch(/\.inno-ws-ai-inline-row > \.inno-ui-button\s*\{[^}]*flex:\s*none/);
+	});
+});
+
+describe("window resize paint and clip-path guards", () => {
+	it("suppresses expensive masks and card shadows during window resize and avoids default chat clip-path", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-bottom-fade\s*\{[^}]*mask-image:\s*none/);
+		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-edge-fade\s*\{[^}]*mask-image:\s*none/);
+		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-home-card\s*\{[^}]*box-shadow:\s*none;[^}]*transition:\s*none/);
+		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
+	});
+});

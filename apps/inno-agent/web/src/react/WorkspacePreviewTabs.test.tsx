@@ -232,4 +232,44 @@ describe("Workspace preview tab context menu", () => {
 		expect(workspaceStore.activePreviewPath).toBeNull();
 		expect(workspaceStore.streamingPreview?.title).toBe("generated.ts");
 	});
+
+	it("defers tab-strip overflow measurement while window layout resizing is active", () => {
+		const observers: Array<{ callback: ResizeObserverCallback; target: Element }> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		class MockResizeObserver {
+			callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+			observe(target: Element) { observers.push({ callback: this.callback, target }); }
+			unobserve() {}
+			disconnect() {}
+		}
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+		vi.useFakeTimers();
+		try {
+			const { container } = render(<WorkspacePreviewTabs />);
+			const strip = container.querySelector<HTMLElement>(".inno-workspace-tabs-strip")!;
+			const scrollWidthSpy = vi.fn(() => 600);
+			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => 200 });
+			Object.defineProperty(strip, "scrollWidth", { configurable: true, get: scrollWidthSpy });
+
+			document.body.setAttribute("data-window-layout-resizing", "");
+			act(() => {
+				for (const entry of observers) {
+					if (entry.target === strip) entry.callback([], {} as ResizeObserver);
+				}
+			});
+			expect(scrollWidthSpy).not.toHaveBeenCalled();
+
+			document.body.removeAttribute("data-window-layout-resizing");
+			act(() => {
+				vi.advanceTimersByTime(150);
+			});
+			expect(scrollWidthSpy).toHaveBeenCalledTimes(1);
+			expect(container.querySelector(".inno-workspace-tabs-strip.has-fade-right")).toBeTruthy();
+		} finally {
+			document.body.removeAttribute("data-window-layout-resizing");
+			vi.useRealTimers();
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
+	});
 });

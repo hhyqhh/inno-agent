@@ -497,18 +497,19 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				</MenuOption>
 				{file.workspaceId === state.workspaceId ? (
 					<div className="pointer-events-none absolute right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-						<button
-							type="button"
+						<IconButton
+							size="compact"
+							variant="ghost"
 							aria-label={isPinned ? "取消置顶" : "置顶"}
 							title={isPinned ? "取消置顶" : "置顶"}
-							className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+							className="h-7 w-7"
 							onClick={(event) => {
 								event.stopPropagation();
 								togglePin(pinKey);
 							}}
 						>
 							<Pin size={13} className={isPinned ? "fill-current" : ""} aria-hidden="true" />
-						</button>
+						</IconButton>
 					</div>
 				) : null}
 			</div>
@@ -852,34 +853,31 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										className="min-w-0 flex-1 bg-transparent text-sm text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)]"
 									/>
 									{query ? (
-										<button
-											type="button"
+										<IconButton
+											size="compact"
+											variant="ghost"
 											aria-label="清空搜索"
-											className="text-xs text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 											onClick={() => setQuery("")}
 										>
 											<X size={13} aria-hidden="true" />
-										</button>
+										</IconButton>
 									) : null}
 								</div>
 
 								<DropdownMenu>
 									<DropdownMenuTrigger asChild>
-										<button
-											type="button"
+										<Button
+											variant="secondary"
+											size="sm"
 											aria-label="筛选"
-											className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
-												activeFilterCount > 0
-													? "border-[var(--inno-border-strong)] bg-[var(--inno-surface-muted)] text-[var(--inno-text)]"
-													: "border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-											}`}
+											className={activeFilterCount > 0 ? "bg-[var(--inno-surface-muted)] border-[var(--inno-border-strong)]" : ""}
 										>
 											<SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />
 											<span>筛选</span>
 											{activeFilterCount > 0 ? (
 												<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeFilterCount}</span>
 											) : null}
-										</button>
+										</Button>
 									</DropdownMenuTrigger>
 									<DropdownMenuContent align="end" sideOffset={4} className="max-h-[360px] min-w-[188px] overflow-y-auto">
 										<DropdownMenuLabel>范围</DropdownMenuLabel>
@@ -950,34 +948,34 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							{activeFilterCount > 0 ? (
 								<div className="flex flex-wrap items-center gap-2 text-xs text-[var(--inno-text-muted)]">
 									{scope === "all" ? (
-										<button
-											type="button"
-											className="inline-flex items-center gap-1 hover:text-[var(--inno-text)]"
+										<Button
+											variant="ghost"
+											size="compact"
 											onClick={() => setScope("current")}
 										>
 											<span>{t("workspaceStart.scopeAll")}</span>
 											<X size={11} aria-hidden="true" />
-										</button>
+										</Button>
 									) : null}
 									{kind !== "all" ? (
-										<button
-											type="button"
-											className="inline-flex items-center gap-1 hover:text-[var(--inno-text)]"
+										<Button
+											variant="ghost"
+											size="compact"
 											onClick={() => setKind("all")}
 										>
 											<span>{t(`workspaceStart.types.${kind}`, kind === "code" ? "代码" : kind)}</span>
 											<X size={11} aria-hidden="true" />
-										</button>
+										</Button>
 									) : null}
 									{folderFilter ? (
-										<button
-											type="button"
-											className="inline-flex items-center gap-1 hover:text-[var(--inno-text)]"
+										<Button
+											variant="ghost"
+											size="compact"
 											onClick={() => setFolderFilter(null)}
 										>
 											<span>{folderFilter}/</span>
 											<X size={11} aria-hidden="true" />
-										</button>
+										</Button>
 									) : null}
 								</div>
 							) : null}

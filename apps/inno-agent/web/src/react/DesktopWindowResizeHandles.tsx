@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { isProgrammaticWindowExpanding } from "../stores/window-expansion.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+const RESIZE_SETTLE_DEBOUNCE_MS = 100;
 type ResizeAction = "end" | "cancel";
 
 function isMacOS(): boolean {
@@ -33,34 +34,43 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 
 	useEffect(() => {
 		if (!desktop) return;
-		let settleFrame = 0;
+		let settleTimer = 0;
+		let isLayoutResizing = false;
+		const clearLayoutResizing = () => {
+			if (!isLayoutResizing) return;
+			isLayoutResizing = false;
+			delete document.body.dataset.windowLayoutResizing;
+		};
 		const resize = () => {
 			// Programmatic expansion (opening a preview or sidebar) needs its
 			// smooth layout transition; skip suppression while it is in flight.
 			// Manual native window resizes in either direction (shrink or expand)
 			// must suppress width/right transitions so the chat shell and header
 			// controls stay locked to the window edge without trailing gaps.
-			cancelAnimationFrame(settleFrame);
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
 			if (isProgrammaticWindowExpanding()) {
-				settleFrame = 0;
-				delete document.body.dataset.windowLayoutResizing;
+				clearLayoutResizing();
 				return;
 			}
-			document.body.dataset.windowLayoutResizing = "";
-			// Hold for two paint frames after the last resize event so the fitted
-			// React layout commits synchronously before transitions are re-enabled.
-			settleFrame = requestAnimationFrame(() => {
-				settleFrame = requestAnimationFrame(() => {
-					settleFrame = 0;
-					delete document.body.dataset.windowLayoutResizing;
-				});
-			});
+			if (!isLayoutResizing) {
+				isLayoutResizing = true;
+				document.body.dataset.windowLayoutResizing = "";
+			}
+			// Debounce release so brief pauses during rapid back-and-forth window
+			// dragging do not toggle mask-image/clip-path/transition styles every few frames.
+			settleTimer = window.setTimeout(() => {
+				settleTimer = 0;
+				clearLayoutResizing();
+			}, RESIZE_SETTLE_DEBOUNCE_MS);
 		};
 		window.addEventListener("resize", resize);
 		return () => {
 			window.removeEventListener("resize", resize);
-			cancelAnimationFrame(settleFrame);
-			delete document.body.dataset.windowLayoutResizing;
+			if (settleTimer) window.clearTimeout(settleTimer);
+			clearLayoutResizing();
 		};
 	}, [desktop]);
 

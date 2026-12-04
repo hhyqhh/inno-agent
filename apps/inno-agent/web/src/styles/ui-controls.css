@@ -276,7 +276,7 @@
 }
 
 .app-layout--desktop .inno-sidebar-nav-button {
-	padding-left: 6px;
+	padding-left: 4px;
 }
 
 .inno-sidebar-nav-button:hover:not(:disabled) {
@@ -342,8 +342,8 @@
 	content: "";
 	position: absolute;
 	left: 12.5px;
-	top: 2px;
-	bottom: 6px;
+	top: 3px;
+	bottom: 4px;
 	width: 1px;
 	background: color-mix(in srgb, var(--inno-border) 75%, transparent);
 	pointer-events: none;

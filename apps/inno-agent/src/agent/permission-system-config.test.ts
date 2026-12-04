@@ -7,6 +7,7 @@ import {
 	ensurePermissionSystemConfig,
 	PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH,
 	writePermissionPolicyConfig,
+	writePermissionPolicyConfigAsync,
 } from "./permission-system-config.js";
 
 describe("permission-system-config", () => {
@@ -106,6 +107,13 @@ describe("permission-system-config", () => {
 			const written = JSON.parse(readFileSync(configPath, "utf-8"));
 			expect(written.permission.bash["npm *"]).toBeUndefined();
 			expect(written.permission.bash["*"]).toBe("allow");
+		});
+
+		it("supports non-blocking atomic writes via writePermissionPolicyConfigAsync", async () => {
+			await writePermissionPolicyConfigAsync(configDir, "yolo");
+			const written = JSON.parse(readFileSync(join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH), "utf-8"));
+			expect(written.permission.bash["*"]).toBe("allow");
+			expect(written.permission.act_ui).toBe("allow");
 		});
 	});
 });

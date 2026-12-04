@@ -26,7 +26,7 @@ import { json, readBody } from "../http-helpers.js";
 
 export interface SettingsProvidersDeps {
 	configStore: ConfigStore;
-	buildSafeSettings: (config: InnoConfig) => unknown;
+	buildSafeSettings: (config: InnoConfig) => Promise<unknown>;
 }
 
 function parseModelConfig(value: unknown): InnoModelConfig {
@@ -203,7 +203,7 @@ export async function handleSettingsProviderRoutes(
 				}
 			}
 		}
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -259,7 +259,7 @@ export async function handleSettingsProviderRoutes(
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -278,7 +278,7 @@ export async function handleSettingsProviderRoutes(
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
 			return true;
 		}
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 

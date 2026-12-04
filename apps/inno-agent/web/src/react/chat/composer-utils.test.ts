@@ -67,3 +67,34 @@ it("avoids resetting height to auto when typing forward within the current heigh
 		textarea.remove();
 	}
 });
+
+it("skips getComputedStyle and scrollHeight on empty drafts across width changes until uiScale changes", () => {
+	const textarea = document.createElement("textarea");
+	textarea.style.width = "320px";
+	textarea.style.lineHeight = "20px";
+	textarea.style.padding = "0";
+	textarea.style.border = "0";
+	// Simulate CSS min-height (64px) exceeding 2*lineHeight (40px), as in .inno-composer-textarea.
+	Object.defineProperty(textarea, "scrollHeight", { get: () => 64, configurable: true });
+	document.body.append(textarea);
+	const computedSpy = vi.spyOn(window, "getComputedStyle");
+	try {
+		expect(resizeComposerTextarea(textarea)).toBe(40);
+		expect(textarea.style.height).toBe("64px");
+		expect(computedSpy).toHaveBeenCalledTimes(1);
+
+		computedSpy.mockClear();
+		textarea.style.width = "500px";
+		expect(resizeComposerTextarea(textarea)).toBe(40);
+		expect(computedSpy).not.toHaveBeenCalled();
+
+		// Switching UI scale invalidates the pre-getComputedStyle fast path.
+		document.documentElement.dataset.uiScale = "compact";
+		expect(resizeComposerTextarea(textarea)).toBe(40);
+		expect(computedSpy).toHaveBeenCalledTimes(1);
+	} finally {
+		delete document.documentElement.dataset.uiScale;
+		computedSpy.mockRestore();
+		textarea.remove();
+	}
+});

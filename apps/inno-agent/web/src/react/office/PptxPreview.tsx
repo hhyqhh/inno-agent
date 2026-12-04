@@ -7,6 +7,7 @@ import { appStore } from "../../stores/app-store.js";
 import { pluginsStore } from "../../stores/plugins-store.js";
 import type { PptxPreviewResult, PptxSlide, WorkspaceFileDetail } from "../../types/workspace.js";
 import { triggerDownload } from "../../api/workspace.js";
+import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
@@ -748,6 +749,6 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 }
 
 const PptxSlideSvg = memo(function PptxSlideSvg({ svg, aspect }: { svg: string; aspect: number }) {
-	const markup = useMemo(() => ({ __html: svg }), [svg]);
+	const markup = useMemo(() => ({ __html: sanitizeSvgMarkup(svg) ?? "" }), [svg]);
 	return <div className="pptx-slide w-full bg-white" style={{ aspectRatio: String(aspect) }} dangerouslySetInnerHTML={markup} />;
 });

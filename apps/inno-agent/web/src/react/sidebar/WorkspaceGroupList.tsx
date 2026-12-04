@@ -62,6 +62,7 @@ export interface WorkspaceGroupListProps {
 	workspaceSort: WorkspaceSort;
 	sortMenuOpen: boolean;
 	isCustomSorting: boolean;
+	isDraggingPinned: boolean;
 	customOrderDraft: string[];
 	pinnedWorkspaceIds: string[];
 	editingWsId: string | null;
@@ -78,6 +79,7 @@ export interface WorkspaceGroupListProps {
 	onDeleteWorkspace: (group: WsGroup) => void;
 	onMovePinnedWorkspace: (id: string, targetId: string | undefined) => void;
 	onMoveCustomWorkspace: (workspaceId: string, targetIndex: number) => void;
+	onBeginPinnedWorkspaceDrag: () => void;
 	onFinishWorkspaceGroupDrag: (event: DragEndEvent, visibleGroups: WsGroup[], pinned: boolean) => void;
 	onShowMoreGroupSessions: (groupId: string, nextCount: number) => void;
 	onTogglePinnedSection: () => void;
@@ -123,6 +125,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		workspaceSort,
 		sortMenuOpen,
 		isCustomSorting,
+		isDraggingPinned,
 		customOrderDraft,
 		pinnedWorkspaceIds,
 		editingWsId,
@@ -139,6 +142,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		onDeleteWorkspace,
 		onMovePinnedWorkspace,
 		onMoveCustomWorkspace,
+		onBeginPinnedWorkspaceDrag,
 		onFinishWorkspaceGroupDrag,
 		onShowMoreGroupSessions,
 		onTogglePinnedSection,
@@ -196,6 +200,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					}}
 					onDelete={() => onDeleteWorkspace(group)}
 					reorderMode={isCustomSorting && group.sortable}
+					isDraggingPinned={isPinned && isDraggingPinned}
 					dragHandleRef={editingWsId === group.id ? undefined : handleRef}
 					canMoveUp={canMoveUp}
 					canMoveDown={canMoveDown}
@@ -207,18 +212,18 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						: onMoveCustomWorkspace(group.id, customIndex + 1)}
 				/>
 				<Collapsible open={!isGroupCollapsed} duration="ui">
-					<div className="inno-sidebar-group-sessions relative pl-[19px]">
+					<div className="inno-sidebar-group-sessions relative pl-[20px]">
 						{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
-						{group.section === "projects" && group.sessions.length > visibleCount ? (
-							<button
-								type="button"
-								className="pl-[7px] pr-2.5 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-								onClick={() => onShowMoreGroupSessions(group.id, Math.min(group.sessions.length, visibleCount + SESSIONS_PAGE_SIZE))}
-							>
-								{t("sidebar.showMore")}
-							</button>
-						) : null}
 					</div>
+					{group.section === "projects" && group.sessions.length > visibleCount ? (
+						<button
+							type="button"
+							className="pl-[28px] pr-2 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+							onClick={() => onShowMoreGroupSessions(group.id, Math.min(group.sessions.length, visibleCount + SESSIONS_PAGE_SIZE))}
+						>
+							{t("sidebar.showMore")}
+						</button>
+					) : null}
 				</Collapsible>
 			</>
 		);
@@ -287,20 +292,20 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const projectSection = (
 		<section aria-label={t("sidebar.projects")}>
-			<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
 				<button
 					type="button"
-					className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+					className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
 					aria-expanded={!projectSectionCollapsed}
 					onClick={onToggleProjectSection}
 				>
-					<span className="text-sm">{t("sidebar.projects")}</span>
+					<span className="text-xs">{t("sidebar.projects")}</span>
 					<motion.span
 						className="inline-flex shrink-0"
 						animate={{ rotate: projectSectionCollapsed ? -90 : 0 }}
 						transition={uiTransition}
 					>
-						<ChevronDown size={14} aria-hidden="true" />
+						<ChevronDown size={13} aria-hidden="true" />
 					</motion.span>
 				</button>
 				<div className="flex shrink-0 items-center gap-0.5">
@@ -311,12 +316,12 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 			<Collapsible open={!projectSectionCollapsed} duration="modal">
 				{projectGroupsSortable ? (
 					<DragDropProvider sensors={panelDragSensors} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, projectGroups, false)}>
-						<div className="mt-0.5 flex flex-col">
+						<div className="mt-0.5 flex flex-col gap-0.5">
 							{projectGroups.map((group, index) => renderWorkspaceGroup(group, false, "mt-0", false, index))}
 						</div>
 					</DragDropProvider>
 				) : (
-					<div className="mt-0.5 flex flex-col">
+					<div className="mt-0.5 flex flex-col gap-0.5">
 						{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0", false))}
 					</div>
 				)}
@@ -330,32 +335,32 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 				{([
 					pinnedGroups.length > 0 ? (
 						<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-							<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
 								<button
 									type="button"
-									className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
 									aria-expanded={!pinnedSectionCollapsed}
 									onClick={onTogglePinnedSection}
 								>
-									<span className="text-sm">{t("sidebar.pinnedProjects")}</span>
+									<span className="text-xs">{t("sidebar.pinnedProjects")}</span>
 									<motion.span
 										className="inline-flex shrink-0"
 										animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
 										transition={uiTransition}
 									>
-										<ChevronDown size={14} aria-hidden="true" />
+										<ChevronDown size={13} aria-hidden="true" />
 									</motion.span>
 								</button>
 							</div>
 							<Collapsible open={!pinnedSectionCollapsed} duration="modal">
 								{pinnedGroupsSortable ? (
-									<DragDropProvider sensors={panelDragSensors} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, pinnedGroups, true)}>
-										<div className="mt-0.5 flex flex-col">
+									<DragDropProvider sensors={panelDragSensors} onDragStart={onBeginPinnedWorkspaceDrag} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, pinnedGroups, true)}>
+										<div className="mt-0.5 flex flex-col gap-0.5">
 											{pinnedGroups.map((group, index) => renderWorkspaceGroup(group, true, "mt-0", false, index))}
 										</div>
 									</DragDropProvider>
 								) : (
-									<div className="mt-0.5 flex flex-col">
+									<div className="mt-0.5 flex flex-col gap-0.5">
 										{pinnedGroups.map((group) => renderWorkspaceGroup(group, true, "mt-0", false))}
 									</div>
 								)}
@@ -364,24 +369,24 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					) : null,
 					<Fragment key="projects">{projectSection}</Fragment>,
 					<section key="recent" aria-label={t("sidebar.recent")}>
-						<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
+						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
 							{recentSessions.length > 0 ? (
 								<button
 									type="button"
-									className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
 									aria-expanded={!recentSectionCollapsed}
 									onClick={onToggleRecentSection}
 								>
-									<span className="text-sm">{t("sidebar.recent")}</span>
+									<span className="text-xs">{t("sidebar.recent")}</span>
 									<motion.span
 										className="inline-flex shrink-0"
 										animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
 										transition={uiTransition}
 									>
-										<ChevronDown size={14} aria-hidden="true" />
+										<ChevronDown size={13} aria-hidden="true" />
 									</motion.span>
 								</button>
-							) : <span>{t("sidebar.recent")}</span>}
+							) : <span className="text-xs">{t("sidebar.recent")}</span>}
 							<IconButton
 								size="xs"
 								title={t("sidebar.newTemporaryChat")}
@@ -406,10 +411,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					</section>,
 					groups.some((group) => group.section === "channels") ? (
 						<section key="channels" aria-label={t("sidebar.channels")}>
-							<div className="inno-sidebar-section-header flex h-8 min-h-8 items-center justify-between pl-1.5 pr-0 text-sm font-medium text-[var(--inno-text-muted)]">
-								<span className="text-sm">{t("sidebar.channels")}</span>
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+								<span className="text-xs">{t("sidebar.channels")}</span>
 							</div>
-							<div className="mt-0.5">
+							<div className="mt-0.5 flex flex-col gap-0.5">
 								{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
 							</div>
 						</section>
@@ -426,7 +431,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 							{index > 0 ? (
 								<div
 									aria-hidden="true"
-									className="mx-[11px] my-1.5 h-px bg-[var(--inno-border)]"
+									className="mx-1.5 my-2 h-px bg-[var(--inno-border)]/70"
 								/>
 							) : null}
 							{section}

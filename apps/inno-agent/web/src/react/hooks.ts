@@ -72,6 +72,16 @@ function flushPendingResizeCallbacks(): void {
 	for (const cb of batch) cb();
 }
 
+/** True while a splitter drag or native window resize is actively running. */
+export function isLiveLayoutResizing(): boolean {
+	if (typeof document === "undefined") return false;
+	const { body } = document;
+	return body.classList.contains("inno-ui-resizing-columns")
+		|| body.classList.contains("workspace-resizing")
+		|| body.hasAttribute("data-window-resizing")
+		|| body.hasAttribute("data-window-layout-resizing");
+}
+
 function getSharedResizeObserver(): ResizeObserver | null {
 	if (typeof ResizeObserver === "undefined") return null;
 	if (!sharedResizeObserver) {
@@ -83,11 +93,8 @@ function getSharedResizeObserver(): ResizeObserver | null {
 			}
 			if (pendingResizeCallbacks.size === 0) return;
 			// Defer marquee overflow measurements while dragging a column splitter
-			// so resizing a sidebar with many rows does not force per-frame layout.
-			const isDragging = typeof document !== "undefined"
-				&& (document.body.classList.contains("inno-ui-resizing-columns")
-					|| document.body.classList.contains("workspace-resizing"));
-			if (isDragging) {
+			// or resizing the window so live drags do not force per-frame layout.
+			if (isLiveLayoutResizing()) {
 				if (resizeFlushFrame !== null && typeof cancelAnimationFrame === "function") {
 					cancelAnimationFrame(resizeFlushFrame);
 					resizeFlushFrame = null;

@@ -94,6 +94,7 @@
 }
 
 .inno-sidebar-user-menu {
+	z-index: 100;
 	width: min(244px, calc(100vw - 16px));
 	padding: 6px;
 }
@@ -133,7 +134,7 @@
 	overflow: hidden;
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-caption);
-	font-weight: var(--inno-font-weight-semibold);
+	font-weight: var(--inno-font-weight-medium);
 	line-height: 1.35;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -149,7 +150,7 @@
 	min-height: 36px;
 	padding: 6px 10px;
 	font-size: var(--inno-font-size-caption);
-	font-weight: var(--inno-font-weight-medium);
+	font-weight: var(--inno-font-weight-regular);
 }
 
 .inno-sidebar-user-menu-option .inno-ui-menu-item-icon {
@@ -157,13 +158,28 @@
 }
 
 .inno-sidebar-user-submenu {
-	width: min(220px, calc(100vw - 16px));
+	z-index: 101;
+	width: min(228px, var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px)));
+	max-width: var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px));
 	padding: 6px;
 }
 
 .inno-sidebar-user-sub-options {
+	z-index: 102;
 	min-width: 156px;
+	max-width: var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px));
 	padding: 6px;
+	box-shadow: var(--inno-shadow-medium, var(--inno-shadow-soft));
+}
+
+@media (max-width: 580px) {
+	.inno-sidebar-user-menu {
+		width: min(196px, calc(100vw - 16px));
+	}
+
+	.inno-sidebar-user-submenu {
+		width: min(204px, var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px)));
+	}
 }
 
 .inno-workspace-sort-menu {
@@ -712,6 +728,7 @@
 .inno-sidebar-scope {
 	--inno-ui-font-size: 14.5px;
 	--inno-sidebar-badge-font-size: 9.5px;
+	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
 	--inno-font-size-2xs: 10.5px;
 	--inno-font-size-micro: 11.5px;
 	--inno-font-size-body-xs: 12.5px;
@@ -762,7 +779,7 @@
 }
 
 .inno-sidebar-scope .inno-sidebar-workspace-title--collapsed {
-	color: color-mix(in srgb, var(--inno-text-subtle) 70%, var(--inno-sidebar-bg));
+	color: color-mix(in srgb, var(--inno-text-subtle) 82%, var(--inno-sidebar-bg));
 }
 
 .inno-sidebar-scope .inno-sidebar-workspace-header {
@@ -770,15 +787,16 @@
 }
 
 .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
-	height: 33px;
-	min-height: 33px;
+	height: 34px;
+	min-height: 34px;
 }
 
 /* Compact ("高效") sidebar density: uses the exact 14px baseline tokens
-   (12 / 10 / 9px) while tightening every row tier proportionally (28 / 32 / 40px). */
+   (12 / 10 / 9px) while tightening every row tier proportionally (28 / 31 / 40px). */
 :root[data-ui-scale="compact"] .inno-sidebar-scope {
 	--inno-ui-font-size: 14px;
 	--inno-sidebar-badge-font-size: 9px;
+	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
 	--inno-font-size-2xs: 10px;
 	--inno-font-size-micro: 11px;
 	--inno-font-size-body-xs: 12px;
@@ -788,8 +806,8 @@
 }
 
 :root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header {
-	height: 28px;
-	min-height: 28px;
+	height: 26px;
+	min-height: 26px;
 }
 
 :root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header {
@@ -797,8 +815,8 @@
 }
 
 :root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
-	height: 30px;
-	min-height: 30px;
+	height: 31px;
+	min-height: 31px;
 }
 
 :root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-nav-button {
@@ -867,6 +885,11 @@
 }
 
 
+.inno-sidebar-workspace-title {
+	font-size: var(--inno-sidebar-workspace-font-size);
+	line-height: 1.3;
+}
+
 .inno-sidebar-title {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.25;
@@ -877,8 +900,8 @@
 }
 
 .inno-sidebar-title-fade {
-	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
-	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.72) calc(100% - 5px), transparent 100%);
+	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.72) calc(100% - 5px), transparent 100%);
 }
 
 .inno-sidebar-title-fade--marquee {

@@ -13,11 +13,8 @@
 ## 安装
 
 ```bash
-# 后端依赖
+# 安装依赖（在仓库根目录通过 npm workspaces 统一安装）
 npm install
-
-# 前端依赖
-cd web && npm install && cd ..
 ```
 
 ## 启动

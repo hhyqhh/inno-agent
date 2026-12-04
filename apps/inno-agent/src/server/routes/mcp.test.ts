@@ -89,4 +89,20 @@ describe("MCP routes", () => {
 		await handleMcpRoutes(makeReq(), rDel.res, "DELETE", "/api/mcp/servers/missing", ctx);
 		expect(rDel.getStatus()).toBe(404);
 	});
+
+	it("serializes concurrent server upserts without losing entries", async () => {
+		const ctx = {
+			paths,
+			configStore: createMemoryConfigStore({ providers: {}, mcp: { enabled: true } } as InnoConfig),
+			scheduleSkillsReload: vi.fn(),
+		};
+		await Promise.all([
+			handleMcpRoutes(makeReq({ command: "npx", args: ["-y", "@a/mcp"] }), makeRes().res, "PUT", "/api/mcp/servers/alpha", ctx),
+			handleMcpRoutes(makeReq({ command: "npx", args: ["-y", "@b/mcp"] }), makeRes().res, "PUT", "/api/mcp/servers/beta", ctx),
+		]);
+		const overviewRes = makeRes();
+		await handleMcpRoutes(makeReq(), overviewRes.res, "GET", "/api/mcp", ctx);
+		const names = overviewRes.getJson().servers.map((s: { name: string }) => s.name).sort();
+		expect(names).toEqual(["alpha", "beta"]);
+	});
 });

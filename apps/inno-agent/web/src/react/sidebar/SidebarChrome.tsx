@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowUpCircle,
@@ -60,10 +60,95 @@ export function NavItem({
 	);
 }
 
+const NARROW_MENU_MAX_WIDTH = 580;
+const SUBMENU_OPEN_DELAY_MS = 90;
+
+/**
+ * Adds a short hover open delay so fast pointer sweeps across a trigger do not
+ * pop open a submenu, while letting Radix's built-in pointer grace handle closing
+ * immediately when another sibling item is targeted (preventing dual highlights).
+ */
+function DelayedDropdownMenuSub({
+	rootOpen,
+	children,
+}: {
+	rootOpen: boolean;
+	children: (handlers: {
+		onPointerEnter: () => void;
+		onPointerLeave: () => void;
+		onKeyDown: () => void;
+	}) => ReactNode;
+}) {
+	const [subOpen, setSubOpen] = useState(false);
+	const openTimerRef = useRef<number | null>(null);
+	const keyboardIntentRef = useRef(false);
+
+	function clearOpenTimer() {
+		if (openTimerRef.current !== null) {
+			window.clearTimeout(openTimerRef.current);
+			openTimerRef.current = null;
+		}
+	}
+
+	useEffect(() => {
+		if (!rootOpen) {
+			clearOpenTimer();
+			setSubOpen(false);
+		}
+	}, [rootOpen]);
+
+	useEffect(() => () => clearOpenTimer(), []);
+
+	function handleOpenChange(nextOpen: boolean) {
+		clearOpenTimer();
+		if (nextOpen) {
+			if (keyboardIntentRef.current) {
+				keyboardIntentRef.current = false;
+				setSubOpen(true);
+				return;
+			}
+			openTimerRef.current = window.setTimeout(() => {
+				openTimerRef.current = null;
+				setSubOpen(true);
+			}, SUBMENU_OPEN_DELAY_MS);
+			return;
+		}
+		keyboardIntentRef.current = false;
+		setSubOpen(false);
+	}
+
+	return (
+		<DropdownMenuSub open={subOpen} onOpenChange={handleOpenChange}>
+			{children({
+				onPointerEnter: () => {
+					keyboardIntentRef.current = false;
+				},
+				onPointerLeave: () => {
+					clearOpenTimer();
+				},
+				onKeyDown: () => {
+					keyboardIntentRef.current = true;
+				},
+			})}
+		</DropdownMenuSub>
+	);
+}
+
 export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const [isNarrowViewport, setIsNarrowViewport] = useState(
+		() => typeof window !== "undefined" && window.innerWidth <= NARROW_MENU_MAX_WIDTH,
+	);
 	const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+
+	useEffect(() => {
+		if (!open || typeof window === "undefined") return;
+		const updateViewport = () => setIsNarrowViewport(window.innerWidth <= NARROW_MENU_MAX_WIDTH);
+		updateViewport();
+		window.addEventListener("resize", updateViewport);
+		return () => window.removeEventListener("resize", updateViewport);
+	}, [open]);
 	const theme = useStoreSnapshot(themeStore, () => themeStore.preference);
 	const uiState = useStoreSnapshot(settingsStore, () => ({
 		uiScale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
@@ -72,6 +157,54 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 	}));
 
 	const currentLanguage = i18n.language === "en" ? "en" : "zh-CN";
+
+	const preferenceSections = [
+		{
+			id: "language" as const,
+			icon: <Globe size={15} />,
+			label: t("nav.language"),
+			value: t(`settings.languageOptions.${currentLanguage}`),
+			radioValue: currentLanguage,
+			onValueChange: (value: string) => setLocale(value as "zh-CN" | "en"),
+			options: (["zh-CN", "en"] as const).map((lng) => ({
+				value: lng,
+				label: t(`settings.languageOptions.${lng}`),
+				icon: undefined as ReactNode,
+				disabled: false,
+			})),
+		},
+		{
+			id: "theme" as const,
+			icon: <Palette size={15} />,
+			label: t("nav.theme"),
+			value: t(`settings.themeOptions.${theme}`),
+			radioValue: theme,
+			onValueChange: (value: string) => void themeStore.save(value as "light" | "dark" | "system"),
+			options: (["light", "dark", "system"] as const).map((id) => ({
+				value: id,
+				label: t(`settings.themeOptions.${id}`),
+				icon: id === "system" ? <Monitor size={14} /> : id === "light" ? <Sun size={14} /> : <Moon size={14} />,
+				disabled: false,
+			})),
+		},
+		{
+			id: "scale" as const,
+			icon: <Maximize2 size={15} />,
+			label: t("settings.uiScale.title"),
+			value: t(`settings.uiScale.options.${uiState.uiScale}`),
+			radioValue: uiState.uiScale,
+			onValueChange: (value: string) => {
+				if (value !== "comfortable" && value !== "compact") return;
+				void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
+			},
+			options: (["comfortable", "compact"] as const).map((scale) => ({
+				value: scale,
+				label: t(`settings.uiScale.options.${scale}`),
+				icon: undefined as ReactNode,
+				disabled: uiState.isSavingUiScale,
+			})),
+		},
+	];
 
 	async function handleCheckUpdates() {
 		if (isCheckingUpdate) return;
@@ -174,7 +307,15 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 	}
 
 	return (
-		<DropdownMenu open={open} onOpenChange={setOpen}>
+		<DropdownMenu
+			open={open}
+			onOpenChange={(nextOpen) => {
+				setOpen(nextOpen);
+				if (nextOpen && typeof window !== "undefined") {
+					setIsNarrowViewport(window.innerWidth <= NARROW_MENU_MAX_WIDTH);
+				}
+			}}
+		>
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="ghost"
@@ -198,86 +339,62 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					</div>
 				</div>
 				<DropdownMenuSeparator />
-				<DropdownMenuSub>
-					<DropdownMenuSubItem
-						icon={<Palette size={15} />}
-						label={t("nav.preferences")}
-						className="inno-sidebar-user-menu-option"
-					/>
-					<DropdownMenuSubContent className="inno-sidebar-user-submenu" sideOffset={8} alignOffset={-4}>
-						<DropdownMenuSub>
-							<DropdownMenuSubItem
-								icon={<Globe size={15} />}
-								label={t("nav.language")}
-								value={t(`settings.languageOptions.${currentLanguage}`)}
-								className="inno-sidebar-user-menu-option"
-							/>
-							<DropdownMenuSubContent className="inno-sidebar-user-sub-options" sideOffset={8} alignOffset={-4}>
-								<DropdownMenuRadioGroup value={currentLanguage} onValueChange={(value) => setLocale(value as "zh-CN" | "en")}>
-									{(["zh-CN", "en"] as const).map((lng) => (
-										<DropdownMenuOptionItem
-											key={lng}
-											value={lng}
-											label={t(`settings.languageOptions.${lng}`)}
-											className="inno-sidebar-user-menu-option"
-											onSelect={(event) => event.preventDefault()}
-										/>
-									))}
-								</DropdownMenuRadioGroup>
-							</DropdownMenuSubContent>
-						</DropdownMenuSub>
-						<DropdownMenuSub>
+				<DelayedDropdownMenuSub rootOpen={open}>
+					{({ onPointerEnter, onPointerLeave, onKeyDown }) => (
+						<>
 							<DropdownMenuSubItem
 								icon={<Palette size={15} />}
-								label={t("nav.theme")}
-								value={t(`settings.themeOptions.${theme}`)}
+								label={t("nav.preferences")}
 								className="inno-sidebar-user-menu-option"
+								onPointerEnter={onPointerEnter}
+								onPointerLeave={onPointerLeave}
+								onKeyDown={onKeyDown}
 							/>
-							<DropdownMenuSubContent className="inno-sidebar-user-sub-options" sideOffset={8} alignOffset={-4}>
-								<DropdownMenuRadioGroup value={theme} onValueChange={(value) => void themeStore.save(value as "light" | "dark" | "system")}>
-									{(["light", "dark", "system"] as const).map((id) => (
-										<DropdownMenuOptionItem
-											key={id}
-											value={id}
-											icon={id === "system" ? <Monitor size={14} /> : id === "light" ? <Sun size={14} /> : <Moon size={14} />}
-											label={t(`settings.themeOptions.${id}`)}
-											className="inno-sidebar-user-menu-option"
-											onSelect={(event) => event.preventDefault()}
-										/>
-									))}
-								</DropdownMenuRadioGroup>
+							<DropdownMenuSubContent
+								className="inno-sidebar-user-submenu"
+								sideOffset={isNarrowViewport ? 4 : 8}
+								alignOffset={-4}
+							>
+								{preferenceSections.map((section) => (
+									<DelayedDropdownMenuSub key={section.id} rootOpen={open}>
+										{(subHandlers) => (
+											<>
+												<DropdownMenuSubItem
+													icon={section.icon}
+													label={section.label}
+													value={section.value}
+													className="inno-sidebar-user-menu-option"
+													onPointerEnter={subHandlers.onPointerEnter}
+													onPointerLeave={subHandlers.onPointerLeave}
+													onKeyDown={subHandlers.onKeyDown}
+												/>
+												<DropdownMenuSubContent
+													className="inno-sidebar-user-sub-options"
+													sideOffset={isNarrowViewport ? 4 : 8}
+													alignOffset={-4}
+												>
+													<DropdownMenuRadioGroup value={section.radioValue} onValueChange={section.onValueChange}>
+														{section.options.map((opt) => (
+															<DropdownMenuOptionItem
+																key={opt.value}
+																value={opt.value}
+																icon={opt.icon}
+																disabled={opt.disabled}
+																label={opt.label}
+																className="inno-sidebar-user-menu-option"
+																onSelect={(event) => event.preventDefault()}
+															/>
+														))}
+													</DropdownMenuRadioGroup>
+												</DropdownMenuSubContent>
+											</>
+										)}
+									</DelayedDropdownMenuSub>
+								))}
 							</DropdownMenuSubContent>
-						</DropdownMenuSub>
-						<DropdownMenuSub>
-							<DropdownMenuSubItem
-								icon={<Maximize2 size={15} />}
-								label={t("settings.uiScale.title")}
-								value={t(`settings.uiScale.options.${uiState.uiScale}`)}
-								className="inno-sidebar-user-menu-option"
-							/>
-							<DropdownMenuSubContent className="inno-sidebar-user-sub-options" sideOffset={8} alignOffset={-4}>
-								<DropdownMenuRadioGroup
-									value={uiState.uiScale}
-									onValueChange={(value) => {
-										if (value !== "comfortable" && value !== "compact") return;
-										void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
-									}}
-								>
-									{(["comfortable", "compact"] as const).map((scale) => (
-										<DropdownMenuOptionItem
-											key={scale}
-											value={scale}
-											disabled={uiState.isSavingUiScale}
-											label={t(`settings.uiScale.options.${scale}`)}
-											className="inno-sidebar-user-menu-option"
-											onSelect={(event) => event.preventDefault()}
-										/>
-									))}
-								</DropdownMenuRadioGroup>
-							</DropdownMenuSubContent>
-						</DropdownMenuSub>
-					</DropdownMenuSubContent>
-				</DropdownMenuSub>
+						</>
+					)}
+				</DelayedDropdownMenuSub>
 				<DropdownMenuActionItem
 					icon={<SettingsIcon size={15} />}
 					label={t("nav.settings")}

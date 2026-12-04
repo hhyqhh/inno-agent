@@ -142,7 +142,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		page: appStore.page,
 		sidebarWidth: appStore.sidebarWidth,
 		workspaceMode: appStore.workspaceMode,
-		workspaceWidth: appStore.workspaceWidth,
 	}));
 	const { page } = layout;
 
@@ -218,9 +217,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		|| notebookOverlayOpen
 		|| page !== "notebook"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
-	const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
-		? getEffectiveWorkspaceWidth(layout.workspaceWidth, layout.workspaceMode) : 0;
-	const maximumChatSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, occupiedWorkspaceWidth, chatPanelPreview);
+	const getMaximumChatSidebarWidth = useCallback(() => {
+		const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
+			? getEffectiveWorkspaceWidth(appStore.workspaceWidth, layout.workspaceMode) : 0;
+		return getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, occupiedWorkspaceWidth, chatPanelPreview);
+	}, [chatPanelPreview, layout.workspaceMode, page]);
 	const maximumNotebookSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, notebookPanelPreview);
 
 	const openChatPreview = useCallback(() => {
@@ -636,7 +637,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			{chatContent ? (
 				<DesktopWorkbench
 					mode={layout.workspaceMode}
-					workspaceWidth={layout.workspaceWidth}
 					conversationActive={wsActive.activeSurface === "conversation" && Boolean(state.currentSessionId) && !state.isWelcome}
 					chatContent={chatContent}
 					workspaceContent={workspaceContent}
@@ -728,7 +728,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				) : null}
 				<div
 					ref={sessionListScrollRef}
-					className="h-full overflow-y-auto pl-[5px] pr-1 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
+					className="h-full overflow-y-auto pl-1.5 pr-2 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
 					onScroll={(event) => setSessionListScrolled(event.currentTarget.scrollTop > 0)}
 				>
 					<WorkspaceGroupList
@@ -756,6 +756,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						workspaceSort={groupState.workspaceSort}
 						sortMenuOpen={groupState.sortMenuOpen}
 						isCustomSorting={groupState.isCustomSorting}
+						isDraggingPinned={groupState.isDraggingPinned}
 						customOrderDraft={groupState.customOrderDraft}
 						pinnedWorkspaceIds={groupState.pinnedWorkspaceIds}
 						editingWsId={editingWsId}
@@ -772,6 +773,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						onDeleteWorkspace={handleDeleteWorkspace}
 						onMovePinnedWorkspace={groupState.movePinnedWorkspace}
 						onMoveCustomWorkspace={groupState.moveCustomWorkspace}
+						onBeginPinnedWorkspaceDrag={groupState.beginPinnedWorkspaceDrag}
 						onFinishWorkspaceGroupDrag={groupState.finishWorkspaceGroupDrag}
 						onShowMoreGroupSessions={(groupId, nextCount) => groupState.setVisibleSessionCounts((current) => ({ ...current, [groupId]: nextCount }))}
 						onTogglePinnedSection={() => groupState.setPinnedSectionCollapsed((value) => !value)}
@@ -849,7 +851,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						<ResizeHandle
 							value={layout.sidebarWidth}
 							min={DESKTOP_SIDEBAR_MIN_WIDTH}
-							max={maximumChatSidebarWidth}
+							max={getMaximumChatSidebarWidth}
 							onValueChange={previewSidebarWidth}
 							onValueCommit={commitSidebarWidth}
 							onResizeStart={startSidebarResize}

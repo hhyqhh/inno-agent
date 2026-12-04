@@ -9,15 +9,15 @@ export const SERVER_READY_TIMEOUT_MS = 30_000;
 export const SERVER_QUIT_FORCE_KILL_MS = 4_500;
 
 /**
- * Probe a port using the same wildcard bind as the HTTP server. The probe is
- * closed before returning; the server child receives the selected port and
- * owns the real listener.
+ * Probe a port using the same loopback bind (`127.0.0.1`) as the HTTP server.
+ * The probe is closed before returning; the server child receives the selected
+ * port and owns the real listener.
  */
 export function probePort(port) {
   return new Promise((resolve, reject) => {
     const probe = createNetServer();
     probe.once("error", reject);
-    probe.listen(port, () => {
+    probe.listen(port, "127.0.0.1", () => {
       const address = probe.address();
       const selectedPort = address && typeof address === "object" ? address.port : port;
       probe.close((error) => {
@@ -122,7 +122,7 @@ export function createServerProcessManager({
     envTarget.INNO_WORKSPACE_DIR = workspaceDir;
     envTarget.INNO_PORT = String(serverPort);
 
-    serverProcess = spawnImpl(execPath, [serverScript, "--server", "--port", String(serverPort)], {
+    serverProcess = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
       // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
       // capabilities like computer-use (see plugins.computerUse in config.ts).
       // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and

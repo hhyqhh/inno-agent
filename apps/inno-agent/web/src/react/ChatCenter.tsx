@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
 import { chatStore } from "../stores/chat-store.js";
@@ -43,7 +43,7 @@ interface ChatCenterProps {
 
 const SMART_FILE_PREVIEW_WIDTH = 560;
 
-export function ChatCenter({
+export const ChatCenter = memo(function ChatCenter({
 	onPreviewFile,
 	desktopHeaderHost,
 	terminalControl,
@@ -91,13 +91,12 @@ export function ChatCenter({
 	const appLayout = useStoreSnapshot(appStore, () => ({
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		workspaceMode: appStore.workspaceMode,
-		workspaceWidth: appStore.workspaceWidth,
 	}));
 
 	const [layoutShiftKey, setLayoutShiftKey] = useState(0);
 	useEffect(() => {
 		setLayoutShiftKey((value) => value + 1);
-	}, [appLayout]);
+	}, [appLayout.sidebarCollapsed, appLayout.workspaceMode]);
 
 	const isWelcome = sessions.isWelcome;
 	useEffect(() => {
@@ -421,4 +420,4 @@ export function ChatCenter({
 			/>
 		</>
 	);
-}
+});

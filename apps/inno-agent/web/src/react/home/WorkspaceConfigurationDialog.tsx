@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronDown, Download, Folder, FolderPlus, Lock, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Folder, FolderPlus, Lock, Plus, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ApiError } from "../../api/client.js";
 import { generateWorkspaceDraft, type WorkspaceMeta } from "../../api/workspaces.js";
 import { listSkillLibrary, listSkills } from "../../api/skills.js";
+import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import type { SkillInfo } from "../../types/skills.js";
 import { skillsStore } from "../../stores/skills-store.js";
 import { workspacesStore } from "../../stores/workspaces-store.js";
+import { SkillBadge } from "../skills/SkillGlyph.js";
 import { WorkingLogo } from "../ui/index.js";
 import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner, Textarea, Tooltip, useScrollEdgeFade } from "../ui/index.js";
 
@@ -26,7 +28,9 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	onClose: () => void;
 	onSaved: (workspace: WorkspaceMeta, pin: boolean) => void;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
+	const language = i18n?.language ?? "zh-CN";
+	const displayCopies = skillsStore.displayCopies ?? {};
 	const reduceMotion = useReducedMotion();
 	const [page, setPage] = useState<Page>(workspace ? "manual" : "describe");
 	const [description, setDescription] = useState("");
@@ -104,7 +108,10 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 		if (activeFilter === "ready" && skill.status === "library") return false;
 		if (activeFilter === "library" && skill.status !== "library") return false;
 		if (query.trim()) {
-			return `${skill.name} ${skill.category ?? ""} ${skill.description}`.toLowerCase().includes(query.trim().toLowerCase());
+			const displayCopy = displayCopies[skill.name];
+			const friendlyName = getFriendlySkillName(skill.name, language, displayCopy);
+			const friendlyDescription = getFriendlySkillDescription(skill.name, language, displayCopy);
+			return `${skill.name} ${friendlyName} ${skill.category ?? ""} ${skill.description} ${friendlyDescription}`.toLowerCase().includes(query.trim().toLowerCase());
 		}
 		return true;
 	}).sort((a, b) => {
@@ -236,15 +243,15 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 						</p>
 					</div>
 				</div>
-				<div className="inno-ws-dialog-header-actions">
-					{!workspace && (page === "manual" || page === "describe") ? (
+				{!workspace && (page === "manual" || page === "describe") ? (
+					<div className="inno-ws-dialog-mode-switch">
 						<SegmentedControl<Page> shape="pill" size="compact" value={page} ariaLabel={t("home.configurationMode")} onValueChange={(next) => { setError(""); setPage(next); }} items={[
 							{ value: "describe", label: t("home.describe") },
 							{ value: "manual", label: t("home.manual") },
 						]} />
-					) : null}
-					<IconButton shape="pill" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
-				</div>
+					</div>
+				) : null}
+				<IconButton className="inno-ws-dialog-close" shape="pill" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
 			</header>
 			<form className="inno-home-dialog-form" onSubmit={(event) => {
 				event.preventDefault();
@@ -343,11 +350,11 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 										</div>
 										<div className="inno-ws-section-actions">
 											{workspace ? (
-												<Button variant={showInlineAi ? "primary" : "ghost"} size="xs" aria-pressed={showInlineAi} disabled={busy} onClick={() => setShowInlineAi((prev) => !prev)}>
+												<Button variant={showInlineAi ? "primary" : "ghost"} size="xs" shape="pill" aria-pressed={showInlineAi} disabled={busy} onClick={() => setShowInlineAi((prev) => !prev)}>
 													<Sparkles size={13} />{t("home.aiRecommendSkills")}
 												</Button>
 											) : null}
-											<Button variant="secondary" size="xs" aria-expanded={showSkills} onClick={() => {
+											<Button variant="secondary" size="xs" shape="pill" aria-expanded={showSkills} onClick={() => {
 												const next = !showSkills;
 												setShowSkills(next);
 												if (next && activeFilter === "recommended" && !hasRecommendations) setSkillFilter("all");
@@ -378,9 +385,9 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 													}}
 												/>
 												{inlineAiLoading ? (
-													<Button variant="secondary" size="xs" onClick={stopGeneration}>{t("common.cancel")}</Button>
+													<Button variant="secondary" size="xs" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
 												) : (
-													<Button variant="primary" size="xs" disabled={!inlineAiPrompt.trim()} onClick={() => void runDraftRequest(inlineAiPrompt, true)}>
+													<Button variant="primary" size="xs" shape="pill" disabled={!inlineAiPrompt.trim()} onClick={() => void runDraftRequest(inlineAiPrompt, true)}>
 														<Sparkles size={13} />{t("home.aiRecommendAction")}
 													</Button>
 												)}
@@ -430,7 +437,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 										<div className="inno-ws-empty-skills text-xs">
 											<span>{t("home.noSkillsSelected")}</span>
 											{!showSkills ? (
-												<Button variant="ghost" size="xs" onClick={() => setShowSkills(true)}>
+												<Button variant="ghost" size="xs" shape="pill" onClick={() => setShowSkills(true)}>
 													{t("home.selectSkillsAction")}
 												</Button>
 											) : null}
@@ -504,21 +511,25 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 													const isChecked = skillNames.includes(skill.name);
 													const isDisabled = skill.status === "disabled" && !isChecked;
 
+													const displayCopy = displayCopies[skill.name];
+													const friendlyName = getFriendlySkillName(skill.name, language, displayCopy);
+													const friendlyDescription = getFriendlySkillDescription(skill.name, language, displayCopy) || skill.description;
+
 													const rowMain = (
 														<div className="inno-ws-skill-row-main">
 															<div className="inno-ws-skill-row-top">
-																<span className="inno-ws-skill-name text-sm">{skill.name}</span>
+																<span className="inno-ws-skill-name text-sm" title={skill.name}>{friendlyName}</span>
 																{skill.category ? <span className="inno-ws-badge text-xs">{skill.category}</span> : null}
 																{skill.status !== "library" && badge ? (
 																	<span className={`inno-ws-badge text-xs${isRecommended ? " inno-ws-badge--accent" : ""}`}>{badge}</span>
 																) : null}
 																{skill.status === "disabled" ? <span className="inno-ws-badge text-xs">{t("common.disabled")}</span> : null}
 															</div>
-															{skill.description ? <p className="inno-ws-skill-desc text-xs">{skill.description}</p> : null}
+															{friendlyDescription ? <p className="inno-ws-skill-desc text-xs">{friendlyDescription}</p> : null}
 														</div>
 													);
-													const rowMainWithTooltip = skill.description ? (
-														<Tooltip label={skill.name} description={skill.description} side="top" align="start" tier="info" contentClassName="inno-ws-skill-tooltip">
+													const rowMainWithTooltip = friendlyDescription ? (
+														<Tooltip label={friendlyName === skill.name ? skill.name : `${friendlyName} (${skill.name})`} description={friendlyDescription} side="top" align="start" tier="info" contentClassName="inno-ws-skill-tooltip">
 															{rowMain}
 														</Tooltip>
 													) : rowMain;
@@ -526,17 +537,19 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 													if (skill.status === "library") {
 														return (
 															<div className="inno-ws-skill-row" key={skill.name}>
-																<span className="inno-ws-skill-row-icon" aria-hidden="true"><Download size={14} /></span>
+																<SkillBadge name={skill.name} category={skill.category} size="sm" />
 																{rowMainWithTooltip}
 																{badge ? <span className={`inno-ws-badge text-xs${isRecommended ? " inno-ws-badge--accent" : ""}`}>{badge}</span> : null}
 																<Button
 																	variant="secondary"
 																	size="xs"
+																	shape="pill"
+																	className="whitespace-nowrap shrink-0"
 																	disabled={Boolean(importing)}
 																	aria-label={t("home.importSkill", { name: skill.name })}
 																	onClick={() => void importSkill(skill)}
 																>
-																	{importing === skill.name ? <Spinner size={12} /> : <Download size={12} />}
+																	{importing === skill.name ? <Spinner size={12} /> : <Plus size={13} />}
 																	{t(importing === skill.name ? "home.importingAction" : "home.importAction")}
 																</Button>
 															</div>
@@ -598,7 +611,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 				<footer className="inno-home-dialog-footer inno-ws-dialog-footer">
 					<div className="inno-ws-dialog-footer-left">
 						{page === "review" ? (
-							<Button variant="ghost" size="sm" disabled={busy} onClick={() => setPage("describe")}>
+							<Button variant="ghost" size="sm" shape="pill" disabled={busy} onClick={() => setPage("describe")}>
 								<ArrowLeft size={14} />{t("home.reviseDescription")}
 							</Button>
 						) : null}

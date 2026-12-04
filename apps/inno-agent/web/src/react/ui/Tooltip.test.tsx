@@ -48,11 +48,11 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 				/>
 			);
 		}
-		const { container, unmount } = rawRender(<TooltipProvider delayDuration={350} skipDelayDuration={120}><Probe /></TooltipProvider>);
+		const { container, unmount } = rawRender(<TooltipProvider delayDuration={220} skipDelayDuration={0}><Probe /></TooltipProvider>);
 		const prod = container.firstElementChild as HTMLElement;
-		expect(prod.dataset.action).toBe("350");
-		expect(prod.dataset.info).toBe("550");
-		expect(prod.dataset.passive).toBe("700");
+		expect(prod.dataset.action).toBe("220");
+		expect(prod.dataset.info).toBe("380");
+		expect(prod.dataset.passive).toBe("520");
 		expect(prod.dataset.override).toBe("120");
 		unmount();
 
@@ -95,5 +95,31 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 		fireEvent.pointerMove(trigger, { clientX: 10, clientY: 12 });
 		fireEvent.pointerMove(trigger, { clientX: 18, clientY: 20 });
 		expect(rectSpy).not.toHaveBeenCalled();
+	});
+
+	it("dismisses uncontrolled tooltips on resize and ignores opens while layout resizing", async () => {
+		render(
+			<Tooltip label="Settings">
+				<button type="button">Settings</button>
+			</Tooltip>,
+		);
+		const trigger = screen.getByRole("button", { name: "Settings" });
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => trigger.focus());
+		expect(await screen.findByRole("tooltip")).toBeTruthy();
+
+		act(() => {
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(screen.queryByRole("tooltip")).toBeNull();
+
+		act(() => trigger.blur());
+		document.body.setAttribute("data-window-layout-resizing", "");
+		try {
+			act(() => trigger.focus());
+			expect(screen.queryByRole("tooltip")).toBeNull();
+		} finally {
+			document.body.removeAttribute("data-window-layout-resizing");
+		}
 	});
 });

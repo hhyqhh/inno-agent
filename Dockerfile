@@ -47,6 +47,7 @@ ENV NODE_ENV=production \
     INNO_DATA_DIR=/var/lib/inno-agent/data \
     INNO_SKILLS_DIR=/var/lib/inno-agent/skills \
     INNO_WORKSPACE_DIR=/srv/inno-workspace \
+    INNO_HOST=0.0.0.0 \
     INNO_PORT=3000
 
 # Copy the FULL node_modules from build stage (no pruning).

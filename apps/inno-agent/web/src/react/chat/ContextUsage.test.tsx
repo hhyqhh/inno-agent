@@ -144,21 +144,21 @@ describe("ContextUsage", () => {
 	it("delays hover hint under production TooltipProvider and cancels on leave", async () => {
 		vi.useFakeTimers();
 		rawRender(
-			<TooltipProvider delayDuration={350} skipDelayDuration={120}>
+			<TooltipProvider delayDuration={220} skipDelayDuration={0}>
 				<ContextUsage sessionId="s1" streaming={false} revision="1" />
 			</TooltipProvider>,
 		);
 		await act(async () => { await Promise.resolve(); });
 		const trigger = screen.getByRole("button", { name: /25.1%/ });
 		fireEvent.mouseEnter(trigger);
-		act(() => { vi.advanceTimersByTime(300); });
+		act(() => { vi.advanceTimersByTime(250); });
 		expect(screen.queryByRole("tooltip")).toBeNull();
 		fireEvent.mouseLeave(trigger);
-		act(() => { vi.advanceTimersByTime(400); });
+		act(() => { vi.advanceTimersByTime(300); });
 		expect(screen.queryByRole("tooltip")).toBeNull();
 
 		fireEvent.mouseEnter(trigger);
-		act(() => { vi.advanceTimersByTime(550); });
+		act(() => { vi.advanceTimersByTime(380); });
 		expect(screen.getByRole("tooltip")).toBeTruthy();
 	});
 	it("formats tokens", () => {

@@ -29,7 +29,7 @@ export async function handleMcpRoutes(
 	const { paths, configStore } = ctx;
 
 	if (method === "GET" && url === "/api/mcp") {
-		json(res, 200, getMcpOverview(configStore.get(), paths));
+		json(res, 200, await getMcpOverview(configStore.get(), paths));
 		return true;
 	}
 
@@ -38,7 +38,7 @@ export async function handleMcpRoutes(
 		const name = mcpServerPutMatch.name;
 		const body = (await readBody(req)) as McpServerEntry;
 		try {
-			upsertManagedServer(paths, name, body);
+			await upsertManagedServer(paths, name, body);
 		} catch (err) {
 			json(res, 400, { error: err instanceof Error ? err.message : "Invalid server definition" });
 			return true;
@@ -46,7 +46,7 @@ export async function handleMcpRoutes(
 		// Best-effort hot apply; if the runtime doesn't pick it up the UI
 		// tells the user to restart (same fire-and-forget pattern as skills).
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(configStore.get(), paths));
+		json(res, 200, await getMcpOverview(configStore.get(), paths));
 		return true;
 	}
 
@@ -57,23 +57,23 @@ export async function handleMcpRoutes(
 			json(res, 400, { error: "disabled must be a boolean" });
 			return true;
 		}
-		if (!setManagedServerDisabled(paths, mcpServerPatchMatch.name, body.disabled)) {
+		if (!await setManagedServerDisabled(paths, mcpServerPatchMatch.name, body.disabled)) {
 			json(res, 404, { error: "Server not found in managed config (it may come from an external config file)" });
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(configStore.get(), paths));
+		json(res, 200, await getMcpOverview(configStore.get(), paths));
 		return true;
 	}
 
 	const mcpServerDeleteMatch = matchRoute("DELETE", method, url, "/api/mcp/servers/:name");
 	if (mcpServerDeleteMatch) {
-		if (!deleteManagedServer(paths, mcpServerDeleteMatch.name)) {
+		if (!await deleteManagedServer(paths, mcpServerDeleteMatch.name)) {
 			json(res, 404, { error: "Server not found in managed config (it may come from an external config file)" });
 			return true;
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, getMcpOverview(configStore.get(), paths));
+		json(res, 200, await getMcpOverview(configStore.get(), paths));
 		return true;
 	}
 

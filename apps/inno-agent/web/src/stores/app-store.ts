@@ -18,6 +18,7 @@ interface AppStoreEvents {
 }
 
 const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "plugins", "learner", "jobs"];
+let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Legacy `?tab=` deep links that now resolve to full pages instead of right
@@ -187,7 +188,7 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setWorkspaceWidth(width: number, viewportWidth?: number) {
+	setWorkspaceWidth(width: number, viewportWidth?: number, persist = true) {
 		let nextWorkspaceWidth = Math.max(240, Math.min(920, Math.round(width)));
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = this.workspaceMode;
@@ -218,7 +219,29 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.workspaceMode = nextWorkspaceMode;
 		this.workspaceWidth = nextWorkspaceWidth;
 		if (typeof window !== "undefined") {
-			window.localStorage.setItem("inno.workspaceWidth", String(this.workspaceWidth));
+			if (workspaceWidthSaveTimer !== null) {
+				clearTimeout(workspaceWidthSaveTimer);
+				workspaceWidthSaveTimer = null;
+			}
+			const persistedWidth = String(this.workspaceWidth);
+			if (persist) {
+				try {
+					window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
+				} catch {
+					// Keep resizing usable when browser storage is unavailable.
+				}
+			} else {
+				// Window-resize clamping calls pass persist=false so shrinking never
+				// performs synchronous localStorage writes on every animation frame.
+				workspaceWidthSaveTimer = setTimeout(() => {
+					workspaceWidthSaveTimer = null;
+					try {
+						window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
+					} catch {
+						// Keep resizing usable when browser storage is unavailable.
+					}
+				}, 200);
+			}
 		}
 		this.emit("change", undefined);
 	}

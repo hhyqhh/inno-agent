@@ -278,7 +278,7 @@ inno-app-shell {
 :root:not([data-theme="dark"]) .app-layout--desktop.app-layout--notebook,
 :root:not([data-theme="dark"]) .app-layout--desktop.app-layout--chat {
 	--inno-desktop-card-border: #e5e9f0;
-	--inno-chat-bg: #ffffff;
+	--inno-chat-bg: #fdfdfe;
 }
 
 .app-layout--desktop.app-layout--notebook .inno-sidebar-scope,
@@ -781,7 +781,7 @@ inno-app-shell {
 	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
-	clip-path: inset(0 0 0 0);
+	clip-path: none;
 	visibility: visible;
 	/* Its width follows the chat shell's collapsing grid track, which uses the
 	   sidebar grid's curve; interpolating on the modal curve let the two copies
@@ -792,9 +792,8 @@ inno-app-shell {
 		visibility 0s;
 }
 
-/* Avoid keeping a full-viewport clip-path RenderSurface alive when the right
-   panel is collapsed or during live window resize; keep inset(0 0 0 0) while a
-   split preview is open so split <-> fullscreen clip-path transitions interpolate smoothly. */
+/* Keep the chat content free of a full-viewport clip-path RenderSurface in
+   collapsed and split modes; only .app-layout--workspace-full clips it. */
 .app-layout--desktop.app-layout--workspace-collapsed .inno-desktop-chat-content,
 :is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-full) .inno-desktop-chat-content {
 	clip-path: none;

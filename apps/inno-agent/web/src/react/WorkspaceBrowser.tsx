@@ -13,7 +13,7 @@ import { settingsStore } from "../stores/settings-store.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
 import { RunButton } from "./terminal/RunButton.js";
 import type { WorkspaceFileDetail, WorkspaceFileKind } from "../types/workspace.js";
-import { type ArboristNode, toArboristNodes } from "../types/workspace.js";
+import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, toArboristNodes } from "../types/workspace.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
 	ContextMenu,
@@ -1063,8 +1063,15 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 	/* --- Tree handlers --- */
 
+	// react-arborist passes "__REACT_ARBORIST_INTERNAL_ROOT__" as parentId when
+	// creating or dropping at the root level in some interactions; normalize it
+	// to "" so we never create or move files into a literal directory with that name.
+	const normalizeArboristParentId = (parentId: string | null | undefined): string => (
+		!parentId || parentId === ARBORIST_INTERNAL_ROOT_ID ? "" : parentId
+	);
+
 	const onCreate: CreateHandler<ArboristNode> = useCallback(async ({ parentId, type }) => {
-		const parentPath = parentId ?? "";
+		const parentPath = normalizeArboristParentId(parentId);
 		const isFile = type === "leaf";
 		const defaultName = isFile ? "untitled.txt" : "new-folder";
 		const itemPath = parentPath ? `${parentPath}/${defaultName}` : defaultName;
@@ -1085,7 +1092,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	}, []);
 
 	const onMove: MoveHandler<ArboristNode> = useCallback(async ({ dragIds, parentId }) => {
-		const targetDir = parentId ?? "";
+		const targetDir = normalizeArboristParentId(parentId);
 		for (const sourceId of dragIds) {
 			await workspaceStore.moveItem(sourceId, targetDir);
 		}

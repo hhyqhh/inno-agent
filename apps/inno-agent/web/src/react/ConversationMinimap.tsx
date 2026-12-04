@@ -501,7 +501,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 						: current
 							? Math.min(20, baseWidth + 1)
 							: baseWidth;
-					const tickColor = hovered || current ? "var(--inno-accent)" : "var(--inno-border-strong)";
+					const tickColorClass = hovered || current ? "bg-[var(--inno-accent)]" : "bg-[var(--inno-border-strong)]";
 					const tickOpacity = hovered ? 1 : current ? 0.86 : 0.62;
 					return (
 						<motion.button
@@ -524,10 +524,9 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							onClick={() => jumpToTurn(turn)}
 						>
 							<motion.span
-								className="block h-[3px] w-[20px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)]"
+								className={`block h-[3px] w-[20px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)] transition-colors duration-150 ${tickColorClass}`}
 								animate={{
 									scaleX: tickWidth / 20,
-									backgroundColor: tickColor,
 									opacity: tickOpacity,
 								}}
 								transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 34, mass: 0.45 }}

@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getConfigFileRevision, loadConfig, saveConfig, updateConfigAsync } from "./config.js";
+import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync } from "./config.js";
 
 describe("config multi-process persistence", () => {
 	let dir: string;
@@ -55,5 +55,16 @@ describe("config multi-process persistence", () => {
 		if (process.platform !== "win32") {
 			expect(statSync(configPath).mode & 0o777).toBe(0o600);
 		}
+	});
+
+	it("reads optional server.host without requiring full config validation", () => {
+		const configPath = join(dir, "config.json");
+		expect(readConfiguredServerHost(configPath)).toBeUndefined();
+
+		writeFileSync(configPath, JSON.stringify({ server: { port: 3000, host: " 0.0.0.0 " } }));
+		expect(readConfiguredServerHost(configPath)).toBe("0.0.0.0");
+
+		writeFileSync(configPath, "{not-json");
+		expect(readConfiguredServerHost(configPath)).toBeUndefined();
 	});
 });

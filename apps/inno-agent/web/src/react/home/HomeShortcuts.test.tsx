@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { homeShortcutsStore } from "../../stores/home-shortcuts-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
@@ -323,5 +323,49 @@ describe("chat welcome shortcuts", () => {
 		expect(board).toContain("min-height: 0");
 		expect(board).toContain("overflow-y: auto");
 		expect(board).toContain("padding: 2px 4px var(--inno-scroll-bottom-fade-size);");
+	});
+
+	it("defers column state re-renders while window layout resize is active", () => {
+		const observers: Array<{ callback: ResizeObserverCallback; target: HTMLElement }> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		class MockResizeObserver {
+			callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+			observe(target: Element) { observers.push({ callback: this.callback, target: target as HTMLElement }); }
+			unobserve() {}
+			disconnect() {}
+		}
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+		vi.useFakeTimers();
+		try {
+			const { container } = render(
+				<TooltipProvider>
+					<HomeShortcuts workspaces={[]} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />
+				</TooltipProvider>,
+			);
+			const board = container.querySelector<HTMLElement>(".inno-home-board")!;
+			expect(board.getAttribute("data-columns")).toBe("3");
+			Object.defineProperty(board, "clientWidth", { configurable: true, get: () => 400 });
+
+			document.body.setAttribute("data-window-layout-resizing", "");
+			act(() => {
+				for (const entry of observers) {
+					if (entry.target === board) {
+						entry.callback([{ contentRect: { width: 400 } } as ResizeObserverEntry], {} as ResizeObserver);
+					}
+				}
+			});
+			expect(board.getAttribute("data-columns")).toBe("3");
+
+			document.body.removeAttribute("data-window-layout-resizing");
+			act(() => {
+				vi.advanceTimersByTime(140);
+			});
+			expect(board.getAttribute("data-columns")).toBe("2");
+		} finally {
+			document.body.removeAttribute("data-window-layout-resizing");
+			vi.useRealTimers();
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
 	});
 });

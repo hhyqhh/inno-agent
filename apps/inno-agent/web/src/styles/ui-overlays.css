@@ -110,6 +110,13 @@
 	background: var(--inno-surface-muted);
 }
 
+/* Radix menu items manage pointer/keyboard focus via [data-highlighted].
+   Letting :hover also paint a background causes two rows to highlight at once
+   while Radix holds pointer grace on a sub-trigger. */
+.inno-ui-menu-content .inno-ui-menu-item:hover:not([data-highlighted]) {
+	background: transparent;
+}
+
 .inno-menu-option[data-highlighted]:not([data-disabled]) {
 	background: var(--inno-surface-muted);
 }
@@ -462,7 +469,7 @@
 	background: var(--inno-surface-muted);
 }
 
-/* Follow design.md: selected choices keep body text color and a neutral check
+/* Follow DESIGN.md: selected choices keep body text color and a neutral check
    indicator rather than painting a persistent accent background. */
 .inno-ui-searchable-select-option[data-selected="true"],
 .inno-ui-searchable-select-action[data-selected="true"] {

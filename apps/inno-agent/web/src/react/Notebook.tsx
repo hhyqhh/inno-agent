@@ -102,8 +102,11 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 	const mainSection = (
 		<section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
 			{/* Topbar aligned with WorkbenchPage (SkillsPanel / JobsPanel): text-base tabs, feathered bottom edge */}
-			<div className="relative z-20 flex min-h-[52px] shrink-0 items-center justify-between gap-4 bg-[var(--inno-chat-bg)] px-5">
-				<div className="flex min-w-0 items-center gap-3">
+			<div
+				data-testid="notebook-topbar"
+				className="relative z-20 @container flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-[var(--inno-chat-bg)] px-5 py-2"
+			>
+				<div className="flex max-w-full shrink-0 items-center gap-3">
 					<Tooltip
 						label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
 						side="bottom"
@@ -119,7 +122,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 						</IconButton>
 					</Tooltip>
 
-					<div role="tablist" aria-label={t("notebook.view.label")} className="flex items-center gap-6">
+					<div role="tablist" aria-label={t("notebook.view.label")} className="flex min-w-0 items-center gap-6 overflow-x-auto">
 						{tabs.map((tab) => {
 							const active = state.view === tab.value;
 							return (
@@ -144,7 +147,8 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 				{/* Right-aligned contextual actions portaled by active view (PageView / GraphView) */}
 				<div
 					ref={setHeaderActionsHost}
-					className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2.5"
+					data-testid="notebook-header-actions"
+					className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2.5 empty:hidden"
 				/>
 
 				{/* Pure soft downward feathering fade — hidden in Markdown edit mode so the editor toolbar stays crisp */}

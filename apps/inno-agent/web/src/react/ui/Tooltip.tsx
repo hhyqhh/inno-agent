@@ -1,12 +1,13 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { cloneElement, createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { isLiveLayoutResizing } from "../hooks.js";
 
 export type TooltipTier = "action" | "info" | "passive";
 
 const TOOLTIP_TIER_DELAY_MS: Record<TooltipTier, number> = {
-	action: 350,
-	info: 550,
-	passive: 700,
+	action: 220,
+	info: 380,
+	passive: 520,
 };
 
 interface TooltipConfigContextValue {
@@ -19,7 +20,7 @@ const TooltipConfigContext = createContext<TooltipConfigContextValue>({});
 export type TooltipProviderProps = ComponentPropsWithoutRef<typeof TooltipPrimitive.Provider>;
 
 /** Root provider that also shares base delay settings with tiered/custom tooltips. */
-export function TooltipProvider({ delayDuration = TOOLTIP_TIER_DELAY_MS.action, skipDelayDuration = 120, ...props }: TooltipProviderProps) {
+export function TooltipProvider({ delayDuration = TOOLTIP_TIER_DELAY_MS.action, skipDelayDuration = 0, ...props }: TooltipProviderProps) {
 	return (
 		<TooltipConfigContext.Provider value={{ baseDelayDuration: delayDuration }}>
 			<TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={skipDelayDuration} {...props} />
@@ -123,7 +124,7 @@ export interface TooltipProps {
 	align?: TooltipAlign;
 	sideOffset?: number;
 	contentClassName?: string;
-	/** Semantic sensitivity tier: action (icon controls, 350ms), info (labeled controls, 550ms), passive (dense/truncated text, 700ms). */
+	/** Semantic sensitivity tier: action (icon controls, 220ms), info (labeled controls, 380ms), passive (dense/truncated text, 520ms). */
 	tier?: TooltipTier;
 	/** Explicit delay override in ms. Prefer `tier` for consistent global pacing. */
 	delayDuration?: number;
@@ -249,15 +250,23 @@ export function Tooltip({
 		if (!open) return;
 		const dismissOnWindowBlur = () => dismissTooltip(true, undefined, undefined, triggerNodeRef.current ?? undefined);
 		window.addEventListener("blur", dismissOnWindowBlur);
+		if (controlledOpen === undefined) {
+			const dismissOnResize = () => setOpen(false);
+			window.addEventListener("resize", dismissOnResize, { passive: true });
+			return () => {
+				window.removeEventListener("blur", dismissOnWindowBlur);
+				window.removeEventListener("resize", dismissOnResize);
+			};
+		}
 		return () => window.removeEventListener("blur", dismissOnWindowBlur);
-	}, [open]);
+	}, [controlledOpen, open]);
 
 	return (
 		<TooltipPrimitive.Root
 			delayDuration={resolvedDelayDuration}
 			open={controlledOpen ?? open}
 			onOpenChange={(nextOpen) => {
-				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction)) return;
+				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
 				if (nextOpen && onlyWhenTruncated && !isElementTruncated(triggerNodeRef.current)) return;
 				setOpen(nextOpen);
 			}}

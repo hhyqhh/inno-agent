@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
+import { applyRuntimeEnvironment, DEFAULT_SERVER_HOST, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 
 const originalEnv = { ...process.env };
 afterEach(() => { process.env = { ...originalEnv }; vi.clearAllMocks(); });
@@ -35,4 +35,18 @@ it("resolves eager boot from CLI flags and INNO_EAGER_BOOT env with CLI preceden
 	const noEagerParsed = parseRuntimeArgs(["--no-eager"]);
 	expect(noEagerParsed.options.eager).toBe(false);
 	expect(isEagerBootEnabled(noEagerParsed.options, { INNO_EAGER_BOOT: "1" })).toBe(false);
+});
+
+it("parses --host and resolves server host with CLI > INNO_HOST > config > loopback precedence", () => {
+	expect(resolveServerHost({}, undefined, {})).toBe(DEFAULT_SERVER_HOST);
+	expect(resolveServerHost({}, "0.0.0.0", {})).toBe("0.0.0.0");
+	expect(resolveServerHost({}, "0.0.0.0", { INNO_HOST: "::1" })).toBe("::1");
+
+	const parsed = parseRuntimeArgs(["--host", "127.0.0.1"]);
+	expect(parsed.options.host).toBe("127.0.0.1");
+	expect(resolveServerHost(parsed.options, "0.0.0.0", { INNO_HOST: "0.0.0.0" })).toBe("127.0.0.1");
+
+	const inlineParsed = parseRuntimeArgs(["--host=::1"]);
+	expect(inlineParsed.options.host).toBe("::1");
+	expect(() => parseRuntimeArgs(["--host="])).toThrow(/Invalid host/);
 });

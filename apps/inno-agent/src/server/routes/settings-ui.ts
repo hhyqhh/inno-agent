@@ -12,7 +12,7 @@ import { checkLatestVersion } from "../version-check.js";
 
 export interface SettingsUiDeps {
 	configStore: ConfigStore;
-	buildSafeSettings: (config: InnoConfig) => unknown;
+	buildSafeSettings: (config: InnoConfig) => Promise<unknown>;
 }
 
 /**
@@ -42,7 +42,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: { ...normalizeUiConfig(current.ui), theme },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -58,7 +58,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: { ...normalizeUiConfig(current.ui), closeBehavior },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -74,7 +74,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), narrowWindowPanelMode: mode }),
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -90,7 +90,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), uiScale }),
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -106,7 +106,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), taskProcessDisplay }),
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -121,7 +121,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: { ...normalizeUiConfig(current.ui), mathSingleDollar: body.mathSingleDollar as boolean },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -136,7 +136,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), skipUpdateCheck: body.skipUpdateCheck as boolean }),
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -160,7 +160,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: { ...normalizeUiConfig(current.ui), homeShortcuts: cards },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -176,7 +176,7 @@ export async function handleSettingsUiRoutes(
 			...current,
 			ui: { ...normalizeUiConfig(current.ui), recentFiles },
 		}));
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 
@@ -198,7 +198,7 @@ export async function handleSettingsUiRoutes(
 				},
 			};
 		});
-		json(res, 200, buildSafeSettings(updatedConfig));
+		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
 

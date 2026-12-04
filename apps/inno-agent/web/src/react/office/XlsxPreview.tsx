@@ -4,6 +4,7 @@ import { Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { triggerDownload } from "../../api/workspace.js";
+import { sanitizeTableHtml } from "../../utils/sanitize-markup.js";
 
 /** Cap rendered rows per sheet to avoid blowing up the DOM on huge sheets. */
 const MAX_ROWS = 2000;
@@ -17,7 +18,6 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
 	const [active, setActive] = useState(0);
-	const [truncated, setTruncated] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -53,10 +53,10 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const sheetNames = workbook?.SheetNames ?? [];
 	const activeName = sheetNames[active];
 
-	const tableHtml = useMemo(() => {
-		if (!workbook || !activeName) return "";
+	const { html: tableHtml, truncated } = useMemo(() => {
+		if (!workbook || !activeName) return { html: "", truncated: false };
 		const sheet = workbook.Sheets[activeName];
-		if (!sheet) return "";
+		if (!sheet) return { html: "", truncated: false };
 		// Trim the sheet range to MAX_ROWS so sheet_to_html can't explode.
 		let wasTruncated = false;
 		const ref = sheet["!ref"];
@@ -69,8 +69,8 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 				wasTruncated = true;
 			}
 		}
-		setTruncated(wasTruncated);
-		return XLSX.utils.sheet_to_html(target, { id: `sheet-${activeName}` });
+		const rawHtml = XLSX.utils.sheet_to_html(target, { id: `sheet-${activeName}` });
+		return { html: sanitizeTableHtml(rawHtml), truncated: wasTruncated };
 	}, [workbook, activeName]);
 
 	useEffect(() => {

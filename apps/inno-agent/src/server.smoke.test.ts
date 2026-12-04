@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
  * HTTP smoke tests for server.ts — the safety net for the route-domain
- * extraction in docs/quality-remediation-plan.md (P2).
+ * extraction in docs/archive/quality-remediation-plan.md (P2).
  *
  * server.ts is a side-effect-only entry point (no exports), so these tests
  * spawn it as a child process against a throwaway --home with a dummy
@@ -32,14 +32,17 @@ let providerRequests = 0;
 let startupResponse: ServerResponse | undefined;
 let startupReleased = false;
 
-function requestLogs(requestId: string): Array<Record<string, unknown>> {
+function allLogs(): Array<Record<string, unknown>> {
 	const dir = join(home, "data", "log");
 	if (!existsSync(dir)) return [];
 	return readdirSync(dir)
 		.filter((name) => /^server-.*\.log$/.test(name))
 		.flatMap((name) => readFileSync(join(dir, name), "utf-8").split("\n").slice(0, -1))
-		.map((line) => JSON.parse(line) as Record<string, unknown>)
-		.filter((entry) => entry.requestId === requestId);
+		.map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+function requestLogs(requestId: string): Array<Record<string, unknown>> {
+	return allLogs().filter((entry) => entry.requestId === requestId);
 }
 
 async function getFreePort(): Promise<number> {
@@ -126,10 +129,12 @@ ServerResponse.prototype.end = function (...args) {
 };
 `);
 	port = await getFreePort();
+	const childEnv: NodeJS.ProcessEnv = { ...process.env, LOG_LEVEL: "debug" };
+	delete childEnv.INNO_HOST;
 	child = spawn(
 		process.execPath,
 		["--import", pathToFileURL(errorHook).href, "--import", "tsx", SERVER_ENTRY, "--home", home, "--data-dir", join(home, "data"), "--workspace", workspace, "--port", String(port)],
-		{ cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LOG_LEVEL: "debug" } },
+		{ cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], env: childEnv },
 	);
 	child.stdout?.on("data", (chunk) => (childLog += chunk));
 	child.stderr?.on("data", (chunk) => (childLog += chunk));
@@ -991,5 +996,118 @@ it("eagerly bootstraps on listen when INNO_EAGER_BOOT=1 and exits cleanly on SIG
 	} finally {
 		if (eagerChild.exitCode === null) eagerChild.kill("SIGKILL");
 		rmSync(eagerHome, { recursive: true, force: true });
+	}
+}, 30_000);
+
+it("binds 127.0.0.1 by default, enforces Origin/Host on HTTP and terminal WS, and allows Host-preserving dev proxy requests", async () => {
+	// 1. Default bind must be loopback and logged with the real bound address.
+	await expect.poll(
+		() => allLogs().some((entry) => entry.host === "127.0.0.1" && entry.port === port && entry.msg === `[inno-server] listening on http://127.0.0.1:${port}`),
+		{ timeout: 5_000 },
+	).toBe(true);
+
+	const rawHttp = (path: string, headers: Record<string, string>): Promise<number> => new Promise((resolveStatus, reject) => {
+		const req = httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers }, (res) => {
+			res.resume();
+			resolveStatus(res.statusCode ?? 0);
+		});
+		req.on("error", reject);
+		req.end();
+	});
+
+	// 2. Cross-origin and DNS-rebinding Host headers must be rejected with 403.
+	expect(await rawHttp("/api/sessions", { Host: `127.0.0.1:${port}`, Origin: "https://evil.example" })).toBe(403);
+	expect(await rawHttp("/api/sessions", { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` })).toBe(403);
+	expect(await rawHttp("/api/sessions", { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` })).toBe(200);
+
+	// 3. Vite dev proxy path (no changeOrigin): preserves Host: localhost:5173 + Origin: http://localhost:5173.
+	const proxyServer = createHttpServer((clientReq, clientRes) => {
+		const upstream = httpRequest({
+			host: "127.0.0.1",
+			port,
+			path: clientReq.url,
+			method: clientReq.method,
+			headers: clientReq.headers,
+		}, (upRes) => {
+			clientRes.writeHead(upRes.statusCode ?? 500, upRes.headers);
+			upRes.pipe(clientRes);
+		});
+		upstream.on("error", (err) => {
+			clientRes.writeHead(502);
+			clientRes.end(err.message);
+		});
+		clientReq.pipe(upstream);
+	});
+	await new Promise<void>((resolveReady) => proxyServer.listen(0, "127.0.0.1", resolveReady));
+	const proxyPort = (proxyServer.address() as AddressInfo).port;
+	try {
+		const proxiedStatus = await new Promise<number>((resolveStatus, reject) => {
+			const req = httpRequest({
+				host: "127.0.0.1",
+				port: proxyPort,
+				path: "/api/sessions",
+				method: "GET",
+				headers: { Host: `localhost:${proxyPort}`, Origin: `http://localhost:${proxyPort}` },
+			}, (res) => {
+				res.resume();
+				resolveStatus(res.statusCode ?? 0);
+			});
+			req.on("error", reject);
+			req.end();
+		});
+		expect(proxiedStatus).toBe(200);
+	} finally {
+		proxyServer.closeAllConnections();
+		await new Promise<void>((resolveDone) => proxyServer.close(() => resolveDone()));
+	}
+
+	// 4. Terminal WebSocket upgrade rejects cross-origin/DNS-rebinding with 403 and upgrades same-origin with 101.
+	const sessionRes = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({}),
+	});
+	expect(sessionRes.status).toBe(201);
+	const { id: sessionId } = await sessionRes.json() as { id: string };
+
+	const termRes = await fetch(`http://127.0.0.1:${port}/api/terminal/sessions`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ sessionId }),
+	});
+	expect(termRes.status).toBe(201);
+	const { id: terminalId } = await termRes.json() as { id: string };
+
+	const wsUpgrade = (headers: Record<string, string>): Promise<number> => new Promise((resolveStatus, reject) => {
+		const req = httpRequest({
+			host: "127.0.0.1",
+			port,
+			path: `/api/terminal/sessions/${terminalId}/ws`,
+			headers: {
+				Connection: "Upgrade",
+				Upgrade: "websocket",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+				...headers,
+			},
+		});
+		req.on("response", (res) => {
+			res.resume();
+			resolveStatus(res.statusCode ?? 0);
+		});
+		req.on("upgrade", (_res, socket) => {
+			socket.destroy();
+			resolveStatus(101);
+		});
+		req.on("error", reject);
+		req.end();
+	});
+
+	try {
+		expect(await wsUpgrade({ Host: `127.0.0.1:${port}`, Origin: "https://evil.example" })).toBe(403);
+		expect(await wsUpgrade({ Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` })).toBe(403);
+		expect(await wsUpgrade({ Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` })).toBe(101);
+	} finally {
+		await fetch(`http://127.0.0.1:${port}/api/terminal/sessions/${terminalId}/close`, { method: "POST" });
 	}
 }, 30_000);

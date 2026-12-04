@@ -10,6 +10,7 @@ function pointer(target: Element | Window, type: string, pointerId = 1) {
 	fireEvent(target, event);
 }
 async function frame() { await act(async () => { await new Promise(requestAnimationFrame); }); }
+async function settleDebounce(ms = 100) { await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms + 20)); }); }
 beforeEach(() => { resize.mockClear(); vi.stubGlobal("innoDesktop", { resizeWindow: resize }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -82,7 +83,7 @@ describe("desktop outer resize targets", () => {
 			fireEvent.resize(window);
 			await frame();
 			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
-			await frame();
+			await settleDebounce();
 			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
 		} finally {
 			if (originalTheme === null) document.documentElement.removeAttribute("data-theme");
@@ -96,8 +97,7 @@ describe("desktop outer resize targets", () => {
 		vi.stubGlobal("innerWidth", window.innerWidth - 40);
 		fireEvent.resize(window);
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
-		await frame();
-		await frame();
+		await settleDebounce();
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
 		expect(resize).not.toHaveBeenCalled();
 	});
@@ -119,8 +119,13 @@ describe("desktop outer resize targets", () => {
 		vi.stubGlobal("innerWidth", window.innerWidth + 200);
 		fireEvent.resize(window);
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
-		await frame();
-		await frame();
+		// Brief pauses shorter than the debounce window keep resizing active across rapid back-and-forth drags.
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		fireEvent.resize(window);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		await settleDebounce();
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
 
 		// Programmatic expansion (opening a panel) preserves smooth transitions.

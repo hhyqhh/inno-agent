@@ -363,6 +363,30 @@ function applySearchHighlight(cy: Core, searchQuery: string, highlight: Set<stri
 	cy.edges(":visible").addClass("dim");
 }
 
+interface CytoscapeRendererLike {
+	destroyed?: boolean;
+	requestedFrame?: boolean;
+	renderOptions?: unknown;
+	render?: (options?: unknown) => void;
+}
+
+interface CytoscapeInternal {
+	headless?: () => boolean;
+	batching?: () => boolean;
+	renderer?: () => CytoscapeRendererLike | null;
+}
+
+function flushPendingGraphRender(cy: Core): void {
+	const internal = cy as unknown as CytoscapeInternal;
+	if (internal.headless?.() || internal.batching?.()) return;
+	const renderer = internal.renderer?.();
+	if (!renderer || renderer.destroyed || !renderer.requestedFrame || typeof renderer.render !== "function") {
+		return;
+	}
+	renderer.requestedFrame = false;
+	renderer.render(renderer.renderOptions);
+}
+
 export interface GraphViewProps {
 	/** When false (another Notebook tab is active), pause rAF ticks without destroying Cytoscape. */
 	active?: boolean;
@@ -417,9 +441,10 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	const elements = useMemo(() => buildElements(state.nodes, state.edges), [state.nodes, state.edges]);
 
 	useEffect(() => {
-		if (!containerRef.current) return;
+		const container = containerRef.current;
+		if (!container) return;
 		const cy = cytoscape({
-			container: containerRef.current,
+			container,
 			elements,
 			layout: { name: "preset", fit: false },
 			minZoom: 0.05,
@@ -435,38 +460,41 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			attributeFilter: ["data-theme", "class"],
 		});
 
-		let resizeRafId = 0;
-		let resizeDeferTimer = 0;
-		const runGraphResize = () => {
-			resizeRafId = 0;
-			resizeDeferTimer = 0;
-			if (activeRef.current && cyRef.current) {
-				cyRef.current.resize();
-			}
+		let lastWidth = container.clientWidth;
+		let lastHeight = container.clientHeight;
+		const originalResize = cy.resize.bind(cy);
+		const applyGraphResize = () => {
+			lastWidth = container.clientWidth;
+			lastHeight = container.clientHeight;
+			const result = originalResize();
+			// Cytoscape's resize() resets canvas.width/height (clearing pixels
+			// immediately) and defers drawing to the next rAF tick. Flush the
+			// pending frame synchronously inside ResizeObserver (post-layout,
+			// pre-paint) so resizing never exposes a blank frame or clips.
+			flushPendingGraphRender(cy);
+			return result;
 		};
+		cy.resize = (() => {
+			if (cy.destroyed()) return cy;
+			const nextWidth = container.clientWidth;
+			const nextHeight = container.clientHeight;
+			if (nextWidth > 0 && nextHeight > 0 && nextWidth === lastWidth && nextHeight === lastHeight) {
+				return cy;
+			}
+			return applyGraphResize();
+		}) as Core["resize"];
+
 		const resizeObserver = typeof ResizeObserver !== "undefined"
 			? new ResizeObserver(() => {
-				if (!activeRef.current || !cyRef.current) return;
-				const dragging = typeof document !== "undefined"
-					&& (document.body.classList.contains("workspace-resizing")
-						|| document.body.classList.contains("inno-ui-resizing-columns"));
-				if (dragging) {
-					if (resizeRafId !== 0) {
-						window.cancelAnimationFrame(resizeRafId);
-						resizeRafId = 0;
-					}
-					if (resizeDeferTimer !== 0) window.clearTimeout(resizeDeferTimer);
-					resizeDeferTimer = window.setTimeout(runGraphResize, 150);
-					return;
-				}
-				if (resizeDeferTimer !== 0) {
-					window.clearTimeout(resizeDeferTimer);
-					resizeDeferTimer = 0;
-				}
-				if (resizeRafId === 0) resizeRafId = window.requestAnimationFrame(runGraphResize);
+				if (!activeRef.current || !cyRef.current || cyRef.current.destroyed()) return;
+				const nextWidth = container.clientWidth;
+				const nextHeight = container.clientHeight;
+				if (nextWidth === 0 || nextHeight === 0) return;
+				if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+				applyGraphResize();
 			})
 			: null;
-		resizeObserver?.observe(containerRef.current);
+		resizeObserver?.observe(container);
 
 		const coarsePointer = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 		const highlightNeighborhood = (node: cytoscape.NodeSingular) => {
@@ -573,8 +601,6 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 		cyRef.current = cy;
 		return () => {
 			themeObserver.disconnect();
-			if (resizeRafId !== 0) window.cancelAnimationFrame(resizeRafId);
-			if (resizeDeferTimer !== 0) window.clearTimeout(resizeDeferTimer);
 			resizeObserver?.disconnect();
 			if (rafRef.current !== null) {
 				cancelAnimationFrame(rafRef.current);
@@ -740,7 +766,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 
 	const graphHeaderControls = (
 		<>
-			<div className="hidden items-center gap-1.5 text-xs tabular-nums text-[var(--inno-text-subtle)] lg:flex">
+			<div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums text-[var(--inno-text-subtle)] @[980px]:flex">
 				<span>{t("notebook.subtitle", { nodes: visibleNodeCount, edges: visibleEdgeCount })}</span>
 				{colorMode === "community" && state.communities ? (
 					<Tooltip
@@ -762,6 +788,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				ariaLabel={t("notebook.graph.colorMode")}
 				shape="pill"
 				size="compact"
+				className="shrink-0 whitespace-nowrap"
 				items={[
 					{
 						value: "community",
@@ -788,7 +815,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				<PopoverTrigger asChild>
 					<button
 						type="button"
-						className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--inno-surface-muted)] px-3 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
+						className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--inno-surface-muted)] px-3 text-xs font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
 					>
 						<Filter size={12} className="text-[var(--inno-text-subtle)]" />
 						<span>{t("notebook.graph.filterButton", "筛选")}</span>
@@ -869,7 +896,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 
 				{/* Fallback inline controls when GraphView is rendered standalone without headerActionsHost */}
 				{!headerActionsHost ? (
-					<div className="absolute top-3.5 left-5 right-5 z-10 flex flex-wrap items-center justify-between gap-2">
+					<div className="@container absolute top-3.5 left-5 right-5 z-10 flex flex-wrap items-center justify-between gap-2">
 						{graphHeaderControls}
 					</div>
 				) : null}

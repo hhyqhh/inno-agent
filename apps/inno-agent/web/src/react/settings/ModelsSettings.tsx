@@ -187,14 +187,14 @@ function ModelEditForm({ model, settings, onClose }: {
 
 			<div className="mt-3 flex flex-wrap items-center gap-3">
 				{presetMeta ? (
-					<button type="button" className="flex items-center gap-1 text-xs text-[var(--inno-accent)] hover:underline" onClick={restorePreset}>
+					<Button variant="ghost" size="compact" className="text-[var(--inno-accent)] hover:underline" onClick={restorePreset}>
 						<RotateCcw size={12} />{t("settings.wizard.restorePreset", "恢复预置参数")}
-					</button>
+					</Button>
 				) : null}
-				<button type="button" className="flex items-center gap-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]" onClick={() => setShowAdvanced((v) => !v)}>
+				<Button variant="ghost" size="compact" onClick={() => setShowAdvanced((v) => !v)}>
 					{showAdvanced ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
 					{t("settings.wizard.advanced", "高级选项")}
-				</button>
+				</Button>
 			</div>
 			{showAdvanced && (
 				<div className="mt-3 grid gap-3 rounded-xl bg-[var(--inno-settings-control-bg)] p-3.5 shadow-[var(--inno-settings-control-shadow)]">

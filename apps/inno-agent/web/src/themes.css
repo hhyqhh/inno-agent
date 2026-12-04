@@ -1,6 +1,6 @@
 /*
  * Theme presets — each [data-theme] block overrides the --inno-* variables.
- * :root in app.css provides the fallback (= light theme).
+ * :root in styles/base.css provides the fallback (= light theme).
  *
  * Two themes only: light (default) and dark, following the InnoSpark harness
  * design language (Gemini-style). Legacy themes (warm/ocean/innospark) were
@@ -17,7 +17,7 @@
 	--inno-sidebar-expanded-bg: #f8fafd;
 	--inno-sidebar-preview-bg: #f5f7fa;
 	--inno-sidebar-active: #dde3ea;
-	--inno-chat-bg: #ffffff;
+	--inno-chat-bg: #fdfdfe;
 	--inno-window-chrome-bg: #f8fafd;
 	--inno-workspace-bg: #f8fafd;
 	--inno-workspace-chrome: #f1f4f9;

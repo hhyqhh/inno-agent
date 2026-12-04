@@ -1,5 +1,5 @@
 /* Unified Floating Notice & Toast System (NoticeHost)
- * Follows design.md: neutral frosted elevated surface, 1px semantic border,
+ * Follows DESIGN.md: neutral frosted elevated surface, 1px semantic border,
  * rounded-xl (12px), soft 28px semantic icon badge, 2px hairline progress bar,
  * and two-stage non-clipping exit animation.
  */
@@ -53,7 +53,7 @@
 }
 
 /* Solid surface without permanent will-change/backdrop-filter preserves native
- * subpixel text sharpness (and matches design.md overlay surface rules). */
+ * subpixel text sharpness (and matches DESIGN.md overlay surface rules). */
 .inno-notice {
 	pointer-events: auto;
 	position: relative;

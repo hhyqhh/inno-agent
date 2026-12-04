@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes, type MouseEventHandler, type Rea
 
 export type PromptButtonVariant = "secondary" | "danger" | "primary";
 
-// Follow design.md: neutral high-contrast primary CTA (--inno-primary-bg/fg) and
+// Follow DESIGN.md: neutral high-contrast primary CTA (--inno-primary-bg/fg) and
 // theme-adaptive foreground (--inno-primary-fg) on solid danger so dark mode
 // (--inno-danger: #f39a92) never pairs light pink with white text.
 const PROMPT_BUTTON_VARIANTS: Record<PromptButtonVariant, string> = {

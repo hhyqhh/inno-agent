@@ -30,7 +30,7 @@ import { workspaceStore } from "../../stores/workspace-store.js";
 import type { AttachmentRef, ChatMessage } from "../../types/chat.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../utils/upload-limits.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { isLiveLayoutResizing, useStoreSnapshot } from "../hooks.js";
 import { promptConfirm, pushNotice } from "../ui/index.js";
 import { parseAgentCommandMessage } from "./agent-command-message.js";
 import { ChatComposer } from "./ChatComposer.js";
@@ -210,6 +210,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
 		const savedSelectionRef = useRef<{ start: number; end: number } | null>(null);
 		const resizeFrameRef = useRef<number | null>(null);
+		const resizeDeferTimerRef = useRef<number | null>(null);
 		const draftRef = runtime.draftRef;
 		const editTargetRef = runtime.editTargetRef;
 		const [draftValue, setDraftValue] = useState(draftRef.current);
@@ -362,6 +363,26 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [onSyncComposerClearance]);
 
 		const scheduleResizeInput = useCallback(() => {
+			const el = inputRef.current;
+			if (!el) return;
+			// Defer non-empty draft re-measurements while a window or splitter drag
+			// is active so auto-sizing does not thrash layout on every drag frame.
+			if (el.value !== "" && isLiveLayoutResizing()) {
+				if (resizeFrameRef.current !== null) {
+					cancelAnimationFrame(resizeFrameRef.current);
+					resizeFrameRef.current = null;
+				}
+				if (resizeDeferTimerRef.current !== null) clearTimeout(resizeDeferTimerRef.current);
+				resizeDeferTimerRef.current = window.setTimeout(() => {
+					resizeDeferTimerRef.current = null;
+					resizeInput();
+				}, 120);
+				return;
+			}
+			if (resizeDeferTimerRef.current !== null) {
+				clearTimeout(resizeDeferTimerRef.current);
+				resizeDeferTimerRef.current = null;
+			}
 			if (resizeFrameRef.current !== null) return;
 			if (typeof requestAnimationFrame !== "function") {
 				resizeInput();
@@ -374,9 +395,14 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [resizeInput]);
 
 		useEffect(() => () => {
-			if (resizeFrameRef.current === null) return;
-			cancelAnimationFrame(resizeFrameRef.current);
-			resizeFrameRef.current = null;
+			if (resizeFrameRef.current !== null) {
+				cancelAnimationFrame(resizeFrameRef.current);
+				resizeFrameRef.current = null;
+			}
+			if (resizeDeferTimerRef.current !== null) {
+				clearTimeout(resizeDeferTimerRef.current);
+				resizeDeferTimerRef.current = null;
+			}
 		}, []);
 
 		useEffect(() => {

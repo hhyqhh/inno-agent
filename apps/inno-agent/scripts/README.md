@@ -6,7 +6,7 @@ Pure-Python PPTX → SVG converter, vendored from the
 [ppt-master](https://github.com/hugohe3/ppt-master) skill
 (`skills/ppt-master/scripts/`).
 
-Used by the backend `/api/workspace/pptx-preview` route (`src/server.ts`) to
+Used by the backend `/api/workspace/pptx-preview` route (`src/server/routes/workspaces.ts`) to
 render PowerPoint slides as SVG **without LibreOffice**. Invoked as a
 subprocess:
 

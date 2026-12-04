@@ -156,4 +156,19 @@ describe("ResizeHandle", () => {
 		pointer(window, "pointermove", 400);
 		expect(onChange).not.toHaveBeenCalled();
 	});
+
+	it("evaluates functional max getters dynamically during resize and End key", () => {
+		let maxBound = 320;
+		function DynamicSplitter() {
+			const [value, setValue] = useState(246);
+			return <ResizeHandle aria-label="Dynamic" value={value} min={220} max={() => maxBound} onValueChange={setValue} />;
+		}
+		render(<DynamicSplitter />);
+		const handle = screen.getByRole("separator", { name: "Dynamic" });
+		fireEvent.keyDown(handle, { key: "End" });
+		expect(handle.getAttribute("aria-valuenow")).toBe("320");
+		maxBound = 400;
+		fireEvent.keyDown(handle, { key: "End" });
+		expect(handle.getAttribute("aria-valuenow")).toBe("400");
+	});
 });

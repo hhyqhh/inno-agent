@@ -1,8 +1,23 @@
 import type { Server as HttpServer } from "node:http";
+import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { writeRunFile } from "../terminal/run-file.js";
 import type { TerminalSessionManager } from "../terminal/terminal-session-manager.js";
 import type { ClientTerminalEvent, ServerTerminalEvent } from "../terminal/terminal-types.js";
+import { validateHttpRequestSecurity } from "./http-security.js";
+
+function rejectUpgrade(socket: Duplex, statusCode: number, statusText: string, message = statusText): void {
+	if (socket.destroyed) return;
+	const body = JSON.stringify({ error: message });
+	socket.end(
+		`HTTP/1.1 ${statusCode} ${statusText}\r\n` +
+		`Content-Type: application/json; charset=utf-8\r\n` +
+		`Content-Length: ${Buffer.byteLength(body)}\r\n` +
+		`Connection: close\r\n` +
+		`\r\n` +
+		body,
+	);
+}
 
 function sendTerminal(ws: WebSocket, event: ServerTerminalEvent): void {
 	if (ws.readyState === ws.OPEN) {
@@ -100,30 +115,50 @@ export function bindTerminalWs(
 	ws.on("error", cleanup);
 }
 
+export interface AttachTerminalWebSocketOptions {
+	/** When true, reject upgrades whose Host header is not a loopback hostname. */
+	loopbackOnly?: boolean;
+}
+
 /**
  * Attach `/api/terminal/sessions/:id/ws` WebSocket upgrade handling to an HTTP
- * server. Rejects upgrades until the lazy terminalManager is available.
+ * server. Validates Origin/Host before upgrading and responds with real HTTP
+ * status lines when rejecting upgrades.
  */
 export function attachTerminalWebSocket(
 	server: HttpServer,
 	getTerminalManager: () => TerminalSessionManager | null,
+	options: AttachTerminalWebSocketOptions = {},
 ): { wss: WebSocketServer } {
 	const wss = new WebSocketServer({ noServer: true });
+	const loopbackOnly = options.loopbackOnly ?? false;
 	server.on("upgrade", (req, socket, head) => {
+		const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
+		if (!securityCheck.ok) {
+			const statusCode = securityCheck.statusCode ?? 403;
+			rejectUpgrade(socket, statusCode, statusCode === 400 ? "Bad Request" : "Forbidden", securityCheck.error);
+			return;
+		}
 		const terminalManager = getTerminalManager();
 		if (!terminalManager) {
-			socket.destroy();
+			rejectUpgrade(socket, 503, "Service Unavailable", "Terminal service unavailable");
 			return;
 		}
 		const url = req.url ?? "";
 		const m = /^\/api\/terminal\/sessions\/([^/?]+)\/ws$/.exec(url.split("?")[0]);
 		if (!m) {
-			socket.destroy();
+			rejectUpgrade(socket, 404, "Not Found", "Not found");
 			return;
 		}
-		const terminalId = decodeURIComponent(m[1]);
+		let terminalId: string;
+		try {
+			terminalId = decodeURIComponent(m[1]);
+		} catch {
+			rejectUpgrade(socket, 400, "Bad Request", "Malformed URL encoding");
+			return;
+		}
 		if (!terminalManager.get(terminalId)) {
-			socket.destroy();
+			rejectUpgrade(socket, 404, "Not Found", "Terminal not found");
 			return;
 		}
 		wss.handleUpgrade(req, socket, head, (ws) => {

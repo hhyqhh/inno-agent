@@ -46,7 +46,7 @@ applyProviderProxyBypass(config);
 
 // First-run MCP template: seeds <configDir>/mcp-adapter.json with a disabled
 // reference server when the file doesn't exist yet. No-op afterwards.
-seedManagedMcpConfig(paths);
+await seedManagedMcpConfig(paths);
 
 // Codemode activation: in CLI mode main() auto-registers the built-in
 // codemode extension; the settings.json defaultTools entry decides whether

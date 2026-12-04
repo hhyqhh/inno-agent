@@ -117,4 +117,15 @@ describe("workspace skill recommendations", () => {
 		})));
 		expect(onSaved).toHaveBeenCalledWith({ id: "ws-edit", name: "Updated Math" }, false);
 	});
+
+	it("renders the header close button outside the mode switcher wrapper", () => {
+		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		const header = screen.getByRole("banner");
+		const closeButton = screen.getByRole("button", { name: "common.close" });
+		const modeSwitcher = screen.getByRole("radiogroup", { name: "home.configurationMode" });
+		expect(closeButton.parentElement).toBe(header);
+		expect(closeButton.contains(modeSwitcher)).toBe(false);
+		expect(modeSwitcher.closest(".inno-ws-dialog-mode-switch")?.parentElement).toBe(header);
+		expect(closeButton.closest(".inno-ws-dialog-mode-switch")).toBeNull();
+	});
 });

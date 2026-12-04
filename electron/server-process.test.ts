@@ -45,6 +45,7 @@ describe("electron/server-process", () => {
 			.mockResolvedValueOnce({ ok: true });
 		const onReady = vi.fn();
 
+		const spawnImpl = vi.fn(() => child) as any;
 		const manager = createServerProcessManager({
 			app: { isPackaged: false, exit: vi.fn() },
 			dialog: { showErrorBox: vi.fn() },
@@ -53,13 +54,18 @@ describe("electron/server-process", () => {
 			configDir: "/tmp/.inno-agent/config",
 			configPath: "/tmp/.inno-agent/config/config.json",
 			isQuitting: () => false,
-			spawnImpl: vi.fn(() => child) as any,
+			spawnImpl,
 			fetchImpl: fetchImpl as any,
 			selectPortImpl: async () => 3123,
 			envTarget: {},
 		});
 
 		await manager.start(onReady);
+		expect(spawnImpl).toHaveBeenCalledWith(
+			expect.any(String),
+			["/app/dist/server.js", "--server", "--host", "127.0.0.1", "--port", "3123"],
+			expect.any(Object),
+		);
 		expect(manager.getPort()).toBe(3123);
 		expect(manager.isReady()).toBe(false);
 

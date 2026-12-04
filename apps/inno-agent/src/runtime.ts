@@ -19,12 +19,15 @@ export interface RuntimePaths {
 	webDistDir: string;
 }
 
+export const DEFAULT_SERVER_HOST = "127.0.0.1";
+
 export interface RuntimeCliOptions {
 	config?: string;
 	configDir?: string;
 	dataDir?: string;
 	eager?: boolean;
 	home?: string;
+	host?: string;
 	port?: number;
 	sandbox?: boolean;
 	skillsDir?: string;
@@ -90,6 +93,10 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
 			options.skillsDir = readValue(arg.startsWith("--skills-dir") ? "--skills-dir" : "--skills");
 		} else if (arg === "--workspace" || arg === "--workspace-dir" || arg.startsWith("--workspace=") || arg.startsWith("--workspace-dir=")) {
 			options.workspaceDir = readValue(arg.startsWith("--workspace-dir") ? "--workspace-dir" : "--workspace");
+		} else if (arg === "--host" || arg.startsWith("--host=")) {
+			const host = readValue("--host").trim();
+			if (!host) throw new Error(`Invalid host: ${arg}`);
+			options.host = host;
 		} else if (arg === "--port" || arg.startsWith("--port=")) {
 			const port = parsePort(readValue("--port"));
 			if (!port) throw new Error(`Invalid port: ${arg}`);
@@ -108,6 +115,24 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
 	}
 
 	return { options, rest };
+}
+
+/**
+ * Resolve the HTTP bind address with precedence:
+ * `--host` CLI flag > `INNO_HOST` env var > `server.host` in `config.json` > `127.0.0.1`.
+ */
+export function resolveServerHost(
+	options?: Pick<RuntimeCliOptions, "host">,
+	configHost?: string,
+	env: NodeJS.ProcessEnv = process.env,
+): string {
+	const cliHost = options?.host?.trim();
+	if (cliHost) return cliHost;
+	const envHost = env.INNO_HOST?.trim();
+	if (envHost) return envHost;
+	const fileHost = configHost?.trim();
+	if (fileHost) return fileHost;
+	return DEFAULT_SERVER_HOST;
 }
 
 /**

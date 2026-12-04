@@ -31,6 +31,7 @@ afterEach(() => {
 	clearNotices();
 	cleanup();
 	document.documentElement.removeAttribute("data-theme");
+	Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 	themeStore.apply("light");
 	settingsStore.settings = null;
 	settingsStore.isSavingUiScale = false;
@@ -105,6 +106,22 @@ describe("SidebarUserMenu", () => {
 		fireEvent.keyDown(scaleItem, { key: "ArrowRight" });
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: "settings.uiScale.options.compact" }));
 		expect(saveUiScale).toHaveBeenCalledWith("compact");
+	});
+
+	it("keeps three-level cascading preference submenus on narrow viewports too", async () => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 480 });
+		settingsStore.settings = {
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
+		} as typeof settingsStore.settings;
+
+		openRootMenu(true);
+		const prefs = screen.getByRole("menuitem", { name: "nav.preferences" });
+		fireEvent.keyDown(prefs, { key: "ArrowRight" });
+
+		const languageItem = await screen.findByRole("menuitem", { name: /nav\.language/ });
+		fireEvent.keyDown(languageItem, { key: "ArrowRight" });
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "settings.languageOptions.en" }));
+		expect(setLocale).toHaveBeenCalledWith("en");
 	});
 
 	it("checks updates in-place and opens About settings when a new version is available", async () => {

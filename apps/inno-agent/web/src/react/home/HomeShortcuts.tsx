@@ -10,7 +10,7 @@ import { jobsStore } from "../../stores/jobs-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { isLiveLayoutResizing, useStoreSnapshot } from "../hooks.js";
 import { Button, Dialog, IconButton, Input, MenuOption, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Tooltip, useScrollEdgeFade } from "../ui/index.js";
 import { panelDragSensors } from "../ui/PanelDrag.js";
 import { moveShortcut } from "./shortcut-layout.js";
@@ -155,14 +155,37 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	useLayoutEffect(() => {
 		const element = board.current;
 		if (!element) return;
+		const target = element;
+		let settleTimer = 0;
+		const computeColumns = (width: number) => (width < 360 ? 1 : width < 550 ? 2 : 3);
 		function applyWidth(width: number) {
-			if (width) setColumns(width < 360 ? 1 : width < 550 ? 2 : 3);
+			if (!width) return;
+			const next = computeColumns(width);
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
+			// Defer column state updates while the window is actively resizing or expanding so
+			// DragDropProvider and card sortables do not reconcile mid-drag (e.g. 60ms+ hitch on shrink).
+			if (isLiveLayoutResizing() || target.closest(".app-layout[data-window-expanding]")) {
+				settleTimer = window.setTimeout(() => {
+					settleTimer = 0;
+					if (target.isConnected && target.clientWidth) {
+						setColumns(computeColumns(target.clientWidth));
+					}
+				}, 140);
+				return;
+			}
+			setColumns(next);
 		}
 		applyWidth(element.clientWidth);
 		if (typeof ResizeObserver !== "function") {
 			const onResize = () => applyWidth(element.clientWidth);
 			window.addEventListener("resize", onResize);
-			return () => window.removeEventListener("resize", onResize);
+			return () => {
+				if (settleTimer) window.clearTimeout(settleTimer);
+				window.removeEventListener("resize", onResize);
+			};
 		}
 		// Read contentRect from the observer entry to avoid forced synchronous reflows during window resize.
 		const observer = new ResizeObserver((entries) => {
@@ -170,7 +193,10 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 			applyWidth(entryWidth || element.clientWidth);
 		});
 		observer.observe(element);
-		return () => observer.disconnect();
+		return () => {
+			if (settleTimer) window.clearTimeout(settleTimer);
+			observer.disconnect();
+		};
 	}, []);
 
 	useLayoutEffect(() => {

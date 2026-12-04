@@ -23,6 +23,7 @@ apps/*/web/dist/
 graphify-out/
 .claude/
 .tmp/
+.vitest/
 
 # Icon build intermediates (keep icon.svg/icns/png)
 build/icon.iconset/

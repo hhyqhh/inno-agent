@@ -44,10 +44,10 @@
 	   Comfortable ("舒适", default) matches ZCode's 14px baseline (10/11/12/13/14/16/18px);
 	   Compact ("高效") tightens uniformly by 1px to 13px (9/10/11/12/13/15/17px). */
 	--inno-ui-font-size: 14px;
-	/* Prefer native system UI font (SF Pro on macOS, Segoe UI on Windows) for
-	   Latin/digits with PingFang SC / Microsoft YaHei UI for CJK, paired with
-	   standard font weights (400/500/600) so Latin and Han weights align. */
-	--inno-font-family-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+	/* CJK-first UI font stack: PingFang SC on macOS, Microsoft YaHei UI on Windows,
+	   and Noto Sans CJK SC on Linux before falling back to system UI fonts so
+	   Chinese and Latin/digit glyphs share consistent metrics and weight. */
+	--inno-font-family-body: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
 	--inno-font-family-heading: var(--inno-font-family-body);
 	--inno-font-size-2xs: calc(var(--inno-ui-font-size) - 4px);
 	--inno-font-size-micro: calc(var(--inno-ui-font-size) - 3px);
@@ -94,7 +94,7 @@
 	--inno-sidebar-expanded-bg: #f8fafd;
 	--inno-sidebar-preview-bg: #f5f7fa;
 	--inno-sidebar-active: #dde3ea;
-	--inno-chat-bg: #ffffff;
+	--inno-chat-bg: #fdfdfe;
 	--inno-window-chrome-bg: #f8fafd;
 	--inno-workspace-bg: #f8fafd;
 	--inno-workspace-chrome: #f1f4f9;

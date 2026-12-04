@@ -246,6 +246,7 @@
 		box-shadow var(--inno-dur-ui) var(--inno-ease-out);
 }
 :is([data-window-resizing], [data-window-layout-resizing]) .inno-home-card {
+	box-shadow: none;
 	transition: none;
 }
 
@@ -642,7 +643,7 @@
 	padding: 20px 24px 10px;
 	gap: 12px;
 	border-bottom: none;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 }
 
 .inno-ws-dialog-title-group {
@@ -650,7 +651,7 @@
 	align-items: center;
 	gap: 12px;
 	min-width: 0;
-	flex: 1 1 200px;
+	flex: 1 1 0;
 }
 
 .inno-ws-dialog-icon {
@@ -679,10 +680,14 @@
 	white-space: nowrap;
 }
 
-.inno-ws-dialog-header-actions {
+/* Keep mode switch separate from close button so narrow wrapping never pulls close onto row 2. */
+.inno-ws-dialog-mode-switch {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	flex: none;
+}
+
+.inno-ws-dialog-close {
 	flex: none;
 }
 
@@ -711,11 +716,16 @@
 .inno-ws-dialog-footer-right {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: 8px;
 }
 
 .inno-ws-dialog-footer-right {
 	margin-inline-start: auto;
+}
+
+.inno-ws-dialog-footer .inno-ui-button {
+	flex: none;
 }
 
 /* Describe step */
@@ -735,9 +745,15 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: 8px;
 	margin-top: 6px;
 	color: var(--inno-text-subtle);
+}
+.inno-ws-describe-meta > :last-child {
+	flex: none;
+	white-space: nowrap;
+	margin-inline-start: auto;
 }
 
 .inno-ws-starters {
@@ -843,6 +859,7 @@
 .inno-ws-section-actions {
 	display: inline-flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: 6px;
 }
 
@@ -873,12 +890,17 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	max-width: 100%;
 	min-height: 28px;
 	padding: 0 6px 0 10px;
 	border: 1px solid var(--inno-border-strong);
 	border-radius: 6px;
 	background: var(--inno-surface-raised);
 	color: var(--inno-text);
+}
+.inno-ws-skill-tag > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .inno-ws-skill-tag--private {
@@ -897,6 +919,7 @@
 
 .inno-ws-skill-tag-remove {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
 	width: 18px;
@@ -921,12 +944,17 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: 12px;
 	padding: 10px 12px;
 	border: 1px dashed var(--inno-border);
 	border-radius: 8px;
 	background: color-mix(in srgb, var(--inno-surface-muted) 40%, transparent);
 	color: var(--inno-text-subtle);
+}
+.inno-ws-empty-skills > .inno-ui-button {
+	flex: none;
+	margin-inline-start: auto;
 }
 
 /* Inline AI skill recommender in edit mode */
@@ -944,6 +972,9 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
+}
+.inno-ws-ai-inline-row > .inno-ui-button {
+	flex: none;
 }
 
 /* Structured skill browser */
@@ -1167,6 +1198,35 @@
 	color: var(--inno-text-muted);
 	cursor: pointer;
 	user-select: none;
+}
+
+@media (max-width: 580px) {
+	.inno-ws-dialog-header {
+		flex-wrap: wrap;
+		align-items: flex-start;
+		padding: 16px 16px 10px;
+	}
+	.inno-ws-dialog-title-group {
+		order: 1;
+		align-items: flex-start;
+	}
+	.inno-ws-dialog-close {
+		order: 2;
+	}
+	.inno-ws-dialog-mode-switch {
+		order: 3;
+		flex: 1 0 100%;
+		justify-content: flex-start;
+	}
+	.inno-ws-dialog-subtitle {
+		white-space: normal;
+	}
+	.inno-ws-dialog-body {
+		padding: 12px 16px 16px;
+	}
+	.inno-ws-dialog-footer {
+		padding: 12px 16px 16px;
+	}
 }
 
 @media (max-width: 520px) {

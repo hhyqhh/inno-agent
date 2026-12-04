@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ARBORIST_INTERNAL_ROOT_ID, toArboristNodes } from "../types/workspace.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -322,5 +323,15 @@ describe("Sidebar workspace browser", () => {
 		expect(tree?.style.width).toBe("100%");
 		const list = tree?.firstElementChild as HTMLElement | null;
 		expect(list?.style.width).toBe("100%");
+	});
+
+	it("filters __REACT_ARBORIST_INTERNAL_ROOT__ when building arborist tree nodes", () => {
+		const nodes = toArboristNodes([
+			{ name: ARBORIST_INTERNAL_ROOT_ID, path: ARBORIST_INTERNAL_ROOT_ID, type: "directory", children: [{ name: "a.txt", path: `${ARBORIST_INTERNAL_ROOT_ID}/a.txt`, type: "file" }] },
+			{ name: "docs", path: "docs", type: "directory", children: [{ name: ARBORIST_INTERNAL_ROOT_ID, path: `docs/${ARBORIST_INTERNAL_ROOT_ID}`, type: "directory", children: [] }, { name: "readme.md", path: "docs/readme.md", type: "file" }] },
+		]);
+		expect(nodes).toHaveLength(1);
+		expect(nodes[0]?.name).toBe("docs");
+		expect(nodes[0]?.children?.map((child) => child.name)).toEqual(["readme.md"]);
 	});
 });

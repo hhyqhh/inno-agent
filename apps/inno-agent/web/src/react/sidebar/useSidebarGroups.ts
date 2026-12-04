@@ -71,6 +71,7 @@ export function useSidebarGroups({
 	);
 	const groupExpansionInitialized = useRef(savedCollapsedGroupsRef.current !== null);
 	const collapsedGroupsBeforeCustomSort = useRef<Set<string> | null>(null);
+	const collapsedGroupsBeforePinnedDrag = useRef<Set<string> | null>(null);
 	const [workspaceSort, setWorkspaceSort] = useState<WorkspaceSort>(readWorkspaceSort);
 	const [customOrder, setCustomOrder] = useState<string[]>(readWorkspaceCustomOrder);
 	const [sortMenuOpen, setSortMenuOpen] = useState(false);
@@ -78,6 +79,7 @@ export function useSidebarGroups({
 	const [pinnedSectionCollapsed, setPinnedSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.pinned);
 	const [recentSectionCollapsed, setRecentSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.recent);
 	const [isCustomSorting, setIsCustomSorting] = useState(false);
+	const [isDraggingPinned, setIsDraggingPinned] = useState(false);
 	const [customOrderDraft, setCustomOrderDraft] = useState<string[]>([]);
 	const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(readPinnedSessionIds);
 	const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[]>(readPinnedWorkspaceIds);
@@ -248,9 +250,9 @@ export function useSidebarGroups({
 	}, [allWorkspaceGroups, isLoading, workspaceFiltering, activeWorkspaceId]);
 
 	useEffect(() => {
-		if (!groupExpansionInitialized.current || isCustomSorting) return;
+		if (!groupExpansionInitialized.current || isCustomSorting || isDraggingPinned) return;
 		writeCollapsedGroups(collapsedGroups);
-	}, [collapsedGroups, isCustomSorting]);
+	}, [collapsedGroups, isCustomSorting, isDraggingPinned]);
 
 	useEffect(() => {
 		writeCollapsedSections({
@@ -532,14 +534,29 @@ export function useSidebarGroups({
 		});
 	}, []);
 
+	const beginPinnedWorkspaceDrag = useCallback(() => {
+		if (pinnedGroups.length <= 1) return;
+		collapsedGroupsBeforePinnedDrag.current = new Set(collapsedGroups);
+		setIsDraggingPinned(true);
+		setCollapsedGroups((current) => new Set([...current, ...pinnedGroups.map((group) => group.id)]));
+	}, [collapsedGroups, pinnedGroups]);
+
 	const finishWorkspaceGroupDrag = useCallback(
 		({ operation: { source }, canceled }: DragEndEvent, visibleGroups: WsGroup[], pinned: boolean) => {
-			if (canceled || !isSortable(source) || source.index === source.initialIndex) return;
-			const group = visibleGroups[source.initialIndex];
-			const target = visibleGroups[source.index];
-			if (!group || !target || group.id !== source.id) return;
-			if (pinned) movePinnedWorkspace(group.id, target.id);
-			else moveCustomWorkspace(group.id, customOrderDraft.indexOf(target.id));
+			try {
+				if (canceled || !isSortable(source) || source.index === source.initialIndex) return;
+				const group = visibleGroups[source.initialIndex];
+				const target = visibleGroups[source.index];
+				if (!group || !target || group.id !== source.id) return;
+				if (pinned) movePinnedWorkspace(group.id, target.id);
+				else moveCustomWorkspace(group.id, customOrderDraft.indexOf(target.id));
+			} finally {
+				if (pinned && collapsedGroupsBeforePinnedDrag.current !== null) {
+					setCollapsedGroups(new Set(collapsedGroupsBeforePinnedDrag.current));
+					collapsedGroupsBeforePinnedDrag.current = null;
+					setIsDraggingPinned(false);
+				}
+			}
 		},
 		[customOrderDraft, moveCustomWorkspace, movePinnedWorkspace],
 	);
@@ -613,6 +630,7 @@ export function useSidebarGroups({
 		recentSectionCollapsed,
 		setRecentSectionCollapsed,
 		isCustomSorting,
+		isDraggingPinned,
 		customOrderDraft,
 		pinnedSessionIds,
 		pinnedWorkspaceIds,
@@ -638,6 +656,7 @@ export function useSidebarGroups({
 		moveCustomWorkspace,
 		togglePinnedWorkspace,
 		movePinnedWorkspace,
+		beginPinnedWorkspaceDrag,
 		finishWorkspaceGroupDrag,
 		togglePinnedSession,
 		unpinSession,

@@ -8,7 +8,7 @@
 
 - **Build 阶段**：安装 `node-pty` 原生编译工具（`python3`、`make`、`g++`），配置镜像源，执行 `npm ci` + `npm run build`（设置 `INNO_PRECOMPRESS=1` 生成 `.br`/`.gz` 静态资源预压缩），随后执行 `npm prune --production`。
 - **Runtime 阶段**：仅复制编译产物 `dist/` 与生产 `node_modules`，设置 `NODE_ENV=production` 与生产路径环境变量（`/etc/inno-agent` 存放配置、`/var/lib/inno-agent` 存放数据与技能、`/srv/inno-workspace` 作为默认工作区），暴露端口 `3000`。
-- **`docker-compose.yml`**：单服务映射端口 `3000`，挂载 `runtime/config/`、`runtime/data/`、`runtime/skills/` 和 `workspace/`。
+- **`docker-compose.yml`**：单服务默认仅将端口 `3000` 绑定到宿主机回环地址（`127.0.0.1:3000:3000`，避免无鉴权服务直接暴露到外部网络；如需远程访问，请前置带鉴权的反向代理），挂载 `runtime/config/`、`runtime/data/`、`runtime/skills/` 和 `workspace/`。
 - **`.dockerignore`**：排除 `node_modules/`、`dist/`、`runtime/`、`workspace/`、`.env`、`.git`。
 
 ### 基础镜像（`Dockerfile.base`）

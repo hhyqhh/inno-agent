@@ -368,4 +368,99 @@ describe("chat welcome shortcuts", () => {
 			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
 		}
 	});
+
+	it("runs a single FLIP transform animation for moved cards on column change and respects reduced motion", () => {
+		const observers: Array<{ callback: ResizeObserverCallback; target: HTMLElement }> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		const originalMatchMedia = window.matchMedia;
+		class MockResizeObserver {
+			callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+			observe(target: Element) { observers.push({ callback: this.callback, target: target as HTMLElement }); }
+			unobserve() {}
+			disconnect() {}
+		}
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+		let reducedMotion = false;
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: query === "(prefers-reduced-motion: reduce)" ? reducedMotion : false,
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+
+		try {
+			homeShortcutsStore.update([
+				{ key: "workspace:ws-1", size: "standard" },
+				{ key: "workspace:ws-2", size: "standard" },
+			]);
+			const workspaces = [
+				{ id: "ws-1", name: "Alpha", relPath: "alpha", createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z", isTemp: false },
+				{ id: "ws-2", name: "Beta", relPath: "beta", createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z", isTemp: false },
+			];
+			const { container } = render(
+				<TooltipProvider>
+					<HomeShortcuts workspaces={workspaces} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />
+				</TooltipProvider>,
+			);
+			const board = container.querySelector<HTMLElement>(".inno-home-board")!;
+			const card1 = container.querySelector<HTMLElement>("[data-shortcut='workspace:ws-1']")!;
+			const card2 = container.querySelector<HTMLElement>("[data-shortcut='workspace:ws-2']")!;
+
+			const animate1 = vi.fn(() => ({ cancel: vi.fn(), onfinish: null, oncancel: null }) as unknown as Animation);
+			const animate2 = vi.fn(() => ({ cancel: vi.fn(), onfinish: null, oncancel: null }) as unknown as Animation);
+			card1.animate = animate1;
+			card2.animate = animate2;
+
+			// Card 1 stays at (0, 0); Card 2 moves from row 1 col 2 (200, 0) to row 2 col 1 (0, 120) when collapsing to 1 column.
+			card1.getBoundingClientRect = () => ({ left: 0, top: 0, width: 180, height: 108, right: 180, bottom: 108, x: 0, y: 0, toJSON: () => ({}) });
+			card2.getBoundingClientRect = () => (
+				board.getAttribute("data-columns") === "1"
+					? { left: 0, top: 120, width: 180, height: 108, right: 180, bottom: 228, x: 0, y: 120, toJSON: () => ({}) }
+					: { left: 200, top: 0, width: 180, height: 108, right: 380, bottom: 108, x: 200, y: 0, toJSON: () => ({}) }
+			);
+
+			act(() => {
+				for (const entry of observers) {
+					if (entry.target === board) {
+						entry.callback([{ contentRect: { width: 320 } } as ResizeObserverEntry], {} as ResizeObserver);
+					}
+				}
+			});
+
+			expect(board.getAttribute("data-columns")).toBe("1");
+			expect(animate1).not.toHaveBeenCalled();
+			expect(animate2).toHaveBeenCalledOnce();
+			expect(animate2).toHaveBeenCalledWith(
+				[
+					{ transform: "translate3d(200px, -120px, 0)" },
+					{ transform: "translate3d(0, 0, 0)" },
+				],
+				{
+					duration: 220,
+					easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+				},
+			);
+
+			// Respect prefers-reduced-motion when expanding back to 3 columns.
+			animate2.mockClear();
+			reducedMotion = true;
+			act(() => {
+				for (const entry of observers) {
+					if (entry.target === board) {
+						entry.callback([{ contentRect: { width: 640 } } as ResizeObserverEntry], {} as ResizeObserver);
+					}
+				}
+			});
+			expect(board.getAttribute("data-columns")).toBe("3");
+			expect(animate2).not.toHaveBeenCalled();
+		} finally {
+			window.matchMedia = originalMatchMedia;
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
+	});
 });

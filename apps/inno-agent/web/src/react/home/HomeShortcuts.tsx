@@ -96,6 +96,9 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	const [query, setQuery] = useState("");
 	const [range, setRange] = useState("week");
 	const [columns, setColumns] = useState(3);
+	const columnsRef = useRef(3);
+	const pendingFlipRectsRef = useRef<Map<string, DOMRect> | null>(null);
+	const activeFlipAnimationsRef = useRef<Set<Animation>>(new Set());
 	const board = useRef<HTMLDivElement>(null);
 	useScrollEdgeFade(board);
 	const pickerList = useRef<HTMLDivElement>(null);
@@ -158,7 +161,33 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 		const target = element;
 		let settleTimer = 0;
 		const computeColumns = (width: number) => (width < 360 ? 1 : width < 550 ? 2 : 3);
-		function applyWidth(width: number) {
+		const flipSelector = "[data-shortcut], .inno-home-add-slot";
+		const flipKeyOf = (el: HTMLElement) => el.dataset.shortcut ?? "__add-slot__";
+		function cancelActiveFlipAnimations() {
+			for (const anim of activeFlipAnimationsRef.current) {
+				anim.cancel();
+			}
+			activeFlipAnimationsRef.current.clear();
+		}
+		// Snapshot card rects right before a column-count change so the post-render
+		// layout effect can run a single compositor-only FLIP transform transition.
+		function captureFlipPositions() {
+			if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+			if (target.querySelector("[data-dragging]")) return;
+			const rects = new Map<string, DOMRect>();
+			for (const item of target.querySelectorAll<HTMLElement>(flipSelector)) {
+				rects.set(flipKeyOf(item), item.getBoundingClientRect());
+			}
+			cancelActiveFlipAnimations();
+			pendingFlipRectsRef.current = rects.size > 0 ? rects : null;
+		}
+		function commitColumns(next: number, animate: boolean) {
+			if (next === columnsRef.current) return;
+			if (animate) captureFlipPositions();
+			columnsRef.current = next;
+			setColumns(next);
+		}
+		function applyWidth(width: number, animate = true) {
 			if (!width) return;
 			const next = computeColumns(width);
 			if (settleTimer) {
@@ -171,33 +200,72 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				settleTimer = window.setTimeout(() => {
 					settleTimer = 0;
 					if (target.isConnected && target.clientWidth) {
-						setColumns(computeColumns(target.clientWidth));
+						commitColumns(computeColumns(target.clientWidth), animate);
 					}
 				}, 140);
 				return;
 			}
-			setColumns(next);
+			commitColumns(next, animate);
 		}
-		applyWidth(element.clientWidth);
+		applyWidth(element.clientWidth, false);
 		if (typeof ResizeObserver !== "function") {
-			const onResize = () => applyWidth(element.clientWidth);
+			const onResize = () => applyWidth(element.clientWidth, true);
 			window.addEventListener("resize", onResize);
 			return () => {
 				if (settleTimer) window.clearTimeout(settleTimer);
+				cancelActiveFlipAnimations();
 				window.removeEventListener("resize", onResize);
 			};
 		}
 		// Read contentRect from the observer entry to avoid forced synchronous reflows during window resize.
 		const observer = new ResizeObserver((entries) => {
 			const entryWidth = entries[0]?.contentRect.width;
-			applyWidth(entryWidth || element.clientWidth);
+			applyWidth(entryWidth || element.clientWidth, true);
 		});
 		observer.observe(element);
 		return () => {
 			if (settleTimer) window.clearTimeout(settleTimer);
+			cancelActiveFlipAnimations();
 			observer.disconnect();
 		};
 	}, []);
+
+	useLayoutEffect(() => {
+		const previousRects = pendingFlipRectsRef.current;
+		pendingFlipRectsRef.current = null;
+		const element = board.current;
+		if (!previousRects || !element) return;
+		const moves: Array<{ item: HTMLElement; dx: number; dy: number }> = [];
+		// Batch all getBoundingClientRect reads before starting animations to avoid layout thrashing.
+		for (const item of element.querySelectorAll<HTMLElement>("[data-shortcut], .inno-home-add-slot")) {
+			if (item.hasAttribute("data-dragging") || typeof item.animate !== "function") continue;
+			const key = item.dataset.shortcut ?? "__add-slot__";
+			const prev = previousRects.get(key);
+			if (!prev) continue;
+			const next = item.getBoundingClientRect();
+			const dx = prev.left - next.left;
+			const dy = prev.top - next.top;
+			if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+			moves.push({ item, dx, dy });
+		}
+		for (const { item, dx, dy } of moves) {
+			const anim = item.animate(
+				[
+					{ transform: `translate3d(${dx}px, ${dy}px, 0)` },
+					{ transform: "translate3d(0, 0, 0)" },
+				],
+				{
+					duration: 220,
+					easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+				},
+			);
+			if (!anim) continue;
+			activeFlipAnimationsRef.current.add(anim);
+			const cleanup = () => { activeFlipAnimationsRef.current.delete(anim); };
+			anim.onfinish = cleanup;
+			anim.oncancel = cleanup;
+		}
+	}, [columns]);
 
 	useLayoutEffect(() => {
 		if (picker && pickerList.current) pickerList.current.scrollTop = 0;

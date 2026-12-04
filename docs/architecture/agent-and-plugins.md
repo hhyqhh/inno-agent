@@ -4,7 +4,7 @@ Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the ups
 
 ## Extension & Runner Pipeline
 
-- **`apps/inno-agent/src/agent/inno-extension.ts`**: Extension factory that registers model providers (`pi.registerProvider`), mounts domain tool groups (L1 learner, scheduler, L2 wiki, L3 recall, practice lab, document, OCR, Office UNO, skill-generator), hooks `before_agent_start` (prepending `INNO_SYSTEM_PROMPT` + L1 context pack + L3 recall + workspace `<workspace>/agent.md` & `<workspace>/.skills/`), hooks `session_start`, and persists `model_select` events.
+- **`apps/inno-agent/src/agent/inno-extension.ts`**: Extension factory that registers model providers (`pi.registerProvider`), mounts domain tool groups (L1 learner, scheduler, L2 wiki, L3 recall, practice lab, document, OCR, Office UNO, skill-generator, and optional literature-review), hooks `before_agent_start` (prepending `INNO_SYSTEM_PROMPT` + L1 context pack + L3 recall + workspace `<workspace>/agent.md` & `<workspace>/.skills/`), hooks `session_start`, and persists `model_select` events.
 - **`apps/inno-agent/src/agent/pi-runner.ts`**: Server-side facade around PI session APIs (`initSession`, `createNewSession`, `runPromptStreaming`, `completePromptOnce`, `switchModel`, etc.) shared by HTTP/SSE and channel dispatchers. Handles LLM API auto-retry with `auto_retry_start` / `auto_retry_end` SSE events.
 - **`apps/inno-agent/src/agent/capabilities.ts`**: Defines `AgentCapabilityBundle` and `AgentCapabilityFactory` to decouple domain tool assembly, non-blocking boot warm-up, system/turn prompt injection, and `agent_end` hooks from SDK internals.
 - **`apps/inno-agent/src/agent/system-prompt.ts`**: Defines `INNO_SYSTEM_PROMPT`.
@@ -41,6 +41,12 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 - Writes managed default `<configDir>/web-search.json` (auto-upgrades legacy search-disabled defaults): renames `pi-web-access`'s `web_search` to `web_research` via `toolNames` so it coexists with Inno's built-in Tavily `web_search` (PI's tool registry is silent last-wins), and forces `workflow: "none"`.
 - **Monorepo alias requirement (`resolvePiAiJitiAliases`)**: Root `node_modules` hoists `@earendil-works/pi-ai` 0.75.x (for `pi-web-ui`), which lacks `./compat`. `jiti` does literal path mapping and ignores package `exports`, so `web-access-config.ts` aliases `@earendil-works/pi-ai` and `@earendil-works/pi-ai/compat` explicitly to the backend's 1.x copy.
 - Settings UI reads/writes credentials via `GET/PUT /api/settings/web-access`.
+
+### Literature Review (`agent/literature-review-extension.ts`, `agent/literature-review-config.ts`, `agent/literature-citation-tool.ts`)
+
+- Explicit opt-in via `plugins.literatureReview.enabled` (default `false`, restart required, Node >= 22.19). Wraps pinned `pi-literature-review` to provide multi-source paper search, open-access PDF retrieval, citation tracking, and grounded paper Q&A.
+- Uses the configured PI chat model (`literatureReview.chatProvider`/`chatModel`) and a separate remote OpenAI-compatible embeddings endpoint (`literatureReview.embedding`, no Ollama fallback); stores working state under `<dataDir>/literature-review/`.
+- Configured and connection-probed via `PUT /api/settings/literature-review` and `POST /api/settings/literature-review/test` (secrets masked in `/api/settings`). See [LITERATURE_REVIEW.md](../LITERATURE_REVIEW.md).
 
 ### Smart Compact (`agent/smart-compact-extension.ts`)
 

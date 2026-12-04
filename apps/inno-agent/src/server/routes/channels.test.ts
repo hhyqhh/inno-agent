@@ -100,4 +100,40 @@ describe("channels live bridge token & settings hot-reload", () => {
 		expect(reloadChannels).toHaveBeenCalledOnce();
 		expect(reloadFeishuChannel).not.toHaveBeenCalled();
 	});
+
+	it("preserves feishu.appSecret when PUT /api/settings/channels receives the **** mask", async () => {
+		const configStore = createMemoryConfigStore({
+			providers: {},
+			feishu: { appId: "cli_123", appSecret: "real-feishu-secret" },
+		} as InnoConfig);
+		const ctx = {
+			paths: { configPath: "/tmp/inno-config.json" } as RuntimePaths,
+			configStore,
+			reloadFeishuChannel: vi.fn(async () => {}),
+			scheduleSkillsReload: vi.fn(),
+			invalidateContentSource: vi.fn(),
+		};
+
+		const keepRes = makeRes();
+		await handleSettingsRoutes(
+			makeReq({ feishu: { appId: "cli_123", appSecret: "****" } }),
+			keepRes.res,
+			"PUT",
+			"/api/settings/channels",
+			ctx,
+		);
+		expect(keepRes.getStatus()).toBe(200);
+		expect(configStore.get().feishu?.appSecret).toBe("real-feishu-secret");
+
+		const updateRes = makeRes();
+		await handleSettingsRoutes(
+			makeReq({ feishu: { appId: "cli_123", appSecret: "new-feishu-secret" } }),
+			updateRes.res,
+			"PUT",
+			"/api/settings/channels",
+			ctx,
+		);
+		expect(updateRes.getStatus()).toBe(200);
+		expect(configStore.get().feishu?.appSecret).toBe("new-feishu-secret");
+	});
 });

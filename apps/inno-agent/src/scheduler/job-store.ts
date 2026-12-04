@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { appendJsonl, readJson, readJsonAsync, readJsonlTail, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
+import { appendJsonl, readJson, readJsonAsync, readJsonlTail, readJsonlTailAsync, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
 
@@ -71,15 +71,28 @@ export class JobStore {
 		return jobs;
 	}
 
+	async normalizePersistedJobsAsync(): Promise<ScheduledJob[]> {
+		const normalized = await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) =>
+			rawJobs.map((job) => this.normalizeJob(job)),
+		);
+		const jobs = normalized.map((job) => this.normalizeJob(job));
+		this.asyncListCache = null;
+		return jobs;
+	}
+
 	get(id: string): ScheduledJob | undefined {
 		return this.list().find((j) => j.id === id);
 	}
 
-	create(input: ScheduledJobCreateInput): ScheduledJob {
-		const jobs = this.list();
+	async getAsync(id: string): Promise<ScheduledJob | undefined> {
+		const jobs = await this.listAsync();
+		return jobs.find((j) => j.id === id);
+	}
+
+	private buildNewJob(input: ScheduledJobCreateInput): ScheduledJob {
 		const now = new Date().toISOString();
 		const timezone = input.timezone || this.defaultTimezone;
-		const job: ScheduledJob = {
+		return {
 			...input,
 			id: `job_${randomUUID().slice(0, 8)}`,
 			timezone,
@@ -89,8 +102,24 @@ export class JobStore {
 			createdAt: now,
 			updatedAt: now,
 		};
+	}
+
+	create(input: ScheduledJobCreateInput): ScheduledJob {
+		const jobs = this.list();
+		const job = this.buildNewJob(input);
 		jobs.push(job);
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
+		return job;
+	}
+
+	async createAsync(input: ScheduledJobCreateInput): Promise<ScheduledJob> {
+		const job = this.buildNewJob(input);
+		await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+			const jobs = rawJobs.map((entry) => this.normalizeJob(entry));
+			jobs.push(job);
+			return jobs;
+		});
 		this.asyncListCache = null;
 		return job;
 	}
@@ -161,6 +190,20 @@ export class JobStore {
 		return true;
 	}
 
+	async deleteAsync(id: string): Promise<boolean> {
+		let removed = false;
+		await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+			const jobs = rawJobs.map((entry) => this.normalizeJob(entry));
+			const filtered = jobs.filter((j) => j.id !== id);
+			removed = filtered.length !== jobs.length;
+			return removed ? filtered : rawJobs;
+		});
+		if (removed) {
+			this.asyncListCache = null;
+		}
+		return removed;
+	}
+
 	appendRun(record: JobRunRecord): void {
 		appendJsonl(this.runsFilePath, record, { maxBytes: RUNS_MAX_BYTES });
 	}
@@ -171,7 +214,13 @@ export class JobStore {
 		return filtered.slice(-limit).reverse();
 	}
 
-	getStatus(): {
+	async listRunsAsync(jobId?: string, limit = 50): Promise<JobRunRecord[]> {
+		const runs = await readJsonlTailAsync<JobRunRecord>(this.runsFilePath, LIST_RUNS_TAIL_BYTES);
+		const filtered = jobId ? runs.filter((run) => run.jobId === jobId) : runs;
+		return filtered.slice(-limit).reverse();
+	}
+
+	private computeStatus(jobs: ScheduledJob[]): {
 		total: number;
 		enabled: number;
 		disabled: number;
@@ -179,7 +228,6 @@ export class JobStore {
 		failed: number;
 		nextRunAt?: string;
 	} {
-		const jobs = this.list();
 		const enabledJobs = jobs.filter((job) => job.enabled);
 		const nextRunAt = enabledJobs
 			.map((job) => job.nextRunAt)
@@ -193,6 +241,28 @@ export class JobStore {
 			failed: jobs.filter((job) => job.lastStatus === "error").length,
 			nextRunAt,
 		};
+	}
+
+	getStatus(): {
+		total: number;
+		enabled: number;
+		disabled: number;
+		running: number;
+		failed: number;
+		nextRunAt?: string;
+	} {
+		return this.computeStatus(this.list());
+	}
+
+	async getStatusAsync(): Promise<{
+		total: number;
+		enabled: number;
+		disabled: number;
+		running: number;
+		failed: number;
+		nextRunAt?: string;
+	}> {
+		return this.computeStatus(await this.listAsync());
 	}
 
 	private normalizeJob(job: Partial<ScheduledJob>): ScheduledJob {

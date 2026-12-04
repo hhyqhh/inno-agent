@@ -1,5 +1,5 @@
 import type { IncomingMessage, PushTarget } from "./types.js";
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 /** Thrown when a channel cannot send files (e.g. WeChat iLink). */
 export class FileSendNotSupportedError extends Error {
@@ -113,7 +113,11 @@ export class ChannelRegistry {
 	setDefaultTarget(target: PushTarget): void {
 		this._defaultTargets.set(target.channel, target);
 		if (this.defaultTargetsPath) {
-			writeJson(this.defaultTargetsPath, [...this._defaultTargets.values()]);
+			void scheduleJsonUpdate<PushTarget[]>(this.defaultTargetsPath, [], (disk) => {
+				const filtered = Array.isArray(disk) ? disk.filter((entry) => entry.channel !== target.channel) : [];
+				filtered.push(target);
+				return filtered;
+			});
 		}
 	}
 

@@ -43,4 +43,28 @@ describe("parse_document", () => {
 		expect(result.details).toMatchObject({ filePath });
 		expect(result.content[0]).toMatchObject({ type: "text" });
 	});
+
+	it("blocks path traversal and absolute paths outside allowed directories", async () => {
+		workspaceDir = mkdtempSync(join(tmpdir(), "inno-document-tool-"));
+		const secretDir = mkdtempSync(join(tmpdir(), "inno-document-secret-"));
+		const secretPath = join(secretDir, "secret.pdf");
+		writeFileSync(secretPath, "secret");
+		try {
+			const tool = createDocumentTools()[0];
+			const absResult = await tool.execute("call-abs", { filePath: secretPath }, undefined, undefined, { cwd: workspaceDir } as never);
+			const relResult = await tool.execute("call-rel", { filePath: "../secret.pdf" }, undefined, undefined, { cwd: workspaceDir } as never);
+
+			expect(absResult.details).toMatchObject({ error: "path_outside_workspace" });
+			expect(relResult.details).toMatchObject({ error: "path_outside_workspace" });
+			expect(parser.parseDocument).not.toHaveBeenCalled();
+
+			const allowedTool = createDocumentTools(() => [secretDir])[0];
+			parser.parseDocument.mockResolvedValue({ pageCount: 1, text: "allowed", pages: [{ pageNumber: 1, text: "allowed" }] });
+			const allowedResult = await allowedTool.execute("call-allowed", { filePath: secretPath }, undefined, undefined, { cwd: workspaceDir } as never);
+			expect(parser.parseDocument).toHaveBeenCalledWith(secretPath);
+			expect(allowedResult.details).toMatchObject({ pageCount: 1 });
+		} finally {
+			rmSync(secretDir, { recursive: true, force: true });
+		}
+	});
 });

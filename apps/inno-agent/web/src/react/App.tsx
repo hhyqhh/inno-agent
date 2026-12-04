@@ -13,7 +13,7 @@ import { workspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
+import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { notebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -136,6 +136,11 @@ function MainApp() {
 		}
 	}, [app.page, clearSearchTarget, currentSessionId, searchTarget]);
 	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
+	useEffect(() => {
+		if (appStore.workspaceMode === "collapsed") return;
+		if (appStore.workspaceMode === "full" && workspaceStore.activeSurface === "conversation" && hasOpenConversation) return;
+		reconcileWorkspaceAfterTabRemoved(hasOpenConversation ? currentSessionId : null);
+	}, [currentSessionId, hasOpenConversation]);
 	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && !sidebarOverlayOpen && currentSessionId !== null;
 	const terminalUi = useStoreSnapshot(terminalStore, () => ({
 		drawerOpen: terminalStore.drawerOpen,

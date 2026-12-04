@@ -1,4 +1,4 @@
-import { cpSync, existsSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, symlinkSync, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 
@@ -57,13 +57,21 @@ export function linkKatexFontsPlugin(monoRoot: string): Plugin {
 		buildStart() {
 			const source = resolve(monoRoot, "node_modules/katex/dist/fonts");
 			const target = resolve(monoRoot, "node_modules/@earendil-works/pi-web-ui/dist/fonts");
-			if (!existsSync(target)) {
-				try {
-					symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
-				} catch (err) {
-					if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
-					cpSync(source, target, { recursive: true });
-				}
+			if (existsSync(target)) return;
+			// Clean up dangling symlinks (existsSync returns false, symlinkSync would fail with EEXIST).
+			try {
+				const stat = lstatSync(target);
+				if (stat.isSymbolicLink()) unlinkSync(target);
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			}
+			try {
+				symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
+			} catch (err) {
+				const code = (err as NodeJS.ErrnoException).code;
+				if (code === "EEXIST" && existsSync(target)) return;
+				if (code !== "EPERM") throw err;
+				cpSync(source, target, { recursive: true });
 			}
 		},
 	};

@@ -1,13 +1,12 @@
 import type { IncomingMessage } from "node:http";
 
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const IPV4_LOOPBACK_RE = /^127\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/;
 
 export interface RequestSecurityOptions {
 	/**
-	 * When true, accept only loopback Host headers (`localhost`, `127.0.0.1`,
-	 * `[::1]`) so DNS-rebinding pages cannot pass same-origin checks against a
-	 * loopback-bound server.
+	 * When true, accept only loopback Host headers (`localhost`, `127.0.0.0/8`,
+	 * `[::1]`, `[::ffff:127.0.0.1]`) so DNS-rebinding pages cannot pass same-origin
+	 * checks against a loopback-bound server.
 	 */
 	loopbackOnly: boolean;
 }
@@ -31,7 +30,10 @@ export interface ParsedHostHeader {
 export function isLoopbackHost(host: string): boolean {
 	const normalized = host.trim().replace(/^\[|\]$/g, "").toLowerCase();
 	if (!normalized) return false;
-	if (normalized === "localhost" || normalized === "::1" || normalized === "::ffff:127.0.0.1") {
+	if (normalized === "localhost" || normalized === "::1" || normalized === "::ffff:127.0.0.1" || normalized === "::ffff:7f00:1") {
+		return true;
+	}
+	if (/^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(normalized)) {
 		return true;
 	}
 	return IPV4_LOOPBACK_RE.test(normalized);
@@ -94,7 +96,7 @@ export function validateHttpRequestSecurity(
 		return { ok: false, statusCode: 400, error: "Invalid or missing Host header" };
 	}
 
-	if (options.loopbackOnly && !LOOPBACK_HOSTNAMES.has(parsedHost.hostname)) {
+	if (options.loopbackOnly && !isLoopbackHost(parsedHost.hostname)) {
 		return { ok: false, statusCode: 403, error: "Forbidden Host header" };
 	}
 

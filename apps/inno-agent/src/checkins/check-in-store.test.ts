@@ -251,4 +251,35 @@ describe("CheckInStore daily plan", () => {
 		checkInStore.releaseOccurrenceClaim(occId);
 		expect(checkInStore.isOccurrenceClaimed(occId)).toBe(false);
 	});
+
+	it("serializes concurrent recordOccurrenceAsync updates under cross-process lock", async () => {
+		const j1 = createJob({ name: "morning", cron: "0 9 * * *" });
+		const j2 = createJob({ name: "evening", cron: "0 18 * * *" });
+		const plan = await checkInStore.getTodayPlanAsync(TODAY);
+		const occ1 = plan.jobs.find((j) => j.jobId === j1.id)!.occurrences[0];
+		const occ2 = plan.jobs.find((j) => j.jobId === j2.id)!.occurrences[0];
+
+		await Promise.all([
+			checkInStore.recordOccurrenceAsync({
+				occurrenceId: occ1.occurrenceId,
+				jobId: occ1.jobId,
+				scheduledAt: occ1.scheduledAt,
+				status: "success",
+				runId: "r1",
+				finishedAt: TODAY.toISOString(),
+			}),
+			checkInStore.recordOccurrenceAsync({
+				occurrenceId: occ2.occurrenceId,
+				jobId: occ2.jobId,
+				scheduledAt: occ2.scheduledAt,
+				status: "success",
+				runId: "r2",
+				finishedAt: TODAY.toISOString(),
+			}),
+		]);
+
+		const status = await checkInStore.statusAsync(TODAY);
+		expect(status.todayCheckedIn).toBe(true);
+		expect(status.completedCount).toBe(2);
+	});
 });

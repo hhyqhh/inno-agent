@@ -2353,9 +2353,9 @@
 		"deleteWsWithSessions": "其中的 {{count}} 个会话将解绑（归入临时工作区），会话记录与文件不会被删除。",
 		"deleteWsEmpty": "该工作区当前没有会话，工作区记录将被移除。",
 		"timeJustNow": "刚刚",
-		"timeMinutesAgo": "{{count}} 分钟前",
-		"timeHoursAgo": "{{count}} 小时前",
-		"timeDaysAgo": "{{count}} 天前"
+		"timeMinutesAgo": "{{count}}分钟前",
+		"timeHoursAgo": "{{count}}小时前",
+		"timeDaysAgo": "{{count}}天前"
 	},
 	"terminal": {
 		"title": "终端",

@@ -1,5 +1,5 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { appendAssistantNotificationInSession, completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
@@ -11,8 +11,8 @@ import type { SessionMessageSummary } from "../../shared/session-model.js";
 import { investigateGlobalContext, type BtwReference, type BtwTraceStepState } from "../btw-investigator.js";
 import {
 	GLOBAL_BTW_SESSION_ID,
-	readBtwState,
-	writeBtwState,
+	readBtwStateAsync,
+	writeBtwStateAsync,
 	type BtwExchangeState,
 	type BtwSessionState,
 	type BtwStateResponse,
@@ -35,6 +35,7 @@ export interface BtwRouteContext {
 	workspaceRegistry?: WorkspaceRegistry;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
 	parseSessionFile: (filePath: string) => { messages: SessionMessageSummary[] } | null;
+	parseSessionFileAsync?: (filePath: string) => Promise<{ messages: SessionMessageSummary[] } | null>;
 }
 
 const MAX_QUESTION_LEN = 4000;
@@ -174,9 +175,15 @@ function parseStatePayload(raw: unknown): BtwStateResponse | null {
 	};
 }
 
-function sessionPathFor(ctx: BtwRouteContext, sessionId: string): string | null {
+async function sessionPathFor(ctx: BtwRouteContext, sessionId: string): Promise<string | null> {
 	const sessionPath = ctx.sessionFileFromId(join(ctx.dataDir, "sessions"), sessionId);
-	return sessionPath && existsSync(sessionPath) ? sessionPath : null;
+	if (!sessionPath) return null;
+	try {
+		await stat(sessionPath);
+		return sessionPath;
+	} catch {
+		return null;
+	}
 }
 
 function attachAbortSignal(req: HttpReq, res: ServerResponse): { signal: AbortSignal; cleanup: () => void } {
@@ -225,10 +232,10 @@ interface ParsedBtwAskRequest {
 	systemPromptOverride?: string;
 }
 
-function parseBtwAskRequest(
+async function parseBtwAskRequest(
 	body: Record<string, unknown>,
 	ctx: BtwRouteContext,
-): { ok: true; value: ParsedBtwAskRequest } | { ok: false; status: number; error: string } {
+): Promise<{ ok: true; value: ParsedBtwAskRequest } | { ok: false; status: number; error: string }> {
 	const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
 	const question = typeof body.question === "string" ? body.question.trim() : "";
 	const thread = readThread(body.thread);
@@ -249,11 +256,13 @@ function parseBtwAskRequest(
 		return { ok: false, status: 400, error: `question too long (max ${MAX_QUESTION_LEN} chars)` };
 	}
 	const isGlobal = sessionId === GLOBAL_BTW_SESSION_ID;
-	const sessionPath = isGlobal ? null : sessionPathFor(ctx, sessionId);
+	const sessionPath = isGlobal ? null : await sessionPathFor(ctx, sessionId);
 	if (!isGlobal && !sessionPath) {
 		return { ok: false, status: 404, error: "Session not found" };
 	}
-	const parsed = sessionPath ? ctx.parseSessionFile(sessionPath) : null;
+	const parsed = sessionPath
+		? (ctx.parseSessionFileAsync ? await ctx.parseSessionFileAsync(sessionPath) : ctx.parseSessionFile(sessionPath))
+		: null;
 	const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages) : "";
 	const systemPromptOverride = isGlobal || investigate ? GLOBAL_BTW_SYSTEM_PROMPT : undefined;
 	return {
@@ -284,12 +293,12 @@ export async function handleBtwRoutes(
 		?? matchRoute("PUT", method, url, "/api/btw/state/:sessionId");
 	if (stateMatch) {
 		const sessionId = stateMatch.sessionId;
-		if (sessionId !== GLOBAL_BTW_SESSION_ID && !sessionPathFor(ctx, sessionId)) {
+		if (sessionId !== GLOBAL_BTW_SESSION_ID && !(await sessionPathFor(ctx, sessionId))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
 		if (method === "GET") {
-			json(res, 200, readBtwState(ctx.dataDir, sessionId));
+			json(res, 200, await readBtwStateAsync(ctx.dataDir, sessionId));
 			return true;
 		}
 		const body = await readBody(req);
@@ -298,13 +307,13 @@ export async function handleBtwRoutes(
 			json(res, 400, { error: "Malformed btw state" });
 			return true;
 		}
-		json(res, 200, writeBtwState(ctx.dataDir, sessionId, parsed));
+		json(res, 200, await writeBtwStateAsync(ctx.dataDir, sessionId, parsed));
 		return true;
 	}
 
 	if (method === "POST" && url === "/api/btw/ask") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const reqParsed = parseBtwAskRequest(body, ctx);
+		const reqParsed = await parseBtwAskRequest(body, ctx);
 		if (!reqParsed.ok) {
 			json(res, reqParsed.status, { error: reqParsed.error });
 			return true;
@@ -365,7 +374,7 @@ export async function handleBtwRoutes(
 
 	if (method === "POST" && url === "/api/btw/ask/stream") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const reqParsed = parseBtwAskRequest(body, ctx);
+		const reqParsed = await parseBtwAskRequest(body, ctx);
 		if (!reqParsed.ok) {
 			json(res, reqParsed.status, { error: reqParsed.error });
 			return true;
@@ -499,7 +508,7 @@ export async function handleBtwRoutes(
 			json(res, 400, { error: "Missing sessionId, question or answer" });
 			return true;
 		}
-		const sessionPath = sessionPathFor(ctx, sessionId);
+		const sessionPath = await sessionPathFor(ctx, sessionId);
 		if (!sessionPath) {
 			json(res, 404, { error: "Session not found" });
 			return true;

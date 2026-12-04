@@ -1,7 +1,8 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
 interface PracticeToolDeps {
@@ -61,16 +62,21 @@ export function createPracticeTools(deps: PracticeToolDeps): ToolDefinition[] {
 			const errors: string[] = [];
 
 			for (const file of typed.files) {
-				const rel = file.path.replace(/^\/+/, "");
-				const abs = resolve(workspaceRoot, rel);
-				const within = relative(resolve(workspaceRoot), abs);
-				if (within.startsWith("..")) {
+				const rel = file.path.trim().replace(/^\/+/, "");
+				const abs = rel && rel !== "." ? await resolveContainedPathAsync(workspaceRoot, rel) : null;
+				if (!abs || abs === resolve(workspaceRoot)) {
 					errors.push(`Path escapes workspace: ${file.path}`);
 					continue;
 				}
 				try {
-					mkdirSync(dirname(abs), { recursive: true });
-					writeFileSync(abs, file.content, "utf-8");
+					await mkdir(dirname(abs), { recursive: true });
+					// Re-verify after parent creation in case an intermediate symlink was raced.
+					const verified = await resolveContainedPathAsync(workspaceRoot, rel);
+					if (!verified) {
+						errors.push(`Path escapes workspace: ${file.path}`);
+						continue;
+					}
+					await writeFile(verified, file.content, "utf-8");
 					written.push({ path: rel });
 				} catch (err) {
 					errors.push(`Failed to write ${file.path}: ${err instanceof Error ? err.message : String(err)}`);

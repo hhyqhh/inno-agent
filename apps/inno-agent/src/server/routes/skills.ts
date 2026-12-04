@@ -4,11 +4,11 @@ import { access, readdir, readFile, realpath, rm, stat, writeFile } from "node:f
 import { basename, extname, join, relative } from "node:path";
 import { logger } from "../../logger.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
-import { isWithin } from "../../utils/path-safety.js";
+import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import {
 	canonicalTreeRoot,
 	contentTypeForWorkspaceFile,
-	safeJoinReal,
+	rawFileHeaders,
 	slugifySkillName,
 	workspaceFileKind,
 	WORKSPACE_TREE_MAX_DEPTH,
@@ -302,7 +302,7 @@ export async function handleSkillsRoutes(
 		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
-		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
+		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
@@ -345,7 +345,7 @@ export async function handleSkillsRoutes(
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!relPath) { json(res, 400, { error: "Missing path" }); return true; }
-		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
+		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
 		const prevStat = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !prevStat || !prevStat.isFile()) {
 			json(res, 404, { error: "File not found" });
@@ -366,15 +366,16 @@ export async function handleSkillsRoutes(
 		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
-		const fullPath = safeJoinReal(skillDir, relPath.replace(/^\/+/, ""));
+		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
 		const ct = contentTypeForWorkspaceFile(fullPath);
-		res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-cache" });
-		res.end(await readFile(fullPath));
+		const content = await readFile(fullPath);
+		res.writeHead(200, rawFileHeaders(fullPath, ct, content.length, { cacheControl: "no-cache" }));
+		res.end(content);
 		return true;
 	}
 

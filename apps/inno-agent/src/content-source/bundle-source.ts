@@ -1,12 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import type { InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
-
-const execFileAsync = promisify(execFile);
 import {
 	isSafeItemName,
 	type ContentCategory,
@@ -14,6 +12,76 @@ import {
 	type RemoteContentSource,
 	type RemoteItem,
 } from "./types.js";
+
+const execFileAsync = promisify(execFile);
+const INDEX_FETCH_TIMEOUT_MS = 30_000;
+const BUNDLE_FETCH_TIMEOUT_MS = 60_000;
+const TAR_EXEC_TIMEOUT_MS = 60_000;
+const TAR_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const MAX_BUNDLE_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_BUNDLE_FILES = 5_000;
+const MAX_BUNDLE_BYTES = 500 * 1024 * 1024;
+
+async function validateTarEntriesAsync(tarPath: string): Promise<void> {
+	const { stdout } = await execFileAsync("tar", ["-tvzf", tarPath], {
+		encoding: "utf-8",
+		timeout: TAR_EXEC_TIMEOUT_MS,
+		maxBuffer: TAR_MAX_BUFFER_BYTES,
+	});
+	let count = 0;
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const trimmed = rawLine.trim();
+		if (!trimmed) continue;
+		const typeChar = trimmed[0];
+		if (typeChar !== "-" && typeChar !== "d") {
+			throw new Error(`Unsafe bundle archive entry type: ${typeChar}`);
+		}
+		if (/(?:^|[\s/])\.\.(?:\/|$)/.test(trimmed) || trimmed.includes(" -> ")) {
+			throw new Error("Unsafe bundle archive path traversal");
+		}
+		count += 1;
+		if (count > MAX_BUNDLE_FILES) {
+			throw new Error(`Bundle archive exceeds maximum entry count (${MAX_BUNDLE_FILES})`);
+		}
+	}
+}
+
+async function assertExtractedBundleSafeAsync(
+	dir: string,
+	totals: { files: number; bytes: number } = { files: 0, bytes: 0 },
+): Promise<void> {
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		const fullPath = join(dir, entry.name);
+		const info = await lstat(fullPath);
+		if (info.isSymbolicLink()) {
+			throw new Error(`Unsafe bundle entry: symbolic links are not allowed (${entry.name})`);
+		}
+		if (info.isDirectory()) {
+			await assertExtractedBundleSafeAsync(fullPath, totals);
+		} else if (info.isFile()) {
+			totals.files += 1;
+			totals.bytes += info.size;
+			if (totals.files > MAX_BUNDLE_FILES || totals.bytes > MAX_BUNDLE_BYTES) {
+				throw new Error("Bundle archive exceeds extracted file/size limits");
+			}
+		}
+	}
+}
+
+async function copyRegularBundleTreeAsync(sourceDir: string, targetDir: string): Promise<void> {
+	await mkdir(targetDir, { recursive: true });
+	for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
+		const source = join(sourceDir, entry.name);
+		const target = join(targetDir, entry.name);
+		const info = await lstat(source);
+		if (info.isSymbolicLink()) continue;
+		if (info.isDirectory()) {
+			await copyRegularBundleTreeAsync(source, target);
+		} else if (info.isFile()) {
+			await cp(source, target);
+		}
+	}
+}
 
 /**
  * index.json shape served by a bundle service:
@@ -66,7 +134,10 @@ export class BundleServiceSource implements RemoteContentSource {
 		if (!forceRefresh && this.indexCache && now - this.indexCache.fetchedAt < INDEX_CACHE_TTL_MS) {
 			return this.indexCache.index;
 		}
-		const res = await fetch(`${this.base}/index.json`, { headers: this.headers() });
+		const res = await fetch(`${this.base}/index.json`, {
+			headers: this.headers(),
+			signal: AbortSignal.timeout(INDEX_FETCH_TIMEOUT_MS),
+		});
 		if (!res.ok) {
 			throw new Error(`Bundle service index request failed (${res.status} ${res.statusText})`);
 		}
@@ -103,31 +174,48 @@ export class BundleServiceSource implements RemoteContentSource {
 	async downloadItem(category: ContentCategory, name: string, targetDir: string): Promise<void> {
 		if (!isSafeItemName(name)) throw new Error(`Invalid item name: ${name}`);
 		const url = `${this.base}/${category}/${encodeURIComponent(name)}.tar.gz`;
-		const res = await fetch(url, { headers: this.headers() });
+		const res = await fetch(url, {
+			headers: this.headers(),
+			signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS),
+		});
 		if (!res.ok) {
 			throw new Error(`Failed to download ${category}/${name} (${res.status} ${res.statusText})`);
 		}
+		const contentLength = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+		if (Number.isFinite(contentLength) && contentLength > MAX_BUNDLE_DOWNLOAD_BYTES) {
+			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
+		}
 		const buf = Buffer.from(await res.arrayBuffer());
+		if (buf.length > MAX_BUNDLE_DOWNLOAD_BYTES) {
+			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
+		}
 		const tmpRoot = join(tmpdir(), `inno-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const tarPath = join(tmpRoot, "item.tar.gz");
-		await mkdir(tmpRoot, { recursive: true });
-		await mkdir(targetDir, { recursive: true });
+		const extractDir = join(tmpRoot, "extract");
+		await mkdir(extractDir, { recursive: true });
 		try {
 			await writeFile(tarPath, buf);
-			// Extract asynchronously with system tar (available on macOS/Linux/Win10+),
-			// stripping the leading <name>/ component so files land directly in targetDir.
+			await validateTarEntriesAsync(tarPath);
+			// Extract into an isolated staging dir first, validate symlink-free tree,
+			// then copy regular files into targetDir.
 			try {
-				await execFileAsync("tar", ["-xzf", tarPath, "-C", targetDir, "--strip-components=1"], { encoding: "utf-8" });
+				await execFileAsync("tar", ["-xzf", tarPath, "-C", extractDir, "--strip-components=1"], {
+					encoding: "utf-8",
+					timeout: TAR_EXEC_TIMEOUT_MS,
+					maxBuffer: TAR_MAX_BUFFER_BYTES,
+				});
 			} catch (err) {
 				const stderr = typeof (err as { stderr?: unknown }).stderr === "string"
 					? (err as { stderr: string }).stderr.trim()
 					: "";
 				throw new Error(stderr || (err instanceof Error ? err.message : "Unable to extract bundle tarball"));
 			}
+			await assertExtractedBundleSafeAsync(extractDir);
+			await copyRegularBundleTreeAsync(extractDir, targetDir);
 		} finally {
 			await rm(tmpRoot, { recursive: true, force: true });
 		}
-		logger.info({ category, name, targetDir }, "content-source: extracted bundle item");
+		logger.info({ category, name }, "content-source: extracted bundle item");
 	}
 
 	invalidate(): void {

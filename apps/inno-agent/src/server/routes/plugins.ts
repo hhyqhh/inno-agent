@@ -313,12 +313,6 @@ export async function handlePluginsRoutes(
 
 		let closed = false;
 		let unsubscribe: (() => void) | null = null;
-		const heartbeat = setInterval(() => {
-			if (!closed && !res.writableEnded) {
-				res.write(": ping\n\n");
-			}
-		}, 20_000);
-
 		const cleanup = () => {
 			if (closed) return;
 			closed = true;
@@ -326,13 +320,25 @@ export async function handlePluginsRoutes(
 			unsubscribe?.();
 			unsubscribe = null;
 		};
+		const safeWrite = (chunk: string): boolean => {
+			if (closed || res.writableEnded || res.destroyed) return false;
+			try {
+				res.write(chunk);
+				return true;
+			} catch {
+				cleanup();
+				return false;
+			}
+		};
+		const heartbeat = setInterval(() => {
+			safeWrite(": ping\n\n");
+		}, 20_000);
 
 		res.on("close", cleanup);
 		res.on("error", cleanup);
 
 		const sendEvent = (event: string, data: unknown) => {
-			if (closed || res.writableEnded) return;
-			res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+			safeWrite(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 		};
 
 		const handleProgress = (progress: LibreOfficeInstallProgress) => {
@@ -347,7 +353,9 @@ export async function handlePluginsRoutes(
 					})
 					.finally(() => {
 						cleanup();
-						if (!res.writableEnded) res.end();
+						if (!res.writableEnded && !res.destroyed) {
+							try { res.end(); } catch { /* stream already closed */ }
+						}
 					});
 			}
 		};

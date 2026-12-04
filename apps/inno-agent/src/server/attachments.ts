@@ -1,7 +1,6 @@
-import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { logger } from "../logger.js";
-import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
 import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments } from "../shared/attachments.js";
 
@@ -73,52 +72,6 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 		.filter((file): file is AttachmentRef => file !== null);
 
 	if (bindings.length === 0 && loose.length === 0) return null;
-	return { bindings, loose };
-}
-
-/**
- * Validate every referenced path against the session workspace root: the path
- * must resolve inside it and point at an existing regular file. Invalid refs
- * are dropped (fail-closed) and logged; the remaining structure keeps its
- * order and grouping intact.
- */
-export function validateChatAttachments(
-	attachments: ChatAttachments,
-	workspaceRoot: string,
-): ChatAttachments {
-	const isUsable = (path: string): boolean => {
-		const resolved = resolveContainedPath(workspaceRoot, path);
-		if (!resolved) return false;
-		try {
-			return statSync(resolved).isFile();
-		} catch {
-			return false;
-		}
-	};
-
-	const bindings = attachments.bindings
-		.map((binding) => {
-			const files = binding.files
-				.map((file) => {
-					const path = normalizeWorkspaceRelativePath(file.path);
-					if (isUsable(path)) return { ...file, path };
-					logger.warn({ path: file.path, word: binding.word }, "chat attachment binding dropped: file missing or outside workspace");
-					return null;
-				})
-				.filter((file): file is AttachmentRef => file !== null);
-			return files.length > 0 ? { ...binding, files } : null;
-		})
-		.filter((binding): binding is AttachmentBinding => binding !== null);
-
-	const loose = attachments.loose
-		.map((file) => {
-			const path = normalizeWorkspaceRelativePath(file.path);
-			if (isUsable(path)) return { ...file, path };
-			logger.warn({ path: file.path }, "chat loose attachment dropped: file missing or outside workspace");
-			return null;
-		})
-		.filter((file): file is AttachmentRef => file !== null);
-
 	return { bindings, loose };
 }
 

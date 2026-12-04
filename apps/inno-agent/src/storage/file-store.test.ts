@@ -285,4 +285,64 @@ describe("cross-process file lock and locked updates", () => {
 		}
 		expect(readdirSync(dir)).toEqual(["state.json"]);
 	});
+
+	it("serializes writeJsonAsync and scheduleJsonWrite against an active cross-process file lock", async () => {
+		const file = join(dir, "locked-write.json");
+		const timeline: string[] = [];
+
+		await withFileLockAsync(file, async () => {
+			timeline.push("lock-enter");
+			const pendingWrite = writeJsonAsync(file, { source: "writeJsonAsync" }).then(() => {
+				timeline.push("writeJsonAsync-done");
+			});
+			await new Promise((r) => setTimeout(r, 30));
+			timeline.push("lock-exit");
+			// pendingWrite must remain blocked behind the active file lock until we return.
+			expect(timeline).toEqual(["lock-enter", "lock-exit"]);
+			void pendingWrite;
+		}, { retryDelayMs: 5 });
+
+		await flushJsonWrite(file);
+		expect(timeline).toEqual(["lock-enter", "lock-exit", "writeJsonAsync-done"]);
+		expect(await readJsonAsync(file, null)).toEqual({ source: "writeJsonAsync" });
+
+		const scheduledTimeline: string[] = [];
+		let scheduledPromise!: Promise<void>;
+		await withFileLockAsync(file, async () => {
+			scheduledTimeline.push("lock-enter");
+			scheduledPromise = scheduleJsonWrite(file, { source: "scheduleJsonWrite" }).then(() => {
+				scheduledTimeline.push("scheduleJsonWrite-done");
+			});
+			await new Promise((r) => setTimeout(r, 30));
+			scheduledTimeline.push("lock-exit");
+			expect(scheduledTimeline).toEqual(["lock-enter", "lock-exit"]);
+		}, { retryDelayMs: 5 });
+
+		await scheduledPromise;
+		expect(scheduledTimeline).toEqual(["lock-enter", "lock-exit", "scheduleJsonWrite-done"]);
+		expect(await readJsonAsync(file, null)).toEqual({ source: "scheduleJsonWrite" });
+	});
+
+	it("preserves mutual exclusion when multiple waiters race to reclaim a stale lock", async () => {
+		const file = join(dir, "stale-race.json");
+		const lockFile = `${file}.lock`;
+		writeFileSync(lockFile, JSON.stringify({ pid: 999999, token: "orphan", createdAt: 0 }), "utf-8");
+		const oldTime = new Date(Date.now() - 10_000);
+		utimesSync(lockFile, oldTime, oldTime);
+
+		let active = 0;
+		let maxConcurrent = 0;
+		await Promise.all(
+			Array.from({ length: 4 }, () =>
+				withFileLockAsync(file, async () => {
+					active += 1;
+					maxConcurrent = Math.max(maxConcurrent, active);
+					await new Promise((r) => setTimeout(r, 20));
+					active -= 1;
+				}, { staleMs: 500, timeoutMs: 2_000, retryDelayMs: 5 }),
+			),
+		);
+		expect(maxConcurrent).toBe(1);
+		expect(readdirSync(dir)).toEqual([]);
+	});
 });

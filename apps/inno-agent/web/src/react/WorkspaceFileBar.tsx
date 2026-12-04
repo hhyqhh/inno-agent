@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "./ui/index.js";
 import { FileName } from "./FileName.js";
 
-type LeadingSetter = (node: ReactNode) => void;
+export type WorkspaceFileBarLeadingEntry = { owner: symbol; node: ReactNode } | null;
+type LeadingSetter = Dispatch<SetStateAction<WorkspaceFileBarLeadingEntry>>;
 
 export const WorkspaceFileBarLeadingContext = createContext<LeadingSetter | null>(null);
 
@@ -16,10 +17,18 @@ export const WorkspaceFileBarLeadingContext = createContext<LeadingSetter | null
  */
 export function useWorkspaceFileBarLeading(node: ReactNode): boolean {
 	const setLeading = useContext(WorkspaceFileBarLeadingContext);
+	const ownerRef = useRef<symbol | null>(null);
+	if (!ownerRef.current) {
+		ownerRef.current = Symbol("workspace-filebar-leading");
+	}
 	useEffect(() => {
 		if (!setLeading) return;
-		setLeading(node);
-		return () => { setLeading(null); };
+		const owner = ownerRef.current!;
+		setLeading({ owner, node });
+		return () => {
+			// Only clear if this instance still owns the slot, avoiding races when switching files/tabs.
+			setLeading((prev) => (prev?.owner === owner ? null : prev));
+		};
 	}, [setLeading, node]);
 	return setLeading !== null;
 }

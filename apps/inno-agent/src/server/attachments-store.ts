@@ -1,4 +1,11 @@
-import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+} from "../storage/file-store.js";
 import type { ChatAttachments } from "./attachments.js";
 import type { SessionMessageSummary } from "../shared/session-model.js";
 
@@ -41,6 +48,20 @@ export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMeta
 	return cache.metadata;
 }
 
+/** Non-blocking variant for HTTP routes so cache cold-starts do not block the event loop. */
+export async function readAttachmentsMetadataAsync(dataDir: string): Promise<SessionAttachmentsMetadata> {
+	const path = attachmentsMetadataPath(dataDir);
+	const diskRev = await getFileRevisionAsync(path);
+	if (cache && cache.dataDir === dataDir && (hasPendingJsonWrite(path) || diskRev === cache.revision)) {
+		return cache.metadata;
+	}
+	const loaded = await readJsonAsync<SessionAttachmentsMetadata>(path, {});
+	if (!hasPendingJsonWrite(path)) {
+		cache = { dataDir, revision: diskRev, metadata: loaded };
+	}
+	return cache?.dataDir === dataDir ? cache.metadata : loaded;
+}
+
 function mutateAttachmentsMetadata(
 	dataDir: string,
 	updater: (current: SessionAttachmentsMetadata) => SessionAttachmentsMetadata,
@@ -81,7 +102,6 @@ export function recordSessionAttachments(
 	}));
 }
 
-/** Drop all attachment metadata for a deleted session. */
 export function clearSessionAttachments(dataDir: string, sessionId: string): void {
 	const meta = readAttachmentsMetadata(dataDir);
 	if (!(sessionId in meta)) return;
@@ -90,6 +110,45 @@ export function clearSessionAttachments(dataDir: string, sessionId: string): voi
 		const next = { ...current };
 		delete next[sessionId];
 		return next;
+	});
+}
+
+export async function clearSessionAttachmentsAsync(dataDir: string, sessionId: string): Promise<void> {
+	const meta = await readAttachmentsMetadataAsync(dataDir);
+	if (!(sessionId in meta)) return;
+	const path = attachmentsMetadataPath(dataDir);
+	const next = { ...meta };
+	delete next[sessionId];
+	cache = { dataDir, revision: cache?.revision ?? await getFileRevisionAsync(path), metadata: next };
+	void scheduleJsonUpdate<SessionAttachmentsMetadata>(
+		path,
+		{},
+		(disk) => {
+			if (!(sessionId in disk)) return disk;
+			const updated = { ...disk };
+			delete updated[sessionId];
+			return updated;
+		},
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
+}
+
+function applyAttachmentEntries(
+	entries: SessionAttachmentEntry[] | undefined,
+	messages: SessionMessageSummary[],
+): SessionMessageSummary[] {
+	if (!entries || entries.length === 0) return messages;
+	const pending = [...entries];
+	return messages.map((message) => {
+		if (message.role !== "user" || pending.length === 0) return message;
+		const index = pending.findIndex((entry) => entry.promptContent === message.content);
+		if (index === -1) return message;
+		const [entry] = pending.splice(index, 1);
+		return { ...message, attachments: entry.attachments };
 	});
 }
 
@@ -104,14 +163,13 @@ export function mergeSessionAttachments(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	const entries = readAttachmentsMetadata(dataDir)[sessionId];
-	if (!entries || entries.length === 0) return messages;
-	const pending = [...entries];
-	return messages.map((message) => {
-		if (message.role !== "user" || pending.length === 0) return message;
-		const index = pending.findIndex((entry) => entry.promptContent === message.content);
-		if (index === -1) return message;
-		const [entry] = pending.splice(index, 1);
-		return { ...message, attachments: entry.attachments };
-	});
+	return applyAttachmentEntries(readAttachmentsMetadata(dataDir)[sessionId], messages);
+}
+
+export async function mergeSessionAttachmentsAsync(
+	dataDir: string,
+	sessionId: string,
+	messages: SessionMessageSummary[],
+): Promise<SessionMessageSummary[]> {
+	return applyAttachmentEntries((await readAttachmentsMetadataAsync(dataDir))[sessionId], messages);
 }

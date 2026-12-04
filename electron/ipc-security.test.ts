@@ -34,6 +34,9 @@ describe("electron/ipc-security", () => {
 		// Destroyed window or mismatched sender is rejected.
 		expect(isTrustedWindowFrame({ sender: {}, senderFrame: mainFrame }, win, 3456)).toBe(false);
 		expect(isTrustedWindowFrame({ sender: win.webContents, senderFrame: mainFrame }, { ...win, isDestroyed: () => true }, 3456)).toBe(false);
+		// Empty/missing senderFrame.url is rejected when mainFrame exists.
+		expect(isTrustedWindowFrame({ sender: win.webContents, senderFrame: { url: "" } }, win, 3456)).toBe(false);
+		expect(isTrustedWindowFrame({ sender: win.webContents }, win, 3456)).toBe(false);
 	});
 
 	it("blocks relative paths, NUL bytes, and executable extensions", () => {
@@ -43,9 +46,17 @@ describe("electron/ipc-security", () => {
 		expect(isSafeOpenPath("/tmp/bad\0.pdf")).toBe(false);
 		expect(isSafeOpenPath("")).toBe(false);
 		expect(isSafeOpenPath("/Applications/Terminal.app")).toBe(false);
+		expect(isSafeOpenPath("/Applications/Terminal.app/.")).toBe(false);
+		expect(isSafeOpenPath("/Applications/Terminal.app/ ")).toBe(false);
 		expect(isSafeOpenPath("/tmp/run.SH")).toBe(false);
 		expect(isSafeOpenPath("/tmp/installer.pkg")).toBe(false);
 		expect(isSafeOpenPath("/tmp/payload.command")).toBe(false);
+		expect(isSafeOpenPath("/tmp/evil.exe ")).toBe(false);
+		expect(isSafeOpenPath("/tmp/evil.bat.")).toBe(false);
+		expect(isSafeOpenPath("/tmp/link.webloc")).toBe(false);
+		expect(isSafeOpenPath("/tmp/panel.hta")).toBe(false);
+		expect(isSafeOpenPath("/tmp/tool.jar")).toBe(false);
+		expect(isSafeOpenPath("/tmp/script.py")).toBe(false);
 	});
 
 	it("blocks untrusted navigations while allowing current local port and optional loading.html", () => {
@@ -63,6 +74,10 @@ describe("electron/ipc-security", () => {
 		const loadingEvent = { preventDefault: vi.fn() };
 		wc.emit("will-navigate", loadingEvent, "file:///app/electron/loading.html?theme=dark");
 		expect(loadingEvent.preventDefault).not.toHaveBeenCalled();
+
+		const prefixSpoofEvent = { preventDefault: vi.fn() };
+		wc.emit("will-navigate", prefixSpoofEvent, "file:///app/electron/loading.html.evil.html");
+		expect(prefixSpoofEvent.preventDefault).toHaveBeenCalledOnce();
 
 		const foreignEvent = { preventDefault: vi.fn() };
 		wc.emit("will-navigate", foreignEvent, "https://example.com/");

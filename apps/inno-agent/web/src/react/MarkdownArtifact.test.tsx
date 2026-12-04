@@ -482,4 +482,12 @@ describe("MarkdownArtifact", () => {
 		expect(citation.textContent).toBe("1");
 		expect(citation.className).toContain("rounded-full");
 	});
+
+	it("avoids external favicon fetches on hover and disables non-http(s) link targets", () => {
+		const { container, getByRole } = render(<MarkdownArtifact content={'[合法链接](https://example.com/ok) [危险](javascript:alert(1))'} />);
+		const link = getByRole("link", { name: "合法链接" });
+		fireEvent.mouseEnter(link);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+	});
 });

@@ -7,10 +7,14 @@ const StringEnum = <T extends readonly string[]>(
 	values: T,
 	options?: { description?: string; default?: T[number] },
 ) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
-import { loadEvents, loadProfile, saveProfile } from "../../memory/learner/profile-store.js";
-import { recordEventAndUpdateProfile } from "../../memory/learner/profile-store.js";
+import {
+	loadEventsAsync,
+	loadProfileAsync,
+	recordEventAndUpdateProfileAsync,
+	updateProfileLockedAsync,
+} from "../../memory/learner/profile-store.js";
 import { buildContextPack } from "../../memory/learner/context-pack.js";
-import { patchProfile, updateProfile } from "../../memory/learner/profile-updater.js";
+import { patchProfileAsync, updateProfileAsync } from "../../memory/learner/profile-updater.js";
 import { createLearningEvent } from "../../memory/learner/types.js";
 import { createLearningEvidenceEvent } from "../../memory/learner/evidence.js";
 import {
@@ -113,8 +117,8 @@ export function createLearnerTools(
 		parameters: Type.Object({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
-			const profile = loadProfile(dataDir);
-			const pack = buildContextPack(profile, loadEvents(dataDir));
+			const [profile, events] = await Promise.all([loadProfileAsync(dataDir), loadEventsAsync(dataDir)]);
+			const pack = buildContextPack(profile, events);
 			return {
 				content: [{ type: "text" as const, text: JSON.stringify(pack, null, 2) }],
 				details: {},
@@ -164,7 +168,7 @@ export function createLearnerTools(
 					params.payload as Record<string, unknown>,
 					params.derived_signals,
 				);
-				const profile = recordEventAndUpdateProfile(dataDir, event);
+				const profile = await recordEventAndUpdateProfileAsync(dataDir, event);
 				return {
 					content: [
 						{
@@ -217,7 +221,7 @@ export function createLearnerTools(
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
 				if (params.dedupe_key) {
-					const duplicate = loadEvents(dataDir).find((event) => event.dedupe_key === params.dedupe_key);
+					const duplicate = (await loadEventsAsync(dataDir)).find((event) => event.dedupe_key === params.dedupe_key);
 					if (duplicate) {
 						return {
 							content: [{ type: "text" as const, text: `学习证据已存在，跳过重复写入: ${duplicate.event_id}` }],
@@ -229,14 +233,18 @@ export function createLearnerTools(
 					...params,
 					hint_level: (params.hint_level ?? 0) as 0 | 1 | 2 | 3,
 				});
-				const profile = recordEventAndUpdateProfile(dataDir, event);
-				let profileChanged = event.evidence
-					? applyEvidenceToLinkedMisconception(profile, event.evidence)
-					: false;
-				const state = projectLearnerKnowledge(profile, loadEvents(dataDir))
-					.find((item) => item.concept_id === params.concept_id);
-				if (state) profileChanged = applyDerivedKnowledgeState(profile, state) || profileChanged;
-				if (profileChanged) saveProfile(dataDir, profile);
+				await recordEventAndUpdateProfileAsync(dataDir, event);
+				const events = await loadEventsAsync(dataDir);
+				let state: ReturnType<typeof projectLearnerKnowledge>[number] | undefined;
+				await updateProfileLockedAsync(dataDir, (profile) => {
+					let profileChanged = event.evidence
+						? applyEvidenceToLinkedMisconception(profile, event.evidence)
+						: false;
+					state = projectLearnerKnowledge(profile, events)
+						.find((item) => item.concept_id === params.concept_id);
+					if (state) profileChanged = applyDerivedKnowledgeState(profile, state) || profileChanged;
+					return profileChanged ? profile : null;
+				});
 				return {
 					content: [{
 						type: "text" as const,
@@ -290,8 +298,8 @@ export function createLearnerTools(
 					rationale: item.rationale ?? "模型根据当前题目推断的候选前置知识。",
 					scope: item.scope ?? params.task_scope,
 				}));
-				const profile = loadProfile(dataDir);
-				const states = projectLearnerKnowledge(profile, loadEvents(dataDir));
+				const [profile, events] = await Promise.all([loadProfileAsync(dataDir), loadEventsAsync(dataDir)]);
+				const states = projectLearnerKnowledge(profile, events);
 				const decision = evaluateTeachingEntry({
 					target_concept_id: params.target_concept_id,
 					task_scope: params.task_scope,
@@ -335,7 +343,7 @@ export function createLearnerTools(
 		async execute(_toolCallId, params) {
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
-				const updated = patchProfile(dataDir, params);
+				const updated = await patchProfileAsync(dataDir, params);
 				return {
 					content: [
 						{
@@ -367,7 +375,7 @@ export function createLearnerTools(
 		async execute(_toolCallId, params) {
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
-				const updated = updateProfile(dataDir, params);
+				const updated = await updateProfileAsync(dataDir, params);
 				return {
 					content: [
 						{
@@ -392,7 +400,7 @@ export function createLearnerTools(
 		parameters: Type.Object({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
-			const profile = loadProfile(dataDir);
+			const profile = await loadProfileAsync(dataDir);
 			const summary = [
 				`学习者 ID: ${profile.learner_id}`,
 				`版本: ${profile.version}`,

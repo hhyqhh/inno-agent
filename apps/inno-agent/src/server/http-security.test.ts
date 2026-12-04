@@ -52,6 +52,7 @@ describe("parseHostHeader", () => {
 describe("validateHttpRequestSecurity", () => {
 	it("allows no-Origin requests when Host is a valid loopback host", () => {
 		expect(validateHttpRequestSecurity({ headers: { host: "127.0.0.1:3000" } }, { loopbackOnly: true })).toEqual({ ok: true });
+		expect(validateHttpRequestSecurity({ headers: { host: "127.0.0.2:3000" } }, { loopbackOnly: true })).toEqual({ ok: true });
 		expect(validateHttpRequestSecurity({ headers: { host: "localhost:3000" } }, { loopbackOnly: true })).toEqual({ ok: true });
 		expect(validateHttpRequestSecurity({ headers: { host: "[::1]:3000" } }, { loopbackOnly: true })).toEqual({ ok: true });
 	});

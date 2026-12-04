@@ -93,19 +93,24 @@ export async function executeJob(
 		// Continue without attaching this run to a current-day occurrence.
 	}
 
-	const inferredChannel = inferChannel(job, channelRegistry);
-	if (!job.channel && inferredChannel) {
+	const inferredChannel = !job.channel ? inferChannel(job, channelRegistry) : undefined;
+	if (inferredChannel) {
 		job.channel = inferredChannel;
-		jobStore.update(job.id, { channel: inferredChannel });
 	}
 
-	jobStore.update(job.id, {
+	await jobStore.mutate(job.id, () => ({
+		...(inferredChannel ? { channel: inferredChannel } : {}),
 		lastStatus: "running",
 		lastError: undefined,
-	});
+	}));
 
 	try {
-		if (isCheckInReminder && checkInStore?.isCheckedInToday()) {
+		const alreadyCheckedInToday = checkInStore
+			? (checkInStore.isCheckedInTodayAsync
+				? await checkInStore.isCheckedInTodayAsync()
+				: checkInStore.isCheckedInToday())
+			: false;
+		if (isCheckInReminder && alreadyCheckedInToday) {
 			const finishedAt = new Date();
 			const output = "今天已经完成学习打卡，跳过提醒。";
 			jobStore.appendRun({
@@ -185,7 +190,7 @@ export async function executeJob(
 				}
 				pushedToChannel = job.channel;
 				if (!job.target) {
-					jobStore.update(job.id, { target });
+					await jobStore.mutate(job.id, () => ({ target }));
 				}
 			} else {
 				pushSkippedReason = `Channel not registered: ${job.channel}`;
@@ -410,7 +415,7 @@ async function reconcileCheckIn(
 	error: string | undefined,
 ): Promise<CheckInStatus | undefined> {
 	if (!checkInStore || !occurrence) return undefined;
-	const result = checkInStore.recordOccurrence({
+	const input = {
 		occurrenceId: occurrence.occurrenceId,
 		jobId: occurrence.jobId,
 		scheduledAt: occurrence.scheduledAt,
@@ -418,7 +423,10 @@ async function reconcileCheckIn(
 		runId,
 		finishedAt: finishedAt.toISOString(),
 		error,
-	});
+	};
+	const result = checkInStore.recordOccurrenceAsync
+		? await checkInStore.recordOccurrenceAsync(input)
+		: checkInStore.recordOccurrence(input);
 	return result.status;
 }
 

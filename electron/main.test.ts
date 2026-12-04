@@ -149,6 +149,10 @@ describe("desktop search IPC", () => {
 		expect(await open(trusted, { path: "missing.txt" })).toBe(false);
 		fetchFile.mockResolvedValueOnce({ ok: true, json: async () => ({ absolutePath: "relative.txt" }) });
 		expect(await open(trusted, { path: "a.txt" })).toBe(false);
+		fetchFile.mockResolvedValueOnce({ ok: true, json: async () => ({ absolutePath: "/workspace/evil.command" }) });
+		expect(await open(trusted, { path: "evil.command" })).toBe(false);
+		fetchFile.mockResolvedValueOnce({ ok: true, json: async () => ({ absolutePath: "/workspace/script.app/." }) });
+		expect(await open(trusted, { path: "script.app" })).toBe(false);
 		expect(mocks.openPath).not.toHaveBeenCalled();
 		fetchFile.mockResolvedValue({ ok: true, json: async () => ({ absolutePath: "/workspace/a.txt" }) });
 		mocks.openPath.mockResolvedValue("No application");

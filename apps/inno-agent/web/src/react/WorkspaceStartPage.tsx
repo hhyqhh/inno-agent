@@ -40,6 +40,7 @@ import {
 	IconButton,
 	Input,
 	MenuOption,
+	Tooltip,
 	pushNotice,
 } from "./ui/index.js";
 
@@ -664,20 +665,21 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							/>
 							<div className="flex items-center justify-between gap-2">
 								<div className="flex min-w-0 items-center gap-2">
-									<button
-										type="button"
-										aria-pressed={btwInvestigate}
-										className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 -ml-1.5 text-xs transition-colors hover:bg-[var(--inno-surface-muted)] ${
-											btwInvestigate
-												? "font-medium text-[var(--inno-text-muted)] hover:text-[var(--inno-text)]"
-												: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-										}`}
-										title="开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件"
-										onClick={() => setBtwInvestigate((prev) => !prev)}
-									>
-										<Sparkles size={12} aria-hidden="true" />
-										<span>{btwInvestigate ? "全局调查" : "纯快问"}</span>
-									</button>
+									<Tooltip label="开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件" tier="info">
+										<button
+											type="button"
+											aria-pressed={btwInvestigate}
+											className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 -ml-1.5 text-xs transition-colors hover:bg-[var(--inno-surface-muted)] ${
+												btwInvestigate
+													? "font-medium text-[var(--inno-text-muted)] hover:text-[var(--inno-text)]"
+													: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+											}`}
+											onClick={() => setBtwInvestigate((prev) => !prev)}
+										>
+											<Sparkles size={12} aria-hidden="true" />
+											<span>{btwInvestigate ? "全局调查" : "纯快问"}</span>
+										</button>
+									</Tooltip>
 									{recentBtwTab && recentBtwTab.exchanges[0]?.question ? (
 										<button
 											type="button"
@@ -797,17 +799,17 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 						{drafts.length > 0 || pinnedEntries.length > 0 ? (
 							<div role="region" aria-label={t("workspaceStart.unsaved")} className="flex flex-wrap items-center gap-1.5">
 								{drafts.map((file) => (
-									<button
-										key={previewTabKey(file)}
-										type="button"
-										title={`${workspaceName(file.workspaceId)} / ${file.path}`}
-										className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-[var(--inno-surface-muted)] px-2.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-sidebar-active)]"
-										onClick={() => workspaceStore.activatePreview(previewTabKey(file))}
-									>
-										<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
-										<span className="truncate">{file.name}</span>
-										<span className="shrink-0 text-[var(--inno-text-subtle)]">{t("workspaceStart.unsavedBadge")}</span>
-									</button>
+									<Tooltip key={previewTabKey(file)} label={`${workspaceName(file.workspaceId)} / ${file.path}`} tier="info">
+										<button
+											type="button"
+											className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-[var(--inno-surface-muted)] px-2.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-sidebar-active)]"
+											onClick={() => workspaceStore.activatePreview(previewTabKey(file))}
+										>
+											<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
+											<span className="truncate">{file.name}</span>
+											<span className="shrink-0 text-[var(--inno-text-subtle)]">{t("workspaceStart.unsavedBadge")}</span>
+										</button>
+									</Tooltip>
 								))}
 								{pinnedEntries.map((entry) => (
 									<span

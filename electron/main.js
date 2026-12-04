@@ -280,7 +280,7 @@ function isWorkspaceFileRequest(event, request) {
 async function resolveWorkspaceFile(request) {
   const params = new URLSearchParams({ path: request.path });
   if (request.workspaceId) params.set("workspaceId", request.workspaceId);
-  const response = await fetch(`http://localhost:${serverProcessManager.getPort()}/api/workspace/file-location?${params}`, {
+  const response = await fetch(`http://127.0.0.1:${serverProcessManager.getPort()}/api/workspace/file-location?${params}`, {
     signal: AbortSignal.timeout(10_000), redirect: "error",
   });
   if (!response.ok) throw new Error("File unavailable");
@@ -310,6 +310,7 @@ ipcMain.handle("inno-open-workspace-file", async (event, request) => {
   if (!isWorkspaceFileRequest(event, request) || (request.applicationId != null && typeof request.applicationId !== "string")) return false;
   try {
     const path = await resolveWorkspaceFile(request);
+    if (!isSafeOpenPath(path)) return false;
     if (!request.applicationId || request.applicationId === "system-default") return (await shell.openPath(path)) === "";
     // A renderer cannot substitute an executable: only current system-registered
     // applications for this particular file are accepted.
@@ -499,7 +500,7 @@ const serverProcessManager = createServerProcessManager({
 
 function loadMainAppIntoWindow() {
   if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
-  const appUrl = new URL(`http://localhost:${serverProcessManager.getPort()}/`);
+  const appUrl = new URL(`http://127.0.0.1:${serverProcessManager.getPort()}/`);
   if (loadingOverlay.hasView()) {
     appUrl.searchParams.set("electronShell", "1");
   }
@@ -524,7 +525,7 @@ function getConfiguredCloseBehavior() {
 
 async function rememberCloseBehavior(closeBehavior) {
   try {
-    const response = await fetch(`http://localhost:${serverProcessManager.getPort()}/api/settings/close-behavior`, {
+    const response = await fetch(`http://127.0.0.1:${serverProcessManager.getPort()}/api/settings/close-behavior`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ closeBehavior }),
@@ -696,7 +697,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
       });
     }
   } else {
-    mainWindow.loadURL(`http://localhost:${serverProcessManager.getPort()}`);
+    mainWindow.loadURL(`http://127.0.0.1:${serverProcessManager.getPort()}/`);
   }
 
   // Chromium remembers per-origin page zoom. Reset it for the local app so a

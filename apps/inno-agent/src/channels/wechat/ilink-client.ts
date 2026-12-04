@@ -1,7 +1,7 @@
-import { chmodSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { logger } from "../../logger.js";
+import { writeJson, writeJsonAsync } from "../../storage/file-store.js";
 
 const ILINK_API = "https://ilinkai.weixin.qq.com";
 const VER = "2.1.10";
@@ -86,22 +86,22 @@ export class ILinkClient {
 		}
 	}
 
-	private save(extra?: Partial<TokenData>): void {
-		const dir = dirname(this.tokenFilePath);
-		if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-		const data: TokenData = {
+	private buildTokenData(extra?: Partial<TokenData>): TokenData {
+		return {
 			bot_token: this.token,
 			ilink_bot_id: this.botId,
 			updates_buf: this.updatesBuf,
 			...extra,
 		};
-		// 0o600: this file carries the live bot token.
-		writeFileSync(this.tokenFilePath, JSON.stringify(data, null, 2) + "\n", { encoding: "utf-8", mode: 0o600 });
-		try {
-			chmodSync(this.tokenFilePath, 0o600);
-		} catch {
-			// permissions are best-effort (Windows)
-		}
+	}
+
+	private save(extra?: Partial<TokenData>): void {
+		// 0o600: atomic write + restricted permissions because the file carries the live bot token.
+		writeJson(this.tokenFilePath, this.buildTokenData(extra), { mode: 0o600 });
+	}
+
+	private async saveAsync(extra?: Partial<TokenData>): Promise<void> {
+		await writeJsonAsync(this.tokenFilePath, this.buildTokenData(extra), { mode: 0o600 });
 	}
 
 	private buildHeaders(): Record<string, string> {
@@ -196,7 +196,7 @@ export class ILinkClient {
 				this.updatesBuf = "";
 				this.token = "";
 				this.botId = "";
-				this.save();
+				await this.saveAsync();
 				throw new AuthExpiredError(String(resp.errmsg ?? ""));
 			}
 			logger.warn({ errcode, errmsg: resp.errmsg }, "[wechat] getUpdates error");
@@ -206,7 +206,7 @@ export class ILinkClient {
 		const newBuf = resp.get_updates_buf as string | undefined;
 		if (newBuf) {
 			this.updatesBuf = newBuf;
-			this.save();
+			await this.saveAsync();
 		}
 
 		return (resp.msgs as ILinkMessage[] | undefined) ?? [];

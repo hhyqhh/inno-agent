@@ -5,6 +5,8 @@ import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBtwContextDigest, handleBtwRoutes, type BtwRouteContext } from "./btw.js";
+import { flushAllJsonWrites } from "../../storage/file-store.js";
+import { resetBtwStoreForTests } from "../btw-store.js";
 import { completeSideQuestion, streamSideQuestion, appendAssistantNotificationInSession } from "../../agent/pi-runner.js";
 
 vi.mock("../../agent/pi-runner.js", async (importOriginal) => {
@@ -69,7 +71,9 @@ beforeEach(() => {
 	mockedAppend.mockReset();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
+	resetBtwStoreForTests();
 	rmSync(dataDir, { recursive: true, force: true });
 });
 

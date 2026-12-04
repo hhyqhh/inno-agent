@@ -18,6 +18,7 @@ export interface AgentCapabilityContext {
 	recordChannelInteraction?: (channel: ChannelName) => void;
 	onSkillsChanged?: () => void;
 	getActiveWorkspaceDir: () => string;
+	getAllowedReadDirs?: () => Promise<string[]> | string[];
 }
 
 export interface AgentPromptContextInput {

@@ -24,6 +24,8 @@ const BANNED_SYNC_APIS = [
 	"statSync",
 	"lstatSync",
 	"realpathSync",
+	"existsSync",
+	"safeJoinReal",
 	"spawnSync",
 	"execFileSync",
 	"execSync",
@@ -44,8 +46,15 @@ describe("request-path sync I/O guard", () => {
 
 	const checkedFiles = [
 		...routeFiles,
+		join(SERVER_DIR, "static-serve.ts"),
+		join(SERVER_DIR, "skill-display-copy.ts"),
 		join(SERVER_DIR, "skill-registry.ts"),
 		join(SERVER_DIR, "workspace-switch.ts"),
+		join(SERVER_DIR, "attachments.ts"),
+		join(SERVER_DIR, "attachments-store.ts"),
+		join(SERVER_DIR, "trace-store.ts"),
+		join(SERVER_DIR, "session-metadata-store.ts"),
+		join(SERVER_DIR, "btw-store.ts"),
 		join(SRC_DIR, "content-source", "bundle-source.ts"),
 		join(SRC_DIR, "mcp", "mcp-config-store.ts"),
 	];
@@ -58,6 +67,24 @@ describe("request-path sync I/O guard", () => {
 		"updateSmartCompactPreset",
 	];
 	const BANNED_SYNC_HELPER_PATTERN = new RegExp(`\\b(${BANNED_SYNC_CONFIG_HELPERS.join("|")})\\b`, "g");
+
+	const BANNED_SYNC_ROUTE_STORE_CALLS = [
+		"readJson",
+		"writeJson",
+		"getFileRevision",
+		"readSessionArchiveMetadata",
+		"readAttachmentsMetadata",
+		"mergeSessionAttachments",
+		"clearSessionAttachments",
+		"readTraceMetadata",
+		"mergeSessionTraces",
+		"clearSessionTraces",
+		"readBtwState",
+		"writeBtwState",
+		"clearSessionBtw",
+		"loadedSkillsForTrace",
+	];
+	const BANNED_SYNC_ROUTE_CALL_PATTERN = new RegExp(`\\b(${BANNED_SYNC_ROUTE_STORE_CALLS.join("|")})\\s*\\(`, "g");
 
 	it("forbids synchronous FS and child-process calls in all route handlers and request helpers", () => {
 		const violations: string[] = [];
@@ -76,6 +103,18 @@ describe("request-path sync I/O guard", () => {
 		for (const filePath of routeFiles) {
 			const cleaned = stripComments(readFileSync(filePath, "utf-8"));
 			const matches = [...cleaned.matchAll(BANNED_SYNC_HELPER_PATTERN)].map((m) => m[1]);
+			if (matches.length > 0) {
+				violations.push(`${filePath}: ${[...new Set(matches)].join(", ")}`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("forbids synchronous store/file-store helpers in HTTP route handlers", () => {
+		const violations: string[] = [];
+		for (const filePath of routeFiles) {
+			const cleaned = stripComments(readFileSync(filePath, "utf-8"));
+			const matches = [...cleaned.matchAll(BANNED_SYNC_ROUTE_CALL_PATTERN)].map((m) => m[1]);
 			if (matches.length > 0) {
 				violations.push(`${filePath}: ${[...new Set(matches)].join(", ")}`);
 			}

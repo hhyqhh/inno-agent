@@ -104,6 +104,20 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		return topicMetadataCache;
 	}
 
+	async function readSessionTopicMetadataAsync(): Promise<SessionTopicMetadata> {
+		const path = sessionTopicMetadataPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (topicMetadataCache !== null && (hasPendingJsonWrite(path) || diskRev === topicMetadataRevision)) {
+			return topicMetadataCache;
+		}
+		const loaded = await readJsonAsync<SessionTopicMetadata>(path, {});
+		if (!hasPendingJsonWrite(path)) {
+			topicMetadataCache = loaded;
+			topicMetadataRevision = diskRev;
+		}
+		return topicMetadataCache ?? loaded;
+	}
+
 	function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
 		const path = sessionTopicMetadataPath();
 		const entry = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
@@ -212,6 +226,20 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 			channelMetadataRevision = diskRev;
 		}
 		return channelMetadataCache;
+	}
+
+	async function readSessionChannelMetadataAsync(): Promise<SessionChannelMetadata> {
+		const path = sessionChannelMetadataPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (channelMetadataCache !== null && (hasPendingJsonWrite(path) || diskRev === channelMetadataRevision)) {
+			return channelMetadataCache;
+		}
+		const loaded = await readJsonAsync<SessionChannelMetadata>(path, {});
+		if (!hasPendingJsonWrite(path)) {
+			channelMetadataCache = loaded;
+			channelMetadataRevision = diskRev;
+		}
+		return channelMetadataCache ?? loaded;
 	}
 
 	function deleteSessionChannel(id: string): void {
@@ -368,12 +396,14 @@ ${excerpt}
 	return {
 		sessionTopicMetadataPath,
 		readSessionTopicMetadata,
+		readSessionTopicMetadataAsync,
 		writeSessionTopic,
 		deleteSessionTopic,
 		readSessionQuestionMetadata,
 		updateSessionQuestionMetadata,
 		sessionChannelMetadataPath,
 		readSessionChannelMetadata,
+		readSessionChannelMetadataAsync,
 		deleteSessionChannel,
 		recordCurrentSessionChannel,
 		recordJobRunSession,

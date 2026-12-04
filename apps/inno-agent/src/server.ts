@@ -6,13 +6,14 @@ import "source-map-support/register.js";
 
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { readConfiguredServerHost, setDefaultModel } from "./config.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { ensureDir, flushAllJsonWrites, readText } from "./storage/file-store.js";
+import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import {
 	abortJobPromptInSession,
 	completePromptOnce,
@@ -246,22 +247,24 @@ async function ensureBootstrapped(): Promise<void> {
 		applyProviderProxyBypass(config);
 		await seedManagedMcpConfig(paths);
 
-		ensureDir(paths.learnerDataDir);
-		ensureDir(paths.sessionDir);
-		ensureDir(paths.jobsDir);
-		ensureDir(paths.skillsDir);
-		ensureDir(paths.workspaceDir);
+		await Promise.all([
+			mkdir(paths.learnerDataDir, { recursive: true }),
+			mkdir(paths.sessionDir, { recursive: true }),
+			mkdir(paths.jobsDir, { recursive: true }),
+			mkdir(paths.skillsDir, { recursive: true }),
+			mkdir(paths.workspaceDir, { recursive: true }),
+		]);
 
 		jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
-		jobStore.normalizePersistedJobs();
+		await jobStore.normalizePersistedJobsAsync();
 		checkInStore = new CheckInStore(dataDir, config.scheduler?.timezone, jobStore);
 		channelRegistry = new ChannelRegistry(join(dataDir, "channels", "default-targets.json"));
 		workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, dataDir);
 		workspaceRegistry.ensureBootstrapped();
 		try {
-			const sessionFiles = existsSync(paths.sessionDir)
-				? readdirSync(paths.sessionDir).filter((f) => f.endsWith(".jsonl"))
-				: [];
+			const sessionFiles = await readdir(paths.sessionDir)
+				.then((entries) => entries.filter((f) => f.endsWith(".jsonl")))
+				.catch(() => [] as string[]);
 			workspaceRegistry.migrateUnboundSessions(sessionFiles, DEFAULT_WORKSPACE_ID);
 		} catch (err) {
 			logger.warn({ err }, "[sessions] unbound-session migration failed");
@@ -298,9 +301,9 @@ async function ensureBootstrapped(): Promise<void> {
 		// Backfill legacy push_reminder jobs with the persisted default Feishu target.
 		const defaultFeishuTarget = channelRegistry.getDefaultTarget("feishu");
 		if (defaultFeishuTarget) {
-			for (const job of jobStore.list()) {
+			for (const job of await jobStore.listAsync()) {
 				if (job.taskType !== "push_reminder" || job.channel) continue;
-				jobStore.update(job.id, { channel: "feishu", target: defaultFeishuTarget });
+				await jobStore.mutate(job.id, () => ({ channel: "feishu", target: defaultFeishuTarget }));
 			}
 		}
 
@@ -352,7 +355,7 @@ function ensureAgentReady(): Promise<void> {
 		}
 
 		const channelsDataDir = join(dataDir, "channels");
-		ensureDir(channelsDataDir);
+		await mkdir(channelsDataDir, { recursive: true });
 		const dispatcher = new PersonalChannelDispatcher({
 			channelRegistry,
 			runPrompt: runPromptSerialized,
@@ -408,7 +411,7 @@ function ensureAgentReady(): Promise<void> {
 		scheduler.start();
 
 		logger.info({ channels: channelRegistry.all().map((c) => c.name).join(", ") || "none" }, "[inno-server] channels");
-		logger.info({ jobCount: jobStore.list().length }, "[inno-server] jobs loaded");
+		logger.info({ jobCount: (await jobStore.listAsync()).length }, "[inno-server] jobs loaded");
 		logger.info("[inno-server] agent initialization complete");
 	})().catch((err) => {
 		agentReadyPromise = null;
@@ -479,9 +482,11 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		sessionRevision,
 		sessionRevisionAsync,
 		readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
+		readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
 		sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
 		deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
 		readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
+		readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
 		sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
 		writeSessionTopic: sessionMetaStore.writeSessionTopic,
 		deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
@@ -531,6 +536,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	commands: (_req, res, method, url) => handleCommandsRoutes(res, method, url),
 	btw: (req, res, method, url) => handleBtwRoutes(req, res, method, url, {
 		dataDir, paths, workspaceRegistry, sessionFileFromId, parseSessionFile,
+		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
 	}),
 	chat: (req, res, method, url) => handleChatRoutes(req, res, method, url, {
 		workspaceRegistry, dataDir, paths,
@@ -546,6 +552,19 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	}),
 });
 
+const PPTIST_CSP = [
+	"default-src 'self'",
+	"script-src 'self'",
+	"style-src 'self' 'unsafe-inline'",
+	"img-src 'self' data: blob:",
+	"font-src 'self' data:",
+	"connect-src 'self' data: blob:",
+	"worker-src 'self' blob:",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"frame-ancestors 'self'",
+].join("; ");
 const requestIdSymbol = Symbol("requestId");
 const server = createServer(async (req, response) => {
 	const startedAt = performance.now();
@@ -603,7 +622,10 @@ const server = createServer(async (req, response) => {
 			const urlPath = decodeURIComponent(url.split("?")[0]);
 			const staticPath = safeJoinReal(webDistDir, urlPath.replace(/^\/+/, ""));
 			const sendBody = method === "GET";
-			if (staticPath && await serveStatic(req, res, staticPath, sendBody, webDistDir)) return;
+			const pptistHeaders = urlPath.startsWith("/pptist/") && urlPath.endsWith(".html")
+				? { "Content-Security-Policy": PPTIST_CSP, "X-Content-Type-Options": "nosniff" }
+				: undefined;
+			if (staticPath && await serveStatic(req, res, staticPath, sendBody, webDistDir, pptistHeaders)) return;
 			const isAssetRequest = urlPath === "/assets" || urlPath.startsWith("/assets/");
 			if (!isAssetRequest && urlPath !== "/api" && !urlPath.startsWith("/api/") && await serveStatic(req, res, join(webDistDir, "index.html"), sendBody, webDistDir)) return;
 		}

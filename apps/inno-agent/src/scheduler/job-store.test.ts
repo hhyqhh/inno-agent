@@ -231,4 +231,15 @@ describe("JobStore.listAsync", () => {
 		expect(store.get(created.id)?.runCount).toBe(4);
 		expect((await peerStore.listAsync())[0]?.runCount).toBe(4);
 	});
+
+	it("serializes concurrent createAsync and deleteAsync calls under lock", async () => {
+		const [a, b, c] = await Promise.all([
+			store.createAsync({ name: "a", cron: "0 9 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "a" }),
+			store.createAsync({ name: "b", cron: "0 10 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "b" }),
+			store.createAsync({ name: "c", cron: "0 11 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "c" }),
+		]);
+		expect(await store.listAsync()).toHaveLength(3);
+		expect(await store.deleteAsync(b.id)).toBe(true);
+		expect((await store.listAsync()).map((j) => j.id).sort()).toEqual([a.id, c.id].sort());
+	});
 });

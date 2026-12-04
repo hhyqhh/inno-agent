@@ -1,10 +1,13 @@
-import { extname, isAbsolute } from "node:path";
+import { basename, extname, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
   ".app", ".command", ".sh", ".bash", ".zsh", ".exe", ".bat", ".cmd", ".com",
-  ".msi", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".scr", ".lnk",
-  ".pkg", ".dmg", ".workflow", ".scpt", ".applescript", ".desktop", ".appimage",
+  ".msi", ".msp", ".mst", ".msix", ".appx", ".ps1", ".vbs", ".vbe", ".js", ".jse",
+  ".wsf", ".wsh", ".scr", ".lnk", ".pif", ".hta", ".chm", ".msc", ".cpl", ".reg",
+  ".url", ".inetloc", ".webloc", ".terminal", ".action", ".jar", ".py", ".pyc",
+  ".pyw", ".rb", ".pl", ".php", ".pkg", ".dmg", ".iso", ".img", ".deb", ".rpm",
+  ".snap", ".workflow", ".scpt", ".applescript", ".desktop", ".appimage",
 ]);
 
 /**
@@ -26,22 +29,33 @@ export function isTrustedLocalOrigin(urlString, serverPort) {
 export function isTrustedWindowFrame(event, targetWindow, serverPort) {
   if (!targetWindow || targetWindow.isDestroyed() || event?.sender !== targetWindow.webContents) return false;
   const mainFrame = targetWindow.webContents.mainFrame;
-  if (mainFrame && event.senderFrame !== mainFrame) return false;
-  if (event.senderFrame && typeof event.senderFrame.url === "string" && event.senderFrame.url) {
-    if (!isTrustedLocalOrigin(event.senderFrame.url, serverPort)) return false;
+  if (mainFrame) {
+    if (event.senderFrame !== mainFrame) return false;
+    if (!event.senderFrame || typeof event.senderFrame.url !== "string" || !isTrustedLocalOrigin(event.senderFrame.url, serverPort)) {
+      return false;
+    }
+    return true;
+  }
+  if (event.senderFrame && typeof event.senderFrame.url === "string") {
+    if (!event.senderFrame.url || !isTrustedLocalOrigin(event.senderFrame.url, serverPort)) return false;
   }
   return true;
 }
 
 /**
  * Reject relative paths, NUL bytes, and executable/script extensions before
- * delegating to shell.openPath.
+ * delegating to shell.openPath. Strips trailing slashes, dots, and whitespace
+ * so patterns like `.app/.`, `evil.exe `, or `evil.bat.` cannot bypass checks.
  */
 export function isSafeOpenPath(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0 || filePath.includes("\0") || !isAbsolute(filePath)) {
     return false;
   }
-  return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(filePath).toLowerCase());
+  const normalized = filePath.replace(/[/\\.\s]+$/, "");
+  if (!normalized || normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return false;
+  const finalName = basename(normalized).replace(/[.\s]+$/, "");
+  if (!finalName) return false;
+  return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(finalName).toLowerCase());
 }
 
 /**
@@ -52,7 +66,13 @@ export function blockUntrustedNavigation(webContents, { getServerPort, loadingHt
   const loadingUrl = loadingHtmlPath ? pathToFileURL(loadingHtmlPath).href : null;
   webContents.on("will-navigate", (event, targetUrl) => {
     if (isTrustedLocalOrigin(targetUrl, getServerPort())) return;
-    if (loadingUrl && targetUrl.startsWith(loadingUrl)) return;
+    if (loadingUrl) {
+      try {
+        const target = new URL(targetUrl);
+        const loading = new URL(loadingUrl);
+        if (target.protocol === "file:" && target.origin === loading.origin && target.pathname === loading.pathname) return;
+      } catch { /* reject invalid URL */ }
+    }
     event.preventDefault();
   });
 }

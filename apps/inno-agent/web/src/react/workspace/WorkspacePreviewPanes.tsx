@@ -6,6 +6,7 @@ import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/wor
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
+import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { Button, IconButton } from "../ui/index.js";
@@ -208,15 +209,16 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const raw = file.content ?? "";
 
-	const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  if(!href||href===""||href.toLowerCase().indexOf("javascript:")===0){ev.preventDefault();return;}\n  ev.preventDefault();\n  try{window.open(a.href,"_blank","noopener");}catch(e){}\n},true);\ndocument.addEventListener("submit",function(ev){\n  var f=ev.target;if(!f) return;ev.preventDefault();\n  try{var url=(f.action&&f.action!=="")?f.action:null;if(url) window.open(url,"_blank","noopener");}catch(e){}\n},true);\n})();<\/script>`;
+	const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  ev.preventDefault();\n},true);\ndocument.addEventListener("submit",function(ev){\n  if(ev.target) ev.preventDefault();\n},true);\n})();<\/script>`;
 
-	const html = /<head[^>]*>/i.test(raw)
+	const withGuard = /<head[^>]*>/i.test(raw)
 		? raw.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`)
 		: `<!doctype html><html><head>${guardScript}</head><body>${raw}</body></html>`;
+	const html = injectRestrictedHead(withGuard, INTERACTIVE_PREVIEW_CSP);
 
-	// Do NOT grant allow-same-origin alongside allow-scripts on srcDoc iframes:
-	// untrusted workspace HTML would inherit the app origin and could reach window.top.innoDesktop.
-	return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" srcDoc={html} title={file.name} />;
+	// Omit allow-same-origin and allow-popups: untrusted HTML cannot reach window.top
+	// or trigger external browser opens on load via shell.openExternal.
+	return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={html} title={file.name} />;
 }
 
 export const Preview = memo(function Preview({ file, isLoading }: { file: WorkspaceFileDetail; isLoading: boolean }) {

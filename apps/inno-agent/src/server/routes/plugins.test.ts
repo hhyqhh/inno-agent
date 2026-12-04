@@ -187,4 +187,29 @@ describe("plugins routes", () => {
 		expect(configStore.get().plugins?.officeEngine?.path).toBe("/opt/lo/soffice");
 		expect(configStore.get().ui?.theme).toBe("dark");
 	});
+
+	it("cleans up the install progress SSE stream safely if res.write throws", async () => {
+		const { EventEmitter } = await import("node:events");
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
+		const ctx = {
+			paths: { configPath: "/test/config.json", configDir: "/test", dataDir: "/test/data" } as RuntimePaths,
+			configStore,
+			scheduleSkillsReload: vi.fn(),
+		};
+		const streamRes = Object.assign(new EventEmitter(), {
+			writableEnded: false,
+			destroyed: false,
+			writeHead: vi.fn(),
+			write: vi.fn(() => { throw new Error("EPIPE"); }),
+			end: vi.fn(),
+		}) as unknown as ServerResponse;
+
+		expect(await handlePluginsRoutes(
+			makeReq(),
+			streamRes,
+			"GET",
+			"/api/plugins/office-engine/install/stream",
+			ctx,
+		)).toBe(true);
+	});
 });

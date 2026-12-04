@@ -136,3 +136,26 @@ export async function resolveContainedPathAsync(baseDir: string, userPath: strin
 	const [canonicalBase, canonicalTarget] = await Promise.all([canonicalize(base), canonicalize(target)]);
 	return canonicalBase && canonicalTarget && isWithin(canonicalBase, canonicalTarget) ? target : null;
 }
+
+/**
+ * Resolve a readable file against an ordered allowlist of root directories.
+ * Relative paths only resolve against the primary root (`allowedDirs[0]`);
+ * absolute paths must fall inside one of the canonicalized allowed roots.
+ */
+export async function resolveAllowedReadPathAsync(
+	filePath: string,
+	allowedDirs: readonly string[],
+): Promise<string | null> {
+	const trimmed = filePath.trim();
+	if (!trimmed || trimmed.includes("\0")) return null;
+	const roots = [...new Set(allowedDirs.filter((d) => typeof d === "string" && d.trim()))];
+	if (roots.length === 0) return null;
+	if (!isAbsolute(trimmed)) {
+		return resolveContainedPathAsync(roots[0], trimmed);
+	}
+	for (const root of roots) {
+		const resolved = await resolveContainedPathAsync(root, trimmed);
+		if (resolved) return resolved;
+	}
+	return null;
+}

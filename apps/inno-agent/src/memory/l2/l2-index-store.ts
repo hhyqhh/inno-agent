@@ -144,7 +144,7 @@ export class L2IndexStore {
 		try {
 			await mkdir(l2DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l2DataDir, "index.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);

@@ -13,7 +13,9 @@ import {
 	SMART_COMPACT_DEFAULTS,
 	SMART_COMPACT_PRESETS,
 	syncSmartCompactDefaults,
+	syncSmartCompactDefaultsAsync,
 	updateSmartCompactPreset,
+	updateSmartCompactPresetAsync,
 } from "./smart-compact-extension.js";
 
 function readSettings(): Record<string, any> {
@@ -171,5 +173,21 @@ describe("Smart Compact loading", () => {
 		expect(isSmartCompactRuntimeSupported("23.0.0")).toBe(true);
 		expect(isSmartCompactRuntimeSupported("22.18.9")).toBe(false);
 		expect(isSmartCompactRuntimeSupported("20.19.0")).toBe(false);
+	});
+
+	it("serializes syncSmartCompactDefaultsAsync with updateSmartCompactPresetAsync", async () => {
+		const path = getSmartCompactSettingsPath();
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify({ theme: "light", smartCompact: { customFlag: true } }));
+
+		await Promise.all([
+			syncSmartCompactDefaultsAsync(),
+			updateSmartCompactPresetAsync("150k"),
+		]);
+
+		const settings = readSettings();
+		expect(settings.theme).toBe("light");
+		expect(settings.smartCompact.customFlag).toBe(true);
+		expect(settings.smartCompact.artifactOffloadEnabled).toBe(true);
 	});
 });

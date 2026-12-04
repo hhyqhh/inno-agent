@@ -1,4 +1,11 @@
-import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+} from "../storage/file-store.js";
 import type { StreamEventEnvelope } from "../chat/stream-registry.js";
 import type { SessionMessageSummary, SessionTraceEvent } from "../shared/session-model.js";
 
@@ -35,6 +42,20 @@ export function readTraceMetadata(dataDir: string): SessionTraceMetadata {
 		cache = { dataDir, revision: diskRev, metadata: readJson<SessionTraceMetadata>(path, {}) };
 	}
 	return cache.metadata;
+}
+
+/** Non-blocking variant for HTTP routes so cache cold-starts do not block the event loop. */
+export async function readTraceMetadataAsync(dataDir: string): Promise<SessionTraceMetadata> {
+	const path = traceMetadataPath(dataDir);
+	const diskRev = await getFileRevisionAsync(path);
+	if (cache && cache.dataDir === dataDir && (hasPendingJsonWrite(path) || diskRev === cache.revision)) {
+		return cache.metadata;
+	}
+	const loaded = await readJsonAsync<SessionTraceMetadata>(path, {});
+	if (!hasPendingJsonWrite(path)) {
+		cache = { dataDir, revision: diskRev, metadata: loaded };
+	}
+	return cache?.dataDir === dataDir ? cache.metadata : loaded;
 }
 
 function mutateTraceMetadata(
@@ -137,12 +158,10 @@ export function recordSessionTrace(
 	}));
 }
 
-export function mergeSessionTraces(
-	dataDir: string,
-	sessionId: string,
+function applyTraceEntries(
+	entries: SessionTraceEntry[] | undefined,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	const entries = readTraceMetadata(dataDir)[sessionId];
 	if (!entries?.length) return messages;
 	const byIndex = new Map(entries.map((entry) => [entry.assistantIndex, entry]));
 	return messages.map((message, index) => {
@@ -164,6 +183,22 @@ export function mergeSessionTraces(
 	});
 }
 
+export function mergeSessionTraces(
+	dataDir: string,
+	sessionId: string,
+	messages: SessionMessageSummary[],
+): SessionMessageSummary[] {
+	return applyTraceEntries(readTraceMetadata(dataDir)[sessionId], messages);
+}
+
+export async function mergeSessionTracesAsync(
+	dataDir: string,
+	sessionId: string,
+	messages: SessionMessageSummary[],
+): Promise<SessionMessageSummary[]> {
+	return applyTraceEntries((await readTraceMetadataAsync(dataDir))[sessionId], messages);
+}
+
 export function clearSessionTraces(dataDir: string, sessionId: string): void {
 	const metadata = readTraceMetadata(dataDir);
 	if (!(sessionId in metadata)) return;
@@ -173,4 +208,28 @@ export function clearSessionTraces(dataDir: string, sessionId: string): void {
 		delete next[sessionId];
 		return next;
 	});
+}
+
+export async function clearSessionTracesAsync(dataDir: string, sessionId: string): Promise<void> {
+	const metadata = await readTraceMetadataAsync(dataDir);
+	if (!(sessionId in metadata)) return;
+	const path = traceMetadataPath(dataDir);
+	const next = { ...metadata };
+	delete next[sessionId];
+	cache = { dataDir, revision: cache?.revision ?? await getFileRevisionAsync(path), metadata: next };
+	void scheduleJsonUpdate<SessionTraceMetadata>(
+		path,
+		{},
+		(disk) => {
+			if (!(sessionId in disk)) return disk;
+			const updated = { ...disk };
+			delete updated[sessionId];
+			return updated;
+		},
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }

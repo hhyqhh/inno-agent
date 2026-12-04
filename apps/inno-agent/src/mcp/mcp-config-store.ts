@@ -29,7 +29,7 @@ import { getManagedMcpConfigPath, getMcpStatusSnapshot, isMcpAdapterLoaded } fro
 import type { McpServerStatus, McpStatusSnapshot } from "../agent/mcp-extension.js";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
-import { readTextAsync, withFileLockAsync, writeJsonAsync } from "../storage/file-store.js";
+import { readTextAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -144,10 +144,12 @@ export async function seedManagedMcpConfig(paths: RuntimePaths): Promise<void> {
 			}
 		}
 	}
-	if (await fileExistsAsync(configPath)) return;
 	try {
-		await writeManagedMcpConfig(paths, structuredClone(DEFAULT_TEMPLATE));
-		mcpLogger.info({ path: configPath }, "seeded managed MCP config with reference template");
+		await withFileLockAsync(configPath, async () => {
+			if (await fileExistsAsync(configPath)) return;
+			await writeTextAsync(configPath, JSON.stringify(structuredClone(DEFAULT_TEMPLATE), null, 2) + "\n", { mode: 0o600 });
+			mcpLogger.info({ path: configPath }, "seeded managed MCP config with reference template");
+		});
 	} catch (err) {
 		mcpLogger.warn({ err, path: configPath }, "failed to seed managed MCP config");
 	}
@@ -168,12 +170,6 @@ async function readConfigFileAsync(filePath: string): Promise<McpConfigFile> {
 	return parsed;
 }
 
-/** Atomic write (tmp + rename) of the managed config via file-store. */
-async function writeManagedMcpConfig(paths: RuntimePaths, config: McpConfigFile): Promise<void> {
-	// 0o600: server entries commonly carry API keys / bearer tokens in env.
-	await writeJsonAsync(getManagedMcpConfigPath(paths), config, { mode: 0o600 });
-}
-
 async function mutateManagedConfigLocked<T>(
 	paths: RuntimePaths,
 	mutate: (config: McpConfigFile) => { changed: boolean; result: T },
@@ -183,7 +179,8 @@ async function mutateManagedConfigLocked<T>(
 		const config = await readConfigFileAsync(configPath);
 		const { changed, result } = mutate(config);
 		if (changed) {
-			await writeManagedMcpConfig(paths, config);
+			// Already holding configPath's cross-process lock; use writeTextAsync directly.
+			await writeTextAsync(configPath, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
 		}
 		return result;
 	});
@@ -252,12 +249,72 @@ function isStringRecord(v: unknown): v is Record<string, string> {
 		&& Object.values(v).every((x) => typeof x === "string");
 }
 
+const SECRET_DEFINITION_KEYS = ["bearerToken", "token", "apiKey", "secret", "password"] as const;
+
+function isEnvTemplateRef(value: string): boolean {
+	return value.includes("${") || value.includes("$env:");
+}
+
+function maskMcpSecret(value: string): string {
+	if (!value || isEnvTemplateRef(value)) return value;
+	return `****${value.slice(-4)}`;
+}
+
+function maskRecordValues(record: Record<string, string> | undefined): Record<string, string> | undefined {
+	if (!record) return undefined;
+	return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, maskMcpSecret(v)]));
+}
+
+function maskServerDefinition(definition: McpServerEntry): McpServerEntry {
+	const masked: McpServerEntry = { ...definition };
+	if (masked.env) masked.env = maskRecordValues(masked.env);
+	if (masked.headers) masked.headers = maskRecordValues(masked.headers);
+	for (const key of SECRET_DEFINITION_KEYS) {
+		if (typeof masked[key] === "string") {
+			masked[key] = maskMcpSecret(masked[key] as string);
+		}
+	}
+	return masked;
+}
+
+function restorePreservedRecordSecrets(
+	submitted: Record<string, string> | undefined,
+	existing: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+	if (!submitted) return undefined;
+	return Object.fromEntries(
+		Object.entries(submitted).map(([k, v]) => {
+			const prev = existing?.[k];
+			if (prev !== undefined && v.startsWith("****") && (v === "****" || v === maskMcpSecret(prev))) {
+				return [k, prev];
+			}
+			return [k, v];
+		}),
+	);
+}
+
+function restorePreservedDefinitionSecrets(submitted: McpServerEntry, existing: McpServerEntry | undefined): McpServerEntry {
+	if (!existing) return submitted;
+	const next: McpServerEntry = { ...submitted };
+	if (next.env) next.env = restorePreservedRecordSecrets(next.env, existing.env);
+	if (next.headers) next.headers = restorePreservedRecordSecrets(next.headers, existing.headers);
+	for (const key of SECRET_DEFINITION_KEYS) {
+		const subVal = next[key];
+		const prevVal = existing[key];
+		if (typeof subVal === "string" && typeof prevVal === "string" && subVal.startsWith("****")
+			&& (subVal === "****" || subVal === maskMcpSecret(prevVal))) {
+			next[key] = prevVal;
+		}
+	}
+	return next;
+}
+
 /** Add or replace a server in the managed config. Throws on validation errors. */
 export async function upsertManagedServer(paths: RuntimePaths, name: string, entry: McpServerEntry): Promise<McpConfigFile> {
 	const error = validateServerEntry(name, entry);
 	if (error) throw new Error(error);
 	return mutateManagedConfigLocked(paths, (config) => {
-		config.mcpServers[name] = entry;
+		config.mcpServers[name] = restorePreservedDefinitionSecrets(entry, config.mcpServers[name]);
 		return { changed: true, result: config };
 	});
 }
@@ -344,7 +401,7 @@ export async function getMcpOverview(config: InnoConfig, paths: RuntimePaths): P
 			if (typeof definition !== "object" || definition === null || Array.isArray(definition)) continue;
 			byName.set(name, {
 				name,
-				definition,
+				definition: maskServerDefinition(definition),
 				transport: transportOf(definition),
 				source: { path: source.path, kind: source.kind, editable: source.editable },
 			});

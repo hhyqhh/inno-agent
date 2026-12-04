@@ -105,7 +105,7 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 	if (process.platform === "win32") {
 		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
 			`$zip = [System.IO.Compression.ZipFile]::OpenRead('${zipPath.replace(/'/g, "''")}'); ` +
-			`try { $zip.Entries | ForEach-Object { $_.FullName } } finally { $zip.Dispose() }`;
+			`try { $zip.Entries | ForEach-Object { $mode = ($_.ExternalAttributes -shr 16) -band 0xF000; "$mode\t$($_.Length)\t$($_.FullName)" } } finally { $zip.Dispose() }`;
 		let stdout: string;
 		try {
 			({ stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions));
@@ -113,27 +113,72 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 			const stderr = (err as { stderr?: string }).stderr;
 			throw new Error((stderr || "").trim() || "Unable to inspect zip file");
 		}
+		let count = 0;
+		let totalBytes = 0;
 		for (const rawLine of stdout.split(/\r?\n/)) {
-			const entry = rawLine.trim();
+			if (!rawLine.trim()) continue;
+			const [modeStr, sizeStr, ...nameParts] = rawLine.split("\t");
+			const entry = nameParts.join("\t").trim();
+			const mode = Number.parseInt(modeStr ?? "0", 10);
+			const size = Number.parseInt(sizeStr ?? "0", 10) || 0;
+			// POSIX S_IFLNK is 0o120000 = 0xA000 = 40960
+			if (mode === 0xa000) {
+				throw new Error(`Unsafe archive entry: symbolic links are not allowed (${entry})`);
+			}
 			if (!entry) continue;
 			if (entry.startsWith("/") || entry.startsWith("\\") || /^[A-Za-z]:/.test(entry) || entry.includes("..")) {
 				throw new Error(`Unsafe zip entry path: ${entry}`);
 			}
+			count += 1;
+			totalBytes += Math.max(0, size);
+			if (count > MAX_ARCHIVE_FILES) {
+				throw new Error(`Archive exceeds maximum file count (${MAX_ARCHIVE_FILES})`);
+			}
+			if (totalBytes > MAX_ARCHIVE_BYTES) {
+				throw new Error(`Archive exceeds maximum extracted size (${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB)`);
+			}
 		}
 		return;
 	}
-	let stdout: string;
+	let nameListStdout: string;
+	let detailStdout: string;
 	try {
-		({ stdout } = await execFileAsync("/usr/bin/unzip", ["-Z1", zipPath], execOptions));
+		[{ stdout: nameListStdout }, { stdout: detailStdout }] = await Promise.all([
+			execFileAsync("/usr/bin/unzip", ["-Z1", zipPath], execOptions),
+			execFileAsync("/usr/bin/unzip", ["-Z", zipPath], execOptions),
+		]);
 	} catch (err) {
 		const stderr = (err as { stderr?: string }).stderr;
 		throw new Error((stderr || "").trim() || "Unable to inspect zip file");
 	}
-	for (const rawLine of stdout.split("\n")) {
+	let entryCount = 0;
+	for (const rawLine of nameListStdout.split("\n")) {
 		const entry = rawLine.trim();
 		if (!entry) continue;
 		if (entry.startsWith("/") || /^[A-Za-z]:/.test(entry) || entry.includes("..") || entry.includes("\\")) {
 			throw new Error(`Unsafe zip entry path: ${entry}`);
+		}
+		entryCount += 1;
+		if (entryCount > MAX_ARCHIVE_FILES) {
+			throw new Error(`Archive exceeds maximum file count (${MAX_ARCHIVE_FILES})`);
+		}
+	}
+	for (const line of detailStdout.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		if (/^l[-dl?rwxstST]{9}\s/.test(trimmed)) {
+			throw new Error("Unsafe archive entry: symbolic links are not allowed");
+		}
+		const summary = /^(\d+)\s+files?,\s+(\d+)\s+bytes uncompressed/i.exec(trimmed);
+		if (summary) {
+			const files = Number.parseInt(summary[1], 10);
+			const bytes = Number.parseInt(summary[2], 10);
+			if (files > MAX_ARCHIVE_FILES) {
+				throw new Error(`Archive exceeds maximum file count (${MAX_ARCHIVE_FILES})`);
+			}
+			if (bytes > MAX_ARCHIVE_BYTES) {
+				throw new Error(`Archive exceeds maximum extracted size (${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB)`);
+			}
 		}
 	}
 }
@@ -250,9 +295,11 @@ async function copyWorkspaceImportContentsAsync(sourceDir: string, targetDir: st
 		if (isImportNoise(entry.name) || entry.name === "preset.json") continue;
 		const source = join(sourceDir, entry.name);
 		const target = join(targetDir, entry.name);
-		if (entry.isDirectory()) {
+		const info = await lstat(source);
+		if (info.isSymbolicLink()) continue;
+		if (info.isDirectory()) {
 			await copyWorkspaceImportContentsAsync(source, target);
-		} else if (entry.isFile()) {
+		} else if (info.isFile()) {
 			await writeFile(target, await readFile(source));
 		}
 	}

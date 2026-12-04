@@ -33,7 +33,12 @@ import {
 import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
 import { SegmentedControl } from "../ui/index.js";
-import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
+import {
+	injectRestrictedHead,
+	INTERACTIVE_PREVIEW_CSP,
+	RESTRICTED_PREVIEW_CSP,
+	sanitizeSvgMarkup,
+} from "../../utils/sanitize-markup.js";
 import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
@@ -50,41 +55,8 @@ import {
 
 type ArtifactViewMode = "preview" | "source" | "split";
 
-const RESTRICTED_PREVIEW_CSP = [
-	"default-src 'none'",
-	"img-src data: blob:",
-	"media-src data: blob:",
-	"style-src 'unsafe-inline'",
-	"font-src data:",
-	"form-action 'none'",
-	"base-uri 'none'",
-].join("; ");
-const INTERACTIVE_PREVIEW_CSP = [
-	RESTRICTED_PREVIEW_CSP,
-	"script-src 'unsafe-inline'",
-	"connect-src 'none'",
-	"frame-src 'none'",
-	"worker-src 'none'",
-].join("; ");
-
 function htmlRequiresInteraction(html: string): boolean {
 	return /<(?:script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript\s*:/i.test(html);
-}
-
-function stripMetaRefresh(html: string): string {
-	return html.replace(/<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']?refresh\b)[^>]*>/gi, "");
-}
-
-function injectRestrictedHead(html: string, csp = RESTRICTED_PREVIEW_CSP): string {
-	const safeHtml = stripMetaRefresh(html);
-	const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
-	if (/<head(?:\s[^>]*)?>/i.test(safeHtml)) {
-		return safeHtml.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${meta}`);
-	}
-	if (/<html(?:\s[^>]*)?>/i.test(safeHtml)) {
-		return safeHtml.replace(/<html(?:\s[^>]*)?>/i, (htmlTag) => `${htmlTag}<head>${meta}</head>`);
-	}
-	return `<head>${meta}</head>${safeHtml}`;
 }
 
 function safeFilename(value: string): string {

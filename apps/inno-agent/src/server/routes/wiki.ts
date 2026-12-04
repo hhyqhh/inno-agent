@@ -8,7 +8,7 @@ import { buildWikiGraph } from "../../memory/l2/wiki-graph.js";
 import { parseFrontmatter, rebuildIndex } from "../../memory/l2/wiki-maintainer.js";
 import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
 import { readJsonlAsync, readTextAsync, writeTextAsync } from "../../storage/file-store.js";
-import { safeJoinReal } from "../../utils/file-helpers.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { json, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpers.js";
 import { listWikiPagePaths } from "../../memory/l2/wiki-page-files.js";
 
@@ -110,7 +110,7 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path parameter" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;
@@ -132,7 +132,7 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path or content" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;
@@ -155,7 +155,7 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path parameter" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;

@@ -352,8 +352,9 @@ describe("l2_archive", () => {
 
 	it("serializes concurrent archives that target the same L2 directory", async () => {
 		const root = makeTempDir();
-		const firstFile = join(makeTempDir(), "first.pdf");
-		const secondFile = join(makeTempDir(), "second.pdf");
+		const workspaceDir = makeTempDir();
+		const firstFile = join(workspaceDir, "first.pdf");
+		const secondFile = join(workspaceDir, "second.pdf");
 		writeFileSync(firstFile, "%PDF-first");
 		writeFileSync(secondFile, "%PDF-second");
 		const firstParse = deferred<{ text: string; pageCount: number; pages: Array<{ pageNumber: number; text: string }> }>();
@@ -365,8 +366,8 @@ describe("l2_archive", () => {
 				pages: [{ pageNumber: 1, text: "第二篇资料" }],
 			});
 
-		const firstTool = createL2Tools(root, undefined, fakeMemory(root))[0];
-		const secondTool = createL2Tools(root, undefined, fakeMemory(root))[0];
+		const firstTool = createL2Tools(root, undefined, fakeMemory(root), () => workspaceDir)[0];
+		const secondTool = createL2Tools(root, undefined, fakeMemory(root), () => workspaceDir)[0];
 		const firstArchive = archiveFile(firstTool, "call-first", "第一篇", firstFile);
 		await vi.waitFor(() => expect(parseDocumentMock).toHaveBeenCalledTimes(1));
 
@@ -423,8 +424,9 @@ describe("l2_archive", () => {
 	it("does not serialize archives that target different L2 directories", async () => {
 		const firstRoot = makeTempDir();
 		const secondRoot = makeTempDir();
-		const firstFile = join(makeTempDir(), "first.pdf");
-		const secondFile = join(makeTempDir(), "second.pdf");
+		const workspaceDir = makeTempDir();
+		const firstFile = join(workspaceDir, "first.pdf");
+		const secondFile = join(workspaceDir, "second.pdf");
 		writeFileSync(firstFile, "%PDF-first");
 		writeFileSync(secondFile, "%PDF-second");
 		const firstParse = deferred<{ text: string; pageCount: number; pages: Array<{ pageNumber: number; text: string }> }>();
@@ -436,9 +438,9 @@ describe("l2_archive", () => {
 				pages: [{ pageNumber: 1, text: "第二个知识库的资料" }],
 			});
 
-		const firstArchive = archiveFile(createL2Tools(firstRoot, undefined, fakeMemory(firstRoot))[0], "call-first", "第一篇", firstFile);
+		const firstArchive = archiveFile(createL2Tools(firstRoot, undefined, fakeMemory(firstRoot), () => workspaceDir)[0], "call-first", "第一篇", firstFile);
 		await vi.waitFor(() => expect(parseDocumentMock).toHaveBeenCalledTimes(1));
-		const secondArchive = archiveFile(createL2Tools(secondRoot, undefined, fakeMemory(secondRoot))[0], "call-second", "第二篇", secondFile);
+		const secondArchive = archiveFile(createL2Tools(secondRoot, undefined, fakeMemory(secondRoot), () => workspaceDir)[0], "call-second", "第二篇", secondFile);
 		await vi.waitFor(() => expect(parseDocumentMock).toHaveBeenCalledTimes(2));
 		await secondArchive;
 
@@ -448,5 +450,20 @@ describe("l2_archive", () => {
 			pages: [{ pageNumber: 1, text: "第一个知识库的资料" }],
 		});
 		await firstArchive;
+	});
+
+	it("rejects file paths outside the active workspace or allowed directories", async () => {
+		const root = makeTempDir();
+		const workspaceDir = makeTempDir();
+		const secretFile = join(makeTempDir(), "secret.pdf");
+		writeFileSync(secretFile, "%PDF-secret");
+
+		const tool = createL2Tools(root, undefined, fakeMemory(root), () => workspaceDir)[0];
+		const absAttempt = await archiveFile(tool, "call-abs", "越界", secretFile);
+		const relAttempt = await archiveFile(tool, "call-rel", "穿越", "../secret.pdf");
+
+		expect(absAttempt.details).toMatchObject({ error: "path_outside_workspace" });
+		expect(relAttempt.details).toMatchObject({ error: "path_outside_workspace" });
+		expect(parseDocumentMock).not.toHaveBeenCalled();
 	});
 });

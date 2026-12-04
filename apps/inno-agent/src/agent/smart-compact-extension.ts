@@ -185,6 +185,29 @@ export function syncSmartCompactDefaults(): void {
 	writeJson(settingsPath, settings);
 }
 
+/** Cross-process locked atomic variant symmetric with `updateSmartCompactPresetAsync`. */
+export async function syncSmartCompactDefaultsAsync(): Promise<void> {
+	const settingsPath = getSmartCompactSettingsPath();
+	await withFileLockAsync(settingsPath, async () => {
+		const file = await readSmartCompactFileAsync();
+		if (!file) {
+			logger.warn({ settingsPath }, "Invalid PI or Smart Compact settings; leaving the global file unchanged");
+			return;
+		}
+		const { settings, smartCompact: current } = file;
+		let changed = false;
+		for (const [key, value] of Object.entries(SMART_COMPACT_DEFAULTS)) {
+			if (current[key] === undefined) {
+				current[key] = value;
+				changed = true;
+			}
+		}
+		if (!changed) return;
+		settings.smartCompact = current;
+		await writeTextAsync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+	});
+}
+
 /**
  * Load the bundled extension in both CLI and SDK/server mode. The package ships
  * compiled ESM, so unlike the TS-only plugins it does not need jiti. A broken
@@ -204,7 +227,7 @@ export async function loadSmartCompactExtension(
 		return null;
 	}
 	try {
-		syncSmartCompactDefaults();
+		await syncSmartCompactDefaultsAsync();
 		const mod = await import("pi-smart-compact");
 		if (typeof mod.default !== "function") throw new TypeError("pi-smart-compact has no default extension factory");
 		smartCompactLoaded = true;

@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import { getFileRevision, hasPendingJsonWrite, readJson, scheduleJsonUpdate } from "../storage/file-store.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+} from "../storage/file-store.js";
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 
 export const BTW_STATE_VERSION = 1 as const;
@@ -207,15 +214,38 @@ function read(dataDir: string): BtwPersistedState {
 	return loaded;
 }
 
-function mutateBtwState(
-	dataDir: string,
-	updater: (current: BtwPersistedState) => BtwPersistedState,
-): void {
+async function readAsync(dataDir: string): Promise<BtwPersistedState> {
 	const key = btwStatePath(dataDir);
-	const current = read(dataDir);
-	const next = updater(current);
-	const currentRev = cache.get(key)?.revision ?? getFileRevision(key);
-	cache.set(key, { revision: currentRev, state: next });
+	const diskRev = await getFileRevisionAsync(key);
+	const cached = cache.get(key);
+	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
+		return cached.state;
+	}
+	const loaded = normalizeState(await readJsonAsync<unknown>(key, null), true);
+	if (!hasPendingJsonWrite(key)) {
+		cache.set(key, { revision: diskRev, state: loaded });
+	}
+	return cache.get(key)?.state ?? loaded;
+}
+
+function formatBtwResponse(state: BtwPersistedState, sessionId: string): BtwStateResponse {
+	return {
+		session: state.sessions[sessionId] ?? defaultSession(),
+		window: { ...state.window },
+		windowInitialized: state.windowInitialized,
+		minimized: state.minimized,
+		...(state.docked === true ? { docked: true } : {}),
+	};
+}
+
+function mutateBtwStateWithBase(
+	key: string,
+	base: BtwPersistedState,
+	revisionHint: string,
+	updater: (current: BtwPersistedState) => BtwPersistedState,
+): BtwPersistedState {
+	const next = updater(base);
+	cache.set(key, { revision: revisionHint, state: next });
 	void scheduleJsonUpdate<BtwPersistedState>(
 		key,
 		defaultState(),
@@ -226,22 +256,22 @@ function mutateBtwState(
 			}
 		},
 	);
+	return next;
 }
 
-export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
-	const state = read(dataDir);
-	return {
-		session: state.sessions[sessionId] ?? defaultSession(),
-		window: { ...state.window },
-		windowInitialized: state.windowInitialized,
-		minimized: state.minimized,
-		...(state.docked === true ? { docked: true } : {}),
-	};
+function mutateBtwState(
+	dataDir: string,
+	updater: (current: BtwPersistedState) => BtwPersistedState,
+): BtwPersistedState {
+	const key = btwStatePath(dataDir);
+	const current = read(dataDir);
+	const currentRev = cache.get(key)?.revision ?? getFileRevision(key);
+	return mutateBtwStateWithBase(key, current, currentRev, updater);
 }
 
-export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
+function applyBtwStateInput(state: BtwPersistedState, sessionId: string, input: BtwStateResponse): BtwPersistedState {
 	const normalizedSession = normalizeSession(input.session, false);
-	mutateBtwState(dataDir, (state) => ({
+	return {
 		...state,
 		window: {
 			x: finiteNumber(input.window.x, state.window.x),
@@ -256,14 +286,51 @@ export function writeBtwState(dataDir: string, sessionId: string, input: BtwStat
 			...state.sessions,
 			[sessionId]: normalizedSession,
 		},
-	}));
-	return readBtwState(dataDir, sessionId);
+	};
+}
+
+export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
+	return formatBtwResponse(read(dataDir), sessionId);
+}
+
+export async function readBtwStateAsync(dataDir: string, sessionId: string): Promise<BtwStateResponse> {
+	return formatBtwResponse(await readAsync(dataDir), sessionId);
+}
+
+export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
+	const next = mutateBtwState(dataDir, (state) => applyBtwStateInput(state, sessionId, input));
+	return formatBtwResponse(next, sessionId);
+}
+
+export async function writeBtwStateAsync(
+	dataDir: string,
+	sessionId: string,
+	input: BtwStateResponse,
+): Promise<BtwStateResponse> {
+	const key = btwStatePath(dataDir);
+	const current = await readAsync(dataDir);
+	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
+	const next = mutateBtwStateWithBase(key, current, currentRev, (state) => applyBtwStateInput(state, sessionId, input));
+	return formatBtwResponse(next, sessionId);
 }
 
 export function clearSessionBtw(dataDir: string, sessionId: string): void {
 	const state = read(dataDir);
 	if (!(sessionId in state.sessions)) return;
 	mutateBtwState(dataDir, (current) => {
+		if (!(sessionId in current.sessions)) return current;
+		const sessions = { ...current.sessions };
+		delete sessions[sessionId];
+		return { ...current, sessions };
+	});
+}
+
+export async function clearSessionBtwAsync(dataDir: string, sessionId: string): Promise<void> {
+	const key = btwStatePath(dataDir);
+	const state = await readAsync(dataDir);
+	if (!(sessionId in state.sessions)) return;
+	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
+	mutateBtwStateWithBase(key, state, currentRev, (current) => {
 		if (!(sessionId in current.sessions)) return current;
 		const sessions = { ...current.sessions };
 		delete sessions[sessionId];

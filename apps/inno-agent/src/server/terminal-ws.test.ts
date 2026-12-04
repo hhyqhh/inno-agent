@@ -40,7 +40,10 @@ describe("bindTerminalWs", () => {
 
 		ws.emit("message", Buffer.from(JSON.stringify({ type: "input", data: "ls\n" })));
 		ws.emit("message", Buffer.from(JSON.stringify({ type: "resize", cols: 120, rows: 40 })));
+		ws.emit("message", Buffer.from(JSON.stringify({ type: "resize", cols: -1, rows: 40 })));
+		ws.emit("message", Buffer.from(JSON.stringify({ type: "resize", cols: 120, rows: 9999 })));
 		expect(pty.write).toHaveBeenCalledWith("ls\n");
+		expect(pty.resize).toHaveBeenCalledTimes(1);
 		expect(pty.resize).toHaveBeenCalledWith(120, 40);
 
 		// Emitting both error and close must clean up idempotently.

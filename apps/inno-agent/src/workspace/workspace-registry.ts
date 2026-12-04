@@ -298,6 +298,11 @@ export class WorkspaceRegistry {
 		return reg.workspaces.find((w) => w.id === id) ?? null;
 	}
 
+	async getWorkspaceAsync(id: string): Promise<WorkspaceMeta | null> {
+		const reg = await this.loadRegistryAsync();
+		return reg.workspaces.find((w) => w.id === id) ?? null;
+	}
+
 	/** Resolve a workspace id to its absolute directory. Returns null if invalid or escapes workspaceDir. */
 	resolveWorkspaceDir(id: string | null | undefined): string | null {
 		const wsId = id || TEMP_WORKSPACE_ID;
@@ -311,6 +316,13 @@ export class WorkspaceRegistry {
 
 	async resolveWorkspaceDirAsync(workspace: WorkspaceMeta): Promise<string | null> {
 		return resolveContainedPathAsync(this.workspaceDir, workspace.relPath);
+	}
+
+	async resolveWorkspaceDirByIdAsync(id: string | null | undefined): Promise<string | null> {
+		const wsId = id || TEMP_WORKSPACE_ID;
+		const ws = await this.getWorkspaceAsync(wsId);
+		if (!ws) return null;
+		return this.resolveWorkspaceDirAsync(ws);
 	}
 
 	/**

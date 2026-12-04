@@ -22,11 +22,12 @@
  * upgraded to the new coexistence default, since it was never user-edited.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
-import { readJsonAsync, updateJsonLockedAsync } from "../storage/file-store.js";
+import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
 
 export const WEB_ACCESS_CONFIG_FILE = "web-search.json";
 
@@ -78,7 +79,7 @@ export function readWebAccessConfig(configDir: string): Record<string, unknown> 
 
 function writeWebAccessConfig(configDir: string, config: Record<string, unknown>): void {
 	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
-	writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf-8");
+	writeJson(configPath, config, { mode: 0o600 });
 }
 
 /**
@@ -100,6 +101,34 @@ export function ensureWebAccessConfig(configDir: string): void {
 	} catch (err) {
 		// Non-fatal: pi-web-access still loads with its own defaults; without
 		// the rename its web_search would override inno's Tavily tool.
+		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
+	}
+}
+
+/** Cross-process locked atomic variant for server/extension initialization. */
+export async function ensureWebAccessConfigAsync(configDir: string): Promise<void> {
+	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
+	try {
+		await withFileLockAsync(configPath, async () => {
+			const exists = await stat(configPath).then(() => true, () => false);
+			if (!exists) {
+				await writeTextAsync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", { mode: 0o600 });
+				logger.info({ configPath }, "wrote managed pi-web-access default config");
+				return;
+			}
+			const rawText = await readTextAsync(configPath, "");
+			let parsed: unknown = {};
+			try {
+				parsed = rawText.trim() ? JSON.parse(rawText) : {};
+			} catch {
+				return;
+			}
+			if (deepEqual(parsed, LEGACY_MANAGED_DEFAULT)) {
+				await writeTextAsync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", { mode: 0o600 });
+				logger.info({ configPath }, "upgraded legacy pi-web-access default config (search now enabled as web_research)");
+			}
+		});
+	} catch (err) {
 		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
 	}
 }

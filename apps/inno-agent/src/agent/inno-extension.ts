@@ -30,13 +30,13 @@ import {
 	isCompactNowCommand,
 } from "../shared/inno-slash-commands.js";
 import { createTavilyTools } from "./tavily-tools.js";
-import { ensureWebAccessConfig, resolvePiAiJitiAliases } from "./web-access-config.js";
+import { ensureWebAccessConfigAsync, resolvePiAiJitiAliases } from "./web-access-config.js";
 import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "./permission-system-config.js";
 import { isSmartCompactLoaded } from "./smart-compact-extension.js";
 import { permissionBridge, type PermissionAskDetails } from "./permission-bridge.js";
 import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
 import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
-import { syncProvidersForSubagents } from "./provider-sync.js";
+import { syncProvidersForSubagentsAsync } from "./provider-sync.js";
 import { toSdkModel } from "./model-registration.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
 import { questionBridge } from "./question-bridge.js";
@@ -115,6 +115,27 @@ function resolveActiveWorkspaceDir(paths: RuntimePaths, deps?: InnoExtensionDeps
 		}
 	}
 	return paths.workspaceDir;
+}
+
+async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: InnoExtensionDeps): Promise<string[]> {
+	const activeDir = resolveActiveWorkspaceDir(paths, deps);
+	const dirs = [
+		activeDir,
+		join(paths.dataDir, "downloads"),
+		join(paths.l2DataDir, "raw"),
+	];
+	const sessionId = deps?.getCurrentSessionId?.();
+	if (sessionId && deps?.workspaceRegistry) {
+		try {
+			const wsContext = await deps.workspaceRegistry.getSessionWorkspaceContext(sessionId);
+			for (const linked of wsContext?.linkedWorkspaces ?? []) {
+				if (linked.absDir) dirs.push(linked.absDir);
+			}
+		} catch (err) {
+			logger.warn({ err }, "failed to resolve linked workspace dirs for read allowlist");
+		}
+	}
+	return [...new Set(dirs)];
 }
 
 /**
@@ -374,6 +395,7 @@ export function createInnoExtension(
 
 		// 2. Assemble domain capabilities (L1/L2/L3 memory, channels, skill-generator)
 		// via the injected factory so `inno-extension.ts` stays decoupled from concrete domains.
+		const getAllowedReadDirs = () => resolveAllowedReadDirs(paths, deps);
 		const capabilityFactory = deps?.capabilityFactory ?? createDefaultCapabilities;
 		const capabilities = capabilityFactory({
 			configHolder,
@@ -384,6 +406,7 @@ export function createInnoExtension(
 			recordChannelInteraction: deps?.recordChannelInteraction,
 			onSkillsChanged: deps?.onSkillsChanged,
 			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
+			getAllowedReadDirs,
 		});
 		for (const tool of capabilities.tools) {
 			pi.registerTool(tool);
@@ -428,7 +451,7 @@ export function createInnoExtension(
 		}
 
 		// 4b. Register document parsing tools
-		const documentTools = createDocumentTools();
+		const documentTools = createDocumentTools(getAllowedReadDirs);
 		for (const tool of documentTools) {
 			pi.registerTool(tool);
 		}
@@ -436,7 +459,7 @@ export function createInnoExtension(
 		// 4c. Register OCR tool (Baidu PaddleOCR-VL). Used when the configured
 		// chat model cannot natively recognize images. Reads credentials live
 		// from configHolder so settings changes take effect without restart.
-		const ocrTools = createOcrTools(configHolder);
+		const ocrTools = createOcrTools(configHolder, getAllowedReadDirs);
 		for (const tool of ocrTools) {
 			pi.registerTool(tool);
 		}
@@ -519,7 +542,7 @@ export function createInnoExtension(
 			if (event.toolName !== "bash") return undefined;
 			const command = event.input?.command;
 			if (typeof command !== "string" || !isOpenLaunchCommand(command)) return undefined;
-			logger.warn({ command }, "blocked open/xdg-open command in bash tool");
+			logger.warn({ toolName: "bash" }, "blocked open/xdg-open command in bash tool");
 			return {
 				block: true,
 				reason: "不要使用 open/xdg-open 命令打开文件。文件生成后用户会在浏览器右侧的文件预览面板自动看到结果；如需引导用户查看，在回复里说明文件路径即可。",
@@ -683,7 +706,7 @@ export function createInnoExtension(
 		// 8. Register pi-subagents extension (when enabled)
 		if (config.subagents?.enabled) {
 			try {
-				syncProvidersForSubagents(config);
+				await syncProvidersForSubagentsAsync(config);
 				const { createJiti } = await import("jiti/static");
 				const jiti = createJiti(import.meta.url, { moduleCache: false });
 				const subagentModulePath = ["pi-subagents", "src", "extension", "index.ts"].join("/");
@@ -808,7 +831,7 @@ export function createInnoExtension(
 				// (from $PI_CODING_AGENT_DIR = paths.configDir) at extension init to
 				// decide which tools to register. The managed default disables its
 				// web_search/source_check so they can't shadow inno's Tavily tool.
-				ensureWebAccessConfig(paths.configDir);
+				await ensureWebAccessConfigAsync(paths.configDir);
 				const { createJiti: createJitiWeb } = await import("jiti/static");
 				const jitiWeb = createJitiWeb(import.meta.url, {
 					moduleCache: false,

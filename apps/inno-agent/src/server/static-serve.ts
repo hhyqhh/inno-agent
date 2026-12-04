@@ -1,5 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { extname, relative, sep } from "node:path";
 import { canonicalContainmentRoot, isWithin } from "../utils/path-safety.js";
@@ -53,30 +52,38 @@ export function encodingAccepted(acceptEncoding: string, encoding: "br" | "gzip"
 	return wildcardQ !== undefined ? wildcardQ > 0 : false;
 }
 
-export async function serveStatic(req: HttpReq, res: ServerResponse, filePath: string, sendBody = true, staticRoot?: string): Promise<boolean> {
+export async function serveStatic(
+	req: HttpReq,
+	res: ServerResponse,
+	filePath: string,
+	sendBody = true,
+	staticRoot?: string,
+	extraHeaders?: Record<string, string | number>,
+): Promise<boolean> {
 	try {
-		if (!existsSync(filePath) || !statSync(filePath).isFile()) return false;
+		const info = await stat(filePath).catch(() => null);
+		if (!info || !info.isFile()) return false;
 		const ext = extname(filePath);
 		const contentType = MIME_TYPES[ext] || "application/octet-stream";
 		const acceptEncoding = acceptEncodingHeader(req);
 		let responsePath = filePath;
 		let contentEncoding: "br" | "gzip" | undefined;
-		// The pre-compressed sibling never went through safeJoinReal, so verify
+		// The pre-compressed sibling never went through containment check, so verify
 		// its realpath stays inside the static root — a planted symlink like
 		// `assets/index.js.gz -> /etc/passwd` must not be served.
 		const canonicalRoot = staticRoot ? canonicalContainmentRoot(staticRoot) : null;
-		const pickCompressedSibling = (suffix: string): string | null => {
+		const pickCompressedSibling = async (suffix: string): Promise<string | null> => {
 			const candidate = `${filePath}${suffix}`;
 			try {
-				if (!existsSync(candidate)) return null;
-				if (canonicalRoot && !isWithin(canonicalRoot, realpathSync(candidate))) return null;
+				await stat(candidate);
+				if (canonicalRoot && !isWithin(canonicalRoot, await realpath(candidate))) return null;
 				return candidate;
 			} catch {
 				return null;
 			}
 		};
-		const brSibling = encodingAccepted(acceptEncoding, "br") ? pickCompressedSibling(".br") : null;
-		const gzSibling = !brSibling && encodingAccepted(acceptEncoding, "gzip") ? pickCompressedSibling(".gz") : null;
+		const brSibling = encodingAccepted(acceptEncoding, "br") ? await pickCompressedSibling(".br") : null;
+		const gzSibling = !brSibling && encodingAccepted(acceptEncoding, "gzip") ? await pickCompressedSibling(".gz") : null;
 		if (brSibling) {
 			responsePath = brSibling;
 			contentEncoding = "br";
@@ -98,6 +105,9 @@ export async function serveStatic(req: HttpReq, res: ServerResponse, filePath: s
 		if (contentEncoding) {
 			headers["Content-Encoding"] = contentEncoding;
 			headers.Vary = "Accept-Encoding";
+		}
+		if (extraHeaders) {
+			Object.assign(headers, extraHeaders);
 		}
 		res.writeHead(200, headers);
 		res.end(sendBody ? content : undefined);

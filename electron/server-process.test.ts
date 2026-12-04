@@ -79,18 +79,62 @@ describe("electron/server-process", () => {
 		// Further timer ticks must not keep polling /health.
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl.mock.calls[0]?.[0]).toBe("http://127.0.0.1:3123/health");
+	});
+
+	it("guards /health polling against overlapping requests and escalates startup timeout to SIGKILL", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		let resolvePendingHealth: (() => void) | null = null;
+		const fetchImpl = vi.fn(() => new Promise((resolve) => {
+			resolvePendingHealth = () => resolve({ ok: false });
+		}));
+		const showErrorBox = vi.fn();
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, quit: vi.fn(), exit: vi.fn() },
+			dialog: { showErrorBox },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => false,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: fetchImpl as any,
+			selectPortImpl: async () => 3123,
+			pollIntervalMs: 500,
+			readyTimeoutMs: 1_500,
+			forceKillTimeoutMs: 1_000,
+			envTarget: {},
+		});
+
+		await manager.start(vi.fn());
+		// Trigger 1st poll; keep promise pending so 2nd tick skips issuing a duplicate request.
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+		resolvePendingHealth?.();
+		// 3rd tick reaches readyTimeoutMs (1500ms) -> SIGTERM + error box, then SIGKILL after forceKillTimeoutMs.
+		await vi.advanceTimersByTimeAsync(500);
+		expect(showErrorBox).toHaveBeenCalledOnce();
+		expect(child.kill).toHaveBeenCalledExactlyOnceWith();
+
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(child.kill).toHaveBeenNthCalledWith(2, "SIGKILL");
 	});
 
 	it("waits for graceful backend exit on before-quit and clears startup poll timer", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess();
+		const appQuit = vi.fn();
 		const appExit = vi.fn();
 		const showErrorBox = vi.fn();
 		const fetchImpl = vi.fn().mockRejectedValue(new Error("starting"));
 		let quitting = false;
 
 		const manager = createServerProcessManager({
-			app: { isPackaged: false, exit: appExit },
+			app: { isPackaged: false, quit: appQuit, exit: appExit },
 			dialog: { showErrorBox },
 			serverScript: "/app/dist/server.js",
 			innoHome: "/tmp/.inno-agent",
@@ -114,10 +158,11 @@ describe("electron/server-process", () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(fetchImpl).not.toHaveBeenCalled();
 
-		// Backend exits cleanly before the 4.5s SIGKILL deadline.
+		// Backend exits cleanly before the 4.5s SIGKILL deadline and calls app.quit().
 		child.exitCode = 0;
 		child.emit("exit", 0, null);
-		expect(appExit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(appQuit).toHaveBeenCalledOnce();
+		expect(appExit).not.toHaveBeenCalled();
 
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(child.kill).toHaveBeenCalledTimes(1);
@@ -127,11 +172,12 @@ describe("electron/server-process", () => {
 	it("falls back to SIGKILL if backend hangs past the graceful quit window", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess();
+		const appQuit = vi.fn();
 		const appExit = vi.fn();
 		let quitting = false;
 
 		const manager = createServerProcessManager({
-			app: { isPackaged: false, exit: appExit },
+			app: { isPackaged: false, quit: appQuit, exit: appExit },
 			dialog: { showErrorBox: vi.fn() },
 			serverScript: "/app/dist/server.js",
 			innoHome: "/tmp/.inno-agent",
@@ -152,7 +198,8 @@ describe("electron/server-process", () => {
 		await vi.advanceTimersByTimeAsync(4500);
 		expect(child.kill).toHaveBeenNthCalledWith(1);
 		expect(child.kill).toHaveBeenNthCalledWith(2, "SIGKILL");
-		expect(appExit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(appQuit).toHaveBeenCalledOnce();
+		expect(appExit).not.toHaveBeenCalled();
 	});
 
 	it("invokes onFailureBeforeDialog and shows error dialog when child exits unexpectedly", async () => {

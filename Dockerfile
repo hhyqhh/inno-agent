@@ -17,7 +17,7 @@ COPY apps/showcase/package.json apps/showcase/
 # so it must exist before npm ci runs.
 COPY vendor/ vendor/
 
-RUN npm config set registry https://registry.npmmirror.com && npm ci
+RUN npm config set registry https://registry.npmmirror.com && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
 
 # Copy source code and static runtime assets
 COPY apps/inno-agent/src apps/inno-agent/src/
@@ -47,8 +47,13 @@ ENV NODE_ENV=production \
     INNO_DATA_DIR=/var/lib/inno-agent/data \
     INNO_SKILLS_DIR=/var/lib/inno-agent/skills \
     INNO_WORKSPACE_DIR=/srv/inno-workspace \
+    # HTTP/WS has no built-in auth; place Docker deployments behind an authenticated reverse proxy.
     INNO_HOST=0.0.0.0 \
     INNO_PORT=3000
+
+# Copy root and app manifests so ESM ("type": "module") and version-check metadata work at runtime.
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/apps/inno-agent/package.json ./apps/inno-agent/package.json
 
 # Copy the FULL node_modules from build stage (no pruning).
 # npm prune --production is unreliable with workspaces: it can drop
@@ -64,8 +69,10 @@ COPY --from=build /app/apps/inno-agent/web/dist ./apps/inno-agent/web/dist
 COPY --from=build /app/apps/inno-agent/scripts ./apps/inno-agent/scripts
 COPY --from=build /app/apps/inno-agent/presets ./apps/inno-agent/presets
 
-#COPY config.example.json /etc/inno-agent/config.json
-#RUN mkdir -p /var/lib/inno-agent/data /var/lib/inno-agent/skills /srv/inno-workspace
+RUN mkdir -p /var/lib/inno-agent/data /var/lib/inno-agent/skills /etc/inno-agent /srv/inno-workspace \
+    && chown -R node:node /var/lib/inno-agent /etc/inno-agent /srv/inno-workspace
+
+USER node
 
 EXPOSE 3000
 

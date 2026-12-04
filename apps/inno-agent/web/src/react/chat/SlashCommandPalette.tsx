@@ -85,7 +85,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, side = "top",
 						return (
 							<div key={entry.key}>
 								{showGroupHeader ? (
-									<div className="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
+									<div className="px-3 pb-0.5 pt-1.5 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
 										{entry.group === "app" ? t("chat.slashPalette.appGroup") : t("chat.slashPalette.agentGroup")}
 									</div>
 								) : null}

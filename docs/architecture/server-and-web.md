@@ -37,7 +37,6 @@ Hybrid React 19 + legacy Lit (mounts `main.tsx` → `react/App.tsx`). All new co
 
 - **`stubLmStudioPlugin`**: Stubs unused `@lmstudio/sdk` (pulled by `pi-web-ui`).
 - **`link-katex-fonts`**: Symlinks `@earendil-works/pi-web-ui/dist/fonts` → `katex/dist/fonts`.
-- **`inno-dev-upload-api`**: Dev middleware handling `POST /api/l2/raw/upload`.
 - **`precompressStaticAssetsPlugin`**: Generates `.br`/`.gz` siblings when `INNO_PRECOMPRESS=1` (off in local dev for speed; on in `Dockerfile`).
 - **`manualChunks`**: Splits `codemirror`, `markdown-editor`, `cytoscape`, and `katex`.
 - **IPv4 Proxy Gotcha**: Dev server on `:5173` proxies `/api` and `/health` to `http://127.0.0.1:3000` (literal IPv4 rather than `localhost`, which can resolve to `::1` on Windows and cause 502s).

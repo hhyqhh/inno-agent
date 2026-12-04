@@ -13,6 +13,10 @@ on:
         description: '版本号（如 0.3.0，留空则读 package.json）'
         required: false
         default: ''
+      lo_sha256:
+        description: '可选：覆盖 LibreOffice Windows MSI SHA-256 校验值'
+        required: false
+        default: ''
 
 permissions:
   contents: write   # 允许创建 GitHub Release 并上传产物
@@ -68,6 +72,10 @@ jobs:
 
       - name: Stage bundled LibreOffice for Word previews
         shell: pwsh
+        env:
+          LO_SHA256: ${{ inputs.lo_sha256 || vars.LO_WIN_SHA256 }}
+          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '0' }}
+          NOTO_CJK_REF: ${{ vars.NOTO_CJK_REF || 'main' }}
         run: ./scripts/prepare-libreoffice.ps1
 
       # ── 7. 打包 Electron（NSIS exe + MSI）───────────────────────────────────

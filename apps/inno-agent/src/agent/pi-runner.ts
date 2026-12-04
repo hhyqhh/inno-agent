@@ -47,7 +47,11 @@ import {
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
 } from "./prompt-queue.js";
-import { applyDefaultProviderTimeout, syncCodemodeDefaultTools } from "./pi-settings-sync.js";
+import {
+	applyDefaultProviderTimeoutAsync,
+	syncCodemodeDefaultTools,
+	syncCodemodeDefaultToolsAsync,
+} from "./pi-settings-sync.js";
 import { compactSessionManually, runManualCompactionWithDeps } from "./compaction-runner.js";
 import {
 	createSideCompletionRunner,
@@ -67,6 +71,7 @@ export {
 	nativeImageModelKey,
 	QueueTaskCancelledError,
 	syncCodemodeDefaultTools,
+	syncCodemodeDefaultToolsAsync,
 	type NativeImageRetryCallbacks,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
@@ -244,11 +249,11 @@ export async function initSession(
 	// as a default — explicit user configuration in settings.json takes
 	// precedence.
 	const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
-	applyDefaultProviderTimeout(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
+	await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
 
 	// Sync the codemode activation entry before SettingsManager is created so
 	// the loadout picks it up for every session (boot + replacements).
-	syncCodemodeDefaultTools(agentDir, isCodemodeEnabled(config));
+	await syncCodemodeDefaultToolsAsync(agentDir, isCodemodeEnabled(config));
 
 	// Re-create settingsManager so it picks up any defaults we just wrote.
 	const settingsManager = SettingsManager.create(cwd, agentDir);

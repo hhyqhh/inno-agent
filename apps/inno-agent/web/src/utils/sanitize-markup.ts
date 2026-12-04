@@ -13,14 +13,30 @@ const SVG_ALLOWED_ATTRIBUTES = new Set([
 	"stop-color", "stop-opacity", "font-family", "font-size", "font-style", "font-weight", "text-anchor",
 	"dominant-baseline", "alignment-baseline", "baseline-shift", "letter-spacing", "word-spacing",
 	"clip-path", "clip-rule", "mask", "filter", "marker-start", "marker-mid", "marker-end",
-	"id", "class", "style", "href", "xlink:href", "role", "aria-label", "aria-hidden",
+	"markerwidth", "markerheight", "refx", "refy", "orient", "markerunits",
+	"gradientunits", "gradienttransform", "patternunits", "patterntransform", "stddeviation",
+	"id", "class", "style", "href", "xlink:href", "role", "aria-label", "aria-hidden", "aria-roledescription",
 ]);
+
+const FOREIGN_OBJECT_ALLOWED_ELEMENTS = new Set([
+	"div", "span", "p", "br", "b", "strong", "i", "em", "u", "s", "code", "pre",
+	"ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "blockquote", "hr",
+]);
+
+const FOREIGN_OBJECT_ALLOWED_ATTRIBUTES = new Set([
+	"xmlns", "id", "class", "style", "dir", "colspan", "rowspan", "span", "scope",
+]);
+
+export interface SanitizeSvgOptions {
+	/** Allow benign HTML text formatting inside Mermaid `<foreignObject>` labels while stripping active elements/scripts. */
+	allowForeignObject?: boolean;
+}
 
 /**
  * Sanitize untrusted SVG markup using an explicit element and attribute allowlist.
  * Returns null when the input is not valid SVG or DOMParser is unavailable.
  */
-export function sanitizeSvgMarkup(source: string): string | null {
+export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = {}): string | null {
 	if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return null;
 	const documentNode = new DOMParser().parseFromString(source, "image/svg+xml");
 	const root = documentNode.documentElement;
@@ -28,9 +44,35 @@ export function sanitizeSvgMarkup(source: string): string | null {
 		return null;
 	}
 
+	const allowForeignObject = options.allowForeignObject === true;
 	for (const element of Array.from(root.querySelectorAll("*"))) {
+		if (!root.contains(element)) continue;
 		const tag = element.localName.toLowerCase();
-		if (!SVG_ALLOWED_ELEMENTS.has(tag)) {
+		const insideForeignObject = allowForeignObject && Boolean(element.parentElement?.closest("foreignObject"));
+		if (insideForeignObject) {
+			if (!FOREIGN_OBJECT_ALLOWED_ELEMENTS.has(tag)) {
+				element.remove();
+				continue;
+			}
+			for (const attribute of Array.from(element.attributes)) {
+				const name = attribute.name.toLowerCase();
+				const value = attribute.value.trim();
+				if (!FOREIGN_OBJECT_ALLOWED_ATTRIBUTES.has(name) || name.startsWith("on")) {
+					element.removeAttribute(attribute.name);
+					continue;
+				}
+				if (name === "style" && /@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(value)) {
+					element.removeAttribute(attribute.name);
+				}
+			}
+			continue;
+		}
+		if (tag === "foreignobject") {
+			if (!allowForeignObject) {
+				element.remove();
+				continue;
+			}
+		} else if (!SVG_ALLOWED_ELEMENTS.has(tag)) {
 			element.remove();
 			continue;
 		}
@@ -108,6 +150,44 @@ function sanitizeTableNode(node: ChildNode): void {
 			element.removeAttribute(attribute.name);
 		}
 	}
+}
+
+export const RESTRICTED_PREVIEW_CSP = [
+	"default-src 'none'",
+	"img-src data: blob:",
+	"media-src data: blob:",
+	"style-src 'unsafe-inline'",
+	"font-src data:",
+	"form-action 'none'",
+	"base-uri 'none'",
+].join("; ");
+
+export const INTERACTIVE_PREVIEW_CSP = [
+	RESTRICTED_PREVIEW_CSP,
+	"script-src 'unsafe-inline'",
+	"connect-src 'none'",
+	"frame-src 'none'",
+	"worker-src 'none'",
+].join("; ");
+
+export function stripMetaRefresh(html: string): string {
+	return html.replace(/<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']?refresh\b)[^>]*>/gi, "");
+}
+
+/**
+ * Inject a strict CSP `<meta>` tag at the top of `<head>` (creating one if absent)
+ * and strip `<meta http-equiv="refresh">` redirects for untrusted HTML srcDoc previews.
+ */
+export function injectRestrictedHead(html: string, csp = RESTRICTED_PREVIEW_CSP): string {
+	const safeHtml = stripMetaRefresh(html);
+	const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+	if (/<head(?:\s[^>]*)?>/i.test(safeHtml)) {
+		return safeHtml.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${meta}`);
+	}
+	if (/<html(?:\s[^>]*)?>/i.test(safeHtml)) {
+		return safeHtml.replace(/<html(?:\s[^>]*)?>/i, (htmlTag) => `${htmlTag}<head>${meta}</head>`);
+	}
+	return `<head>${meta}</head>${safeHtml}`;
 }
 
 /**

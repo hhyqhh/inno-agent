@@ -1,11 +1,59 @@
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { chmod, mkdir, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 const DEFAULT_REPO = "hhyqhh/inno-agent";
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_REPO}/releases`;
+const ALLOWED_UPDATE_HOSTS = new Set([
+  "api.github.com",
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "github-releases.githubusercontent.com",
+]);
+const UPDATE_DOWNLOAD_TIMEOUT_MS = 120_000;
+
+function isTrustedUpdateUrl(rawUrl, extraAllowedHosts = []) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    return ALLOWED_UPDATE_HOSTS.has(parsed.hostname) || extraAllowedHosts.includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function parseSha256Digest(digest) {
+  if (typeof digest !== "string") return null;
+  const match = /^sha256:([a-f0-9]{64})$/i.exec(digest.trim());
+  return match ? match[1].toLowerCase() : null;
+}
+
+function isMissingUpdateManifestError(err) {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  return /(?:404|Cannot find latest|No published versions|ENOENT|latest(?:-[a-z0-9]+)?\.yml)/i.test(msg);
+}
+
+async function fetchWithVerifiedRedirects(initialUrl, init = {}, extraAllowedHosts = [], maxRedirects = 5) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    if (!isTrustedUpdateUrl(currentUrl, extraAllowedHosts)) {
+      throw new Error(`Blocked untrusted update URL: ${currentUrl}`);
+    }
+    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error("Update redirect missing Location header");
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Too many update redirects");
+}
 
 function compareVersions(a, b) {
   const parse = (raw) => {
@@ -120,6 +168,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
   let installMode = isPackaged ? "auto-updater" : "installer";
   let fallbackAsset = null;
   let downloadedFilePath = null;
+  let downloadInFlight = null;
   let autoUpdaterPromise = null;
   let wired = false;
 
@@ -214,15 +263,23 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
 
   async function checkViaGithubApi() {
     const endpoint = process.env.INNO_UPDATE_URL || `https://api.github.com/repos/${repo}/releases/latest`;
+    const extraHosts = [];
+    if (process.env.INNO_UPDATE_URL) {
+      try { extraHosts.push(new URL(process.env.INNO_UPDATE_URL).hostname); } catch { /* reject in isTrustedUpdateUrl */ }
+    }
     setState({ status: "checking", error: null, progress: null });
     try {
-      const res = await fetch(endpoint, {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": `inno-agent/${currentVersion}`,
+      const res = await fetchWithVerifiedRedirects(
+        endpoint,
+        {
+          headers: {
+            Accept: "application/vnd.github+json",
+            "User-Agent": `inno-agent/${currentVersion}`,
+          },
+          signal: AbortSignal.timeout(8_000),
         },
-        signal: AbortSignal.timeout(8_000),
-      });
+        extraHosts,
+      );
       if (res.status === 404) {
         return setState({ status: "not-available", latestVersion: currentVersion, error: null });
       }
@@ -252,13 +309,14 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
       }
       fallbackAsset = pickPlatformAsset(data.assets);
       installMode = "installer";
+      const hasDigest = Boolean(parseSha256Digest(fallbackAsset?.digest));
       return setState({
         status: "available",
         latestVersion,
         releaseUrl,
         releaseNotes,
         error: null,
-        canAutoInstall: Boolean(fallbackAsset),
+        canAutoInstall: Boolean(fallbackAsset && hasDigest),
       });
     } catch (err) {
       return setState({
@@ -269,60 +327,95 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
   }
 
   async function downloadFallbackAsset() {
+    if (downloadInFlight) return downloadInFlight;
     if (!fallbackAsset?.browser_download_url) {
       return setState({ status: "error", progress: null, error: "No matching installer asset found for this platform" });
     }
-    setState({ status: "downloading", progress: 0, error: null });
-    try {
-      const res = await fetch(fallbackAsset.browser_download_url, {
-        headers: { "User-Agent": `inno-agent/${currentVersion}` },
-        redirect: "follow",
-      });
-      if (!res.ok || !res.body) {
-        return setState({ status: "error", progress: null, error: `Download failed (HTTP ${res.status})` });
-      }
-      const total = Number(res.headers.get("content-length") || 0);
-      const updatesDir = join(app.getPath("userData"), "updates");
-      await mkdir(updatesDir, { recursive: true });
-      const safeName = basename(fallbackAsset.name).replace(/[^a-zA-Z0-9._-]/g, "_");
-      const destPath = join(updatesDir, safeName);
-
-      let received = 0;
-      let lastPercent = -1;
-      const reader = res.body.getReader();
-      const nodeStream = new Readable({
-        async read() {
-          try {
-            const { done, value } = await reader.read();
-            if (done) {
-              this.push(null);
-              return;
-            }
-            received += value.byteLength;
-            if (total > 0) {
-              const pct = Math.max(0, Math.min(99, Math.round((received / total) * 100)));
-              if (pct !== lastPercent) {
-                lastPercent = pct;
-                setState({ status: "downloading", progress: pct, error: null });
-              }
-            }
-            this.push(Buffer.from(value));
-          } catch (err) {
-            this.destroy(err instanceof Error ? err : new Error(String(err)));
-          }
-        },
-      });
-
-      await pipeline(nodeStream, createWriteStream(destPath));
-      downloadedFilePath = destPath;
-      return setState({ status: "downloaded", progress: 100, error: null, canAutoInstall: true });
-    } catch (err) {
+    const expectedSha256 = parseSha256Digest(fallbackAsset.digest);
+    if (!expectedSha256) {
       return setState({
         status: "error",
         progress: null,
-        error: err instanceof Error ? err.message : String(err || "Download failed"),
+        error: "Release asset lacks a SHA-256 digest; download manually from the release page",
       });
     }
+    setState({ status: "downloading", progress: 0, error: null });
+    downloadInFlight = (async () => {
+      let tmpPath = null;
+      try {
+        const res = await fetchWithVerifiedRedirects(fallbackAsset.browser_download_url, {
+          headers: { "User-Agent": `inno-agent/${currentVersion}` },
+          signal: AbortSignal.timeout(UPDATE_DOWNLOAD_TIMEOUT_MS),
+        });
+        if (!res.ok || !res.body) {
+          return setState({ status: "error", progress: null, error: `Download failed (HTTP ${res.status})` });
+        }
+        const total = Number(res.headers.get("content-length") || 0);
+        const updatesDir = join(app.getPath("userData"), "updates");
+        await mkdir(updatesDir, { recursive: true });
+        const safeName = basename(fallbackAsset.name).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const destPath = join(updatesDir, safeName);
+        tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}`;
+
+        let received = 0;
+        let lastPercent = -1;
+        const hash = createHash("sha256");
+        const reader = res.body.getReader();
+        const nodeStream = new Readable({
+          async read() {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                this.push(null);
+                return;
+              }
+              received += value.byteLength;
+              if (total > 0) {
+                const pct = Math.max(0, Math.min(99, Math.round((received / total) * 100)));
+                if (pct !== lastPercent) {
+                  lastPercent = pct;
+                  setState({ status: "downloading", progress: pct, error: null });
+                }
+              }
+              this.push(Buffer.from(value));
+            } catch (err) {
+              this.destroy(err instanceof Error ? err : new Error(String(err)));
+            }
+          },
+        });
+        const hasher = new Transform({
+          transform(chunk, _encoding, callback) {
+            hash.update(chunk);
+            callback(null, chunk);
+          },
+        });
+
+        await pipeline(nodeStream, hasher, createWriteStream(tmpPath));
+        const actualSha256 = hash.digest("hex").toLowerCase();
+        if (actualSha256 !== expectedSha256) {
+          throw new Error("Update installer checksum verification failed");
+        }
+        await rename(tmpPath, destPath);
+        tmpPath = null;
+        if (process.platform === "linux" && destPath.toLowerCase().endsWith(".appimage")) {
+          await chmod(destPath, 0o755).catch(() => undefined);
+        }
+        downloadedFilePath = destPath;
+        return setState({ status: "downloaded", progress: 100, error: null, canAutoInstall: true });
+      } catch (err) {
+        if (tmpPath) {
+          await rm(tmpPath, { force: true }).catch(() => undefined);
+        }
+        return setState({
+          status: "error",
+          progress: null,
+          error: err instanceof Error ? err.message : String(err || "Download failed"),
+        });
+      } finally {
+        downloadInFlight = null;
+      }
+    })();
+    return downloadInFlight;
   }
 
   return {
@@ -341,9 +434,17 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
         const updater = await getAutoUpdater();
         await updater.checkForUpdates();
         return state;
-      } catch {
-        // Fallback when GitHub Release doesn't have latest-mac.yml / latest.yml yet.
-        return checkViaGithubApi();
+      } catch (err) {
+        // Only fall back when the release lacks native updater manifest YAML;
+        // signature, TLS, or checksum errors must fail closed.
+        if (isMissingUpdateManifestError(err)) {
+          return checkViaGithubApi();
+        }
+        return setState({
+          status: "error",
+          progress: null,
+          error: err instanceof Error ? err.message : String(err || "Update check failed"),
+        });
       }
     },
     async downloadUpdate() {

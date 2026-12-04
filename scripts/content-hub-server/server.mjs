@@ -33,12 +33,14 @@
  * No third-party dependencies — Node >=20 built-ins only.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 const PORT = Number.parseInt(process.env.PORT ?? "8787", 10);
+const HOST = (process.env.HOST ?? "127.0.0.1").trim() || "127.0.0.1";
 const CONTENT_DIR = resolve(process.env.CONTENT_DIR ?? join(process.cwd(), "content"));
 const HUB_TOKEN = (process.env.HUB_TOKEN ?? "").trim();
 
@@ -148,8 +150,19 @@ function buildIndex() {
 
 /** Stream a gzipped tar of <category>/<name>/ to the response. */
 function streamTarball(res, categoryDir, name) {
-	const itemDir = join(CONTENT_DIR, categoryDir, name);
-	if (!existsSync(itemDir) || !statSync(itemDir).isDirectory()) {
+	const categoryRoot = resolve(CONTENT_DIR, categoryDir);
+	const itemDir = resolve(categoryRoot, name);
+	let realRoot;
+	let realItem;
+	try {
+		realRoot = realpathSync(categoryRoot);
+		realItem = realpathSync(itemDir);
+	} catch {
+		res.writeHead(404, { "Content-Type": "application/json" });
+		res.end(JSON.stringify({ error: "not found" }));
+		return;
+	}
+	if (!realItem.startsWith(realRoot + sep) || !statSync(realItem).isDirectory()) {
 		res.writeHead(404, { "Content-Type": "application/json" });
 		res.end(JSON.stringify({ error: "not found" }));
 		return;
@@ -160,7 +173,7 @@ function streamTarball(res, categoryDir, name) {
 	});
 	// Pack from the parent dir so the archive contains <name>/… ; the client
 	// extracts with --strip-components=1, dropping that top level.
-	const tar = spawn("tar", ["-czf", "-", "-C", join(CONTENT_DIR, categoryDir), name]);
+	const tar = spawn("tar", ["-czf", "-", "-C", categoryRoot, name]);
 	tar.stdout.pipe(res);
 	tar.stderr.on("data", (d) => log("tar stderr:", d.toString().trim()));
 	tar.on("error", (err) => {
@@ -173,13 +186,22 @@ function streamTarball(res, categoryDir, name) {
 
 function authorized(req) {
 	if (!HUB_TOKEN) return true;
-	const header = req.headers["authorization"] ?? "";
-	return header === `Bearer ${HUB_TOKEN}`;
+	const header = typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : "";
+	const actual = createHash("sha256").update(header).digest();
+	const expected = createHash("sha256").update(`Bearer ${HUB_TOKEN}`).digest();
+	return timingSafeEqual(actual, expected);
 }
 
 const server = createServer((req, res) => {
-	const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
-	const path = url.pathname;
+	let path;
+	try {
+		const url = new URL(req.url ?? "/", `http://127.0.0.1:${PORT}`);
+		path = url.pathname;
+	} catch {
+		res.writeHead(400, { "Content-Type": "application/json" });
+		res.end(JSON.stringify({ error: "invalid url" }));
+		return;
+	}
 
 	if (req.method !== "GET") {
 		res.writeHead(405).end();
@@ -216,7 +238,14 @@ const server = createServer((req, res) => {
 	const m = path.match(/^\/(skills|presets)\/([^/]+)\.tar\.gz$/);
 	if (m) {
 		const [, category, rawName] = m;
-		const name = decodeURIComponent(rawName);
+		let name;
+		try {
+			name = decodeURIComponent(rawName);
+		} catch {
+			res.writeHead(400, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: "invalid item name" }));
+			return;
+		}
 		if (!isUsableItemDir(name)) {
 			res.writeHead(400, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: "invalid item name" }));
@@ -230,9 +259,9 @@ const server = createServer((req, res) => {
 	res.end(JSON.stringify({ error: "not found" }));
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
 	log(`serving ${CONTENT_DIR}`);
-	log(`listening on http://localhost:${PORT}`);
+	log(`listening on http://${HOST}:${PORT}`);
 	if (!existsSync(CONTENT_DIR)) {
 		log(`WARNING: content dir does not exist yet: ${CONTENT_DIR}`);
 		log(`create it with: skill-library/<name>/SKILL.md and workspace-templates/<name>/preset.json`);

@@ -91,7 +91,9 @@ export interface CheckInStorePort {
 	claimOccurrence(occurrenceId: string): boolean;
 	releaseOccurrenceClaim(occurrenceId: string): void;
 	isCheckedInToday(now?: Date): boolean;
+	isCheckedInTodayAsync?(now?: Date): Promise<boolean>;
 	recordOccurrence(input: RecordCheckInOccurrenceInput): CheckInOccurrenceResult;
+	recordOccurrenceAsync?(input: RecordCheckInOccurrenceInput): Promise<CheckInOccurrenceResult>;
 }
 
 /** Stable identity for one job's planned execution slot. */

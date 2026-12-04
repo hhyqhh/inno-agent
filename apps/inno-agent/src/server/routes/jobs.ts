@@ -155,17 +155,17 @@ export async function handleJobsRoutes(
 	const { jobStore, channelRegistry } = ctx;
 
 	if (method === "GET" && url === "/api/jobs") {
-		json(res, 200, jobStore.list());
+		json(res, 200, await jobStore.listAsync());
 		return true;
 	}
 
 	if (method === "GET" && url === "/api/jobs/status") {
-		json(res, 200, jobStore.getStatus());
+		json(res, 200, await jobStore.getStatusAsync());
 		return true;
 	}
 
 	if (method === "GET" && url === "/api/jobs/runs") {
-		json(res, 200, jobStore.listRuns());
+		json(res, 200, await jobStore.listRunsAsync());
 		return true;
 	}
 
@@ -195,7 +195,7 @@ export async function handleJobsRoutes(
 			json(res, 400, { error: "A future date matching the reminder schedule is required" });
 			return true;
 		}
-		const job = jobStore.create({ ...body, workspaceId: normalizedWorkspaceId || undefined, runAt });
+		const job = await jobStore.createAsync({ ...body, workspaceId: normalizedWorkspaceId || undefined, runAt });
 		json(res, 201, job);
 		return true;
 	}
@@ -502,7 +502,7 @@ export async function handleJobsRoutes(
 			}
 			patch.workspaceId = normalizedWorkspaceId || undefined;
 		}
-		const updated = jobStore.update(patchMatch.id, patch);
+		const updated = await jobStore.mutate(patchMatch.id, () => patch);
 		if (!updated) {
 			json(res, 404, { error: "Job not found" });
 			return true;
@@ -516,7 +516,7 @@ export async function handleJobsRoutes(
 
 	const deleteMatch = matchRoute("DELETE", method, url, "/api/jobs/:id");
 	if (deleteMatch) {
-		const deleted = jobStore.delete(deleteMatch.id);
+		const deleted = await jobStore.deleteAsync(deleteMatch.id);
 		if (!deleted) {
 			json(res, 404, { error: "Job not found" });
 			return true;

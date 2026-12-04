@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { logger } from "../logger.js";
 
 /** Error thrown when a queued task is cancelled before it starts executing. */
@@ -88,7 +89,7 @@ export async function finalizePromptRun(
 			await lifecycle.onFinalizeFailure(outcome, error);
 		} catch (finalizeError) {
 			try {
-				logger.error({ error, finalizeError, sessionPath }, "prompt finalization fallback failed");
+				logger.error({ error, finalizeError, sessionId: sessionPath ? basename(sessionPath) : "" }, "prompt finalization fallback failed");
 			} catch {
 				// Logging must not widen the serialized finalization boundary.
 			}

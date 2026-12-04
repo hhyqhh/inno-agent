@@ -87,7 +87,8 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 		headerCells.forEach((th) => {
 			(th as HTMLElement).className = "border border-[var(--inno-border)] px-3 py-1.5 text-xs font-semibold bg-[var(--inno-surface-muted)] text-[var(--inno-text)] sticky top-0";
 		});
-	}, [tableHtml]);
+		// Re-run when loading or error clears so a freshly mounted tableRef receives tableHtml.
+	}, [tableHtml, loading, error]);
 
 	const downloadOriginal = () => {
 		if (file.url) triggerDownload(`${file.url}${file.url.includes("?") ? "&" : "?"}download=1`);

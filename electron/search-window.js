@@ -78,12 +78,16 @@ export function createSearchWindowController({
       },
     });
     blockUntrustedNavigation(searchWindow.webContents);
-    const searchWindowUrl = new URL(`http://localhost:${getServerPort()}/`);
+    const searchWindowUrl = new URL(`http://127.0.0.1:${getServerPort()}/`);
     searchWindowUrl.searchParams.set("window", "search");
     if (platform === "darwin") searchWindowUrl.searchParams.set("macTitlebar", "1");
     searchWindow.loadURL(searchWindowUrl.toString());
     searchWindow.webContents.on("did-finish-load", () => {
       if (searchWindow && !searchWindow.isDestroyed()) searchWindow.webContents.setZoomFactor(1);
+    });
+    searchWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+      if (errorCode === -3) return;
+      console.warn("[search-window] failed to load", { errorCode, errorDescription, validatedURL });
     });
     bindShortcut(searchWindow);
     searchWindow.on("closed", () => { searchWindow = null; });

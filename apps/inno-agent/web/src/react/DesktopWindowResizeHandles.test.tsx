@@ -9,10 +9,10 @@ function pointer(target: Element | Window, type: string, pointerId = 1) {
 	Object.defineProperty(event, "pointerId", { value: pointerId });
 	fireEvent(target, event);
 }
-async function frame() { await act(async () => { await new Promise(requestAnimationFrame); }); }
-async function settleDebounce(ms = 100) { await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms + 20)); }); }
-beforeEach(() => { resize.mockClear(); vi.stubGlobal("innoDesktop", { resizeWindow: resize }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+async function frame() { await act(async () => { await vi.advanceTimersByTimeAsync(20); }); }
+async function settleDebounce(ms = 100) { await act(async () => { await vi.advanceTimersByTimeAsync(ms + 20); }); }
+beforeEach(() => { vi.useFakeTimers(); resize.mockClear(); vi.stubGlobal("innoDesktop", { resizeWindow: resize }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("desktop outer resize targets", () => {
 	it("provides all eight directions and flushes a pending move at release", async () => {
@@ -120,10 +120,10 @@ describe("desktop outer resize targets", () => {
 		fireEvent.resize(window);
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
 		// Brief pauses shorter than the debounce window keep resizing active across rapid back-and-forth drags.
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
 		fireEvent.resize(window);
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(60); });
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
 		await settleDebounce();
 		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);

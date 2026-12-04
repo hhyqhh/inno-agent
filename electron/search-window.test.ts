@@ -59,7 +59,11 @@ describe("electron/search-window", () => {
 
 		controller.open("dark");
 		expect(created).toHaveLength(1);
-		expect(created[0].loadURL).toHaveBeenCalledWith("http://localhost:4001/?window=search&macTitlebar=1");
+		expect(created[0].loadURL).toHaveBeenCalledWith("http://127.0.0.1:4001/?window=search&macTitlebar=1");
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		created[0].webContents.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", "http://127.0.0.1:4001/");
+		expect(warn).toHaveBeenCalledOnce();
+		warn.mockRestore();
 
 		// Reuses existing window and updates background color.
 		controller.open("light");

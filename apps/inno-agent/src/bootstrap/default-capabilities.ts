@@ -4,7 +4,7 @@ import { ONBOARDING_GUIDE } from "../agent/system-prompt.js";
 import { createLearnerTools } from "../agent/tools/learner-tools.js";
 import { createL2Tools } from "../agent/tools/l2-tools.js";
 import { createL3Tools } from "../agent/tools/l3-tools.js";
-import { isProfileEmpty, loadProfile, loadRecentEvents } from "../memory/learner/profile-store.js";
+import { isProfileEmpty, loadProfileAsync, loadRecentEventsAsync } from "../memory/learner/profile-store.js";
 import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
 import { getL2Memory } from "../memory/l2/l2-memory.js";
 import { formatRecallForPrompt, getL3Memory } from "../memory/l3/l3-memory.js";
@@ -63,6 +63,7 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			isL2Enabled,
 			l2Memory,
 			ctx.getActiveWorkspaceDir,
+			ctx.getAllowedReadDirs,
 		),
 	);
 
@@ -94,11 +95,13 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 		async getSystemContextSections() {
 			const sections: string[] = [];
 			if (isL1Enabled()) {
-				const profile = loadProfile(paths.learnerDataDir);
+				const [profile, recentEvents] = await Promise.all([
+					loadProfileAsync(paths.learnerDataDir),
+					loadRecentEventsAsync(paths.learnerDataDir, 8),
+				]);
 				if (isProfileEmpty(profile)) {
 					sections.push(ONBOARDING_GUIDE);
 				}
-				const recentEvents = loadRecentEvents(paths.learnerDataDir, 8);
 				const contextPack = buildContextPack(profile, recentEvents);
 				sections.push(formatContextPackForPrompt(contextPack));
 			}

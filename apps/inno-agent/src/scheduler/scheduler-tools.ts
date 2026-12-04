@@ -105,7 +105,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				};
 			}
 			const defaultTarget = params.channel ? channelRegistry?.getDefaultTarget(params.channel) : undefined;
-			const job = jobStore.create({
+			const job = await jobStore.createAsync({
 				name: params.name,
 				cron: params.cron,
 				timezone: jobStore.defaultTimezone,
@@ -134,7 +134,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
 		parameters: Type.Object({}),
 		async execute() {
-			const jobs = jobStore.list();
+			const jobs = await jobStore.listAsync();
 			if (jobs.length === 0) {
 				return {
 					content: [{ type: "text" as const, text: "当前没有定时任务。" }],
@@ -178,7 +178,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					};
 				}
 			}
-			const updated = jobStore.update(id, patch);
+			const updated = await jobStore.mutate(id, () => patch);
 			if (!updated) {
 				return {
 					content: [{ type: "text" as const, text: `未找到任务 ${id}` }],
@@ -203,7 +203,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 			id: Type.String({ description: "要删除的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
-			const deleted = jobStore.delete(params.id);
+			const deleted = await jobStore.deleteAsync(params.id);
 			if (deleted) registeredDeferredHooks?.cancelDeferredRunsForJob(params.id);
 			return {
 				content: [{

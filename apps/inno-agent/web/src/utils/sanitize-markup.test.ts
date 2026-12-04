@@ -19,6 +19,20 @@ describe("sanitizeSvgMarkup", () => {
 		expect(sanitized).not.toContain("@import");
 		expect(sanitized).not.toContain("https://evil.test");
 	});
+
+	it("preserves benign Mermaid foreignObject labels only when allowForeignObject is enabled", () => {
+		const input = '<svg xmlns="http://www.w3.org/2000/svg"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="5" refY="5" orient="auto"><path d="M 0 0 L 10 5 z" /></marker></defs><foreignObject width="100" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="label" onclick="alert(1)"><span class="nodeLabel">Step 1</span><script>alert(2)</script><img src="x" onerror="alert(3)" /><a href="javascript:alert(4)">bad</a></div></foreignObject></svg>';
+		expect(sanitizeSvgMarkup(input)).not.toContain("foreignObject");
+
+		const mermaidSafe = sanitizeSvgMarkup(input, { allowForeignObject: true })!;
+		expect(mermaidSafe).toContain("foreignObject");
+		expect(mermaidSafe).toContain("Step 1");
+		expect(mermaidSafe).toContain('refX="5"');
+		expect(mermaidSafe).not.toContain("script");
+		expect(mermaidSafe).not.toContain("onclick");
+		expect(mermaidSafe).not.toContain("onerror");
+		expect(mermaidSafe).not.toContain("javascript:");
+	});
 });
 
 describe("sanitizeTableHtml", () => {

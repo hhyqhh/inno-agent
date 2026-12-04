@@ -37,7 +37,7 @@ export default defineConfig({
 			"highlight.js/lib/languages/typescript",
 			"highlight.js/lib/languages/xml",
 		],
-		exclude: ["@mariozechner/mini-lit"],
+		exclude: ["@mariozechner/mini-lit", "@silurus/ooxml"],
 	},
 	resolve: {
 		alias: {

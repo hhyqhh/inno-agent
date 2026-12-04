@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, type Stats } from "node:fs";
 import { access, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { applyWorkspaceCwd, completePromptOnce, getCurrentSessionId, getLoadedSkills } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
@@ -27,7 +27,7 @@ import {
 	contentDispositionAttachment,
 	contentTypeForWorkspaceFile,
 	officeFormat,
-	safeJoinReal,
+	rawFileHeaders,
 	workspaceFileKind,
 	normalizeWorkspaceRelativePath,
 } from "../../utils/file-helpers.js";
@@ -164,15 +164,22 @@ export async function handleWorkspacesRoutes(
 	// rebind it to the injected registry here so the route bodies stay verbatim.
 	// safeJoinReal (not plain safeJoin): a symlink planted inside the workspace
 	// must not let these endpoints read/write files outside it.
-	const safeWorkspacePath = (workspaceId: string | null | undefined, userPath: string): string | null => {
-		const root = workspaceRegistry.resolveWorkspaceDir(workspaceId ?? TEMP_WORKSPACE_ID);
+	const resolveWorkspaceRoot = async (workspaceId: string | null | undefined): Promise<string | null> => {
+		const wsKey = workspaceId ?? TEMP_WORKSPACE_ID;
+		return typeof workspaceRegistry.resolveWorkspaceDirByIdAsync === "function"
+			? workspaceRegistry.resolveWorkspaceDirByIdAsync(wsKey)
+			: workspaceRegistry.resolveWorkspaceDir(wsKey);
+	};
+
+	const safeWorkspacePath = async (workspaceId: string | null | undefined, userPath: string): Promise<string | null> => {
+		const root = await resolveWorkspaceRoot(workspaceId);
 		if (!root) return null;
 		const normalizedPath = normalizeWorkspaceRelativePath(userPath);
 		// A workspace path may have a harmless `./` prefix, but a leading `/`
 		// (or a Windows drive prefix) is an absolute path and must not be turned
 		// into a relative path by the API boundary.
 		if (normalizedPath.startsWith("/") || /^[A-Za-z]:\//.test(normalizedPath)) return null;
-		return safeJoinReal(root, normalizedPath);
+		return resolveContainedPathAsync(root, normalizedPath);
 	};
 	const sessionPathForSwitch = async (sessionId: string): Promise<string | null> => {
 		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), sessionId);
@@ -218,7 +225,7 @@ export async function handleWorkspacesRoutes(
 		const wsId = workspaceIdFromQuery(url);
 		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		const filePath = safeWorkspacePath(wsId, requestedPath);
+		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
@@ -275,21 +282,19 @@ export async function handleWorkspacesRoutes(
 		const requestedPath = params.get("path") ?? "";
 		const wantsDownload = params.get("download") === "1";
 		const wsId = workspaceIdFromQuery(url);
-		const filePath = safeWorkspacePath(wsId, requestedPath);
+		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
 		const content = method === "GET" ? await readFile(filePath) : undefined;
-		const headers: Record<string, string | number> = {
-			"Content-Type": contentTypeForWorkspaceFile(filePath),
-			"Content-Length": content ? content.length : fileStat.size,
-			"Cache-Control": "no-store",
-		};
-		if (wantsDownload) {
-			headers["Content-Disposition"] = contentDispositionAttachment(basename(filePath));
-		}
+		const headers = rawFileHeaders(
+			filePath,
+			contentTypeForWorkspaceFile(filePath),
+			content ? content.length : fileStat.size,
+			{ wantsDownload, cacheControl: "no-store" },
+		);
 		res.writeHead(200, headers);
 		res.end(content);
 		return true;
@@ -303,7 +308,7 @@ export async function handleWorkspacesRoutes(
 		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
 		// Empty path → zip the whole workspace root.
-		const dirPath = requestedPath ? safeWorkspacePath(wsId, requestedPath) : root;
+		const dirPath = requestedPath ? await safeWorkspacePath(wsId, requestedPath) : root;
 		const dirStat = dirPath ? await statOrNullAsync(dirPath) : null;
 		if (!dirPath || !dirStat || !dirStat.isDirectory()) {
 			json(res, 404, { error: "Workspace folder not found" });
@@ -363,7 +368,7 @@ export async function handleWorkspacesRoutes(
 		const params = new URL(url, "http://localhost").searchParams;
 		const requestedPath = params.get("path") ?? "";
 		const wsId = workspaceIdFromQuery(url);
-		const filePath = safeWorkspacePath(wsId, requestedPath);
+		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		if (!filePath) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
@@ -392,7 +397,7 @@ export async function handleWorkspacesRoutes(
 		const params = new URL(url, "http://localhost").searchParams;
 		const requestedPath = params.get("path") ?? "";
 		const wsId = workspaceIdFromQuery(url);
-		const filePath = safeWorkspacePath(wsId, requestedPath);
+		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
@@ -419,7 +424,7 @@ export async function handleWorkspacesRoutes(
 		const params = new URL(url, "http://localhost").searchParams;
 		const requestedPath = params.get("path") ?? "";
 		const wsId = workspaceIdFromQuery(url);
-		const filePath = safeWorkspacePath(wsId, requestedPath);
+		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
@@ -554,7 +559,7 @@ export async function handleWorkspacesRoutes(
 		const itemPath = typeof body.path === "string" ? body.path.trim() : "";
 		const itemType = body.type === "directory" ? "directory" : "file";
 		if (!itemPath) { json(res, 400, { error: "Missing path" }); return true; }
-		const fullPath = safeWorkspacePath(wsId, itemPath);
+		const fullPath = await safeWorkspacePath(wsId, itemPath);
 		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
 		if (await pathExistsAsync(fullPath)) { json(res, 409, { error: "Already exists" }); return true; }
 		if (itemType === "directory") {
@@ -583,8 +588,8 @@ export async function handleWorkspacesRoutes(
 		const newPath = typeof body.newPath === "string" ? body.newPath.trim() : "";
 		if (!oldPath || !newPath) { json(res, 400, { error: "Missing oldPath or newPath" }); return true; }
 		if (oldPath === newPath) { json(res, 400, { error: "Paths are identical" }); return true; }
-		const fullOld = safeWorkspacePath(wsId, oldPath);
-		const fullNew = safeWorkspacePath(wsId, newPath);
+		const fullOld = await safeWorkspacePath(wsId, oldPath);
+		const fullNew = await safeWorkspacePath(wsId, newPath);
 		if (!fullOld || !fullNew) { json(res, 400, { error: "Invalid path" }); return true; }
 		if (!(await pathExistsAsync(fullOld))) { json(res, 404, { error: "Source not found" }); return true; }
 		if (await pathExistsAsync(fullNew)) { json(res, 409, { error: "Target already exists" }); return true; }
@@ -604,10 +609,15 @@ export async function handleWorkspacesRoutes(
 	if (method === "POST" && url === "/api/workspace/delete") {
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const wsId = workspaceIdFromBody(body);
-		const itemPath = typeof body.path === "string" ? body.path.trim() : "";
-		if (!itemPath) { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
-		const fullPath = safeWorkspacePath(wsId, itemPath);
+		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
+		const rawPath = typeof body.path === "string" ? body.path.trim() : "";
+		const itemPath = normalizeWorkspaceRelativePath(rawPath);
+		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+		if (!itemPath || itemPath === ".") { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
+		const fullPath = await safeWorkspacePath(wsId, rawPath);
 		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
+		// Reject `.` / `./` / redundant segments that still resolve to the workspace root itself.
+		if (fullPath === resolve(root)) { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
 		if (!(await pathExistsAsync(fullPath))) { json(res, 404, { error: "Not found" }); return true; }
 		await rm(fullPath, { recursive: true, force: true });
 		json(res, 200, { deleted: true, path: itemPath });
@@ -621,10 +631,11 @@ export async function handleWorkspacesRoutes(
 		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
 		const sourcePath = typeof body.sourcePath === "string" ? body.sourcePath.trim() : "";
 		const targetDir = typeof body.targetDir === "string" ? body.targetDir.trim() : "";
-		if (!sourcePath) { json(res, 400, { error: "Missing sourcePath" }); return true; }
-		const fullSource = safeWorkspacePath(wsId, sourcePath);
-		const fullTargetDir = targetDir ? safeWorkspacePath(wsId, targetDir) : root;
-		if (!fullSource || !fullTargetDir) { json(res, 400, { error: "Invalid path" }); return true; }
+		const normalizedSource = normalizeWorkspaceRelativePath(sourcePath);
+		if (!normalizedSource || normalizedSource === ".") { json(res, 400, { error: "Missing sourcePath" }); return true; }
+		const fullSource = await safeWorkspacePath(wsId, sourcePath);
+		const fullTargetDir = targetDir ? await safeWorkspacePath(wsId, targetDir) : root;
+		if (!fullSource || !fullTargetDir || fullSource === resolve(root)) { json(res, 400, { error: "Invalid path" }); return true; }
 		if (!(await pathExistsAsync(fullSource))) { json(res, 404, { error: "Source not found" }); return true; }
 		const newFullPath = join(fullTargetDir, basename(fullSource));
 		if (await pathExistsAsync(newFullPath)) { json(res, 409, { error: "Target already exists" }); return true; }
@@ -654,7 +665,7 @@ export async function handleWorkspacesRoutes(
 			const filePath = typeof entry.path === "string" ? entry.path.trim() : "";
 			const dataBase64 = typeof entry.dataBase64 === "string" ? entry.dataBase64 : "";
 			if (!filePath || !dataBase64) continue;
-			const fullPath = safeWorkspacePath(wsId, filePath);
+			const fullPath = await safeWorkspacePath(wsId, filePath);
 			if (!fullPath) continue;
 			const data = Buffer.from(dataBase64, "base64");
 			const ext = extname(filePath).toLowerCase();
@@ -665,7 +676,7 @@ export async function handleWorkspacesRoutes(
 				// The install target must really be `<root>/.skills` — a symlink
 				// planted at `.skills` would make the installer delete/overwrite
 				// a directory outside the workspace.
-				const skillsRoot = safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
+				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 				if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
 				try {
 					const skill = ext === ".zip"
@@ -711,7 +722,7 @@ export async function handleWorkspacesRoutes(
 		const data = Buffer.from(dataBase64, "base64");
 		// Guard the install target: a symlink planted at `.skills` would make the
 		// installer delete/overwrite a directory outside the workspace.
-		const skillsRoot = safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
+		const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 		if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
 		try {
 			const skill = ext === ".zip"
@@ -776,7 +787,7 @@ export async function handleWorkspacesRoutes(
 		const workspaces = workspaceRegistry.listWorkspaces(allSessionIds);
 		const enriched = await Promise.all(workspaces.map(async (ws) => {
 			if (ws.isTemp || ws.id.startsWith("channel-")) return ws;
-			const skillsRoot = safeWorkspacePath(ws.id, WORKSPACE_PRIVATE_SKILLS_DIR);
+			const skillsRoot = await safeWorkspacePath(ws.id, WORKSPACE_PRIVATE_SKILLS_DIR);
 			const privateSkillNames = skillsRoot ? await readPrivateSkillNames(skillsRoot) : [];
 			return privateSkillNames.length ? { ...ws, privateSkillNames } : ws;
 		}));

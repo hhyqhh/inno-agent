@@ -13,11 +13,13 @@
  * The auth header is `Authorization: bearer {token}`.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
+import { isIP } from "node:net";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ConfigHolder } from "./config-holder.js";
+import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
 
 /** Default endpoint for the public PaddleOCR-VL service. */
@@ -63,30 +65,99 @@ function isHttpUrl(value: string): boolean {
 	return /^https?:\/\//i.test(value);
 }
 
-/**
- * Resolve a workspace-relative or absolute local path. Returns null for paths
- * that escape the workspace root via `..`.
- */
-function resolveLocalPath(filePath: string, workspaceDir: string): string | null {
-	const root = resolve(workspaceDir);
-	const cleaned = isAbsolute(filePath) ? filePath : filePath.replace(/^\/+/, "");
-	const resolved = resolve(root, cleaned);
-	const rel = relative(root, resolved);
-	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-	return resolved;
+function isBlockedIpv4Octets(a: number, b: number): boolean {
+	if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+	if (a === 169 && b === 254) return true;
+	if (a === 172 && b >= 16 && b <= 31) return true;
+	if (a === 192 && b === 168) return true;
+	if (a === 100 && b >= 64 && b <= 127) return true;
+	return false;
+}
+
+function parseIpv6Hextets(raw: string): number[] | null {
+	const clean = raw.split("%", 1)[0];
+	const halves = clean.split("::");
+	if (halves.length > 2) return null;
+	const parseSide = (side: string): number[] | null => {
+		if (!side) return [];
+		const parts = side.split(":");
+		const out: number[] = [];
+		for (let i = 0; i < parts.length; i += 1) {
+			const part = parts[i];
+			if (part.includes(".") && i === parts.length - 1) {
+				const octets = part.split(".").map((n) => Number.parseInt(n, 10));
+				if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+				out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+			} else {
+				if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+				out.push(Number.parseInt(part, 16));
+			}
+		}
+		return out;
+	};
+	const left = parseSide(halves[0] ?? "");
+	const right = halves.length === 2 ? parseSide(halves[1] ?? "") : [];
+	if (!left || !right) return null;
+	if (halves.length === 1) return left.length === 8 ? left : null;
+	const missing = 8 - (left.length + right.length);
+	if (missing < 1) return null;
+	return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedHostnameOrIp(rawHost: string): boolean {
+	const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+	if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+		return true;
+	}
+	const family = isIP(host);
+	if (family === 4) {
+		const [a, b] = host.split(".").map((n) => Number.parseInt(n, 10));
+		return isBlockedIpv4Octets(a, b);
+	}
+	if (family === 6) {
+		// Decode canonical hex hextets so ::ffff:7f00:1 / ::ffff:a9fe:a9fe are checked
+		// just like dotted-quad ::ffff:127.0.0.1 / ::ffff:169.254.169.254.
+		const h = parseIpv6Hextets(host);
+		if (!h) return true;
+		const isAllZeroPrefix = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+		if (isAllZeroPrefix && (h[5] === 0 || h[5] === 0xffff)) {
+			if (h[5] === 0 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+			return isBlockedIpv4Octets(h[6] >> 8, h[6] & 0xff);
+		}
+		if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+		if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+		if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+	}
+	return false;
+}
+
+function assertSafeRemoteHttpUrl(rawUrl: string, label: string): void {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new Error(`${label} URL 格式无效`);
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+		throw new Error(`${label} 仅支持 http/https URL`);
+	}
+	if (isBlockedHostnameOrIp(parsed.hostname)) {
+		throw new Error(`${label} 不允许访问内网或本机地址`);
+	}
 }
 
 /** Submit an OCR job. Returns the jobId. */
 async function submitJob(
 	cfg: OcrApiConfig,
 	filePath: string,
-	workspaceDir: string,
+	allowedDirs: readonly string[],
 	signal: AbortSignal,
 ): Promise<string> {
 	const headers = authHeaders(cfg.token);
 	const endpoint = cfg.baseUrl;
 
 	if (isHttpUrl(filePath)) {
+		assertSafeRemoteHttpUrl(filePath, "图片");
 		const body = {
 			fileUrl: filePath,
 			model: cfg.model,
@@ -107,11 +178,19 @@ async function submitJob(
 	}
 
 	// Local file mode — multipart/form-data with file, model, optionalPayload.
-	const localPath = resolveLocalPath(filePath, workspaceDir);
-	if (!localPath || !existsSync(localPath) || !statSync(localPath).isFile()) {
-		throw new Error(`找不到图片文件：${filePath}`);
+	const localPath = await resolveAllowedReadPathAsync(filePath, allowedDirs);
+	let isFile = false;
+	if (localPath) {
+		try {
+			isFile = (await stat(localPath)).isFile();
+		} catch {
+			isFile = false;
+		}
 	}
-	const buffer = readFileSync(localPath);
+	if (!localPath || !isFile) {
+		throw new Error(`找不到合法工作区或附件中的图片文件：${basename(filePath)}`);
+	}
+	const buffer = await readFile(localPath);
 	const form = new FormData();
 	form.set("model", cfg.model);
 	form.set("optionalPayload", JSON.stringify(OPTIONAL_PAYLOAD));
@@ -192,7 +271,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  * Create the OCR tool. Reads the API credentials live from configHolder so
  * settings changes take effect without a restart.
  */
-export function createOcrTools(configHolder: ConfigHolder): ToolDefinition[] {
+export function createOcrTools(
+	configHolder: ConfigHolder,
+	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
+): ToolDefinition[] {
 	const tool = defineTool({
 		name: "ocr_image",
 		label: "图片文字识别 (OCR)",
@@ -233,17 +315,20 @@ export function createOcrTools(configHolder: ConfigHolder): ToolDefinition[] {
 
 			try {
 				let jobId: string;
+				const logTarget = isHttpUrl(filePath) ? "remote_url" : basename(filePath);
 				try {
-					jobId = await submitJob(cfg, filePath, ctx.cwd, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+					const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
+					const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
+					jobId = await submitJob(cfg, filePath, [workspaceDir, ...extraDirs], AbortSignal.timeout(REQUEST_TIMEOUT_MS));
 				} catch (err) {
-					logger.warn({ err, filePath }, "ocr_image: submit failed");
+					logger.warn({ err, target: logTarget }, "ocr_image: submit failed");
 					const msg = err instanceof Error ? err.message : String(err);
 					return {
 						content: [{ type: "text" as const, text: `OCR 任务提交失败：${msg}` }],
-						details: { error: "submit_failed", filePath, message: msg } as Record<string, unknown>,
+						details: { error: "submit_failed", message: msg } as Record<string, unknown>,
 					};
 				}
-				logger.info({ jobId, filePath }, "ocr_image: job submitted");
+				logger.info({ jobId, target: logTarget }, "ocr_image: job submitted");
 
 				// Poll until terminal state.
 				let status: JobStatus;
@@ -270,6 +355,7 @@ export function createOcrTools(configHolder: ConfigHolder): ToolDefinition[] {
 						details: { error: "missing_result_url", jobId } as Record<string, unknown>,
 					};
 				}
+				assertSafeRemoteHttpUrl(jsonUrl, "OCR 结果");
 
 				const markdown = await fetchResult(jsonUrl, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
 				if (!markdown.trim()) {
@@ -288,11 +374,11 @@ export function createOcrTools(configHolder: ConfigHolder): ToolDefinition[] {
 					} as Record<string, unknown>,
 				};
 			} catch (err) {
-				logger.warn({ err, filePath }, "ocr_image: overall failed");
+				logger.warn({ err }, "ocr_image: overall failed");
 				const msg = err instanceof Error ? err.message : String(err);
 				return {
 					content: [{ type: "text" as const, text: `OCR 处理失败：${msg}` }],
-					details: { error: "ocr_failed", filePath, message: msg } as Record<string, unknown>,
+					details: { error: "ocr_failed", message: msg } as Record<string, unknown>,
 				};
 			} finally {
 				clearTimeout(totalTimer);

@@ -105,4 +105,66 @@ describe("MCP routes", () => {
 		const names = overviewRes.getJson().servers.map((s: { name: string }) => s.name).sort();
 		expect(names).toEqual(["alpha", "beta"]);
 	});
+
+	it("masks credentials on GET /api/mcp and preserves unchanged masked secrets on PUT", async () => {
+		const ctx = {
+			paths,
+			configStore: createMemoryConfigStore({ providers: {}, mcp: { enabled: true } } as InnoConfig),
+			scheduleSkillsReload: vi.fn(),
+		};
+
+		await handleMcpRoutes(
+			makeReq({
+				command: "npx",
+				args: ["-y", "@example/mcp"],
+				env: {
+					API_KEY: "super-secret-1234",
+					TEMPLATE_REF: "${GITHUB_TOKEN}",
+				},
+				headers: {
+					Authorization: "Bearer tok-abcd",
+				},
+				bearerToken: "raw-bearer-9999",
+			}),
+			makeRes().res,
+			"PUT",
+			"/api/mcp/servers/auth-demo",
+			ctx,
+		);
+
+		const getRes = makeRes();
+		await handleMcpRoutes(makeReq(), getRes.res, "GET", "/api/mcp", ctx);
+		const server = getRes.getJson().servers.find((s: { name: string }) => s.name === "auth-demo");
+		expect(server.definition.env.API_KEY).toBe("****1234");
+		expect(server.definition.env.TEMPLATE_REF).toBe("${GITHUB_TOKEN}");
+		expect(server.definition.headers.Authorization).toBe("****abcd");
+		expect(server.definition.bearerToken).toBe("****9999");
+
+		// Re-saving via PUT with masked placeholders keeps original secrets while updating args.
+		await handleMcpRoutes(
+			makeReq({
+				command: "npx",
+				args: ["-y", "@example/mcp", "--v2"],
+				env: {
+					API_KEY: "****1234",
+					TEMPLATE_REF: "${GITHUB_TOKEN}",
+				},
+				headers: {
+					Authorization: "****abcd",
+				},
+				bearerToken: "****9999",
+			}),
+			makeRes().res,
+			"PUT",
+			"/api/mcp/servers/auth-demo",
+			ctx,
+		);
+
+		const { readFileSync } = await import("node:fs");
+		const disk = JSON.parse(readFileSync(join(dir, "mcp-adapter.json"), "utf-8"));
+		expect(disk.mcpServers["auth-demo"].env.API_KEY).toBe("super-secret-1234");
+		expect(disk.mcpServers["auth-demo"].headers.Authorization).toBe("Bearer tok-abcd");
+		expect(disk.mcpServers["auth-demo"].bearerToken).toBe("raw-bearer-9999");
+		expect(disk.mcpServers["auth-demo"].args).toEqual(["-y", "@example/mcp", "--v2"]);
+	});
 });

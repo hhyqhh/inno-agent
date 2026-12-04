@@ -39,14 +39,62 @@ export const UPLOAD_MAX_BODY_BYTES = 192 * 1024 * 1024;
 export function readBody(req: HttpReq, options?: { maxBytes?: number }): Promise<unknown> {
 	const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
 	return new Promise((resolve, reject) => {
+		let settled = false;
+		const chunks: Buffer[] = [];
+		let received = 0;
+
+		const cleanup = (): void => {
+			req.removeListener("data", onData);
+			req.removeListener("end", onEnd);
+			req.removeListener("error", onError);
+			req.removeListener("aborted", onAborted);
+		};
+
 		// Stop consuming without destroying the socket: the catch-all still
 		// needs to write the 413 response on this connection. The response is
 		// sent with `Connection: close` and the socket is torn down after the
 		// response flushes (an unconsumed body makes keep-alive unsafe).
 		const tooLarge = (): void => {
-			req.removeAllListeners("data");
+			if (settled) return;
+			settled = true;
+			cleanup();
 			req.pause();
 			reject(new HttpError(413, `Request body too large (limit ${maxBytes} bytes)`));
+		};
+
+		const onData = (chunk: Buffer): void => {
+			received += chunk.length;
+			if (received > maxBytes) {
+				tooLarge();
+				return;
+			}
+			chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+		};
+
+		const onEnd = (): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			try {
+				const data = chunks.length > 0 ? Buffer.concat(chunks).toString("utf-8") : "";
+				resolve(data ? JSON.parse(data) : {});
+			} catch {
+				reject(new HttpError(400, "Invalid JSON body"));
+			}
+		};
+
+		const onError = (err: unknown): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		};
+
+		const onAborted = (): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new HttpError(400, "Request aborted"));
 		};
 
 		// Reject early when the declared size already exceeds the cap.
@@ -56,24 +104,10 @@ export function readBody(req: HttpReq, options?: { maxBytes?: number }): Promise
 			return;
 		}
 
-		let data = "";
-		let received = 0;
-		req.on("data", (chunk: Buffer) => {
-			received += chunk.length;
-			if (received > maxBytes) {
-				tooLarge();
-				return;
-			}
-			data += chunk.toString();
-		});
-		req.on("end", () => {
-			try {
-				resolve(data ? JSON.parse(data) : {});
-			} catch (err) {
-				reject(new HttpError(400, "Invalid JSON body"));
-			}
-		});
-		req.on("error", reject);
+		req.on("data", onData);
+		req.on("end", onEnd);
+		req.on("error", onError);
+		req.on("aborted", onAborted);
 	});
 }
 

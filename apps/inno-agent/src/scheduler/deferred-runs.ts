@@ -165,15 +165,20 @@ async function autoExecute(job: ScheduledJob, scheduledAt: string, occurrenceId:
 				error,
 				trigger: "scheduled",
 			});
-			cfg.checkInStore?.recordOccurrence({
+			const occInput = {
 				occurrenceId,
 				jobId: liveJob.id,
 				scheduledAt,
-				status: "error",
+				status: "error" as const,
 				runId,
 				finishedAt,
 				error,
-			});
+			};
+			if (cfg.checkInStore?.recordOccurrenceAsync) {
+				await cfg.checkInStore.recordOccurrenceAsync(occInput);
+			} else {
+				cfg.checkInStore?.recordOccurrence(occInput);
+			}
 			await cfg.jobStore.mutate(liveJob.id, (current) => ({
 				lastRunAt: finishedAt,
 				lastStatus: "error",

@@ -32,7 +32,7 @@ import {
 import { getLongPressHandlers } from "./ui/long-press.js";
 import { FileName } from "./FileName.js";
 import { WorkspaceOpenWithMenu } from "./WorkspaceOpenWithMenu.js";
-import { WorkspaceFileBar, WorkspaceFileBarLeadingContext } from "./WorkspaceFileBar.js";
+import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "./WorkspaceFileBar.js";
 import type { WordEditorHandle } from "./office/WordEditor.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "./office/OfficeEditorSession.js";
 import { buildDragFilePanel, hiddenDragImage } from "./chat/smart-input/drag-utils.js";
@@ -120,7 +120,7 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 	}));
 
 	const canEdit = state.file != null && isEditable(state.file.kind);
-	const [previewLeading, setPreviewLeading] = useState<ReactNode>(null);
+	const [previewLeading, setPreviewLeading] = useState<WorkspaceFileBarLeadingEntry>(null);
 
 	useEffect(() => {
 		setPreviewLeading(null);
@@ -208,7 +208,7 @@ const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebar
 			<WorkspaceFileBar
 				name={state.file?.name ?? t("preview.noFile", "No file selected")}
 				path={state.file?.path}
-				leading={previewLeading ?? defaultLeading}
+				leading={previewLeading?.node ?? defaultLeading}
 				onToggleSidebar={onToggleSidebar}
 				sidebarOpen={sidebarOpen}
 			>

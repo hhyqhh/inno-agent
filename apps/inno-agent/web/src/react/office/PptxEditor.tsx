@@ -100,7 +100,8 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 
     return <div data-pptx-viewport className="flex h-full min-h-0 flex-col" style={{ contain: "strict" }}>
         {error ? <div role="alert" className="border-b border-[var(--inno-border)] px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-        <iframe ref={iframe} src={url} title={file.name} className="min-h-0 flex-1 border-0" style={{ transform: "translateZ(0)" }} />
+        {/* Restrict popups, top-level navigation, modals, and forms; PPTist requires same-origin for IndexedDB & postMessage until embed bundle is rebuilt for opaque origin. */}
+        <iframe ref={iframe} src={url} title={file.name} sandbox="allow-scripts allow-same-origin" className="min-h-0 flex-1 border-0" style={{ transform: "translateZ(0)" }} />
     </div>;
 }));
 export default PptxEditor;

@@ -2,7 +2,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { randomUUID, createHash } from "node:crypto";
-import { basename, join, isAbsolute, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { unlinkSync } from "node:fs";
 
 import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
@@ -24,6 +24,7 @@ import { generateRichWikiPages } from "../../memory/l2/wiki-generator.js";
 import { maintainLinkedWikiPages } from "../../memory/l2/wiki-linker.js";
 import { fileExists, readText } from "../../storage/file-store.js";
 import { parseDocument, DocumentParseError } from "../../utils/document-parser.js";
+import { resolveAllowedReadPathAsync } from "../../utils/path-safety.js";
 import { getL2Memory, type L2Memory } from "../../memory/l2/l2-memory.js";
 import { formatL2LintReport, runL2Lint } from "../../memory/l2/l2-lint.js";
 import { createPiLlmCompleter } from "../pi-llm-completer.js";
@@ -71,6 +72,7 @@ export function createL2Tools(
 	isEnabled?: () => boolean,
 	l2Memory: L2Memory = getL2Memory(l2DataDir),
 	getActiveWorkspaceDir?: () => string,
+	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
 ): ToolDefinition[] {
 	const l2DisabledResult = () => ({
 		content: [{ type: "text" as const, text: "L2 Wiki 知识库已在设置中关闭，当前不归档也不检索知识库内容。" }],
@@ -133,9 +135,15 @@ export function createL2Tools(
 			if (isFileType && params.filePath) {
 				// File-based: parse with LiteParse
 				const workspaceDir = getActiveWorkspaceDir?.() || process.env.INNO_WORKSPACE_DIR || process.cwd();
-				resolvedFilePath = isAbsolute(params.filePath)
-					? params.filePath
-					: resolve(workspaceDir, params.filePath);
+				const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
+				const containedPath = await resolveAllowedReadPathAsync(params.filePath, [workspaceDir, ...extraDirs]);
+				if (!containedPath) {
+					return {
+						content: [{ type: "text" as const, text: `文件路径不在允许的工作区或附件目录内，已拒绝: ${params.filePath}` }],
+						details: { error: "path_outside_workspace" },
+					};
+				}
+				resolvedFilePath = containedPath;
 
 				let parsed;
 				try {
@@ -143,7 +151,7 @@ export function createL2Tools(
 					parsed = await parseDocument(resolvedFilePath);
 					reportProgress(`已提取 ${parsed.pageCount} 页，正在生成摘要`, "parsed");
 				} catch (err) {
-					logger.warn({ err, filePath: resolvedFilePath }, "l2_archive: failed to parse document");
+					logger.warn({ err, fileName: basename(resolvedFilePath) }, "l2_archive: failed to parse document");
 					const msg = err instanceof DocumentParseError ? err.message : String(err);
 					return {
 						content: [{ type: "text" as const, text: `文件解析失败: ${msg}` }],

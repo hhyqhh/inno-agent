@@ -77,12 +77,32 @@ export function createServerProcessManager({
   let serverPort = defaultPort;
   let serverReady = false;
   let poll = null;
+  let pollInFlight = false;
+  let activeHealthController = null;
+  let activeHealthTimer = null;
+  let startupKillTimer = null;
   let quitServerWaitDone = false;
 
   function clearPoll() {
     if (poll) {
       clearInterval(poll);
       poll = null;
+    }
+    if (activeHealthTimer) {
+      clearTimeout(activeHealthTimer);
+      activeHealthTimer = null;
+    }
+    if (activeHealthController) {
+      activeHealthController.abort();
+      activeHealthController = null;
+    }
+    pollInFlight = false;
+  }
+
+  function clearStartupKillTimer() {
+    if (startupKillTimer) {
+      clearTimeout(startupKillTimer);
+      startupKillTimer = null;
     }
   }
 
@@ -162,26 +182,57 @@ export function createServerProcessManager({
       }
     });
 
-    // Poll /health until ready or timeout.
+    // Poll /health on 127.0.0.1 (matching --host 127.0.0.1) with an in-flight
+    // guard and per-probe timeout so IPv6 ::1 lookup stalls cannot queue polls.
     let elapsed = 0;
+    const probeTimeoutMs = Math.max(200, Math.min(2_000, pollIntervalMs * 2));
     poll = setInterval(async () => {
       if (isQuitting()) {
         clearPoll();
         return;
       }
+      elapsed += pollIntervalMs;
+      if (elapsed >= readyTimeoutMs) {
+        const proc = serverProcess;
+        try {
+          proc?.kill();
+        } catch { /* ignore kill errors */ }
+        if (proc && proc.exitCode === null) {
+          clearStartupKillTimer();
+          startupKillTimer = setTimeout(() => {
+            startupKillTimer = null;
+            try {
+              if (proc.exitCode === null) proc.kill("SIGKILL");
+            } catch { /* already exited */ }
+          }, forceKillTimeoutMs);
+          startupKillTimer.unref?.();
+        }
+        reportFailure("后端服务在 30 秒内未能就绪。");
+        return;
+      }
+      if (pollInFlight) return;
+
+      pollInFlight = true;
+      const controller = new AbortController();
+      activeHealthController = controller;
+      const timer = setTimeout(() => controller.abort(), probeTimeoutMs);
+      timer.unref?.();
+      activeHealthTimer = timer;
       try {
-        const r = await fetchImpl(`http://localhost:${serverPort}/health`);
+        const r = await fetchImpl(`http://127.0.0.1:${serverPort}/health`, { signal: controller.signal });
         if (r.ok) {
           clearPoll();
+          clearStartupKillTimer();
           serverReady = true;
           onReady?.();
           return;
         }
       } catch { /* not ready yet */ }
-      elapsed += pollIntervalMs;
-      if (elapsed >= readyTimeoutMs) {
-        serverProcess?.kill();
-        reportFailure("后端服务在 30 秒内未能就绪。");
+      finally {
+        clearTimeout(timer);
+        if (activeHealthTimer === timer) activeHealthTimer = null;
+        if (activeHealthController === controller) activeHealthController = null;
+        pollInFlight = false;
       }
     }, pollIntervalMs);
   }
@@ -195,6 +246,7 @@ export function createServerProcessManager({
     // Clear the /health poll timer unconditionally so quitting during startup
     // cannot leave an orphan interval running past app shutdown.
     clearPoll();
+    clearStartupKillTimer();
     const proc = serverProcess;
     if (!proc || proc.exitCode !== null || quitServerWaitDone) return false;
 
@@ -205,7 +257,10 @@ export function createServerProcessManager({
       if (settled) return;
       settled = true;
       clearTimeout(forceKillTimer);
-      if (typeof app.exit === "function") app.exit(0);
+      // Use app.quit() rather than app.exit(0) so Electron emits will-quit/quit
+      // and autoUpdater.autoInstallOnAppQuit / quitAndInstall() can still run.
+      if (typeof app.quit === "function") app.quit();
+      else if (typeof app.exit === "function") app.exit(0);
     };
     const forceKillTimer = setTimeout(() => {
       try {

@@ -1,6 +1,7 @@
 import { join } from "node:path";
-import { readJson, writeJson, ensureDir } from "../storage/file-store.js";
+import { readJson, readJsonAsync, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobStore } from "../scheduler/job-store.js";
+import type { JobRunRecord, ScheduledJob } from "../scheduler/types.js";
 import {
 	dateKeyForTimeZone,
 	DEFAULT_SCHEDULER_TIMEZONE,
@@ -67,26 +68,36 @@ export class CheckInStore implements CheckInStorePort {
 			.filter((record): record is CheckInRecord => record !== undefined);
 	}
 
-	/**
-	 * Read-only daily aggregation of check-in records and recorded occurrences
-	 * for heatmap & history inspection.
-	 */
-	history(now: Date = new Date()): CheckInHistoryDay[] {
+	async listAsync(): Promise<CheckInRecord[]> {
+		const records = await readJsonAsync<unknown>(this.filePath, []);
+		if (!Array.isArray(records)) return [];
+		return records
+			.map(parseCheckInRecord)
+			.filter((record): record is CheckInRecord => record !== undefined);
+	}
+
+	private buildHistory(
+		now: Date,
+		checkInRecords: CheckInRecord[],
+		runs: JobRunRecord[],
+		jobs: ScheduledJob[],
+		occurrenceRecords: OccurrenceRecord[],
+	): CheckInHistoryDay[] {
 		const today = dateKeyForTimeZone(now, this.timezone);
-		const checkInByDate = new Map(this.list().map((record) => [record.date, record]));
+		const checkInByDate = new Map(checkInRecords.map((record) => [record.date, record]));
 		const jobNameById = new Map<string, string>();
 		// Backfill historical job names from run records so deleted jobs still show their original title.
-		for (const run of this.jobStore.listRuns(undefined, 500)) {
+		for (const run of runs) {
 			if (run.jobId && run.jobName && !jobNameById.has(run.jobId)) {
 				jobNameById.set(run.jobId, run.jobName);
 			}
 		}
-		for (const job of this.jobStore.list()) {
+		for (const job of jobs) {
 			jobNameById.set(job.id, job.name);
 		}
 		const occurrencesByDate = new Map<string, OccurrenceRecord[]>();
 
-		for (const occ of this.listOccurrenceRecords()) {
+		for (const occ of occurrenceRecords) {
 			if (occ.date > today) continue;
 			const bucket = occurrencesByDate.get(occ.date) ?? [];
 			bucket.push(occ);
@@ -126,10 +137,38 @@ export class CheckInStore implements CheckInStorePort {
 		return days.sort((a, b) => a.date.localeCompare(b.date));
 	}
 
-	getTodayPlan(now: Date = new Date()): TodayLearningPlan {
+	/**
+	 * Read-only daily aggregation of check-in records and recorded occurrences
+	 * for heatmap & history inspection.
+	 */
+	history(now: Date = new Date()): CheckInHistoryDay[] {
+		return this.buildHistory(
+			now,
+			this.list(),
+			this.jobStore.listRuns(undefined, 500),
+			this.jobStore.list(),
+			this.listOccurrenceRecords(),
+		);
+	}
+
+	async historyAsync(now: Date = new Date()): Promise<CheckInHistoryDay[]> {
+		const [checkInRecords, runs, jobs, occurrenceRecords] = await Promise.all([
+			this.listAsync(),
+			this.jobStore.listRunsAsync(undefined, 500),
+			this.jobStore.listAsync(),
+			this.listOccurrenceRecordsAsync(),
+		]);
+		return this.buildHistory(now, checkInRecords, runs, jobs, occurrenceRecords);
+	}
+
+	private buildTodayPlan(
+		now: Date,
+		occurrenceRecordsList: OccurrenceRecord[],
+		allJobs: ScheduledJob[],
+	): TodayLearningPlan {
 		const today = dateKeyForTimeZone(now, this.timezone);
-		const occurrenceRecords = new Map(this.listOccurrenceRecords().map((record) => [record.occurrenceId, record]));
-		const jobs = this.jobStore.list()
+		const occurrenceRecords = new Map(occurrenceRecordsList.map((record) => [record.occurrenceId, record]));
+		const jobs = allJobs
 			.filter((job) => job.enabled && isLearningJob(job))
 			.map((job): CheckInJobStatus | null => {
 				const scheduledAt = getCronOccurrencesForDate(job.cron, job.timezone, today, this.timezone);
@@ -158,23 +197,47 @@ export class CheckInStore implements CheckInStorePort {
 		return { today, timezone: this.timezone, jobs };
 	}
 
-	status(now: Date = new Date()): CheckInStatus {
-		const plan = this.getTodayPlan(now);
+	getTodayPlan(now: Date = new Date()): TodayLearningPlan {
+		return this.buildTodayPlan(now, this.listOccurrenceRecords(), this.jobStore.list());
+	}
+
+	async getTodayPlanAsync(now: Date = new Date()): Promise<TodayLearningPlan> {
+		const [occurrenceRecordsList, allJobs] = await Promise.all([
+			this.listOccurrenceRecordsAsync(),
+			this.jobStore.listAsync(),
+		]);
+		return this.buildTodayPlan(now, occurrenceRecordsList, allJobs);
+	}
+
+	private reconcileCheckInRecords(
+		now: Date,
+		plan: TodayLearningPlan,
+		rawRecords: CheckInRecord[],
+	): {
+		records: CheckInRecord[];
+		changed: boolean;
+		todayRecord: CheckInRecord | undefined;
+		dayStatus: CheckInDayStatus;
+		completedCount: number;
+		skippedCount: number;
+		failedCount: number;
+		requiredCount: number;
+		remainingCount: number;
+	} {
 		const occurrences = plan.jobs.flatMap((job) => job.occurrences);
 		const completedCount = occurrences.filter((occurrence) => occurrence.status === "success").length;
 		const skippedCount = occurrences.filter((occurrence) => occurrence.status === "skipped").length;
 		const failedCount = occurrences.filter((occurrence) => occurrence.status === "error").length;
 		const requiredCount = occurrences.length - skippedCount;
 		const remainingCount = requiredCount - completedCount;
-		// When every planned slot today was skipped (requiredCount === 0), the
-		// day has no completed learning work and must not be marked checked-in.
 		const dayStatus: CheckInDayStatus = occurrences.length === 0 || requiredCount === 0
 			? "no_tasks"
 			: remainingCount === 0
 				? "completed"
 				: "pending";
 
-		let records = this.list();
+		let records = rawRecords;
+		let changed = false;
 		let todayRecord = records.find((record) => record.date === plan.today);
 		if (dayStatus === "completed") {
 			const completedOccurrenceIds = occurrences
@@ -191,20 +254,33 @@ export class CheckInStore implements CheckInStorePort {
 					completedOccurrenceIds,
 				};
 				records = [...records.filter((record) => record.date !== plan.today), todayRecord];
-				writeJson(this.filePath, records);
+				changed = true;
 			}
 		} else if (todayRecord && todayRecord.completedOccurrenceIds.length > 0) {
-			// Task-driven check-in for today became invalidated (e.g. a new learning
-			// job was added today); remove the stale persisted record so it cannot
-			// resurface as a completed day after midnight.
 			records = records.filter((record) => record.date !== plan.today);
 			todayRecord = undefined;
-			writeJson(this.filePath, records);
+			changed = true;
 		}
+		return {
+			records,
+			changed,
+			todayRecord,
+			dayStatus,
+			completedCount,
+			skippedCount,
+			failedCount,
+			requiredCount,
+			remainingCount,
+		};
+	}
 
-		const validDates = records
+	private buildCheckInStatus(
+		plan: TodayLearningPlan,
+		reconciled: ReturnType<CheckInStore["reconcileCheckInRecords"]>,
+	): CheckInStatus {
+		const validDates = reconciled.records
 			.filter((record) => record.date <= plan.today)
-			.filter((record) => record.date !== plan.today || dayStatus === "completed")
+			.filter((record) => record.date !== plan.today || reconciled.dayStatus === "completed")
 			.map((record) => record.date)
 			.sort()
 			.reverse();
@@ -212,14 +288,14 @@ export class CheckInStore implements CheckInStorePort {
 		return {
 			today: plan.today,
 			timezone: plan.timezone,
-			dayStatus,
-			todayCheckedIn: dayStatus === "completed",
-			checkedInAt: dayStatus === "completed" ? todayRecord?.checkedInAt : undefined,
-			requiredCount: occurrences.length - skippedCount,
-			completedCount,
-			remainingCount,
-			failedCount,
-			skippedCount,
+			dayStatus: reconciled.dayStatus,
+			todayCheckedIn: reconciled.dayStatus === "completed",
+			checkedInAt: reconciled.dayStatus === "completed" ? reconciled.todayRecord?.checkedInAt : undefined,
+			requiredCount: reconciled.requiredCount,
+			completedCount: reconciled.completedCount,
+			remainingCount: reconciled.remainingCount,
+			failedCount: reconciled.failedCount,
+			skippedCount: reconciled.skippedCount,
 			currentStreak: calculateCurrentStreak(validDates, plan.today),
 			longestStreak: calculateLongestStreak(validDates),
 			totalCount: validDates.length,
@@ -227,8 +303,39 @@ export class CheckInStore implements CheckInStorePort {
 		};
 	}
 
+	status(now: Date = new Date()): CheckInStatus {
+		const plan = this.getTodayPlan(now);
+		const reconciled = this.reconcileCheckInRecords(now, plan, this.list());
+		if (reconciled.changed) {
+			writeJson(this.filePath, reconciled.records);
+		}
+		return this.buildCheckInStatus(plan, reconciled);
+	}
+
+	async statusAsync(now: Date = new Date()): Promise<CheckInStatus> {
+		const plan = await this.getTodayPlanAsync(now);
+		const currentRecords = await this.listAsync();
+		const preview = this.reconcileCheckInRecords(now, plan, currentRecords);
+		if (!preview.changed) {
+			return this.buildCheckInStatus(plan, preview);
+		}
+		let finalResult!: ReturnType<CheckInStore["reconcileCheckInRecords"]>;
+		await updateJsonLockedAsync<unknown>(this.filePath, [], (diskRaw) => {
+			const diskRecords = Array.isArray(diskRaw)
+				? diskRaw.map(parseCheckInRecord).filter((r): r is CheckInRecord => r !== undefined)
+				: [];
+			finalResult = this.reconcileCheckInRecords(now, plan, diskRecords);
+			return finalResult.records;
+		});
+		return this.buildCheckInStatus(plan, finalResult);
+	}
+
 	isCheckedInToday(now: Date = new Date()): boolean {
 		return this.status(now).todayCheckedIn;
+	}
+
+	async isCheckedInTodayAsync(now: Date = new Date()): Promise<boolean> {
+		return (await this.statusAsync(now)).todayCheckedIn;
 	}
 
 	private claimedOccurrences = new Set<string>();
@@ -302,6 +409,12 @@ export class CheckInStore implements CheckInStorePort {
 			?.occurrences.find((occurrence) => occurrence.occurrenceId === occurrenceId);
 	}
 
+	async getOccurrenceAsync(jobId: string, occurrenceId: string, now: Date = new Date()): Promise<CheckInOccurrence | undefined> {
+		return (await this.getTodayPlanAsync(now)).jobs
+			.find((job) => job.jobId === jobId)
+			?.occurrences.find((occurrence) => occurrence.occurrenceId === occurrenceId);
+	}
+
 	/** Find a live occurrence by its stable id, including settled slots. */
 	getOccurrenceById(occurrenceId: string, now: Date = new Date()): CheckInOccurrence | undefined {
 		return this.getTodayPlan(now).jobs
@@ -309,15 +422,13 @@ export class CheckInStore implements CheckInStorePort {
 			.find((occurrence) => occurrence.occurrenceId === occurrenceId);
 	}
 
-	/**
-	 * Persist the result for one planned slot and reconcile today's check-in.
-	 * A successful attempt is sticky: a later failed retry cannot undo a slot
-	 * that already succeeded.
-	 */
-	recordOccurrence(input: RecordCheckInOccurrenceInput): CheckInOccurrenceResult {
-		const finishedAt = new Date(input.finishedAt);
-		const before = this.status(finishedAt);
-		const records = this.listOccurrenceRecords();
+	async getOccurrenceByIdAsync(occurrenceId: string, now: Date = new Date()): Promise<CheckInOccurrence | undefined> {
+		return (await this.getTodayPlanAsync(now)).jobs
+			.flatMap((job) => job.occurrences)
+			.find((occurrence) => occurrence.occurrenceId === occurrenceId);
+	}
+
+	private mergeOccurrenceRecord(records: OccurrenceRecord[], input: RecordCheckInOccurrenceInput, finishedAt: Date): OccurrenceRecord[] {
 		const index = records.findIndex((record) => record.occurrenceId === input.occurrenceId);
 		const current = index >= 0 ? records[index] : undefined;
 		const status = current?.status === "success" || input.status === "success"
@@ -329,9 +440,22 @@ export class CheckInStore implements CheckInStorePort {
 			date: dateKeyForTimeZone(new Date(input.scheduledAt), this.timezone),
 			updatedAt: finishedAt.toISOString(),
 		};
-		if (index >= 0) records[index] = next;
-		else records.push(next);
-		writeJson(this.occurrencesFilePath, records);
+		const copy = [...records];
+		if (index >= 0) copy[index] = next;
+		else copy.push(next);
+		return copy;
+	}
+
+	/**
+	 * Persist the result for one planned slot and reconcile today's check-in.
+	 * A successful attempt is sticky: a later failed retry cannot undo a slot
+	 * that already succeeded.
+	 */
+	recordOccurrence(input: RecordCheckInOccurrenceInput): CheckInOccurrenceResult {
+		const finishedAt = new Date(input.finishedAt);
+		const before = this.status(finishedAt);
+		const nextRecords = this.mergeOccurrenceRecord(this.listOccurrenceRecords(), input, finishedAt);
+		writeJson(this.occurrencesFilePath, nextRecords);
 
 		const after = this.status(finishedAt);
 		return {
@@ -340,8 +464,30 @@ export class CheckInStore implements CheckInStorePort {
 		};
 	}
 
+	/** Cross-process locked non-blocking variant for scheduler/API routes. */
+	async recordOccurrenceAsync(input: RecordCheckInOccurrenceInput): Promise<CheckInOccurrenceResult> {
+		const finishedAt = new Date(input.finishedAt);
+		const before = await this.statusAsync(finishedAt);
+		await updateJsonLockedAsync<unknown>(this.occurrencesFilePath, [], (diskRaw) => {
+			const diskRecords = Array.isArray(diskRaw) ? diskRaw.filter(isOccurrenceRecord) : [];
+			return this.mergeOccurrenceRecord(diskRecords, input, finishedAt);
+		});
+
+		const after = await this.statusAsync(finishedAt);
+		return {
+			status: after,
+			justCompleted: !before.todayCheckedIn && after.todayCheckedIn,
+		};
+	}
+
 	private listOccurrenceRecords(): OccurrenceRecord[] {
 		const records = readJson<unknown>(this.occurrencesFilePath, []);
+		if (!Array.isArray(records)) return [];
+		return records.filter(isOccurrenceRecord);
+	}
+
+	private async listOccurrenceRecordsAsync(): Promise<OccurrenceRecord[]> {
+		const records = await readJsonAsync<unknown>(this.occurrencesFilePath, []);
 		if (!Array.isArray(records)) return [];
 		return records.filter(isOccurrenceRecord);
 	}

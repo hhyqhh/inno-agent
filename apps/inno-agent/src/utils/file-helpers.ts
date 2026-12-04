@@ -35,6 +35,33 @@ export function contentDispositionAttachment(fileName: string): string {
 	return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
+const ACTIVE_HTML_EXTENSIONS = new Set([".html", ".htm", ".xhtml"]);
+
+/**
+ * Security headers for raw file responses (`/api/workspace/raw`, `/api/skills/:name/raw`).
+ * `sandbox` isolates top-level SVGs in an opaque origin while still allowing `<img src>`,
+ * and active HTML documents always force download unless `allowInline` is unneeded.
+ */
+export function rawFileHeaders(
+	filePath: string,
+	contentType: string,
+	contentLength: number,
+	options: { wantsDownload?: boolean; cacheControl?: string } = {},
+): Record<string, string | number> {
+	const headers: Record<string, string | number> = {
+		"Content-Type": contentType,
+		"Content-Length": contentLength,
+		"Cache-Control": options.cacheControl ?? "no-store",
+		"X-Content-Type-Options": "nosniff",
+		"Content-Security-Policy": "sandbox",
+	};
+	const ext = extname(filePath).toLowerCase();
+	if (options.wantsDownload || ACTIVE_HTML_EXTENSIONS.has(ext)) {
+		headers["Content-Disposition"] = contentDispositionAttachment(basename(filePath));
+	}
+	return headers;
+}
+
 export function canonicalTreeRoot(dir: string): string {
 	return canonicalContainmentRoot(dir);
 }

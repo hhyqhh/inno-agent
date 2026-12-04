@@ -1,11 +1,13 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
 import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { logger } from "../../logger.js";
 
 const SUPPORTED_TYPES = new Set(["text", "image", "file", "post"]);
@@ -232,16 +234,22 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				};
 			}
 
-			const safeName = fileName ?? fileKey;
-			const filePath = join(this.downloadDir, `${messageId}_${safeName}`);
+			const rawName = (fileName ?? fileKey).replaceAll("\\", "/");
+			const safeMsgId = (basename(messageId).replace(/[^A-Za-z0-9._-]/g, "_") || "msg").slice(0, 64);
+			const baseName = basename(rawName).replace(/[\\/:*?"<>|\0]/g, "_");
+			const safeName = baseName && baseName !== "." && baseName !== ".." ? baseName : fileKey;
+			const filePath = await resolveContainedPathAsync(this.downloadDir, `${safeMsgId}_${safeName}`);
+			if (!filePath) {
+				logger.warn({ channel: "feishu" }, "rejected unsafe downloaded filename");
+				return null;
+			}
 			await resp.writeFile(filePath);
 
 			const ext = safeName.toLowerCase().split(".").pop() ?? "";
 			const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
 
 			if (imageExts.has(ext)) {
-				const { readFileSync } = await import("node:fs");
-				const buffer = readFileSync(filePath);
+				const buffer = await readFile(filePath);
 				const mimeMap: Record<string, string> = {
 					png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
 					gif: "image/gif", webp: "image/webp", bmp: "image/bmp",

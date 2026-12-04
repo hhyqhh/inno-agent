@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { QrCode as QrCodeIcon, CheckCircle, Wifi, WifiOff, Bird, MessageCircle } from "lucide-react";
+import { QrCode as QrCodeIcon, CheckCircle, Wifi, WifiOff } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { settingsStore } from "../../stores/settings-store.js";
 import { feishuQrRegister, feishuQrStatus, wechatQrLogin, wechatQrStatus, wechatStatus } from "../../api/settings.js";
@@ -9,6 +9,28 @@ import { Button, Checkbox, Input, Switch, Textarea } from "../ui/index.js";
 import { SettingsSection, SettingsCard, SettingsStatusBadge, SettingsFieldTile } from "./primitives.js";
 
 const checkCls = "flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]";
+
+/* ---------- Channel brand icons ---------- */
+
+/** Official Feishu (Lark) brand mark; explicit viewBox preserves scaling from the 48×48 source art. */
+function FeishuIcon({ size = 24 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
+			<path d="M10 8c0 1 7 3.5 14.745 16.744 0 0 4.184-4.363 6.255-5.744 1.5-1 2.712-1.332 2.712-1.332C33.712 15.156 29.5 8 28 8z" fill="#00d6b9" />
+			<path d="M43.5 18.5c-1-.667-3.65-1.771-6.5-1.5a15 15 0 0 0-3.288.668S32.5 18 31 19c-2.07 1.38-6.255 5.744-6.255 5.744-1.428 1.397-3.05 2.732-5.245 3.756 0 0 7 3 11.5 3 5.063 0 7-3.5 7-3.5 1.5-3.305 3.5-7 5.5-9.5" fill="#163c9a" />
+			<path d="M4 17.5v17c0 1 6 5.5 15 5.5 10 0 17.05-7.705 19-12 0 0-1.937 3.5-7 3.5-4.5 0-11.5-3-11.5-3-5.117-2.239-10.03-6.577-12.906-9.117C4.974 17.953 4 17.093 4 17.5" fill="#3370ff" />
+		</svg>
+	);
+}
+
+/** WeChat brand mark from theSVG (`default` #07C160 variant), sized to visually balance Feishu in the 40×40 tile. */
+function WechatIcon({ size = 20 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 24 24" fill="#07C160" aria-hidden="true">
+			<path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 0 1 .598.082l1.584.926a.272.272 0 0 0 .14.047c.134 0 .24-.111.24-.247 0-.06-.023-.12-.038-.177l-.327-1.233a.582.582 0 0 1-.023-.156.49.49 0 0 1 .201-.398C23.024 18.48 24 16.82 24 14.98c0-3.21-2.931-5.837-6.656-6.088V8.89c-.135-.01-.27-.027-.407-.03zm-2.53 3.274c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.97-.982zm4.844 0c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.969-.982z" />
+		</svg>
+	);
+}
 
 /* ---------- Shared channel building blocks ---------- */
 
@@ -202,7 +224,7 @@ function FeishuChannel({ settings, state, onStateChange }: {
 
 	return (
 		<ChannelCard
-			icon={<Bird size={17} />}
+			icon={<FeishuIcon />}
 			title={t("settings.channels.feishu.title")}
 			desc={t("settings.channels.feishu.desc")}
 			badge={
@@ -344,7 +366,7 @@ function WechatChannel({ state, onStateChange }: {
 
 	return (
 		<ChannelCard
-			icon={<MessageCircle size={17} />}
+			icon={<WechatIcon />}
 			title={t("settings.channels.wechat.title")}
 			desc={t("settings.channels.wechat.desc")}
 			badge={

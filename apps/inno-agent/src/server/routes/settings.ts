@@ -236,7 +236,9 @@ export async function handleSettingsRoutes(
 					if (appId) {
 						next.feishu = {
 							appId,
-							appSecret: appSecret || current.feishu?.appSecret || "",
+							appSecret: appSecret && !appSecret.startsWith("****")
+								? appSecret
+								: (current.feishu?.appSecret || ""),
 						};
 					}
 				}

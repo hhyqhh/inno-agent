@@ -18,9 +18,9 @@
  */
 
 import { createServer } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
@@ -32,7 +32,11 @@ const flag = (name, fallback) => {
 	return idx >= 0 && args[idx + 1] ? args[idx + 1] : fallback;
 };
 const casesDir = resolve(flag("cases", join(repoRoot, "runtime/data/showcase-exports/cases")));
-const port = Number(flag("port", "4175"));
+const port = Number.parseInt(flag("port", "4175"), 10);
+if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+	console.error(`[view] invalid --port: ${flag("port", "4175")}`);
+	process.exit(1);
+}
 const noOpen = args.includes("--no-open");
 
 if (args.includes("--build") || !existsSync(join(distDir, "index.html"))) {
@@ -77,20 +81,46 @@ function readCaseIndex(dir) {
 }
 
 function sendFile(res, filePath) {
+	let body;
+	try {
+		body = readFileSync(filePath);
+	} catch {
+		res.writeHead(404).end("not found");
+		return;
+	}
 	const ext = extname(filePath).toLowerCase();
 	res.writeHead(200, { "Content-Type": MIME[ext] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-	res.end(readFileSync(filePath));
+	res.end(body);
 }
 
-/** Resolve `rel` inside `root`, refusing path escapes. Returns null if missing. */
+/** Resolve `rel` inside `root`, refusing path and symlink escapes. Returns null if missing. */
 function resolveInside(root, rel) {
-	const full = normalize(join(root, rel));
-	if (!full.startsWith(root)) return null;
-	return existsSync(full) && statSync(full).isFile() ? full : null;
+	let realRoot;
+	try {
+		realRoot = realpathSync(root);
+	} catch {
+		return null;
+	}
+	const normalizedRel = String(rel ?? "").replace(/^\/+/, "");
+	const candidate = resolve(realRoot, normalizedRel);
+	if (candidate !== realRoot && !candidate.startsWith(realRoot + sep)) return null;
+	try {
+		const realTarget = realpathSync(candidate);
+		if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) return null;
+		return statSync(realTarget).isFile() ? realTarget : null;
+	} catch {
+		return null;
+	}
 }
 
 const server = createServer((req, res) => {
-	const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
+	let url;
+	try {
+		url = decodeURIComponent((req.url ?? "/").split("?")[0]);
+	} catch {
+		res.writeHead(400).end("invalid url");
+		return;
+	}
 
 	if (url === "/cases/index.json") {
 		// Merge built-in cases with overlay cases; overlay wins by id.
@@ -114,12 +144,16 @@ const server = createServer((req, res) => {
 
 	// Static site; hash routing means every page is index.html.
 	const rel = url === "/" ? "index.html" : url.replace(/^\/+/, "");
-	const file = resolveInside(distDir, rel) ?? join(distDir, "index.html");
+	const file = resolveInside(distDir, rel) ?? resolveInside(distDir, "index.html");
+	if (!file) {
+		res.writeHead(404).end("not found");
+		return;
+	}
 	sendFile(res, file);
 });
 
-server.listen(port, () => {
-	const target = `http://localhost:${port}/`;
+server.listen(port, "127.0.0.1", () => {
+	const target = `http://127.0.0.1:${port}/`;
 	console.log(`[view] serving showcase at ${target}`);
 	console.log(`[view] built-in cases: ${join(distDir, "cases")}`);
 	console.log(`[view] overlay cases:  ${casesDir}`);

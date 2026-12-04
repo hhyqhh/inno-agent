@@ -1,5 +1,4 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -194,7 +193,7 @@ function traceSkillInfo(value: unknown, sourceFallback?: string): TraceSkillInfo
 	};
 }
 
-function loadedSkillsForTrace(workspaceRoot: string): TraceSkillInfo[] {
+async function loadedSkillsForTraceAsync(workspaceRoot: string): Promise<TraceSkillInfo[]> {
 	const skills: TraceSkillInfo[] = [];
 	try {
 		const loaded = getLoadedSkills().skills;
@@ -209,7 +208,8 @@ function loadedSkillsForTrace(workspaceRoot: string): TraceSkillInfo[] {
 	}
 	try {
 		const privateSkillsDir = join(workspaceRoot, ".skills");
-		if (existsSync(privateSkillsDir)) {
+		const dirStat = await stat(privateSkillsDir).catch(() => null);
+		if (dirStat?.isDirectory()) {
 			const privateSkills = loadSkillsFromDir({ dir: privateSkillsDir, source: "workspace" }).skills;
 			for (const skill of privateSkills) {
 				const info = traceSkillInfo(skill, "workspace");
@@ -903,7 +903,7 @@ export async function handleChatRoutes(
 						logger.warn({ err, sessionId: state.sessionId, turnId: state.turnId }, "failed to refresh session baseline on turn start");
 					}
 					streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "running" });
-					const traceSkills = loadedSkillsForTrace(streamWorkspaceRoot);
+					const traceSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
 					streamRegistry.publishStreamEvent(state, {
 						type: "skill_loaded",
 						count: traceSkills.length,

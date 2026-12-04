@@ -73,7 +73,11 @@ export function bindTerminalWs(
 				if (typeof event.data === "string") ts.pty.write(event.data);
 				break;
 			case "resize":
-				if (typeof event.cols === "number" && typeof event.rows === "number") {
+				if (
+					Number.isInteger(event.cols) && Number.isInteger(event.rows)
+					&& event.cols >= 1 && event.cols <= 500
+					&& event.rows >= 1 && event.rows <= 200
+				) {
 					ts.pty.resize(event.cols, event.rows);
 				}
 				break;
@@ -103,10 +107,39 @@ export function bindTerminalWs(
 		}
 	});
 
+	let alive = true;
+	const onPong = () => {
+		alive = true;
+	};
+	ws.on("pong", onPong);
+	const heartbeat = setInterval(() => {
+		if (!alive) {
+			try {
+				if (typeof ws.terminate === "function") ws.terminate();
+				else ws.close();
+			} catch {
+				// Socket already closed.
+			}
+			cleanup();
+			return;
+		}
+		alive = false;
+		if (ws.readyState === ws.OPEN && typeof ws.ping === "function") {
+			try {
+				ws.ping();
+			} catch {
+				cleanup();
+			}
+		}
+	}, 30_000);
+	heartbeat.unref?.();
+
 	let cleanedUp = false;
 	const cleanup = () => {
 		if (cleanedUp) return;
 		cleanedUp = true;
+		clearInterval(heartbeat);
+		ws.removeListener?.("pong", onPong);
 		offData();
 		offExit();
 		terminalManager.finishActiveRun(ts, null);
@@ -120,6 +153,8 @@ export interface AttachTerminalWebSocketOptions {
 	loopbackOnly?: boolean;
 }
 
+const MAX_TERMINAL_WS_PAYLOAD_BYTES = 2 * 1024 * 1024;
+
 /**
  * Attach `/api/terminal/sessions/:id/ws` WebSocket upgrade handling to an HTTP
  * server. Validates Origin/Host before upgrading and responds with real HTTP
@@ -130,9 +165,10 @@ export function attachTerminalWebSocket(
 	getTerminalManager: () => TerminalSessionManager | null,
 	options: AttachTerminalWebSocketOptions = {},
 ): { wss: WebSocketServer } {
-	const wss = new WebSocketServer({ noServer: true });
+	const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_TERMINAL_WS_PAYLOAD_BYTES });
 	const loopbackOnly = options.loopbackOnly ?? false;
 	server.on("upgrade", (req, socket, head) => {
+		socket.on("error", () => {});
 		const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
 		if (!securityCheck.ok) {
 			const statusCode = securityCheck.statusCode ?? 403;

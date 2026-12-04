@@ -11,6 +11,7 @@ import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../types/ski
 import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceTreeNode } from "../types/workspace.js";
 import { type ArboristNode, toArboristNodes } from "../types/workspace.js";
 import { normalizeMarkdownMath } from "../utils/markdown-math.js";
+import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP } from "../utils/sanitize-markup.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -97,8 +98,10 @@ function langFromName(name: string): string {
 }
 
 function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
-  // Omit allow-same-origin so untrusted skill HTML cannot access window.top or app APIs.
-  return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={file.content ?? ""} title={file.name} />;
+  // Omit allow-same-origin and inject restrictive CSP so untrusted skill HTML
+  // cannot access window.top or make network requests.
+  const html = injectRestrictedHead(file.content ?? "", INTERACTIVE_PREVIEW_CSP);
+  return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={html} title={file.name} />;
 }
 
 /* ---------- File Preview ---------- */

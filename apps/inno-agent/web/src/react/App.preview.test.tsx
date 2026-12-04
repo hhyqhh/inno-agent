@@ -73,6 +73,7 @@ vi.mock("./SessionSidebar.js", () => ({
 import { App } from "./App.js";
 
 const previous = { sidebarWidth: appStore.sidebarWidth, sidebarCollapsed: appStore.sidebarCollapsed, workspaceMode: appStore.workspaceMode, workspaceWidth: appStore.workspaceWidth, page: appStore.page };
+const previousWorkspace = { previewTabs: workspaceStore.previewTabs, activePreviewPath: workspaceStore.activePreviewPath, activeSurface: workspaceStore.activeSurface };
 
 beforeEach(() => {
 	vi.spyOn(sessionsStore, "load").mockResolvedValue(undefined);
@@ -84,9 +85,12 @@ beforeEach(() => {
 	appStore.workspaceMode = "collapsed";
 	appStore.workspaceWidth = 520;
 	appStore.page = "chat";
+	workspaceStore.previewTabs = [];
+	workspaceStore.activePreviewPath = null;
+	workspaceStore.activeSurface = "preview";
 	mocks.ensure.mockReset();
 });
-afterEach(() => { cleanup(); Object.assign(appStore, previous); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); Object.assign(appStore, previous); Object.assign(workspaceStore, previousWorkspace); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("routes a search hit to the open chat without reloading its session", () => {
 	const previousSession = sessionsStore.currentSessionId;
@@ -146,6 +150,8 @@ describe.each(["light", "dark"])("sidebar scrim in the %s theme", (theme) => {
 
 it("suspends tab animations for the entire sidebar drag", () => {
 	vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+	// App reconciles empty open workspaces to collapsed on mount, so open a tab first.
+	workspaceStore.openStartPage();
 	appStore.workspaceMode = "full";
 	render(<App />);
 	// The top track's animation suspension is CSS-owned (see app.css.test.ts);
@@ -227,6 +233,7 @@ describe("browser fullscreen workspace", () => {
 		const previousSurface = workspaceStore.activeSurface;
 		sessionsStore.currentSessionId = "current.jsonl";
 		vi.spyOn(sessionsStore, "isWelcomeView", "get").mockReturnValue(false);
+		workspaceStore.openStartPage();
 		appStore.workspaceMode = "full";
 		workspaceStore.setActiveSurface("preview");
 		try {
@@ -265,6 +272,7 @@ describe("browser fullscreen workspace", () => {
 		const previousSurface = workspaceStore.activeSurface;
 		sessionsStore.currentSessionId = "current.jsonl";
 		const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
+		workspaceStore.openStartPage();
 		appStore.workspaceMode = "full";
 		workspaceStore.setActiveSurface("preview");
 		try {
@@ -318,6 +326,7 @@ describe("browser fullscreen workspace", () => {
 	});
 
 	it("keeps the mounted conversation and preview when the browser switches between rail and drawer", () => {
+		workspaceStore.openStartPage();
 		appStore.workspaceMode = "half";
 		const { container } = render(<App />);
 		const layout = container.querySelector(".app-layout")!;
@@ -351,6 +360,7 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		try {
 			vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
 			vi.stubGlobal("innerWidth", 1200);
+			workspaceStore.openStartPage();
 			appStore.workspaceMode = "half";
 			render(<App />);
 			for (const [width, mode, previewWidth] of [
@@ -373,6 +383,7 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		vi.useFakeTimers();
 		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
 		vi.stubGlobal("innerWidth", 1200);
+		workspaceStore.openStartPage();
 		appStore.workspaceMode = "half";
 		const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
 		try {

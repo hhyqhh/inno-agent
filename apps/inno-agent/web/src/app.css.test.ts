@@ -216,3 +216,24 @@ describe("office preview scrollbar alignment", () => {
 		expect(css).toMatch(/\.inno-ooxml-host > div > div::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--inno-scrollbar-thumb\)/);
 	});
 });
+
+describe("agent trace timeline row alignment and height stability", () => {
+	it("flex-centers streaming summaries, preserves tail scroll width, and locks integer single-line row heights", async () => {
+		const css = await readAppCss();
+		const rollRule = css.match(/\.inno-trace-roll,\s*\.inno-trace-roll-static\s*\{([^}]*)\}/)?.[1] ?? "";
+		const streamingLineRule = css.match(/\.inno-trace-streaming-line\s*\{([^}]*)\}/)?.[1] ?? "";
+		const streamingRollRule = css.match(/\.inno-trace-streaming-line > :is\(\.inno-trace-roll,\s*\.inno-trace-roll-static\)\s*\{([^}]*)\}/)?.[1] ?? "";
+		const rowToggleRule = css.match(/\.inno-trace-row-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		expect(rollRule).not.toContain("vertical-align: middle");
+		expect(rollRule).toContain("height: var(--inno-trace-row-line-height, 20px)");
+		expect(streamingLineRule).toContain("display: flex");
+		expect(streamingLineRule).toContain("align-items: center");
+		expect(streamingLineRule).toContain("height: var(--inno-trace-row-line-height, 20px)");
+		expect(streamingRollRule).toContain("flex: 0 0 auto");
+		expect(streamingRollRule).toContain("max-width: none");
+		expect(rowToggleRule).toContain("height: calc(var(--inno-trace-row-line-height, 20px) + 6px)");
+		expect(rowToggleRule).toContain("line-height: var(--inno-trace-row-line-height, 20px)");
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-timeline\s*\{[^}]*--inno-trace-row-line-height:\s*18px/);
+	});
+});

@@ -203,7 +203,9 @@
 }
 
 .inno-ui-menu-item.is-danger,
-.inno-ui-menu-item[data-tone="danger"] {
+.inno-ui-menu-item[data-tone="danger"],
+.inno-ui-menu-item.is-danger .inno-ui-menu-item-icon,
+.inno-ui-menu-item[data-tone="danger"] .inno-ui-menu-item-icon {
 	color: var(--inno-danger);
 }
 

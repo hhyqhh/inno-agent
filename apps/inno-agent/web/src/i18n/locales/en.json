@@ -2431,7 +2431,7 @@
 		}
 	},
 	"files": {
-		"searchFiles": "Search files",
+		"searchFiles": "Search files…",
 		"noResults": "No matching files",
 		"fileCount_one": "{{count}} file",
 		"fileCount_other": "{{count}} files",
@@ -2453,6 +2453,9 @@
 		"confirmDelete": "Delete?",
 		"multiSelect": "Select multiple files",
 		"exitMultiSelect": "Exit multi-select",
+		"selectAll": "Select all",
+		"deselectAll": "Deselect all",
+		"selectedShort": "{{count}} selected",
 		"selectedCount": "Selected {{count}} files",
 		"selectedItemsCount": "{{count}} items",
 		"selected": "Selected",

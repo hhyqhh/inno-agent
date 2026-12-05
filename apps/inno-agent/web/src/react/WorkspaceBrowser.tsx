@@ -1,7 +1,7 @@
 import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { AlertTriangle, ArrowLeft, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, PanelLeftClose, Sparkles, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { AlertTriangle, AppWindow, ArrowLeft, RefreshCw, FileText, FileType, FilePlus, FolderPlus, Globe, File, FolderOpen, Folder, Pencil, Save, PanelLeftClose, Sparkles, Presentation, FileSpreadsheet, Check, Download, ListChecks, Trash2, Search, ChevronRight, X } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
@@ -503,21 +503,30 @@ function Node({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
 				rowRef.current?.dispatchEvent(new CustomEvent("workspace-ctx", { detail: { x, y, node: node.data }, bubbles: true }));
 			})}
 		>
-			{multiSelect.enabled && !isDir ? (
+			{isSidebar ? (
+				// Share one fixed 15px leading slot between folder chevrons and
+				// file checkboxes so toggling multi-select never shifts file icons
+				// or filenames horizontally relative to sibling folders.
+				<span className="inno-sidebar-file-leading" aria-hidden={isDir || !multiSelect.enabled ? "true" : undefined}>
+					{isDir ? (
+						<ChevronRight size={12} className={`inno-sidebar-file-chevron${node.isOpen ? " is-open" : ""}`} aria-hidden="true" />
+					) : multiSelect.enabled ? (
+						<span
+							className="inno-ui-checkbox pointer-events-none"
+							role="checkbox"
+							aria-checked={selected}
+							aria-label={node.data.name}
+						/>
+					) : null}
+				</span>
+			) : multiSelect.enabled && !isDir ? (
 				<span
-					className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-						selected
-							? "border-[var(--inno-accent)] bg-[var(--inno-accent)] text-[var(--inno-primary-fg)]"
-							: "border-[var(--inno-border)] bg-[var(--inno-surface)]"
-					}`}
+					className="inno-ui-checkbox pointer-events-none"
 					role="checkbox"
 					aria-checked={selected}
 					aria-label={node.data.name}
-				>
-					{selected ? <Check size={11} strokeWidth={3} /> : null}
-				</span>
+				/>
 			) : null}
-			{isSidebar ? <ChevronRight size={12} className={`inno-sidebar-file-chevron${isDir ? "" : " is-file"}${node.isOpen ? " is-open" : ""}`} aria-hidden="true" /> : null}
 			<span className="inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]">
 				{nodeIcon(node.data.name, isDir, node.isOpen)}
 			</span>
@@ -566,26 +575,26 @@ function WorkspaceContextMenu({ state, onClose, treeRef, onOpenFile }: { state: 
 	const { t } = useTranslation();
 	const workspaceId = state.workspaceId ?? undefined;
 	const fileActions: ContextMenuItem[] = state.isDir ? [] : [
-		{ label: t("preview.openInPreview", "在文件预览中打开"), onSelect: () => onOpenFile(state.nodePath, state.workspaceId) },
-		{ label: t("preview.downloadCopy", "下载副本"), onSelect: () => triggerDownload(workspaceFileUrl(state.nodePath, workspaceId, true)) },
+		{ icon: <AppWindow size={14} />, label: t("preview.openInPreview", "在文件预览中打开"), onSelect: () => onOpenFile(state.nodePath, state.workspaceId) },
+		{ icon: <Download size={14} />, label: t("preview.downloadCopy", "下载副本"), onSelect: () => triggerDownload(workspaceFileUrl(state.nodePath, workspaceId, true)) },
 	];
 	const items: ContextMenuItem[] = state.isRoot
 		? [
-			{ label: t("files.newFile", "New File"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "leaf" }); } },
-			{ label: t("files.newFolder", "New Folder"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "internal" }); } },
-			{ label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl("", workspaceId)); } },
+			{ icon: <FilePlus size={14} />, label: t("files.newFile", "New File"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "leaf" }); } },
+			{ icon: <FolderPlus size={14} />, label: t("files.newFolder", "New Folder"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "internal" }); } },
+			{ icon: <Download size={14} />, separatorBefore: true, label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl("", workspaceId)); } },
 		]
 		: !treeRef.current ? fileActions : [
 			...fileActions,
-			{ label: t("files.rename", "Rename"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.edit(); } },
-			...(state.isDir
-				? [{ label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl(state.nodePath, workspaceId)); } }]
-				: []),
-			{ label: t("files.delete", "Delete"), danger: true, onSelect: () => { const n = treeRef.current?.get(state.nodePath); if (n) treeRef.current?.delete(n.id); } },
 			...(state.isDir ? [
-				{ label: t("files.newFileHere", "New File Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "leaf" }); } },
-				{ label: t("files.newFolderHere", "New Folder Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "internal" }); } },
+				{ icon: <FilePlus size={14} />, label: t("files.newFileHere", "New File Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "leaf" }); } },
+				{ icon: <FolderPlus size={14} />, label: t("files.newFolderHere", "New Folder Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "internal" }); } },
 			] : []),
+			{ icon: <Pencil size={14} />, label: t("files.rename", "Rename"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.edit(); } },
+			...(state.isDir
+				? [{ icon: <Download size={14} />, label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl(state.nodePath, workspaceId)); } }]
+				: []),
+			{ icon: <Trash2 size={14} />, separatorBefore: true, label: t("files.delete", "Delete"), danger: true, onSelect: () => { const n = treeRef.current?.get(state.nodePath); if (n) treeRef.current?.delete(n.id); } },
 		];
 
 	return <ContextMenu x={state.x} y={state.y} items={items} onClose={onClose} />;
@@ -1140,6 +1149,26 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		setSelectedFileIds((current) => current.includes(path) ? current : [...current, path]);
 	}, []);
 
+	const selectableFiles = showFlatList ? filteredFiles : allFiles;
+	const selectablePaths = useMemo(() => selectableFiles.map((file) => file.path), [selectableFiles]);
+	const selectedSelectableCount = useMemo(
+		() => selectablePaths.reduce((count, path) => count + (selectedFileIdSet.has(path) ? 1 : 0), 0),
+		[selectablePaths, selectedFileIdSet],
+	);
+	const allSelectableSelected = selectablePaths.length > 0 && selectedSelectableCount === selectablePaths.length;
+
+	const toggleSelectAllFiles = useCallback(() => {
+		if (selectablePaths.length === 0) return;
+		const selectableSet = new Set(selectablePaths);
+		setSelectedFileIds((current) => {
+			const everySelected = selectablePaths.every((path) => current.includes(path));
+			if (everySelected) return current.filter((id) => !selectableSet.has(id));
+			const merged = new Set(current);
+			for (const path of selectablePaths) merged.add(path);
+			return Array.from(merged);
+		});
+	}, [selectablePaths]);
+
 	const treeNodeContext = useMemo<WorkspaceTreeNodeContextValue>(() => ({
 		isSidebar,
 		onPreviewFile: onPreviewFile ? openTreePreview : undefined,
@@ -1254,6 +1283,27 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 	/* --- Toolbar button helpers --- */
 	const busy = state.isMutating || state.isLoadingTree;
+	const treeToolbarActions = (
+		<>
+			<IconButton
+				variant="ghost"
+				size="xs"
+				disabled={busy}
+				title={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
+				aria-label={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
+				aria-pressed={multiSelectMode}
+				onClick={toggleMultiSelectMode}
+			>
+				<ListChecks size={14} />
+			</IconButton>
+			<IconButton size="xs" disabled={busy} aria-label={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} title={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} onClick={() => skillUploadRef.current?.click()}>
+				<Sparkles size={14} />
+			</IconButton>
+			<IconButton size="xs" disabled={busy} aria-label={t("preview.refresh", "Refresh")} title={t("preview.refresh", "Refresh")} onClick={() => void workspaceStore.loadTree()}>
+				<RefreshCw size={14} className={state.isLoadingTree ? "animate-spin" : undefined} />
+			</IconButton>
+		</>
+	);
 
 	return (
 		<div ref={rootRef} className={isSidebar ? "inno-workspace-browser inno-workspace-browser--sidebar" : isPreview ? "inno-workspace-browser inno-workspace-browser--single-pane relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-transparent" : `inno-workspace-browser relative grid h-full min-h-0 gap-3 bg-transparent p-3 transition-[grid-template-columns] duration-200 motion-reduce:transition-none max-md:grid-cols-[minmax(0,1fr)] ${compactTree ? "grid-cols-[minmax(0,1fr)]" : sidebarOpen ? "grid-cols-[260px_minmax(150px,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]"}`}>
@@ -1261,19 +1311,36 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			{!isPreview ? <aside
 				className={isSidebar ? "inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden" : `inno-workspace-card inno-workspace-pane inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden rounded-xl transition-opacity duration-200 ${compactTree ? "absolute inset-3 z-20 bg-[var(--inno-surface)]" : "max-md:absolute max-md:inset-3 max-md:z-20 max-md:bg-[var(--inno-surface)]"} ${isDragOver ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : ""} ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}
 				inert={isSidebar ? undefined : !sidebarOpen}
+				onKeyDown={(event) => {
+					if (
+						event.key === "Escape"
+						&& multiSelectMode
+						&& !event.defaultPrevented
+						&& !ctxMenu
+						&& !deleteConfirm
+						&& !(event.target instanceof HTMLInputElement)
+					) {
+						event.preventDefault();
+						event.stopPropagation();
+						toggleMultiSelectMode();
+					}
+				}}
 				onDragOver={handleDragOver}
 				onDragLeave={handleDragLeave}
 				onDropCapture={handleDrop}
 			>
 				{isSidebar ? (
 					<div className="inno-sidebar-header px-3 pb-1 pt-2.5">
-						{/* Match the Inno Agent header's 28px action row; a bare 24px title sits 2px too high. */}
-						<div className="flex min-h-7 items-center">
-							<h1 className="truncate text-base font-semibold tracking-tight text-[var(--inno-text)]">{t("nav.files")}</h1>
+						{/* Match the Inno Agent header's 28px action row. */}
+						<div className="flex min-h-7 items-center justify-between gap-2">
+							<h1 className="min-w-0 truncate text-base font-semibold tracking-tight text-[var(--inno-text)]">{t("nav.files")}</h1>
+							<div className="flex shrink-0 items-center gap-1">
+								{treeToolbarActions}
+							</div>
 						</div>
 					</div>
 				) : null}
-				{/* Toolbar */}
+				{/* Workspace name row (sidebar) / Tree toolbar (split/compact pane) */}
 				<div className="inno-workspace-subheader inno-workspace-tree-toolbar flex h-10 items-center gap-1 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5">
 					{!isSidebar ? <IconButton
 						size="xs"
@@ -1284,51 +1351,59 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 					><PanelLeftClose size={16} /></IconButton> : null}
 					<div className="min-w-0 flex-1">
 						<Tooltip label={activeWorkspaceName || t("workspace.title")} tier="passive" onlyWhenTruncated>
-							<span className="flex max-w-[220px] items-center gap-1.5 truncate px-1 text-xs font-medium text-[var(--inno-text)]">
+							<span className={`flex min-w-0 items-center gap-1.5 text-xs font-medium ${isSidebar ? "text-[var(--inno-text-muted)]" : "max-w-[220px] px-1 text-[var(--inno-text)]"}`}>
 								<FolderOpen size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-								{activeWorkspaceName || t("workspace.title")}
+								<span className="inno-file-name-stem min-w-0 truncate">{activeWorkspaceName || t("workspace.title")}</span>
 							</span>
 						</Tooltip>
 					</div>
-				<IconButton
-					variant="ghost"
-					size="xs"
-					className="inno-workspace-selection-action"
-					disabled={busy}
-					title={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
-					aria-label={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
-					aria-pressed={multiSelectMode}
-					onClick={toggleMultiSelectMode}
-				>
-					<ListChecks size={14} />
-				</IconButton>
-				<IconButton size="xs" disabled={busy} aria-label={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} title={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} onClick={() => skillUploadRef.current?.click()}>
-					<Sparkles size={14} />
-				</IconButton>
-				<IconButton size="xs" disabled={busy} aria-label={t("preview.refresh", "Refresh")} title={t("preview.refresh", "Refresh")} onClick={() => void workspaceStore.loadTree()}>
-					<RefreshCw size={14} />
-				</IconButton>
+					{!isSidebar ? treeToolbarActions : null}
 					<input ref={skillUploadRef} type="file" multiple accept=".zip,application/zip,.md,text/markdown" className="hidden" onChange={handleSkillUploadChange} />
 				</div>
 
 				{isSidebar ? (
 					<div className="inno-sidebar-file-search relative">
 						<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
-						<Input size="sm" hasLeadingAdornment value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} aria-label={t("files.searchFiles")} placeholder={t("files.searchFiles")} />
+						<Input
+							size="sm"
+							hasLeadingAdornment
+							hasTrailingAdornment={Boolean(searchQuery)}
+							className="rounded-full bg-[var(--inno-surface)] text-xs"
+							value={searchQuery}
+							onChange={(event) => setSearchQuery(event.target.value)}
+							aria-label={t("files.searchFiles")}
+							placeholder={t("files.searchFiles")}
+						/>
+						{searchQuery ? (
+							<IconButton
+								size="compact"
+								shape="pill"
+								className="absolute right-1.5 top-1/2 -translate-y-1/2"
+								title={t("common.clear", "清空")}
+								aria-label={t("common.clear", "清空")}
+								onClick={() => setSearchQuery("")}
+							>
+								<X size={12} />
+							</IconButton>
+						) : null}
 					</div>
 				) : null}
 
-				{/* Type filter tabs (design mockup ap-tabs). */}
-				<div className="inno-workspace-filter-bar flex shrink-0 flex-wrap gap-1.5 border-b border-[var(--inno-border)] px-2.5 py-2">
+				{/* Lightweight type filter pills aligned with NotebookSidebar (secondary active, ghost idle). */}
+				<div className="inno-workspace-filter-bar flex shrink-0 flex-wrap gap-1 border-b border-[var(--inno-border)] px-2.5 py-2">
 					{FILTER_ORDER.map((filter) => {
 						const active = typeFilter === filter;
 						return (
 							<Button
 								key={filter}
-								variant={active ? "primary" : "secondary"}
-								size="xs"
+								variant={active ? "secondary" : "ghost"}
+								size="compact"
 								shape="pill"
-								className="inno-filter-button"
+								className={`inno-filter-button h-6 shrink-0 !px-2.5 text-xs ${
+									active
+										? "!font-semibold text-[var(--inno-text)]"
+										: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+								}`}
 								aria-pressed={active}
 								onClick={() => setTypeFilter(filter)}
 							>
@@ -1340,26 +1415,6 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 				{uploadError ? <div className="border-b border-[var(--inno-border)] bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]" role="alert">{uploadError}</div> : null}
 
-				{multiSelectMode ? (
-					<div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-accent-soft)] px-2">
-						<span className="min-w-0 flex-1 truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-accent)]">
-							{selectedFileIds.length
-								? t("files.selectedCount", "Selected {{count}} files", { count: selectedFileIds.length })
-								: t("files.fileSelectionOnly", "Select files (folders cannot be selected)")}
-						</span>
-						<Button
-							variant="danger"
-							size="xs"
-							disabled={selectedFileIds.length === 0 || busy}
-							title={t("files.deleteSelected", "Delete selected files")}
-							onClick={() => setDeleteConfirm({ ids: selectedFileIds })}
-						>
-							<Trash2 size={12} />
-							{t("common.delete", "Delete")}
-						</Button>
-					</div>
-				) : null}
-
 				{/* Tree (unfiltered) or flat type-filtered file list */}
 				{showFlatList ? (
 					<div className={`workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5${isSidebar ? " inno-scroll-bottom-fade" : ""}`}>
@@ -1368,7 +1423,10 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 						) : (
 							filteredFiles.map((node) => {
 								const tone = artifactToneForName(node.name);
-							const selected = !isSidebar && state.fileWorkspaceId === state.activeWorkspaceId && state.currentFilePath === node.path;
+								const checked = multiSelectMode && selectedFileIdSet.has(node.path);
+								const selected = multiSelectMode
+									? checked
+									: (!isSidebar && state.fileWorkspaceId === state.activeWorkspaceId && state.currentFilePath === node.path);
 								return (
 									<Button
 										variant="ghost"
@@ -1377,17 +1435,31 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 										type="button"
 										data-ws-path={node.path}
 										aria-pressed={selected}
-										onClick={() => openArtifactFile(node.path)}
+										onClick={() => {
+											if (multiSelectMode) toggleSelectedFile(node.path);
+											else openArtifactFile(node.path);
+										}}
 										onKeyDown={(event) => openFileMenuWithKeyboard(event, node.path)}
 										onContextMenu={(event) => {
 											event.preventDefault();
+											if (multiSelectMode && !checked) addSelectedFile(node.path);
 											setCtxMenu({ x: event.clientX, y: event.clientY, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false });
 										}}
-										{...getLongPressHandlers((x, y) => setCtxMenu({ x, y, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false }))}
+										{...getLongPressHandlers((x, y) => {
+											if (multiSelectMode && !checked) addSelectedFile(node.path);
+											setCtxMenu({ x, y, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false });
+										})}
 										className={isSidebar ? "inno-sidebar-file-result" : `flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
 											selected ? "bg-[var(--inno-accent-soft)]" : "hover:bg-[var(--inno-surface-muted)]"
 										}`}
 									>
+										{multiSelectMode ? (
+											<span
+												className="inno-ui-checkbox pointer-events-none"
+												aria-checked={checked}
+												aria-hidden="true"
+											/>
+										) : null}
 										<span className="inno-workspace-file-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={isSidebar ? undefined : { background: tone.bg, color: tone.fg }}>
 											{artifactIcon(node.name)}
 										</span>
@@ -1455,10 +1527,60 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				</div>
 				)}
 
-				{isSidebar ? (
+				{isSidebar || multiSelectMode ? (
 					<div className="inno-sidebar-files-footer text-xs">
-						<Folder size={14} aria-hidden="true" />
-						<span>{t("files.fileCount", { count: showFlatList ? filteredFiles.length : allFiles.length })}</span>
+						{multiSelectMode ? (
+							<>
+								<button
+									type="button"
+									disabled={selectablePaths.length === 0 || busy}
+									aria-label={allSelectableSelected ? t("files.deselectAll", "Deselect all") : t("files.selectAll", "Select all")}
+									onClick={toggleSelectAllFiles}
+									className="inno-sidebar-files-select-all flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+								>
+									<span
+										className="inno-ui-checkbox pointer-events-none"
+										aria-checked={allSelectableSelected ? "true" : selectedSelectableCount > 0 ? "mixed" : "false"}
+										aria-hidden="true"
+									/>
+									<span className={`truncate ${selectedFileIds.length > 0 ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}>
+										{selectedFileIds.length > 0
+											? t("files.selectedShort", "{{count}} selected", { count: selectedFileIds.length })
+											: t("files.selectAll", "Select all")}
+									</span>
+								</button>
+								<div className="flex shrink-0 items-center gap-1">
+									{selectedFileIds.length > 0 ? (
+										<Button
+											variant="danger"
+											size="compact"
+											shape="pill"
+											className="h-6 shrink-0 !px-2.5 text-xs"
+											disabled={busy}
+											title={t("files.deleteSelected", "Delete selected files")}
+											onClick={() => setDeleteConfirm({ ids: selectedFileIds })}
+										>
+											<Trash2 size={12} />
+											<span>{t("common.delete", "Delete")}</span>
+										</Button>
+									) : null}
+									<Button
+										variant="ghost"
+										size="compact"
+										shape="pill"
+										className="h-6 shrink-0 !px-2 text-xs"
+										onClick={toggleMultiSelectMode}
+									>
+										{t("common.cancel", "Cancel")}
+									</Button>
+								</div>
+							</>
+						) : (
+							<>
+								<Folder size={14} aria-hidden="true" />
+								<span>{t("files.fileCount", { count: showFlatList ? filteredFiles.length : allFiles.length })}</span>
+							</>
+						)}
 					</div>
 				) : null}
 

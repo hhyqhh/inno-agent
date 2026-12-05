@@ -276,12 +276,85 @@ describe("Sidebar workspace browser", () => {
 		expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "inno-smart-dragend" }));
 	});
 
-	it("opens only one context menu when sidebar and right-panel browsers coexist", () => {
-		const { container } = render(<InnoDndProvider><Browser /><Browser variant="workspace" /></InnoDndProvider>);
+	it("opens only one context menu when sidebar and right-panel browsers coexist and portals the anchor to body", () => {
+		const { container } = render(
+			<InnoDndProvider>
+				<div className="inno-desktop-sidebar-panel">
+					<Browser />
+				</div>
+				<Browser variant="workspace" />
+			</InnoDndProvider>,
+		);
 		const row = container.querySelector('[data-ws-path="report.md"]')!;
-		fireEvent.contextMenu(row, { clientX: 100, clientY: 120 });
+		fireEvent.contextMenu(row, { clientX: 124, clientY: 186 });
 		expect(screen.getAllByRole("menu")).toHaveLength(1);
 		expect(screen.getAllByRole("menuitem", { name: "Rename" })).toHaveLength(1);
+		// Regression: .inno-desktop-sidebar-panel uses `contain: layout`, so an
+		// in-place fixed anchor was offset by the sidebar's viewport origin.
+		expect(container.querySelector(".inno-context-menu-anchor")).toBeNull();
+		const anchor = document.body.querySelector<HTMLElement>(":scope > .inno-context-menu-anchor");
+		expect(anchor).toBeTruthy();
+		expect(anchor?.style.left).toBe("124px");
+		expect(anchor?.style.top).toBe("186px");
+		const menu = screen.getByRole("menu");
+		expect(menu.querySelectorAll(".inno-ui-menu-item-icon").length).toBeGreaterThanOrEqual(4);
+		expect(menu.querySelector(".inno-ui-menu-separator")).toBeTruthy();
+	});
+
+	it("places sidebar actions in the title row, uses lightweight filter pills, and keeps file rows aligned in multi-select", () => {
+		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const header = container.querySelector<HTMLElement>(".inno-sidebar-header")!;
+		const subheader = container.querySelector<HTMLElement>(".inno-workspace-tree-toolbar")!;
+		expect(within(header).getByRole("button", { name: "Select multiple files" })).toBeTruthy();
+		expect(within(header).getByRole("button", { name: "Refresh" })).toBeTruthy();
+		expect(subheader.querySelectorAll("button")).toHaveLength(0);
+
+		const allFilter = screen.getByRole("button", { name: "workspace.filters.all" });
+		const imagesFilter = screen.getByRole("button", { name: "workspace.filters.images" });
+		expect(allFilter.classList.contains("inno-secondary-button")).toBe(true);
+		expect(allFilter.classList.contains("inno-primary-button")).toBe(false);
+		expect(imagesFilter.classList.contains("inno-ghost-button")).toBe(true);
+
+		const searchInput = screen.getByRole("textbox", { name: "files.searchFiles" }) as HTMLInputElement;
+		fireEvent.change(searchInput, { target: { value: "report" } });
+		fireEvent.click(screen.getByRole("button", { name: "清空" }));
+		expect(searchInput.value).toBe("");
+
+		const fileRowBefore = container.querySelector<HTMLElement>('[data-ws-path="report.md"]')!;
+		const dirRowBefore = container.querySelector<HTMLElement>('[data-ws-path="docs"]')!;
+		expect(fileRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
+		expect(dirRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
+
+		fireEvent.click(within(header).getByRole("button", { name: "Select multiple files" }));
+		const fileRowAfter = container.querySelector<HTMLElement>('[data-ws-path="report.md"]')!;
+		const dirRowAfter = container.querySelector<HTMLElement>('[data-ws-path="docs"]')!;
+		// Regression: entering multi-select must reuse the single leading slot
+		// instead of stacking a checkbox in front of an invisible chevron spacer.
+		expect(fileRowAfter.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
+		expect(fileRowAfter.querySelector(".inno-sidebar-file-chevron")).toBeNull();
+		expect(dirRowAfter.querySelector(".inno-sidebar-file-leading .inno-sidebar-file-chevron")).toBeTruthy();
+
+		const checkbox = within(fileRowAfter).getByRole("checkbox", { name: "report.md" });
+		expect(checkbox.getAttribute("aria-checked")).toBe("false");
+		const footer = container.querySelector<HTMLElement>(".inno-sidebar-files-footer")!;
+		expect(within(footer).getByRole("button", { name: "Select all" })).toBeTruthy();
+		expect(within(footer).getByRole("button", { name: "Cancel" })).toBeTruthy();
+		expect(within(footer).queryByRole("button", { name: "Delete" })).toBeNull();
+
+		fireEvent.click(fileRowAfter);
+		expect(checkbox.getAttribute("aria-checked")).toBe("true");
+		expect(footer.querySelector(".inno-ui-checkbox")?.getAttribute("aria-checked")).toBe("mixed");
+		const deleteBtn = within(footer).getByRole("button", { name: "Delete" });
+		expect(deleteBtn.classList.contains("inno-danger-button")).toBe(true);
+
+		fireEvent.click(within(footer).getByRole("button", { name: "Select all" }));
+		expect(footer.querySelector(".inno-ui-checkbox")?.getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(within(footer).getByRole("button", { name: "Deselect all" }));
+		expect(within(footer).queryByRole("button", { name: "Delete" })).toBeNull();
+
+		fireEvent.keyDown(fileRowAfter, { key: "Escape" });
+		expect(within(fileRowAfter).queryByRole("checkbox")).toBeNull();
+		expect(within(footer).getByText("files.fileCount")).toBeTruthy();
 	});
 
 	it("confirms file deletion through a dialog portaled to the body top layer", async () => {

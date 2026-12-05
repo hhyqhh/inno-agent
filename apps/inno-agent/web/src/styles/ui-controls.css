@@ -181,14 +181,24 @@
 	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
 }
 
-.inno-ui-checkbox:hover:not(:disabled):not(:checked) {
+.inno-ui-checkbox:hover:not(:disabled):not(:checked):not([aria-checked="true"]):not([aria-checked="mixed"]) {
 	border-color: var(--inno-text-subtle);
 }
 
-.inno-ui-checkbox:checked {
-	border-color: var(--inno-accent);
-	background-color: var(--inno-accent);
+.inno-ui-checkbox:checked,
+.inno-ui-checkbox[aria-checked="true"] {
+	border-color: var(--inno-switch-on, var(--inno-accent));
+	background-color: var(--inno-switch-on, var(--inno-accent));
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2 4.9 8.6 9.5 3.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
+}
+
+.inno-ui-checkbox[aria-checked="mixed"] {
+	border-color: var(--inno-switch-on, var(--inno-accent));
+	background-color: var(--inno-switch-on, var(--inno-accent));
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 6h6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
 	background-position: center;
 	background-repeat: no-repeat;
 	background-size: 11px 11px;

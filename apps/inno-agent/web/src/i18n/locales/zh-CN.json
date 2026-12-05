@@ -2431,7 +2431,7 @@
 		}
 	},
 	"files": {
-		"searchFiles": "搜索文件",
+		"searchFiles": "搜索文件…",
 		"noResults": "没有匹配的文件",
 		"fileCount": "{{count}} 个文件",
 		"previewTabs": "文件预览标签页",
@@ -2452,6 +2452,9 @@
 		"confirmDelete": "确认删除？",
 		"multiSelect": "多选文件",
 		"exitMultiSelect": "退出多选",
+		"selectAll": "全选",
+		"deselectAll": "取消全选",
+		"selectedShort": "已选 {{count}} 项",
 		"selectedCount": "已选择 {{count}} 个文件",
 		"selectedItemsCount": "{{count}} 个项目",
 		"selected": "已选中",

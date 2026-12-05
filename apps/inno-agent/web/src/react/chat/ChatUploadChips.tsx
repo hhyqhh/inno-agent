@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { PendingUpload } from "./composer-utils.js";
@@ -226,9 +225,8 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 					</span>
 				);
 			})}
-			{menu && activeUpload ? createPortal(
-				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />,
-				document.body,
+			{menu && activeUpload ? (
+				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
 			) : null}
 		</div>
 	);

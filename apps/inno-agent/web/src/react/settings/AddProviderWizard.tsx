@@ -430,7 +430,7 @@ function AddModelDialog({
 					</div>
 
 					{/* Scrollable borderless soft-tinted provider cards */}
-					<div className="inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-0.5">
+					<div className="inno-stable-scroll inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-0.5">
 						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 							{pickList.map((p) => {
 								const count = catalogForProvider(p.id).length;
@@ -473,7 +473,7 @@ function AddModelDialog({
 					</div>
 				</div>
 			) : (
-				<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+				<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5">
 					<div className="grid gap-5">
 						{/* Credentials & Connection card */}
 						<section className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
@@ -602,7 +602,7 @@ function AddModelDialog({
 
 							<div className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
 								{candidates.length > 0 ? (
-									<ul className="grid max-h-[260px] gap-2 overflow-y-auto pr-0.5">
+									<ul className="inno-stable-scroll grid max-h-[260px] gap-2 overflow-y-auto pr-0.5">
 										{visibleCandidates.map((m) => {
 											const added = !isEditMode && existingIds.has(m.id);
 											const checked = selected.has(m.id);

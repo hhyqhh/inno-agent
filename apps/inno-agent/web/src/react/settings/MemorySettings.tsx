@@ -143,7 +143,7 @@ function ContextManagementCard({ settings }: { settings: InnoSettings }) {
 						>
 							<SelectValue />
 						</SelectTrigger>
-						<SelectContent>
+						<SelectContent align="end">
 							{state.preset === "custom" ? (
 								<SelectOption value="custom" disabled label={t("settings.smartCompact.presets.custom")} />
 							) : null}

@@ -239,6 +239,7 @@ inno-app-shell {
 	min-height: 0;
 	flex: 1 1 auto;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 }
 
 /* The session/notebook list and main content share one rounded card. The navigation
@@ -2052,6 +2053,7 @@ inno-app-shell {
 .inno-workspace-vertical-list {
 	flex: 1 1 auto;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 	padding: 6px;
 	display: flex;
 	flex-direction: column;

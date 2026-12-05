@@ -213,7 +213,7 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 						>
 							<SelectValue />
 						</SelectTrigger>
-						<SelectContent>
+						<SelectContent align="end">
 							<SelectOption value={FOLLOW_CURRENT_VALUE} label={t("settings.literatureReview.followCurrent")} />
 							{!hasCurrentModelOption ? (
 								<SelectOption value={currentSelection} label={`${chatModel} · ${chatProvider}`} />

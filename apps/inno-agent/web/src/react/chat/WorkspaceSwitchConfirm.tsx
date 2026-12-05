@@ -216,7 +216,7 @@ export function WorkspaceSwitchConfirm({
 										<summary className="cursor-pointer text-[var(--inno-text-muted)] hover:text-[var(--inno-text)]">
 											{t("chat.workspaceSwitch.resultDetails", "查看具体路径")}
 										</summary>
-										<ul className="mt-2 max-h-44 space-y-1.5 overflow-y-auto">
+										<ul className="inno-stable-scroll mt-2 max-h-44 space-y-1.5 overflow-y-auto">
 											{result.files.map((file) => (
 												<li key={`${file.path}-${file.status}`} className="flex items-center gap-2">
 													<span className="shrink-0 text-[var(--inno-text-muted)]">{resultLabel(file.status, t)}</span>

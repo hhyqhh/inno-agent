@@ -54,7 +54,7 @@ function LanguageSelect() {
 			onValueChange={(value) => setLocale(value as "zh-CN" | "en")}
 		>
 			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.language")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectContent align="end">
 				<SelectOption value="zh-CN" label={t("settings.languageOptions.zh-CN")} />
 				<SelectOption value="en" label={t("settings.languageOptions.en")} />
 			</SelectContent>
@@ -82,7 +82,7 @@ function CloseBehaviorSelect() {
 			onValueChange={handleChange}
 		>
 			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.closeBehavior.title")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectContent align="end">
 				<SelectOption value="ask" label={t("settings.closeBehavior.options.ask")} />
 				<SelectOption value="hide" label={t("settings.closeBehavior.options.hide")} />
 				<SelectOption value="quit" label={t("settings.closeBehavior.options.quit")} />
@@ -111,7 +111,7 @@ function NarrowWindowPanelModeSelect() {
 			onValueChange={handleChange}
 		>
 			<SelectTrigger className="min-w-44 text-xs" aria-label={t("settings.narrowWindowPanelMode.title")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectContent align="end">
 				<SelectOption value="expand" label={t("settings.narrowWindowPanelMode.options.expand")} />
 				<SelectOption value="direct" label={t("settings.narrowWindowPanelMode.options.direct")} />
 			</SelectContent>
@@ -139,7 +139,7 @@ function UiScaleSelect() {
 			onValueChange={handleChange}
 		>
 			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.uiScale.title")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectContent align="end">
 				<SelectOption value="comfortable" label={t("settings.uiScale.options.comfortable")} />
 				<SelectOption value="compact" label={t("settings.uiScale.options.compact")} />
 			</SelectContent>
@@ -167,7 +167,7 @@ function TaskProcessDisplaySelect() {
 			onValueChange={handleChange}
 		>
 			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.taskProcessDisplay.title")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectContent align="end">
 				<SelectOption value="summary" label={t("settings.taskProcessDisplay.options.summary")} />
 				<SelectOption value="expanded" label={t("settings.taskProcessDisplay.options.expanded")} />
 			</SelectContent>

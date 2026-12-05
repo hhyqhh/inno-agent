@@ -626,7 +626,7 @@
 .inno-home-dialog-header { border-bottom: 1px solid var(--inno-border); }
 .inno-home-dialog-footer { border-top: 1px solid var(--inno-border); justify-content: flex-end; flex-wrap: wrap; }
 .inno-home-dialog-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.inno-home-dialog-body { display: grid; align-content: start; min-height: 0; gap: 16px; padding: 16px; overflow-y: auto; }
+.inno-home-dialog-body { display: grid; align-content: start; min-height: 0; gap: 16px; padding: 16px; overflow-y: auto; scrollbar-gutter: stable; }
 .inno-home-loading { min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
@@ -700,6 +700,7 @@
 	min-width: 0;
 	min-height: 0;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 }
 .inno-ws-dialog-body > * {
 	min-width: 0;
@@ -1020,6 +1021,7 @@
 	max-height: 264px;
 	overflow-y: auto;
 	overflow-x: hidden;
+	scrollbar-gutter: stable;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -1313,6 +1315,7 @@
 	gap: 12px;
 	scrollbar-width: thin;
 	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable;
 }
 .inno-home-picker-list::-webkit-scrollbar {
 	width: 8px;

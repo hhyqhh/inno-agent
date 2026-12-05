@@ -119,13 +119,13 @@ function FilePreview({ file, skillName, isLoading }: { file: WorkspaceFileDetail
 	if (file.kind === "markdown") {
 		const raw = file.content ?? "";
 		const displayContent = file.name.toLowerCase() === "skill.md" ? stripSkillFrontmatter(raw) : raw;
-		return <div className="h-full overflow-y-auto px-6 py-5"><markdown-artifact content={normalizeMarkdownMath(displayContent)} /></div>;
+		return <div className="inno-stable-scroll h-full overflow-y-auto px-6 py-5"><markdown-artifact content={normalizeMarkdownMath(displayContent)} /></div>;
 	}
 	if (file.kind === "html") return <SkillHtmlPreview file={file} />;
 	if (file.kind === "pdf") return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" src={file.url ?? skillRawUrl(skillName, file.path)} title={file.name} />;
 	if (file.kind === "image") {
 		return (
-			<div className="flex h-full items-center justify-center overflow-auto bg-[var(--inno-surface-muted)] p-4">
+			<div className="inno-centered-scroll flex h-full items-center justify-center overflow-auto bg-[var(--inno-surface-muted)] p-4">
 				<img className="max-h-full max-w-full object-contain" src={file.url ?? skillRawUrl(skillName, file.path)} alt={file.name} />
 			</div>
 		);
@@ -263,7 +263,7 @@ function SkillFilePane({ skillName, onToggleSidebar, sidebarOpen }: { skillName:
 					</Button>
 				)}
 			</div>
-			<div className="min-h-0 flex-1 overflow-auto">
+			<div className="inno-stable-scroll min-h-0 flex-1 overflow-auto">
 				{state.file ? <FilePreview file={state.file} skillName={skillName} isLoading={state.isLoadingFile} /> : (
 					<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.noPreview", "Nothing to preview")}</div>
 				)}

@@ -320,6 +320,7 @@ inno-workspace-panel textarea {
 /* Reserve scrollbar space on non-centered scroll panes so content width does
    not jump when a vertical scrollbar appears. */
 .workspace-scroll,
+.sidebar-scroll,
 .inno-stable-scroll {
 	scrollbar-width: thin;
 	scrollbar-color: var(--inno-scrollbar-thumb) transparent;

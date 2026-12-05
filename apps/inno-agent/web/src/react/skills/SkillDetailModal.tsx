@@ -139,7 +139,7 @@ export function SkillDetailModal({
 				</div>
 
 				{/* Body */}
-				<div className="flex-1 space-y-4 overflow-y-auto px-6 pb-2">
+				<div className="inno-stable-scroll flex-1 space-y-4 overflow-y-auto px-6 pb-2">
 					<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">
 						{friendlyDescription}
 					</p>
@@ -150,7 +150,7 @@ export function SkillDetailModal({
 						</div>
 					) : null}
 
-					<div className="max-h-[380px] overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
+					<div className="inno-stable-scroll max-h-[380px] overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
 						<div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
 							<span>{t("skills.fromSkillMd", "以下内容来自技能 SKILL.md 原文")}</span>
 							{skill && onOpenFiles ? (

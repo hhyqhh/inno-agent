@@ -1118,6 +1118,7 @@ dialog.inno-dialog:not(.inno-dialog--scoped):not(.inno-search-overlay)::backdrop
 	min-height: 0;
 	padding: 12px 24px 4px;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 }
 
 .inno-ws-switch-dialog__notice {

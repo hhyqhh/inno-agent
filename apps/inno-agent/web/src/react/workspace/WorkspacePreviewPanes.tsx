@@ -98,7 +98,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 	}
 	const [header, ...body] = rows;
 	return (
-		<div className="h-full overflow-auto bg-[var(--inno-surface)] p-3">
+		<div className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface)] p-3">
 			<table className="w-full border-collapse text-xs">
 				<thead className="sticky top-0 z-10">
 					<tr>
@@ -240,7 +240,7 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 	}
 	if (file.kind === "image") {
 		return (
-			<div className="flex h-full items-center justify-center overflow-auto bg-[var(--inno-surface-muted)] p-4">
+			<div className="inno-centered-scroll flex h-full items-center justify-center overflow-auto bg-[var(--inno-surface-muted)] p-4">
 				<img className="max-h-full max-w-full object-contain" src={file.url ?? ""} alt={file.name} />
 			</div>
 		);

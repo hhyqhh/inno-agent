@@ -71,6 +71,7 @@
   - `rounded-full`：仅用于标签、胶囊控件、搜索胶囊或圆形图标按钮。
   - 内嵌控件圆角必须小于或等于外层容器；不新增任意圆角值。
 - **阴影**：靠背景差与细边界建立基础层次；普通卡片不用明显阴影；菜单与对话框使用克制的统一浮层阴影。
+- **滚动条防抖动**：纵向可滚动区域禁止裸写 `overflow-y: auto` / `overflow-y-auto` 而不预留槽位——居中内容容器用 `.inno-centered-scroll`（`scrollbar-gutter: stable both-edges`），非居中列表、侧边栏与弹窗正文用 `.inno-stable-scroll` / `.workspace-scroll` / `.sidebar-scroll`（`scrollbar-gutter: stable`），防止滚动条出现时内容向左跳动。
 
 ---
 

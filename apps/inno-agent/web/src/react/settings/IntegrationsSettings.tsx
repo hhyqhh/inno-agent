@@ -519,7 +519,7 @@ function WebResearchSettings() {
 							onValueChange={(value) => { setProvider(value); setSaved(false); }}
 						>
 							<SelectTrigger className="min-w-44 text-xs" aria-label={t("settings.webResearch.defaultProvider", "默认搜索源")}><SelectValue /></SelectTrigger>
-							<SelectContent>
+							<SelectContent align="end">
 								<SelectOption value="auto" label={t("settings.webResearch.autoOption", "auto（自动选择）")} />
 								{data.providers.map((p) => (
 									<SelectOption

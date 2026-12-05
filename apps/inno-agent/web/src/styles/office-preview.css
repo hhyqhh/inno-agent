@@ -60,7 +60,7 @@
 .inno-pdf-preview .textLayer br::-moz-selection { background: transparent; }
 .inno-pdf-navigation { display: flex; flex-direction: column; flex-shrink: 0; width: 224px; min-height: 0; border-right: 1px solid var(--inno-border); background: var(--inno-surface); }
 .inno-pdf-navigation-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 8px; border-bottom: 1px solid var(--inno-border); }
-.inno-pdf-navigation-content { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.inno-pdf-navigation-content { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 8px; }
 .inno-pdf-navigation-content ul { list-style: none; margin: 0; padding: 0; }
 .inno-pdf-navigation-content .inno-pdf-outline-children { padding-left: 12px; }
 .inno-pdf-outline-row { display: flex; align-items: center; min-height: 32px; gap: 4px; }

@@ -164,7 +164,7 @@ export function FeaturePage({ page, isDesktopWindow = false }: { page: FeaturePa
 				<h1 className="text-[length:calc(var(--inno-ui-font-size)+1px)] font-medium text-[var(--inno-text)]">{t(isDesktopWindow && page === "learner" ? "profile.windowTitle" : PAGE_TITLE_KEYS[page])}</h1>
 			</header>
 			<div className="inno-feature-page-panel inno-desktop-panel-surface min-h-0 flex-1">
-				<div className="inno-feature-page-scroll h-full min-h-0 overflow-y-auto">
+				<div className="inno-feature-page-scroll inno-stable-scroll h-full min-h-0 overflow-y-auto">
 					<Suspense fallback={<PageSkeleton page={page} />}>
 						<PageContent page={page} />
 					</Suspense>

@@ -111,7 +111,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 
 			<div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] divide-x divide-[var(--inno-border)]">
 				{/* List */}
-				<div className="min-h-0 overflow-y-auto bg-[var(--inno-terminal-bg,var(--inno-workspace-bg))]">
+				<div className="inno-stable-scroll min-h-0 overflow-y-auto bg-[var(--inno-terminal-bg,var(--inno-workspace-bg))]">
 					{runs.length === 0 && !loading ? (
 						<div className="p-3 text-center text-xs text-[var(--inno-text-subtle)]">{t("terminal.runs.empty")}</div>
 					) : null}
@@ -162,7 +162,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 								</Button>
 								{archiveMsg ? <span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
 							</div>
-							<pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--inno-surface-muted)] p-3 font-mono text-[length:var(--inno-font-size-micro)] leading-snug text-[var(--inno-text)]">
+							<pre className="inno-stable-scroll min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--inno-surface-muted)] p-3 font-mono text-[length:var(--inno-font-size-micro)] leading-snug text-[var(--inno-text)]">
 								{detail.outputTail || t("terminal.runs.noOutput")}
 							</pre>
 						</>

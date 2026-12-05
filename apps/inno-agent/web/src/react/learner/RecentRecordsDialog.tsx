@@ -28,7 +28,7 @@ export function RecentRecordsDialog({
 					<X size={16} />
 				</IconButton>
 			</div>
-			<div className="max-h-[62vh] overflow-y-auto px-6 pb-5 pt-2">
+			<div className="inno-stable-scroll max-h-[62vh] overflow-y-auto px-6 pb-5 pt-2">
 				{records.length === 0 ? (
 					<p className="py-10 text-center text-sm text-[var(--inno-text-subtle)]">
 						{t("profile.recentRecordsDialog.empty", "暂无最近记录")}

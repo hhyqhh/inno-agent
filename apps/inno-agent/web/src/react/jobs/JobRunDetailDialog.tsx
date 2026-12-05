@@ -97,7 +97,7 @@ export function JobRunDetailDialog({ run, onClose }: JobRunDetailDialogProps) {
 				</div>
 
 				{/* Body */}
-				<div className="flex-1 space-y-4 overflow-y-auto px-6 py-3">
+				<div className="inno-stable-scroll flex-1 space-y-4 overflow-y-auto px-6 py-3">
 					{/* 元信息网格 */}
 					<div className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg bg-[var(--inno-surface-muted)] px-3.5 py-3 text-xs sm:grid-cols-3">
 						<div>

@@ -213,7 +213,8 @@ function FeishuChannel({ settings, state, onStateChange }: {
 				) : qrState === "scanning" ? (
 					<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.feishu.qrWaiting")}</div>
 				) : null}
-				{(!qrState || qrState === "confirmed" || qrState === "expired" || qrState === "denied") && (
+				{settings.channels?.feishu?.domain !== "lark" &&
+					(!qrState || qrState === "confirmed" || qrState === "expired" || qrState === "denied") && (
 					<QrActionButton label={t("settings.feishu.qrRegister")} onClick={startQrRegister} />
 				)}
 				{qrError && (

@@ -155,6 +155,18 @@ Both CLI and server resolve paths through `apps/inno-agent/src/runtime.ts`. Prec
 | `--workspace` | `INNO_WORKSPACE_DIR` | invocation CWD |
 | `--port` | `INNO_PORT` | `3000` |
 
+### International Lark
+
+Create a custom app in the international Lark Developer Console. In local configuration, set
+`channels.feishu.domain` to `"lark"`, set `channels.feishu.enabled` to `true`, and set
+`channels.feishu.allowedUserIds` to the permitted Lark user open IDs. Enter the app credentials
+in the usual `feishu` settings and restart the server after editing the configuration file.
+Feishu remains the default domain.
+
+Lark uses manual app setup and allowlisted one-to-one chats. To enable proactive sends, each
+recipient must first message the configured bot after it starts. This also applies after a
+restart or account change. Run Feishu and Lark in separate Inno data directories if you use both regions.
+
 ### Permissions & Sandbox
 
 Two independent guardrails control what the agent's tools can do. The **permission layer** (pi-permission-system, on by default) gates tool calls with allow/ask/deny rules — `ask` pops an approval card in the web UI (allow once / allow for session / deny). Three policy modes — `default` (asks on non-allowlisted bash), `auto` (approves bash), `yolo` (approves everything) — switchable from the shield button in the composer toolbar, persisted as `plugins.permissionSystem.mode`, effective immediately without restart. A hard-deny floor (destructive commands, `~/.ssh/*`, `*.env`, …) applies in every mode. The **sandbox layer** (pi-sandbox, opt-in via `--sandbox`) enforces filesystem/network limits at the OS level (sandbox-exec on macOS, bubblewrap on Linux) — a permission approval never overrides it. Full details and configuration: [docs/PERMISSIONS_AND_SANDBOX.md](./docs/PERMISSIONS_AND_SANDBOX.md).

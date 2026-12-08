@@ -66,7 +66,7 @@ export interface ChannelsSettingsPayload {
 		appSecret?: string;
 	};
 	channels?: {
-		feishu?: PersonalChannelConfig;
+		feishu?: PersonalChannelConfig & { domain?: "feishu" | "lark" };
 		qq?: PersonalBridgeChannelConfig;
 		wechat?: PersonalILinkChannelConfig | PersonalBridgeChannelConfig;
 	};
@@ -133,7 +133,7 @@ export interface InnoSettings {
 	server?: { port: number };
 	feishu?: { appId: string; appSecret: string }; // appSecret masked
 	channels?: {
-		feishu?: PersonalChannelConfig;
+		feishu?: PersonalChannelConfig & { domain?: "feishu" | "lark" };
 		qq?: PersonalBridgeChannelConfig;
 		wechat?: PersonalILinkChannelConfig | PersonalBridgeChannelConfig;
 		wecom?: { enabled: boolean };

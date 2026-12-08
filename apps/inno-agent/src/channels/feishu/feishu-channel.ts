@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
-import type { PersonalChannelConfig } from "../../config.js";
+import type { FeishuChannelConfig } from "../../config.js";
 import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
 import { logger } from "../../logger.js";
@@ -20,26 +20,34 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 	private downloadDir: string;
 	private personalOnly: boolean;
 	private allowedUserIds: Set<string> | null;
+	private readonly larkPushTargets: Set<string> | null;
 	private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(
 		feishuConfig: FeishuConfig,
 		dataDir?: string,
-		channelConfig?: PersonalChannelConfig,
+		channelConfig?: FeishuChannelConfig,
 	) {
-		this.api = new FeishuAPI(feishuConfig);
+		const configuredDomain = channelConfig?.domain;
+		if (configuredDomain !== undefined && configuredDomain !== "feishu" && configuredDomain !== "lark") {
+			throw new Error("Unsupported Feishu channel domain");
+		}
+		const isLark = configuredDomain === "lark";
+		const domain = isLark ? Lark.Domain.Lark : Lark.Domain.Feishu;
+		this.api = new FeishuAPI(feishuConfig, domain);
 		this.wsClient = new Lark.WSClient({
 			appId: feishuConfig.appId,
 			appSecret: feishuConfig.appSecret,
+			domain,
 			loggerLevel: Lark.LoggerLevel.info,
 		});
 		this.downloadDir = join(dataDir ?? "data", "downloads");
 		mkdirSync(this.downloadDir, { recursive: true });
 
-		this.personalOnly = channelConfig?.personalOnly ?? true;
-		this.allowedUserIds = channelConfig?.allowedUserIds?.length
-			? new Set(channelConfig.allowedUserIds)
-			: null;
+		this.personalOnly = isLark || (channelConfig?.personalOnly ?? true);
+		const allowedUserIds = channelConfig?.allowedUserIds ?? [];
+		this.allowedUserIds = isLark || allowedUserIds.length > 0 ? new Set(allowedUserIds) : null;
+		this.larkPushTargets = isLark ? new Set() : null;
 
 		this.cleanupTimer = setInterval(() => {
 			if (this.processedMessages.size > 1000) {
@@ -56,9 +64,9 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 		const eventDispatcher = new Lark.EventDispatcher({}).register({
 			"im.message.receive_v1": async (data) => {
 				const msg = await this.parseEvent(data);
-				if (msg && this.messageHandler) {
-					this.messageHandler(msg);
-				}
+				if (!msg) return;
+				if (msg.chatId) this.larkPushTargets?.add(msg.chatId);
+				this.messageHandler?.(msg);
 			},
 		});
 
@@ -77,6 +85,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			this.cleanupTimer = null;
 		}
 		this.processedMessages.clear();
+		this.larkPushTargets?.clear();
 		logger.info("[feishu] channel stopped");
 	}
 
@@ -86,6 +95,8 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 	 * message FROM Feishu before the agent can send TO Feishu.
 	 */
 	async discoverDefaultTarget(): Promise<PushTarget | null> {
+		// Lark recipients must be verified by an incoming allowlisted direct message.
+		if (this.larkPushTargets) return null;
 		try {
 			const resp = await this.api.client.im.v1.chat.list({
 				params: { page_size: 20 },
@@ -126,6 +137,8 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			if (this.processedMessages.has(messageId)) return null;
 			this.processedMessages.add(messageId);
 
+			if (this.larkPushTargets && (typeof chatId !== "string" || !chatId)) return null;
+
 			if (this.personalOnly && chatType !== "p2p") {
 				return null;
 			}
@@ -138,8 +151,8 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			const senderId = ((sender as Record<string, unknown>)?.sender_id as Record<string, unknown>)
 				?.open_id as string | undefined;
 
-			if (this.allowedUserIds && senderId && !this.allowedUserIds.has(senderId)) {
-				console.debug(`[feishu] ignoring message from non-allowed user: ${senderId}`);
+			if (this.allowedUserIds && (!senderId || !this.allowedUserIds.has(senderId))) {
+				logger.debug("[feishu] ignoring message from a non-allowlisted user");
 				return null;
 			}
 
@@ -277,11 +290,19 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 		await this.api.replyMessage(message.messageId, text);
 	}
 
+	private requireVerifiedPushTarget(chatId: string): void {
+		if (this.larkPushTargets && !this.larkPushTargets.has(chatId)) {
+			throw new Error("The Lark recipient must message this bot before it can send proactive messages.");
+		}
+	}
+
 	async push(target: PushTarget, text: string): Promise<void> {
+		this.requireVerifiedPushTarget(target.chatId);
 		await this.api.sendMessage(target.chatId, text);
 	}
 
 	async sendFile(target: PushTarget, filePath: string, fileName?: string): Promise<void> {
+		this.requireVerifiedPushTarget(target.chatId);
 		await this.api.sendFile(target.chatId, filePath, fileName);
 	}
 

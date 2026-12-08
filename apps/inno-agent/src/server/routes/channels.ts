@@ -133,6 +133,14 @@ export async function handleChannelsRoutes(
 		return true;
 	}
 
+	// Only the Feishu domain supports this QR device flow.
+	const isFeishuQrRoute = (method === "POST" && url === "/api/channels/feishu/qr-register")
+		|| (method === "GET" && url.startsWith("/api/channels/feishu/qr-status"));
+	if (isFeishuQrRoute && ctx.getConfig().channels?.feishu?.domain === "lark") {
+		json(res, 400, { error: "QR registration is only available for Feishu." });
+		return true;
+	}
+
 	// Feishu QR device-flow registration
 	if (method === "POST" && url === "/api/channels/feishu/qr-register") {
 		try {

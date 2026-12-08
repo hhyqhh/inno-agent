@@ -65,12 +65,12 @@ export class FeishuAPI {
 	readonly client: Lark.Client;
 	private static readonly MAX_SEGMENT_CHARS = 3500;
 
-	constructor(config: FeishuConfig) {
+	constructor(config: FeishuConfig, domain = Lark.Domain.Feishu) {
 		this.client = new Lark.Client({
 			appId: config.appId,
 			appSecret: config.appSecret,
 			appType: Lark.AppType.SelfBuild,
-			domain: Lark.Domain.Feishu,
+			domain,
 		});
 	}
 

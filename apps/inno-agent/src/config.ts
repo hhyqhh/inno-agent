@@ -215,6 +215,10 @@ export interface PersonalChannelConfig {
 	allowedUserIds?: string[];
 }
 
+export interface FeishuChannelConfig extends PersonalChannelConfig {
+	domain?: "feishu" | "lark";
+}
+
 export interface PersonalBridgeChannelConfig extends PersonalChannelConfig {
 	mode: "bridge";
 	sidecarBaseUrl: string;
@@ -253,7 +257,7 @@ export interface InnoConfig {
 		appSecret: string;
 	};
 	channels?: {
-		feishu?: PersonalChannelConfig;
+		feishu?: FeishuChannelConfig;
 		qq?: PersonalBridgeChannelConfig;
 		wechat?: PersonalBridgeChannelConfig | PersonalILinkChannelConfig;
 		wecom?: { enabled: boolean };

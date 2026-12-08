@@ -26,6 +26,7 @@
 	"channels": {
 		"feishu": {
 			"enabled": false,
+			"domain": "feishu",
 			"personalOnly": true,
 			"allowedUserIds": []
 		},

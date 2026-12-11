@@ -47,9 +47,9 @@ describe("AboutSettings", () => {
 		vi.spyOn(settingsApi, "checkAppVersion").mockResolvedValue({
 			status: "available",
 			currentVersion: "0.8.0",
-			latestVersion: "0.9.0",
+			latestVersion: "99.0.0",
 			hasUpdate: true,
-			releaseUrl: "https://github.com/hhyqhh/inno-agent/releases/tag/v0.9.0",
+			releaseUrl: "https://github.com/hhyqhh/inno-agent/releases/tag/v99.0.0",
 		});
 		settingsStore.settings = makeSettings(false);
 
@@ -57,10 +57,10 @@ describe("AboutSettings", () => {
 		fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
 
 		await waitFor(() => {
-			expect(screen.getByText("v0.9.0")).toBeTruthy();
+			expect(screen.getByText("v99.0.0")).toBeTruthy();
 		});
 		const link = screen.getByRole("link", { name: "前往下载" }) as HTMLAnchorElement;
-		expect(link.href).toBe("https://github.com/hhyqhh/inno-agent/releases/tag/v0.9.0");
+		expect(link.href).toBe("https://github.com/hhyqhh/inno-agent/releases/tag/v99.0.0");
 	});
 
 	it("disables update checks and persists preference when developer skip toggle is enabled", async () => {

@@ -37,6 +37,28 @@ export async function abortChat(sessionId: string, turnId: string): Promise<void
 }
 
 /**
+ * Inject a live steering instruction into the currently running turn without
+ * aborting it (backed by PI SDK's native `session.steer()`).
+ */
+export async function steerChat(
+	sessionId: string,
+	turnId: string,
+	prompt: string,
+	images?: InlineImage[],
+): Promise<{ ok: boolean; steered: boolean }> {
+	return apiFetch<{ ok: boolean; steered: boolean }>(
+		`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				prompt,
+				images: images?.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+			}),
+		},
+	);
+}
+
+/**
  * Reconnect to an in-progress session's event stream. Returns silently
  * if the session has no active stream (404).
  */

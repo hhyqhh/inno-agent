@@ -302,7 +302,7 @@ it("shows queued without a timer and starts the timer when processing begins", (
 		chatStore.setLoadingHistory(false);
 	});
 	expect(footer()?.textContent).toContain("处理中");
-	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1s");
+	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1秒");
 });
 
 it.each([false, true])("shows streaming text with animation only on a new turn (resumed: %s)", (resumed) => {

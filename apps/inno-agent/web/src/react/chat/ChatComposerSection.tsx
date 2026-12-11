@@ -34,6 +34,7 @@ import { isLiveLayoutResizing, useStoreSnapshot } from "../hooks.js";
 import { promptConfirm, pushNotice } from "../ui/index.js";
 import { parseAgentCommandMessage } from "./agent-command-message.js";
 import { ChatComposer } from "./ChatComposer.js";
+import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
 import { ChatUploadChips } from "./ChatUploadChips.js";
 import {
 	buildContextMentionEntries,
@@ -673,15 +674,92 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			engineRef.current?.syncNow();
 		}, [smartSettings]);
 
+		const followUpItems = useStoreSnapshot(chatStore, () => chatStore.getFollowUps(currentSessionId));
+		const followUpPaused = useStoreSnapshot(chatStore, () => chatStore.isFollowUpPaused(currentSessionId));
+
+		const clearComposerInput = useCallback(() => {
+			runtime.draftRef.current = "";
+			runtime.pasteBlocks = [];
+			runtime.draftResetEpoch += 1;
+			notifyRuntime(runtime);
+			if (inputRef.current) inputRef.current.value = "";
+			// Sync and clear SmartInput mirror/slots so residual mirror text never
+			// overlaps the empty textarea placeholder.
+			engineRef.current?.postSendCleanup();
+			engineRef.current?.syncNow();
+			setInlineImages([]);
+			resizeInput();
+		}, [engineRef, resizeInput, runtime]);
+
+		const handleEditFollowUp = useCallback((id: string) => {
+			if (!currentSessionId) return;
+			const item = chatStore.popFollowUpForEdit(currentSessionId, id);
+			if (!item) return;
+			runtime.draftRef.current = item.prompt;
+			runtime.draftResetEpoch += 1;
+			if (inputRef.current) {
+				inputRef.current.value = item.prompt;
+				inputRef.current.focus({ preventScroll: true });
+			}
+			notifyRuntime(runtime);
+			engineRef.current?.syncNow();
+			resizeInput();
+		}, [currentSessionId, engineRef, resizeInput, runtime]);
+
+		const handleRemoveFollowUp = useCallback((id: string) => {
+			if (!currentSessionId) return;
+			chatStore.removeFollowUp(currentSessionId, id);
+		}, [currentSessionId]);
+
+		const handleResumeFollowUps = useCallback(() => {
+			if (!currentSessionId) return;
+			chatStore.resumeFollowUps(currentSessionId);
+		}, [currentSessionId]);
+
+		const handleClearFollowUps = useCallback(() => {
+			if (!currentSessionId) return;
+			chatStore.clearFollowUps(currentSessionId);
+		}, [currentSessionId]);
+
+		const handleSteerFollowUp = useCallback((id: string) => {
+			if (!currentSessionId) return;
+			void chatStore.steerFollowUp(currentSessionId, id).then((ok) => {
+				if (ok) showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
+				else showSmartToast(t("chat.followUp.steerFailed", "当前回复已结束或暂不可插话，已保留在队列中"), true);
+			});
+		}, [currentSessionId, showSmartToast, t]);
+
+		const handleSteerFromComposer = useCallback(() => {
+			if (!chatIsSending || isWelcome || !currentSessionId || isUploading) return;
+			const engine = engineRef.current;
+			const outgoing = engine ? engine.buildOutgoing() : null;
+			const rawValue = outgoing ? outgoing.visibleText : inputRef.current?.value ?? draftRef.current;
+			const input = [rawValue.trim(), ...pasteBlocks.map((block) => block.text.trim())].filter(Boolean).join("\n\n");
+			if (!input && inlineImages.length === 0) return;
+			const imagesForSteer = inlineImages.length > 0
+				? inlineImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
+				: undefined;
+			void chatStore.steerCurrentTurn(input, imagesForSteer).then((ok) => {
+				if (ok) {
+					clearComposerInput();
+					showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
+				} else {
+					// Fall back to queueing so user input is never dropped.
+					const queued = chatStore.enqueueFollowUp(currentSessionId, { prompt: input, images: imagesForSteer });
+					if (queued) {
+						clearComposerInput();
+						showSmartToast(t("chat.followUp.steerFallbackQueued", "当前暂不可直接插话，已自动加入追问队列"));
+					}
+				}
+			});
+		}, [chatIsSending, isWelcome, currentSessionId, isUploading, pasteBlocks, inlineImages, clearComposerInput, showSmartToast, t]);
+
 		const handleSend = useCallback(() => {
 			const engine = engineRef.current;
 			const outgoing = engine ? engine.buildOutgoing() : null;
 			const rawValue = outgoing ? outgoing.visibleText : inputRef.current?.value ?? draftRef.current;
 			const input = [rawValue.trim(), ...pasteBlocks.map((block) => block.text.trim())].filter(Boolean).join("\n\n");
-			if ((!input && uploads.length === 0 && inlineImages.length === 0) || chatIsSending || isUploading) return;
-			onPinBottomForSend();
-			const pendingUploads = [...uploads];
-			const pendingImages = [...inlineImages];
+			if ((!input && uploads.length === 0 && inlineImages.length === 0) || isUploading) return;
 
 			const resetComposer = () => {
 				runtime.draftRef.current = "";
@@ -689,6 +767,29 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 				runtime.draftResetEpoch += 1;
 				notifyRuntime(runtime);
 			};
+
+			// While the current session is actively streaming, Enter queues a local
+			// follow-up capsule instead of blocking the composer or mutating history.
+			if (chatIsSending) {
+				if (isWelcome || !currentSessionId) return;
+				const imagesForFollowUp = inlineImages.length > 0
+					? inlineImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
+					: undefined;
+				const queued = chatStore.enqueueFollowUp(currentSessionId, {
+					prompt: input,
+					images: imagesForFollowUp,
+				});
+				if (!queued) {
+					showSmartToast(t("chat.followUp.queueFull", "追问队列已满（最多 5 条）"), true);
+					return;
+				}
+				clearComposerInput();
+				return;
+			}
+
+			onPinBottomForSend();
+			const pendingUploads = [...uploads];
+			const pendingImages = [...inlineImages];
 
 			void (async () => {
 				setIsUploading(true);
@@ -1158,9 +1259,13 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			}
 			if (event.key === "Enter" && !event.shiftKey) {
 				event.preventDefault();
-				handleSend();
+				if (chatIsSending && !isWelcome && (event.metaKey || event.ctrlKey)) {
+					handleSteerFromComposer();
+				} else {
+					handleSend();
+				}
 			}
-		}, [handleSend, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
+		}, [handleSend, handleSteerFromComposer, chatIsSending, isWelcome, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
 
 		const handleStop = useCallback(() => {
 			if (chatStore.jobStreaming) {
@@ -1301,6 +1406,18 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						refreshKey={smartPanelRefresh}
 						preferredSide={isWelcome ? "bottom" : "top"}
 						onOpenFilePreview={onOpenFilePreview}
+					/>
+				) : null}
+				{!isWelcome && followUpItems.length > 0 ? (
+					<FollowUpQueueBar
+						items={followUpItems}
+						paused={followUpPaused}
+						isSending={chatIsSending}
+						onSteer={handleSteerFollowUp}
+						onEdit={handleEditFollowUp}
+						onRemove={handleRemoveFollowUp}
+						onResume={handleResumeFollowUps}
+						onClearAll={handleClearFollowUps}
 					/>
 				) : null}
 				<ChatComposer

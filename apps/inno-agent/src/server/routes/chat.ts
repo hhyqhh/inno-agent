@@ -1,16 +1,11 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { getAgentExecutor } from "../../agent/executor.js";
 import {
-	abortPromptForTurnToken,
 	getCurrentSessionId,
 	getLoadedSkills,
-	persistCancelledQueuedTurn,
-	persistPendingUserTurn,
-	runPromptInSession,
 	runPromptSerialized,
-	runManualCompactionInSession,
-	runPromptStreamingInSession,
 	type PromptRunOutcome,
 } from "../../agent/pi-runner.js";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
@@ -419,7 +414,7 @@ export async function handleChatRoutes(
 			if (requestedSessionId) {
 				const sessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
 				if (sessionPath && (await fileExistsAsync(sessionPath))) {
-					output = await runPromptInSession(sessionPath, prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
+					output = await getAgentExecutor().runPromptInSession(sessionPath, prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
 				} else {
 					output = await runPromptSerialized(prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
 				}
@@ -505,6 +500,47 @@ export async function handleChatRoutes(
 		return true;
 	}
 
+	const chatSteerMatch = matchRoute("POST", method, url, "/api/chat/:sessionId/:turnId/steer");
+	if (chatSteerMatch) {
+		const state = streamRegistry.getByTurn(chatSteerMatch.turnId);
+		if (!state || state.sessionId !== chatSteerMatch.sessionId) {
+			json(res, 404, { error: "Chat turn not found" });
+			return true;
+		}
+		if (state.status !== "running") {
+			json(res, 409, { error: "Chat turn is not actively running" });
+			return true;
+		}
+		const body = (await readBody(req)) as {
+			prompt?: string;
+			images?: Array<{ data: string; mimeType: string }>;
+		};
+		const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+		const images = Array.isArray(body.images)
+			? body.images.filter((img): img is { data: string; mimeType: string } =>
+				Boolean(img && typeof img.data === "string" && typeof img.mimeType === "string"))
+			: [];
+		if (!prompt && images.length === 0) {
+			json(res, 400, { error: "Missing prompt or images" });
+			return true;
+		}
+		const imageArgs = images.length > 0
+			? images.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
+			: undefined;
+		const steered = await getAgentExecutor().steerPromptForTurnToken(state.turnId, prompt, imageArgs);
+		if (!steered) {
+			json(res, 409, { error: "Turn is no longer active in executor" });
+			return true;
+		}
+		streamRegistry.publishStreamEvent(state, {
+			type: "turn_steered",
+			prompt,
+			imageCount: images.length,
+		});
+		json(res, 200, { ok: true, steered: true });
+		return true;
+	}
+
 	const chatAbortMatch = matchRoute("POST", method, url, "/api/chat/:sessionId/:turnId/abort");
 	if (chatAbortMatch) {
 		const state = streamRegistry.getByTurn(chatAbortMatch.turnId);
@@ -525,7 +561,7 @@ export async function handleChatRoutes(
 		questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
 		// Same for a parked permission ask — it blocks the agent loop identically.
 		permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
-		if (state.status === "running") await abortPromptForTurnToken(state.turnId);
+		if (state.status === "running") await getAgentExecutor().abortPromptForTurnToken(state.turnId);
 		json(res, 202, { status: state.status, cancelRequested: true });
 		return true;
 	}
@@ -882,7 +918,12 @@ export async function handleChatRoutes(
 
 		promptStartTime = Date.now();
 		try {
-			await (manualCompaction ? runManualCompactionInSession : runPromptStreamingInSession)(targetSessionPath, prompt, onEvent, imageArgs, {
+			const executor = getAgentExecutor();
+			const concurrentTurn = executor.mode === "worker-pool";
+			const runTurnFn = manualCompaction
+				? executor.runManualCompactionInSession.bind(executor)
+				: executor.runPromptStreamingInSession.bind(executor);
+			await runTurnFn(targetSessionPath, prompt, onEvent, imageArgs, {
 				token: state.turnId,
 				shouldStart: () => !state.cancelRequested,
 				isCancellationRequested: () => state.cancelRequested,
@@ -916,13 +957,13 @@ export async function handleChatRoutes(
 						turnId: state.turnId,
 						emit: (event) => streamRegistry.publishStreamEvent(state, event),
 						timeoutMs: 30 * 60_000,
-					});
+					}, { concurrent: concurrentTurn });
 					permissionBridge.bindTurn({
 						sessionId: state.sessionId,
 						turnId: state.turnId,
 						emit: (event) => streamRegistry.publishStreamEvent(state, event),
 						timeoutMs: 30 * 60_000,
-					});
+					}, { concurrent: concurrentTurn });
 					workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
 						const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
 						if ((event as { truncated?: unknown }).truncated === true) {
@@ -945,9 +986,9 @@ export async function handleChatRoutes(
 				},
 				onFinish: async (outcome) => {
 					if (!manualCompaction && outcome.type === "aborted" && outcome.reason === "cancelled_before_start") {
-						persistCancelledQueuedTurn(prompt, state.sessionId, imageArgs);
+						executor.persistCancelledQueuedTurn(prompt, state.sessionId, imageArgs);
 					} else if (!manualCompaction && outcome.type !== "completed") {
-						persistPendingUserTurn(state.sessionId);
+						executor.persistPendingUserTurn(state.sessionId);
 					}
 					// Parse the session file once and reuse the parsed messages for both
 					// persistence confirmation and trace sidecar attribution.
@@ -993,13 +1034,29 @@ export async function handleChatRoutes(
 								? persistedMessages.length - 1
 								: resolveTurnAssistantIndex(persistedMessages, state.baselineMessageCount);
 							const assistantMessage = persistedMessages[assistantIndex];
+							const traceHistory = outcome.type === "completed"
+								&& !state.history.some((env) => env.event?.type === "done")
+								? [
+									...state.history,
+									{
+										eventId: state.lastEventId + 1,
+										sessionId: state.sessionId,
+										turnId: state.turnId,
+										clientRequestId: state.clientRequestId,
+										traceId: state.turnId,
+										occurredAt: state.finishedAt ?? new Date().toISOString(),
+										event: { type: "done", fullText: outcome.fullText ?? "" },
+									},
+								]
+								: state.history;
 							recordSessionTrace(dataDir, state.sessionId, {
 								assistantIndex,
+								turnBaselineIndex: state.baselineMessageCount,
 								assistantMessageId: assistantMessage?.role === "assistant" ? assistantMessage.entryId : undefined,
 								startedAt: state.startedAt,
 								finishedAt: state.finishedAt ?? new Date().toISOString(),
 								workspaceId: state.workspaceId,
-								events: state.history,
+								events: traceHistory,
 							});
 						} catch (err) {
 							// Trace is observability metadata. Never turn a successful PI

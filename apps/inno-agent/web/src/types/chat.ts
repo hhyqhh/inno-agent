@@ -16,6 +16,8 @@ export interface ChatMessage {
 	/** Raw normalized stream records persisted in the UI sidecar. Kept separate
 	 * from `trace` so the same reducer can rebuild live and historical rows. */
 	traceEvents?: ChatTraceEventRecord[];
+	/** Message count before this turn started (marks the start of a steer-split span). */
+	traceBaselineIndex?: number;
 	traceStartedAt?: string;
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledQuestion[];
@@ -76,7 +78,7 @@ export interface WorkspaceFileChange {
 	change: "created" | "modified" | "deleted";
 }
 
-export type ChatTraceStepKind = "thinking" | "progress" | "answer" | "tool" | "skill" | "system" | "error";
+export type ChatTraceStepKind = "thinking" | "progress" | "answer" | "tool" | "skill" | "system" | "steer" | "error";
 export type ChatTraceStepStatus = "active" | "preparing" | "running" | "waiting" | "completed" | "error";
 
 /** One visible, expandable row in the PI process timeline. */
@@ -255,6 +257,7 @@ export type ChatStreamEvent = (
 	| { type: "skill_loaded"; count: number; skills?: Array<{ name: string; description?: string; path?: string; source?: string }> }
 	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string }
 	| { type: "system_event"; eventType: string; phase?: "start" | "update" | "end"; summary?: string; detail?: unknown; attempt?: number; success?: boolean }
+	| { type: "turn_steered"; prompt: string; imageCount?: number }
 	| { type: "done"; fullText: string; persisted: true; finalMessageCount: number; finalSessionRevision: string }
 	| { type: "error"; message: string; code?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }
 	| { type: "aborted"; message?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }

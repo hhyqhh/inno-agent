@@ -13,6 +13,8 @@ const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
 
 export interface ActiveAssistantTurnProps {
 	isLive: boolean;
+	animateSettleOnMount?: boolean;
+	renderSettledSteers?: boolean;
 	message?: ChatMessage;
 	turnIndex?: number;
 	showChannel?: boolean;
@@ -49,6 +51,8 @@ export interface ActiveAssistantTurnProps {
  */
 export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	isLive,
+	animateSettleOnMount = false,
+	renderSettledSteers = false,
 	message: settledMessage,
 	turnIndex,
 	showChannel = false,
@@ -176,6 +180,8 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				animateEntry={useLiveSource}
 				animateStreamingText={animateStreamingText}
 				liveBodies
+				animateSettleOnMount={animateSettleOnMount}
+				renderSettledSteers={renderSettledSteers}
 				isStreaming={isLive}
 				isQueued={useLiveSource && effectiveStream?.isQueued}
 				showChannel={!isLive && showChannel}

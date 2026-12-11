@@ -486,6 +486,23 @@ function appendSystemEvent(
 	return next;
 }
 
+function markPendingSteersApplied(steps: ChatTraceStep[], at: number | undefined): ChatTraceStep[] {
+	let changed = false;
+	const next = steps.map((step) => {
+		if (step.kind === "steer" && step.status === "waiting") {
+			changed = true;
+			return {
+				...step,
+				status: "completed" as const,
+				endedAt: at,
+				durationMs: at !== undefined && step.startedAt !== undefined ? Math.max(0, at - step.startedAt) : undefined,
+			};
+		}
+		return step;
+	});
+	return changed ? next : steps;
+}
+
 /** Apply one normalized PI/SSE event to the visible logical timeline. */
 export function applyChatTraceEvent(
 	steps: ChatTraceStep[],
@@ -496,15 +513,31 @@ export function applyChatTraceEvent(
 	switch (event.type) {
 		case "stream_state":
 			return steps;
+		case "turn_steered": {
+			const prompt = event.prompt.trim();
+			return [
+				...steps,
+				{
+					id: `steer:${steps.length}:${at ?? Date.now()}`,
+					kind: "steer",
+					status: "waiting",
+					title: prompt,
+					text: prompt,
+					startedAt: at,
+					eventType: "turn_steered",
+				},
+			];
+		}
 		case "thinking_start": {
-			return [...steps, createContentStep(steps, "thinking", event.contentIndex, at)];
+			const settled = markPendingSteersApplied(steps, at);
+			return [...settled, createContentStep(settled, "thinking", event.contentIndex, at)];
 		}
 		case "thinking_delta":
 			return appendContent(steps, "thinking", event.delta, event.contentIndex, at);
 		case "thinking_end":
 			return finishContent(steps, "thinking", event.contentIndex, at);
 		case "text_start": {
-			const closed = finishOpenThinking(steps, at);
+			const closed = finishOpenThinking(markPendingSteersApplied(steps, at), at);
 			return reclassifyTextSteps([...closed, createContentStep(closed, "progress", event.contentIndex, at)]);
 		}
 		case "text_delta":
@@ -512,13 +545,13 @@ export function applyChatTraceEvent(
 		case "text_end":
 			return finishContent(steps, "progress", event.contentIndex, at);
 		case "tool_call_start":
-			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args, undefined, { forceNew: true });
+			return updateToolArgs(finishOpenThinking(markPendingSteersApplied(steps, at), at), event.toolCallId, event.toolName, at, event.args, undefined, { forceNew: true });
 		case "tool_call_delta":
 			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args, event.argsDelta);
 		case "tool_call_end":
 			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args);
 		case "tool_start":
-			return updateToolExecution(finishOpenThinking(steps, at), event, at);
+			return updateToolExecution(finishOpenThinking(markPendingSteersApplied(steps, at), at), event, at);
 		case "tool_update":
 			return updateToolPartial(finishOpenThinking(steps, at), event, at);
 		case "tool_end":
@@ -718,6 +751,10 @@ function terminalStateFromStopReason(stopReason?: string, reason?: string): Chat
 	const normalized = normalizedStopReason(stopReason);
 	if (!normalized) return undefined;
 	if (SUCCESSFUL_STOP_REASONS.has(normalized)) return { status: "completed" };
+	// Mid-turn steer persists the preceding assistant tool-call segment with
+	// `stopReason: "toolUse"` before appending the user's steering message.
+	// Treat a clean tool-use handoff as completed rather than "unknown/incomplete".
+	if (normalized === "tool_use" || normalized === "tooluse") return { status: "completed" };
 	if (ABORTED_STOP_REASONS.has(normalized)) {
 		return { status: "aborted", reason: reason ?? `stopReason: ${stopReason}` };
 	}
@@ -757,6 +794,9 @@ export function traceTerminalState(
 	fallbackStopReason?: string,
 	fallbackReason?: string,
 ): ChatTraceTerminalState | undefined {
+	// 1. Authoritative terminal events always take precedence over intermediate
+	// system events (e.g. a trailing `turn_end`/`agent_settled` or a mid-turn
+	// retried/steered system_event must never override an explicit `done`).
 	if (records?.length) {
 		for (let index = records.length - 1; index >= 0; index -= 1) {
 			const event = records[index]?.event;
@@ -764,15 +804,24 @@ export function traceTerminalState(
 			if (event.type === "done") return { status: "completed" };
 			if (event.type === "error") return { status: "error", reason: event.message };
 			if (event.type === "aborted") return { status: "aborted", reason: event.message };
-			if (event.type === "system_event") {
+		}
+	}
+
+	// 2. Persisted PI stopReason is the next authoritative source of truth.
+	const fromFallback = terminalStateFromStopReason(fallbackStopReason, fallbackReason);
+	if (fromFallback) return fromFallback;
+
+	// 3. Legacy fallback for sessions written before explicit terminal events existed.
+	if (records?.length) {
+		for (let index = records.length - 1; index >= 0; index -= 1) {
+			const event = records[index]?.event;
+			if (event?.type === "system_event") {
 				const legacyState = legacySystemTerminalState(event);
 				if (legacyState) return legacyState;
 			}
 		}
 	}
 
-	const fromFallback = terminalStateFromStopReason(fallbackStopReason, fallbackReason);
-	if (fromFallback) return fromFallback;
 	if (records?.length || fallbackStopReason) return { status: "unknown" };
 	return undefined;
 }

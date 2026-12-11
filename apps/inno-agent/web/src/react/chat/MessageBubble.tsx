@@ -559,7 +559,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -594,6 +594,10 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Keep the live stream's markdown DOM shape for text bodies so the
 	 *  finalize swap does not relayout the content. */
 	liveBodies?: boolean;
+	/** Play the live-to-settled collapse animation when mounting directly into settled state. */
+	animateSettleOnMount?: boolean;
+	/** Render steered user bubbles inside AgentTraceTimeline for shared-element collapse/expand glide. */
+	renderSettledSteers?: boolean;
 	/** Active streaming turn rendered in place; settles into the canonical
 	 *  assistant bubble without unmounting the prose DOM tree. */
 	isStreaming?: boolean;
@@ -888,6 +892,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							interruptedAt={effectiveInterruptedAt}
 							showText
 							liveBodies={liveBodies}
+							animateSettleOnMount={animateSettleOnMount}
+							renderSettledSteers={renderSettledSteers}
 							animateStreamingText={animateStreamingText}
 							fallbackText={message.content}
 							answeredQuestionnaires={answeredQuestionnaires}

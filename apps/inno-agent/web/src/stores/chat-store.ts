@@ -1,6 +1,6 @@
 import { EventEmitter } from "./event-emitter.js";
 import { ApiError } from "../api/client.js";
-import { streamChat, abortChat, getChatStatus, getChatQueue, streamSessionEvents, submitChatQuestion, submitChatPermission, type ChatQueueItem } from "../api/chat.js";
+import { streamChat, abortChat, steerChat, getChatStatus, getChatQueue, streamSessionEvents, submitChatQuestion, submitChatPermission, type ChatQueueItem } from "../api/chat.js";
 import { getSession } from "../api/sessions.js";
 import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
@@ -165,6 +165,17 @@ export function registerSessionsStoreBridge(bridge: SessionsStoreBridge): void {
 	sessionsBridge = bridge;
 }
 
+export interface FollowUpItem {
+	id: string;
+	sessionId: string;
+	prompt: string;
+	images?: InlineImage[];
+	attachments?: ChatAttachments;
+	createdAt: number;
+}
+
+const MAX_FOLLOW_UPS_PER_SESSION = 5;
+
 export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	messages: ChatMessage[] = [];
 	isSending = false;
@@ -282,6 +293,143 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const sessionId = this.activeOwner?.sessionId ?? this.currentSessionContext ?? sessionsBridge?.currentSessionId ?? null;
 		if (!sessionId) return false;
 		return this.chatQueue.some((item) => item.sessionId === sessionId && item.status === "queued");
+	}
+
+	/** Per-session follow-up capsules queued while the active turn is streaming. */
+	private followUpQueues = new Map<string, FollowUpItem[]>();
+	/** Sessions whose follow-up auto-dispatch paused after an abort/error. */
+	private followUpPausedSessions = new Set<string>();
+	private followUpSeq = 0;
+
+	/** Get queued follow-up capsules for a session (empty array when none). */
+	getFollowUps(sessionId: string | null | undefined): FollowUpItem[] {
+		if (!sessionId) return [];
+		return this.followUpQueues.get(sessionId) ?? [];
+	}
+
+	/** Whether auto-dispatch of queued follow-ups is paused (e.g. after stop/error). */
+	isFollowUpPaused(sessionId: string | null | undefined): boolean {
+		if (!sessionId) return false;
+		return this.followUpPausedSessions.has(sessionId);
+	}
+
+	/** Queue a follow-up prompt for the given session while a turn is running. */
+	enqueueFollowUp(
+		sessionId: string,
+		input: { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments },
+	): FollowUpItem | null {
+		if (!sessionId) return null;
+		const trimmed = input.prompt.trim();
+		if (!trimmed && !(input.images?.length) && !hasAttachmentFiles(input.attachments)) return null;
+		const list = this.followUpQueues.get(sessionId) ?? [];
+		if (list.length >= MAX_FOLLOW_UPS_PER_SESSION) return null;
+		const item: FollowUpItem = {
+			id: `fu-${Date.now()}-${++this.followUpSeq}`,
+			sessionId,
+			prompt: trimmed,
+			...(input.images?.length ? { images: input.images } : {}),
+			...(input.attachments ? { attachments: input.attachments } : {}),
+			createdAt: Date.now(),
+		};
+		this.followUpQueues.set(sessionId, [...list, item]);
+		this.followUpPausedSessions.delete(sessionId);
+		this.emit("change", undefined);
+		return item;
+	}
+
+	/** Remove a queued follow-up capsule without sending it. */
+	removeFollowUp(sessionId: string, id: string): void {
+		const list = this.followUpQueues.get(sessionId);
+		if (!list) return;
+		const next = list.filter((item) => item.id !== id);
+		if (next.length === list.length) return;
+		if (next.length === 0) {
+			this.followUpQueues.delete(sessionId);
+			this.followUpPausedSessions.delete(sessionId);
+		} else {
+			this.followUpQueues.set(sessionId, next);
+		}
+		this.emit("change", undefined);
+	}
+
+	/** Pop a queued follow-up capsule so the composer can restore it for editing. */
+	popFollowUpForEdit(sessionId: string, id: string): FollowUpItem | null {
+		const list = this.followUpQueues.get(sessionId);
+		if (!list) return null;
+		const target = list.find((item) => item.id === id) ?? null;
+		if (!target) return null;
+		this.removeFollowUp(sessionId, id);
+		return target;
+	}
+
+	/** Clear all queued follow-ups for a session. */
+	clearFollowUps(sessionId: string): void {
+		const hadQueue = this.followUpQueues.delete(sessionId);
+		const hadPause = this.followUpPausedSessions.delete(sessionId);
+		if (hadQueue || hadPause) this.emit("change", undefined);
+	}
+
+	/** Resume a paused follow-up queue and immediately dispatch the head if idle. */
+	resumeFollowUps(sessionId: string): void {
+		if (!sessionId) return;
+		this.followUpPausedSessions.delete(sessionId);
+		const list = this.followUpQueues.get(sessionId);
+		if (!list || list.length === 0) {
+			this.emit("change", undefined);
+			return;
+		}
+		if (!this.isSending && !this.activeOwner) {
+			this.dispatchNextFollowUp(sessionId);
+		} else {
+			this.emit("change", undefined);
+		}
+	}
+
+	/** Inject a live steering instruction into the currently running turn. */
+	async steerCurrentTurn(prompt: string, images?: InlineImage[]): Promise<boolean> {
+		const owner = this.activeOwner;
+		if (!owner || !owner.turnId || !this.isSending) return false;
+		const trimmed = prompt.trim();
+		if (!trimmed && !images?.length) return false;
+		try {
+			const res = await steerChat(owner.sessionId, owner.turnId, trimmed, images);
+			return res.steered === true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Promote a queued follow-up capsule to a live steer call; restores the capsule on failure. */
+	async steerFollowUp(sessionId: string, id: string): Promise<boolean> {
+		const list = this.followUpQueues.get(sessionId);
+		if (!list) return false;
+		const index = list.findIndex((item) => item.id === id);
+		if (index < 0) return false;
+		const item = list[index];
+		const remaining = [...list.slice(0, index), ...list.slice(index + 1)];
+		if (remaining.length === 0) this.followUpQueues.delete(sessionId);
+		else this.followUpQueues.set(sessionId, remaining);
+		this.emit("change", undefined);
+
+		const ok = await this.steerCurrentTurn(item.prompt, item.images);
+		if (!ok) {
+			// Restore the capsule at the front of the queue so user input is never lost.
+			const current = this.followUpQueues.get(sessionId) ?? [];
+			this.followUpQueues.set(sessionId, [item, ...current]);
+			this.emit("change", undefined);
+		}
+		return ok;
+	}
+
+	private dispatchNextFollowUp(sessionId: string): void {
+		if (this.followUpPausedSessions.has(sessionId)) return;
+		const list = this.followUpQueues.get(sessionId);
+		if (!list || list.length === 0) return;
+		const [next, ...rest] = list;
+		if (rest.length === 0) this.followUpQueues.delete(sessionId);
+		else this.followUpQueues.set(sessionId, rest);
+		this.emit("change", undefined);
+		void this.send(next.prompt, next.images, sessionId, next.attachments);
 	}
 
 	bindSessionsBridge(bridge: SessionsStoreBridge): void {
@@ -992,6 +1140,20 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		if (shouldRefreshWiki) void notebookStore.loadAll();
 		void sessionsBridge?.refreshUntilTopic?.(owner.sessionId);
 		void this.refreshQueue();
+
+		const pendingFollowUps = this.followUpQueues.get(owner.sessionId);
+		if (pendingFollowUps && pendingFollowUps.length > 0) {
+			if (owner.terminalEvent?.type === "done" && !this.followUpPausedSessions.has(owner.sessionId)) {
+				queueMicrotask(() => {
+					if (!this.isSending && !this.activeOwner) {
+						this.dispatchNextFollowUp(owner.sessionId);
+					}
+				});
+			} else if (owner.terminalEvent?.type !== "done") {
+				this.followUpPausedSessions.add(owner.sessionId);
+				this.emit("change", undefined);
+			}
+		}
 	}
 
 	private _handleStreamEvent(event: ChatStreamEvent, owner: ActiveStreamOwner, occurredAt?: string) {
@@ -1171,6 +1333,9 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			case "permission_resolved":
 				if (this.pendingPermission?.requestId === event.requestId) this.pendingPermission = null;
 				this.emitStreamChange();
+				break;
+			case "turn_steered":
+				this.setStreamingActivity("已注入转向指令", event.prompt.slice(0, 60));
 				break;
 			case "done":
 				this.flushStreamChange();

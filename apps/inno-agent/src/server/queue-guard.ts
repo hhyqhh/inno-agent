@@ -1,4 +1,5 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { getAgentExecutor } from "../agent/executor.js";
 import { permissionBridge } from "../agent/permission-bridge.js";
 import {
 	abortPromptForTurnToken,
@@ -15,6 +16,7 @@ import { json } from "./http-helpers.js";
  * hold queue slots for a meaningful duration; switch/create are instant.
  */
 export function getQueueBlocker(): { sessionId: string; turnId: string; questionPending: boolean } | null {
+	if (getAgentExecutor().mode === "worker-pool") return null;
 	const token = getActivePromptToken();
 	if (!token) return null;
 	const state = streamRegistry.getByTurn(token);
@@ -35,6 +37,7 @@ export function getQueueBlocker(): { sessionId: string; turnId: string; question
  * shared prompt queue for up to the 30-minute timeout.
  */
 export function releaseQueueFromQuestionBlockedTurn(targetSessionId: string): void {
+	if (getAgentExecutor().mode === "worker-pool") return;
 	const blocker = getQueueBlocker();
 	if (!blocker || !blocker.questionPending || blocker.sessionId === targetSessionId) return;
 	const state = streamRegistry.getByTurn(blocker.turnId);

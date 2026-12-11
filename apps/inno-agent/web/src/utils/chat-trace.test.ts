@@ -227,12 +227,13 @@ describe("PI chat trace reducer", () => {
 				},
 			},
 		])).toEqual({ status: "completed" });
+		// Mid-turn steer persists the preceding tool-call segment with stopReason: "toolUse".
 		expect(traceTerminalState([
 			{
 				eventId: 1,
 				event: { type: "system_event", eventType: "message_end", summary: "stopReason: toolUse", detail: { stopReason: "toolUse" } },
 			},
-		])).toEqual({ status: "unknown" });
+		])).toEqual({ status: "completed" });
 		expect(traceTerminalState([
 			{
 				eventId: 1,

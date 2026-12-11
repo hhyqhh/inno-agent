@@ -150,5 +150,10 @@ describe("formatCompactDuration", () => {
 		expect(formatCompactDuration(300_000)).toBe("5m");
 		expect(formatCompactDuration(3_900_000)).toBe("1h5m");
 		expect(formatCompactDuration(3_600_000)).toBe("1h");
+		expect(formatCompactDuration(42_000, "zh-CN")).toBe("42秒");
+		expect(formatCompactDuration(85_000, "zh-CN")).toBe("1分25秒");
+		expect(formatCompactDuration(300_000, "zh-CN")).toBe("5分");
+		expect(formatCompactDuration(3_900_000, "zh-CN")).toBe("1小时5分");
+		expect(formatCompactDuration(3_600_000, "zh-CN")).toBe("1小时");
 	});
 });

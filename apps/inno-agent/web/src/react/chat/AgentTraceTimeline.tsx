@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { motion, useReducedMotion } from "motion/react";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import {
 	Brain,
 	ChevronRight,
@@ -19,6 +19,7 @@ import {
 	Settings2,
 	TerminalSquare,
 	Wrench,
+	Zap,
 	type LucideIcon,
 } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
@@ -84,6 +85,10 @@ export interface AgentTraceTimelineProps {
 	 *  text bodies. Used by the turn that just finished so replacing the live
 	 *  trace with the persisted bubble is geometry-neutral. */
 	liveBodies?: boolean;
+	/** Play the live-to-settled collapse animation even if this turn mounted directly in settled state (e.g. after a mid-turn steer split). */
+	animateSettleOnMount?: boolean;
+	/** Render steered user bubbles inside this timeline even in settled state (when ChatConversation delegates the steered user message here for shared-element collapse/expand transitions). */
+	renderSettledSteers?: boolean;
 	animateStreamingText?: boolean;
 	/** Fallback for legacy messages whose trace has no text records. */
 	fallbackText?: string;
@@ -485,9 +490,11 @@ const TraceRunRow = memo(function TraceRunRow({
 const TraceLiveFooter = memo(function TraceLiveFooter({
 	label,
 	startedAtMs,
+	locale,
 }: {
 	label: string;
 	startedAtMs?: number;
+	locale?: string;
 }) {
 	const transition = useUITransition("modal");
 	const now = useLiveTickNow(startedAtMs !== undefined);
@@ -505,7 +512,7 @@ const TraceLiveFooter = memo(function TraceLiveFooter({
 				<ShimmerText text={label} />
 			</span>
 			{durationMs !== undefined ? (
-				<span className="inno-trace-work-duration">{formatCompactDuration(durationMs)}</span>
+				<span className="inno-trace-work-duration">{formatCompactDuration(durationMs, locale)}</span>
 			) : null}
 		</motion.div>
 	);
@@ -539,6 +546,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
+	animateSettleOnMount = false,
+	renderSettledSteers = false,
 	animateStreamingText = true,
 	fallbackText,
 	answeredQuestionnaires = EMPTY_QUESTIONNAIRES,
@@ -546,16 +555,18 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	trailingCard,
 }: AgentTraceTimelineProps) {
 	const reducedMotion = useReducedMotion();
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
+	const locale = i18n?.language;
+	const timelineLayoutId = useId();
 	const taskProcessDisplay = useStoreSnapshot(
 		settingsStore,
 		() => settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
 	);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
-	const wasLiveRef = useRef(isSending);
+	const wasLiveRef = useRef(isSending || animateSettleOnMount);
 	if (isSending) wasLiveRef.current = true;
-	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : "header"));
+	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : animateSettleOnMount ? "breathing" : "header"));
 	const processListId = useId();
 
 	const toggle = useCallback((id: string) => {
@@ -587,11 +598,24 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		}
 		return nextSteps;
 	}, [error, steps]);
-	const processSteps = useMemo(
-		() => visibleSteps.filter((step) => !isTextKind(step.kind)),
-		[visibleSteps],
+	// Show steer bubbles while live, or in settled state when ChatConversation
+	// delegated the steered user message to this timeline (so it can glide
+	// smoothly between the collapsed top slot and its chronological trace slot).
+	const showSteerBubbles = isSending || renderSettledSteers;
+	const effectiveVisibleSteps = useMemo(
+		() => (showSteerBubbles ? visibleSteps : visibleSteps.filter((step) => step.kind !== "steer")),
+		[showSteerBubbles, visibleSteps],
 	);
-	const flowSteps = showText ? visibleSteps : processSteps;
+	const processSteps = useMemo(
+		() => effectiveVisibleSteps.filter((step) => !isTextKind(step.kind) && step.kind !== "steer"),
+		[effectiveVisibleSteps],
+	);
+	const steerSteps = useMemo(
+		() => effectiveVisibleSteps.filter((step) => step.kind === "steer"),
+		[effectiveVisibleSteps],
+	);
+	const steerLayoutTransition = useUITransition("modal");
+	const flowSteps = showText ? effectiveVisibleSteps : processSteps;
 	const hasTextPayload = flowSteps.some((step) => isTextKind(step.kind) && Boolean(step.text?.trim()));
 	const showFallbackText = showText && !hasTextPayload && Boolean(fallbackText?.trim());
 	const pendingQuestionIndex = pendingQuestion
@@ -726,7 +750,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const workStatusContent = (
 		<>
 			<span>{workStatus}</span>
-			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs)}</span> : null}
+			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs, locale)}</span> : null}
 			{interruptedLabel ? (
 				<span className="inno-trace-work-duration">
 					· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
@@ -735,6 +759,35 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		</>
 	);
 
+	const renderSteerBubble = (step: ChatTraceStep, key: string, compactSpacing = false): ReactNode => {
+		const isPending = step.status === "waiting";
+		return (
+			<motion.div
+				key={key}
+				layout={reducedMotion ? undefined : "position"}
+				layoutId={reducedMotion ? undefined : `${timelineLayoutId}:steer:${step.id}`}
+				className={`flex w-full flex-col items-end ${compactSpacing ? "" : "my-3"}`}
+				data-trace-kind="steer"
+				data-steer-status={step.status}
+				initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+				animate={{ opacity: 1, y: 0 }}
+				transition={steerLayoutTransition}
+			>
+				<div className="w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
+					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
+						{step.text || step.title}
+					</div>
+				</div>
+				<TraceCollapsible open={isPending}>
+					<div className="mt-1 inline-flex items-center gap-1 pr-1 text-xs leading-tight text-[var(--inno-text-muted)]">
+						<Zap size={11} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+						<span>{t("chat.followUp.steerPending", "待当前步骤结束生效")}</span>
+					</div>
+				</TraceCollapsible>
+			</motion.div>
+		);
+	};
+
 	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
 		if (isTextKind(step.kind)) {
 			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
@@ -742,6 +795,14 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				return <LiveTraceBody key={bodyKey} content={step.text ?? ""} stabilizeHeight={isSending && isOpenStatus(step.status)} animate={isSending && animateStreamingText} />;
 			}
 			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
+		}
+		// Shared-element FLIP: mount the steer bubble in its chronological trace
+		// slot only when expanded (or non-collapsible); when collapsed it mounts
+		// above the settled header with the exact same `layoutId` so Framer Motion
+		// glides it smoothly between both positions.
+		if (step.kind === "steer") {
+			if (hasCollapsibleProcess && !processExpanded) return null;
+			return renderSteerBubble(step, `trace-steer:${index}:${step.id}`);
 		}
 		const rowId = `trace-row:${index}:${step.id}`;
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
@@ -814,7 +875,13 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	});
 
 	return (
+		<LayoutGroup id={timelineLayoutId}>
 		<div className="inno-trace-timeline" aria-label={t("chat.trace.timeline", "工作过程")}>
+			{steerSteps.length > 0 && hasCollapsibleProcess && !processExpanded ? (
+				<div className="mb-5 flex w-full flex-col items-end gap-3" data-steer-slot="collapsed-top">
+					{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
+				</div>
+			) : null}
 			<TraceCollapsible open={showSettledHeader} keepMounted={prepareSettledHeader}>
 				{hasCollapsibleProcess ? (
 					<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
@@ -899,8 +966,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				<TraceLiveFooter
 					label={isQueued ? t("common.queueItemQueued", "排队中") : t("chat.trace.processed", "处理中")}
 					startedAtMs={isQueued ? undefined : started}
+					locale={locale}
 				/>
 			</TraceCollapsible>
 		</div>
+		</LayoutGroup>
 	);
 });

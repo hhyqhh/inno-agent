@@ -380,7 +380,7 @@ export function ChatComposer({
 						onCompositionStart={onCompositionStart}
 						onCompositionEnd={onCompositionEnd}
 						onPaste={onPaste}
-						disabled={chatIsSending || isUploading || hasPendingQuestion}
+						disabled={isUploading || hasPendingQuestion}
 					/>
 					{smartInputEnabled ? <div ref={hitRef} className="inno-smart-hit" /> : null}
 				</div>
@@ -397,7 +397,7 @@ export function ChatComposer({
 							className="inno-composer-newline inno-composer-action"
 							title={t("chat.insertNewline")}
 							aria-label={t("chat.insertNewline")}
-							disabled={chatIsSending || isUploading || hasPendingQuestion}
+							disabled={isUploading || hasPendingQuestion}
 							onClick={insertNewline}
 						>
 							<CornerDownLeft size={16} />
@@ -417,6 +417,19 @@ export function ChatComposer({
 										onClick={onReconnect}
 									>
 										<RotateCcw size={16} />
+									</IconButton>
+								) : null}
+								{chatIsSending && !jobStreaming && hasSendableContent && !isUploading ? (
+									<IconButton
+										variant="primary"
+										size="sm"
+										shape="pill"
+										className="inno-composer-send"
+										title={t("chat.followUp.enqueue", "加入追问队列")}
+										aria-label={t("chat.followUp.enqueue", "加入追问队列")}
+										onClick={onSend}
+									>
+										<ArrowUp size={16} strokeWidth={2} />
 									</IconButton>
 								) : null}
 								<IconButton

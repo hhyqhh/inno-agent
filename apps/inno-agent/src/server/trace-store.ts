@@ -14,6 +14,8 @@ import type { SessionMessageSummary, SessionTraceEvent } from "../shared/session
 export interface SessionTraceEntry {
 	/** Index of the assistant message in the parsed visible session history. */
 	assistantIndex: number;
+	/** Message count before this turn began (index of the turn's initial user message). */
+	turnBaselineIndex?: number;
 	/** Stable PI session-tree entry id when the parser can provide one. */
 	assistantMessageId?: string;
 	startedAt?: string;
@@ -124,6 +126,7 @@ export function recordSessionTrace(
 	sessionId: string,
 	entry: {
 		assistantIndex: number;
+		turnBaselineIndex?: number;
 		assistantMessageId?: string;
 		startedAt?: string;
 		finishedAt?: string;
@@ -144,6 +147,9 @@ export function recordSessionTrace(
 	}));
 	const nextEntry: SessionTraceEntry = {
 		assistantIndex: entry.assistantIndex,
+		...(typeof entry.turnBaselineIndex === "number" && entry.turnBaselineIndex >= 0
+			? { turnBaselineIndex: entry.turnBaselineIndex }
+			: {}),
 		...(entry.assistantMessageId ? { assistantMessageId: entry.assistantMessageId } : {}),
 		...(entry.startedAt ? { startedAt: entry.startedAt } : {}),
 		...(entry.finishedAt ? { finishedAt: entry.finishedAt } : {}),
@@ -177,6 +183,7 @@ function applyTraceEntries(
 		return {
 			...message,
 			traceEvents: entry.events,
+			...(typeof entry.turnBaselineIndex === "number" ? { traceBaselineIndex: entry.turnBaselineIndex } : {}),
 			traceStartedAt: entry.startedAt,
 			traceFinishedAt: entry.finishedAt,
 		};

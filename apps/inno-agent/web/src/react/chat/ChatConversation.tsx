@@ -213,6 +213,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	collapseUserToFirstLine,
 	animateEntry,
 	liveBodies,
+	renderSettledSteers,
 	showChannel,
 	resolveAttachmentUrl,
 	onOpenAttachment,
@@ -236,6 +237,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	collapseUserToFirstLine: boolean;
 	animateEntry: boolean;
 	liveBodies: boolean;
+	renderSettledSteers?: boolean;
 	showChannel: boolean;
 	resolveAttachmentUrl: (file: AttachmentRef) => string | undefined;
 	onOpenAttachment: (file: AttachmentRef) => void;
@@ -271,6 +273,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 				collapseUserToFirstLine={collapseUserToFirstLine}
 				animateEntry={animateEntry}
 				liveBodies={liveBodies}
+				renderSettledSteers={renderSettledSteers}
 				showChannel={showChannel}
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}
@@ -491,6 +494,7 @@ export const ChatConversation = memo(function ChatConversation({
 	const traceTurnPresentation = useMemo(() => {
 		const coveredAssistantIndexes = new Set<number>();
 		const coveredUserIndexes = new Set<number>();
+		const steeredTimelineOwnerStarts = new Set<number>();
 		const actionOwnerIndexes = new Set<number>();
 		const resumedAssistantIndexes = new Set<number>();
 		const continuationIndexes = new Set<number>();
@@ -598,10 +602,43 @@ export const ChatConversation = memo(function ChatConversation({
 			if (inheritedSteps?.length) prependedStepsByOwner.set(effectiveOwner, inheritedSteps);
 			if (inheritedInterruptedAt !== undefined) interruptedAtByOwner.set(effectiveOwner, inheritedInterruptedAt);
 			if (allQuestionnaires.length) questionnairesByOwner.set(effectiveOwner, allQuestionnaires);
+
+			// Deterministic steer-span ownership: when the backend recorded
+			// `traceBaselineIndex` on a steered turn, every intermediate message
+			// in `(traceBaselineIndex, effectiveOwner)` (both intermediate assistant
+			// fragments and steered user messages) belongs to this single trace
+			// owner. Hide them from the outer list so AgentTraceTimeline renders
+			// each steered bubble once with zero orphan assistant shells.
+			const ownerMsg = chat.messages[effectiveOwner];
+			const hasSteerInTrace = Boolean(
+				ownerMsg?.trace?.some((s) => s.kind === "steer")
+				|| ownerMsg?.traceEvents?.some((r) => r.event.type === "turn_steered"),
+			);
+			if (
+				hasSteerInTrace
+				&& typeof ownerMsg?.traceBaselineIndex === "number"
+				&& ownerMsg.traceBaselineIndex >= 0
+				&& effectiveOwner > ownerMsg.traceBaselineIndex + 1
+			) {
+				for (let idx = ownerMsg.traceBaselineIndex + 1; idx < effectiveOwner; idx += 1) {
+					const intermediate = chat.messages[idx];
+					if (!intermediate) continue;
+					const isStandaloneNotification = Boolean(
+						intermediate.notificationKind || intermediate.content?.startsWith("📌 旁注问答"),
+					);
+					if (intermediate.role === "assistant" && !isStandaloneNotification) {
+						coveredAssistantIndexes.add(idx);
+					} else if (intermediate.role === "user") {
+						coveredUserIndexes.add(idx);
+					}
+				}
+				steeredTimelineOwnerStarts.add(turn.startMessageIndex);
+			}
 		}
 		return {
 			coveredAssistantIndexes,
 			coveredUserIndexes,
+			steeredTimelineOwnerStarts,
 			actionOwnerIndexes,
 			resumedAssistantIndexes,
 			continuationIndexes,
@@ -646,17 +683,31 @@ export const ChatConversation = memo(function ChatConversation({
 	// subsequent turns in the same conversation, so sending a follow-up message
 	// never unmounts/remounts the previous reply's Markdown/code/chart tree.
 	const handedOffTurnStartsRef = useRef<Set<number>>(new Set());
+	const animateSettleTurnStartsRef = useRef<Set<number>>(new Set());
+	const prevLiveChatTurnRef = useRef(false);
 	const handedOffSessionRef = useRef<string | null | undefined>(sessionId);
 	if (handedOffSessionRef.current !== sessionId) {
 		handedOffSessionRef.current = sessionId;
 		handedOffTurnStartsRef.current.clear();
+		animateSettleTurnStartsRef.current.clear();
+		prevLiveChatTurnRef.current = false;
 	}
 	if (chat.messages.length === 0 && !liveChatTurn) {
 		handedOffTurnStartsRef.current.clear();
+		animateSettleTurnStartsRef.current.clear();
 	}
 	if (liveChatTurn && lastTurnStart !== null) {
 		handedOffTurnStartsRef.current.add(lastTurnStart);
+	} else if (prevLiveChatTurnRef.current && !liveChatTurn && lastTurnStart !== null) {
+		// When a mid-turn steer persists a new canonical user message, `lastTurnStart`
+		// advances to that steered turn. Keep it in the handed-off set and trigger
+		// the smooth live-to-settled collapse animation on mount.
+		if (!handedOffTurnStartsRef.current.has(lastTurnStart)) {
+			handedOffTurnStartsRef.current.add(lastTurnStart);
+			animateSettleTurnStartsRef.current.add(lastTurnStart);
+		}
 	}
+	prevLiveChatTurnRef.current = liveChatTurn;
 	useEffect(() => {
 		const validStarts = new Set(conversationTurns.map((turn) => turn.startMessageIndex));
 		for (const turnStart of handedOffTurnStartsRef.current) {
@@ -787,6 +838,8 @@ export const ChatConversation = memo(function ChatConversation({
 										<ActiveAssistantTurn
 											key={`active-turn:${turnStart}`}
 											isLive={isLiveTurn}
+											animateSettleOnMount={turnStart !== undefined && animateSettleTurnStartsRef.current.has(turnStart)}
+											renderSettledSteers={turnStart !== undefined && traceTurnPresentation.steeredTimelineOwnerStarts.has(turnStart)}
 											message={message}
 											turnIndex={turnIndex}
 											showChannel={multiChannel}
@@ -815,6 +868,7 @@ export const ChatConversation = memo(function ChatConversation({
 								rows.push(
 									<SettledMessageRow
 										key={messageKey}
+										renderSettledSteers={message.role === "assistant" && turnStart !== undefined && traceTurnPresentation.steeredTimelineOwnerStarts.has(turnStart)}
 										turnIndex={turnIndex}
 										message={message}
 										collapseUserToFirstLine={collapseUserMessages}

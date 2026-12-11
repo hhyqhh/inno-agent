@@ -1,16 +1,29 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findExistingAncestor, isWithin } from "../utils/path-safety.js";
 
 export interface WorkspacePathCheck {
 	allowed: boolean;
 	resolvedPath?: string;
-	reason?: "invalid_path" | "outside_workspace" | "workspace_unavailable";
+	reason?: "invalid_path" | "outside_workspace" | "workspace_unavailable" | "git_metadata";
 }
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+const GIT_METADATA_NAMES = new Set([".git", ".gitmodules", ".gitattributes"]);
+
+/**
+ * Git executes repository-controlled commands through config, hooks, external
+ * diff drivers and related metadata. Check both lexical and canonical paths:
+ * the former catches a `.git` symlink, the latter catches an alias into `.git`.
+ * Case folding also protects case-insensitive filesystems (macOS/Windows).
+ */
+function isGitMetadataPath(root: string, target: string): boolean {
+	const rel = relative(root, target);
+	if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) return false;
+	return rel.split(sep).some((segment) => GIT_METADATA_NAMES.has(segment.toLowerCase()));
+}
 
 /** Match the normalization performed by PI's built-in file tools. */
 function normalizeToolPath(input: string): string {
@@ -44,6 +57,9 @@ export function checkWorkspaceMutationPath(workspaceDir: string, requestedPath: 
 		const canonicalTarget = resolve(canonicalAncestor, unresolvedSuffix);
 		if (!isWithin(workspaceRoot, canonicalTarget)) {
 			return { allowed: false, resolvedPath, reason: "outside_workspace" };
+		}
+		if (isGitMetadataPath(resolve(workspaceDir), resolvedPath) || isGitMetadataPath(workspaceRoot, canonicalTarget)) {
+			return { allowed: false, resolvedPath, reason: "git_metadata" };
 		}
 
 		return { allowed: true, resolvedPath };

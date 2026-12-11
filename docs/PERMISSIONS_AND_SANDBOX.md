@@ -24,7 +24,7 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 | 自动审批 | `auto` | bash 不再弹卡(规则表 `"*": "allow"`) |
 | 完全权限 | `yolo` | 所有表面免询问(插件 `yoloMode: true`) |
 
-**deny 底线在任何档位都生效**:`sudo *`、`rm -rf /`、`rm -rf ~`、`mkfs *`、`dd *`、`shutdown`、`reboot`,以及 `~/.ssh/*`、`~/.aws/*`、`*.env`、`*.pem`、`*.key` 等敏感路径,始终直接拒绝且不弹卡。yoloMode 只把 ask 改写成 allow,改不了 deny。
+**deny 底线在任何档位都生效**:`sudo *`、`rm -rf /`、`rm -rf ~`、`mkfs *`、`dd *`、`shutdown`、`reboot`,以及 `~/.ssh/*`、`~/.aws/*`、`*.env`、`*.pem`、`*.key` 等敏感路径,始终直接拒绝且不弹卡。Git 元数据(`.git/`、`.gitmodules`、`.gitattributes`)的**写入**同样在任何档位硬拒(读取不受影响)。yoloMode 只把 ask 改写成 allow,改不了 deny。
 
 **自动审批与完全权限的差别**在于插件的防绕过机制:命令解析后"看不透"的写法(`eval …`、`bash -c "…"`、`xargs`、`find -exec`、解析失败的复杂命令)即使命中 allow 也会被降级为合成 ask(`<opaque-bash-wrapper>` 等)——自动审批档下这些仍会弹卡,完全权限档下也被放行。
 
@@ -50,7 +50,7 @@ ask 命中的命令在 web UI 弹出审批卡片,三个选项:
     "*": "allow",                     // inno 自有工具(记忆/调度/wiki 等)不打扰
     "bash": {
       "*": "ask",                     // 默认档;自动审批档为 "allow"
-      "ls": "allow", "cat *": "allow", "git status": "allow", /* …只读白名单 */
+      "ls": "allow", "cat *": "allow", /* …只读白名单(不含任何 git 命令) */
       "sudo *": "deny",               // 危险命令硬拒,可带 reason 字段
       "rm -rf ~": { "action": "deny", "reason": "Refusing to delete the home directory." }
     },
@@ -58,12 +58,25 @@ ask 命中的命令在 web UI 弹出审批卡片,三个选项:
       "*": "allow",
       "~/.ssh/*": "deny", "*.env": "deny", "*.pem": "deny" /* …敏感路径 */
     },
+    "path_write": {                   // Git 元数据禁止写入(所有档位)
+      "**/.git": "deny", "**/.git/**": "deny",
+      "**/.gitmodules": "deny", "**/.gitattributes": "deny"
+    },
     "external_directory": "allow"     // 该表面的 ask 无法从 web 批准,故不产生 ask
   }
 }
 ```
 
 规则匹配**最具体者胜出**,deny 优先于 ask 优先于 allow。想给常用命令免卡,在 `bash` 里加一行 `"npm *": "allow"` 即可,改文件后下次会话切换自动重载(插件在 `session_start`/`resources_discover` 时重读)。
+
+### 为什么 git 命令不在只读白名单里
+
+`git status`、`git diff`、`git log`、`git show` 看起来只读,但 Git 会执行仓库配置里指定的程序:`core.fsmonitor` 在 `git status` 时运行,`diff.external` 在 `git diff` 时运行,此外还有 hooks、`.gitattributes` 过滤器、`.gitmodules` 等。只要 agent 能写入这些元数据,一条"只读"的 git 命令就等于免审批的任意命令执行(提示注入可借此绕过 bash 审批卡片)。因此有两道防线:
+
+1. **所有 git 命令都要审批**:只读白名单不含任何 `git` 条目,默认档下每条 git 命令弹卡。
+2. **Git 元数据禁止写入**:`write`/`edit` 工具对工作区内任意层级的 `.git/`、`.gitmodules`、`.gitattributes` 直接拦截(含大小写变体与符号链接别名),权限策略的 `path_write` 也对这些路径硬拒,覆盖 bash 命令里出现的路径。需要改 Git 配置时请自己动手。
+
+从 0.8.1 及更早版本升级时,启动会对已有策略文件做**一次性**安全迁移:移除自动放行的 `git …` 规则并补上述 `path_write` 拒绝项,其余自定义规则原样保留(带注释无法解析的文件不会被改写,请手动检查)。迁移后如果你确实想给某条 git 命令免卡,可以自己加回 allow——风险自负,且不要在不可信内容的工作区里这么做。
 
 ## 沙箱层
 

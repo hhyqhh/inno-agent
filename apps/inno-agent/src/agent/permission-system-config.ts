@@ -43,7 +43,7 @@
  * template for the chosen PermissionPolicyMode.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionPolicyMode } from "../config.js";
@@ -77,6 +77,25 @@ export const PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH = join(
  *  match the `authorizerChain` entry in the managed default below. */
 export const INNO_WEB_AUTHORIZER_NAME = "inno-web";
 
+const GIT_METADATA_DENY = {
+	action: "deny",
+	reason: "Git metadata can execute repository-controlled commands; ask the learner to edit it directly.",
+} as const;
+export const GIT_METADATA_PATTERNS = ["**/.git", "**/.git/**", "**/.gitmodules", "**/.gitattributes"] as const;
+
+function buildGitMetadataDenies(): Record<(typeof GIT_METADATA_PATTERNS)[number], typeof GIT_METADATA_DENY> {
+	return {
+		"**/.git": GIT_METADATA_DENY,
+		"**/.git/**": GIT_METADATA_DENY,
+		"**/.gitmodules": GIT_METADATA_DENY,
+		"**/.gitattributes": GIT_METADATA_DENY,
+	};
+}
+
+/** Marker written next to the policy file once the Git hardening migration
+ *  has run, so a later deliberate user edit is not reverted on every boot. */
+const GIT_HARDENING_MARKER = ".inno-git-hardening-v1";
+
 const MANAGED_DEFAULT = {
 	yoloMode: false,
 	authorizerChain: [INNO_WEB_AUTHORIZER_NAME],
@@ -99,10 +118,9 @@ const MANAGED_DEFAULT = {
 			"du *": "allow",
 			"date": "allow",
 			"uname *": "allow",
-			"git status": "allow",
-			"git diff *": "allow",
-			"git log *": "allow",
-			"git show *": "allow",
+			// Git inspection is NOT read-only: repository config can execute
+			// commands through fsmonitor, external diff drivers and hooks.
+			// Every git invocation therefore falls through to the bash wildcard.
 			// Destructive / privilege escalation: hard deny (no card).
 			"sudo *": "deny",
 			"rm -rf /": { action: "deny", reason: "Refusing to delete the filesystem root." },
@@ -122,6 +140,12 @@ const MANAGED_DEFAULT = {
 			"*.pem": "deny",
 			"*.key": "deny",
 		},
+		// Git metadata is write-protected in every mode (deny survives auto and
+		// yolo). `path_write` rather than `path`: reading .git stays possible,
+		// and the plugin gives an explicit directional entry the final say over
+		// any bare `path` allow. `edit` and bash path tokens consult both
+		// directions most-restrictive, so they are covered too.
+		path_write: buildGitMetadataDenies(),
 		// Computer use (pi-computer-use, desktop app only): passively reading
 		// the screen inherits the "*" allow; acting on it does not. Every
 		// click, keystroke, drag, browser launch/navigation, or in-page JS
@@ -174,17 +198,95 @@ export function writePermissionPolicyConfig(configDir: string, mode: PermissionP
 	logger.info({ configPath, mode }, "wrote pi-permission-system policy");
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function ruleAction(value: unknown): unknown {
+	return isRecord(value) ? value.action : value;
+}
+
+/**
+ * One-time security migration for policy files written by releases <= 0.8.1.
+ * Those shipped `git status` / `git diff *` / `git log *` / `git show *` as
+ * auto-allowed "read-only" commands and left Git metadata writable, which
+ * together let a prompt-injected agent run arbitrary commands without an
+ * approval card (repository config executes on `git status` / `git diff`).
+ *
+ * Removes every auto-allowed `git ...` bash rule and adds the Git metadata
+ * write denies; everything else in the file is preserved. Returns true when
+ * the policy object was changed.
+ */
+export function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknown>): boolean {
+	let changed = false;
+	if (!isRecord(policy.permission)) {
+		policy.permission = {};
+		changed = true;
+	}
+	const permission = policy.permission as Record<string, unknown>;
+
+	if (isRecord(permission.bash)) {
+		for (const [pattern, value] of Object.entries(permission.bash)) {
+			if (/^git(?:\s|$)/.test(pattern.trim()) && ruleAction(value) === "allow") {
+				delete permission.bash[pattern];
+				changed = true;
+			}
+		}
+	}
+
+	// A scalar `path_write` (e.g. "allow") becomes its catch-all entry.
+	const existing = permission.path_write;
+	const pathWrite: Record<string, unknown> = isRecord(existing)
+		? existing
+		: typeof existing === "string"
+			? { "*": existing }
+			: {};
+	if (pathWrite !== existing) changed = true;
+	for (const pattern of GIT_METADATA_PATTERNS) {
+		if (ruleAction(pathWrite[pattern]) !== "deny") {
+			pathWrite[pattern] = GIT_METADATA_DENY;
+			changed = true;
+		}
+	}
+	permission.path_write = pathWrite;
+	return changed;
+}
+
+function migrateExistingPermissionConfig(configPath: string): void {
+	const markerPath = join(dirname(configPath), GIT_HARDENING_MARKER);
+	if (existsSync(markerPath)) return;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(configPath, "utf-8"));
+	} catch (err) {
+		// Hand-edited JSONC or a corrupt file: never clobber it. The
+		// workspace path guard still blocks Git metadata writes.
+		logger.warn({ err, configPath }, "could not parse pi-permission-system config for the Git hardening migration; review git allow rules manually");
+		return;
+	}
+	if (!isRecord(parsed)) return;
+	if (hardenPermissionPolicyAgainstGitExecution(parsed)) {
+		writeFileSync(configPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+		logger.warn({ configPath }, "migrated pi-permission-system policy: removed auto-allowed git commands and denied Git metadata writes");
+	}
+	writeFileSync(markerPath, "", "utf-8");
+}
+
 /**
  * Write the managed default config if the user has no
- * extensions/pi-permission-system/config.json yet. Never overwrites an
- * existing file.
+ * extensions/pi-permission-system/config.json yet. An existing file is left
+ * alone except for the one-time Git hardening security migration.
  */
 export function ensurePermissionSystemConfig(configDir: string): void {
 	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
 	try {
-		if (existsSync(configPath)) return;
+		if (existsSync(configPath)) {
+			migrateExistingPermissionConfig(configPath);
+			return;
+		}
 		mkdirSync(dirname(configPath), { recursive: true });
 		writeFileSync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", "utf-8");
+		writeFileSync(join(dirname(configPath), GIT_HARDENING_MARKER), "", "utf-8");
 		logger.info({ configPath }, "wrote managed pi-permission-system default config");
 	} catch (err) {
 		// Non-fatal: the plugin still loads with its own (least-privilege)

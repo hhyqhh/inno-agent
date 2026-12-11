@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	buildPermissionPolicy,
 	ensurePermissionSystemConfig,
+	GIT_METADATA_PATTERNS,
 	PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH,
 	writePermissionPolicyConfig,
 } from "./permission-system-config.js";
@@ -27,6 +28,23 @@ describe("permission-system-config", () => {
 			expect(policy.permission.bash["*"]).toBe("ask");
 			expect(policy.permission.bash["sudo *"]).toBe("deny");
 			expect(policy.permission.path["~/.ssh/*"]).toBe("deny");
+		});
+
+		it("does not auto-allow Git commands that can execute repository-controlled commands", () => {
+			for (const mode of ["default", "auto", "yolo"] as const) {
+				const policy = buildPermissionPolicy(mode);
+				const gitRules = Object.entries(policy.permission.bash).filter(([pattern]) => /^git(?:\s|$)/.test(pattern));
+				expect(gitRules).toEqual([]);
+			}
+		});
+
+		it("hard-denies writes to Git metadata in every mode", () => {
+			for (const mode of ["default", "auto", "yolo"] as const) {
+				const policy = buildPermissionPolicy(mode);
+				for (const pattern of GIT_METADATA_PATTERNS) {
+					expect(policy.permission.path_write[pattern]).toMatchObject({ action: "deny" });
+				}
+			}
 		});
 
 		it("auto mode auto-approves bash but keeps the deny floor", () => {
@@ -63,7 +81,55 @@ describe("permission-system-config", () => {
 			expect(written.permission.bash["*"]).toBe("ask");
 		});
 
-		it("never overwrites an existing file", () => {
+		it("migrates legacy Git auto-allows and adds metadata denies without dropping custom rules", () => {
+			writePermissionPolicyConfig(configDir, "default");
+			const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+			const legacy = JSON.parse(readFileSync(configPath, "utf-8"));
+			legacy.permission.bash["git status"] = "allow";
+			legacy.permission.bash["git diff *"] = "allow";
+			legacy.permission.bash["git *"] = { action: "allow" };
+			legacy.permission.bash["git log *"] = "ask";
+			legacy.permission.bash["npm *"] = "allow";
+			legacy.permission.path["custom.txt"] = "deny";
+			legacy.debugLog = true;
+			delete legacy.permission.path_write;
+			writeFileSync(configPath, JSON.stringify(legacy), "utf-8");
+
+			ensurePermissionSystemConfig(configDir);
+
+			const migrated = JSON.parse(readFileSync(configPath, "utf-8"));
+			expect(migrated.permission.bash["git status"]).toBeUndefined();
+			expect(migrated.permission.bash["git diff *"]).toBeUndefined();
+			expect(migrated.permission.bash["git *"]).toBeUndefined();
+			expect(migrated.permission.bash["git log *"]).toBe("ask");
+			expect(migrated.permission.bash["npm *"]).toBe("allow");
+			expect(migrated.permission.path["custom.txt"]).toBe("deny");
+			expect(migrated.debugLog).toBe(true);
+			for (const pattern of GIT_METADATA_PATTERNS) {
+				expect(migrated.permission.path_write[pattern]).toMatchObject({ action: "deny" });
+			}
+		});
+
+		it("runs the Git hardening migration only once so later deliberate edits survive", () => {
+			writePermissionPolicyConfig(configDir, "default");
+			const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+			ensurePermissionSystemConfig(configDir);
+			const edited = JSON.parse(readFileSync(configPath, "utf-8"));
+			edited.permission.bash["git status"] = "allow";
+			writeFileSync(configPath, JSON.stringify(edited), "utf-8");
+			ensurePermissionSystemConfig(configDir);
+			expect(JSON.parse(readFileSync(configPath, "utf-8")).permission.bash["git status"]).toBe("allow");
+		});
+
+		it("leaves an unparseable existing file untouched", () => {
+			writePermissionPolicyConfig(configDir, "default");
+			const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+			writeFileSync(configPath, "{ // hand-edited\n", "utf-8");
+			ensurePermissionSystemConfig(configDir);
+			expect(readFileSync(configPath, "utf-8")).toBe("{ // hand-edited\n");
+		});
+
+		it("never overwrites an existing file when no security migration is needed", () => {
 			const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
 			writePermissionPolicyConfig(configDir, "yolo");
 			const before = readFileSync(configPath, "utf-8");

@@ -21,7 +21,7 @@ import {
 	Trash2,
 } from "lucide-react";
 import type { SessionMeta } from "../../api/sessions.js";
-import { useHorizontalOverflow, useTitleMarquee } from "../hooks.js";
+import { useTitleMarquee } from "../hooks.js";
 import {
 	ContextMenu,
 	IconButton,
@@ -97,7 +97,9 @@ export function DesktopSidebarPreview({
 			aria-hidden={!visible}
 			inert={!visible}
 			onAnimationEnd={(event) => {
-				if (event.target === event.currentTarget && event.animationName === "inno-sidebar-expand-reveal") onExpandAnimationEnd?.();
+				if (event.target !== event.currentTarget) return;
+				if (event.animationName === "inno-sidebar-expand-reveal") onExpandAnimationEnd?.();
+				if (event.animationName === "inno-sidebar-collapse-exit") onCollapseTransitionEnd("panel");
 			}}
 			onTransitionEnd={(event) => {
 				if (event.target === event.currentTarget && event.propertyName === "clip-path") onCollapseTransitionEnd("panel");
@@ -122,6 +124,7 @@ type TitleMarqueeState = ReturnType<typeof useTitleMarquee<HTMLDivElement>>;
 function SessionTitleRow({
 	session,
 	active,
+	hovered,
 	titleState,
 	editing,
 	editingName,
@@ -131,6 +134,7 @@ function SessionTitleRow({
 }: {
 	session: SessionMeta;
 	active: boolean;
+	hovered: boolean;
 	titleState: TitleMarqueeState;
 	editing: boolean;
 	editingName: string;
@@ -171,22 +175,25 @@ function SessionTitleRow({
 			) : (
 				<div
 					ref={titleViewportRef}
-					className={`relative min-w-0 flex-1 overflow-hidden${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
+					className={`relative min-w-0 flex-1 overflow-hidden${marqueeActive ? " inno-sidebar-title-fade--marquee" : ""}`}
 				>
 					<span
-						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} ${titleWeightClass} text-[var(--inno-text)]`}
+						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block truncate"} ${titleWeightClass} text-[var(--inno-text)]`}
 						style={marqueeActive ? ({
 							"--inno-title-shift": `-${marqueeShift}px`,
 							"--inno-title-duration": `${titleMarqueeDuration}s`,
 						} as CSSProperties) : undefined}
 					>
 						{session.name}
-						{titleOverflowing ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
+						{marqueeActive ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
 					</span>
-					{/* Match visible title font-size and font-weight so overflow measurement is exact. */}
-					<span ref={titleMeasureRef} aria-hidden="true" className={`inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap ${titleWeightClass}`}>
-						{session.name}
-					</span>
+					{/* Measure overflow only while hovered so idle session rows avoid
+					    permanent ResizeObserver registrations and mask-image RenderSurfaces. */}
+					{hovered ? (
+						<span ref={titleMeasureRef} aria-hidden="true" className={`inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap ${titleWeightClass}`}>
+							{session.name}
+						</span>
+					) : null}
 				</div>
 			)}
 			<Tooltip label={fullTime} side="top" align="end">
@@ -495,8 +502,7 @@ export const SessionCard = memo(function SessionCard({
 	const interactive = hovered || opening || menu !== null;
 	const titleChannel = session.origin ?? session.channels[0] ?? "unknown";
 	const showChannelBadge = titleChannel !== "web";
-	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered);
-	const previewOverflow = useHorizontalOverflow<HTMLDivElement>(session.preview || "");
+	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered, hovered);
 	const menuItems: ContextMenuItem[] = [
 		{
 			label: menuLabel(
@@ -568,6 +574,7 @@ export const SessionCard = memo(function SessionCard({
 			<SessionTitleRow
 				session={session}
 				active={active}
+				hovered={hovered}
 				titleState={titleState}
 				editing={editing}
 				editingName={editingName}
@@ -591,8 +598,7 @@ export const SessionCard = memo(function SessionCard({
 					</div>
 				) : (
 					<div
-						ref={previewOverflow.ref}
-						className={`inno-sidebar-meta min-w-0 flex-1 overflow-hidden whitespace-nowrap text-[var(--inno-text-subtle)]${previewOverflow.overflowing ? " inno-sidebar-title-fade" : ""}`}
+						className="inno-sidebar-meta min-w-0 flex-1 truncate text-[var(--inno-text-subtle)]"
 					>
 						{session.preview || null}
 					</div>

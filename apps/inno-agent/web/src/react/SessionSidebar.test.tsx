@@ -979,13 +979,27 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const activeTitles = Array.from(activeCard.querySelectorAll(".inno-sidebar-title"));
 		const idleTitles = Array.from(idleCard.querySelectorAll(".inno-sidebar-title"));
 
-		expect(activeTitles).toHaveLength(2);
-		for (const el of activeTitles) {
+		// At rest, only the visible title renders (no hidden measure span or mask-image fade).
+		expect(activeTitles).toHaveLength(1);
+		expect(activeCard.querySelector(".inno-sidebar-title-fade")).toBeNull();
+		expect(activeTitles[0].classList.contains("font-medium")).toBe(true);
+		expect(activeTitles[0].classList.contains("font-normal")).toBe(false);
+		expect(idleTitles).toHaveLength(1);
+		expect(idleTitles[0].classList.contains("font-normal")).toBe(true);
+		expect(idleTitles[0].classList.contains("font-medium")).toBe(false);
+
+		// On hover, the hidden measure span mounts with matching weight for marquee measurement.
+		fireEvent.mouseEnter(activeCard);
+		const hoveredActiveTitles = Array.from(activeCard.querySelectorAll(".inno-sidebar-title"));
+		expect(hoveredActiveTitles).toHaveLength(2);
+		for (const el of hoveredActiveTitles) {
 			expect(el.classList.contains("font-medium")).toBe(true);
 			expect(el.classList.contains("font-normal")).toBe(false);
 		}
-		expect(idleTitles).toHaveLength(2);
-		for (const el of idleTitles) {
+		fireEvent.mouseEnter(idleCard);
+		const hoveredIdleTitles = Array.from(idleCard.querySelectorAll(".inno-sidebar-title"));
+		expect(hoveredIdleTitles).toHaveLength(2);
+		for (const el of hoveredIdleTitles) {
 			expect(el.classList.contains("font-normal")).toBe(true);
 			expect(el.classList.contains("font-medium")).toBe(false);
 		}

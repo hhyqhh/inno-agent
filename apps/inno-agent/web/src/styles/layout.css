@@ -605,15 +605,14 @@ inno-app-shell {
 	border-width: 1px;
 	border-bottom-color: var(--inno-desktop-card-border, var(--inno-border));
 	border-radius: 15px 0 0 15px;
-	/* Negative right inset preserves the clip-path transition to is-collapsing
-	   while leaving room for the outward-offset ResizeHandle hit target. */
-	clip-path: inset(0 -8px 0 0);
+	/* Avoid a permanent clip-path RenderSurface on the expanded pinned sidebar;
+	   clip-path only runs during the expand/collapse animations. */
+	clip-path: none;
 	box-shadow: none;
 	transition:
 		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		bottom var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		left var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
 		border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		opacity var(--inno-dur-modal) ease,
@@ -649,8 +648,8 @@ inno-app-shell {
 	opacity: 0;
 	visibility: visible;
 	pointer-events: none;
+	animation: inno-sidebar-collapse-exit 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 	transition:
-		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
 		opacity 180ms ease-out,
 		border-right-color 120ms ease-out;
 }
@@ -702,12 +701,22 @@ inno-app-shell {
 	border-color: transparent;
 	border-width: 1px;
 	border-radius: 15px 0 0 15px;
-	clip-path: inset(0 100% 0 0);
+	clip-path: none;
 	box-shadow: none;
 	opacity: 0;
 	visibility: hidden;
 	pointer-events: none;
 	transition: none !important;
+}
+
+/* Fully hidden desktop sidebar panels skip subtree layout, paint and GPU
+   compositor layer retention while preserving DOM and scrollTop state. */
+.inno-desktop-sidebar-panel:not(.is-visible):not(.is-collapsing):not(.is-expanding) {
+	will-change: auto;
+}
+
+.inno-desktop-sidebar-panel:not(.is-visible):not(.is-collapsing):not(.is-expanding) .inno-sidebar-view {
+	content-visibility: hidden;
 }
 
 .inno-sidebar-user-trigger--compact {
@@ -952,6 +961,15 @@ inno-app-shell {
 	to {
 		opacity: 1;
 		clip-path: inset(0 0 0 0);
+	}
+}
+
+@keyframes inno-sidebar-collapse-exit {
+	from {
+		clip-path: inset(0 -8px 0 0);
+	}
+	to {
+		clip-path: inset(0 100% 0 0);
 	}
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="left"] > .inno-desktop-chat-shell {

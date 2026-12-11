@@ -4,6 +4,7 @@ import { isSortable } from "@dnd-kit/react/sortable";
 import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
+import { DEFAULT_FLAT_SESSION_ROW_HEIGHT } from "./VirtualFlatSessionList.js";
 import {
 	escapeAttrValue,
 	PINNED_SESSIONS_STORAGE_KEY,
@@ -408,7 +409,26 @@ export function useSidebarGroups({
 			const container = sessionListScrollRef.current;
 			if (!container) return;
 			const target = container.querySelector<HTMLElement>(`[data-sidebar-list-view="${sidebarListMode}"] ${targetSelector}`);
-			if (!target) return;
+			if (!target) {
+				// In virtualized flat sessions view, an off-screen active session is not
+				// mounted yet; jump the scroll container near its estimated offset so the
+				// windowed list mounts it before the settled pass centers it.
+				if (sidebarListMode === "sessions" && sessionId) {
+					const flatIndex = ctx.flatSessions.findIndex((session) => session.id === sessionId);
+					if (flatIndex >= 0) {
+						const approxTop = Math.max(
+							0,
+							flatIndex * DEFAULT_FLAT_SESSION_ROW_HEIGHT - Math.max(0, (container.clientHeight - DEFAULT_FLAT_SESSION_ROW_HEIGHT) / 2),
+						);
+						if (typeof container.scrollTo === "function") {
+							container.scrollTo({ top: approxTop, behavior: "auto" });
+						} else {
+							container.scrollTop = approxTop;
+						}
+					}
+				}
+				return;
+			}
 			const containerRect = container.getBoundingClientRect();
 			const targetRect = target.getBoundingClientRect();
 			const bottomMargin = expanded && !sessionId ? Math.min(120, containerRect.height * 0.25) : 0;

@@ -748,6 +748,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						recentVisibleSessions={groupState.recentVisibleSessions}
 						recentVisibleCount={groupState.recentVisibleCount}
 						flatSessions={groupState.flatSessions}
+						scrollContainerRef={sessionListScrollRef}
 						collapsedGroups={groupState.collapsedGroups}
 						visibleSessionCounts={groupState.visibleSessionCounts}
 						pinnedSectionCollapsed={groupState.pinnedSectionCollapsed}

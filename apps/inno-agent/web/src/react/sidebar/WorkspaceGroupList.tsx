@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type RefObject } from "react";
 import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { motion } from "motion/react";
@@ -24,6 +24,7 @@ import {
 import { panelDragSensors } from "../ui/PanelDrag.js";
 import { ProjectCreatePopover } from "./SidebarDialogs.js";
 import { GroupHeader } from "./SidebarItems.js";
+import { VirtualFlatSessionList } from "./VirtualFlatSessionList.js";
 import { SESSIONS_PAGE_SIZE, type SidebarListMode, type WorkspaceSort, type WsGroup } from "./sidebar-prefs.js";
 
 function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
@@ -52,6 +53,7 @@ export interface WorkspaceGroupListProps {
 	recentVisibleSessions: SessionMeta[];
 	recentVisibleCount: number;
 	flatSessions: SessionMeta[];
+	scrollContainerRef: RefObject<HTMLDivElement | null>;
 	collapsedGroups: Set<string>;
 	visibleSessionCounts: Record<string, number>;
 	pinnedSectionCollapsed: boolean;
@@ -113,6 +115,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		recentVisibleSessions,
 		recentVisibleCount,
 		flatSessions,
+		scrollContainerRef,
 		collapsedGroups,
 		visibleSessionCounts,
 		pinnedSectionCollapsed,
@@ -447,9 +450,12 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						</div>
 					) : (
 						<>
-							<div className="mt-0.5 flex flex-col">
-								{flatSessions.map((session) => renderSession(session, true))}
-							</div>
+							<VirtualFlatSessionList
+								sessions={flatSessions}
+								active={sidebarListMode === "sessions"}
+								scrollContainerRef={scrollContainerRef}
+								renderSession={renderSession}
+							/>
 							{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-2", true))}
 						</>
 					)}

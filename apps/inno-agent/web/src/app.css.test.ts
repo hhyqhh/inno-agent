@@ -202,6 +202,8 @@ describe("window resize paint and clip-path guards", () => {
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-edge-fade\s*\{[^}]*mask-image:\s*none/);
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-home-card\s*\{[^}]*box-shadow:\s*none;[^}]*transition:\s*none/);
 		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
+		expect(css).toMatch(/\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*clip-path:\s*none/);
+		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\):not\(\.is-collapsing\):not\(\.is-expanding\)\s+\.inno-sidebar-view\s*\{[^}]*content-visibility:\s*hidden/);
 	});
 });
 

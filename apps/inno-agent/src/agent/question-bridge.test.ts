@@ -45,7 +45,7 @@ describe("QuestionBridge", () => {
 		const bridge = new QuestionBridge();
 		const saved = new Map<string, unknown>();
 		bridge.setPersistence({
-			save: (sessionId, question) => saved.set(sessionId, question),
+			save: (sessionId, question) => { saved.set(sessionId, question); },
 			remove: (sessionId) => saved.delete(sessionId),
 		});
 		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: () => {}, timeoutMs: 10_000 });
@@ -62,7 +62,7 @@ describe("QuestionBridge", () => {
 		const bridge = new QuestionBridge();
 		const saved = new Map<string, unknown>();
 		bridge.setPersistence({
-			save: (sessionId, question) => saved.set(sessionId, question),
+			save: (sessionId, question) => { saved.set(sessionId, question); },
 			remove: (sessionId) => saved.delete(sessionId),
 		});
 		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: () => {}, timeoutMs: 10_000 });

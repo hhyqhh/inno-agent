@@ -144,7 +144,7 @@ export class L2IndexStore {
 		try {
 			await mkdir(l2DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l2DataDir, "index.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);
@@ -152,8 +152,16 @@ export class L2IndexStore {
 		}
 	}
 
+	private _revision = 0;
+
+	/** Monotonically increasing counter bumped on page mutations for graph caching. */
+	get revision(): number {
+		return this._revision;
+	}
+
 	/** Insert or replace a page and its FTS row. */
 	upsertPage(doc: L2PageDoc): void {
+		this._revision += 1;
 		const existing = this.db
 			.prepare("SELECT rowid FROM pages WHERE path = ?")
 			.get(doc.path) as { rowid?: number } | undefined;
@@ -198,6 +206,7 @@ export class L2IndexStore {
 
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
+		this._revision += 1;
 		const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
 			| { rowid?: number }
 			| undefined;

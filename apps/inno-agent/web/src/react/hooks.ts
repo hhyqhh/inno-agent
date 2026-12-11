@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
 const TITLE_MARQUEE_SPEED_PX_PER_SECOND = 28;
+// Keep minimal trailing padding (2px) so marquee end aligns naturally with the row's gap-1.5.
 const TITLE_MARQUEE_END_PADDING_PX = 2;
+// Active scroll occupies 80% of each leg (10%–90%), with 10% dwell at each end before reversing.
+const TITLE_MARQUEE_ACTIVE_RATIO = 0.8;
+const TITLE_MARQUEE_MIN_LEG_SECONDS = 1.2;
 
 type ChangeStore = {
 	on(event: "change", fn: () => void): () => void;
@@ -27,12 +31,14 @@ function snapshotEqual(a: unknown, b: unknown): boolean {
 export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 	store: TStore,
 	getSnapshot: () => TSnapshot,
+	enabled = true,
 ): TSnapshot {
 	const getSnapshotRef = useRef(getSnapshot);
 	const [snapshot, setSnapshot] = useState(getSnapshot);
 	getSnapshotRef.current = getSnapshot;
 
 	useEffect(() => {
+		if (!enabled) return;
 		setSnapshot((prev) => {
 			const next = getSnapshotRef.current();
 			return snapshotEqual(prev, next) ? prev : next;
@@ -43,9 +49,95 @@ export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 				return snapshotEqual(prev, next) ? prev : next;
 			});
 		});
-	}, [store]);
+	}, [store, enabled]);
 
 	return snapshot;
+}
+
+// Share a single ResizeObserver across all marquee titles and batch layout
+// measurements into one animation frame so resizing a sidebar with hundreds
+// of session rows does not allocate hundreds of observers or thrash layout.
+type ResizeCallback = () => void;
+const sharedResizeListeners = new WeakMap<Element, Set<ResizeCallback>>();
+const pendingResizeCallbacks = new Set<ResizeCallback>();
+let sharedResizeObserver: ResizeObserver | null = null;
+let resizeFlushFrame: number | null = null;
+let resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPendingResizeCallbacks(): void {
+	resizeFlushFrame = null;
+	resizeDeferTimer = null;
+	const batch = [...pendingResizeCallbacks];
+	pendingResizeCallbacks.clear();
+	for (const cb of batch) cb();
+}
+
+/** True while a splitter drag or native window resize is actively running. */
+export function isLiveLayoutResizing(): boolean {
+	if (typeof document === "undefined") return false;
+	const { body } = document;
+	return body.classList.contains("inno-ui-resizing-columns")
+		|| body.classList.contains("workspace-resizing")
+		|| body.hasAttribute("data-window-resizing")
+		|| body.hasAttribute("data-window-layout-resizing");
+}
+
+function getSharedResizeObserver(): ResizeObserver | null {
+	if (typeof ResizeObserver === "undefined") return null;
+	if (!sharedResizeObserver) {
+		sharedResizeObserver = new ResizeObserver((entries) => {
+			for (const entry of entries) {
+				const listeners = sharedResizeListeners.get(entry.target);
+				if (!listeners) continue;
+				for (const cb of listeners) pendingResizeCallbacks.add(cb);
+			}
+			if (pendingResizeCallbacks.size === 0) return;
+			// Defer marquee overflow measurements while dragging a column splitter
+			// or resizing the window so live drags do not force per-frame layout.
+			if (isLiveLayoutResizing()) {
+				if (resizeFlushFrame !== null && typeof cancelAnimationFrame === "function") {
+					cancelAnimationFrame(resizeFlushFrame);
+					resizeFlushFrame = null;
+				}
+				if (resizeDeferTimer !== null) clearTimeout(resizeDeferTimer);
+				resizeDeferTimer = setTimeout(flushPendingResizeCallbacks, 150);
+				return;
+			}
+			if (resizeDeferTimer !== null) {
+				clearTimeout(resizeDeferTimer);
+				resizeDeferTimer = null;
+			}
+			if (resizeFlushFrame !== null) return;
+			if (typeof requestAnimationFrame === "function") {
+				resizeFlushFrame = requestAnimationFrame(flushPendingResizeCallbacks);
+			} else {
+				flushPendingResizeCallbacks();
+			}
+		});
+	}
+	return sharedResizeObserver;
+}
+
+function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
+	const observer = getSharedResizeObserver();
+	if (!observer) return () => {};
+	let listeners = sharedResizeListeners.get(el);
+	if (!listeners) {
+		listeners = new Set();
+		sharedResizeListeners.set(el, listeners);
+		observer.observe(el);
+	}
+	listeners.add(cb);
+	return () => {
+		pendingResizeCallbacks.delete(cb);
+		const current = sharedResizeListeners.get(el);
+		if (!current) return;
+		current.delete(cb);
+		if (current.size === 0) {
+			sharedResizeListeners.delete(el);
+			observer.unobserve(el);
+		}
+	};
 }
 
 export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: boolean) {
@@ -59,16 +151,22 @@ export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: bo
 		const measure = titleMeasureRef.current;
 		if (!viewport || !measure) return;
 		const updateTitleOverflow = () => {
-			const shift = Math.max(0, measure.getBoundingClientRect().width - viewport.clientWidth);
-			setTitleOverflowing(shift > 2);
-			setTitleShift(Math.ceil(shift));
+			// Use subpixel viewport width (falling back to clientWidth in jsdom) and a 0.5px
+			// threshold so 1-2px clips like a trailing ")" still trigger fade + marquee.
+			const viewportWidth = viewport.getBoundingClientRect().width || viewport.clientWidth;
+			const shift = Math.max(0, measure.getBoundingClientRect().width - viewportWidth);
+			const nextOverflowing = shift > 0.5;
+			const nextShift = Math.ceil(shift);
+			setTitleOverflowing((prev) => (prev === nextOverflowing ? prev : nextOverflowing));
+			setTitleShift((prev) => (prev === nextShift ? prev : nextShift));
 		};
 		updateTitleOverflow();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(updateTitleOverflow);
-		observer.observe(viewport);
-		observer.observe(measure);
-		return () => observer.disconnect();
+		const unobserveViewport = observeSharedResize(viewport, updateTitleOverflow);
+		const unobserveMeasure = observeSharedResize(measure, updateTitleOverflow);
+		return () => {
+			unobserveViewport();
+			unobserveMeasure();
+		};
 	}, [name]);
 
 	const marqueeShift = titleShift + TITLE_MARQUEE_END_PADDING_PX;
@@ -78,6 +176,27 @@ export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: bo
 		titleOverflowing,
 		marqueeActive: titleOverflowing && hovered,
 		marqueeShift,
-		titleMarqueeDuration: Math.max(0.05, marqueeShift / TITLE_MARQUEE_SPEED_PX_PER_SECOND),
+		titleMarqueeDuration: Math.max(
+			TITLE_MARQUEE_MIN_LEG_SECONDS,
+			marqueeShift / TITLE_MARQUEE_SPEED_PX_PER_SECOND / TITLE_MARQUEE_ACTIVE_RATIO,
+		),
 	};
+}
+
+export function useHorizontalOverflow<T extends HTMLElement>(text: string) {
+	const ref = useRef<T>(null);
+	const [overflowing, setOverflowing] = useState(false);
+
+	useEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		const update = () => {
+			const next = el.scrollWidth > el.clientWidth;
+			setOverflowing((prev) => (prev === next ? prev : next));
+		};
+		update();
+		return observeSharedResize(el, update);
+	}, [text]);
+
+	return { ref, overflowing };
 }

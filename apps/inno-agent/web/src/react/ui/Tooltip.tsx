@@ -1,9 +1,72 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { cloneElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { cloneElement, createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { isLiveLayoutResizing } from "../hooks.js";
 
-export const TooltipProvider = TooltipPrimitive.Provider;
+export type TooltipTier = "action" | "info" | "passive";
+
+const TOOLTIP_TIER_DELAY_MS: Record<TooltipTier, number> = {
+	action: 220,
+	info: 380,
+	passive: 520,
+};
+
+interface TooltipConfigContextValue {
+	/** Base delay configured on the nearest TooltipProvider (0 in tests disables tier delays). */
+	baseDelayDuration?: number;
+}
+
+const TooltipConfigContext = createContext<TooltipConfigContextValue>({});
+
+export type TooltipProviderProps = ComponentPropsWithoutRef<typeof TooltipPrimitive.Provider>;
+
+/** Root provider that also shares base delay settings with tiered/custom tooltips. */
+export function TooltipProvider({ delayDuration = TOOLTIP_TIER_DELAY_MS.action, skipDelayDuration = 0, ...props }: TooltipProviderProps) {
+	return (
+		<TooltipConfigContext.Provider value={{ baseDelayDuration: delayDuration }}>
+			<TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={skipDelayDuration} {...props} />
+		</TooltipConfigContext.Provider>
+	);
+}
+
+/** Resolve the effective hover delay for a semantic tooltip tier. */
+export function useTooltipDelay(tier: TooltipTier = "action", overrideDelay?: number): number {
+	const { baseDelayDuration } = useContext(TooltipConfigContext);
+	if (overrideDelay !== undefined) return overrideDelay;
+	if (baseDelayDuration === 0) return 0;
+	if (tier === "action" && baseDelayDuration !== undefined) return baseDelayDuration;
+	return TOOLTIP_TIER_DELAY_MS[tier];
+}
+
+function isElementTruncated(node: HTMLElement | null): boolean {
+	if (!node) return false;
+	const check = (el: HTMLElement) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
+	// In JSDOM/headless environments without layout metrics, allow tooltips so unit tests stay deterministic.
+	if (node.clientWidth === 0 && node.scrollWidth === 0) {
+		const children = node.querySelectorAll<HTMLElement>("*");
+		let hasMeasuredChild = false;
+		for (const child of children) {
+			if (child.clientWidth > 0 || child.scrollWidth > 0) {
+				hasMeasuredChild = true;
+				if (check(child)) return true;
+			}
+		}
+		return !hasMeasuredChild;
+	}
+	if (check(node)) return true;
+	const stem = node.querySelector<HTMLElement>(".inno-file-name-stem");
+	if (stem && check(stem)) return true;
+	return false;
+}
 
 const silentFocusTargets = new WeakSet<HTMLElement>();
+let restoringFocus = false;
+
+/** Radix close handlers and native dialog.close() restore focus synchronously. */
+export function suppressTooltipForFocusRestoration(): void {
+	// Leave focus ownership with the overlay. Only suppress hints for this close.
+	restoringFocus = true;
+	queueMicrotask(() => { restoringFocus = false; });
+}
 
 /** Return focus after a close without treating restoration as a tooltip request. */
 export function focusWithoutTooltip(target: HTMLElement | null): void {
@@ -61,6 +124,12 @@ export interface TooltipProps {
 	align?: TooltipAlign;
 	sideOffset?: number;
 	contentClassName?: string;
+	/** Semantic sensitivity tier: action (icon controls, 220ms), info (labeled controls, 380ms), passive (dense/truncated text, 520ms). */
+	tier?: TooltipTier;
+	/** Explicit delay override in ms. Prefer `tier` for consistent global pacing. */
+	delayDuration?: number;
+	/** Only open the tooltip when the trigger text is actually truncated/overflowing. */
+	onlyWhenTruncated?: boolean;
 	/** Keep feedback visible for an active gesture, independently of hover. */
 	open?: boolean;
 }
@@ -75,9 +144,21 @@ export function Tooltip({
 	align = "center",
 	sideOffset = 6,
 	contentClassName = "",
+	tier = "action",
+	delayDuration,
+	onlyWhenTruncated = false,
 	open: controlledOpen,
 }: TooltipProps) {
 	const [open, setOpen] = useState(false);
+	const [portalContainer, setPortalContainer] = useState<HTMLDialogElement | null>(null);
+	const triggerNodeRef = useRef<HTMLElement | null>(null);
+	const resolvedDelayDuration = useTooltipDelay(tier, delayDuration);
+	const setTrigger = useCallback((node: HTMLElement | null) => {
+		triggerNodeRef.current = node;
+		// Native modal dialogs paint above body portals. Mount the tooltip at
+		// the dialog root so it shares that layer and escapes the scrolling body.
+		setPortalContainer(node?.closest("dialog") ?? null);
+	}, []);
 	const [watchPointerMovement, setWatchPointerMovement] = useState(false);
 	const suppressTooltipRef = useRef(false);
 	const suppressUntilPointerMoveRef = useRef(false);
@@ -108,9 +189,11 @@ export function Tooltip({
 	const trigger = cloneElement(children, {
 		onFocus: (event: React.FocusEvent<HTMLElement>) => {
 			childProps.onFocus?.(event);
-			// Radix opens on focus. Tab-close restoration is programmatic, so
-			// prevent only this focus event, without disabling later hover/Tab hints.
-			if (silentFocusTargets.has(event.currentTarget)) { event.preventDefault(); setOpen(false); }
+			// Restoring focus after an overlay or tab closes should not reopen the hint.
+			if (restoringFocus || silentFocusTargets.has(event.currentTarget)) {
+				event.preventDefault();
+				setOpen(false);
+			}
 		},
 		onBlur: (event: React.FocusEvent<HTMLElement>) => {
 			childProps.onBlur?.(event);
@@ -133,9 +216,12 @@ export function Tooltip({
 			setOpen(false);
 		},
 		onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
-			pointerPositionRef.current = { x: event.clientX, y: event.clientY };
-			const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-			triggerBoundsRef.current = { left, right, top, bottom };
+			// Avoid forced synchronous layout (getBoundingClientRect) on every
+			// pointermove across all Tooltip triggers; bounds are measured only
+			// when dismissTooltip enters pointer-watch mode.
+			if (suppressUntilPointerMoveRef.current) {
+				pointerPositionRef.current = { x: event.clientX, y: event.clientY };
+			}
 			childProps.onPointerMove?.(event);
 		},
 	} as never);
@@ -162,21 +248,31 @@ export function Tooltip({
 
 	useEffect(() => {
 		if (!open) return;
-		const dismissOnWindowBlur = () => dismissTooltip(true);
+		const dismissOnWindowBlur = () => dismissTooltip(true, undefined, undefined, triggerNodeRef.current ?? undefined);
 		window.addEventListener("blur", dismissOnWindowBlur);
+		if (controlledOpen === undefined) {
+			const dismissOnResize = () => setOpen(false);
+			window.addEventListener("resize", dismissOnResize, { passive: true });
+			return () => {
+				window.removeEventListener("blur", dismissOnWindowBlur);
+				window.removeEventListener("resize", dismissOnResize);
+			};
+		}
 		return () => window.removeEventListener("blur", dismissOnWindowBlur);
-	}, [open]);
+	}, [controlledOpen, open]);
 
 	return (
 		<TooltipPrimitive.Root
+			delayDuration={resolvedDelayDuration}
 			open={controlledOpen ?? open}
 			onOpenChange={(nextOpen) => {
-				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction)) return;
+				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
+				if (nextOpen && onlyWhenTruncated && !isElementTruncated(triggerNodeRef.current)) return;
 				setOpen(nextOpen);
 			}}
 		>
-			<TooltipPrimitive.Trigger asChild>{trigger}</TooltipPrimitive.Trigger>
-			<TooltipPrimitive.Portal>
+			<TooltipPrimitive.Trigger asChild ref={setTrigger}>{trigger}</TooltipPrimitive.Trigger>
+			<TooltipPrimitive.Portal container={portalContainer ?? undefined}>
 				<TooltipPrimitive.Content
 					className={`inno-tooltip-content${contentClassName ? ` ${contentClassName}` : ""}`}
 					side={side}

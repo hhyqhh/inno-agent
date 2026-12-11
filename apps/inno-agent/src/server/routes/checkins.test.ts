@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CheckInStore } from "../../checkins/check-in-store.js";
+import { ChannelRegistry } from "../../channels/channel.js";
+import { cancelDeferredRunsForJob, configureDeferredRuns, deferScheduledRun } from "../../scheduler/deferred-runs.js";
 import { JobStore } from "../../scheduler/job-store.js";
 import { handleCheckInsRoutes } from "./checkins.js";
 
@@ -123,5 +125,73 @@ describe("check-ins skip/claim idempotency", () => {
 
 		expect(res.statusCode).toBe(200);
 		expect(res.payload).toEqual({ skipped: true, alreadySkipped: true });
+	});
+
+	it("reserves the slot on claim so scheduler ticks cannot re-arm it before stream start", async () => {
+		const { job, occurrence } = plannedOccurrence();
+		const channelRegistry = new ChannelRegistry(join(dir, "default-targets.json"));
+		configureDeferredRuns({
+			jobStore,
+			channelRegistry,
+			checkInStore,
+			createSession: async () => null,
+		});
+		deferScheduledRun(job, occurrence.scheduledAt, occurrence.occurrenceId);
+
+		const res = fakeRes();
+		await handleCheckInsRoutes(
+			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
+			"POST", "/api/checkins/claim", { checkInStore, jobStore },
+		);
+		cancelDeferredRunsForJob(job.id);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.payload).toEqual({ claimed: true });
+		expect(checkInStore.isOccurrenceClaimed(occurrence.occurrenceId)).toBe(true);
+		// Stream handler can still promote the reservation into an execution claim.
+		expect(checkInStore.claimOccurrence(occurrence.occurrenceId)).toBe(true);
+	});
+
+	it("advances job bookkeeping and records a user-skip run when skipping a deferred slot", async () => {
+		const { job, occurrence } = plannedOccurrence();
+		const channelRegistry = new ChannelRegistry(join(dir, "default-targets.json"));
+		configureDeferredRuns({
+			jobStore,
+			channelRegistry,
+			checkInStore,
+			createSession: async () => null,
+		});
+		deferScheduledRun(job, occurrence.scheduledAt, occurrence.occurrenceId);
+
+		const res = fakeRes();
+		await handleCheckInsRoutes(
+			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
+			"POST", "/api/checkins/skip", { checkInStore, jobStore },
+		);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.payload).toEqual({ skipped: true });
+		const updated = jobStore.get(job.id)!;
+		expect(updated.lastStatus).toBe("skipped");
+		expect(updated.lastRunAt).toBe(occurrence.scheduledAt);
+		const runs = jobStore.listRuns(job.id);
+		expect(runs).toHaveLength(1);
+		expect(runs[0].status).toBe("skipped");
+		expect(runs[0].outputPreview).toContain("用户已跳过");
+	});
+
+	it("allows manual skip of a today's pending slot from the check-in list", async () => {
+		const { job, occurrence } = plannedOccurrence();
+
+		const res = fakeRes();
+		await handleCheckInsRoutes(
+			fakeReq({ occurrenceId: occurrence.occurrenceId, manual: true }), res,
+			"POST", "/api/checkins/skip", { checkInStore, jobStore },
+		);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.payload).toEqual({ skipped: true });
+		expect(checkInStore.getOccurrence(job.id, occurrence.occurrenceId)?.status).toBe("skipped");
+		expect(jobStore.listRuns(job.id)[0]?.outputPreview).toContain("用户已跳过");
 	});
 });

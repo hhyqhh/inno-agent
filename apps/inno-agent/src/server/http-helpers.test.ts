@@ -66,6 +66,25 @@ describe("readBody", () => {
 		req.end(JSON.stringify({ payload: "this is definitely longer than sixteen bytes" }));
 		await expectHttpError(body, 413);
 	});
+
+	it("decodes multi-byte UTF-8 characters split across chunks", async () => {
+		const req = fakeReq();
+		const body = readBody(req);
+		const raw = Buffer.from(JSON.stringify({ text: "你好世界🚀" }), "utf-8");
+		// Split right through the multi-byte UTF-8 sequence.
+		const splitAt = raw.indexOf("你") + 1;
+		req.write(raw.subarray(0, splitAt));
+		req.end(raw.subarray(splitAt));
+		await expect(body).resolves.toEqual({ text: "你好世界🚀" });
+	});
+
+	it("rejects cleanly when the request aborts mid-stream", async () => {
+		const req = fakeReq();
+		const body = readBody(req);
+		req.write('{"partial":');
+		req.emit("aborted");
+		await expectHttpError(body, 400);
+	});
 });
 
 describe("matchRoute", () => {

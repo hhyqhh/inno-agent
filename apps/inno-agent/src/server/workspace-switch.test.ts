@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "./workspace-activity-store.js";
 import { buildWorkspaceSwitchPreview, transferWorkspaceFiles } from "./workspace-switch.js";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 
 let dir: string;
 let dataDir: string;
@@ -31,7 +32,8 @@ beforeEach(() => {
 	resetWorkspaceActivityStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetWorkspaceActivityStoreForTests();
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -49,28 +51,28 @@ function preview() {
 }
 
 describe("workspace switch file safety", () => {
-	it("copies and moves selected files while preserving relative paths", () => {
+	it("copies and moves selected files while preserving relative paths", async () => {
 		writeFileSync(join(sourceRoot, "nested.md"), "hello");
 		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: registry.getSessionWorkspaceId("session-1.jsonl"), workspaceRoot: sourceRoot, paths: ["nested.md"], access: "read" });
-		const currentPreview = preview();
-		const copied = transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "nested.md": "copy" } });
+		const currentPreview = await preview();
+		const copied = await transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "nested.md": "copy" } });
 		expect(copied[0]?.status).toBe("copied");
 		expect(readFileSync(join(sourceRoot, "nested.md"), "utf8")).toBe("hello");
 		expect(readFileSync(join(targetRoot, "nested.md"), "utf8")).toBe("hello");
 
 		rmSync(join(targetRoot, "nested.md"));
-		const moved = transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "nested.md": "move" } });
+		const moved = await transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "nested.md": "move" } });
 		expect(moved[0]?.status).toBe("moved");
 	});
 
-	it("applies an independent action to each selected file and ignores none", () => {
+	it("applies an independent action to each selected file and ignores none", async () => {
 		writeFileSync(join(sourceRoot, "copy.md"), "copy me");
 		writeFileSync(join(sourceRoot, "move.md"), "move me");
 		writeFileSync(join(sourceRoot, "keep.md"), "keep me");
 		const sourceId = registry.getSessionWorkspaceId("session-1.jsonl");
 		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: sourceId, workspaceRoot: sourceRoot, paths: ["copy.md", "move.md", "keep.md"], access: "read_write" });
-		const currentPreview = preview();
-		const result = transferWorkspaceFiles({
+		const currentPreview = await preview();
+		const result = await transferWorkspaceFiles({
 			preview: currentPreview,
 			sourceRoot,
 			targetRoot,
@@ -85,7 +87,7 @@ describe("workspace switch file safety", () => {
 		expect(() => readFileSync(join(targetRoot, "keep.md"), "utf8")).toThrow();
 	});
 
-	it("skips conflicts without overwriting and reports unsafe/non-file entries", () => {
+	it("skips conflicts without overwriting and reports unsafe/non-file entries", async () => {
 		writeFileSync(join(sourceRoot, "same.md"), "source");
 		writeFileSync(join(targetRoot, "same.md"), "target");
 		mkdirSync(join(sourceRoot, "folder"));
@@ -94,11 +96,11 @@ describe("workspace switch file safety", () => {
 		symlinkSync(outside, join(sourceRoot, "link.txt"));
 		const sourceId = registry.getSessionWorkspaceId("session-1.jsonl");
 		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: sourceId, workspaceRoot: sourceRoot, paths: ["same.md", "folder", "link.txt"], access: "write" });
-		const currentPreview = preview();
+		const currentPreview = await preview();
 		expect(currentPreview.files.find((file) => file.path === "same.md")?.selectable).toBe(true);
 		expect(currentPreview.files.find((file) => file.path === "folder")?.selectable).toBe(false);
 		expect(currentPreview.files.find((file) => file.path === "link.txt")?.selectable).toBe(false);
-		const result = transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "same.md": "move", "folder": "move", "link.txt": "move" } });
+		const result = await transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "same.md": "move", "folder": "move", "link.txt": "move" } });
 		expect(result.find((file) => file.path === "same.md")?.status).toBe("conflict");
 		expect(readFileSync(join(targetRoot, "same.md"), "utf8")).toBe("target");
 		expect(result.filter((file) => file.status === "failed")).toHaveLength(2);

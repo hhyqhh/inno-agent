@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasCompleteTurnAfterBaseline, StreamRegistry } from "./stream-registry.js";
+import { hasCompleteTurnAfterBaseline, resolveTurnAssistantIndex, StreamRegistry } from "./stream-registry.js";
 
 function create(registry: StreamRegistry, sessionId = "session.jsonl") {
 	return registry.createTurn({
@@ -66,6 +66,19 @@ describe("StreamRegistry", () => {
 		expect(state.history).toHaveLength(2);
 	});
 
+	it("lists only the latest successful turn for a conversation", () => {
+		const registry = new StreamRegistry();
+		const finished = create(registry, "finished.jsonl");
+		registry.publishStreamEvent(finished, { type: "stream_state", status: "running" });
+		registry.finishTurn(finished, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+		const aborted = create(registry, "aborted.jsonl");
+		registry.finishTurn(aborted, "aborted", { type: "aborted" }, { persisted: false });
+
+		expect(registry.listCompleted()).toEqual([{ sessionId: finished.sessionId, turnId: finished.turnId }]);
+		create(registry, finished.sessionId);
+		expect(registry.listCompleted()).toEqual([]);
+	});
+
 	it("never expires active turns and keeps a newer latest mapping", () => {
 		const registry = new StreamRegistry();
 		const active = create(registry, "active.jsonl");
@@ -122,7 +135,8 @@ describe("StreamRegistry", () => {
 		});
 		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
 		const terminal = registry.finishTurn(state, "completed", { type: "done", fullText: "x".repeat(300_000) }, { persisted: true });
-		expect((terminal?.event.fullText as string).length).toBeLessThan(300_000);
+		expect(terminal).toBeDefined();
+		expect(((terminal?.event.fullText as string | undefined) ?? "").length).toBeLessThan(300_000);
 		const snapshot = registry.toPublicSnapshot(state);
 		expect(snapshot).not.toHaveProperty("workspaceRoot");
 		expect(snapshot.inputSnapshot.images[0].previewUrl).toContain("/api/workspace/raw?");
@@ -165,5 +179,81 @@ describe("turn persistence confirmation", () => {
 			{ role: "user" },
 			{ role: "assistant" },
 		], 2)).toBe(false);
+	});
+
+	it("targets the final assistant after auto-retry instead of hardcoded baseline + 1", () => {
+		expect(resolveTurnAssistantIndex([
+			{ role: "user" },
+			{ role: "assistant" },
+			{ role: "user" },
+			{ role: "assistant" }, // errored first attempt
+			{ role: "assistant" }, // successful retry
+		], 2)).toBe(4);
+	});
+});
+
+describe("StreamRegistry history bounds", () => {
+	it("coalesces older delta runs while keeping a raw tail so recent reconnect cursors never duplicate text", () => {
+		const registry = new StreamRegistry();
+		const state = registry.createTurn({
+			sessionId: "s-long.jsonl",
+			clientRequestId: "req-long",
+			workspaceId: "tmp",
+			workspaceRoot: "/tmp",
+			inputSnapshot: { prompt: "long", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev-0",
+		});
+		registry.publishStreamEvent(state, { type: "stream_state", status: "queued" });
+		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
+		for (let i = 0; i < 8_050; i++) {
+			registry.publishStreamEvent(state, { type: "text_delta", delta: "a", contentIndex: i < 4_000 ? 0 : 1 });
+		}
+		expect(state.history.length).toBeLessThan(1_200);
+		const replayedText = state.history
+			.filter((item) => item.event.type === "text_delta")
+			.map((item) => String(item.event.delta ?? ""))
+			.join("");
+		expect(replayedText.length).toBe(8_050);
+
+		// Deltas with different contentIndex values must not merge across blocks.
+		const mergedBlocks = state.history.filter((item) => item.event.type === "text_delta" && String(item.event.delta).length > 1);
+		expect(new Set(mergedBlocks.map((item) => item.event.contentIndex))).toEqual(new Set([0, 1]));
+
+		// Reconnecting from a recent cursor inside the raw tail must replay only unseen deltas.
+		const tailReplay: string[] = [];
+		const cursor = state.lastEventId - 150;
+		registry.subscribe(state, cursor, (env) => {
+			if (env.event.type === "text_delta") tailReplay.push(String(env.event.delta ?? ""));
+		})();
+		expect(tailReplay.join("").length).toBe(150);
+	});
+});
+
+describe("StreamRegistry external session runs", () => {
+	it("reserves sessions for external runs, blocks conflicting turns, and requires matching runId to release", () => {
+		const registry = new StreamRegistry();
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-1")).toBe(true);
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+		// Second external run or chat turn on the same session must be rejected.
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-2")).toBe(false);
+		expect(() => create(registry, "job-sess.jsonl")).toThrow(/active_turn_exists/);
+
+		// Mismatched runId cannot release another holder's reservation.
+		registry.releaseSessionRun("job-sess.jsonl", "wrong-id");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+
+		registry.releaseSessionRun("job-sess.jsonl", "run-1");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+
+		// Once released, a chat turn can be created and itself blocks acquireSessionRun until terminal.
+		const chatTurn = create(registry, "job-sess.jsonl");
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(true);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-3")).toBe(false);
+		registry.publishStreamEvent(chatTurn, { type: "stream_state", status: "running" });
+		registry.finishTurn(chatTurn, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
+		expect(registry.acquireSessionRun("job-sess.jsonl", "run-3")).toBe(true);
 	});
 });

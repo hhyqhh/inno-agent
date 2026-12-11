@@ -1,27 +1,16 @@
 import {
-	useUITransition,
-	DropdownMenu,
-	DropdownMenuActionItem,
-	DropdownMenuContent,
-	DropdownMenuLabel,
-	DropdownMenuOptionItem,
-	DropdownMenuRadioGroup,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
 	Spinner,
 	IconButton,
+	Popover,
+	PopoverAnchor,
 	Tooltip,
 } from "../ui/index.js";
-import { useRef, useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { X, ArrowUp, Square, RotateCcw, Image, ScrollText, ChevronDown, CornerDownLeft, Plus, Settings2, HardDriveUpload } from "lucide-react";
-import { motion } from "motion/react";
+import { useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { X, ArrowUp, Square, RotateCcw, ScrollText, CornerDownLeft, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FileName } from "../FileName.js";
-import { FileTypeIcon } from "../FileTypeIcon.js";
-import type { InnoModelInfo } from "../../types/settings.js";
+import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import type { PreparedInlineImage, PendingPasteBlock } from "./composer-utils.js";
-import { kindFromName } from "./smart-input/kinds.js";
-import { ModelProviderIcon } from "./ModelProviderIcon.js";
+import { ModelPicker } from "./ModelPicker.js";
 
 export interface ChatComposerModelState {
 	models: InnoModelInfo[];
@@ -29,6 +18,10 @@ export interface ChatComposerModelState {
 	defaultModel: string;
 	currentModelSupportsNativeImages: boolean;
 	isSavingModel: boolean;
+	/** A thinking-level change is being saved; locks the slider. */
+	isSavingThinkingLevel?: boolean;
+	/** Level the running session is at, shown before the model has one of its own. */
+	activeThinkingLevel?: InnoThinkingLevel;
 }
 
 export interface ChatComposerProps {
@@ -79,6 +72,8 @@ export interface ChatComposerProps {
 	onToggleModelPicker: () => void;
 	onCloseModelPicker: () => void;
 	onModelSelect: (model: InnoModelInfo) => void;
+	/** Change the current model's chat thinking level; null clears it back to the default. */
+	onThinkingLevelChange?: (level: InnoThinkingLevel | null) => void;
 	onOpenModelSettings: () => void;
 	onToggleAttachMenu: () => void;
 	onCloseAttachMenu: () => void;
@@ -87,8 +82,12 @@ export interface ChatComposerProps {
 	onSend: () => void;
 	onStop: () => void;
 	onReconnect: () => void;
+	/** Ref to the `+` action menu trigger button for outside-click coordination. */
+	attachTriggerRef?: RefObject<HTMLButtonElement | null>;
 	/** Slash-command palette rendered above the composer (ChatCenter owns its state). */
 	slashPalette?: ReactNode;
+	/** Full-width composer action menu (`+`, `@`, `$`) rendered above the composer. */
+	actionMenu?: ReactNode;
 }
 
 export function ChatComposer({
@@ -109,7 +108,6 @@ export function ChatComposer({
 	conversationMode = false,
 	modelPickerOpen,
 	attachMenuOpen,
-	workspaceFiles,
 	smartInputEnabled,
 	mirrorRef,
 	hitRef,
@@ -132,20 +130,20 @@ export function ChatComposer({
 	onToggleModelPicker,
 	onCloseModelPicker,
 	onModelSelect,
+	onThinkingLevelChange,
 	onOpenModelSettings,
 	onToggleAttachMenu,
-	onCloseAttachMenu,
 	onPickWorkspaceFiles,
 	onDropFiles,
 	onSend,
 	onStop,
 	onReconnect,
+	attachTriggerRef,
 	slashPalette,
+	actionMenu,
 }: ChatComposerProps) {
-	const uiTransition = useUITransition();
 	const { t } = useTranslation();
 	const [osFileDragOver, setOsFileDragOver] = useState(false);
-	const currentModelLabel = currentModel?.name || currentModel?.id || modelState.defaultModel || t("chat.modelUnavailable");
 
 	const isOsFileDrag = (event: ReactDragEvent<HTMLElement>): boolean =>
 		Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -292,7 +290,7 @@ export function ChatComposer({
 
 	const renderComposerAttachments = () => (
 		uploadChips || inlineImages.length > 0 || pasteBlocks.length > 0 ? (
-			<div className="inno-composer-attachments mb-0 flex min-w-0 flex-wrap items-start gap-2">
+			<div className="inno-composer-attachments mb-0 flex min-w-0 flex-wrap items-start gap-2 px-1 pt-0.5">
 				{uploadChips}
 				{renderInlineImagePreviews()}
 				{pasteBlocks.map(renderPasteBlock)}
@@ -301,109 +299,40 @@ export function ChatComposer({
 	);
 
 	const renderAttachMenu = () => (
-		<DropdownMenu
-			open={attachMenuOpen}
-			onOpenChange={(nextOpen) => {
-				if (nextOpen && !attachMenuOpen) onToggleAttachMenu();
-				else if (!nextOpen && attachMenuOpen) onCloseAttachMenu();
-			}}
+		<IconButton
+			ref={attachTriggerRef}
+			variant="ghost"
+			size="md"
+			shape="pill"
+			className="inno-composer-action"
+			title={t("chat.uploadFiles")}
+			aria-label={t("chat.uploadFiles")}
+			aria-haspopup="listbox"
+			aria-expanded={attachMenuOpen}
+			disabled={chatIsSending || isUploading}
+			onClick={onToggleAttachMenu}
 		>
-			<DropdownMenuTrigger asChild>
-				<IconButton
-					variant="ghost"
-					size="md"
-					shape="pill"
-					className="inno-composer-action"
-					title={t("chat.uploadFiles")}
-					aria-label={t("chat.uploadFiles")}
-					disabled={chatIsSending || isUploading}
-				>
-					{isUploading ? <Spinner size={16} /> : <Plus size={18} />}
-				</IconButton>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" side="top" sideOffset={8} collisionPadding={8} aria-label={t("chat.uploadFiles")} className="inno-smart-attach-menu">
-				<DropdownMenuActionItem
-					icon={<HardDriveUpload size={14} />}
-					label={t("chat.smartInput.attachFromThisDevice", "本机文件…")}
-					onSelect={() => {
-						onCloseAttachMenu();
-						fileInputRef.current?.click();
-					}}
-				/>
-				<DropdownMenuLabel className="inno-smart-attach-menu-caption">
-					{workspaceFiles.length > 0
-						? t("chat.smartInput.attachFromWorkspace", "从工作区添加")
-						: t("chat.smartInput.workspaceEmpty", "工作区暂无文件")}
-				</DropdownMenuLabel>
-				{workspaceFiles.map((file) => (
-					<DropdownMenuActionItem
-						key={file.path}
-						icon={<FileTypeIcon kind={kindFromName(file.name)} size={14} />}
-						label={<FileName name={file.name} className="min-w-0 flex-1" />}
-						title={file.path}
-						onSelect={() => onPickWorkspaceFiles([file.path])}
-					/>
-				))}
-			</DropdownMenuContent>
-		</DropdownMenu>
+			{isUploading ? <Spinner size={16} /> : <Plus size={18} />}
+		</IconButton>
 	);
 
-	const modelOptionValue = (provider: string, modelId: string) => JSON.stringify([provider, modelId]);
-	const selectedModelValue = modelOptionValue(modelState.defaultProvider, modelState.defaultModel);
 	const renderModelPicker = () => (
-		<DropdownMenu
-			open={modelPickerOpen && modelOptions.length > 0}
+		<ModelPicker
+			models={modelOptions}
+			currentModel={currentModel}
+			activeThinkingLevel={modelState.activeThinkingLevel}
+			open={modelPickerOpen}
 			onOpenChange={(nextOpen) => {
 				if (nextOpen && !modelPickerOpen) onToggleModelPicker();
 				else if (!nextOpen && modelPickerOpen) onCloseModelPicker();
 			}}
-		>
-			<DropdownMenuTrigger asChild>
-				<button
-					type="button"
-					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
-					aria-label={t("chat.selectModel")}
-					disabled={modelOptions.length === 0 || modelState.isSavingModel || chatIsSending}
-				>
-					{modelState.defaultProvider ? <ModelProviderIcon provider={currentModel?.provider ?? modelState.defaultProvider} /> : null}
-						<span className="max-w-[32vw] truncate whitespace-nowrap md:max-w-none">{currentModelLabel}</span>
-						<motion.span
-							className="inline-flex shrink-0"
-							animate={{ rotate: modelPickerOpen ? 180 : 0 }}
-							transition={uiTransition}
-						>
-							<ChevronDown size={13} aria-hidden="true" />
-						</motion.span>
-				</button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" side="top" sideOffset={8} collisionPadding={8} aria-label={t("chat.selectModel")} className="inno-composer-model-menu">
-				<DropdownMenuRadioGroup
-					value={selectedModelValue}
-					onValueChange={(value) => {
-						const model = modelOptions.find((option) => modelOptionValue(option.provider, option.id) === value);
-						if (model) onModelSelect(model);
-					}}
-				>
-					{modelOptions.map((model) => (
-						<DropdownMenuOptionItem
-							key={modelOptionValue(model.provider, model.id)}
-							value={modelOptionValue(model.provider, model.id)}
-							icon={<ModelProviderIcon provider={model.provider} />}
-							label={model.name || model.id}
-							disabled={modelState.isSavingModel || chatIsSending}
-							className="inno-composer-model-option"
-						/>
-					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuActionItem
-					icon={<Settings2 size={14} />}
-					label={t("chat.manageModels")}
-					className="inno-composer-model-manage"
-					onSelect={onOpenModelSettings}
-				/>
-			</DropdownMenuContent>
-		</DropdownMenu>
+			onSelect={onModelSelect}
+			onThinkingLevelChange={(level) => onThinkingLevelChange?.(level)}
+			isSavingModel={modelState.isSavingModel}
+			isSavingThinkingLevel={Boolean(modelState.isSavingThinkingLevel)}
+			locked={chatIsSending}
+			onOpenSettings={onOpenModelSettings}
+		/>
 	);
 
 	const sendDisabled = !hasSendableContent || isUploading;
@@ -431,8 +360,9 @@ export function ChatComposer({
 			onDropCapture={handleComposerDrop}
 			onDrop={handleComposerDrop}
 		>
-			<div className={`inno-composer-card relative p-2 ${osFileDragOver ? "is-osfile-over" : ""}`}>
-				{slashPalette}
+			<Popover open={Boolean(slashPalette || actionMenu)}>
+			<PopoverAnchor asChild>
+			<div className={`inno-composer-card relative px-2.5 py-2 ${osFileDragOver ? "is-osfile-over" : ""}`}>
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
 				{renderComposerAttachments()}
@@ -457,18 +387,6 @@ export function ChatComposer({
 				<div className="inno-composer-toolbar flex shrink-0 items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-2">
 						{renderAttachMenu()}
-						<IconButton
-							variant="ghost"
-							size="md"
-							shape="pill"
-							className="inno-composer-action"
-							title={modelState.currentModelSupportsNativeImages ? t("chat.attachImage") : t("chat.attachImageViaOcr")}
-							aria-label={modelState.currentModelSupportsNativeImages ? t("chat.attachImage") : t("chat.attachImageViaOcr")}
-							disabled={chatIsSending || isUploading}
-							onClick={() => imageInputRef.current?.click()}
-						>
-							<Image size={16} />
-						</IconButton>
 						{conversationMode ? permissionControl : null}
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
@@ -530,6 +448,9 @@ export function ChatComposer({
 					</div>
 				</div>
 			</div>
+			</PopoverAnchor>
+			{slashPalette ?? actionMenu}
+			</Popover>
 			{conversationMode ? null : (
 				<div className="inno-composer-subrow">
 					{workspaceControl}

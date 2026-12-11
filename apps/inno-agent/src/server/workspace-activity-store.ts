@@ -1,10 +1,10 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { readJson, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
-import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "./file-helpers.js";
+import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "../utils/file-helpers.js";
 import type { ChatAttachments } from "./attachments.js";
-import { attachmentsMetadataPath, type SessionAttachmentsMetadata } from "./attachments-store.js";
-import { traceMetadataPath, type SessionTraceMetadata } from "./trace-store.js";
+import { readAttachmentsMetadata } from "./attachments-store.js";
+import { readTraceMetadata } from "./trace-store.js";
 
 /**
  * The workspace activity sidecar deliberately stores metadata only.  It never
@@ -31,6 +31,7 @@ export type WorkspaceActivityMetadata = Record<string, WorkspaceActivitySession>
 
 interface ActivityCache {
 	dataDir: string;
+	revision: string;
 	metadata: WorkspaceActivityMetadata;
 }
 
@@ -41,15 +42,32 @@ export function workspaceActivityMetadataPath(dataDir: string): string {
 }
 
 function readMetadata(dataDir: string): WorkspaceActivityMetadata {
-	if (!cache || cache.dataDir !== dataDir) {
-		cache = { dataDir, metadata: readJson<WorkspaceActivityMetadata>(workspaceActivityMetadataPath(dataDir), {}) };
+	const path = workspaceActivityMetadataPath(dataDir);
+	const diskRev = getFileRevision(path);
+	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
+		cache = { dataDir, revision: diskRev, metadata: readJson<WorkspaceActivityMetadata>(path, {}) };
 	}
 	return cache.metadata;
 }
 
-function writeMetadata(dataDir: string, metadata: WorkspaceActivityMetadata): void {
-	cache = { dataDir, metadata };
-	writeJson(workspaceActivityMetadataPath(dataDir), metadata);
+function mutateMetadata(
+	dataDir: string,
+	updater: (current: WorkspaceActivityMetadata) => WorkspaceActivityMetadata,
+): void {
+	const path = workspaceActivityMetadataPath(dataDir);
+	const current = readMetadata(dataDir);
+	const next = updater(current);
+	cache = { dataDir, revision: cache?.revision ?? getFileRevision(path), metadata: next };
+	void scheduleJsonUpdate<WorkspaceActivityMetadata>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			if (cache?.dataDir === dataDir) {
+				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
+			}
+		},
+	);
 }
 
 export function resetWorkspaceActivityStoreForTests(): void {
@@ -60,23 +78,33 @@ export function resetWorkspaceActivityStoreForTests(): void {
  * A recorded write describes tool activity, not proof of successful generation.
  */
 export async function listWorkspaceWriteActivity(dataDir: string, workspaceId: string): Promise<{
-	files: Array<{ path: string; lastSeenAt: string }>;
+	files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>;
 	trackingIncomplete: boolean;
 }> {
 	const metadataPath = await resolveContainedPathAsync(dataDir, "sessions/workspace-activity.json");
-	const disk = cache?.dataDir === dataDir ? cache.metadata : metadataPath ? await readJsonAsync<WorkspaceActivityMetadata>(metadataPath, {}) : {};
-	// Prefer a live write if the owner initialized while the async read was pending.
-	const metadata = cache?.dataDir === dataDir ? cache.metadata : disk;
-	const files = new Map<string, { path: string; lastSeenAt: string }>();
+	const diskRev = metadataPath ? await getFileRevisionAsync(metadataPath) : "missing";
+	const useCache = cache?.dataDir === dataDir && (!metadataPath || hasPendingJsonWrite(metadataPath) || cache.revision === diskRev);
+	const disk = useCache ? cache!.metadata : metadataPath ? await readJsonAsync<WorkspaceActivityMetadata>(metadataPath, {}) : {};
+	// Prefer a live write if the owner mutated while the async read was pending.
+	const metadata = (cache?.dataDir === dataDir && metadataPath && hasPendingJsonWrite(metadataPath))
+		? cache.metadata
+		: disk;
+	if (!useCache && metadataPath && !hasPendingJsonWrite(metadataPath)) {
+		cache = { dataDir, revision: diskRev, metadata };
+	}
+	const files = new Map<string, { path: string; lastSeenAt: string; sessionId?: string }>();
 	let trackingIncomplete = false;
-	for (const session of Object.values(metadata)) {
+	for (const [sessionKey, session] of Object.entries(metadata)) {
 		const entries = session.files?.filter((file) => file.workspaceId === workspaceId) ?? [];
 		if (entries.length && session.trackingIncomplete) trackingIncomplete = true;
 		for (const file of entries) {
 			if ((file.access !== "write" && file.access !== "read_write") || !Number.isFinite(Date.parse(file.lastSeenAt))) continue;
 			if (!file.path || file.path.startsWith("/") || /^[A-Za-z]:/.test(file.path) || file.path.split(/[\\/]/).includes("..")) continue;
 			const previous = files.get(file.path);
-			if (!previous || Date.parse(file.lastSeenAt) > Date.parse(previous.lastSeenAt)) files.set(file.path, { path: file.path, lastSeenAt: file.lastSeenAt });
+			const sessionId = file.sessionId || sessionKey || undefined;
+			if (!previous || Date.parse(file.lastSeenAt) > Date.parse(previous.lastSeenAt)) {
+				files.set(file.path, { path: file.path, lastSeenAt: file.lastSeenAt, ...(sessionId ? { sessionId } : {}) });
+			}
 		}
 	}
 	return { files: [...files.values()].sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt)).slice(0, 40), trackingIncomplete };
@@ -87,8 +115,12 @@ export function clearWorkspaceActivity(dataDir: string, sessionId: string): void
 	if (!sessionId) return;
 	const metadata = readMetadata(dataDir);
 	if (!metadata[sessionId]) return;
-	delete metadata[sessionId];
-	writeMetadata(dataDir, metadata);
+	mutateMetadata(dataDir, (current) => {
+		if (!current[sessionId]) return current;
+		const next = { ...current };
+		delete next[sessionId];
+		return next;
+	});
 }
 
 function normalizeRecordedPath(workspaceRoot: string, rawPath: string): string | null {
@@ -129,42 +161,58 @@ export function recordWorkspaceFileAccess(
 	},
 ): void {
 	if (!input.sessionId || !input.workspaceId || input.paths.length === 0) return;
-	const metadata = readMetadata(dataDir);
+	const normalizedPaths: string[] = [];
 	const seen = new Set<string>();
-	const now = input.seenAt ?? new Date().toISOString();
 	for (const rawPath of input.paths) {
 		const path = normalizeRecordedPath(input.workspaceRoot, rawPath);
 		if (!path || seen.has(path)) continue;
 		seen.add(path);
-		const session = metadata[input.sessionId] ?? { files: [] };
-		const existing = session.files.find((item) => item.workspaceId === input.workspaceId && item.path === path);
-		if (existing) {
-			existing.access = mergeAccess(existing.access, input.access);
-			existing.lastSeenAt = now;
-		} else {
-			session.files.push({
-				sessionId: input.sessionId,
-				workspaceId: input.workspaceId,
-				path,
-				access: input.access,
-				firstSeenAt: now,
-				lastSeenAt: now,
-			});
-		}
-		metadata[input.sessionId] = session;
+		normalizedPaths.push(path);
 	}
-	writeMetadata(dataDir, metadata);
+	if (normalizedPaths.length === 0) return;
+	const now = input.seenAt ?? new Date().toISOString();
+	mutateMetadata(dataDir, (current) => {
+		const prevSession = current[input.sessionId];
+		const files = (prevSession?.files ?? []).map((item) => ({ ...item }));
+		for (const path of normalizedPaths) {
+			const existing = files.find((item) => item.workspaceId === input.workspaceId && item.path === path);
+			if (existing) {
+				existing.access = mergeAccess(existing.access, input.access);
+				existing.lastSeenAt = now;
+			} else {
+				files.push({
+					sessionId: input.sessionId,
+					workspaceId: input.workspaceId,
+					path,
+					access: input.access,
+					firstSeenAt: now,
+					lastSeenAt: now,
+				});
+			}
+		}
+		return {
+			...current,
+			[input.sessionId]: {
+				...(prevSession?.trackingIncomplete ? { trackingIncomplete: true } : {}),
+				files,
+			},
+		};
+	});
 }
 
 /** Mark that one or more historical accesses could not be classified safely. */
 export function markWorkspaceTrackingIncomplete(dataDir: string, sessionId: string): void {
 	if (!sessionId) return;
 	const metadata = readMetadata(dataDir);
-	const session = metadata[sessionId] ?? { files: [] };
-	if (session.trackingIncomplete) return;
-	session.trackingIncomplete = true;
-	metadata[sessionId] = session;
-	writeMetadata(dataDir, metadata);
+	if (metadata[sessionId]?.trackingIncomplete) return;
+	mutateMetadata(dataDir, (current) => {
+		const prevSession = current[sessionId] ?? { files: [] };
+		if (prevSession.trackingIncomplete) return current;
+		return {
+			...current,
+			[sessionId]: { ...prevSession, trackingIncomplete: true },
+		};
+	});
 }
 
 const PATH_KEYS = new Set([
@@ -298,7 +346,7 @@ function legacyTraceActivities(
 	workspaceId: string,
 	workspaceRoot: string,
 ): { files: WorkspaceFileActivity[]; incomplete: boolean; hasTrace: boolean } {
-	const traceMetadata = readJson<SessionTraceMetadata>(traceMetadataPath(dataDir), {});
+	const traceMetadata = readTraceMetadata(dataDir);
 	const entries = traceMetadata[sessionId] ?? [];
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
@@ -387,7 +435,7 @@ function legacyAttachmentActivities(
 	workspaceId: string,
 	workspaceRoot: string,
 ): { files: WorkspaceFileActivity[]; incomplete: boolean; hasAttachments: boolean } {
-	const metadata = readJson<SessionAttachmentsMetadata>(attachmentsMetadataPath(dataDir), {});
+	const metadata = readAttachmentsMetadata(dataDir);
 	const entries = metadata[sessionId] ?? [];
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;

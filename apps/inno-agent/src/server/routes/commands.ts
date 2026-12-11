@@ -1,4 +1,4 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import { listSlashCommands } from "../../agent/pi-runner.js";
 import { json } from "../http-helpers.js";
 
@@ -9,7 +9,6 @@ import { json } from "../http-helpers.js";
  * commands are not listed — the web UI surfaces those as app-level actions.
  */
 export async function handleCommandsRoutes(
-	req: HttpReq,
 	res: ServerResponse,
 	method: string,
 	url: string,

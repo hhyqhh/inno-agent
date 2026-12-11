@@ -1,0 +1,161 @@
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InnoConfig } from "../../config.js";
+import { applyChatThinkingLevel, syncConfig } from "../../agent/pi-runner.js";
+import { createMemoryConfigStore } from "../config-store.js";
+import { handleSettingsRoutes } from "./settings.js";
+
+const piRunner = vi.hoisted(() => ({
+	getSessionIfInitialized: vi.fn(() => null),
+	getAvailableModels: vi.fn(() => []),
+	applyChatThinkingLevel: vi.fn(),
+	syncConfig: vi.fn(),
+}));
+vi.mock("../../agent/pi-runner.js", () => ({
+	...piRunner,
+	refreshConfiguredProviders: vi.fn(),
+	switchModel: vi.fn(),
+}));
+vi.mock("../../config.js", async (original) => ({
+	...await original<typeof import("../../config.js")>(),
+	saveConfig: vi.fn((_path, config) => config),
+}));
+
+const deepseek = { baseUrl: "https://api.deepseek.com/v1", apiKey: "secret", models: [
+	{ id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true, input: ["text"] as ["text"], contextWindow: 128000, maxTokens: 8192 },
+	{ id: "custom-model", name: "Custom", reasoning: true, input: ["text"] as ["text"], contextWindow: 128000, maxTokens: 8192 },
+	{ id: "plain-model", name: "Plain", reasoning: false, input: ["text"] as ["text"], contextWindow: 128000, maxTokens: 8192 },
+] };
+
+describe("thinking level settings route", () => {
+	let config: InnoConfig;
+
+	afterEach(() => vi.clearAllMocks());
+
+	async function request(method: string, url: string, body?: unknown): Promise<{ status: number; payload: any }> {
+		config = { defaultProvider: "deepseek", defaultModel: "deepseek-flash", providers: { deepseek } } as InnoConfig;
+		const req = (body === undefined ? Readable.from([]) : Readable.from([Buffer.from(JSON.stringify(body))])) as IncomingMessage;
+		req.headers = {};
+		let status = 0;
+		let responseBody = "";
+		const res = {
+			writeHead: vi.fn((code: number) => { status = code; }),
+			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
+		} as unknown as ServerResponse;
+		const configStore = createMemoryConfigStore(config, {
+			onSync: (next) => {
+				config = next;
+				syncConfig(next);
+			},
+		});
+		const ctx = {
+			paths: { configPath: "/tmp/inno-config.json" },
+			configStore,
+			reloadFeishuChannel: vi.fn(),
+			scheduleSkillsReload: vi.fn(),
+			invalidateContentSource: vi.fn(),
+		} as unknown as Parameters<typeof handleSettingsRoutes>[4];
+		expect(await handleSettingsRoutes(req, res, method, url, ctx)).toBe(true);
+		return { status, payload: responseBody ? JSON.parse(responseBody) : {} };
+	}
+
+	const stored = (id: string) => config.providers.deepseek.models.find((model) => model.id === id);
+
+	it("stores the chat level and applies it after the save", async () => {
+		const result = await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "deepseek-flash", level: "xhigh" });
+		expect(result.status).toBe(200);
+		expect(result.payload).toEqual({ provider: "deepseek", model: "deepseek-flash", chatThinkingLevel: "xhigh" });
+		expect(stored("deepseek-flash")?.chatThinkingLevel).toBe("xhigh");
+		expect(syncConfig).toHaveBeenCalledOnce();
+		expect(applyChatThinkingLevel).toHaveBeenCalledExactlyOnceWith("deepseek", "deepseek-flash");
+	});
+
+	it("clears the chat level back to the default with an empty value", async () => {
+		await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "deepseek-flash", level: "low" });
+		const result = await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "deepseek-flash", level: null });
+		expect(result.status).toBe(200);
+		expect(stored("deepseek-flash")).not.toHaveProperty("chatThinkingLevel");
+	});
+
+	it.each([
+		["rejects a level the model does not support", { provider: "deepseek", model: "deepseek-flash", level: "medium" }],
+		["rejects a level on a model without reasoning", { provider: "deepseek", model: "plain-model", level: "low" }],
+	])("%s", async (_name, body) => {
+		const result = await request("POST", "/api/settings/thinking-level", body);
+		expect(result.status).toBe(400);
+		expect(applyChatThinkingLevel).not.toHaveBeenCalled();
+	});
+
+	it("accepts any known level for a model outside the catalog", async () => {
+		const result = await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "custom-model", level: "max" });
+		expect(result.status).toBe(200);
+		expect(stored("custom-model")?.chatThinkingLevel).toBe("max");
+	});
+
+	it.each([
+		[404, "an unknown model", { provider: "deepseek", model: "nope", level: "low" }],
+		[400, "an unknown level", { provider: "deepseek", model: "deepseek-flash", level: "ultra" }],
+		[400, "a missing model", { provider: "deepseek", level: "low" }],
+	])("returns %i for %s", async (status, _name, body) => {
+		expect((await request("POST", "/api/settings/thinking-level", body)).status).toBe(status);
+	});
+
+	it("reports each model's slider stops in the settings view", async () => {
+		const result = await request("GET", "/api/settings");
+		const models = result.payload.configuredModels as Array<Record<string, any>>;
+		expect(models.find((model) => model.id === "deepseek-flash")).toMatchObject({
+			thinkingLevels: ["off", "low", "high", "xhigh"],
+			// xhigh reaches DeepSeek as "max".
+			thinkingLabels: { xhigh: "max" },
+		});
+		// A model outside the catalog offers the SDK's levels, with the extended ones hidden.
+		expect(models.find((model) => model.id === "custom-model")).toMatchObject({ thinkingLevels: ["off", "minimal", "low", "medium", "high"], thinkingLabels: {} });
+		expect(models.find((model) => model.id === "plain-model")).toMatchObject({ thinkingLevels: ["off"] });
+	});
+
+	it("keeps availableModels in config.providers order even when the runtime registry returns a different order", async () => {
+		piRunner.getSessionIfInitialized.mockReturnValue({ model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "high" } as any);
+		piRunner.getAvailableModels.mockReturnValue([
+			{ id: "plain-model", name: "Plain", provider: "deepseek", reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 8192 },
+			{ id: "extra-sdk-model", name: "Extra", provider: "other", reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 8192 },
+			{ id: "deepseek-flash", name: "DeepSeek Flash", provider: "deepseek", reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 },
+			{ id: "custom-model", name: "Custom", provider: "deepseek", reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 },
+		] as any);
+		const result = await request("GET", "/api/settings");
+		const ids = (result.payload.availableModels as Array<{ id: string }>).map((m) => m.id);
+		expect(ids).toEqual(["deepseek-flash", "custom-model", "plain-model", "extra-sdk-model"]);
+	});
+
+	it("allows deleting the active default model and leaves defaultModel unselected", async () => {
+		const result = await request("DELETE", "/api/settings/providers/deepseek/models/deepseek-flash");
+		expect(result.status).toBe(200);
+		expect(result.payload.defaultProvider).toBe("");
+		expect(result.payload.defaultModel).toBe("");
+	});
+
+	it("allows deleting the last provider and leaves providers empty", async () => {
+		const result = await request("DELETE", "/api/settings/providers/deepseek");
+		expect(result.status).toBe(200);
+		expect(result.payload.providers).toEqual({});
+		expect(result.payload.defaultProvider).toBe("");
+		expect(result.payload.defaultModel).toBe("");
+	});
+
+	it("renames a custom provider while preserving its apiKey and defaultProvider reference", async () => {
+		const result = await request("PUT", "/api/settings/providers", {
+			providerId: "my-deepseek",
+			previousProviderId: "deepseek",
+			baseUrl: "https://api.deepseek.com/v1",
+			apiKey: "",
+			api: "openai-completions",
+			preserveApiKey: true,
+			models: [deepseek.models[0]],
+		});
+		expect(result.status).toBe(200);
+		expect(result.payload.providers["my-deepseek"]).toBeTruthy();
+		expect(result.payload.providers["deepseek"]).toBeUndefined();
+		expect(result.payload.defaultProvider).toBe("my-deepseek");
+		expect(config.providers["my-deepseek"]?.apiKey).toBe("secret");
+	});
+});

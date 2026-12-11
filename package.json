@@ -12,9 +12,10 @@
 	],
 	"main": "electron/main.js",
 	"scripts": {
+		"lint": "biome lint .",
 		"test": "vitest run",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
-		"build": "npm --workspace inno-agent run build && npm --workspace inno-agent-web run build",
+		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
 		"start": "npm --workspace inno-agent run start --",
 		"sandbox": "npm --workspace inno-agent run start -- --sandbox",
 		"server": "npm --workspace inno-agent run server --",
@@ -32,27 +33,65 @@
 		"showcase:list": "tsx scripts/export-showcase-cases.ts --list",
 		"showcase:view": "node scripts/view-showcase-export.mjs",
 		"electron:build:mac:signed": "bash scripts/build-mac-signed.sh",
-		"electron:package:mac:signed": "node scripts/check-mac-signing.cjs && electron-builder --config build/electron-builder.mac-signed.cjs --mac dmg --arm64 --publish never && bash scripts/verify-mac-release.sh",
-		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs"
+		"electron:package:mac:signed": "node scripts/check-mac-signing.cjs && electron-builder --config build/electron-builder.mac-signed.cjs --mac dmg zip --arm64 --publish never && bash scripts/verify-mac-release.sh",
+		"version:sync": "node scripts/sync-version.cjs",
+		"icons:generate": "node scripts/generate-icons.mjs",
+		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs"
 	},
 	"engines": {
-		"node": ">=20.6.0"
+		"node": ">=22.19.0"
 	},
 	"build": {
 		"appId": "com.inno.agent",
 		"productName": "Inno Agent",
+		"publish": [
+			{
+				"provider": "github",
+				"owner": "hhyqhh",
+				"repo": "inno-agent"
+			}
+		],
 		"afterPack": "scripts/after-pack.cjs",
 		"directories": {
 			"output": "dist-electron"
 		},
 		"files": [
+			"package.json",
 			"electron/**/*",
+			"apps/inno-agent/package.json",
 			"apps/inno-agent/dist/**/*",
 			"apps/inno-agent/web/dist/**/*",
 			"apps/inno-agent/presets/**/*",
 			"apps/inno-agent/scripts/**/*",
 			"node_modules/**/*",
-			"!node_modules/.cache/**/*"
+			"apps/inno-agent/node_modules/**/*",
+			"!node_modules/.cache/**/*",
+			"!node_modules/.vite/**/*",
+			"!node_modules/.vite-temp/**/*",
+			"!node_modules/.vitest-cache/**/*",
+			"!node_modules/@biomejs{,/**/*}",
+			"!node_modules/electron{,/**/*}",
+			"!node_modules/electron-builder{,/**/*}",
+			"!node_modules/app-builder-lib{,/**/*}",
+			"!node_modules/builder-util{,/**/*}",
+			"!node_modules/typescript{,/**/*}",
+			"!node_modules/@typescript{,/**/*}",
+			"!node_modules/vitest{,/**/*}",
+			"!node_modules/@vitest{,/**/*}",
+			"!node_modules/vite{,/**/*}",
+			"!node_modules/@vitejs{,/**/*}",
+			"!node_modules/rolldown{,/**/*}",
+			"!node_modules/@rolldown{,/**/*}",
+			"!node_modules/jsdom{,/**/*}",
+			"!node_modules/@testing-library{,/**/*}",
+			"!node_modules/tailwindcss{,/**/*}",
+			"!node_modules/@tailwindcss{,/**/*}",
+			"!node_modules/tsx{,/**/*}",
+			"!node_modules/concurrently{,/**/*}",
+			"!node_modules/shx{,/**/*}",
+			"!node_modules/xlsx{,/**/*}",
+			"!apps/inno-agent/node_modules/.cache/**/*"
 		],
 		"asarUnpack": [
 			"**/node_modules/node-pty/**/*",
@@ -66,6 +105,12 @@
 			"target": [
 				{
 					"target": "dmg",
+					"arch": [
+						"arm64"
+					]
+				},
+				{
+					"target": "zip",
 					"arch": [
 						"arm64"
 					]
@@ -132,23 +177,28 @@
 		}
 	},
 	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
 		"@tailwindcss/vite": "^4.1.7",
-		"@testing-library/dom": "^10.4.1",
-		"@testing-library/react": "^16.3.2",
-		"@types/node": "^24.3.0",
-		"concurrently": "^9.2.1",
-		"electron": "^42.3.0",
-		"electron-builder": "^26.8.1",
-		"jsdom": "^30.0.1",
+		"@testing-library/dom": "^10.4.2",
+		"@testing-library/react": "^16.3.3",
+		"@types/node": "^26.6.11",
+		"concurrently": "^10.0.7",
+		"electron": "^45.5.0",
+		"electron-builder": "^26.18.0",
+		"jsdom": "^31.0.1",
 		"shx": "^0.4.0",
 		"tailwindcss": "^4.1.7",
-		"tsx": "^4.20.3",
-		"typescript": "^5.9.2",
-		"vite": "^6.3.5",
-		"vitest": "^3.2.4",
+		"tsx": "^4.23.15",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2",
 		"xlsx": "file:./vendor/xlsx-0.20.3.tgz"
 	},
 	"overrides": {
+		"@ironcalc/workbook": {
+			"i18next": "^27.2.10",
+			"react-i18next": "^18.0.3"
+		},
 		"@larksuiteoapi/node-sdk": {
 			"axios": "^1.16.1"
 		},
@@ -156,6 +206,10 @@
 		"gaxios": {
 			"rimraf": "6.1.2"
 		},
+		"typebox": "^1.4.7",
 		"xlsx": "$xlsx"
+	},
+	"dependencies": {
+		"electron-updater": "^6.8.11"
 	}
 }

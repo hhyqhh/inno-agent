@@ -172,11 +172,8 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 	private autoOpenPanel(tab: "notebook" | "profile"): void {
 		if (this.autoOpenedTabs.has(tab)) return;
 		this.autoOpenedTabs.add(tab);
-		if (appStore.workspaceMode === "collapsed") {
-			appStore.setWorkspaceMode("half");
-			appStore.setWorkspaceWidth(560);
-		}
-		appStore.setRightPanelTab(tab);
+		// Notebook and learner profile graduated from right-panel tabs to top-level pages.
+		appStore.setPage(tab === "profile" ? "learner" : "notebook");
 	}
 
 	play(): void {

@@ -1,5 +1,5 @@
 import type { IncomingMessage, PushTarget } from "./types.js";
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 /** Thrown when a channel cannot send files (e.g. WeChat iLink). */
 export class FileSendNotSupportedError extends Error {
@@ -9,12 +9,27 @@ export class FileSendNotSupportedError extends Error {
 	}
 }
 
+export type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
+
+export interface ChannelNotificationCard {
+	tone: ChannelNotificationTone;
+	title: string;
+	body: string;
+	footerLeft?: string;
+	footerRight?: string;
+}
+
 export interface ChatChannel {
 	readonly name: string;
 	verify(req: { headers: Record<string, string>; body: unknown }): Promise<boolean>;
 	parse(body: unknown): Promise<IncomingMessage | null>;
 	reply(message: IncomingMessage, text: string): Promise<void>;
 	push(target: PushTarget, text: string): Promise<void>;
+	/**
+	 * Send a structured notification card when supported (e.g. Feishu interactive
+	 * card), falling back to plain text on channels without rich card support.
+	 */
+	pushNotification?(target: PushTarget, card: ChannelNotificationCard, fallbackText: string): Promise<void>;
 	/**
 	 * Send a local file to a push target. Optional: channels that do not support
 	 * file delivery throw {@link FileSendNotSupportedError}.
@@ -83,6 +98,10 @@ export class ChannelRegistry {
 		this._channels.set(channel.name, channel);
 	}
 
+	unregister(name: string): boolean {
+		return this._channels.delete(name);
+	}
+
 	get(name: string): ChatChannel | undefined {
 		return this._channels.get(name);
 	}
@@ -94,7 +113,11 @@ export class ChannelRegistry {
 	setDefaultTarget(target: PushTarget): void {
 		this._defaultTargets.set(target.channel, target);
 		if (this.defaultTargetsPath) {
-			writeJson(this.defaultTargetsPath, [...this._defaultTargets.values()]);
+			void scheduleJsonUpdate<PushTarget[]>(this.defaultTargetsPath, [], (disk) => {
+				const filtered = Array.isArray(disk) ? disk.filter((entry) => entry.channel !== target.channel) : [];
+				filtered.push(target);
+				return filtered;
+			});
 		}
 	}
 

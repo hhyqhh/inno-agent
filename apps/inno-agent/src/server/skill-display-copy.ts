@@ -1,4 +1,4 @@
-import { readJson, writeJson } from "../storage/file-store.js";
+import { readJsonAsync, updateJsonLockedAsync } from "../storage/file-store.js";
 import { logger } from "../logger.js";
 
 export interface SkillDisplayInput {
@@ -108,16 +108,16 @@ export class SkillDisplayCopyService {
 		private readonly complete: Completion,
 	) {}
 
-	private readCache(): CacheFile {
+	private async readCacheAsync(): Promise<CacheFile> {
 		if (!this.cache) {
-			const stored = readJson<Partial<CacheFile>>(this.filePath, { version: 1, entries: {} });
+			const stored = await readJsonAsync<Partial<CacheFile>>(this.filePath, { version: 1, entries: {} });
 			this.cache = { version: 1, entries: stored.entries && typeof stored.entries === "object" ? stored.entries : {} };
 		}
 		return this.cache;
 	}
 
-	private select(inputs: SkillDisplayInput[]): SkillDisplayCopies {
-		const entries = this.readCache().entries;
+	private async selectAsync(inputs: SkillDisplayInput[]): Promise<SkillDisplayCopies> {
+		const entries = (await this.readCacheAsync()).entries;
 		const selected: SkillDisplayCopies = {};
 		for (const input of inputs) {
 			const copy = validCopy(entries[input.name]);
@@ -127,15 +127,28 @@ export class SkillDisplayCopyService {
 	}
 
 	private async generateMissing(inputs: SkillDisplayInput[]): Promise<void> {
-		const entries = this.readCache().entries;
+		const entries = (await this.readCacheAsync()).entries;
 		const missing = inputs.filter((item) => !validCopy(entries[item.name]));
 		if (!missing.length) return;
 		try {
 			const response = await this.complete(buildPrompt(missing), 6_000, 90_000);
 			const generated = parseGeneratedCopies(response, missing);
 			if (!Object.keys(generated).length) return;
-			Object.assign(entries, generated);
-			writeJson(this.filePath, this.readCache());
+			const saved = await updateJsonLockedAsync<Partial<CacheFile>>(
+				this.filePath,
+				{ version: 1, entries: {} },
+				(disk) => ({
+					version: 1,
+					entries: {
+						...(disk.entries && typeof disk.entries === "object" ? disk.entries : {}),
+						...generated,
+					},
+				}),
+			);
+			this.cache = {
+				version: 1,
+				entries: saved.entries && typeof saved.entries === "object" ? saved.entries : {},
+			};
 		} catch (err) {
 			// Display metadata is best-effort and must never break skill management.
 			logger.warn({ err }, "failed to generate skill display copy");
@@ -143,12 +156,13 @@ export class SkillDisplayCopyService {
 	}
 
 	async getCopies(inputs: SkillDisplayInput[]): Promise<SkillDisplayCopies> {
-		const missing = inputs.filter((item) => !validCopy(this.readCache().entries[item.name]));
+		const entries = (await this.readCacheAsync()).entries;
+		const missing = inputs.filter((item) => !validCopy(entries[item.name]));
 		if (missing.length) {
 			const run = this.generationQueue.then(() => this.generateMissing(missing));
 			this.generationQueue = run;
 			await run;
 		}
-		return this.select(inputs);
+		return this.selectAsync(inputs);
 	}
 }

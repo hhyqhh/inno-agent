@@ -32,6 +32,22 @@ function isSearchResult(value) {
 }
 
 contextBridge.exposeInMainWorld("innoDesktop", {
+  setDesktopMenuCopy(copy) { ipcRenderer.send("inno-desktop-menu-copy", copy); },
+  openDesktopMenu(id, x, y) {
+    if (["file", "edit", "view", "window"].includes(id) && Number.isFinite(x) && Number.isFinite(y)) {
+      ipcRenderer.send("inno-open-desktop-menu", { id, x, y });
+    }
+  },
+  executeDesktopMenuCommand(action) {
+    if (["undo", "redo", "cut", "copy", "paste", "selectAll", "close", "minimize", "fullscreen", "newChat", "openWorkspace", "sidebar", "workspace", "terminal", "maximize"].includes(action))
+      ipcRenderer.send("inno-desktop-menu-command", action);
+  },
+  onDesktopMenuAction(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, action) => callback(action);
+    ipcRenderer.on("inno-desktop-menu-action", listener);
+    return () => ipcRenderer.removeListener("inno-desktop-menu-action", listener);
+  },
   resizeWindow(action, edge) {
     if (!["start", "update", "end", "cancel"].includes(action)) return;
     if (action === "start" && !["n", "s", "e", "w", "ne", "nw", "se", "sw"].includes(edge)) return;
@@ -110,5 +126,46 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     };
     ipcRenderer.on("inno-search-navigate", listener);
     return () => ipcRenderer.removeListener("inno-search-navigate", listener);
+  },
+  onCloseRequest(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = () => {
+      // Acknowledge receipt so the main process knows the renderer modal is alive
+      // and does not fall back to the native close dialog.
+      ipcRenderer.send("inno-close-request-ack");
+      callback();
+    };
+    ipcRenderer.on("inno-close-request", listener);
+    return () => ipcRenderer.removeListener("inno-close-request", listener);
+  },
+  respondCloseRequest(action, remember) {
+    if (!["hide", "quit", "cancel"].includes(action) || typeof remember !== "boolean") return Promise.resolve();
+    return ipcRenderer.invoke("inno-close-response", { action, remember });
+  },
+  notifyStartupReady() {
+    ipcRenderer.send("inno-startup-ready");
+  },
+  getUpdateState() {
+    return ipcRenderer.invoke("inno-update-get-state");
+  },
+  checkForUpdates(options) {
+    const safe = options && typeof options === "object" && typeof options.skipUpdateCheck === "boolean"
+      ? { skipUpdateCheck: options.skipUpdateCheck }
+      : {};
+    return ipcRenderer.invoke("inno-update-check", safe);
+  },
+  downloadUpdate() {
+    return ipcRenderer.invoke("inno-update-download");
+  },
+  installUpdate() {
+    return ipcRenderer.invoke("inno-update-install");
+  },
+  onUpdateState(callback) {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, state) => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on("inno-update-state", listener);
+    return () => ipcRenderer.removeListener("inno-update-state", listener);
   },
 });

@@ -1,11 +1,13 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
 import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { logger } from "../../logger.js";
 
 const SUPPORTED_TYPES = new Set(["text", "image", "file", "post"]);
@@ -46,6 +48,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				this.processedMessages.clear();
 			}
 		}, 60_000);
+		this.cleanupTimer.unref();
 	}
 
 	onMessage(handler: MessageHandler): void {
@@ -139,7 +142,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				?.open_id as string | undefined;
 
 			if (this.allowedUserIds && senderId && !this.allowedUserIds.has(senderId)) {
-				console.debug(`[feishu] ignoring message from non-allowed user: ${senderId}`);
+				logger.debug({ senderId }, "[feishu] ignoring message from non-allowed user");
 				return null;
 			}
 
@@ -231,16 +234,22 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				};
 			}
 
-			const safeName = fileName ?? fileKey;
-			const filePath = join(this.downloadDir, `${messageId}_${safeName}`);
+			const rawName = (fileName ?? fileKey).replaceAll("\\", "/");
+			const safeMsgId = (basename(messageId).replace(/[^A-Za-z0-9._-]/g, "_") || "msg").slice(0, 64);
+			const baseName = basename(rawName).replace(/[\\/:*?"<>|\0]/g, "_");
+			const safeName = baseName && baseName !== "." && baseName !== ".." ? baseName : fileKey;
+			const filePath = await resolveContainedPathAsync(this.downloadDir, `${safeMsgId}_${safeName}`);
+			if (!filePath) {
+				logger.warn({ channel: "feishu" }, "rejected unsafe downloaded filename");
+				return null;
+			}
 			await resp.writeFile(filePath);
 
 			const ext = safeName.toLowerCase().split(".").pop() ?? "";
 			const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
 
 			if (imageExts.has(ext)) {
-				const { readFileSync } = await import("node:fs");
-				const buffer = readFileSync(filePath);
+				const buffer = await readFile(filePath);
 				const mimeMap: Record<string, string> = {
 					png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
 					gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
@@ -279,6 +288,45 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 
 	async push(target: PushTarget, text: string): Promise<void> {
 		await this.api.sendMessage(target.chatId, text);
+	}
+
+	async pushNotification(
+		target: PushTarget,
+		card: import("../channel.js").ChannelNotificationCard,
+		fallbackText: string,
+	): Promise<void> {
+		const templateByTone: Record<typeof card.tone, string> = {
+			accent: "blue",
+			success: "green",
+			warning: "orange",
+			danger: "red",
+		};
+		const elements: Array<Record<string, unknown>> = [
+			{ tag: "markdown", content: card.body },
+		];
+		const footerParts = [card.footerLeft, card.footerRight].filter(Boolean);
+		if (footerParts.length > 0) {
+			elements.push({ tag: "hr" });
+			elements.push({
+				tag: "markdown",
+				content: `<font color="grey">${footerParts.join(" · ")}</font>`,
+			});
+		}
+		const interactiveCard = {
+			schema: "2.0",
+			config: { wide_screen_mode: true },
+			header: {
+				template: templateByTone[card.tone] ?? "blue",
+				title: { tag: "plain_text", content: card.title },
+			},
+			body: { elements },
+		};
+		try {
+			await this.api.sendCard(target.chatId, interactiveCard);
+		} catch (err) {
+			logger.warn({ err, chatId: target.chatId }, "Feishu notification card failed, falling back to text");
+			await this.api.sendMessage(target.chatId, fallbackText);
+		}
 	}
 
 	async sendFile(target: PushTarget, filePath: string, fileName?: string): Promise<void> {

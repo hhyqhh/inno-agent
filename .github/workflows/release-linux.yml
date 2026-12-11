@@ -24,11 +24,11 @@ jobs:
     steps:
       # ── 1. 检出代码 ──────────────────────────────────────────────────────────
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # ── 2. 安装 Node.js ──────────────────────────────────────────────────────
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -36,25 +36,35 @@ jobs:
       # ── 3. 覆盖版本号（仅 workflow_dispatch 且输入了版本） ──────────────────
       - name: Bump version
         if: github.event_name == 'workflow_dispatch' && inputs.version != ''
-        run: npm version "${{ inputs.version }}" --no-git-tag-version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/sync-version.cjs "$RELEASE_VERSION"
 
       # ── 4. 安装依赖 ──────────────────────────────────────────────────────────
       - name: Install dependencies
         run: npm ci
 
-      # ── 4.5 跑测试（vitest，作为发版门禁）───────────────────────────────────
+      # ── 4.5 跑测试（vitest + 版本同步校验，作为发版门禁）─────────────────────
       - name: Run tests
-        run: npm test
+        run: |
+          npm test
+          node --test scripts/sync-version.test.cjs
+          node scripts/sync-version.cjs --check
 
       # ── 5. 编译后端 TypeScript ───────────────────────────────────────────────
       - name: Build backend (tsc)
         run: npm --workspace inno-agent run build
 
-      # ── 6. 编译前端（Vite）──────────────────────────────────────────────────
+      # ── 6. 编译前端（Vite）+ Showcase CI 门禁 ──────────────────────────────
       - name: Build frontend (vite)
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm --workspace inno-agent-web run build
+
+      - name: Build showcase (CI gate)
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run showcase:build
 
       # ── 7. 打包 Electron（AppImage x64 + arm64）──────────────────────────────
       - name: Package Electron (Linux)
@@ -69,19 +79,24 @@ jobs:
 
       # ── 9. 上传产物（可在 Actions 页面直接下载，不走 Release） ───────────────
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: InnoAgent-${{ steps.pkg.outputs.version }}-linux
-          path: dist-electron/*.AppImage
+          path: |
+            dist-electron/*.AppImage
+            dist-electron/latest-linux*.yml
           retention-days: 30
+          if-no-files-found: error
 
       # ── 10. 创建 / 更新 GitHub Release（仅 tag 触发时） ─────────────────────
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: "Inno Agent v${{ steps.pkg.outputs.version }}"
-          files: dist-electron/*.AppImage
+          files: |
+            dist-electron/*.AppImage
+            dist-electron/latest-linux*.yml
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref, '-beta') || contains(github.ref, '-rc') }}

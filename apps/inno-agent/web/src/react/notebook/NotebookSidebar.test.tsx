@@ -1,0 +1,110 @@
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notebookStore } from "../../stores/notebook-store.js";
+import type { WikiPageSummary } from "../../types/wiki.js";
+import { renderWithTooltipProvider as render } from "../test-utils.js";
+import { NotebookSidebar } from "./NotebookSidebar.js";
+
+vi.mock("react-i18next", () => ({
+	useTranslation: () => ({
+		t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key,
+	}),
+}));
+
+const SAMPLE_PAGES: WikiPageSummary[] = [
+	{
+		path: "analysis/priority.md",
+		frontmatter: {
+			title: "讲评优先级分档",
+			type: "analysis",
+			created: "2026-10-01",
+			updated: "2026-10-11",
+			tags: ["讲评"],
+			sources: [],
+			source_ids: [],
+			status: "draft",
+			confidence: "medium",
+		},
+		bodyPreview: "分析内容",
+		sourceId: "src-1",
+	},
+	{
+		path: "concepts/traffic.md",
+		frontmatter: {
+			title: "城市交通词汇辨析",
+			type: "concept",
+			created: "2026-09-01",
+			updated: "2026-09-10",
+			tags: ["交通"],
+			sources: [],
+			source_ids: [],
+			status: "draft",
+			confidence: "high",
+		},
+		bodyPreview: "概念内容",
+		sourceId: "src-2",
+	},
+];
+
+describe("NotebookSidebar", () => {
+	beforeEach(() => {
+		notebookStore.pages = [...SAMPLE_PAGES];
+		notebookStore.filterType = "all";
+		notebookStore.searchQuery = "";
+		notebookStore.currentPage = null;
+		notebookStore.selectedNodeId = null;
+		notebookStore.isLoadingPages = false;
+		notebookStore.isDeletingPage = false;
+		vi.spyOn(notebookStore, "loadPages").mockResolvedValue();
+		vi.spyOn(notebookStore, "selectPage").mockResolvedValue();
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	it("renders pages as sidebar rows, filters by type and search, and notifies selection", () => {
+		const onSelectPage = vi.fn();
+		render(<NotebookSidebar onSelectPage={onSelectPage} />);
+
+		expect(screen.getByText("讲评优先级分档")).toBeTruthy();
+		expect(screen.getByText("城市交通词汇辨析")).toBeTruthy();
+
+		// Filter by concept
+		fireEvent.click(screen.getByRole("button", { name: "concept" }));
+		expect(screen.queryByText("讲评优先级分档")).toBeNull();
+		expect(screen.getByText("城市交通词汇辨析")).toBeTruthy();
+
+		// Reset to all and search
+		fireEvent.click(screen.getByRole("button", { name: "all" }));
+		const searchInput = screen.getByPlaceholderText("notebook.search");
+		fireEvent.change(searchInput, { target: { value: "优先" } });
+		expect(screen.getByText("讲评优先级分档")).toBeTruthy();
+		expect(screen.queryByText("城市交通词汇辨析")).toBeNull();
+
+		// Click item triggers selectPage and callback
+		fireEvent.click(screen.getByText("讲评优先级分档"));
+		expect(notebookStore.selectPage).toHaveBeenCalledWith("analysis/priority.md");
+		expect(onSelectPage).toHaveBeenCalledWith("analysis/priority.md");
+	});
+
+	it("scrolls the selected node into view when selection changes in graph view", () => {
+		notebookStore.view = "graph";
+		render(<NotebookSidebar />);
+		const row = document.querySelector<HTMLElement>('[data-notebook-page="concepts/traffic.md"]');
+		expect(row).toBeTruthy();
+		const scrollIntoView = vi.fn();
+		row!.scrollIntoView = scrollIntoView;
+
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			cb(0);
+			return 1;
+		});
+		act(() => {
+			notebookStore.selectNode("concepts/traffic.md");
+		});
+		expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+		rafSpy.mockRestore();
+	});
+});

@@ -162,7 +162,3 @@ export async function queryWikiHybridDetailed(l2Memory: L2Memory, query: string)
 		})),
 	};
 }
-
-export async function queryWikiHybrid(l2Memory: L2Memory, query: string): Promise<string> {
-	return (await queryWikiHybridDetailed(l2Memory, query)).text;
-}

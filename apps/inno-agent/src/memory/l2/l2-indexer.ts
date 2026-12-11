@@ -37,20 +37,28 @@ function inferTypeFromPath(wikiPath: string): string {
 export async function indexPage(store: L2IndexStore, l2DataDir: string, wikiPath: string): Promise<boolean> {
 	const abs = await resolveContainedPathAsync(l2DataDir, wikiPath);
 	if (!abs) return false;
-	const content = await readTextAsync(abs);
-	if (!content.trim()) return false;
 
-	const hash = contentHashOf(content);
-	const prev = store.getIndexState(wikiPath);
-	if (prev && prev.contentHash === hash) return false; // unchanged
-
-	const { frontmatter, body } = parseFrontmatter(content);
 	let mtimeMs = 0;
 	try {
 		mtimeMs = Math.floor((await stat(abs)).mtimeMs);
 	} catch {
-		mtimeMs = 0;
+		return false;
 	}
+	const prev = store.getIndexState(wikiPath);
+	// Fast skip for unchanged historical files without reading or hashing the body.
+	// Keep a 1s guard window so same-second overwrites (e.g. in tests or rapid edits)
+	// still fall through to content-hash verification.
+	if (prev && prev.mtimeMs > 0 && prev.mtimeMs === mtimeMs && Date.now() - mtimeMs > 1_000) {
+		return false;
+	}
+
+	const content = await readTextAsync(abs);
+	if (!content.trim()) return false;
+
+	const hash = contentHashOf(content);
+	if (prev && prev.contentHash === hash) return false; // unchanged
+
+	const { frontmatter, body } = parseFrontmatter(content);
 
 	const doc: L2PageDoc = {
 		path: wikiPath,

@@ -6,8 +6,8 @@ import { mcpStore } from "../../stores/mcp-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import type { InnoSettings } from "../../types/settings.js";
 import type { McpServerEntry, McpServerView, McpServerRuntimeStatus } from "../../types/mcp.js";
-import { Button, IconButton, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Textarea, Tooltip } from "../ui/index.js";
-import { SettingsSection, SettingsCard, SettingsRow } from "./primitives.js";
+import { Button, IconButton, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Textarea, Tooltip } from "../ui/index.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsFieldTile } from "./primitives.js";
 
 /* ---------- Master switch ---------- */
 
@@ -29,11 +29,10 @@ function McpMasterCard({ settings }: { settings: InnoSettings }) {
 			<SettingsRow
 				label={t("settings.mcp.masterTitle")}
 				description={enabled ? t("settings.mcp.masterOnDesc") : t("settings.mcp.masterOffDesc")}
+				hint={restartPending ? t("settings.mcp.restartHint") : undefined}
+				hintTone="warning"
 				control={<Switch checked={enabled} onChange={(v) => void settingsStore.saveMcp(v)} disabled={isSavingMcp} />}
 			/>
-			{restartPending ? (
-				<p className="mt-2 text-xs text-[var(--inno-warning)]">{t("settings.mcp.restartHint")}</p>
-			) : null}
 		</SettingsCard>
 	);
 }
@@ -187,138 +186,172 @@ function ServerForm({
 		: form.name.trim().length > 0 && (form.transport === "stdio" ? form.command.trim().length > 0 : form.url.trim().length > 0);
 
 	return (
-		<div className="grid gap-2.5 rounded-md border border-[var(--inno-border)] p-3">
+		<div className="grid gap-3.5 p-5">
 			<div className="flex items-center justify-between gap-2">
-				<h5 className="text-sm font-medium text-[var(--inno-text)]">
+				<h5 className="text-sm font-semibold text-[var(--inno-text)]">
 					{editing ? t("settings.mcp.editServer") : t("settings.mcp.addServer")}
 				</h5>
-				<button
-					onClick={toggleJsonMode}
-					className="text-xs text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-				>
+				<Button variant="ghost" size="xs" shape="pill" onClick={toggleJsonMode}>
 					{form.jsonMode ? t("settings.mcp.formMode") : t("settings.mcp.jsonMode")}
-				</button>
+				</Button>
 			</div>
 
-			<Input
-				size="sm"
-				value={form.name}
-				onChange={(e) => patch({ name: e.target.value })}
-				placeholder={t("settings.mcp.namePlaceholder") ?? ""}
-				disabled={editing}
-				autoComplete="off"
-			/>
+			<SettingsFieldTile label={t("settings.mcp.nameLabel", "服务器名称")}>
+				<Input
+					size="sm"
+					variant="bare"
+					className="w-full text-xs"
+					value={form.name}
+					onChange={(e) => patch({ name: e.target.value })}
+					placeholder={t("settings.mcp.namePlaceholder") ?? ""}
+					disabled={editing}
+					autoComplete="off"
+				/>
+			</SettingsFieldTile>
 
 			{form.jsonMode ? (
-				<Textarea
-					className="min-h-40 font-mono"
-					value={form.json}
-					onChange={(e) => patch({ json: e.target.value })}
-					placeholder='{ "command": "npx", "args": ["-y", "some-mcp-server"] }'
-					spellCheck={false}
-				/>
+				<SettingsFieldTile label={t("settings.mcp.jsonConfigLabel", "JSON 配置")}>
+					<Textarea
+						variant="bare"
+						className="min-h-40 font-mono text-xs"
+						value={form.json}
+						onChange={(e) => patch({ json: e.target.value })}
+						placeholder='{ "command": "npx", "args": ["-y", "some-mcp-server"] }'
+						spellCheck={false}
+					/>
+				</SettingsFieldTile>
 			) : (
 				<>
-					<div className="flex flex-wrap items-center gap-1.5">
-						{(["stdio", "http"] as Transport[]).map((tr) => (
-							<button
-								key={tr}
-								onClick={() => patch({ transport: tr })}
-								className={`flex h-8 items-center rounded-md border px-2.5 text-sm ${form.transport === tr ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : "border-[var(--inno-border)] text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)]"}`}
-							>
-								{tr === "stdio" ? t("settings.mcp.transportStdio") : t("settings.mcp.transportHttp")}
-							</button>
-						))}
+					<div className="grid gap-1.5">
+						<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.transportLabel", "连接方式")}</span>
+						<div>
+							<SegmentedControl
+								value={form.transport}
+								onValueChange={(tr) => patch({ transport: tr })}
+								ariaLabel={t("settings.mcp.transportLabel", "连接方式")}
+								items={[
+									{ value: "stdio", label: t("settings.mcp.transportStdio") },
+									{ value: "http", label: t("settings.mcp.transportHttp") },
+								]}
+							/>
+						</div>
 					</div>
 
 					{form.transport === "stdio" ? (
 						<>
-							<Input
-								size="sm"
-								value={form.command}
-								onChange={(e) => patch({ command: e.target.value })}
-								placeholder={t("settings.mcp.commandPlaceholder") ?? ""}
-								autoComplete="off"
-							/>
-							<Textarea
-								className="min-h-14 font-mono"
-								value={form.args}
-								onChange={(e) => patch({ args: e.target.value })}
-								placeholder={t("settings.mcp.argsPlaceholder") ?? ""}
-								spellCheck={false}
-							/>
-							<Textarea
-								className="min-h-14 font-mono"
-								value={form.env}
-								onChange={(e) => patch({ env: e.target.value })}
-								placeholder={t("settings.mcp.envPlaceholder") ?? ""}
-								spellCheck={false}
-							/>
+							<SettingsFieldTile label={t("settings.mcp.commandLabel", "启动命令")}>
+								<Input
+									size="sm"
+									variant="bare"
+									className="w-full font-mono text-xs"
+									value={form.command}
+									onChange={(e) => patch({ command: e.target.value })}
+									placeholder={t("settings.mcp.commandPlaceholder") ?? ""}
+									autoComplete="off"
+								/>
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.mcp.argsLabel", "命令参数")} badge={t("common.optional", "可选")}>
+								<Textarea
+									variant="bare"
+									className="min-h-14 font-mono text-xs"
+									value={form.args}
+									onChange={(e) => patch({ args: e.target.value })}
+									placeholder={t("settings.mcp.argsPlaceholder") ?? ""}
+									spellCheck={false}
+								/>
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.mcp.envLabel", "环境变量")} badge={t("common.optional", "可选")}>
+								<Textarea
+									variant="bare"
+									className="min-h-14 font-mono text-xs"
+									value={form.env}
+									onChange={(e) => patch({ env: e.target.value })}
+									placeholder={t("settings.mcp.envPlaceholder") ?? ""}
+									spellCheck={false}
+								/>
+							</SettingsFieldTile>
 						</>
 					) : (
 						<>
-							<Input
-								size="sm"
-								value={form.url}
-								onChange={(e) => patch({ url: e.target.value })}
-								placeholder={t("settings.mcp.urlPlaceholder") ?? ""}
-								autoComplete="off"
-							/>
-							<Textarea
-								className="min-h-14 font-mono"
-								value={form.headers}
-								onChange={(e) => patch({ headers: e.target.value })}
-								placeholder={t("settings.mcp.headersPlaceholder") ?? ""}
-								spellCheck={false}
-							/>
+							<SettingsFieldTile label={t("settings.mcp.urlLabel", "服务 URL")}>
+								<Input
+									size="sm"
+									variant="bare"
+									className="w-full font-mono text-xs"
+									value={form.url}
+									onChange={(e) => patch({ url: e.target.value })}
+									placeholder={t("settings.mcp.urlPlaceholder") ?? ""}
+									autoComplete="off"
+								/>
+							</SettingsFieldTile>
+							<SettingsFieldTile label={t("settings.mcp.headersLabel", "请求头")} badge={t("common.optional", "可选")}>
+								<Textarea
+									variant="bare"
+									className="min-h-14 font-mono text-xs"
+									value={form.headers}
+									onChange={(e) => patch({ headers: e.target.value })}
+									placeholder={t("settings.mcp.headersPlaceholder") ?? ""}
+									spellCheck={false}
+								/>
+							</SettingsFieldTile>
 						</>
 					)}
 
-					<div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-2">
-						<Select
-							value={form.lifecycle || "__default"}
-							onValueChange={(value) => patch({ lifecycle: value === "__default" ? "" : value as FormState["lifecycle"] })}
-						>
-							<SelectTrigger className="w-full text-sm" aria-label={t("settings.mcp.lifecycleDefault")}><SelectValue /></SelectTrigger>
-							<SelectContent>
-								<SelectOption value="__default" label={t("settings.mcp.lifecycleDefault")} />
-								<SelectOption value="eager" label={t("settings.mcp.lifecycleEager")} />
-								<SelectOption value="keep-alive" label={t("settings.mcp.lifecycleKeepAlive")} />
-								<SelectOption value="lazy-keep-alive" label={t("settings.mcp.lifecycleLazyKeepAlive")} />
-							</SelectContent>
-						</Select>
-						<Select
-							value={form.directTools || "__proxy"}
-							onValueChange={(value) => patch({ directTools: value === "__proxy" ? "" : value as FormState["directTools"] })}
-						>
-							<SelectTrigger className="w-full text-sm" aria-label={t("settings.mcp.directProxy")}><SelectValue /></SelectTrigger>
-							<SelectContent>
-								<SelectOption value="__proxy" label={t("settings.mcp.directProxy")} />
-								<SelectOption value="all" label={t("settings.mcp.directAll")} />
-							</SelectContent>
-						</Select>
+					<div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
+						<div className="grid gap-1">
+							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.lifecycleLabel", "生命周期")}</span>
+							<Select
+								value={form.lifecycle || "__default"}
+								onValueChange={(value) => patch({ lifecycle: value === "__default" ? "" : value as FormState["lifecycle"] })}
+							>
+								<SelectTrigger className="w-full text-xs" aria-label={t("settings.mcp.lifecycleLabel", "生命周期")}><SelectValue /></SelectTrigger>
+								<SelectContent>
+									<SelectOption value="__default" label={t("settings.mcp.lifecycleDefault")} />
+									<SelectOption value="eager" label={t("settings.mcp.lifecycleEager")} />
+									<SelectOption value="keep-alive" label={t("settings.mcp.lifecycleKeepAlive")} />
+									<SelectOption value="lazy-keep-alive" label={t("settings.mcp.lifecycleLazyKeepAlive")} />
+								</SelectContent>
+							</Select>
+						</div>
+						<div className="grid gap-1">
+							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.directToolsLabel", "工具暴露")}</span>
+							<Select
+								value={form.directTools || "__proxy"}
+								onValueChange={(value) => patch({ directTools: value === "__proxy" ? "" : value as FormState["directTools"] })}
+							>
+								<SelectTrigger className="w-full text-xs" aria-label={t("settings.mcp.directToolsLabel", "工具暴露")}><SelectValue /></SelectTrigger>
+								<SelectContent>
+									<SelectOption value="__proxy" label={t("settings.mcp.directProxy")} />
+									<SelectOption value="all" label={t("settings.mcp.directAll")} />
+								</SelectContent>
+							</Select>
+						</div>
 					</div>
 				</>
 			)}
 
 			{error ? <p className="text-xs text-[var(--inno-danger)]">{error}</p> : null}
 
-			<div className="flex min-w-0 flex-wrap items-center gap-2">
-				<Button
-					variant="primary"
-					disabled={saving || !canSave}
-					onClick={() => void handleSave()}
-					className="shrink-0"
-				>
-					{saving ? t("common.loading") : t("common.save")}
-				</Button>
+			<div className="flex min-w-0 flex-wrap items-center justify-end gap-2 pt-1">
 				<Button
 					variant="secondary"
+					size="xs"
+					shape="pill"
 					disabled={saving}
 					onClick={onDone}
 					className="shrink-0"
 				>
 					{t("common.cancel")}
+				</Button>
+				<Button
+					variant="primary"
+					size="xs"
+					shape="pill"
+					disabled={saving || !canSave}
+					onClick={() => void handleSave()}
+					className="shrink-0"
+				>
+					{saving ? t("common.saving", "保存中…") : t("common.save")}
 				</Button>
 			</div>
 		</div>
@@ -374,7 +407,7 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 	}
 
 	return (
-		<div className="flex items-start justify-between gap-3 rounded-md border border-[var(--inno-border)] px-3 py-2.5">
+		<div className="group flex items-center justify-between gap-4">
 			<div className="min-w-0 flex-1">
 				<div className="flex flex-wrap items-center gap-2">
 					{runtimeStatus ? (
@@ -386,39 +419,43 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 						</Tooltip>
 					) : null}
 					<span className="text-sm font-medium text-[var(--inno-text)]">{view.name}</span>
-					<span className="rounded border border-[var(--inno-border)] px-1.5 py-0.5 text-xs uppercase text-[var(--inno-text-subtle)]">
+					<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 font-mono text-[length:var(--inno-font-size-micro)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]">
 						{view.transport}
 					</span>
 					{runtimeStatus ? (
-						<span className="text-xs text-[var(--inno-text-muted)]">
+						<span className="text-xs text-[var(--inno-text-subtle)]">
 							{t(`settings.mcp.status.${runtimeStatus}`)}
 							{view.status && view.status.toolCount > 0 ? ` · ${t("settings.mcp.toolCount", { count: view.status.toolCount })}` : ""}
 						</span>
 					) : null}
 				</div>
-				<p className="mt-1 break-all text-xs leading-relaxed text-[var(--inno-text-subtle)]">{serverSummary(view)}</p>
+				<p className="mt-1 truncate font-mono text-xs text-[var(--inno-text-subtle)]">{serverSummary(view)}</p>
 				{!view.source.editable ? (
 					<p className="mt-0.5 break-all text-xs text-[var(--inno-text-subtle)]">
 						{t("settings.mcp.externalSource")}: {view.source.path}
 					</p>
 				) : null}
 				{confirmDelete ? (
-					<div className="mt-2 flex items-center gap-2">
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
 						<span className="text-xs text-[var(--inno-danger)]">{t("settings.mcp.deleteConfirm", { name: view.name })}</span>
-						<button
+						<Button
+							variant="danger"
+							size="xs"
+							shape="pill"
 							disabled={busy}
 							onClick={() => void handleDelete()}
-							className="flex h-6 items-center rounded border border-[var(--inno-danger)] px-2 text-xs text-[var(--inno-danger)] hover:bg-[var(--inno-surface-muted)]"
 						>
 							{t("common.delete")}
-						</button>
-						<button
+						</Button>
+						<Button
+							variant="secondary"
+							size="xs"
+							shape="pill"
 							disabled={busy}
 							onClick={() => setConfirmDelete(false)}
-							className="flex h-6 items-center rounded border border-[var(--inno-border)] px-2 text-xs text-[var(--inno-text-muted)] hover:text-[var(--inno-text)]"
 						>
 							{t("common.cancel")}
-						</button>
+						</Button>
 					</div>
 				) : null}
 			</div>
@@ -427,6 +464,8 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 					<>
 						<IconButton
 							size="xs"
+							shape="pill"
+							className="text-[var(--inno-text-subtle)] opacity-70 transition-opacity hover:opacity-100 group-hover:opacity-100"
 							aria-label={t("common.edit")}
 							title={t("common.edit")}
 							onClick={onEdit}
@@ -436,6 +475,8 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 						<IconButton
 							variant="danger"
 							size="xs"
+							shape="pill"
+							className="opacity-70 transition-opacity hover:opacity-100 group-hover:opacity-100"
 							aria-label={t("common.delete")}
 							title={t("common.delete")}
 							onClick={() => setConfirmDelete(true)}
@@ -466,50 +507,66 @@ function McpServersCard() {
 	const servers = overview?.servers ?? [];
 
 	return (
-		<SettingsCard>
-			<div className="mb-3 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h4 className="text-sm font-medium text-[var(--inno-text)]">{t("settings.mcp.serversTitle")}</h4>
-					<p className="mt-1 break-all text-sm text-[var(--inno-text-muted)]">
-						{t("settings.mcp.serversDesc")}
-					</p>
-					{overview ? (
-						<p className="mt-1 break-all text-xs text-[var(--inno-text-subtle)]">{overview.configPath}</p>
-					) : null}
-				</div>
+		<SettingsGroup
+			title={t("settings.mcp.serversTitle")}
+			description={t("settings.mcp.serversDesc")}
+			action={
 				<Button
 					variant="primary"
+					size="xs"
+					shape="pill"
 					onClick={() => setFormOpen({ ...EMPTY_FORM })}
-					className="shrink-0"
 				>
 					<Plus size={13} />
 					{t("settings.mcp.addServer")}
 				</Button>
-			</div>
-
+			}
+		>
 			{overview?.configError ? (
-				<p className="mb-3 text-xs text-[var(--inno-danger)]">{t("settings.mcp.configError", { error: overview.configError })}</p>
+				<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--inno-danger)]">
+					{t("settings.mcp.configError", { error: overview.configError })}
+				</div>
 			) : null}
-			{error ? <p className="mb-3 text-xs text-[var(--inno-danger)]">{error}</p> : null}
+			{error ? (
+				<div className="rounded-xl bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--inno-danger)]">
+					{error}
+				</div>
+			) : null}
 
-			<div className="grid gap-2">
-				{formOpen && !formOpen.name ? (
+			{formOpen && !formOpen.name ? (
+				<SettingsCard padded={false}>
 					<ServerForm initial={formOpen} onDone={() => setFormOpen(null)} />
-				) : null}
-				{servers.map((view) =>
-					formOpen?.name === view.name ? (
-						<ServerForm key={view.name} initial={formOpen} onDone={() => setFormOpen(null)} />
-					) : (
-						<ServerRow key={`${view.source.kind}:${view.name}`} view={view} onEdit={() => setFormOpen(formFromServer(view))} />
-					),
-				)}
-				{!isLoading && servers.length === 0 && !formOpen ? (
-					<p className="py-4 text-center text-xs text-[var(--inno-text-subtle)]">{t("settings.mcp.empty")}</p>
-				) : null}
-			</div>
+				</SettingsCard>
+			) : null}
 
-			<p className="mt-3 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{t("settings.mcp.footerHint")}</p>
-		</SettingsCard>
+			{servers.length > 0 ? (
+				<SettingsCard divided>
+					{servers.map((view) =>
+						formOpen?.name === view.name ? (
+							<div key={view.name} className="!p-0">
+								<ServerForm initial={formOpen} onDone={() => setFormOpen(null)} />
+							</div>
+						) : (
+							<ServerRow key={`${view.source.kind}:${view.name}`} view={view} onEdit={() => setFormOpen(formFromServer(view))} />
+						),
+					)}
+				</SettingsCard>
+			) : !isLoading && !formOpen ? (
+				<SettingsCard className="py-8 text-center">
+					<p className="text-xs text-[var(--inno-text-subtle)]">{t("settings.mcp.empty")}</p>
+				</SettingsCard>
+			) : null}
+
+			<div className="grid gap-1.5 rounded-2xl bg-[var(--inno-settings-card-bg)]/60 px-5 py-3.5 text-xs leading-relaxed text-[var(--inno-text-subtle)]">
+				{overview?.configPath ? (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+						<span className="shrink-0 font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.configFile", "配置文件")}</span>
+						<span className="min-w-0 break-all font-mono">{overview.configPath}</span>
+					</div>
+				) : null}
+				<p>{t("settings.mcp.footerHint")}</p>
+			</div>
+		</SettingsGroup>
 	);
 }
 

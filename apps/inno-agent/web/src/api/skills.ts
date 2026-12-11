@@ -11,6 +11,10 @@ export async function listSkillLibrary(forceRefresh = false): Promise<SkillLibra
 	return apiFetch<SkillLibraryItem[]>(`/api/skill-library${forceRefresh ? "?refresh=1" : ""}`);
 }
 
+export async function getSkillLibraryContent(name: string): Promise<{ name: string; content: string }> {
+	return apiFetch<{ name: string; content: string }>(`/api/skill-library/${encodeURIComponent(name)}/content`);
+}
+
 export async function polishSkills(skills: Array<Pick<SkillInfo, "name" | "description">>): Promise<SkillDisplayCopies> {
 	const result = await apiFetch<{ copies: SkillDisplayCopies }>("/api/skills/display-copy", {
 		method: "POST",
@@ -65,13 +69,6 @@ export async function reloadSkills(): Promise<{ reloaded: boolean; skills: Skill
 
 export async function getSkillContent(name: string): Promise<{ name: string; content: string }> {
 	return apiFetch<{ name: string; content: string }>(`/api/skills/${encodeURIComponent(name)}/content`);
-}
-
-export async function saveSkillContent(name: string, content: string): Promise<{ name: string; saved: boolean }> {
-	return apiFetch<{ name: string; saved: boolean }>(`/api/skills/${encodeURIComponent(name)}/content`, {
-		method: "PUT",
-		body: JSON.stringify({ content }),
-	});
 }
 
 export async function getSkillTree(name: string): Promise<{ name: string; children: WorkspaceTreeNode[] }> {

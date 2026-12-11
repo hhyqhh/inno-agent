@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
@@ -8,6 +8,7 @@ import {
 	defaultRehypePlugins,
 	defaultRemarkPlugins,
 	Streamdown,
+	type Components,
 	type PluginConfig,
 	type StreamdownTranslations,
 } from "streamdown";
@@ -26,6 +27,7 @@ export interface MarkdownRuntimeProps {
 	 *  swapping to the settled bubble does not relayout the content. */
 	animate?: boolean;
 	compact?: boolean;
+	plainCode?: boolean;
 	className?: string;
 	mermaidPlugin?: PluginConfig["mermaid"];
 }
@@ -139,16 +141,17 @@ const FULL_CONTROLS = {
 	image: { download: true },
 } as const;
 const MARKDOWN_COMPONENTS = { a: EnhancedLink, table: EnhancedTable };
+const PLAIN_CODE_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, pre: "pre", code: "code" };
 const STREAMING_ANIMATION = {
 	animation: "fadeIn",
 	duration: 180,
 	easing: "ease-out",
-	// Provider chunks can contain a full sentence. Animate individual
-	// characters so a large final delta still reads as continuous output
-	// instead of appearing as one opaque block.
-	sep: "char",
+	// Word granularity keeps per-block span counts bounded; sep: "char" wrapped
+	// every character of the active block into a separate animated <span> and
+	// caused React diff + layout frame drops on every 40ms streaming flush.
+	sep: "word",
 	stagger: 18,
-	maxBacklogMs: 320,
+	maxBacklogMs: 280,
 } as const;
 const MERMAID_OPTIONS = {
 	config: {
@@ -158,9 +161,23 @@ const MERMAID_OPTIONS = {
 		fontFamily: "inherit",
 	},
 } as const;
-const MAX_ANIMATED_CONTENT_LENGTH = 64 * 1024;
+const MAX_ANIMATED_CONTENT_LENGTH = 24 * 1024;
+// Allow the trailing characters' fadeIn animation (180ms + stagger backlog)
+// to finish naturally after streaming ends instead of snapping to full opacity.
+const STREAM_ANIMATION_SETTLE_MS = 360;
+// Only opt into Streamdown's per-block dir="auto" detection when the content
+// actually contains RTL scripts (Hebrew/Arabic/Syriac/Thaana); otherwise
+// Streamdown runs detectTextDirection across every block on every 25Hz flush
+// and wraps each block in an extra display:contents div.
+const RTL_CHAR_RE = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
 
-export function MarkdownRuntime({ content, streaming = false, animate, compact = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
+function prefersReducedMotion(): boolean {
+	return typeof window !== "undefined"
+		&& typeof window.matchMedia === "function"
+		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
 	const { t } = useTranslation();
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
@@ -170,12 +187,11 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 	}), [mathSingleDollar]);
 	const rehypePlugins = useMemo(() => createRehypePlugins(`inno-${renderId}`), [renderId]);
 	const plugins = useMemo<PluginConfig>(() => ({
-		code,
+		...(!plainCode ? { code, renderers: CODE_RENDERERS } : {}),
 		cjk,
 		math,
-		renderers: CODE_RENDERERS,
 		...(mermaidPlugin ? { mermaid: mermaidPlugin } : {}),
-	}), [math, mermaidPlugin]);
+	}), [math, mermaidPlugin, plainCode]);
 	const translations = useMemo<Partial<StreamdownTranslations>>(() => ({
 		close: t("common.close", "关闭"),
 		copied: t("common.copied", "已复制"),
@@ -197,15 +213,37 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 		zoomOut: t("markdown.zoomOut", "缩小"),
 		resetView: t("markdown.resetView", "重置视图"),
 	}), [t]);
-	const shouldAnimate = (animate ?? streaming) && content.length <= MAX_ANIMATED_CONTENT_LENGTH;
+	const requestedAnimate = (animate ?? streaming) && content.length <= MAX_ANIMATED_CONTENT_LENGTH;
+	// Once an instance has rendered in streaming mode, keep Streamdown's
+	// block-level streaming DOM shape so settling never unmounts/remounts
+	// code blocks or diagrams on a mode="streaming" -> "static" flip.
+	const everStreamedRef = useRef(streaming);
+	if (streaming) everStreamedRef.current = true;
+	const [settledGeneration, setSettledGeneration] = useState(0);
+	const settleGenerationRef = useRef(0);
+	const wasAnimatingRef = useRef(requestedAnimate);
+	const justStoppedAnimating = wasAnimatingRef.current && !requestedAnimate && !prefersReducedMotion();
+	if (justStoppedAnimating) {
+		settleGenerationRef.current += 1;
+	}
+	wasAnimatingRef.current = requestedAnimate;
+	const isSettling = !requestedAnimate && settleGenerationRef.current > settledGeneration;
+	useEffect(() => {
+		if (!isSettling) return;
+		const targetGeneration = settleGenerationRef.current;
+		const timer = window.setTimeout(() => setSettledGeneration(targetGeneration), STREAM_ANIMATION_SETTLE_MS);
+		return () => window.clearTimeout(timer);
+	}, [isSettling]);
+	const shouldAnimate = requestedAnimate || isSettling;
+	const hasRtl = useMemo(() => RTL_CHAR_RE.test(content), [content]);
 	return (
 		<Streamdown
-			mode={streaming ? "streaming" : "static"}
+			mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
 			parseIncompleteMarkdown={streaming}
 			normalizeHtmlIndentation
 			isAnimating={shouldAnimate}
 			animated={shouldAnimate ? STREAMING_ANIMATION : false}
-			dir="auto"
+			dir={hasRtl ? "auto" : undefined}
 			plugins={plugins}
 			remarkPlugins={REMARK_PLUGINS}
 			rehypePlugins={rehypePlugins}
@@ -213,16 +251,16 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 			disallowedElements={BLOCKED_RAW_ELEMENTS}
 			unwrapDisallowed
 			controls={compact ? false : FULL_CONTROLS}
-			components={MARKDOWN_COMPONENTS}
+			components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
 			codeBlockMaxHeight={compact ? 260 : 480}
 			tableMaxHeight={420}
 			lineNumbers={!compact}
 			icons={STREAMDOWN_ICON_OVERRIDES}
 			translations={translations}
 			mermaid={MERMAID_OPTIONS}
-			className={`inno-markdown${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
+			className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{content}
 		</Streamdown>
 	);
-}
+});

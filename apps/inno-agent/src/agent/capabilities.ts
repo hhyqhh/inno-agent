@@ -1,0 +1,43 @@
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ConfigHolder } from "./config-holder.js";
+import type { RuntimePaths } from "../runtime.js";
+import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelName } from "../channels/types.js";
+import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+
+/**
+ * Runtime context passed to a capability factory when assembling domain tools,
+ * prompt context providers, and post-turn hooks for the agent extension.
+ */
+export interface AgentCapabilityContext {
+	configHolder: ConfigHolder;
+	paths: RuntimePaths;
+	channelRegistry?: ChannelRegistry;
+	workspaceRegistry?: WorkspaceRegistry;
+	getCurrentSessionId?: () => string;
+	recordChannelInteraction?: (channel: ChannelName) => void;
+	onSkillsChanged?: () => void;
+	getActiveWorkspaceDir: () => string;
+	getAllowedReadDirs?: () => Promise<string[]> | string[];
+}
+
+export interface AgentPromptContextInput {
+	prompt?: string;
+	sessionId?: string;
+	relatedSessionIds?: readonly string[];
+}
+
+export interface AgentCapabilityBundle {
+	/** Domain tools to register on the agent runtime (memory, channels, skill-generator, etc.). */
+	tools: ToolDefinition[];
+	/** Optional non-blocking warm-up called once at extension boot (e.g. L2/L3 index backfill). */
+	onBoot?: () => void;
+	/** Sections appended to the system prompt before each turn (e.g. L1 profile). */
+	getSystemContextSections?: () => Promise<string[]>;
+	/** Turn-specific recall sections appended after workspace context (e.g. L3 recall). */
+	getTurnRecallSections?: (input: AgentPromptContextInput) => Promise<string[]>;
+	/** Post-turn hook called on `agent_end` (e.g. L3 incremental session indexing). */
+	onAgentEnd?: (sessionId: string) => Promise<void>;
+}
+
+export type AgentCapabilityFactory = (ctx: AgentCapabilityContext) => AgentCapabilityBundle;

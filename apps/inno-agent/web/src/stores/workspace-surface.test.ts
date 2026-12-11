@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appStore } from "./app-store.js";
+import { btwStore } from "./btw-store.js";
+import { sessionsStore } from "./sessions-store.js";
+import { terminalStore } from "./terminal-store.js";
+import { isStartTab, workspaceStore } from "./workspace-store.js";
+import {
+	ensureWorkspaceOpenSurface,
+	hasWorkspaceContent,
+	reconcileWorkspaceAfterTabRemoved,
+} from "./workspace-surface.js";
+
+describe("workspace-surface", () => {
+	const clearBtw = (sessionId: string) => {
+		for (const tab of [...btwStore.tabsFor(sessionId)]) {
+			btwStore.closeTab(sessionId, tab.id);
+		}
+		btwStore.setDocked(false, sessionId);
+	};
+
+	beforeEach(async () => {
+		appStore.workspaceMode = "half";
+		sessionsStore.currentSessionId = "s1";
+		workspaceStore.previewTabs = [];
+		workspaceStore.activePreviewPath = null;
+		workspaceStore.streamingPreview = null;
+		workspaceStore.activeSurface = "preview";
+		clearBtw("s1");
+		await terminalStore.disconnect();
+	});
+
+	afterEach(async () => {
+		workspaceStore.previewTabs = [];
+		workspaceStore.activePreviewPath = null;
+		workspaceStore.streamingPreview = null;
+		workspaceStore.activeSurface = "preview";
+		clearBtw("s1");
+		await terminalStore.disconnect();
+		vi.restoreAllMocks();
+	});
+
+	it("opens a start page only when explicitly opening an empty workspace", () => {
+		expect(hasWorkspaceContent("s1")).toBe(false);
+		expect(ensureWorkspaceOpenSurface("s1")).toBe(true);
+		expect(workspaceStore.previewTabs).toHaveLength(1);
+		expect(isStartTab(workspaceStore.previewTabs[0])).toBe(true);
+		expect(workspaceStore.activeSurface).toBe("preview");
+	});
+
+	it("restores existing file tabs without injecting a start page", () => {
+		workspaceStore.previewTabs = [{
+			path: "a.ts", name: "a.ts", isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
+			file: null,
+		}];
+		workspaceStore.activePreviewPath = "a.ts";
+		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
+		expect(workspaceStore.previewTabs.map((t) => t.path)).toEqual(["a.ts"]);
+		expect(workspaceStore.activeSurface).toBe("preview");
+	});
+
+	it("restores existing docked terminal or btw surfaces without injecting a start page", async () => {
+		terminalStore.createTab("docked");
+		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activeSurface).toBe("terminal");
+
+		await terminalStore.disconnect();
+		btwStore.createTab("s1");
+		btwStore.setDocked(true, "s1");
+		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activeSurface).toBe("btw");
+	});
+
+	it("collapses the workspace when the last tab is removed", () => {
+		reconcileWorkspaceAfterTabRemoved("s1");
+		expect(appStore.workspaceMode).toBe("collapsed");
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activeSurface).toBe("preview");
+	});
+
+	it("falls back to remaining docked btw or terminal tabs instead of collapsing", () => {
+		btwStore.createTab("s1");
+		btwStore.setDocked(true, "s1");
+		workspaceStore.activeSurface = "preview";
+		reconcileWorkspaceAfterTabRemoved("s1");
+		expect(appStore.workspaceMode).toBe("half");
+		expect(workspaceStore.activeSurface).toBe("btw");
+
+		clearBtw("s1");
+		terminalStore.createTab("docked");
+		reconcileWorkspaceAfterTabRemoved("s1");
+		expect(appStore.workspaceMode).toBe("half");
+		expect(workspaceStore.activeSurface).toBe("terminal");
+	});
+});

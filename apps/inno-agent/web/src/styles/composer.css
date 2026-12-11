@@ -1,0 +1,816 @@
+.inno-message-actions {
+	position: absolute;
+	/* Keep the action row's transparent hit area connected to the message so
+	   hovering the row itself can also reveal the actions. */
+	top: calc(100% - 6px);
+	right: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	/* Date + time (e.g. "9月3日 22:53") must stay on a single line. */
+	white-space: nowrap;
+	min-height: 28px;
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+	opacity: 0;
+	/* Keep the transparent row hit-testable, so moving onto its line keeps the
+	   parent hovered and reveals the controls. */
+	visibility: visible;
+	pointer-events: auto;
+	transform: translateY(-2px);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
+	transition-delay: 180ms;
+}
+
+/* Give sent user bubbles a little more breathing room below the bubble. The
+   assistant timeline keeps the tighter shared position above. */
+.inno-message-wrap .inno-message-actions {
+	top: calc(100% + 4px);
+}
+
+/* Reveal the row for keyboard navigation to its own controls. Focus left on
+   a clicked button, such as Copy code in the message body, must not pin it. */
+.inno-message-wrap:hover .inno-message-actions,
+.inno-assistant-message:hover .inno-message-actions,
+.inno-message-actions:has(:focus-visible) {
+	opacity: 1;
+	visibility: visible;
+	transform: translateY(0);
+	transition-delay: 0s;
+}
+
+.inno-assistant-message .inno-message-actions {
+	right: auto;
+	left: 0;
+}
+
+.inno-message.inno-assistant-message.inno-assistant-message--no-actions {
+	margin-bottom: 0;
+}
+
+.inno-message-action {
+	display: inline-flex;
+	width: 28px;
+	height: 28px;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+/* Hide edit buttons via container attribute while sending or waiting for a
+   question so every historical user bubble keeps a stable onEdit prop. */
+[data-edit-disabled="true"] .inno-message-action--edit {
+	display: none;
+}
+
+@media (pointer: coarse) {
+	.inno-message-wrap {
+		margin-bottom: 36px;
+	}
+
+	.inno-assistant-message {
+		margin-bottom: 36px;
+	}
+
+	.inno-trace-shell-live {
+		margin-bottom: 36px;
+	}
+
+	.inno-message-actions {
+		min-height: 32px;
+		/* No hover on touch: keep the actions visible instead of relying on
+		   the first-tap-fires-hover quirk. */
+		opacity: 1;
+		transform: none;
+		transition-delay: 0s;
+	}
+
+	.inno-message-action {
+		width: 32px;
+		height: 32px;
+	}
+}
+
+/* Touch accessory key bar for the Practice Lab terminal: soft keyboards lack
+   Esc/Tab/arrows/Ctrl, so coarse pointers get explicit keys. */
+.inno-terminal-keybar {
+	display: none;
+}
+
+@media (pointer: coarse) {
+	.inno-terminal-keybar {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		overflow-x: auto;
+		padding-bottom: 6px;
+	}
+
+	.inno-terminal-key {
+		flex: 0 0 auto;
+		min-width: 36px;
+		height: 32px;
+		padding: 0 8px;
+		border: 1px solid var(--inno-border);
+		border-radius: 6px;
+		background: var(--inno-surface);
+		color: var(--inno-text-muted);
+		font-size: var(--inno-font-size-caption);
+		font-family: inherit;
+		touch-action: manipulation;
+	}
+
+	.inno-terminal-key:active {
+		background: var(--inno-surface-muted);
+		color: var(--inno-text);
+	}
+}
+
+.inno-message-action:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-message-action:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-chat-welcome-viewport {
+	/* Expose the welcome viewport height (excluding TerminalDrawer/top chrome) as cqh
+	   so the welcome stage top offset adapts to available height rather than card count. */
+	container-type: size;
+}
+
+.inno-chat-welcome-layout {
+	display: grid;
+	height: 100%;
+	min-height: 0;
+	grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+	padding-block: 32px;
+}
+
+.inno-chat-welcome-stage {
+	position: relative;
+	grid-row: 2;
+	width: min(100%, 620px);
+	margin-inline: auto;
+}
+
+.inno-chat-welcome-stage > .inno-composer {
+	position: relative;
+}
+
+.inno-chat-welcome-stage > .inno-composer > .inno-composer-subrow {
+	position: absolute;
+	inset-inline: 0;
+	top: calc(100% + 10px);
+}
+
+.inno-chat-welcome-heading {
+	position: absolute;
+	inset-inline: 0;
+	bottom: calc(100% + 18px);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	/* Greeting is UI copy, not content; dragging across it must not start a text selection. */
+	user-select: none;
+}
+
+/* Keep the Chinese welcome greeting strong down to narrow widths, and isolate
+   the tighter scaling for longer English copy so it stays on one line. */
+.inno-chat-welcome-heading h1 {
+	font-size: clamp(24px, 5.8cqi, 28px);
+	white-space: nowrap;
+}
+
+:lang(en) .inno-chat-welcome-heading h1 {
+	font-size: clamp(18px, 4.4cqi, 28px);
+}
+
+/* The Electron welcome state uses a text-only greeting with more air above
+   the composer. Browser users keep the existing brand mark and spacing. */
+.app-layout--desktop.app-layout--chat .inno-chat-welcome-brand {
+	display: none;
+}
+
+.app-layout--desktop.app-layout--chat .inno-chat-welcome-heading {
+	bottom: calc(100% + 30px);
+}
+
+.inno-chat-welcome-error {
+	position: absolute;
+	inset-inline: 0;
+	top: calc(100% + 50px);
+	text-align: center;
+}
+
+/* The composer root is an unstyled stack: the rounded card plus the sub-pill
+   row beneath it. ChatCenter measures this root for the conversation bottom
+   space, so the pills count toward the covered area. */
+.inno-composer {
+	/* Split panels can be narrow even in a wide window; respond to this column. */
+	container-type: inline-size;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.inno-composer-card {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--inno-border);
+	border-radius: 24px;
+	background: var(--inno-surface);
+	box-shadow: var(--inno-shadow-composer);
+	transition: border-color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-composer-card:focus-within {
+	border-color: var(--inno-border-strong);
+	box-shadow: var(--inno-shadow-composer);
+}
+
+/* Sub-pill row below the card (InnoSpark composer-sub): workspace, permission,
+   smart input and model selectors as small floating pills. */
+.inno-composer-subrow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 4px;
+	/* Selector pills are controls, not copyable text. */
+	user-select: none;
+}
+
+/* Selector pill triggers carry this class in the welcome subrow, the
+   conversation toolbar and the conversation header alike. */
+.inno-composer-subrow-control {
+	/* Selector pills are controls, not copyable text. Standalone rule so the
+	   conversation header trigger (styled by .inno-workspace-switcher-trigger)
+	   gets only the selection guard, not the subrow pill's box styles. */
+	user-select: none;
+}
+
+.inno-composer-subrow .inno-composer-subrow-control {
+	display: inline-flex;
+	height: 32px;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 1px solid var(--inno-border);
+	border-radius: 999px;
+	background: var(--inno-surface);
+	padding: 0 12px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+	text-align: left;
+	color: var(--inno-text);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 5%, transparent);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-composer-subrow .inno-composer-subrow-control:hover:not(:disabled),
+.inno-composer-subrow .inno-composer-subrow-control[aria-expanded="true"] {
+	background: var(--inno-surface-muted);
+	border-color: var(--inno-border-strong);
+	color: var(--inno-text);
+}
+
+.inno-composer-subrow .inno-composer-subrow-control:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+.inno-composer-subrow .inno-workspace-switcher-trigger:disabled {
+	cursor: wait;
+	opacity: 0.62;
+}
+
+/* Yolo (完全权限) reads as a red "full access" pill in both themes. */
+.inno-composer-subrow .inno-composer-subrow-control.is-perm-full {
+	background: var(--inno-surface);
+	border-color: var(--inno-border);
+	color: var(--inno-danger);
+}
+
+.inno-composer-subrow .inno-composer-subrow-control.is-perm-full:hover:not(:disabled),
+.inno-composer-subrow .inno-composer-subrow-control.is-perm-full[aria-expanded="true"] {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface-muted);
+	color: var(--inno-danger);
+}
+
+/* Conversation mode keeps the permission label visible without adding a
+   second framed control inside the composer toolbar. */
+.inno-composer-permission-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: 0;
+	min-height: 32px;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-composer-permission-inline:hover:not(:disabled),
+.inno-composer-permission-inline[aria-expanded="true"] {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-composer-permission-inline.is-perm-full {
+	color: var(--inno-danger);
+}
+
+.inno-composer-permission-inline.is-perm-full:hover:not(:disabled),
+.inno-composer-permission-inline.is-perm-full[aria-expanded="true"] {
+	background: var(--inno-danger-bg);
+	color: var(--inno-danger);
+}
+
+.inno-composer-textarea {
+	display: block;
+	flex: 0 0 auto;
+	min-height: 64px;
+	max-height: none;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	overflow-x: hidden;
+	overflow-y: hidden;
+	vertical-align: top;
+}
+
+.inno-composer-textarea:focus,
+.inno-composer-textarea:focus-visible {
+	border: 0;
+	outline: none;
+	box-shadow: none;
+}
+
+.inno-composer-attachments {
+	position: relative;
+	overflow: visible;
+}
+
+.inno-upload-chip {
+	box-sizing: border-box;
+	height: 30px;
+	min-height: 30px;
+	align-items: center;
+	border-radius: 999px;
+}
+
+.inno-upload-chip.is-dragging {
+	opacity: 0.5;
+	cursor: grabbing;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+.inno-inline-image-card {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 52px;
+	height: 52px;
+	padding: 3px;
+	border: 1px solid var(--inno-border);
+	border-radius: 12px;
+	background: var(--inno-surface-muted);
+	box-shadow: 0 1px 2px rgba(31, 35, 40, 0.06);
+}
+
+.inno-inline-image-preview,
+.inno-upload-image-preview {
+	position: absolute;
+	left: 50%;
+	bottom: calc(100% + 8px);
+	z-index: 40;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	max-width: min(280px, calc(100vw - 32px));
+	max-height: 280px;
+	padding: 5px;
+	border: 1px solid var(--inno-border);
+	border-radius: 12px;
+	background: var(--inno-surface);
+	box-shadow: 0 10px 30px rgba(31, 35, 40, 0.2), 0 2px 6px rgba(31, 35, 40, 0.1);
+	opacity: 0;
+	visibility: hidden;
+	transform: translate(-50%, 6px) scale(0.96);
+	transform-origin: bottom center;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out), visibility var(--inno-dur-fast);
+	pointer-events: none;
+}
+
+.inno-upload-image-preview {
+	z-index: 80;
+	width: max-content;
+}
+
+.inno-inline-image-preview img,
+.inno-upload-image-preview img {
+	display: block;
+	max-width: 268px;
+	max-height: 268px;
+	border-radius: 6px;
+	object-fit: contain;
+}
+.inno-upload-image-card {
+	position: relative;
+	overflow: visible;
+	border-radius: 12px;
+}
+
+.inno-upload-image-thumb {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex: 0 0 auto;
+	overflow: hidden;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	background: var(--inno-surface);
+}
+
+.inno-upload-image-thumb img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.inno-inline-image-card:hover .inno-inline-image-preview,
+.inno-inline-image-card:focus-within .inno-inline-image-preview,
+.inno-upload-image-card:hover .inno-upload-image-preview,
+.inno-upload-image-card:focus-within .inno-upload-image-preview {
+	opacity: 1;
+	visibility: visible;
+	transform: translate(-50%, 0) scale(1);
+}
+
+.inno-upload-image-card.is-dragging .inno-upload-image-preview {
+	opacity: 0 !important;
+	visibility: hidden !important;
+	transform: translate(-50%, 6px) scale(0.96) !important;
+}
+
+.inno-composer-toolbar {
+	min-height: 36px;
+	/* Toolbar pills are controls, not copyable text. */
+	user-select: none;
+}
+
+.inno-composer-model-trigger {
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-composer-model-trigger:hover:not(:disabled),
+.inno-composer-model-trigger[aria-expanded="true"] {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+/* Model panel: wide enough for the thinking slider under the list. Only the
+   list scrolls, so the slider and the manage entry stay in place.
+   Bind max-height to Radix's available height so a short viewport shrinks the
+   scrollable list instead of clipping the popover past the top window edge. */
+.inno-composer-model-menu {
+	display: flex;
+	width: min(288px, calc(100vw - 24px));
+	max-height: min(420px, var(--radix-popover-content-available-height, 420px), calc(100dvh - 24px));
+	flex-direction: column;
+	padding: 6px;
+	overflow: hidden;
+}
+
+.inno-composer-model-list {
+	display: flex;
+	min-height: 0;
+	max-height: 240px;
+	flex-direction: column;
+	gap: 2px;
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+
+.inno-composer-model-option {
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+}
+
+.inno-composer-model-option-name-wrap {
+	display: inline-flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: 5px;
+}
+
+.inno-composer-model-option-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-composer-model-option-custom-star {
+	flex: 0 0 auto;
+	color: var(--inno-accent);
+}
+
+.inno-composer-model-option-icon {
+	display: inline-flex;
+	width: 16px;
+	height: 18px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-model-option-check {
+	flex: 0 0 auto;
+	color: var(--inno-text-muted);
+}
+
+/* Override .inno-ui-separator[data-orientation="horizontal"]'s width: 100%
+   (imported later in ui-overlays.css) so horizontal margins inset both sides evenly. */
+.inno-ui-separator.inno-composer-model-separator[data-orientation="horizontal"] {
+	width: auto;
+	margin: 4px 4px;
+}
+
+.inno-composer-thinking-collapse {
+	flex: 0 0 auto;
+	overflow: hidden;
+}
+
+.inno-composer-thinking {
+	padding: 2px 10px 4px;
+}
+
+.inno-composer-thinking-heading {
+	display: flex;
+	margin-bottom: 3px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.inno-composer-thinking-title {
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: var(--inno-font-weight-regular);
+}
+
+.inno-composer-thinking-value {
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-medium);
+}
+
+/* Apply gradient text clip on the inner static text node rather than the
+   animated wrapper to avoid Chromium composited-layer blank text glitches. */
+.inno-composer-thinking-value[data-max="true"] .inno-ui-rolling-label__text {
+	background: linear-gradient(
+		90deg,
+		var(--inno-slider-fill) 0%,
+		var(--inno-slider-fill-max) 100%
+	);
+	background-clip: text;
+	-webkit-background-clip: text;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+}
+
+.inno-composer-model-manage {
+	flex: 0 0 auto;
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+}
+
+/* Fit the composer width and cap the list even when more space is available. */
+.inno-ui-popover-content.inno-slash-palette {
+	width: var(--radix-popover-trigger-width);
+	max-width: var(--radix-popover-content-available-width);
+	max-height: min(240px, var(--radix-popover-content-available-height));
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+.inno-slash-palette-list {
+	min-height: 0;
+	flex: 1 1 auto;
+	overflow-y: auto;
+}
+
+.inno-slash-command-option {
+	min-height: 32px;
+	padding: 7px 8px;
+	border-radius: 6px;
+	font-size: var(--inno-font-size-body-xs);
+}
+
+/* Full-width composer action menu (`+`, `@`, `$`), matching the composer card width. */
+.inno-ui-popover-content.inno-composer-action-menu {
+	width: var(--radix-popover-trigger-width);
+	max-width: var(--radix-popover-content-available-width);
+	max-height: min(28rem, var(--radix-popover-content-available-height));
+	padding: 0;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+.inno-composer-action-list {
+	min-height: 0;
+	flex: 1 1 auto;
+	max-height: 24rem;
+	overflow-y: auto;
+	padding: 8px;
+}
+
+.inno-composer-action-section + .inno-composer-action-section {
+	margin-top: 6px;
+}
+
+.inno-composer-action-heading {
+	padding: 6px 10px 4px;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 16px;
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-option {
+	min-height: 36px;
+	padding: 6px 10px;
+	gap: 10px;
+	border-radius: 8px;
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 20px;
+}
+
+.inno-composer-action-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	color: var(--inno-text-muted);
+}
+
+.inno-composer-action-title {
+	flex-shrink: 0;
+	max-width: 55%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+	color: var(--inno-text);
+}
+
+.inno-composer-action-desc {
+	min-width: 0;
+	flex: 1 1 auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-empty {
+	padding: 8px 10px;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+}
+
+.inno-composer-action-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	padding: 10px 14px;
+	border-top: 1px solid var(--inno-border);
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 18px;
+	color: var(--inno-text-muted);
+	user-select: none;
+}
+
+.inno-composer-action-hint-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.inno-composer-action-hint-note {
+	color: var(--inno-text-subtle);
+}
+
+.inno-composer-action-kbd {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 6px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+	font-family: inherit;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 1;
+}
+
+
+/* Keep block layout so text-overflow: ellipsis from workspace.css takes effect
+   when the trigger shrinks in narrow composer subrows. */
+.inno-workspace-switcher-label {
+	display: block;
+	min-width: 0;
+}
+
+.inno-smart-beta {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 2px;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-accent) 9%, transparent);
+	color: var(--inno-accent);
+	font-size: var(--inno-font-size-2xs);
+	font-weight: 600;
+	line-height: 1;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	vertical-align: 0.14em;
+	/* CJK glyphs sit slightly above their line-box center, so the badge needs
+	   a tiny lift to optically align with 便捷输入-style labels. */
+	transform: translateY(-1.5px);
+	user-select: none;
+}
+
+.inno-smart-beta--settings {
+	margin-left: 6px;
+	font-size: var(--inno-font-size-2xs);
+	font-weight: 600;
+}
+

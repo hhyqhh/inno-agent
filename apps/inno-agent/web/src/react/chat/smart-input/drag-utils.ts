@@ -1,4 +1,4 @@
-import type { EngineAttachmentItem } from "./engine.js";
+import type { EngineAttachmentItem } from "./types.js";
 
 export type DropMatchState = "match" | "mismatch" | "partial";
 
@@ -14,10 +14,6 @@ export interface FlowAtom {
 
 // Chromium/WebKit renders the native green copy badge around the pointer. Keep
 // the app-owned feedback just outside that badge instead of leaving a visible gap.
-export const DRAG_FEEDBACK_OFFSET_X = 22;
-export const DRAG_FEEDBACK_OFFSET_Y = 8;
-export const DRAG_FEEDBACK_RING_SIZE = 20;
-
 /**
  * Resolve a caret offset from the pre-measured flow atoms. The textarea sits
  * above the mirror and makes caretRangeFromPoint unreliable, so line selection
@@ -70,12 +66,64 @@ export function autoScrollDelta(
 	return 0;
 }
 
-/** Clamp the drag-following status pill inside the viewport, clear of the native badge. */
-export function clampDropStatusPosition(x: number, y: number, width: number, height: number): { left: number; top: number } {
-	const left = Math.max(8, Math.min(x + DRAG_FEEDBACK_OFFSET_X, window.innerWidth - width - 8));
-	// Center with the 20px dwell ring so a taller status bar is not pushed downward.
-	const centeredTop = y + DRAG_FEEDBACK_OFFSET_Y - Math.max(0, (height - DRAG_FEEDBACK_RING_SIZE) / 2);
-	const top = Math.max(8, Math.min(centeredTop, window.innerHeight - height - 8));
+export type SmartPanelSide = "top" | "bottom";
+
+/**
+ * Compute floating panel coordinates and chosen vertical side.
+ * Respects `lockedSide` once a panel is open so height tweaks (e.g. toggling
+ * multi-select) never cause the popover to jump between above and below.
+ */
+export function computeSmartPanelPlacement(
+	anchor: { left: number; top: number; bottom: number },
+	panel: { width: number; height: number },
+	viewport: { width: number; height: number },
+	options: {
+		gap?: number;
+		margin?: number;
+		preferredSide?: SmartPanelSide;
+		lockedSide?: SmartPanelSide | null;
+	} = {},
+): { left: number; top: number; side: SmartPanelSide } {
+	const gap = options.gap ?? 4;
+	const margin = options.margin ?? 8;
+	const preferredSide = options.preferredSide ?? "bottom";
+	const left = Math.max(margin, Math.min(anchor.left, viewport.width - panel.width - margin));
+	const belowTop = anchor.bottom + gap;
+	const aboveTop = anchor.top - panel.height - gap;
+	const fitsBelow = belowTop + panel.height <= viewport.height - margin;
+	const fitsAbove = aboveTop >= margin;
+
+	let side: SmartPanelSide;
+	if (options.lockedSide) {
+		side = options.lockedSide;
+	} else if (preferredSide === "top") {
+		if (fitsAbove) side = "top";
+		else if (fitsBelow) side = "bottom";
+		else side = (anchor.top - gap - margin) >= (viewport.height - margin - belowTop) ? "top" : "bottom";
+	} else {
+		if (fitsBelow) side = "bottom";
+		else if (fitsAbove) side = "top";
+		else side = (anchor.top - gap - margin) > (viewport.height - margin - belowTop) ? "top" : "bottom";
+	}
+
+	const rawTop = side === "top" ? aboveTop : belowTop;
+	const top = Math.max(margin, Math.min(rawTop, viewport.height - panel.height - margin));
+	return { left, top, side };
+}
+
+/**
+ * Position a floating smart-input panel relative to its anchor bubble.
+ * Prefers below the anchor when it fits; otherwise flips above the anchor so
+ * bottom-docked composers and messages are not covered by their own popovers.
+ */
+export function computeSmartPanelPosition(
+	anchor: { left: number; top: number; bottom: number },
+	panel: { width: number; height: number },
+	viewport: { width: number; height: number },
+	gap = 4,
+	margin = 8,
+): { left: number; top: number } {
+	const { left, top } = computeSmartPanelPlacement(anchor, panel, viewport, { gap, margin, preferredSide: "bottom" });
 	return { left, top };
 }
 
@@ -155,11 +203,6 @@ export function buildDragFilePanel(
 		count.className = "inno-drag-follower-count";
 		count.textContent = `×${items.length}`;
 		files.querySelector(".inno-drag-follower-file")!.appendChild(count);
-	} else if (items.length > 3) {
-		const more = document.createElement("div");
-		more.className = "inno-drag-follower-more";
-		more.textContent = `+${items.length - 3}`;
-		files.appendChild(more);
 	}
 	panel.appendChild(files);
 	if (snapshot) {

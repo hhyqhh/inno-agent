@@ -1,5 +1,6 @@
 /** PPTist bridge with correlated exports and deterministic teardown. */
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 interface PendingExport {
@@ -8,7 +9,10 @@ interface PendingExport {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
 }
-const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function PptxEditor({ file, onReadyChange, onInteract, onSaveRequest }, ref) {
+const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(function PptxEditor({ file, onReadyChange, onInteract, onSaveRequest }, ref) {
+    const { t } = useTranslation();
+    const tRef = useRef(t);
+    tRef.current = t;
     const iframe = useRef<HTMLIFrameElement>(null);
     const source = useRef<Uint8Array | null>(null);
     const pending = useRef<PendingExport | null>(null);
@@ -24,7 +28,7 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
         let cancelled = false;
         let importStarted = false;
         const abort = new AbortController();
-        const loadTimer = setTimeout(() => setError("Presentation loading timed out"), 90_000);
+        const loadTimer = setTimeout(() => setError(tRef.current("officeEditor.pptxLoadTimeout", "演示文稿加载超时")), 90_000);
         setLoaded(false);
         callbacks.current.onReadyChange?.(false);
         const onMessage = async (event: MessageEvent) => {
@@ -35,13 +39,13 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
                 importStarted = true;
                 try {
                     const response = await fetch(file.url ?? "", { signal: abort.signal });
-                    if (!response.ok) throw new Error(`Failed to load presentation (${response.status})`);
+                    if (!response.ok) throw new Error(`${tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败")} (${response.status})`);
                     const buffer = await response.arrayBuffer();
                     if (!cancelled) source.current = new Uint8Array(buffer.slice(0));
                     if (!cancelled) iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
                 } catch (err) { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); }
             }
-            if (data.type === "pptist:loaded" && source.current && data.snapshot?.slides instanceof Array) {
+            if (data.type === "pptist:loaded" && source.current && Array.isArray(data.snapshot?.slides)) {
                 clearTimeout(loadTimer);
                 setLoaded(true);
                 callbacks.current.onReadyChange?.(true);
@@ -49,7 +53,7 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
             if (data.type === "pptist:save-request") callbacks.current.onSaveRequest?.();
             if (data.type === "pptist:change") callbacks.current.onInteract?.();
             if (data.type === "pptist:error") {
-                setError(String(data.error ?? "PPTist failed"));
+                setError(String(data.error ?? tRef.current("officeEditor.pptxFailed", "演示文稿编辑器异常")));
                 const call = pending.current;
                 if (call && call.id === data.requestId) { clearTimeout(call.timer); pending.current = null; call.reject(new Error(String(data.error))); }
             }
@@ -73,11 +77,11 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
 
     useImperativeHandle(ref, () => ({
         getSourceBytes: () => {
-            if (!source.current) throw new Error("No original presentation");
+            if (!source.current) throw new Error(tRef.current("officeEditor.noSourcePptx", "未加载原始演示文稿"));
             return source.current;
         },
         exportBytes: async () => {
-            if (!loaded || pending.current) throw new Error("Editor is not ready");
+            if (!loaded || pending.current) throw new Error(tRef.current("officeEditor.notReady", "编辑器尚未就绪"));
             // A request id prevents an export that arrived after its timeout
             // from satisfying a later save with the wrong document bytes.
             const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -85,7 +89,7 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
                 const timer = setTimeout(() => {
                     if (pending.current?.id !== id) return;
                     pending.current = null;
-                    reject(new Error("Export timed out"));
+                    reject(new Error(tRef.current("officeEditor.exportTimeout", "导出超时")));
                 }, 60_000);
                 pending.current = { id, timer, resolve, reject };
                 iframe.current?.contentWindow?.postMessage({ type: "pptist:export", requestId: id }, origin);
@@ -94,9 +98,10 @@ const PptxEditor = forwardRef<OfficeEditorHandle, OfficeEditorProps>(function Pp
         },
     }), [loaded, origin, file.path, file.url]);
 
-    return <div className="flex h-full min-h-0 flex-col">
+    return <div data-pptx-viewport className="flex h-full min-h-0 flex-col" style={{ contain: "strict" }}>
         {error ? <div role="alert" className="border-b border-[var(--inno-border)] px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-        <iframe ref={iframe} src={url} title={file.name} className="min-h-0 flex-1 border-0" />
+        {/* Restrict popups, top-level navigation, modals, and forms; PPTist requires same-origin for IndexedDB & postMessage until embed bundle is rebuilt for opaque origin. */}
+        <iframe ref={iframe} src={url} title={file.name} sandbox="allow-scripts allow-same-origin" className="min-h-0 flex-1 border-0" style={{ transform: "translateZ(0)" }} />
     </div>;
-});
+}));
 export default PptxEditor;

@@ -2,7 +2,6 @@ import { act, cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
-import { useDragDropManager } from "react-dnd";
 import { workspaceStore, type WorkspacePreviewTab } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -14,7 +13,7 @@ vi.mock("@earendil-works/pi-web-ui", () => ({}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }) }));
 
 function Browser() {
-	return <WorkspaceBrowser variant="preview" dndManager={useDragDropManager()} />;
+	return <WorkspaceBrowser variant="preview" />;
 }
 
 function editingTab(path: string): WorkspacePreviewTab {

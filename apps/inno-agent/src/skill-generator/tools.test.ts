@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { L3Memory } from "../memory/l3/l3-tools.js";
+import type { L3Memory } from "../memory/l3/l3-memory.js";
 import { createSkillGeneratorTools } from "./tools.js";
 
 let root = "";

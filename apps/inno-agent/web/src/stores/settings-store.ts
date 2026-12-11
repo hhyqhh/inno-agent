@@ -1,7 +1,38 @@
 import { EventEmitter } from "./event-emitter.js";
-import { getSettings, switchBackendModel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveMarkdownSettings, saveGithubSettings, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
-import type { WindowCloseBehavior, PermissionPolicyMode } from "../types/settings.js";
+import { homeShortcutsStore } from "./home-shortcuts-store.js";
+import { workspaceStore } from "./workspace-store.js";
+import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
+import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveMarkdownSettings, saveUpdatePreferences, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
+import type { InnoThinkingLevel, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
+
+const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
+
+export function applyUiScale(scale: UiScale | undefined): void {
+	const resolved: UiScale = scale === "compact" ? "compact" : "comfortable";
+	if (typeof document !== "undefined") {
+		document.documentElement.dataset.uiScale = resolved;
+	}
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(UI_SCALE_STORAGE_KEY, resolved);
+		}
+	} catch {
+		// Ignore storage failures (e.g. private browsing / restricted env).
+	}
+}
+
+// Fast-path hydration before /api/settings resolves so there is no font-size flash.
+try {
+	if (typeof document !== "undefined" && typeof localStorage !== "undefined") {
+		const cached = localStorage.getItem(UI_SCALE_STORAGE_KEY);
+		if (cached === "comfortable" || cached === "compact") {
+			document.documentElement.dataset.uiScale = cached;
+		}
+	}
+} catch {
+	// Ignore storage read failures.
+}
 
 interface SettingsStoreEvents {
 	change: void;
@@ -11,10 +42,10 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	settings: InnoSettings | null = null;
 	isLoading = false;
 	isSavingModel = false;
+	isSavingThinkingLevel = false;
 	isSavingProvider = false;
 	isSavingChannels = false;
 	isSavingMemory = false;
-	isSavingGithub = false;
 	isSavingOcr = false;
 	isSavingTavily = false;
 	isSavingContentHub = false;
@@ -25,7 +56,11 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	isSavingSmartInput = false;
 	isSavingMcp = false;
 	isSavingCloseBehavior = false;
+	isSavingNarrowWindowPanelMode = false;
+	isSavingUiScale = false;
+	isSavingTaskProcessDisplay = false;
 	isSavingMarkdown = false;
+	isSavingUpdatePrefs = false;
 	error: string | null = null;
 
 	async load(): Promise<void> {
@@ -34,6 +69,10 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		this.emit("change", undefined);
 		try {
 			this.settings = await getSettings();
+			applyUiScale(this.settings?.ui?.uiScale);
+			homeShortcutsStore.hydrate(this.settings?.ui?.homeShortcuts);
+			workspaceStore.hydrateRecentFiles(this.settings?.ui?.recentFiles);
+			hydrateSidebarState(this.settings?.ui?.sidebarState);
 		} catch (err) {
 			this.settings = null;
 			this.error = err instanceof Error ? err.message : "Failed to load settings";
@@ -52,19 +91,36 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 				setTimeout(() => reject(new Error("Switch model timed out")), 10_000),
 			);
 			const next = await Promise.race([switchBackendModel(provider, model), timeout]);
-			if (this.settings) {
-				this.settings = {
-					...this.settings,
-					defaultProvider: next.defaultProvider,
-					defaultModel: next.defaultModel,
-				};
-			}
+			// Wait for the fresh settings snapshot before committing defaultModel so
+			// defaultModel and activeThinkingLevel update atomically in one render
+			// (otherwise the slider sees the new model paired with the old level and
+			// snaps to index 0 before sliding back).
 			await this.load();
+			if (!this.settings && next) {
+				this.emit("change", undefined);
+			}
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to switch model";
 			this.emit("change", undefined);
 		} finally {
 			this.isSavingModel = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	/** Set the thinking level a model's conversation turns use; null clears it back to the model's default. */
+	async setThinkingLevel(provider: string, model: string, level: InnoThinkingLevel | null): Promise<void> {
+		this.isSavingThinkingLevel = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			await setModelThinkingLevel(provider, model, level);
+			await this.load();
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to set thinking level";
+			this.emit("change", undefined);
+		} finally {
+			this.isSavingThinkingLevel = false;
 			this.emit("change", undefined);
 		}
 	}
@@ -79,6 +135,8 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to save provider";
 			this.emit("change", undefined);
+			// Propagate so callers (AddProviderWizard / ModelEditForm) keep the form open on failure.
+			throw err;
 		} finally {
 			this.isSavingProvider = false;
 			this.emit("change", undefined);
@@ -260,6 +318,57 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		}
 	}
 
+	async saveNarrowWindowPanelMode(mode: NarrowWindowPanelMode): Promise<void> {
+		this.isSavingNarrowWindowPanelMode = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveNarrowWindowPanelMode(mode);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save narrow window panel mode";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingNarrowWindowPanelMode = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveUiScale(scale: UiScale): Promise<void> {
+		this.isSavingUiScale = true;
+		this.error = null;
+		applyUiScale(scale);
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveUiScale(scale);
+			applyUiScale(this.settings?.ui?.uiScale);
+		} catch (err) {
+			applyUiScale(this.settings?.ui?.uiScale);
+			this.error = err instanceof Error ? err.message : "Failed to save UI scale";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingUiScale = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveTaskProcessDisplay(mode: TaskProcessDisplay): Promise<void> {
+		this.isSavingTaskProcessDisplay = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveTaskProcessDisplay(mode);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save task process display";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingTaskProcessDisplay = false;
+			this.emit("change", undefined);
+		}
+	}
+
 	async saveMathSingleDollar(enabled: boolean): Promise<void> {
 		this.isSavingMarkdown = true;
 		this.error = null;
@@ -276,18 +385,18 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		}
 	}
 
-	async saveGithub(token: string): Promise<void> {
-		this.isSavingGithub = true;
+	async saveSkipUpdateCheck(skipUpdateCheck: boolean): Promise<void> {
+		this.isSavingUpdatePrefs = true;
 		this.error = null;
 		this.emit("change", undefined);
 		try {
-			this.settings = await saveGithubSettings(token);
+			this.settings = await saveUpdatePreferences(skipUpdateCheck);
 		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to save GitHub settings";
+			this.error = err instanceof Error ? err.message : "Failed to save update preferences";
 			this.emit("change", undefined);
 			throw err;
 		} finally {
-			this.isSavingGithub = false;
+			this.isSavingUpdatePrefs = false;
 			this.emit("change", undefined);
 		}
 	}

@@ -1,0 +1,398 @@
+/* Unified Floating Notice & Toast System (NoticeHost)
+ * Follows DESIGN.md: neutral frosted elevated surface, 1px semantic border,
+ * rounded-xl (12px), soft 28px semantic icon badge, 2px hairline progress bar,
+ * and two-stage non-clipping exit animation.
+ */
+
+/* Center with left/right + margin-inline instead of translateX(-50%) to avoid
+ * half-pixel subpixel offsets that blur CJK text in Chromium/Electron. */
+.inno-notice-host {
+	position: fixed;
+	top: calc(var(--inno-window-chrome-height, 0px) + 12px);
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	z-index: 110;
+	width: min(94vw, 560px);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	pointer-events: none;
+}
+
+/* Stage 1 (0-280ms): card softly drifts up & fades out without clipping shadow.
+ * Stage 2 (160-420ms): slot height collapses smoothly so siblings below glide up. */
+.inno-notice-slot {
+	display: grid;
+	grid-template-rows: 1fr;
+	width: 100%;
+	justify-items: center;
+	margin-bottom: 8px;
+	transition:
+		grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.16s,
+		margin-bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.16s;
+}
+
+.inno-notice-slot.is-collapsing {
+	grid-template-rows: 0fr;
+	margin-bottom: 0;
+	pointer-events: none;
+}
+
+.inno-notice-slot.is-collapsing .inno-notice {
+	opacity: 0;
+	transform: translateY(-10px) scale(0.97);
+}
+
+.inno-notice-slot-inner {
+	overflow: visible;
+	min-height: 0;
+	width: 100%;
+	display: flex;
+	justify-content: center;
+}
+
+/* Solid surface without permanent will-change/backdrop-filter preserves native
+ * subpixel text sharpness (and matches DESIGN.md overlay surface rules). */
+.inno-notice {
+	pointer-events: auto;
+	position: relative;
+	overflow: hidden;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: fit-content;
+	min-width: 220px;
+	max-width: 100%;
+	padding: 9px 12px;
+	border-radius: 12px;
+	background: var(--inno-surface);
+	border: 1px solid var(--inno-border);
+	box-shadow: var(--inno-shadow-panel);
+	color: var(--inno-text);
+	transition:
+		opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+		transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+		padding 0.24s ease,
+		border-color 0.2s ease;
+}
+
+.inno-notice.is-banner {
+	width: min(100%, 440px);
+	align-items: flex-start;
+	padding: 12px 14px;
+}
+
+.inno-notice.is-entering {
+	animation: inno-notice-enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.inno-notice.is-bumped {
+	animation: inno-notice-bump 0.28s ease;
+}
+
+.inno-notice[data-tone="danger"] {
+	border-color: color-mix(in srgb, var(--inno-danger) 32%, var(--inno-border));
+}
+
+@keyframes inno-notice-enter {
+	from {
+		opacity: 0;
+		transform: translateY(-10px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes inno-notice-bump {
+	0% {
+		transform: scale(1);
+	}
+	40% {
+		transform: scale(1.024);
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+
+.inno-notice-icon {
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-muted);
+	transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.inno-notice.is-banner .inno-notice-icon {
+	margin-top: 1px;
+}
+
+.inno-notice[data-tone="accent"] .inno-notice-icon {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+.inno-notice[data-tone="success"] .inno-notice-icon {
+	background: color-mix(in srgb, var(--inno-success) 14%, transparent);
+	color: var(--inno-success);
+}
+
+.inno-notice[data-tone="warning"] .inno-notice-icon {
+	background: color-mix(in srgb, var(--inno-warning) 14%, transparent);
+	color: var(--inno-warning);
+}
+
+.inno-notice[data-tone="danger"] .inno-notice-icon {
+	background: color-mix(in srgb, var(--inno-danger) 14%, transparent);
+	color: var(--inno-danger);
+}
+
+.inno-notice-bell-ring {
+	animation: inno-notice-bell-swing 1.8s ease-in-out infinite;
+	transform-origin: top center;
+}
+
+@keyframes inno-notice-bell-swing {
+	0%, 75%, 100% {
+		transform: rotate(0deg);
+	}
+	80% {
+		transform: rotate(10deg);
+	}
+	85% {
+		transform: rotate(-9deg);
+	}
+	90% {
+		transform: rotate(6deg);
+	}
+	95% {
+		transform: rotate(-4deg);
+	}
+}
+
+.inno-notice-content {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.inno-notice-title-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	flex-wrap: nowrap;
+}
+
+.inno-notice-title {
+	font-size: var(--inno-font-size-caption);
+	font-weight: 500;
+	line-height: 1.4;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.inno-notice.is-banner .inno-notice-title {
+	font-weight: 600;
+	white-space: normal;
+}
+
+.inno-notice-desc {
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+	line-height: 1.45;
+}
+
+.inno-notice-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: 8px;
+}
+
+.inno-notice-meta {
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-notice-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.inno-notice-count {
+	font-size: var(--inno-font-size-micro);
+	font-weight: 600;
+	padding: 0 6px;
+	height: 18px;
+	line-height: 18px;
+	border-radius: 9999px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-muted);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.inno-notice-paused-tag {
+	font-size: var(--inno-font-size-micro);
+	color: var(--inno-text-subtle);
+	background: var(--inno-surface-muted);
+	border-radius: 4px;
+	white-space: nowrap;
+	flex-shrink: 0;
+	max-width: 0;
+	padding: 0;
+	opacity: 0;
+	overflow: hidden;
+	transition:
+		max-width 0.18s ease,
+		padding 0.18s ease,
+		opacity 0.15s ease;
+}
+
+.inno-notice.is-paused .inno-notice-paused-tag {
+	max-width: 56px;
+	padding: 1px 6px;
+	opacity: 1;
+}
+
+.inno-notice-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 2px;
+	pointer-events: none;
+}
+
+.inno-notice-progress-bar {
+	height: 100%;
+	width: 100%;
+	transform-origin: left center;
+	background: var(--inno-border-strong);
+	transition: transform 0.1s linear, background-color 0.2s ease;
+}
+
+.inno-notice[data-tone="accent"] .inno-notice-progress-bar {
+	background: var(--inno-accent);
+}
+
+.inno-notice[data-tone="success"] .inno-notice-progress-bar {
+	background: var(--inno-success);
+}
+
+.inno-notice[data-tone="warning"] .inno-notice-progress-bar {
+	background: var(--inno-warning);
+}
+
+.inno-notice[data-tone="danger"] .inno-notice-progress-bar {
+	background: var(--inno-danger);
+}
+
+.inno-notice-overflow {
+	pointer-events: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 12px;
+	border-radius: 9999px;
+	background: var(--inno-surface);
+	border: 1px solid var(--inno-border);
+	box-shadow: var(--inno-shadow-soft);
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.inno-notice-overflow:hover {
+	color: var(--inno-text);
+	border-color: var(--inno-border-strong);
+}
+
+/* Composer Dock Bars (QuestionHint & BusyBlocker) */
+.inno-dock-bar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 14px;
+	margin-bottom: 8px;
+	border-radius: 16px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface-raised);
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+/* In-app Timeline Notification Cards (Scheduled Reminder & Context Compaction) */
+.inno-compaction-divider {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	margin: 4px 0;
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-subtle);
+}
+
+.inno-compaction-divider::before,
+.inno-compaction-divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--inno-border);
+}
+
+.inno-compaction-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 5px 12px;
+	border-radius: 9999px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface-raised);
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-body-xs);
+}
+
+.inno-reminder-card {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	max-width: 36.5rem;
+	padding: 11px 14px;
+	border-radius: 12px;
+	border: 1px solid color-mix(in srgb, var(--inno-accent) 26%, var(--inno-border));
+	background: var(--inno-surface-raised);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-notice-slot,
+	.inno-notice,
+	.inno-notice-icon,
+	.inno-notice-paused-tag,
+	.inno-notice-progress-bar {
+		transition: none;
+	}
+	.inno-notice.is-entering,
+	.inno-notice.is-bumped,
+	.inno-notice-bell-ring {
+		animation: none;
+	}
+}

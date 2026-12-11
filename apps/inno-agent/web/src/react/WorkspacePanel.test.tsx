@@ -6,9 +6,12 @@ import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { IconButton } from "./ui/index.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { terminalStore } from "../stores/terminal-store.js";
+import { sessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
+import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { appStore } from "../stores/app-store.js";
+import { settingsStore } from "../stores/settings-store.js";
 import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -16,24 +19,26 @@ import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const previewRenders = vi.hoisted(() => vi.fn());
+const throwInBrowser = vi.hoisted(() => ({ current: false }));
 vi.mock("./WorkspaceBrowser.js", () => ({
 	WorkspaceBrowser: ({ variant }: { variant: string }) => {
 		previewRenders();
+		if (throwInBrowser.current) throw new Error("Simulated preview crash");
 		return <article aria-label="File preview" data-variant={variant}>Preview content</article>;
 	},
 }));
 
-function Layout({ desktop = true, terminal = false }: { desktop?: boolean; terminal?: boolean }) {
+function Layout({ desktop = true, workbench = desktop, terminal = false }: { desktop?: boolean; workbench?: boolean; terminal?: boolean }) {
 	const [mode, setMode] = useState<WorkspaceMode>("collapsed");
 	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
 	return (
 		<InnoDndProvider>
 			<DesktopWindowChrome
 				showWorkspaceControl
-				showSidebarControl={false}
+				showSidebarControl={workbench}
 				showNewChatControl={false}
-				showChatHeader={false}
-				isDesktopWindow={desktop}
+				showChatHeader={workbench}
+				workbenchLayout={workbench}
 				sidebarCollapsed={false}
 				newChatLabel="New chat"
 				sidebarExpandLabel="Expand sidebar"
@@ -49,7 +54,13 @@ function Layout({ desktop = true, terminal = false }: { desktop?: boolean; termi
 				onNewChat={vi.fn()}
 				onNavigateBack={vi.fn()}
 				onNavigateForward={vi.fn()}
-				onToggleWorkspace={() => setMode((current) => current === "collapsed" ? "half" : "collapsed")}
+				onToggleWorkspace={() => setMode((current) => {
+					if (current === "collapsed") {
+						if (workbench) ensureWorkspaceOpenSurface();
+						return "half";
+					}
+					return "collapsed";
+				})}
 				workspaceMode={mode}
 				workspaceFullLabel="workspace.full"
 				workspaceRestoreLabel="workspace.half"
@@ -69,8 +80,8 @@ function Layout({ desktop = true, terminal = false }: { desktop?: boolean; termi
 			<WorkspacePanel
 				mode={mode}
 				width={520}
-				merged={desktop}
-				showFileTree={!desktop}
+				merged={workbench}
+				showFileTree={!workbench}
 				showTerminalToggle={terminal}
 				onModeChange={setMode}
 				onWidthChange={vi.fn()}
@@ -90,6 +101,20 @@ describe("Workspace header controls", () => {
 		cleanup();
 		terminalStore.setOpen(false);
 		vi.unstubAllGlobals();
+	});
+
+	it("uses desktop navigation and the preview toolbar in the Web workbench", async () => {
+		const { container } = render(<Layout desktop={false} workbench />);
+		const toolbar = container.querySelector(".inno-window-chrome") as HTMLElement;
+		expect(within(toolbar).getAllByRole("button").slice(0, 3).map((button) => button.getAttribute("aria-label"))).toEqual([
+			"Back", "Forward", "Collapse sidebar",
+		]);
+		expect(toolbar.querySelector(".inno-window-chrome-chat-header")).not.toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		expect(within(toolbar).getByRole("button", { name: "workspace.full" })).toBeTruthy();
+		expect(container.querySelector("#workspace-preview .inno-workspace-panel-header")).toBeNull();
+		expect((await screen.findByRole("article", { name: "File preview" })).getAttribute("data-variant")).toBe("preview");
 	});
 
 	it.each([true, false])("keeps one workspace toggle in the upper toolbar in desktop=%s", async (desktop) => {
@@ -156,6 +181,73 @@ describe("Workspace header controls", () => {
 		expect(tabPanel.classList.contains("hidden")).toBe(false);
 	});
 
+	it("keeps PPT content at a stable width through fullscreen and restore animations", async () => {
+		render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.setAttribute("data-pptx-viewport", "");
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const panel = content.closest("aside")!;
+		const finishWidthTransition = () => {
+			const event = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			fireEvent(panel, event);
+		};
+		finishWidthTransition();
+		vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 700));
+		vi.spyOn(panel, "clientLeft", "get").mockReturnValue(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
+		expect(content.style.width).toBe("999px");
+		expect(panel.hasAttribute("data-animate-width")).toBe(true);
+		finishWidthTransition();
+		expect(content.style.width).toBe("");
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.half" }));
+		expect(content.style.width).toBe("999px");
+		expect(panel.hasAttribute("data-animate-width")).toBe(true);
+		finishWidthTransition();
+		expect(content.style.width).toBe("");
+		expect(panel.hasAttribute("data-animate-width")).toBe(false);
+		expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
+	});
+
+	it("pins the browser PPT through restore even if the previous width transition ends late", async () => {
+		vi.stubGlobal("innerWidth", 1500);
+		const { container } = render(<Layout desktop={false} />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.setAttribute("data-pptx-viewport", "");
+		const panel = container.querySelector<HTMLElement>("#workspace-preview")!;
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const bounds = vi.spyOn(panel, "getBoundingClientRect");
+		vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1500, 700));
+		const fullWidth = 1500 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
+		const finishWidthTransition = (width: number) => {
+			bounds.mockReturnValue(new DOMRect(0, 0, width, 700));
+			const event = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			fireEvent(panel, event);
+		};
+
+		const tabs = screen.getByRole("tablist", { name: "files.previewTabs" });
+		const newTab = screen.getByRole("button", { name: "workspaceStart.open" });
+		fireEvent.click(newTab);
+		const start = screen.getByRole("tab", { name: "workspaceStart.tab" });
+		expect(content.getAttribute("aria-labelledby")).toBe(start.id);
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
+		expect(content.style.width).toBe(`${fullWidth}px`);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.half" }));
+		finishWidthTransition(fullWidth);
+		expect(content.style.width).toBe(`${fullWidth}px`);
+		finishWidthTransition(520);
+		expect(content.style.width).toBe("");
+		expect(screen.getByRole("tablist", { name: "files.previewTabs" })).toBe(tabs);
+		expect(screen.getByRole("button", { name: "workspaceStart.open" })).toBe(newTab);
+		expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
+	});
+
 	it("shows the shared tooltip over the preview fullscreen button", async () => {
 		render(<Layout />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
@@ -177,12 +269,17 @@ describe("Workspace header controls", () => {
 		for (let i = 0; i < 2; i++) {
 			fireEvent.click(screen.getByRole("button", { name: "workspace.collapseWorkspace" }));
 			expect(panel.classList.contains("hidden")).toBe(false);
-			expect(panel.classList.contains("invisible")).toBe(true);
+			// Closing disables interaction immediately, but CSS keeps the pinned
+			// document painted until the panel's width transition finishes.
+			expect(panel.parentElement?.dataset.state).toBe("closed");
+			expect(panel.parentElement?.getAttribute("aria-hidden")).toBe("true");
+			expect(panel.classList.contains("invisible")).toBe(false);
 			expect(panel.style.width).toBe("517px");
 			// The width must survive beyond the open animation's fallback timer.
 			if (i === 0) await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)); });
 			expect(panel.style.width).toBe("517px");
 			fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+			expect(panel.parentElement?.dataset.state).toBe("open");
 			expect(panel.classList.contains("invisible")).toBe(false);
 			expect(parseFloat(panel.style.width)).toBeGreaterThan(0);
 			expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
@@ -218,9 +315,12 @@ async function flushFrame() {
 
 describe("Workspace drag to fullscreen", () => {
 	beforeEach(() => {
+		const sidebarCollapsed = appStore.sidebarCollapsed;
+		appStore.sidebarCollapsed = true;
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		vi.stubGlobal("innerWidth", 1400);
 		vi.stubGlobal("innoDesktop", undefined);
+		return () => { appStore.sidebarCollapsed = sidebarCollapsed; };
 	});
 	const originalTheme = document.documentElement.getAttribute("data-theme");
 	afterEach(() => {
@@ -264,7 +364,7 @@ describe("Workspace drag to fullscreen", () => {
 		const { layout } = startDrag();
 		resizePointer(window, "pointermove", 760);
 		await flushFrame();
-		const total = 1400 - getSidebarLayoutWidth(appStore.sidebarCollapsed, false, appStore.sidebarWidth);
+		const total = 1400 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
 		expect(screen.getByRole("tooltip").textContent).toBe(`workspace.resize (${Math.round(560 / total * 100)}%)`);
 		const preview = document.querySelector<HTMLElement>(".workspace-resize-preview")!;
 		expect(preview.style.top).toBe("48px");
@@ -375,6 +475,7 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("measures the threshold against the desktop's left-side expansion capacity", async () => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, max, onModeChange, layout } = startDrag();
 		await act(async () => { await Promise.resolve(); });
@@ -404,7 +505,30 @@ describe("Workspace drag to fullscreen", () => {
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
 	});
 
+	it("skips window expansion capacity and stays within split bounds when narrowWindowPanelMode is direct", async () => {
+		const previousSettings = settingsStore.settings;
+		const previousInnerWidth = window.innerWidth;
+		Object.defineProperty(window, "innerWidth", { value: 1100, configurable: true });
+		settingsStore.settings = { ui: { narrowWindowPanelMode: "direct" } } as typeof settingsStore.settings;
+		try {
+			const capacity = vi.fn().mockResolvedValue(200);
+			vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: capacity });
+			const { edge, layout, onModeChange } = startDrag();
+			await act(async () => { await Promise.resolve(); });
+			expect(capacity).not.toHaveBeenCalled();
+			resizePointer(window, "pointermove", edge - 24);
+			await flushFrame();
+			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(false);
+			resizePointer(window, "pointerup", edge - 24);
+			expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
+		} finally {
+			settingsStore.settings = previousSettings;
+			Object.defineProperty(window, "innerWidth", { value: previousInnerWidth, configurable: true });
+		}
+	});
+
 	it.each(["light", "dark"])("keeps the toolbar attached to the preview edge across deferred resizing and reversal (%s)", async (theme) => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, layout } = startDrag(theme, "half", 517);
 		await act(async () => { await Promise.resolve(); });
@@ -415,10 +539,12 @@ describe("Workspace drag to fullscreen", () => {
 			const previewX = window.innerWidth - parseFloat(preview.style.right) - parseFloat(preview.style.width);
 			expect(Number.parseFloat(layout.style.getPropertyValue("--inno-workspace-drag-left"))).toBe(previewX);
 			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(clientX < edge);
-			// Without toolbar controls mounted, the plate still backs the divider
-			// with 4px padding and follows the same edge through reversal.
-			expect(Number.parseFloat(layout.style.getPropertyValue("--inno-drag-plate-left"))).toBe(previewX - 4);
-			expect(layout.style.getPropertyValue("--inno-drag-plate-width")).toBe("19px");
+			// Only deferred previews reveal the plate; ordinary live resizing
+			// skips its layout measurements entirely.
+			if (clientX < edge) {
+				expect(Number.parseFloat(layout.style.getPropertyValue("--inno-drag-plate-left"))).toBe(previewX - 4);
+				expect(layout.style.getPropertyValue("--inno-drag-plate-width")).toBe("19px");
+			}
 		}
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-width")).toBe("540px");
 		resizePointer(window, "pointermove", edge - 24);
@@ -432,6 +558,7 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("backs the real question/terminal widths and stops after the plus before fixed window controls", async () => {
+		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
 		const { edge, layout } = startDrag();
 		await act(async () => { await Promise.resolve(); });
@@ -510,6 +637,7 @@ describe("Workspace resize render and persistence cost", () => {
 		const unsubscribe = appStore.on("change", notify);
 		try {
 			resizePointer(handle, "pointerdown", 800);
+			const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
 			const renders = previewRenders.mock.calls.length;
 			for (let x = 792; x >= 704; x -= 8) {
 				resizePointer(window, "pointermove", x);
@@ -520,12 +648,95 @@ describe("Workspace resize render and persistence cost", () => {
 			expect(previewRenders).toHaveBeenCalledTimes(renders);
 			expect(notify).not.toHaveBeenCalled();
 			expect(storage).not.toHaveBeenCalled();
+			// Direct moves need no synchronous root/toolbar geometry reads. Limit
+			// the assertion to this owner; Tooltip has its own positioning reads.
+			expect(measure.mock.contexts).not.toContain(layout);
 			resizePointer(window, "pointerup", 700);
 			expect(layout.getAttribute("data-width")).toBe("620");
 			expect(notify).toHaveBeenCalledTimes(1);
 			expect(storage).toHaveBeenCalledExactlyOnceWith("inno.workspaceWidth", "620");
 			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		} finally { unsubscribe(); }
+	});
+
+	it("keeps live resizing when a PPT editor is open in a background tab", async () => {
+		const view = render(<PersistentLayout />);
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		const backgroundEditor = document.createElement("div");
+		backgroundEditor.setAttribute("inert", "");
+		const viewport = document.createElement("div");
+		viewport.setAttribute("data-pptx-viewport", "");
+		backgroundEditor.append(viewport);
+		preview.after(backgroundEditor);
+
+		const layout = view.container.firstElementChild as HTMLElement;
+		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		resizePointer(handle, "pointerdown", 800);
+		resizePointer(window, "pointermove", 760);
+		await flushFrame();
+		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("560px");
+		resizePointer(window, "pointerup", 760);
+	});
+
+	it.each(["pointerup", "Escape", "lostpointercapture"])("live-resizes the shell in the safe area while pinning PPT content until %s", async (ending) => {
+		const view = render(<PersistentLayout />);
+		const viewport = await screen.findByRole("article", { name: "File preview" });
+		viewport.setAttribute("data-pptx-viewport", "");
+		const content = viewport.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const layout = view.container.firstElementChild as HTMLElement;
+		const chrome = document.createElement("div");
+		chrome.className = "inno-window-chrome";
+		layout.append(chrome);
+		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		resizePointer(handle, "pointerdown", 800);
+		// PPT inner viewport stays pinned during the drag so SVG/iframe avoids per-frame reflows.
+		expect(content.style.width).not.toBe("");
+		for (const x of [760, 845, 720]) {
+			resizePointer(window, "pointermove", x);
+			await flushFrame();
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe(`${520 + 800 - x}px`);
+			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
+			expect(chrome.style.getPropertyValue("--inno-workspace-drag-width")).toBe(`${520 + 800 - x}px`);
+		}
+		if (ending === "pointerup") {
+			const lostCapture = new MouseEvent("lostpointercapture", { bubbles: true, buttons: 1 });
+			Object.defineProperty(lostCapture, "pointerId", { value: 1 });
+			fireEvent(handle, lostCapture);
+			expect(document.body.classList.contains("workspace-resizing")).toBe(true);
+		}
+		if (ending === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+		else resizePointer(handle, ending, 720);
+		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
+		expect(document.querySelector(".workspace-resize-preview")).toBeNull();
+		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(chrome.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
+		expect(content.style.width).toBe("");
+		expect(screen.getByRole("article", { name: "File preview" })).toBe(viewport);
+		expect(layout.getAttribute("data-width")).toBe(ending === "pointerup" ? "600" : "520");
+	});
+
+	it.each([440, 600])("pins the PPT viewport during safe-area drag and adapts once on release to %i", async (targetWidth) => {
+		const view = render(<PersistentLayout />);
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.setAttribute("data-pptx-viewport", "");
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const panel = content.closest("aside")!;
+		vi.spyOn(panel, "clientWidth", "get").mockReturnValue(519);
+		vi.spyOn(panel, "clientLeft", "get").mockReturnValue(1);
+		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		resizePointer(handle, "pointerdown", 800);
+		expect(content.style.width).toBe("519px");
+		expect(panel.hasAttribute("data-animate-width")).toBe(false);
+
+		resizePointer(window, "pointermove", 800 + 520 - targetWidth);
+		await flushFrame();
+		expect(content.style.width).toBe("519px");
+
+		resizePointer(window, "pointerup", 800 + 520 - targetWidth);
+		expect(view.container.firstElementChild?.getAttribute("data-width")).toBe(String(targetWidth));
+		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
+		expect(content.style.width).toBe("");
+		expect(panel.hasAttribute("data-animate-width")).toBe(false);
 	});
 
 	it.each(["Escape", "pointercancel", "blur"])("restores stored geometry without saving cancelled moves (%s)", async (cancel) => {
@@ -544,13 +755,36 @@ describe("Workspace resize render and persistence cost", () => {
 		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		expect(storage).not.toHaveBeenCalled();
 	});
+
+	it.each(["pointerup", "pointercancel", "blur", "Escape"])("never exposes active drag positioning without its edge coordinate during %s", async (ending) => {
+		const view = render(<PersistentLayout />);
+		const layout = view.container.firstElementChild as HTMLElement;
+		resizePointer(screen.getByRole("separator", { name: "workspace.resize" }), "pointerdown", 800);
+		resizePointer(window, "pointermove", 700);
+		await flushFrame();
+		// Read within the same native event, before React's batched end state
+		// commits. A later act()/RAF-only check misses this invalid CSS interval.
+		let invalidPosition = false;
+		const readRelease = () => {
+			invalidPosition = document.body.classList.contains("workspace-resizing")
+				&& !layout.style.getPropertyValue("--inno-workspace-drag-left");
+		};
+		const eventName = ending === "Escape" ? "keydown" : ending;
+		window.addEventListener(eventName, readRelease);
+		try {
+			if (ending === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+			else if (ending === "blur") fireEvent.blur(window);
+			else resizePointer(window, ending, 700);
+			expect(invalidPosition).toBe(false);
+		} finally { window.removeEventListener(eventName, readRelease); }
+	});
 });
 
 describe("Workspace deferred resize handoff", () => {
 	const savedSidebar = appStore.sidebarCollapsed;
 	beforeEach(() => {
 		appStore.sidebarCollapsed = true;
-		vi.stubGlobal("innerWidth", 1200);
+		vi.stubGlobal("innerWidth", 1065);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	});
 	afterEach(() => {
@@ -559,7 +793,7 @@ describe("Workspace deferred resize handoff", () => {
 		vi.unstubAllGlobals();
 	});
 
-	function HandoffLayout({ onCommit }: { onCommit: (width: number) => void }) {
+	function HandoffLayout({ onCommit, onResizingChange }: { onCommit: (width: number) => void; onResizingChange: (resizing: boolean) => void }) {
 		const [width, setWidth] = useState(588);
 		const changeMode = useCallback(() => {}, []);
 		const commit = useCallback((nextWidth: number) => {
@@ -567,19 +801,20 @@ describe("Workspace deferred resize handoff", () => {
 			onCommit(nextWidth);
 		}, [onCommit]);
 		return <div className="app-layout" data-width={width}><InnoDndProvider><WorkspacePanel mode="half" width={width}
-			onModeChange={changeMode} onWidthChange={commit} onPreviewFile={vi.fn()} /></InnoDndProvider></div>;
+			onModeChange={changeMode} onWidthChange={commit} onResizingChange={onResizingChange} onPreviewFile={vi.fn()} /></InnoDndProvider></div>;
 	}
 
 	function startHandoff(onCommit = vi.fn()) {
+		const onResizingChange = vi.fn();
 		let resolveExpansion!: (expanded: boolean) => void;
 		const expand = vi.fn(() => new Promise<boolean>((resolve) => { resolveExpansion = resolve; }));
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn(async () => 300), expandWindowWidth: expand });
-		const view = render(<HandoffLayout onCommit={onCommit} />);
+		const view = render(<HandoffLayout onCommit={onCommit} onResizingChange={onResizingChange} />);
 		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
 		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(612, 48, 585, 700));
 		resizePointer(handle, "pointerdown", 612);
-		return { layout, expand, onCommit, resolveExpansion: (value: boolean) => resolveExpansion(value), unmount: view.unmount };
+		return { layout, expand, onCommit, onResizingChange, resolveExpansion: (value: boolean) => resolveExpansion(value), unmount: view.unmount };
 	}
 
 	it.each(["light", "dark"])("holds the preview through native expansion and hands off to the body without a release jump (%s)", async (theme) => {
@@ -600,15 +835,15 @@ describe("Workspace deferred resize handoff", () => {
 			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(true);
 			// Native left growth changes renderer-local X, while screen-space X
 			// stays at release. The body uses each newly available increment.
-			vi.stubGlobal("innerWidth", 1290);
+			vi.stubGlobal("innerWidth", 1155);
 			fireEvent.resize(window);
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("522px");
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("678px");
-			vi.stubGlobal("innerWidth", 1380);
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("675px");
+			vi.stubGlobal("innerWidth", 1245);
 			fireEvent.resize(window);
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("768px");
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("765px");
 			expect(onCommit).not.toHaveBeenCalled();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("612px");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(true);
@@ -616,7 +851,7 @@ describe("Workspace deferred resize handoff", () => {
 			await flushFrame();
 			await flushFrame();
 			expect(onCommit).toHaveBeenCalledExactlyOnceWith(768);
-			expect(layout.getAttribute("data-width")).toBe("768");
+			expect(layout.getAttribute("data-width")).toBe("765");
 			expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(false);
@@ -634,9 +869,34 @@ describe("Workspace deferred resize handoff", () => {
 		await act(async () => { resolveExpansion(false); });
 		await flushFrame();
 		await flushFrame();
-		expect(layout.getAttribute("data-width")).toBe("588");
+		expect(layout.getAttribute("data-width")).toBe("585");
 		expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 		expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(false);
+	});
+
+	it("keeps toolbar projection disabled after release until the native handoff completes", async () => {
+		const { onResizingChange, resolveExpansion } = startHandoff();
+		await act(async () => { await Promise.resolve(); });
+		expect(onResizingChange).toHaveBeenLastCalledWith(true);
+		resizePointer(window, "pointerup", 432);
+		await flushFrame();
+		expect(onResizingChange).toHaveBeenLastCalledWith(true);
+		vi.stubGlobal("innerWidth", 1245);
+		fireEvent.resize(window);
+		expect(onResizingChange).toHaveBeenLastCalledWith(true);
+		await act(async () => { resolveExpansion(true); });
+		await flushFrame();
+		await flushFrame();
+		expect(onResizingChange).toHaveBeenLastCalledWith(false);
+	});
+
+	it.each(["pointercancel", "blur", "unmount"])("releases the toolbar projection lock on %s", (cancel) => {
+		const { onResizingChange, unmount } = startHandoff();
+		expect(onResizingChange).toHaveBeenLastCalledWith(true);
+		if (cancel === "unmount") unmount();
+		else if (cancel === "blur") fireEvent.blur(window);
+		else resizePointer(window, "pointercancel", 612);
+		expect(onResizingChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it("does not let an old native expansion commit after the panel unmounts", async () => {
@@ -645,11 +905,66 @@ describe("Workspace deferred resize handoff", () => {
 		resizePointer(window, "pointerup", 432);
 		await flushFrame();
 		unmount();
-		vi.stubGlobal("innerWidth", 1380);
+		vi.stubGlobal("innerWidth", 1245);
 		await act(async () => { resolveExpansion(true); });
 		await flushFrame();
 		await flushFrame();
 		expect(onCommit).not.toHaveBeenCalled();
 		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
+	});
+
+	it("does not mark the fullscreen workspace panel inert when there is no active conversation", () => {
+		sessionsStore.currentSessionId = null;
+		workspaceStore.setActiveSurface("conversation");
+
+		const { container } = render(
+			<InnoDndProvider>
+				<WorkspacePanel
+					mode="full"
+					width={640}
+					merged
+					showFileTree={false}
+					onModeChange={vi.fn()}
+					onWidthChange={vi.fn()}
+					onPreviewFile={vi.fn()}
+				/>
+			</InnoDndProvider>,
+		);
+		const aside = container.querySelector("#workspace-preview");
+		expect(aside?.hasAttribute("inert")).toBe(false);
+		expect(aside?.getAttribute("aria-hidden")).toBeNull();
+	});
+
+	it("recovers WorkspaceContentErrorBoundary automatically when switching active surface or tab", async () => {
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		throwInBrowser.current = true;
+		workspaceStore.openStartPage();
+
+		render(
+			<InnoDndProvider>
+				<WorkspacePanel
+					mode="half"
+					width={520}
+					merged
+					showFileTree={false}
+					onModeChange={vi.fn()}
+					onWidthChange={vi.fn()}
+					onPreviewFile={vi.fn()}
+				/>
+			</InnoDndProvider>,
+		);
+
+		expect(await screen.findByText("workspacePanel.loadFailed")).toBeTruthy();
+
+		throwInBrowser.current = false;
+		act(() => {
+			workspaceStore.setActiveSurface("terminal");
+		});
+		act(() => {
+			workspaceStore.setActiveSurface("preview");
+		});
+
+		expect(await screen.findByLabelText("File preview")).toBeTruthy();
+		consoleError.mockRestore();
 	});
 });

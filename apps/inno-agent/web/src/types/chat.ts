@@ -18,7 +18,9 @@ export interface ChatMessage {
 	traceEvents?: ChatTraceEventRecord[];
 	traceStartedAt?: string;
 	traceFinishedAt?: string;
+	cancelledQuestions?: CancelledQuestion[];
 	channel?: string;
+	notificationKind?: "scheduler" | "compaction" | "btw";
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured attachments sent with this user turn (keyword-bubble
 	 * bindings + loosely attached files). Renders as inline ref-chips. */
@@ -26,6 +28,9 @@ export interface ChatMessage {
 	/** Backend/model error surfaced for this turn (e.g. HTTP 413 over-long context). */
 	error?: string;
 	turnId?: string;
+	/** Client-stable React key preserved when an optimistic user message is
+	 * replaced by its server-persisted canonical record with a new timestamp. */
+	renderKey?: string;
 	transient?: boolean;
 	complete?: boolean;
 }
@@ -137,9 +142,17 @@ export interface PendingQuestion {
 	 *  the persisted card and asks the client to resend it as a fresh turn). */
 	sessionId?: string;
 	turnId?: string;
+	createdAt?: string;
 	/** True when the card was restored from server-side persistence rather
 	 *  than received from a live stream. */
 	restored?: boolean;
+}
+
+export interface CancelledQuestion {
+	questionId: string;
+	params: unknown;
+	createdAt: string;
+	anchorEntryId?: string;
 }
 
 /** A parked pi-permission-system `ask`, awaiting an approval decision. */
@@ -221,7 +234,7 @@ export interface StreamEventEnvelope {
 
 // Turn-scoped SSE event types
 export type ChatStreamEvent = (
-	| { type: "stream_state"; status: "queued" | "running" }
+	| { type: "stream_state"; status: "queued" | "running"; blocking?: { sessionId: string; turnId: string; questionPending: boolean } }
 	| { type: "text_start"; contentIndex?: number }
 	| { type: "text_delta"; delta: string; contentIndex?: number }
 	| { type: "text_end"; contentIndex?: number }

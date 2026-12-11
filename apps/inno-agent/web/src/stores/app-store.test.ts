@@ -35,6 +35,28 @@ describe("desktop window shrinking", () => {
 	});
 });
 
+it("reserves the Web sidebar rail and pinned width when fitting a preview", () => {
+	const previous = { workspaceMode: appStore.workspaceMode, workspaceWidth: appStore.workspaceWidth, sidebarCollapsed: appStore.sidebarCollapsed, sidebarWidth: appStore.sidebarWidth };
+	const viewport = { innerWidth: 1200, localStorage: { setItem: vi.fn() } };
+	vi.stubGlobal("window", viewport);
+	try {
+		appStore.sidebarWidth = 246;
+		appStore.sidebarCollapsed = false;
+		appStore.workspaceMode = "half";
+		appStore.setWorkspaceWidth(600);
+		expect(appStore.workspaceWidth).toBe(477);
+		expect(appStore.sidebarCollapsed).toBe(false);
+
+		viewport.innerWidth = 961;
+		appStore.setWorkspaceWidth(600);
+		expect(appStore.workspaceWidth).toBe(484);
+		expect(appStore.sidebarCollapsed).toBe(true);
+	} finally {
+		Object.assign(appStore, previous);
+		vi.unstubAllGlobals();
+	}
+});
+
 describe("pageFromSearch", () => {
 	it("defaults to chat when no params are present", () => {
 		expect(pageFromSearch("")).toBe("chat");

@@ -1,6 +1,6 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverAnchor = PopoverPrimitive.Anchor;
@@ -11,21 +11,28 @@ type PopoverTriggerProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Trig
 export const PopoverTrigger = forwardRef<ComponentRef<typeof PopoverPrimitive.Trigger>, PopoverTriggerProps>(
 	function PopoverTrigger({ title, disabled, ...props }, ref) {
 		const trigger = <PopoverPrimitive.Trigger ref={ref} disabled={disabled} title={disabled ? title : undefined} {...props} />;
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
-type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>;
+type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
+	/** Optional portal mount target (e.g. a node inside a native top-layer `<dialog>`). */
+	container?: HTMLElement | null;
+};
 
 export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Content>, PopoverContentProps>(
-	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, ...props }, ref) {
+	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, container, onCloseAutoFocus, ...props }, ref) {
 		return (
-			<PopoverPrimitive.Portal>
+			<PopoverPrimitive.Portal container={container ?? undefined}>
 				<PopoverPrimitive.Content
 					ref={ref}
 					className={`inno-popover-surface inno-ui-popover-content${className ? ` ${className}` : ""}`}
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				/>
 			</PopoverPrimitive.Portal>

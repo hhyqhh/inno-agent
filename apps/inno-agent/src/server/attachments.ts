@@ -1,7 +1,10 @@
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { logger } from "../logger.js";
-import { resolveContainedPath } from "../utils/path-safety.js";
-import { normalizeWorkspaceRelativePath } from "./file-helpers.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
+import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
+import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments } from "../shared/attachments.js";
+
+export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments };
 
 /**
  * Structured chat attachments (便捷输入 / plain file attachments).
@@ -13,28 +16,6 @@ import { normalizeWorkspaceRelativePath } from "./file-helpers.js";
  * validated list as an appended context block while the persisted session
  * keeps the user's original text verbatim.
  */
-
-export type AttachmentFileKind = "pdf" | "doc" | "xls" | "ppt" | "image" | "file";
-
-export interface AttachmentRef {
-	/** Workspace-relative path using forward slashes. */
-	path: string;
-	kind: AttachmentFileKind;
-	source: "workspace" | "upload";
-}
-
-export interface AttachmentBinding {
-	/** The literal keyword the user converted into a bubble. */
-	word: string;
-	/** Occurrence index of `word` in the visible message text (0-based). */
-	wordIndex: number;
-	files: AttachmentRef[];
-}
-
-export interface ChatAttachments {
-	bindings: AttachmentBinding[];
-	loose: AttachmentRef[];
-}
 
 /** Hard caps so a malformed client cannot smuggle in unbounded payloads. */
 const MAX_BINDINGS = 32;
@@ -94,48 +75,43 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 	return { bindings, loose };
 }
 
-/**
- * Validate every referenced path against the session workspace root: the path
- * must resolve inside it and point at an existing regular file. Invalid refs
- * are dropped (fail-closed) and logged; the remaining structure keeps its
- * order and grouping intact.
- */
-export function validateChatAttachments(
+/** Async variant for request hot paths to avoid blocking `statSync` loops. */
+export async function validateChatAttachmentsAsync(
 	attachments: ChatAttachments,
 	workspaceRoot: string,
-): ChatAttachments {
-	const isUsable = (path: string): boolean => {
-		const resolved = resolveContainedPath(workspaceRoot, path);
+): Promise<ChatAttachments> {
+	const isUsable = async (path: string): Promise<boolean> => {
+		const resolved = await resolveContainedPathAsync(workspaceRoot, path);
 		if (!resolved) return false;
 		try {
-			return statSync(resolved).isFile();
+			return (await stat(resolved)).isFile();
 		} catch {
 			return false;
 		}
 	};
 
-	const bindings = attachments.bindings
-		.map((binding) => {
-			const files = binding.files
-				.map((file) => {
+	const bindings = (await Promise.all(
+		attachments.bindings.map(async (binding) => {
+			const files = (await Promise.all(
+				binding.files.map(async (file) => {
 					const path = normalizeWorkspaceRelativePath(file.path);
-					if (isUsable(path)) return { ...file, path };
+					if (await isUsable(path)) return { ...file, path };
 					logger.warn({ path: file.path, word: binding.word }, "chat attachment binding dropped: file missing or outside workspace");
 					return null;
-				})
-				.filter((file): file is AttachmentRef => file !== null);
+				}),
+			)).filter((file): file is AttachmentRef => file !== null);
 			return files.length > 0 ? { ...binding, files } : null;
-		})
-		.filter((binding): binding is AttachmentBinding => binding !== null);
+		}),
+	)).filter((binding): binding is AttachmentBinding => binding !== null);
 
-	const loose = attachments.loose
-		.map((file) => {
+	const loose = (await Promise.all(
+		attachments.loose.map(async (file) => {
 			const path = normalizeWorkspaceRelativePath(file.path);
-			if (isUsable(path)) return { ...file, path };
+			if (await isUsable(path)) return { ...file, path };
 			logger.warn({ path: file.path }, "chat loose attachment dropped: file missing or outside workspace");
 			return null;
-		})
-		.filter((file): file is AttachmentRef => file !== null);
+		}),
+	)).filter((file): file is AttachmentRef => file !== null);
 
 	return { bindings, loose };
 }

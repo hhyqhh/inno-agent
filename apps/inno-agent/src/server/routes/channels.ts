@@ -6,21 +6,21 @@ import { feishuRegistrationBegin, feishuRegistrationPoll } from "../../channels/
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
 import type { ChannelName } from "../../channels/types.js";
 import { WeChatChannel } from "../../channels/wechat/wechat-channel.js";
-import { saveConfig, type InnoConfig } from "../../config.js";
+import type { InnoConfig } from "../../config.js";
 import { logger } from "../../logger.js";
+import type { ConfigStore } from "../config-store.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 
 /**
- * Mutable server state the channels routes touch. `config` and
- * `wechatChannel` are reassigned at runtime (QR login flows), so they are
- * accessed through getters/setters rather than captured by value.
+ * Mutable server state the channels routes touch. Config mutations go through
+ * the single serialized `configStore` owner; `wechatChannel` is reassigned at
+ * runtime during QR login flows.
  */
 export interface ChannelsRouteContext {
 	channelRegistry: ChannelRegistry;
 	dataDir: string;
 	configPath: string;
-	getConfig: () => InnoConfig;
-	setConfig: (config: InnoConfig) => void;
+	configStore: ConfigStore;
 	getDispatcher: () => PersonalChannelDispatcher | null;
 	getBridgeToken: () => string | undefined;
 	reloadFeishuChannel: () => Promise<void>;
@@ -159,16 +159,21 @@ export async function handleChannelsRoutes(
 		try {
 			const result = await feishuRegistrationPoll(deviceCode);
 			if (result.status === "confirmed" && result.appId && result.appSecret) {
-				// Save credentials to config and start channel
-				const config = ctx.getConfig();
-				config.feishu = { appId: result.appId, appSecret: result.appSecret };
-				if (!config.channels) config.channels = {};
-				config.channels.feishu = {
-					enabled: true,
-					personalOnly: true,
-					allowedUserIds: result.openId ? [result.openId] : [],
-				};
-				ctx.setConfig(saveConfig(ctx.configPath, config));
+				// Save credentials via the single serialized config writer so
+				// configHolder and concurrent edits stay in sync.
+				const applyFeishu = (current: InnoConfig): InnoConfig => ({
+					...current,
+					feishu: { appId: result.appId!, appSecret: result.appSecret! },
+					channels: {
+						...current.channels,
+						feishu: {
+							enabled: true,
+							personalOnly: true,
+							allowedUserIds: result.openId ? [result.openId] : [],
+						},
+					},
+				});
+				await ctx.configStore.mutate(applyFeishu);
 				await ctx.reloadFeishuChannel();
 			}
 			json(res, 200, { status: result.status });
@@ -184,7 +189,7 @@ export async function handleChannelsRoutes(
 		// Lazily create the WeChat channel if not yet instantiated
 		let wechatChannel = ctx.getWechatChannel();
 		if (!wechatChannel) {
-			wechatChannel = new WeChatChannel(ctx.dataDir, ctx.getConfig().channels?.wechat);
+			wechatChannel = new WeChatChannel(ctx.dataDir, ctx.configStore.get().channels?.wechat);
 			channelRegistry.register(wechatChannel);
 			ctx.setWechatChannel(wechatChannel);
 		}

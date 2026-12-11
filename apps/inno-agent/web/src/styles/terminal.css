@@ -1,0 +1,233 @@
+/* ─── Terminal Surface & A1 Fusion Theme (Light / Dark) ─── */
+
+:root,
+:root[data-theme="light"] {
+	--inno-terminal-bg: #f8fafc;
+	--inno-terminal-header-bg: #f8fafc;
+	--inno-terminal-tab-active-bg: #ffffff;
+	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
+	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
+}
+
+:root[data-theme="dark"] {
+	--inno-terminal-bg: #171717;
+	--inno-terminal-header-bg: #171717;
+	--inno-terminal-tab-active-bg: #262626;
+	--inno-terminal-tab-hover-bg: rgba(255, 255, 255, 0.06);
+	--inno-terminal-divider: rgba(255, 255, 255, 0.08);
+}
+
+.inno-terminal-shell {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--inno-terminal-bg);
+	color: var(--inno-text);
+}
+
+/* ─── Bottom Drawer Resize Handle (matches sidebar ResizeHandle visual language) ─── */
+
+.inno-terminal-resize-handle {
+	position: relative;
+	height: 6px;
+	flex-shrink: 0;
+	cursor: row-resize;
+	z-index: 5;
+	touch-action: none;
+}
+
+.inno-terminal-resize-handle::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	height: 1px;
+	background: var(--inno-border);
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), height var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-terminal-resize-handle:hover::after,
+.inno-terminal-resize-handle[data-dragging="true"]::after {
+	height: 2px;
+	background: linear-gradient(90deg, transparent 0%, var(--inno-accent) 18%, var(--inno-accent) 82%, transparent 100%);
+}
+
+/* ─── Unified 36px Header ─── */
+
+.inno-terminal-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 36px;
+	min-height: 36px;
+	padding: 0 10px 0 12px;
+	background: var(--inno-terminal-header-bg);
+	border-bottom: 1px solid var(--inno-terminal-divider);
+	font-size: var(--inno-font-size-body-xs);
+	color: var(--inno-text-muted);
+	user-select: none;
+}
+
+.inno-terminal-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.inno-terminal-tabs::-webkit-scrollbar {
+	display: none;
+}
+
+.inno-terminal-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	height: 26px;
+	max-width: 156px;
+	padding: 0 6px 0 9px;
+	border-radius: 6px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-terminal-tab:hover {
+	background: var(--inno-terminal-tab-hover-bg);
+	color: var(--inno-text);
+}
+
+.inno-terminal-tab.is-active {
+	background: var(--inno-terminal-tab-active-bg);
+	border-color: var(--inno-border-strong);
+	color: var(--inno-text);
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.inno-terminal-tab-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	color: var(--inno-text-subtle);
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-terminal-tab:hover .inno-terminal-tab-close,
+.inno-terminal-tab.is-active .inno-terminal-tab-close {
+	opacity: 0.75;
+}
+
+.inno-terminal-tab-close:hover {
+	opacity: 1;
+	background: var(--inno-terminal-tab-hover-bg);
+	color: var(--inno-text);
+}
+
+/* ─── Bottom Status Footer (path + connection status) ─── */
+
+.inno-terminal-footer {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 26px;
+	min-height: 26px;
+	padding: 0 12px;
+	background: var(--inno-terminal-bg);
+	border-top: 1px solid var(--inno-terminal-divider);
+	font-size: var(--inno-font-size-micro);
+	color: var(--inno-text-subtle);
+	user-select: none;
+}
+
+.inno-terminal-cwd {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	padding: 2px 6px;
+	margin-left: -6px;
+	border-radius: 5px;
+	border: none;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-size: var(--inno-font-size-micro);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-terminal-cwd-copy {
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-terminal-cwd:hover {
+	background: var(--inno-terminal-tab-hover-bg);
+	color: var(--inno-text);
+}
+
+.inno-terminal-cwd:hover .inno-terminal-cwd-copy {
+	opacity: 0.7;
+}
+
+/* ─── xterm Viewport Padding & Scrollbar Alignment ─── */
+
+.inno-terminal-canvas-wrap {
+	position: relative;
+	flex: 1 1 0%;
+	min-height: 0;
+	padding: 8px 14px 12px;
+	background: var(--inno-terminal-bg);
+	overflow: hidden;
+}
+
+.inno-terminal-host {
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+}
+
+.inno-terminal-host .xterm {
+	height: 100%;
+	padding: 0;
+}
+
+.inno-terminal-host .xterm-viewport {
+	background-color: transparent !important;
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+}
+
+.inno-terminal-host .xterm-viewport::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+.inno-terminal-host .xterm-viewport::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.inno-terminal-host .xterm-viewport::-webkit-scrollbar-thumb {
+	background: var(--inno-scrollbar-thumb);
+	border-radius: 999px;
+}
+
+.inno-terminal-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+	background: var(--inno-scrollbar-thumb-hover);
+}

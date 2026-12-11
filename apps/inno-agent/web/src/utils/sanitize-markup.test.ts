@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { sanitizeSvgMarkup, sanitizeTableHtml } from "./sanitize-markup.js";
+
+describe("sanitizeSvgMarkup", () => {
+	it("strips script elements and event handler attributes", () => {
+		const input = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><rect width="10" height="10" onclick="alert(2)" /></svg>';
+		const sanitized = sanitizeSvgMarkup(input);
+		expect(sanitized).toBeTruthy();
+		expect(sanitized).not.toContain("script");
+		expect(sanitized).not.toContain("onload");
+		expect(sanitized).not.toContain("onclick");
+		expect(sanitized).toContain("<rect");
+	});
+
+	it("strips external image/anchor URLs and unsafe styles", () => {
+		const input = '<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://evil.test/x.css";</style><image href="https://evil.test/a.png" /><rect style="background:url(https://evil.test/b)" /></svg>';
+		const sanitized = sanitizeSvgMarkup(input)!;
+		expect(sanitized).not.toContain("@import");
+		expect(sanitized).not.toContain("https://evil.test");
+	});
+
+	it("preserves benign Mermaid foreignObject labels only when allowForeignObject is enabled", () => {
+		const input = '<svg xmlns="http://www.w3.org/2000/svg"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="5" refY="5" orient="auto"><path d="M 0 0 L 10 5 z" /></marker></defs><foreignObject width="100" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="label" onclick="alert(1)"><span class="nodeLabel">Step 1</span><script>alert(2)</script><img src="x" onerror="alert(3)" /><a href="javascript:alert(4)">bad</a></div></foreignObject></svg>';
+		expect(sanitizeSvgMarkup(input)).not.toContain("foreignObject");
+
+		const mermaidSafe = sanitizeSvgMarkup(input, { allowForeignObject: true })!;
+		expect(mermaidSafe).toContain("foreignObject");
+		expect(mermaidSafe).toContain("Step 1");
+		expect(mermaidSafe).toContain('refX="5"');
+		expect(mermaidSafe).not.toContain("script");
+		expect(mermaidSafe).not.toContain("onclick");
+		expect(mermaidSafe).not.toContain("onerror");
+		expect(mermaidSafe).not.toContain("javascript:");
+	});
+});
+
+describe("sanitizeTableHtml", () => {
+	it("preserves safe table structure and colspan/rowspan while stripping XSS payloads", () => {
+		const input = '<table id="sheet-S1" onclick="alert(1)"><tr><td colspan="2" rowspan="1" style="background:red"><script>alert(1)</script><img src="x" onerror="alert(2)" /><a href="javascript:alert(3)" onmouseover="alert(4)">Total</a></td></tr></table>';
+		const sanitized = sanitizeTableHtml(input);
+		expect(sanitized).toContain('id="sheet-S1"');
+		expect(sanitized).toContain('colspan="2"');
+		expect(sanitized).toContain('rowspan="1"');
+		expect(sanitized).toContain("Total");
+		expect(sanitized).not.toContain("<script");
+		expect(sanitized).not.toContain("alert(1)");
+		expect(sanitized).not.toContain("<img");
+		expect(sanitized).not.toContain("onerror");
+		expect(sanitized).not.toContain("onclick");
+		expect(sanitized).not.toContain("onmouseover");
+		expect(sanitized).not.toContain("javascript:");
+		expect(sanitized).not.toContain("style=");
+	});
+});

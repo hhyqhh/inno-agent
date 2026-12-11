@@ -1,8 +1,8 @@
 /** Inline DOCX editing with EigenPal's browser engine. The original OOXML
  * package stays in the engine; the host owns workspace persistence and guards. */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Download, Save, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Download, MoreHorizontal, Save } from "lucide-react";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
 import { DocxEditor, type DocxEditorRef } from "@docx-editor.dev/react";
 import type { DocumentChange, EditorFontError } from "@docx-editor.dev/core/contracts/editor";
@@ -13,7 +13,19 @@ import { loadWordEditorFonts } from "./word-editor-fonts.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { themeStore } from "../../stores/theme-store.js";
-import { Button, Dialog, Spinner } from "../ui/index.js";
+import {
+	Button,
+	ConfirmCard,
+	Dialog,
+	DropdownMenu,
+	DropdownMenuActionItem,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+	IconButton,
+	PromptButton,
+	pushNotice,
+	Spinner,
+} from "../ui/index.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -40,7 +52,7 @@ interface WordEditorProps {
 }
 
 /** Inline DOCX editor for the workspace preview pane; the pane owns the chrome. */
-export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
+export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
 	const { t, i18n } = useTranslation();
 	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
 	const editorRef = useRef<DocxEditorRef | null>(null);
@@ -55,11 +67,17 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 	const [ready, setReady] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [dirty, setDirty] = useState(false);
+	const [justSaved, setJustSaved] = useState(false);
 	const [savedAt, setSavedAt] = useState<Date | null>(null);
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirtyRef = useRef(false);
 	const saveBusy = useRef<Promise<boolean> | null>(null);
+	const justSavedTimer = useRef<number | null>(null);
 	const editVersion = useRef(0);
+
+	useEffect(() => () => {
+		if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
+	}, []);
 
 	const markDirty = useCallback((change: DocumentChange) => {
 		// The engine reports loads separately. No timer and no whole-document
@@ -81,12 +99,12 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 		setFontFailureDetail(undefined);
 		void (async () => {
 			try {
-				if (!file.url) throw new Error("Document URL is missing");
+				if (!file.url) throw new Error(t("officeEditor.docUrlMissing", "文档地址缺失"));
 				const [res, loadedFonts] = await Promise.all([
 					fetch(file.url, { signal: controller.signal }),
 					loadWordEditorFonts(),
 				]);
-				if (!res.ok) throw new Error(`Failed to load document (${res.status})`);
+				if (!res.ok) throw new Error(`${t("officeEditor.docLoadFailed", "文档加载失败")} (${res.status})`);
 				const buf = await res.arrayBuffer();
 				if (controller.signal.aborted) return;
 				setFonts(() => loadedFonts.configuration);
@@ -124,9 +142,9 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 		const operation = (async () => {
 			try {
 				const bytes = await editor.save();
-				if (!bytes) throw new Error("No document to save");
+				if (!bytes) throw new Error(t("officeEditor.noDocToSave", "没有可保存的文档内容"));
 				const result = await saveWorkspaceFileBinary(file.path, bytes, workspaceId ?? undefined);
-				if (!result.saved) throw new Error("Save failed");
+				if (!result.saved) throw new Error(t("common.saveFailed", "保存失败"));
 				// A late save acknowledgement covers only the serialized revision.
 				// Edits made while saving must still block save-and-close.
 				const clean = editVersion.current === version;
@@ -134,9 +152,18 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 				setDirty(!clean);
 				setSavedAt(new Date());
 				setError("");
+				setJustSaved(true);
+				if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
+				justSavedTimer.current = window.setTimeout(() => { setJustSaved(false); justSavedTimer.current = null; }, 1600);
+				pushNotice({
+					id: "workspace-file-saved",
+					scope: "workspace",
+					tone: "success",
+					title: t("wordEditor.savedToast", "已保存 {{name}}", { name: file.name }),
+				});
 				return clean;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Save failed");
+				setError(err instanceof Error ? err.message : t("common.saveFailed", "保存失败"));
 				return false;
 			} finally {
 				setSaving(false);
@@ -173,7 +200,7 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 	const download = async () => {
 		try {
 			const bytes = await editorRef.current?.save();
-			if (!bytes) throw new Error("No document to export");
+			if (!bytes) throw new Error(t("officeEditor.noDocToExport", "没有可导出的文档内容"));
 			const url = URL.createObjectURL(new Blob([bytes], { type: DOCX_MIME }));
 			const anchor = document.createElement("a");
 			anchor.href = url;
@@ -181,23 +208,61 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 			anchor.click();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Export failed");
+			setError(err instanceof Error ? err.message : t("officeEditor.exportFailed", "导出失败"));
 		}
 	};
 	const savedTime = savedAt ? savedAt.toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" }) : "";
 
 	return <section className="inno-word-editor" data-color-mode={theme}>
-			<WorkspaceFileBar name={file.name} path={file.path}>
-				<span role="status" className="inno-word-save-state">{saving ? <><Spinner size={14} />{t("wordEditor.saving")}</> : dirty ? t("wordEditor.unsaved") : ready ? <><Check size={14} />{savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")}</> : null}</span>
-				<Button variant="ghost" size="xs" aria-label={t("wordEditor.save")} title={t("wordEditor.saveShortcut")} disabled={!ready || saving} onClick={() => void save()}>
-					<Save size={14} /><span className="inno-filebar-action-label">{t("wordEditor.save")}</span>
+			<WorkspaceFileBar
+				name={file.name}
+				path={file.path}
+				leading={
+					<>
+						<Button variant="ghost" size="xs" shape="pill" aria-label={t("wordEditor.back")} title={t("wordEditor.back")} disabled={saving} onClick={requestClose}>
+							<ArrowLeft size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span>
+						</Button>
+						<span className="inno-filebar-divider" aria-hidden="true" />
+						<span role="status" className={`inno-word-save-state${dirty && !saving ? " is-dirty" : ""}`}>
+							{saving ? (
+								<><Spinner size={13} />{t("wordEditor.saving")}</>
+							) : dirty ? (
+								<><span className="inno-word-save-dot" aria-hidden="true" />{t("wordEditor.unsaved")}</>
+							) : ready ? (
+								<><span className="inno-word-save-dot" aria-hidden="true" />{savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")}</>
+							) : null}
+						</span>
+					</>
+				}
+			>
+				<Button
+					variant={dirty ? "primary" : "secondary"}
+					size="xs"
+					shape="pill"
+					className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved" : ""}`}
+					aria-label={t("wordEditor.save")}
+					title={t("wordEditor.saveShortcut")}
+					disabled={!ready || saving}
+					onClick={() => void save()}
+				>
+					{saving ? <Spinner size={13} /> : <Check size={13} />}
+					<span className="inno-filebar-action-label">{t("wordEditor.save")}</span>
 				</Button>
-				<Button variant="ghost" size="xs" aria-label={t("wordEditor.downloadCopy")} title={t("wordEditor.downloadCopy")} disabled={!ready || saving} onClick={() => void download()}>
-					<Download size={14} /><span className="inno-filebar-action-label">{t("wordEditor.downloadCopy")}</span>
-				</Button>
-				<Button variant="ghost" size="xs" aria-label={t("wordEditor.back")} title={t("wordEditor.back")} disabled={saving} onClick={requestClose}>
-					<X size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span>
-				</Button>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<IconButton size="xs" shape="pill" aria-label={t("wordEditor.moreActions", "更多操作")} title={t("wordEditor.moreActions", "更多操作")} disabled={!ready || saving}>
+							<MoreHorizontal size={15} />
+						</IconButton>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end">
+						<DropdownMenuActionItem
+							icon={<Download size={14} />}
+							label={t("wordEditor.downloadCopy")}
+							disabled={!ready || saving}
+							onSelect={() => void download()}
+						/>
+					</DropdownMenuContent>
+				</DropdownMenu>
 			</WorkspaceFileBar>
 			{error ? <div role="alert" className="inno-word-notice"><span>{error}</span>{!documentBytes ? <Button size="xs" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
 			{fontWarning ? <div role="status" className="inno-word-notice" data-font-error-code={fontFailureCode} data-font-error-detail={fontFailureDetail}>{t("wordEditor.fontWarning")}</div> : null}
@@ -221,8 +286,35 @@ export const WordEditor = forwardRef<WordEditorHandle, WordEditorProps>(function
 			/> : null}
 			{loading && !error ? <div role="status" className="inno-word-loading"><Spinner size={18} />{t("wordEditor.loading")}</div> : null}
 			</div>
-			{confirmClose ? <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}><div className="inno-word-confirm-card flex flex-col gap-5 p-6"><div><h2 className="text-base font-medium">{t("wordEditor.closeTitle")}</h2><p className="mt-2 text-sm text-[var(--inno-text-muted)]">{t("wordEditor.closeMessage")}</p></div><div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={saving} onClick={() => setConfirmClose(false)}>{t("wordEditor.continueEditing")}</Button><Button size="sm" disabled={saving} onClick={onClose}>{t("wordEditor.discard")}</Button><Button variant="primary" size="sm" disabled={saving} onClick={() => { void save().then((clean) => { if (clean) onClose(); else setConfirmClose(false); }); }}>{saving ? <Spinner size={14} /> : <Save size={14} />}{t("wordEditor.saveAndClose")}</Button></div></div></Dialog> : null}
+			{confirmClose ? (
+				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}>
+					<ConfirmCard
+						className="inno-word-confirm-card"
+						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
+						title={t("wordEditor.closeTitle")}
+						description={t("wordEditor.closeMessage")}
+						actions={
+							<>
+								<PromptButton variant="secondary" disabled={saving} onClick={() => setConfirmClose(false)}>
+									{t("wordEditor.continueEditing")}
+								</PromptButton>
+								<PromptButton variant="secondary" disabled={saving} onClick={onClose}>
+									{t("wordEditor.discard")}
+								</PromptButton>
+								<PromptButton
+									variant="primary"
+									disabled={saving}
+									onClick={() => { void save().then((clean) => { if (clean) onClose(); else setConfirmClose(false); }); }}
+								>
+									{saving ? <Spinner size={14} /> : <Save size={14} />}
+									{t("wordEditor.saveAndClose")}
+								</PromptButton>
+							</>
+						}
+					/>
+				</Dialog>
+			) : null}
 		</section>;
-});
+}));
 
 export default WordEditor;

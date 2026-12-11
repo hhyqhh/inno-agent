@@ -194,6 +194,18 @@ describe("SearchPanel", () => {
 		expect(document.querySelector("time")?.parentElement?.textContent).toContain("conversation");
 	});
 
+	it("passes the trimmed query with a conversation hit, by click and by Enter", async () => {
+		const conversation: SearchResult = { ...result("conversation"), category: "conversation", sessionId: "session.jsonl", entryId: "entry-1", subtitle: "2026-10-01T12:00:00.000Z", snippet: "你好" };
+		mocks.search.mockResolvedValueOnce({ results: [conversation], total: 1, counts: { conversation: 1 } });
+		const navigate = vi.fn();
+		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
+		type("  你好  "); await flush();
+		const hit = { ...conversation, query: "你好" };
+		fireEvent.click(screen.getByRole("option"));
+		fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+		expect(navigate.mock.calls).toEqual([[hit], [hit]]);
+	});
+
 	it("closes the browser modal on Escape, native cancel and backdrop click", () => {
 		const close = vi.fn();
 		render(<SearchPanel onClose={close} onNavigate={vi.fn()} />);

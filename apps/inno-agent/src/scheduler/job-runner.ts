@@ -1,6 +1,6 @@
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
-import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
 import {
 	appendAssistantNotification,
 	appendAssistantNotificationInSession,
@@ -13,7 +13,8 @@ import {
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
-import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStore } from "../checkins/check-in-store.js";
+import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
+import { registerJobExecutor } from "./scheduler-tools.js";
 
 export interface JobRunResult {
 	jobId: string;
@@ -32,6 +33,12 @@ export interface JobExecutionOptions {
 	sessionPath?: string;
 	/** Forward model events to a caller-owned stream for live UI updates. */
 	onEvent?: StreamEventCallback;
+	/** Optional turn token propagated to pi-runner when streaming. */
+	turnToken?: string;
+	/** Invoked once the run actually acquires the pi-runner queue slot. */
+	onStart?: () => void | Promise<void>;
+	/** Invoked before the run releases the pi-runner queue slot. */
+	onFinish?: () => void | Promise<void>;
 	/** Explicit daily plan slot selected by the check-in UI. */
 	occurrenceId?: string;
 	/** Scheduled instant used to derive a daily plan slot. */
@@ -49,13 +56,14 @@ export async function executeJob(
 	jobStore: JobStore,
 	channelRegistry: ChannelRegistry,
 	trigger: JobRunTrigger = "manual",
-	checkInStore?: CheckInStore,
+	checkInStore?: CheckInStorePort,
 	options?: JobExecutionOptions,
 ): Promise<JobRunResult> {
 	const runId = `run_${randomUUID().slice(0, 8)}`;
 	const startedAt = new Date();
 	const isCheckInReminder = job.taskType === "check_in_reminder";
 	const isReminderJob = job.taskType === "push_reminder" || isCheckInReminder;
+	const oneShot = isReminderJob && (Boolean(job.runAt) || isOneShotCron(job.cron));
 	const requestedOccurrenceId = options?.occurrenceId
 		?? (options?.scheduledAt ? occurrenceIdFor(job.id, options.scheduledAt) : undefined);
 	const requestedOccurrence = !isReminderJob && checkInStore && requestedOccurrenceId
@@ -85,19 +93,24 @@ export async function executeJob(
 		// Continue without attaching this run to a current-day occurrence.
 	}
 
-	const inferredChannel = inferChannel(job, channelRegistry);
-	if (!job.channel && inferredChannel) {
+	const inferredChannel = !job.channel ? inferChannel(job, channelRegistry) : undefined;
+	if (inferredChannel) {
 		job.channel = inferredChannel;
-		jobStore.update(job.id, { channel: inferredChannel });
 	}
 
-	jobStore.update(job.id, {
+	await jobStore.mutate(job.id, () => ({
+		...(inferredChannel ? { channel: inferredChannel } : {}),
 		lastStatus: "running",
 		lastError: undefined,
-	});
+	}));
 
 	try {
-		if (isCheckInReminder && checkInStore?.isCheckedInToday()) {
+		const alreadyCheckedInToday = checkInStore
+			? (checkInStore.isCheckedInTodayAsync
+				? await checkInStore.isCheckedInTodayAsync()
+				: checkInStore.isCheckedInToday())
+			: false;
+		if (isCheckInReminder && alreadyCheckedInToday) {
 			const finishedAt = new Date();
 			const output = "今天已经完成学习打卡，跳过提醒。";
 			jobStore.appendRun({
@@ -111,7 +124,6 @@ export async function executeJob(
 				outputPreview: output,
 				trigger,
 			});
-			const oneShot = isOneShotCron(job.cron) && isReminderJob;
 			if (options?.sessionPath) {
 				await appendAssistantNotificationInSession(options.sessionPath, output);
 			}
@@ -119,12 +131,21 @@ export async function executeJob(
 				lastRunAt: finishedAt.toISOString(),
 				lastStatus: "skipped",
 				lastError: undefined,
-				enabled: oneShot ? false : current.enabled,
+				enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 				runCount: current.runCount + 1,
 			}));
 		logger.info({ jobId: job.id, runId, trigger, occurrenceId: requestedOccurrenceId }, "Job run skipped: already checked in today");
 		return { jobId: job.id, runId, success: true, output };
 	}
+
+	const streamLifecycle = options?.onEvent && (options.onStart || options.onFinish || options.turnToken)
+			? {
+				token: options.turnToken,
+				onStart: options.onStart,
+				onFinish: async () => { await options.onFinish?.(); },
+				onFinalizeFailure: async () => { await options.onFinish?.(); },
+			}
+			: undefined;
 
 	const output = job.taskType === "push_reminder"
 			? formatReminderOutput(job.prompt)
@@ -132,7 +153,7 @@ export async function executeJob(
 				? formatCheckInReminderOutput(job.prompt)
 			: options?.sessionPath
 				? options.onEvent
-					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent)
+					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
 					: await runPromptInSession(options.sessionPath, job.prompt)
 				: await runPromptSerialized(job.prompt);
 		if (isReminderJob) {
@@ -143,13 +164,33 @@ export async function executeJob(
 		let pushedToChannel: string | undefined;
 		let pushSkippedReason: string | undefined;
 		const target = job.channel ? (job.target ?? channelRegistry.getDefaultTarget(job.channel)) : undefined;
-		if (job.channel && target) {
+		if (job.delivery === "in_app") {
+			// The conversation notification above is the configured destination.
+		} else if (job.channel && target) {
 			const channel = channelRegistry.get(job.channel);
 			if (channel) {
-				await channel.push(target, output);
+				if (isReminderJob && channel.pushNotification) {
+					const card: ChannelNotificationCard = isCheckInReminder
+						? {
+							tone: "warning",
+							title: `⏰ ${job.name || "今日学习打卡提醒"}`,
+							body: output,
+							footerLeft: "学习打卡提醒",
+							footerRight: "完成今日计划后自动打卡",
+						}
+						: {
+							tone: "accent",
+							title: `🔔 ${job.name || "定时提醒"}`,
+							body: output,
+							footerLeft: "定时提醒",
+						};
+					await channel.pushNotification(target, card, output);
+				} else {
+					await channel.push(target, output);
+				}
 				pushedToChannel = job.channel;
 				if (!job.target) {
-					jobStore.update(job.id, { target });
+					await jobStore.mutate(job.id, () => ({ target }));
 				}
 			} else {
 				pushSkippedReason = `Channel not registered: ${job.channel}`;
@@ -164,10 +205,19 @@ export async function executeJob(
 		// no signal at all that the task fired. Best-effort ping through the
 		// first registered default channel; never fails the run.
 		if (trigger === "scheduled" && !isReminderJob && !pushedToChannel) {
+			const excerpt = output.slice(0, 300);
+			const durationSec = ((Date.now() - startedAt.getTime()) / 1000).toFixed(1);
 			const notified = await pushThroughDefaultChannel(
 				channelRegistry,
-				`✅ 定时任务「${job.name}」已完成\n\n${output.slice(0, 300)}`,
+				`✅ 定时任务已完成\n\n任务：${job.name}（耗时 ${durationSec}s）\n\n${excerpt}`,
 				{ jobId: job.id, runId },
+				{
+					tone: "success",
+					title: `✅ 定时任务「${job.name}」已完成`,
+					body: excerpt || "任务已顺利完成。",
+					footerLeft: `耗时：${durationSec}s`,
+					footerRight: "完整记录已存入对话",
+				},
 			);
 			if (notified) pushedToChannel = notified;
 		}
@@ -176,10 +226,9 @@ export async function executeJob(
 		// the entire point of the job —
 		// if it could not be delivered, treat the run as a failure so the
 		// user sees an alert in the UI instead of a silent skip.
-		const reminderDeliveryFailed = isReminderJob && Boolean(job.channel) && !pushedToChannel;
+		const reminderDeliveryFailed = isReminderJob && job.delivery !== "in_app" && Boolean(job.channel) && !pushedToChannel;
 
 		const finishedAt = new Date();
-		const oneShot = isOneShotCron(job.cron) && isReminderJob;
 
 		if (reminderDeliveryFailed) {
 			const error = pushSkippedReason ?? "Reminder could not be delivered";
@@ -206,7 +255,7 @@ export async function executeJob(
 				lastRunAt: finishedAt.toISOString(),
 				lastStatus: "error",
 				lastError: error,
-				enabled: oneShot ? false : current.enabled,
+				enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 				runCount: current.runCount + 1,
 				failureCount: current.failureCount + 1,
 			}));
@@ -246,7 +295,7 @@ export async function executeJob(
 			lastRunAt: finishedAt.toISOString(),
 			lastStatus: "success",
 			lastError: undefined,
-			enabled: oneShot ? false : current.enabled,
+			enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 			runCount: current.runCount + 1,
 			...(nextRunAt ? { nextRunAt } : {}),
 		}));
@@ -264,17 +313,23 @@ export async function executeJob(
 	} catch (err) {
 		const error = err instanceof Error ? err.message : String(err);
 		logger.error({ err, jobId: job.id, jobName: job.name, taskType: job.taskType, trigger }, "Job execution failed");
-		if (trigger === "scheduled") {
+		if (trigger === "scheduled" && job.delivery !== "in_app") {
 			// A scheduled failure has no one watching — mirror the error to the
 			// user's default channel so it does not pass unnoticed.
 			await pushThroughDefaultChannel(
 				channelRegistry,
-				`❌ 定时任务「${job.name}」执行失败：${error}`,
+				`❌ 定时任务执行失败\n\n任务：${job.name}\n原因：${error}`,
 				{ jobId: job.id, runId },
+				{
+					tone: "danger",
+					title: `❌ 定时任务「${job.name}」执行失败`,
+					body: `原因：\`${error}\``,
+					footerLeft: "触发方式：定时计划",
+					footerRight: "可在应用内手动重试",
+				},
 			);
 		}
 		const finishedAt = new Date();
-		const oneShot = isOneShotCron(job.cron) && isReminderJob;
 		jobStore.appendRun({
 			id: runId,
 			jobId: job.id,
@@ -299,7 +354,7 @@ export async function executeJob(
 			lastRunAt: finishedAt.toISOString(),
 			lastStatus: "error",
 			lastError: error,
-			enabled: oneShot ? false : current.enabled,
+			enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 			runCount: current.runCount + 1,
 			failureCount: current.failureCount + 1,
 		}));
@@ -352,7 +407,7 @@ async function skipCompletedScheduledOccurrence(
 }
 
 async function reconcileCheckIn(
-	checkInStore: CheckInStore | undefined,
+	checkInStore: CheckInStorePort | undefined,
 	occurrence: CheckInOccurrence | undefined,
 	runId: string,
 	status: "success" | "error" | "skipped",
@@ -360,7 +415,7 @@ async function reconcileCheckIn(
 	error: string | undefined,
 ): Promise<CheckInStatus | undefined> {
 	if (!checkInStore || !occurrence) return undefined;
-	const result = checkInStore.recordOccurrence({
+	const input = {
 		occurrenceId: occurrence.occurrenceId,
 		jobId: occurrence.jobId,
 		scheduledAt: occurrence.scheduledAt,
@@ -368,7 +423,10 @@ async function reconcileCheckIn(
 		runId,
 		finishedAt: finishedAt.toISOString(),
 		error,
-	});
+	};
+	const result = checkInStore.recordOccurrenceAsync
+		? await checkInStore.recordOccurrenceAsync(input)
+		: checkInStore.recordOccurrence(input);
 	return result.status;
 }
 
@@ -387,6 +445,7 @@ function formatCheckInReminderOutput(prompt: string): string {
 }
 
 function inferChannel(job: ScheduledJob, channelRegistry: ChannelRegistry): ScheduledJob["channel"] | undefined {
+	if (job.delivery === "in_app") return undefined;
 	if (job.channel) return job.channel;
 	if (job.taskType === "push_reminder") {
 		const hinted = getCurrentSessionChannelHint();
@@ -413,13 +472,18 @@ export async function pushThroughDefaultChannel(
 	channelRegistry: ChannelRegistry,
 	text: string,
 	scope: { jobId: string; runId: string },
+	card?: ChannelNotificationCard,
 ): Promise<string | undefined> {
 	for (const name of ["feishu", "wechat", "qq"] as const) {
 		const channel = channelRegistry.get(name);
 		const target = channelRegistry.getDefaultTarget(name);
 		if (!channel || !target) continue;
 		try {
-			await channel.push(target, text);
+			if (card && channel.pushNotification) {
+				await channel.pushNotification(target, card, text);
+			} else {
+				await channel.push(target, text);
+			}
 			logger.info({ jobId: scope.jobId, runId: scope.runId, channel: name }, "Scheduled run notice pushed");
 			return name;
 		} catch (err) {
@@ -429,3 +493,5 @@ export async function pushThroughDefaultChannel(
 	}
 	return undefined;
 }
+
+registerJobExecutor(executeJob);

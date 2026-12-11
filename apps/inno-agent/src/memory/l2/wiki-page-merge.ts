@@ -5,12 +5,9 @@
  * for a coherent body merge when bodies differ, rejects destructive shrinkage,
  * and locks identity fields to their on-disk values.
  */
-import { completeWikiLlm as complete } from "./wiki-llm-compat.js";
-import type { Model } from "@earendil-works/pi-ai";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 
 import { parseFrontmatter } from "./wiki-maintainer.js";
-import { isWikiLlmResponseAccepted, withWikiLlmPayloadAlignment } from "./wiki-llm-compat.js";
 import {
 	applyWikiPageStorageMetadata,
 	mergeWikiFrontmatterArrays,
@@ -29,14 +26,6 @@ export function computeWikiMergeMaxTokens(maxContextSize: number | undefined): n
 		: 204_800;
 	const responseReserve = Math.floor(maxContext * 0.15);
 	return Math.max(1, Math.min(16_384, Math.floor(responseReserve / 3)));
-}
-
-function outputText(response: Awaited<ReturnType<typeof complete>>): string {
-	return response.content
-		.filter((part): part is { type: "text"; text: string } => part.type === "text")
-		.map((part) => part.text)
-		.join("\n")
-		.trim();
 }
 
 export function buildWikiPageMergeSystemPrompt(): string {
@@ -77,8 +66,7 @@ export async function mergeWikiPageContent(
 	existingContent: string,
 	incomingContent: string,
 	sourceName: string,
-	model: Model<any>,
-	modelRegistry: ModelRegistry,
+	completer: LlmCompleter,
 	signal?: AbortSignal,
 ): Promise<{ content: string; usedFallback: boolean }> {
 	throwIfAborted(signal);
@@ -103,24 +91,19 @@ export async function mergeWikiPageContent(
 	if (oldPage.body.trim() === arrayMergedPage.body.trim()) return { content: arrayMerged, usedFallback: false };
 
 	try {
-		const auth = await modelRegistry.getApiKeyAndHeaders(model);
-		if (!auth.ok || !auth.apiKey) return { content: arrayMerged, usedFallback: true };
-		const maxTokens = computeWikiMergeMaxTokens((model as { contextWindow?: number }).contextWindow);
-		const response = await complete(
-			model,
-			{
-				systemPrompt: buildWikiPageMergeSystemPrompt(),
-				messages: [{
-					role: "user" as const,
-					content: [{ type: "text" as const, text: buildWikiPageMergeUserPrompt(existingModelContent, arrayMergedModelContent, sourceName) }],
-					timestamp: Date.now(),
-				}],
-			},
-			withWikiLlmPayloadAlignment({ apiKey: auth.apiKey, headers: auth.headers, maxTokens, temperature: 0.1, timeoutMs: 600_000, signal: withTimeout(signal) }),
-		);
+		const maxTokens = computeWikiMergeMaxTokens(completer.contextWindow);
+		const response = await completer.complete({
+			systemPrompt: buildWikiPageMergeSystemPrompt(),
+			userPrompt: buildWikiPageMergeUserPrompt(existingModelContent, arrayMergedModelContent, sourceName),
+			maxTokens,
+			temperature: 0.1,
+			timeoutMs: 600_000,
+			signal,
+			alignWikiPayload: true,
+		});
 		throwIfAborted(signal);
-		if (!isWikiLlmResponseAccepted(response)) return { content: arrayMerged, usedFallback: true };
-		const proposed = outputText(response);
+		if (!response.accepted) return { content: arrayMerged, usedFallback: true };
+		const proposed = response.text.trim();
 		const parsed = parseFrontmatter(proposed);
 		if (!parsed.frontmatter) return { content: arrayMerged, usedFallback: true };
 		const minimumBodyLength = Math.max(oldPage.body.length, arrayMergedPage.body.length) * BODY_SHRINK_THRESHOLD;
@@ -141,11 +124,6 @@ export async function mergeWikiPageContent(
 		if (signal?.aborted) throw err;
 		return { content: arrayMerged, usedFallback: true };
 	}
-}
-
-function withTimeout(signal?: AbortSignal): AbortSignal {
-	const timeout = AbortSignal.timeout(600_000);
-	return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {

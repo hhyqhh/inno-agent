@@ -199,3 +199,47 @@ describe("JobStore.getStatus", () => {
 		expect(status.nextRunAt).toBeDefined();
 	});
 });
+
+describe("JobStore.listAsync", () => {
+	it("returns cached jobs when unchanged and refreshes after mutations", async () => {
+		expect(await store.listAsync()).toEqual([]);
+		const created = createJob({ name: "morning" });
+		const first = await store.listAsync();
+		expect(first.map((j) => j.id)).toEqual([created.id]);
+
+		const second = await store.listAsync();
+		expect(second).toEqual(first);
+		// Returned entries are shallow copies so callers cannot mutate the cache.
+		second[0]!.name = "mutated";
+		expect((await store.listAsync())[0]?.name).toBe("morning");
+
+		store.update(created.id, { name: "evening" });
+		expect((await store.listAsync())[0]?.name).toBe("evening");
+	});
+
+	it("serializes JobStore.mutate across separate store instances via cross-process file lock", async () => {
+		const created = createJob({ name: "shared-job" });
+		const peerStore = new JobStore(dir);
+
+		await Promise.all([
+			store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			peerStore.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+			peerStore.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 })),
+		]);
+
+		expect(store.get(created.id)?.runCount).toBe(4);
+		expect((await peerStore.listAsync())[0]?.runCount).toBe(4);
+	});
+
+	it("serializes concurrent createAsync and deleteAsync calls under lock", async () => {
+		const [a, b, c] = await Promise.all([
+			store.createAsync({ name: "a", cron: "0 9 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "a" }),
+			store.createAsync({ name: "b", cron: "0 10 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "b" }),
+			store.createAsync({ name: "c", cron: "0 11 * * *", timezone: "UTC", enabled: true, taskType: "custom_prompt", prompt: "c" }),
+		]);
+		expect(await store.listAsync()).toHaveLength(3);
+		expect(await store.deleteAsync(b.id)).toBe(true);
+		expect((await store.listAsync()).map((j) => j.id).sort()).toEqual([a.id, c.id].sort());
+	});
+});

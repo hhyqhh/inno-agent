@@ -3,7 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLearningEvidenceEvent } from "./evidence.js";
-import { loadEvents, loadRecentEvents, recordEvent, recordEventAndUpdateProfile } from "./profile-store.js";
+import {
+	loadEvents,
+	loadEventsAsync,
+	loadProfileAsync,
+	loadRecentEvents,
+	recordEvent,
+	recordEventAndUpdateProfile,
+	recordEventAsync,
+	updateProfileLockedAsync,
+} from "./profile-store.js";
 import { createLearningEvent, type LearningEvent } from "./types.js";
 
 let dir: string;
@@ -86,5 +95,49 @@ describe("learning evidence ledger", () => {
 		const profile = recordEventAndUpdateProfile(dir, event);
 		expect(profile.knowledge_states[0].mastery).toBe(0.05);
 		expect(profile.knowledge_states[0].stability).toBe(0.1);
+	});
+
+	it("serializes concurrent recordEventAsync dedupe and updateProfileLockedAsync mutations", async () => {
+		const dupA = createLearningEvent("student", "exercise_attempt", {}, { attempt: 1 }, undefined);
+		const dupB = { ...dupA, event_id: "evt_dup_b", dedupe_key: "same-key" };
+		const dupAWithKey = { ...dupA, dedupe_key: "same-key" };
+
+		const results = await Promise.all([
+			recordEventAsync(dir, dupAWithKey),
+			recordEventAsync(dir, dupB),
+		]);
+		expect(results.filter(Boolean)).toHaveLength(1);
+		expect(await loadEventsAsync(dir)).toHaveLength(1);
+
+		await Promise.all([
+			updateProfileLockedAsync(dir, (p) => {
+				p.goals.push({
+					goal_id: "g1",
+					title: "G1",
+					type: "skill",
+					priority: 0.5,
+					status: "active",
+					success_criteria: [],
+					source: "user_declared",
+					updated_at: "2026-01-01T00:00:00Z",
+				});
+				return p;
+			}),
+			updateProfileLockedAsync(dir, (p) => {
+				p.goals.push({
+					goal_id: "g2",
+					title: "G2",
+					type: "skill",
+					priority: 0.5,
+					status: "active",
+					success_criteria: [],
+					source: "user_declared",
+					updated_at: "2026-01-01T00:00:00Z",
+				});
+				return p;
+			}),
+		]);
+		const profile = await loadProfileAsync(dir);
+		expect(profile.goals.map((g) => g.goal_id).sort()).toEqual(["g1", "g2"]);
 	});
 });

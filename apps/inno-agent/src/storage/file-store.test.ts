@@ -1,8 +1,27 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendJsonl, readJson, readJsonAsync, readJsonl, readJsonlAsync, readJsonlTail, readTextAsync, writeJson } from "./file-store.js";
+import {
+	appendJsonl,
+	flushAllJsonWrites,
+	flushJsonWrite,
+	getFileRevision,
+	getFileRevisionAsync,
+	readJson,
+	readJsonAsync,
+	readJsonl,
+	readJsonlAsync,
+	readJsonlTail,
+	readTextAsync,
+	scheduleJsonUpdate,
+	scheduleJsonWrite,
+	updateJsonLockedAsync,
+	withFileLockAsync,
+	writeJson,
+	writeJsonAsync,
+	writeTextAsync,
+} from "./file-store.js";
 
 let dir: string;
 
@@ -115,5 +134,215 @@ describe("writeJson mode option", () => {
 		const file = join(dir, "plain.json");
 		writeJson(file, { a: 1 });
 		expect(readJson(file, null)).toEqual({ a: 1 });
+	});
+});
+
+describe("serialized async JSON writes", () => {
+	it("coalesces bursts of scheduleJsonWrite calls and persists the latest snapshot", async () => {
+		const file = join(dir, "coalesced.json");
+		for (let i = 1; i <= 20; i++) {
+			void scheduleJsonWrite(file, { version: i });
+		}
+		await flushJsonWrite(file);
+		expect(await readJsonAsync(file, null)).toEqual({ version: 20 });
+		expect(readdirSync(dir)).toEqual(["coalesced.json"]);
+	});
+
+	it("serializes concurrent writeJsonAsync calls on the same file without .tmp races", async () => {
+		const file = join(dir, "concurrent.json");
+		await Promise.all([
+			writeJsonAsync(file, { step: 1 }),
+			writeJsonAsync(file, { step: 2 }),
+			writeJsonAsync(file, { step: 3 }),
+		]);
+		await flushAllJsonWrites();
+		expect(await readJsonAsync(file, null)).toEqual({ step: 3 });
+		expect(readdirSync(dir)).toEqual(["concurrent.json"]);
+	});
+
+	it("awaits the follow-up drain when scheduleJsonWrite runs during an active writeJsonAsync", async () => {
+		const file = join(dir, "followup.json");
+		const explicit = writeJsonAsync(file, { version: 1 });
+		const scheduled = scheduleJsonWrite(file, { version: 2 });
+		await Promise.all([explicit, scheduled]);
+		expect(await readJsonAsync(file, null)).toEqual({ version: 2 });
+	});
+
+	it("handles concurrent writeTextAsync calls on the same file without .tmp collisions", async () => {
+		const file = join(dir, "concurrent.txt");
+		await Promise.all(
+			Array.from({ length: 12 }, (_, idx) => writeTextAsync(file, `payload-${idx}`)),
+		);
+		const content = await readTextAsync(file);
+		expect(content).toMatch(/^payload-\d+$/);
+		expect(readdirSync(dir)).toEqual(["concurrent.txt"]);
+	});
+
+	it("merges scheduleJsonUpdate onto the latest on-disk JSON so external process writes are preserved", async () => {
+		const file = join(dir, "channels.json");
+		// Simulate another process having already written s1 and s2 to disk.
+		writeJson(file, {
+			s1: { channels: ["web"], origin: "web" },
+			s2: { channels: ["scheduler"], origin: "scheduler" },
+		});
+		let persisted: Record<string, unknown> | undefined;
+		void scheduleJsonUpdate<Record<string, unknown>>(
+			file,
+			{},
+			(disk) => ({ ...disk, s3: { channels: ["scheduler"], origin: "scheduler" } }),
+			(merged) => { persisted = merged; },
+		);
+		void scheduleJsonUpdate<Record<string, unknown>>(
+			file,
+			{},
+			(disk) => ({ ...disk, s4: { channels: ["web"], origin: "web" } }),
+		);
+		await flushJsonWrite(file);
+		const expected = {
+			s1: { channels: ["web"], origin: "web" },
+			s2: { channels: ["scheduler"], origin: "scheduler" },
+			s3: { channels: ["scheduler"], origin: "scheduler" },
+			s4: { channels: ["web"], origin: "web" },
+		};
+		expect(await readJsonAsync(file, {})).toEqual(expected);
+		expect(persisted).toEqual(expected);
+		expect(readdirSync(dir)).toEqual(["channels.json"]);
+	});
+});
+
+describe("cross-process file lock and locked updates", () => {
+	it("enforces mutual exclusion in withFileLockAsync and cleans up lockfiles", async () => {
+		const file = join(dir, "locked.json");
+		let active = 0;
+		let maxConcurrent = 0;
+		const order: string[] = [];
+
+		await Promise.all([
+			withFileLockAsync(file, async () => {
+				active++;
+				maxConcurrent = Math.max(maxConcurrent, active);
+				order.push("start-1");
+				await new Promise((r) => setTimeout(r, 25));
+				order.push("end-1");
+				active--;
+			}, { retryDelayMs: 5 }),
+			withFileLockAsync(file, async () => {
+				active++;
+				maxConcurrent = Math.max(maxConcurrent, active);
+				order.push("start-2");
+				await new Promise((r) => setTimeout(r, 25));
+				order.push("end-2");
+				active--;
+			}, { retryDelayMs: 5 }),
+		]);
+
+		expect(maxConcurrent).toBe(1);
+		expect(order[1]).toBe(order[0] === "start-1" ? "end-1" : "end-2");
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("reclaims stale orphaned lockfiles past staleMs", async () => {
+		const file = join(dir, "stale.json");
+		const lockFile = `${file}.lock`;
+		writeFileSync(lockFile, JSON.stringify({ pid: 999999, token: "orphan", createdAt: 0 }), "utf-8");
+		const oldTime = new Date(Date.now() - 10_000);
+		utimesSync(lockFile, oldTime, oldTime);
+
+		const value = await withFileLockAsync(file, async () => "acquired", {
+			staleMs: 500,
+			timeoutMs: 2_000,
+			retryDelayMs: 5,
+		});
+		expect(value).toBe("acquired");
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("serializes updateJsonLockedAsync so concurrent updaters preserve all keys and updates file revision", async () => {
+		const file = join(dir, "state.json");
+		expect(getFileRevision(file)).toBe("missing");
+		expect(await getFileRevisionAsync(file)).toBe("missing");
+
+		writeJson(file, { external: "keep" });
+		const revBefore = getFileRevision(file);
+		expect(revBefore).not.toBe("missing");
+
+		await Promise.all([
+			updateJsonLockedAsync<Record<string, unknown>>(file, {}, async (cur) => {
+				await new Promise((r) => setTimeout(r, 15));
+				return { ...cur, alpha: 1 };
+			}, { mode: 0o600 }),
+			updateJsonLockedAsync<Record<string, unknown>>(file, {}, async (cur) => {
+				await new Promise((r) => setTimeout(r, 10));
+				return { ...cur, beta: 2 };
+			}, { mode: 0o600 }),
+		]);
+
+		const saved = await readJsonAsync<Record<string, unknown>>(file, {});
+		expect(saved).toEqual({ external: "keep", alpha: 1, beta: 2 });
+		expect(await getFileRevisionAsync(file)).not.toBe(revBefore);
+		if (process.platform !== "win32") {
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+		}
+		expect(readdirSync(dir)).toEqual(["state.json"]);
+	});
+
+	it("serializes writeJsonAsync and scheduleJsonWrite against an active cross-process file lock", async () => {
+		const file = join(dir, "locked-write.json");
+		const timeline: string[] = [];
+
+		await withFileLockAsync(file, async () => {
+			timeline.push("lock-enter");
+			const pendingWrite = writeJsonAsync(file, { source: "writeJsonAsync" }).then(() => {
+				timeline.push("writeJsonAsync-done");
+			});
+			await new Promise((r) => setTimeout(r, 30));
+			timeline.push("lock-exit");
+			// pendingWrite must remain blocked behind the active file lock until we return.
+			expect(timeline).toEqual(["lock-enter", "lock-exit"]);
+			void pendingWrite;
+		}, { retryDelayMs: 5 });
+
+		await flushJsonWrite(file);
+		expect(timeline).toEqual(["lock-enter", "lock-exit", "writeJsonAsync-done"]);
+		expect(await readJsonAsync(file, null)).toEqual({ source: "writeJsonAsync" });
+
+		const scheduledTimeline: string[] = [];
+		let scheduledPromise!: Promise<void>;
+		await withFileLockAsync(file, async () => {
+			scheduledTimeline.push("lock-enter");
+			scheduledPromise = scheduleJsonWrite(file, { source: "scheduleJsonWrite" }).then(() => {
+				scheduledTimeline.push("scheduleJsonWrite-done");
+			});
+			await new Promise((r) => setTimeout(r, 30));
+			scheduledTimeline.push("lock-exit");
+			expect(scheduledTimeline).toEqual(["lock-enter", "lock-exit"]);
+		}, { retryDelayMs: 5 });
+
+		await scheduledPromise;
+		expect(scheduledTimeline).toEqual(["lock-enter", "lock-exit", "scheduleJsonWrite-done"]);
+		expect(await readJsonAsync(file, null)).toEqual({ source: "scheduleJsonWrite" });
+	});
+
+	it("preserves mutual exclusion when multiple waiters race to reclaim a stale lock", async () => {
+		const file = join(dir, "stale-race.json");
+		const lockFile = `${file}.lock`;
+		writeFileSync(lockFile, JSON.stringify({ pid: 999999, token: "orphan", createdAt: 0 }), "utf-8");
+		const oldTime = new Date(Date.now() - 10_000);
+		utimesSync(lockFile, oldTime, oldTime);
+
+		let active = 0;
+		let maxConcurrent = 0;
+		await Promise.all(
+			Array.from({ length: 4 }, () =>
+				withFileLockAsync(file, async () => {
+					active += 1;
+					maxConcurrent = Math.max(maxConcurrent, active);
+					await new Promise((r) => setTimeout(r, 20));
+					active -= 1;
+				}, { staleMs: 500, timeoutMs: 2_000, retryDelayMs: 5 }),
+			),
+		);
+		expect(maxConcurrent).toBe(1);
+		expect(readdirSync(dir)).toEqual([]);
 	});
 });

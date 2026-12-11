@@ -13,8 +13,10 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	/** AI-polished metadata for skills added after the bundled initial copy. */
 	displayCopies: SkillDisplayCopies = {};
 	isLoading = false;
+	hasLoaded = false;
 	isUploading = false;
 	error: string | null = null;
+	private loadPromise: Promise<void> | null = null;
 
 	// Detail / file browsing state
 	selectedSkill: string | null = null;
@@ -27,7 +29,6 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	isSaving = false;
 
 	// Remote skill library state
-	libraryOpen = false;
 	library: SkillLibraryItem[] = [];
 	isLoadingLibrary = false;
 	libraryError: string | null = null;
@@ -76,19 +77,33 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	}
 
 	async load() {
-		this.isLoading = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			this.skills = await listSkills();
-			this.ensureDisplayCopies(this.skills);
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to load skills";
-			this.skills = [];
-		} finally {
-			this.isLoading = false;
+		// Deduplicate concurrent loads (e.g. hover prefetch + page mount) and
+		// keep cached skills visible while revalidating in the background.
+		if (this.loadPromise) return this.loadPromise;
+		const showLoading = !this.hasLoaded;
+		if (showLoading) {
+			this.isLoading = true;
+			this.error = null;
 			this.emit("change", undefined);
 		}
+		this.loadPromise = (async () => {
+			try {
+				this.skills = await listSkills();
+				this.error = null;
+				this.hasLoaded = true;
+				this.ensureDisplayCopies(this.skills);
+			} catch (err) {
+				if (!this.hasLoaded) {
+					this.error = err instanceof Error ? err.message : "Failed to load skills";
+					this.skills = [];
+				}
+			} finally {
+				this.isLoading = false;
+				this.loadPromise = null;
+				this.emit("change", undefined);
+			}
+		})();
+		return this.loadPromise;
 	}
 
 	async upload(file: File) {
@@ -138,17 +153,6 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	/* --- Remote skill library --- */
 
-	openLibrary() {
-		this.libraryOpen = true;
-		this.emit("change", undefined);
-		void this.loadLibrary();
-	}
-
-	closeLibrary() {
-		this.libraryOpen = false;
-		this.emit("change", undefined);
-	}
-
 	async loadLibrary(forceRefresh = false) {
 		this.isLoadingLibrary = true;
 		this.libraryError = null;
@@ -167,7 +171,8 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	async importFromLibrary(name: string) {
 		if (this.importing.has(name)) return;
-		this.importing.add(name);
+		// Replace the Set reference so useStoreSnapshot's shallow equality sees importing state changes.
+		this.importing = new Set([...this.importing, name]);
 		this.libraryError = null;
 		this.emit("change", undefined);
 		try {
@@ -176,10 +181,13 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 			this.library = this.library.map((item) => (item.name === name ? { ...item, installed: true } : item));
 			this.ensureDisplayCopies([skill]);
 			this.showNotice(skill.name);
+			return skill;
 		} catch (err) {
 			this.libraryError = err instanceof Error ? err.message : "Failed to import skill";
 		} finally {
-			this.importing.delete(name);
+			const next = new Set(this.importing);
+			next.delete(name);
+			this.importing = next;
 			this.emit("change", undefined);
 		}
 	}

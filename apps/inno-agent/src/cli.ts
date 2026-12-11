@@ -8,11 +8,17 @@ import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { createInnoExtension } from "./agent/inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./agent/mcp-extension.js";
 import { loadSmartCompactExtension } from "./agent/smart-compact-extension.js";
-import { syncCodemodeDefaultTools } from "./agent/pi-runner.js";
+import { syncCodemodeDefaultToolsAsync } from "./agent/pi-runner.js";
 import { ensureDir } from "./storage/file-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
+import { prependLibreOfficeToPath } from "./office/engine-locator.js";
+import { JobStore } from "./scheduler/job-store.js";
+import { CheckInStore } from "./checkins/check-in-store.js";
+import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { installProcessFallbacks } from "./utils/process-fallback.js";
+// Register the scheduled-job executor so `run_scheduled_job` works in CLI mode too.
+import "./scheduler/job-runner.js";
 import { logger } from "./logger.js";
 
 // Set process title
@@ -32,7 +38,7 @@ installFetchLogger();
 
 const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
-await applyRuntimeEnvironment(paths);
+await applyRuntimeEnvironment(paths, { prepareEnvironment: prependLibreOfficeToPath });
 
 // Load config
 const config = loadConfig(paths.configPath);
@@ -40,12 +46,12 @@ applyProviderProxyBypass(config);
 
 // First-run MCP template: seeds <configDir>/mcp-adapter.json with a disabled
 // reference server when the file doesn't exist yet. No-op afterwards.
-seedManagedMcpConfig(paths);
+await seedManagedMcpConfig(paths);
 
 // Codemode activation: in CLI mode main() auto-registers the built-in
 // codemode extension; the settings.json defaultTools entry decides whether
 // the tool starts active. Kept in sync with plugins.codemode.enabled.
-syncCodemodeDefaultTools(paths.configDir, isCodemodeEnabled(config));
+await syncCodemodeDefaultToolsAsync(paths.configDir, isCodemodeEnabled(config));
 
 // Ensure data directories exist
 ensureDir(paths.learnerDataDir);
@@ -53,8 +59,12 @@ ensureDir(paths.sessionDir);
 ensureDir(paths.skillsDir);
 ensureDir(paths.workspaceDir);
 
-// Create the extension factory
-const innoExtension = createInnoExtension({ current: config }, paths);
+// Create scheduler tools at the entrypoint so `agent/` stays decoupled from `scheduler/`.
+const jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
+const checkInStore = new CheckInStore(paths.dataDir, config.scheduler?.timezone, jobStore);
+const innoExtension = createInnoExtension({ current: config }, paths, undefined, {
+	extraTools: createSchedulerTools(jobStore, undefined, checkInStore),
+});
 
 // Build extension factories list (conditionally include sandbox)
 const extensionFactories: ExtensionFactory[] = [innoExtension];

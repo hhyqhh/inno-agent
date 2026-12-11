@@ -9,7 +9,6 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => ({ t }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({ MarkdownArtifact: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock("./StreamingBubbles.js", () => ({ StreamingBubbles: () => null }));
 vi.mock("./JobStreamBubbles.js", () => ({ JobStreamBubbles: () => null }));
 vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("./TodoWidget.js", () => ({ TodoWidget: () => null, extractTodoTasks: () => null }));
@@ -41,7 +40,7 @@ it.each(["light", "dark"])("places final cards above the time/actions in %s, aft
 			activeTools: [], completedTools: [], pendingQuestion: null,
 		},
 		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,
-		onJumpToLatest: vi.fn(), questionHint: null, busyBlocker: null, smartToast: null, composer: null,
+		onJumpToLatest: vi.fn(), questionHint: null, busyBlocker: null, composer: null,
 		onOpenAttachment: vi.fn(), onOpenDocument, onOpenSkill: vi.fn(), onEditMessage: vi.fn(),
 		canRetry: false, onRetry: vi.fn(), wsError: "",
 	};

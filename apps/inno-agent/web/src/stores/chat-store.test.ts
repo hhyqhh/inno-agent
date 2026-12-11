@@ -23,17 +23,20 @@ vi.mock("../api/chat.js", () => ({
 	streamChat: mocks.streamChat,
 	abortChat: mocks.abortChat,
 	getChatStatus: mocks.getChatStatus,
+	getChatQueue: vi.fn().mockResolvedValue({ active: [] }),
 	streamSessionEvents: mocks.streamSessionEvents,
 	submitChatQuestion: mocks.submitChatQuestion,
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
-vi.mock("./sessions-store.js", () => ({ sessionsStore: { currentSessionId: "session.jsonl", refresh: mocks.refresh, refreshUntilTopic: mocks.refreshUntilTopic } }));
 vi.mock("./notebook-store.js", () => ({ notebookStore: { loadAll: vi.fn() } }));
 vi.mock("./app-store.js", () => ({
 	appStore: mocks.appStore,
 }));
-vi.mock("./window-expansion.js", () => ({ ensureWindowForPanel: mocks.ensureWindowForPanel }));
+vi.mock("./window-expansion.js", () => ({
+	ensureWindowForPanel: mocks.ensureWindowForPanel,
+	isProgrammaticWindowExpanding: () => false,
+}));
 vi.mock("./workspace-store.js", () => ({
 	workspaceStore: {
 		activeWorkspaceId: "workspace-1",
@@ -48,10 +51,15 @@ vi.mock("./workspace-store.js", () => ({
 	},
 }));
 
-import { ChatStoreImpl } from "./chat-store.js";
+import { ChatStoreImpl, registerSessionsStoreBridge } from "./chat-store.js";
+
+registerSessionsStoreBridge({
+	currentSessionId: "session.jsonl",
+	refreshUntilTopic: mocks.refreshUntilTopic,
+});
 import { workspaceStore } from "./workspace-store.js";
 import type { ChatStreamEvent, QuestionnaireResult, StreamEventEnvelope } from "../types/chat.js";
-import { answeredQuestionnaireFromTool } from "../utils/questionnaire.js";
+import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../utils/questionnaire.js";
 import { extractTodoTasks } from "../react/chat/TodoWidget.js";
 
 const CLIENT_REQUEST_ID = "00000000-0000-4000-8000-000000000001";
@@ -99,6 +107,31 @@ describe("ChatStore stream ownership", () => {
 		mocks.appStore.workspaceWidth = 640;
 		mocks.appStore.workspaceMode = "half";
 		workspaceStore.activeWorkspaceId = "workspace-1";
+	});
+
+	it("starts the processing clock at the running event after waiting in the queue", async () => {
+		const startedAt = "2026-11-29T00:01:00.000Z";
+		const store = new ChatStoreImpl();
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield { ...envelope(1, { type: "stream_state", status: "queued" }), occurredAt: "2026-11-29T00:00:00.000Z" };
+			expect(store.streamingStartedAt).toBeNull();
+			yield { ...envelope(2, { type: "stream_state", status: "running" }), occurredAt: startedAt };
+			expect(store.streamingStartedAt).toBe(startedAt);
+			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
+		});
+
+		await store.send("hello");
+		expect(store.messages.at(-1)?.traceStartedAt).toBe(startedAt);
+	});
+
+	it("keeps the processing clock stopped when reopening a queued turn", async () => {
+		const store = new ChatStoreImpl();
+		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+			expect(store.streamingStartedAt).toBeNull();
+			yield envelope(1, { type: "aborted", message: "Stopped", persisted: false });
+		});
+		await store.resumeStream("session.jsonl", { ...activeSnapshot().stream, status: "queued", lastEventId: 0 });
+		expect(store.messages.at(-1)?.traceStartedAt).toBeUndefined();
 	});
 
 	it("keeps the owner while a scoped cancellation waits for its terminal event", async () => {
@@ -371,6 +404,80 @@ describe("ChatStore stream ownership", () => {
 		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 	});
 
+	it("publishes reopened history and its pending questionnaire together after replay", async () => {
+		const stream = activeSnapshot().stream;
+		const params = {
+			questions: [{ question: "Choose one", header: "Choice", options: [{ label: "A", description: "First" }] }],
+		};
+		const pendingQuestion = { sessionId: stream.sessionId, turnId: stream.turnId, questionId: "question-card", params };
+		let reachQuestion!: () => void;
+		const replayReady = new Promise<void>((resolve) => { reachQuestion = resolve; });
+		let releaseReplay!: () => void;
+		const replayPaused = new Promise<void>((resolve) => { releaseReplay = resolve; });
+		mocks.streamSessionEvents.mockImplementation(async function* (_sessionId: string, _turnId: string, _after: number, signal: AbortSignal) {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "tool_start", toolCallId: "question-tool", toolName: "ask_user_question", args: params });
+			reachQuestion();
+			await replayPaused;
+			yield envelope(3, { type: "question", questionId: pendingQuestion.questionId, params });
+			if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+		});
+		const store = new ChatStoreImpl();
+		const published: Array<{ question: string | undefined; trace: boolean }> = [];
+		store.on("change", () => {
+			if (store.messages.length > 0) {
+				published.push({
+					question: store.pendingQuestion?.questionId,
+					trace: store.streamingTrace.some((step) => step.questionId === pendingQuestion.questionId),
+				});
+			}
+		});
+		const resuming = store.resumeStream(stream.sessionId, { ...stream, pendingQuestion, baselineMessageCount: 1 }, [
+			{ role: "assistant", content: "Previous reply", timestamp: 1 },
+		]);
+		try {
+			await replayReady;
+			expect(store.isRestoringQuestionTurn).toBe(true);
+			expect(store.isSending).toBe(true);
+			expect(published).toEqual([]);
+			releaseReplay();
+			await vi.waitFor(() => expect(store.isRestoringQuestionTurn).toBe(false));
+			expect(store.messages.map((message) => message.content)).toEqual(["Previous reply", "hello"]);
+			expect(published.length).toBeGreaterThan(0);
+			expect(published.every((state) => state.question === pendingQuestion.questionId && state.trace)).toBe(true);
+		} finally {
+			store.detach();
+			releaseReplay();
+			await resuming;
+		}
+	});
+
+	it("reveals history when a pending-question replay stalls", async () => {
+		vi.useFakeTimers();
+		const stream = activeSnapshot().stream;
+		const pendingQuestion = {
+			sessionId: stream.sessionId,
+			turnId: stream.turnId,
+			questionId: "question-card",
+			params: { questions: [] },
+		};
+		mocks.streamSessionEvents.mockImplementation(async function* (_sessionId: string, _turnId: string, _after: number, signal: AbortSignal) {
+			await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+		});
+		const store = new ChatStoreImpl();
+		const resuming = store.resumeStream(stream.sessionId, { ...stream, pendingQuestion });
+		try {
+			expect(store.isRestoringQuestionTurn).toBe(true);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(store.isRestoringQuestionTurn).toBe(false);
+			expect(store.messages.map((message) => message.content)).toEqual(["hello"]);
+		} finally {
+			store.detach();
+			await resuming;
+			vi.useRealTimers();
+		}
+	});
+
 	it("materializes the full answered questionnaire as soon as it is submitted", async () => {
 		let releaseTool!: () => void;
 		const toolFinished = new Promise<void>((resolve) => { releaseTool = resolve; });
@@ -413,6 +520,79 @@ describe("ChatStore stream ownership", () => {
 
 		releaseTool();
 		await sending;
+	});
+
+	it("keeps a cold-restored answer as a questionnaire during the continuation and after reload", async () => {
+		const sessionId = "session.jsonl";
+		const questionId = "restored-card";
+		const params = {
+			questions: [{ question: "Choose one", header: "Choice", options: [{ label: "B", description: "Second" }] }],
+		};
+		const result: QuestionnaireResult = {
+			answers: [{ questionIndex: 0, question: "Choose one", kind: "option", answer: "B" }],
+			cancelled: false,
+		};
+		const history = [
+			{ role: "user" as const, content: "hello", timestamp: 1 },
+			{ role: "assistant" as const, content: "before", timestamp: 2 },
+		];
+		const store = new ChatStoreImpl();
+		store.loadHistory(history, sessionId);
+		store.restorePendingQuestion({ questionId, sessionId, turnId: "dead-turn", params });
+		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
+		await store.submitQuestionResponse(questionId, result);
+		expect(store.pendingQuestion?.questionId).toBe(questionId);
+		expect(mocks.streamChat).not.toHaveBeenCalled();
+
+		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true, expired: true, sessionId });
+		mocks.streamChat.mockImplementation(async function* (prompt: string) {
+			expect(store.pendingQuestion).toBeNull();
+			expect(store.messages.at(-1)?.content).toBe(prompt);
+			mocks.getSession.mockResolvedValueOnce({
+				messageCount: 4,
+				messages: [...history,
+					{ role: "user", content: prompt, timestamp: 3 },
+					{ role: "assistant", content: "after", timestamp: 4 },
+				],
+			});
+			yield envelope(1, { type: "done", fullText: "after", persisted: true, finalMessageCount: 4, finalSessionRevision: "4:1" });
+		});
+		await store.submitQuestionResponse(questionId, result);
+
+		expect(mocks.streamChat).toHaveBeenCalledOnce();
+		const reopened = new ChatStoreImpl();
+		reopened.loadHistory(store.messages, sessionId);
+		expect(readRestoredQuestionPrompt(reopened.messages[2]!.content)).toEqual({
+			questionId,
+			questionnaire: { questions: params.questions, result },
+		});
+		expect(reopened.messages[3]?.content).toBe("after");
+	});
+
+	it("replaces a cancelled cold question with its archived card without sending a prompt", async () => {
+		const sessionId = "session.jsonl";
+		const pending = {
+			questionId: "cold-question", sessionId, turnId: "old-turn", restored: true,
+			params: { questions: [{ question: "Choose", header: "Choice", options: [{ label: "A", description: "" }] }] },
+			createdAt: "2026-11-29T11:33:00.000Z",
+		};
+		const cancelledQuestion = { ...pending, anchorEntryId: "old-reply" };
+		const store = new ChatStoreImpl();
+		store.loadHistory([{ role: "assistant", content: "", entryId: "old-reply", timestamp: 1 }], sessionId);
+		store.restorePendingQuestion(pending);
+		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
+		await store.dismissQuestion(pending.questionId);
+		expect(store.pendingQuestion).toBe(pending);
+
+		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true, expired: true, sessionId, cancelledQuestion });
+		await store.dismissQuestion(pending.questionId);
+		expect(mocks.submitChatQuestion).toHaveBeenLastCalledWith(
+			sessionId, pending.turnId, pending.questionId, { answers: [], cancelled: true }, "old-reply",
+		);
+		expect(store.pendingQuestion).toBeNull();
+		expect(store.messages).toHaveLength(1);
+		expect(store.messages[0]?.cancelledQuestions).toEqual([cancelledQuestion]);
+		expect(mocks.streamChat).not.toHaveBeenCalled();
 	});
 
 	it("restores the pending question when the submit fails before tool_end", async () => {
@@ -740,5 +920,138 @@ describe("ChatStore stream ownership", () => {
 
 		releaseDone();
 		await sending;
+	});
+
+	it("preserves a 409-blocked pending send across session switches and restores it on return", async () => {
+		const { ApiError } = await import("../api/client.js");
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			throw new ApiError(409, "session_busy", {
+				error: "session_busy",
+				blocking: { sessionId: "old.jsonl", turnId: "t-old", questionPending: true },
+			});
+		});
+
+		const store = new ChatStoreImpl();
+		await store.send("hello from new chat", undefined, "new.jsonl");
+
+		expect(store.queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
+		expect(store.messages).toHaveLength(1);
+		expect(store.messages[0]?.content).toBe("hello from new chat");
+		expect(store.hasPendingBlockedSend("new.jsonl")).toBe(true);
+
+		// Switch away to inspect the blocking session, then return to the new session.
+		store.detach();
+		store.loadHistory([], "old.jsonl");
+		expect(store.messages).toHaveLength(0);
+		expect(store.queueBlocker).toBeNull();
+
+		store.detach();
+		store.loadHistory([], "new.jsonl");
+		expect(store.messages).toHaveLength(1);
+		expect(store.messages[0]?.content).toBe("hello from new chat");
+		expect(store.queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
+	});
+
+	it("reuses unchanged canonical message references across consecutive sends in the same session", async () => {
+		const initialMessages = [
+			{ role: "user" as const, entryId: "e1", content: "turn 1", timestamp: 1000 },
+			{ role: "assistant" as const, entryId: "e2", content: "reply 1", timestamp: 2000 },
+		];
+		mocks.getSession.mockResolvedValueOnce({
+			id: "session.jsonl",
+			name: "S1",
+			messageCount: 4,
+			sessionRevision: "4:4",
+			messages: [
+				{ role: "user", entryId: "e1", content: "turn 1", timestamp: 1000 },
+				{ role: "assistant", entryId: "e2", content: "reply 1", timestamp: 2000 },
+				{ role: "user", entryId: "e3", content: "turn 2", timestamp: 3000 },
+				{ role: "assistant", entryId: "e4", content: "reply 2", timestamp: 4000 },
+			],
+		});
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "reply 2" });
+			yield envelope(3, { type: "done", fullText: "reply 2", persisted: true, finalMessageCount: 4, finalSessionRevision: "4:4" });
+		});
+
+		const store = new ChatStoreImpl();
+		store.loadHistory(initialMessages, "session.jsonl");
+		const prevUser1 = store.messages[0];
+		const prevAssistant1 = store.messages[1];
+
+		await store.send("turn 2", undefined, "session.jsonl");
+
+		expect(store.messages).toHaveLength(4);
+		expect(store.messages[0]).toBe(prevUser1);
+		expect(store.messages[1]).toBe(prevAssistant1);
+		expect(store.messages[2]?.entryId).toBe("e3");
+		expect(store.messages[3]?.entryId).toBe("e4");
+	});
+
+	it("restores the live question card if dismissQuestion fails with a transient error", async () => {
+		let releaseStream!: () => void;
+		const streamGate = new Promise<void>((resolve) => { releaseStream = resolve; });
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, {
+				type: "question",
+				questionId: "q-live-1",
+				params: { questions: [{ question: "Continue?", header: "Confirm", options: [] }] },
+			});
+			await streamGate;
+			yield envelope(3, { type: "aborted", message: "done", persisted: false });
+		});
+		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
+
+		const store = new ChatStoreImpl();
+		const sending = store.send("ask", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("q-live-1"));
+
+		await store.dismissQuestion("q-live-1");
+		expect(store.pendingQuestion?.questionId).toBe("q-live-1");
+		expect(store.streamingError).toBe("network down");
+
+		// Retrying cancel after recovery succeeds.
+		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true });
+		await store.dismissQuestion("q-live-1");
+		expect(store.pendingQuestion).toBeNull();
+
+		releaseStream();
+		await sending;
+	});
+
+	it("aborts the previous stream and prevents concurrent reconnect loops on handleAppResume", async () => {
+		const capturedSignals: AbortSignal[] = [];
+		mocks.streamChat.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+			if (signal) capturedSignals.push(signal);
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "hi" });
+			await new Promise<void>((resolve) => {
+				signal?.addEventListener("abort", () => resolve(), { once: true });
+			});
+		});
+		let resolveStatus!: (value: ReturnType<typeof activeSnapshot>) => void;
+		mocks.getChatStatus.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+		mocks.getChatStatus.mockResolvedValue(activeSnapshot());
+		mocks.streamSessionEvents.mockImplementation(async function* () {
+			yield envelope(3, { type: "aborted", message: "stopped", persisted: false });
+		});
+
+		const store = new ChatStoreImpl();
+		const sending = store.send("slow turn", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.streamingText).toBe("hi"));
+
+		// Force the stream to look stale on resume and trigger two overlapping resumes.
+		(store as unknown as { lastStreamActivityAt: number }).lastStreamActivityAt = Date.now() - 60_000;
+		const resume1 = store.handleAppResume();
+		const resume2 = store.handleAppResume();
+
+		expect(capturedSignals[0].aborted).toBe(true);
+		expect(mocks.getChatStatus).toHaveBeenCalledTimes(1);
+
+		resolveStatus(activeSnapshot());
+		await Promise.all([resume1, resume2, sending]);
+		expect(mocks.streamSessionEvents).toHaveBeenCalledTimes(1);
 	});
 });

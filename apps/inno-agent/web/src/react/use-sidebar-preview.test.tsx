@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SIDEBAR_PREVIEW_CLOSE_DELAY, useSidebarPreview } from "./use-sidebar-preview.js";
+import { SIDEBAR_PREVIEW_CLOSE_DELAY, SIDEBAR_PREVIEW_OPEN_DELAY, useSidebarPreview } from "./use-sidebar-preview.js";
 
 describe("useSidebarPreview", () => {
 	let focusInsidePreview = false;
@@ -21,6 +21,21 @@ describe("useSidebarPreview", () => {
 		expect(result.current.previewOpen).toBe(false);
 
 		act(() => result.current.openPreview());
+		expect(result.current.previewOpen).toBe(true);
+	});
+
+	it("waits for the open delay on hover and cancels opening if the pointer leaves early", () => {
+		const { result } = renderHook(() => useSidebarPreview(true, () => focusInsidePreview));
+		act(() => result.current.scheduleOpen());
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_OPEN_DELAY - 1));
+		expect(result.current.previewOpen).toBe(false);
+
+		act(() => result.current.schedulePointerClose());
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_OPEN_DELAY));
+		expect(result.current.previewOpen).toBe(false);
+
+		act(() => result.current.scheduleOpen());
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_OPEN_DELAY));
 		expect(result.current.previewOpen).toBe(true);
 	});
 

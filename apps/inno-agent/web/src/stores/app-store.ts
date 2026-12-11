@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH } from "./app-layout.js";
+import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, hasWorkbenchSidebar, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH, type WorkspaceMode } from "./app-layout.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
 /**
@@ -9,15 +9,16 @@ import { syncNavigationHistory } from "./navigation-history.js";
  */
 export type RightPanelTab = "preview";
 /** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
-export type AppPage = "chat" | "notebook" | "skills" | "learner" | "jobs";
-export type WorkspaceMode = "collapsed" | "quarter" | "half" | "full";
+export type AppPage = "chat" | "notebook" | "skills" | "plugins" | "learner" | "jobs";
+export type { WorkspaceMode };
 export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "channels" | "mcp" | "about";
 
 interface AppStoreEvents {
 	change: void;
 }
 
-const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "learner", "jobs"];
+const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "plugins", "learner", "jobs"];
+let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Legacy `?tab=` deep links that now resolve to full pages instead of right
@@ -29,6 +30,7 @@ const TAB_TO_PAGE: Record<string, AppPage> = {
 	wiki: "notebook",
 	graph: "notebook",
 	skills: "skills",
+	plugins: "plugins",
 	profile: "learner",
 	jobs: "jobs",
 };
@@ -118,19 +120,20 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setSidebarCollapsed(collapsed: boolean) {
+	setSidebarCollapsed(collapsed: boolean, viewportWidth?: number) {
 		let nextWorkspaceMode = this.workspaceMode;
 		let nextWorkspaceWidth = this.workspaceWidth;
 		if (!collapsed) {
 			// Full mode occupies the chat surface but keeps the session sidebar as
 			// the navigation anchor. Only a split layout needs a fit pass here.
 			if (nextWorkspaceMode !== "full" && typeof window !== "undefined") {
+				const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 				const fitted = fitPanelLayout(
-					window.innerWidth,
+					effectiveViewportWidth,
 					false,
 					nextWorkspaceMode,
 					this.workspaceWidth,
-					Boolean(window.innoDesktop),
+					hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 					this.sidebarWidth,
 				);
 				if (fitted?.sidebarCollapsed === false) {
@@ -152,20 +155,21 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setWorkspaceMode(mode: WorkspaceMode) {
+	setWorkspaceMode(mode: WorkspaceMode, viewportWidth?: number) {
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = mode;
 		let nextWorkspaceWidth = this.workspaceWidth;
 		if (typeof window !== "undefined") {
+			const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 			// Browser narrow screens use an overlay. Native windows keep the
 			// fitted split or close it; shrinking the window is not a maximize action.
-			nextWorkspaceMode = resolveWorkspaceModeForViewport(nextWorkspaceMode, window.innerWidth, Boolean(window.innoDesktop));
+			nextWorkspaceMode = resolveWorkspaceModeForViewport(nextWorkspaceMode, effectiveViewportWidth, Boolean(window.innoDesktop));
 			const fitted = fitPanelLayout(
-				window.innerWidth,
+				effectiveViewportWidth,
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,
-				Boolean(window.innoDesktop),
+				hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 				this.sidebarWidth,
 			);
 			if (!fitted) return;
@@ -184,17 +188,18 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	setWorkspaceWidth(width: number) {
+	setWorkspaceWidth(width: number, viewportWidth?: number, persist = true) {
 		let nextWorkspaceWidth = Math.max(240, Math.min(920, Math.round(width)));
 		let nextSidebarCollapsed = this.sidebarCollapsed;
 		let nextWorkspaceMode = this.workspaceMode;
 		if (typeof window !== "undefined") {
+			const effectiveViewportWidth = viewportWidth ?? window.innerWidth;
 			const fitted = fitPanelLayout(
-				window.innerWidth,
+				effectiveViewportWidth,
 				nextSidebarCollapsed,
 				nextWorkspaceMode,
 				nextWorkspaceWidth,
-				Boolean(window.innoDesktop),
+				hasWorkbenchSidebar(effectiveViewportWidth, Boolean(window.innoDesktop)),
 				this.sidebarWidth,
 			);
 			if (fitted) {
@@ -214,7 +219,29 @@ class AppStoreImpl extends EventEmitter<AppStoreEvents> {
 		this.workspaceMode = nextWorkspaceMode;
 		this.workspaceWidth = nextWorkspaceWidth;
 		if (typeof window !== "undefined") {
-			window.localStorage.setItem("inno.workspaceWidth", String(this.workspaceWidth));
+			if (workspaceWidthSaveTimer !== null) {
+				clearTimeout(workspaceWidthSaveTimer);
+				workspaceWidthSaveTimer = null;
+			}
+			const persistedWidth = String(this.workspaceWidth);
+			if (persist) {
+				try {
+					window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
+				} catch {
+					// Keep resizing usable when browser storage is unavailable.
+				}
+			} else {
+				// Window-resize clamping calls pass persist=false so shrinking never
+				// performs synchronous localStorage writes on every animation frame.
+				workspaceWidthSaveTimer = setTimeout(() => {
+					workspaceWidthSaveTimer = null;
+					try {
+						window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
+					} catch {
+						// Keep resizing usable when browser storage is unavailable.
+					}
+				}, 200);
+			}
 		}
 		this.emit("change", undefined);
 	}

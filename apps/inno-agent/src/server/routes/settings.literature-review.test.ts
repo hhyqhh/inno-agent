@@ -5,8 +5,8 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
-import { saveConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
+import type { ConfigStore } from "../config-store.js";
 import { handleSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
@@ -16,14 +16,11 @@ vi.mock("../../agent/pi-runner.js", () => ({
 	switchModel: vi.fn(),
 	syncConfig: vi.fn(),
 }));
-vi.mock("../../config.js", async (original) => ({
-	...await original<typeof import("../../config.js")>(),
-	saveConfig: vi.fn((_path, config) => config),
-}));
 
 describe("literature review settings routes", () => {
 	let home: string;
 	let config: InnoConfig;
+	let mutateMock: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "inno-literature-route-"));
@@ -44,7 +41,10 @@ describe("literature review settings routes", () => {
 				semanticScholarApiKey: "scholar-secret",
 			},
 		} as InnoConfig;
-		vi.mocked(saveConfig).mockClear();
+		mutateMock = vi.fn(async (updater: (current: InnoConfig) => InnoConfig) => {
+			config = updater(config);
+			return config;
+		});
 	});
 
 	afterEach(() => {
@@ -61,10 +61,13 @@ describe("literature review settings routes", () => {
 			writeHead: vi.fn((code: number) => { status = code; }),
 			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
 		} as unknown as ServerResponse;
+		const configStore = {
+			get: () => config,
+			mutate: mutateMock,
+		} as unknown as ConfigStore;
 		const ctx = {
 			paths: { configPath: join(home, "config.json"), configDir: home } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			reloadFeishuChannel: vi.fn(),
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
@@ -100,7 +103,7 @@ describe("literature review settings routes", () => {
 			embedding: { baseUrl: "https://new.example.com/v1", model: "embed-v2", apiKey: "embedding-secret" },
 			semanticScholarApiKey: "scholar-secret",
 		});
-		expect(saveConfig).toHaveBeenCalledOnce();
+		expect(mutateMock).toHaveBeenCalledOnce();
 		expect(result.payload.embedding.apiKey).toBe("****cret");
 	});
 
@@ -110,7 +113,8 @@ describe("literature review settings routes", () => {
 		});
 		expect(result.status).toBe(400);
 		expect(result.payload.error).toContain("http(s)://");
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(mutateMock).toHaveBeenCalledOnce();
+		expect(config.literatureReview?.embedding?.baseUrl).toBe("https://embed.example.com/v1");
 	});
 
 	it("exposes server-side chat and embedding probes", async () => {
@@ -125,6 +129,6 @@ describe("literature review settings routes", () => {
 		});
 		expect(result.status).toBe(200);
 		expect(result.payload).toMatchObject({ chat: { ok: true }, embedding: { ok: true, dimensions: 2 } });
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(mutateMock).not.toHaveBeenCalled();
 	});
 });

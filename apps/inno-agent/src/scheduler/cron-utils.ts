@@ -1,11 +1,8 @@
 import { logger } from "../logger.js";
 import { CronExpressionParser } from "cron-parser";
+import { DEFAULT_SCHEDULER_TIMEZONE } from "../shared/scheduler-defaults.js";
 
-/**
- * Default timezone for scheduled jobs when neither the job nor the global
- * `scheduler.timezone` config specifies one.
- */
-export const DEFAULT_SCHEDULER_TIMEZONE = "Asia/Shanghai";
+export { DEFAULT_SCHEDULER_TIMEZONE };
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_OCCURRENCES_PER_DAY = 10_000;
@@ -183,4 +180,13 @@ export function isOneShotCron(cron: string): boolean {
 	const [m, h, dom, mon] = fields;
 	const literal = /^\d+$/;
 	return literal.test(m) && literal.test(h) && literal.test(dom) && literal.test(mon);
+}
+
+/** Resolve the selected calendar year using the job's own IANA time zone. */
+export function resolveReminderRunAt(date: string, cron: string, timezone: string): string | undefined {
+	if (!DATE_KEY_RE.test(date) || !isOneShotCron(cron)) return undefined;
+	const midnight = new Date(`${date}T00:00:00.000Z`);
+	if (!Number.isFinite(+midnight) || midnight.toISOString().slice(0, 10) !== date) return undefined;
+	const runAt = computeNextRunAt(cron, timezone, new Date(+midnight - 2 * 86_400_000));
+	return runAt && dateKeyForTimeZone(new Date(runAt), timezone) === date ? runAt : undefined;
 }

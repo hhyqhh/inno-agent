@@ -11,16 +11,16 @@
 	},
 	"dependencies": {
 		"@earendil-works/pi-web-ui": "^0.75.3",
-		"i18next": "^26.2.0",
-		"lucide-react": "^1.16.0",
-		"motion": "^12.40.0",
-		"react": "19.2.5",
-		"react-dom": "19.2.5",
-		"react-i18next": "^17.0.3"
+		"i18next": "^27.2.10",
+		"lucide-react": "^1.85.0",
+		"motion": "^14.14.0",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"react-i18next": "^18.0.3"
 	},
 	"devDependencies": {
-		"@types/react": "19.2.14",
-		"@types/react-dom": "19.2.3",
-		"@vitejs/plugin-react": "5.2.0"
+		"@types/react": "19.3.3",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.3.0"
 	}
 }

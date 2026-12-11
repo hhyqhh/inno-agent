@@ -12,6 +12,21 @@ export async function patchLearnerProfile(patch: { profile_summary?: string; pre
 	});
 }
 
+export async function generateLearnerSummary(): Promise<string> {
+	const res = await apiFetch<{ summary: string }>("/api/learner/profile/summary/generate", {
+		method: "POST",
+	});
+	return typeof res.summary === "string" ? res.summary.trim() : "";
+}
+
+export async function suggestGoalCriteria(title: string, type: LearningGoal["type"]): Promise<string[]> {
+	const res = await apiFetch<{ criteria: string[] }>("/api/learner/profile/goals/suggest-criteria", {
+		method: "POST",
+		body: JSON.stringify({ title, type }),
+	});
+	return Array.isArray(res.criteria) ? res.criteria : [];
+}
+
 export async function createGoal(input: Partial<LearningGoal>): Promise<LearningGoal> {
 	return apiFetch<LearningGoal>("/api/learner/profile/goals", {
 		method: "POST",

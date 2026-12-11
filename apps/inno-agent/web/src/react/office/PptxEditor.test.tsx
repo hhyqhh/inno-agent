@@ -63,3 +63,9 @@ it("routes save shortcuts only from the bound PPT iframe", async () => {
     await message({ type: "pptist:save-request" });
     expect(save).toHaveBeenCalledOnce();
 });
+
+it("applies sandbox attributes on the PPT editor iframe", async () => {
+    await setup();
+    const frame = screen.getByTitle("deck.pptx") as HTMLIFrameElement;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+});

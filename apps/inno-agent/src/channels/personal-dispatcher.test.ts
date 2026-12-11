@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites, readJson } from "../storage/file-store.js";
 import type { ChatChannel, ChannelStreamEvent, StreamingReplyChannel, StreamingReplyHandle } from "./channel.js";
 import { ChannelRegistry } from "./channel.js";
 import { PersonalChannelDispatcher, type PersonalChannelDispatcherOptions } from "./personal-dispatcher.js";
@@ -332,5 +333,57 @@ describe("PersonalChannelDispatcher streaming", () => {
 		expect(handleEvents.some((e) => e.type === "error")).toBe(true);
 		expect(finalized).toHaveLength(1);
 		expect(replies[replies.length - 1]).toContain("这次处理失败了");
+	});
+});
+
+describe("PersonalChannelDispatcher concurrency & session attribution", () => {
+	it("coalesces concurrent first-time messages for the same chat into a single created session and persists via file-store", async () => {
+		const probe = makeOpts();
+		probe.opts.createNewSession = async () => {
+			await new Promise((r) => setTimeout(r, 20));
+			const id = `sess_${++probe.nextSessionId.current}.jsonl`;
+			probe.createdSessions.push(id);
+			writeFileSync(join(sessionDir, id), "{}\n", "utf-8");
+			return id;
+		};
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel } = fakeChannel();
+
+		await Promise.all([
+			dispatcher.handle(channel, msg({ chatId: "same_chat", text: "第一条并发" })),
+			dispatcher.handle(channel, msg({ chatId: "same_chat", text: "第二条并发" })),
+		]);
+
+		expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+		expect(probe.inSession).toHaveLength(2);
+		expect(probe.inSession.every((entry) => entry.sessionPath === join(sessionDir, "sess_1.jsonl"))).toBe(true);
+
+		await flushAllJsonWrites();
+		const persisted = readJson<Record<string, string>>(join(channelsDataDir, "chat-sessions.json"), {});
+		expect(persisted["feishu:same_chat"]).toBe("sess_1.jsonl");
+	});
+
+	it("attributes recordSessionChannel and auto-topic to the actual target session even when active Web session switches mid-turn", async () => {
+		const probe = makeOpts();
+		let currentGlobalSession = "web_a.jsonl";
+		const topicCalls: string[] = [];
+		probe.opts.getCurrentSessionId = () => currentGlobalSession;
+		probe.opts.maybeAutoGenerateTopic = (sessionId: string) => {
+			topicCalls.push(sessionId);
+		};
+		probe.opts.runPromptInSession = async (sessionPath, prompt) => {
+			probe.inSession.push({ sessionPath, prompt });
+			// Simulate the Web UI switching to another session while this Feishu turn is running.
+			currentGlobalSession = "web_switched_elsewhere.jsonl";
+			return "feishu reply";
+		};
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel } = fakeChannel();
+
+		await dispatcher.handle(channel, msg({ chatId: "chat_attr", text: "帮我总结一下" }));
+
+		expect(probe.recordedChannels.length).toBeGreaterThanOrEqual(1);
+		expect(probe.recordedChannels.every((entry) => entry.channel === "feishu" && entry.sessionId === "sess_1.jsonl")).toBe(true);
+		expect(topicCalls).toEqual(["sess_1.jsonl"]);
 	});
 });

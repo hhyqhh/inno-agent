@@ -1,6 +1,6 @@
 # Word 文档编辑
 
-工作区 DOCX 的「编辑」在当前预览面板中打开 **EigenPal DOCX Editor 2.32.0**，使用 `@docx-editor.dev/react` 与 `@docx-editor.dev/core`（Apache-2.0）。不需要 ONLYOFFICE Document Server、容器或外部文档上传。旧 DOC 文件继续使用 PDF 预览，编辑前需另存为 DOCX。
+工作区 DOCX 的「编辑」在当前预览面板中打开 **EigenPal DOCX Editor 2.42.0**，使用 `@docx-editor.dev/react` 与 `@docx-editor.dev/core`（Apache-2.0）。不需要 ONLYOFFICE Document Server、容器或外部文档上传。旧 DOC 文件继续使用 PDF 预览，编辑前需另存为 DOCX。
 
 ## 接入与界面
 

@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	abortPromptForTurnToken,
 	getCurrentSessionId,
@@ -19,35 +19,40 @@ import { questionBridge, type QuestionBridgeResult } from "../../agent/question-
 import { permissionBridge, type PermissionDecision } from "../../agent/permission-bridge.js";
 import {
 	hasCompleteTurnAfterBaseline,
+	resolveTurnAssistantIndex,
 	streamRegistry,
 	type SessionStreamState,
 	type StreamPersistence,
 } from "../../chat/stream-registry.js";
+import { piEventToSseEvent } from "../../chat/pi-sse-mapper.js";
+import { createWorkspaceChangeMonitor } from "../../chat/workspace-change-monitor.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { resolveContainedPath } from "../../utils/path-safety.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	buildAttachmentContext,
 	parseChatAttachments,
-	validateChatAttachments,
+	validateChatAttachmentsAsync,
 } from "../attachments.js";
+import type { CachedSessionSummary } from "../../shared/session-parser.js";
 import { recordSessionAttachments } from "../attachments-store.js";
-import { recordSessionAgentCommand } from "../agent-command-store.js";
+import { recordSessionAgentCommand } from "../../shared/agent-command-store.js";
 import { recordSessionTrace } from "../trace-store.js";
 import {
 	markWorkspaceTrackingIncomplete,
 	recordWorkspaceAttachmentActivity,
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
-import { WORKSPACE_IGNORES } from "../file-helpers.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
+import { withoutPendingSessionQuestion } from "../../shared/session-model.js";
 import type {
 	SessionChannel,
 	SessionMessageSummary,
-	SessionQuestionMetadata,
+	CancelledSessionQuestion,
 	SessionSummary,
-} from "../session-model.js";
+	UpdateSessionQuestionMetadata,
+} from "../../shared/session-model.js";
 
 /**
  * Server-owned dependencies the chat routes touch: session-metadata helpers
@@ -60,132 +65,15 @@ export interface ChatRouteContext {
 	paths: RuntimePaths;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
 	releaseQueueFromQuestionBlockedTurn: (sessionId: string) => void;
-	readSessionQuestionMetadata: () => SessionQuestionMetadata;
-	writeSessionQuestionMetadata: (meta: SessionQuestionMetadata) => void;
+	getQueueBlocker?: () => { sessionId: string; turnId: string; questionPending: boolean } | null;
+	updateSessionQuestionMetadata: UpdateSessionQuestionMetadata;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	maybeAutoGenerateTopic: (sessionId: string) => void;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
+	parseSessionFileAsync?: (filePath: string) => Promise<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>;
+	parseSessionSummaryAsync?: (filePath: string) => Promise<CachedSessionSummary | null>;
 	sessionRevision: (filePath: string) => string;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers moved verbatim from server.ts (P2 route split)
-// ---------------------------------------------------------------------------
-
-function phaseForPiEvent(type: string): "start" | "update" | "end" | undefined {
-	if (type.endsWith("_start")) return "start";
-	if (type.endsWith("_end")) return "end";
-	if (type.endsWith("_update")) return "update";
-	return undefined;
-}
-
-function piEventSummary(event: any): string | undefined {
-	if (!event || typeof event !== "object") return undefined;
-	if (event.type === "agent_settled" && typeof event.aborted === "boolean") {
-		return event.aborted ? "aborted" : "settled";
-	}
-	if (typeof event.errorMessage === "string") return event.errorMessage;
-	if (typeof event.message === "string") return event.message;
-	if (typeof event.reason === "string") return event.reason;
-	if (typeof event.toolName === "string") return event.toolName;
-	if (typeof event.stopReason === "string") return `stopReason: ${event.stopReason}`;
-	if (typeof event.status === "string") return event.status;
-	return undefined;
-}
-
-function piEventDetail(event: any): Record<string, unknown> | undefined {
-	if (!event || typeof event !== "object") return undefined;
-	const detail: Record<string, unknown> = {};
-	for (const key of [
-		"attempt", "maxAttempts", "delayMs", "errorMessage", "finalError", "stopReason",
-		"toolCallId", "toolName", "reason", "status", "command", "cwd", "output",
-		"entryId", "parentId", "filePath", "compactionId", "aborted",
-	]) {
-		if (event[key] !== undefined) detail[key] = event[key];
-	}
-	return Object.keys(detail).length > 0 ? detail : undefined;
-}
-
-function systemEventFromPi(event: any, eventType = typeof event?.type === "string" ? event.type : "pi_event"): unknown {
-	const attempt = typeof event?.attempt === "number" ? event.attempt : undefined;
-	return {
-		type: "system_event",
-		eventType,
-		phase: phaseForPiEvent(eventType),
-		summary: piEventSummary(event),
-		detail: piEventDetail(event),
-		...(attempt !== undefined ? { attempt } : {}),
-		...(typeof event?.success === "boolean" ? { success: event.success } : {}),
-	};
-}
-
-function piEventToSseEvent(event: any): unknown | null {
-	if (!event || typeof event.type !== "string") return null;
-	switch (event.type) {
-		case "message_update": {
-			const ev = event.assistantMessageEvent;
-			if (!ev || typeof ev.type !== "string") return systemEventFromPi(event, "message_update");
-			if (ev.type === "text_start") return { type: "text_start", contentIndex: ev.contentIndex };
-			if (ev.type === "text_delta") return { type: "text_delta", delta: ev.delta, contentIndex: ev.contentIndex };
-			if (ev.type === "text_end") return { type: "text_end", contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_start") return { type: "thinking_start", contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_delta") return { type: "thinking_delta", delta: ev.delta, contentIndex: ev.contentIndex };
-			if (ev.type === "thinking_end") return { type: "thinking_end", contentIndex: ev.contentIndex };
-			if (ev.type === "toolcall_start" || ev.type === "toolcall_delta" || ev.type === "toolcall_end") {
-				return toolCallStreamEventFromAssistantEvent(ev);
-			}
-			// Mid-stream model errors must not be published as "error" events:
-			// "error" is a terminal type reserved for finishTurn(), and the
-			// publishStreamEvent guard throws "terminal event error must use
-			// finishTurn()", masking the real provider error. The terminal error
-			// event published from onFinish carries this same message.
-			if (ev.type === "error") return null;
-			return systemEventFromPi(ev, `message_update:${ev.type}`);
-		}
-		case "message_end": {
-			const msg = event.message;
-			if (msg && typeof msg === "object" && "stopReason" in msg && msg.stopReason === "error") {
-				// See the message_update error case above — the terminal event
-				// from onFinish surfaces this error; publishing it here throws.
-				return null;
-			}
-			return systemEventFromPi(msg ?? event, "message_end");
-		}
-		case "tool_execution_start":
-			return { type: "tool_start", toolCallId: event.toolCallId, toolName: event.toolName, args: event.args };
-		case "tool_execution_update":
-			return {
-				type: "tool_update",
-				toolCallId: event.toolCallId,
-				toolName: event.toolName,
-				args: event.args,
-				partialResult: event.partialResult,
-			};
-		case "tool_execution_end":
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, result: event.result, isError: event.isError };
-      default:
-        return systemEventFromPi(event);
-	}
-}
-
-function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
-	const content = Array.isArray(ev.partial?.content) ? ev.partial.content : [];
-	const block = typeof ev.contentIndex === "number" ? content[ev.contentIndex] : undefined;
-	if (!block || typeof block !== "object" || block.type !== "toolCall") return null;
-	const toolCallId = typeof block.id === "string" && block.id ? block.id : `content-${ev.contentIndex}`;
-	const toolName = typeof block.name === "string" ? block.name : "";
-	if (!toolName) return null;
-	const args = ev.type === "toolcall_end"
-		? ev.toolCall?.arguments ?? block.arguments
-		: undefined;
-	return {
-		type: ev.type === "toolcall_start" ? "tool_call_start" : ev.type === "toolcall_end" ? "tool_call_end" : "tool_call_delta",
-		toolCallId,
-		toolName,
-		contentIndex: ev.contentIndex,
-		...(args !== undefined ? { args } : {}),
-		...(ev.type === "toolcall_delta" && typeof ev.delta === "string" ? { argsDelta: ev.delta } : {}),
-	};
+	sessionRevisionAsync?: (filePath: string) => Promise<string>;
 }
 
 /**
@@ -195,36 +83,45 @@ function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
  * paths. When the chat model cannot natively recognize images, the agent is
  * steered (via the system prompt) to call `ocr_image` with these paths.
  */
-function persistInlineImages(images: Array<{ data: string; mimeType: string }>, workspaceRoot: string): string[] {
+async function fileExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await stat(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function persistInlineImagesAsync(images: Array<{ data: string; mimeType: string }>, workspaceRoot: string): Promise<string[]> {
 	if (images.length === 0) return [];
 	// `.chat-images` is agent-writable like the rest of the workspace — if it
 	// (or an ancestor) is a symlink escaping the workspace, pasted images would
 	// be written to a host directory. Fail closed and just skip persistence.
-	const chatImagesDir = resolveContainedPath(workspaceRoot, ".chat-images");
+	const chatImagesDir = await resolveContainedPathAsync(workspaceRoot, ".chat-images");
 	if (!chatImagesDir) {
 		logger.warn({ workspaceRoot }, "skipping inline image persistence: .chat-images escapes the workspace");
 		return [];
 	}
 	try {
-		if (!existsSync(chatImagesDir)) mkdirSync(chatImagesDir, { recursive: true });
+		await mkdir(chatImagesDir, { recursive: true });
 	} catch (err) {
 		logger.warn({ err }, "failed to create .chat-images dir");
 		return [];
 	}
 	const timestamp = Date.now();
 	const paths: string[] = [];
-	images.forEach((img, idx) => {
+	await Promise.all(images.map(async (img, idx) => {
 		const ext = mimeTypeToExtension(img.mimeType);
 		const filename = `${timestamp}-${idx}${ext}`;
 		const filePath = join(chatImagesDir, filename);
 		try {
-			writeFileSync(filePath, Buffer.from(img.data, "base64"));
-			paths.push(`.chat-images/${filename}`);
+			await writeFile(filePath, Buffer.from(img.data, "base64"));
+			paths[idx] = `.chat-images/${filename}`;
 		} catch (err) {
 			logger.warn({ err, filename }, "failed to persist inline image");
 		}
-	});
-	return paths;
+	}));
+	return paths.filter((p): p is string => Boolean(p));
 }
 
 function mimeTypeToExtension(mimeType: string): string {
@@ -296,7 +193,7 @@ function traceSkillInfo(value: unknown, sourceFallback?: string): TraceSkillInfo
 	};
 }
 
-function loadedSkillsForTrace(workspaceRoot: string): TraceSkillInfo[] {
+async function loadedSkillsForTraceAsync(workspaceRoot: string): Promise<TraceSkillInfo[]> {
 	const skills: TraceSkillInfo[] = [];
 	try {
 		const loaded = getLoadedSkills().skills;
@@ -311,7 +208,8 @@ function loadedSkillsForTrace(workspaceRoot: string): TraceSkillInfo[] {
 	}
 	try {
 		const privateSkillsDir = join(workspaceRoot, ".skills");
-		if (existsSync(privateSkillsDir)) {
+		const dirStat = await stat(privateSkillsDir).catch(() => null);
+		if (dirStat?.isDirectory()) {
 			const privateSkills = loadSkillsFromDir({ dir: privateSkillsDir, source: "workspace" }).skills;
 			for (const skill of privateSkills) {
 				const info = traceSkillInfo(skill, "workspace");
@@ -341,26 +239,32 @@ function explicitSkillEvent(prompt: string, skills: TraceSkillInfo[]): unknown |
 	};
 }
 
-function readSessionBaseline(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+async function readSessionBaselineAsync(
+	ctx: Pick<ChatRouteContext, "parseSessionFile" | "parseSessionSummaryAsync" | "sessionRevision" | "sessionRevisionAsync">,
 	filePath: string,
-): { messageCount: number; revision: string } {
+): Promise<{ messageCount: number; revision: string }> {
+	if (ctx.parseSessionSummaryAsync) {
+		const cached = await ctx.parseSessionSummaryAsync(filePath);
+		if (cached) {
+			return { messageCount: cached.messageCount, revision: cached.revision };
+		}
+		const revision = ctx.sessionRevisionAsync
+			? await ctx.sessionRevisionAsync(filePath)
+			: ctx.sessionRevision(filePath);
+		return { messageCount: 0, revision };
+	}
 	return {
-		messageCount: parseSessionFile(filePath)?.messages.length ?? 0,
-		revision: sessionRevision(filePath),
+		messageCount: ctx.parseSessionFile(filePath)?.messages.length ?? 0,
+		revision: ctx.sessionRevision(filePath),
 	};
 }
 
-function confirmTurnPersistence(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+function evaluateTurnPersistence(
+	parsed: { messages: SessionMessageSummary[] } | null,
+	revision: string,
 	state: SessionStreamState,
-	sessionPath: string,
 	outcome: PromptRunOutcome,
 ): StreamPersistence {
-	const parsed = parseSessionFile(sessionPath);
-	const revision = sessionRevision(sessionPath);
 	if (!parsed) return { persisted: false, finalSessionRevision: revision };
 	const structurallyComplete = hasCompleteTurnAfterBaseline(
 		parsed.messages,
@@ -386,16 +290,12 @@ function confirmTurnPersistence(
 	};
 }
 
-/** Compaction replaces history, so normal user/assistant turn-count checks do not apply. */
-export function confirmCompactionPersistence(
-	parseSessionFile: ChatRouteContext["parseSessionFile"],
-	sessionRevision: ChatRouteContext["sessionRevision"],
+function evaluateCompactionPersistence(
+	parsed: { messages: SessionMessageSummary[] } | null,
+	revision: string,
 	state: SessionStreamState,
-	sessionPath: string,
 	notification: string,
 ): StreamPersistence {
-	const parsed = parseSessionFile(sessionPath);
-	const revision = sessionRevision(sessionPath);
 	const latest = parsed?.messages.at(-1);
 	const persisted = Boolean(
 		parsed && revision !== state.baselineSessionRevision &&
@@ -411,98 +311,20 @@ export function confirmCompactionPersistence(
 	};
 }
 
-interface WorkspaceFileChange {
-	path: string;
-	change: "created" | "modified" | "deleted";
-}
-
-interface WorkspaceChangeMonitor {
-	noteToolEnd(toolCallId: string, toolName: string): void;
-	close(): void;
-}
-
-const MAX_WORKSPACE_CHANGE_EVENTS = 40;
-const WORKSPACE_CHANGE_SETTLE_MS = 80;
-
-function createWorkspaceChangeMonitor(
-	rootDir: string | null,
-	publish: (event: unknown) => void,
-): WorkspaceChangeMonitor | null {
-	if (!rootDir || !existsSync(rootDir)) return null;
-	const root = resolve(rootDir);
-	const pending = new Map<string, "change" | "rename">();
-	let context: { toolCallId: string; toolName: string } | null = null;
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let closed = false;
-
-	const flush = () => {
-		if (timer) clearTimeout(timer);
-		timer = null;
-		if (pending.size === 0 || !context) return;
-		const entries = Array.from(pending.entries());
-		pending.clear();
-		const changes: WorkspaceFileChange[] = [];
-		for (const [path, eventType] of entries.slice(0, MAX_WORKSPACE_CHANGE_EVENTS)) {
-			const fullPath = resolve(root, path);
-			if (existsSync(fullPath)) {
-				try {
-					if (!statSync(fullPath).isFile()) continue;
-				} catch {
-					continue;
-				}
-				changes.push({ path, change: eventType === "rename" ? "created" : "modified" });
-			} else {
-				changes.push({ path, change: "deleted" });
-			}
-		}
-		if (changes.length > 0) {
-			publish({
-				type: "workspace_change",
-				...context,
-				changes,
-				truncated: entries.length > MAX_WORKSPACE_CHANGE_EVENTS,
-			});
-		}
-	};
-
-	const scheduleFlush = () => {
-		if (!context || closed) return;
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(flush, WORKSPACE_CHANGE_SETTLE_MS);
-	};
-
-	let watcher: ReturnType<typeof watch>;
-	try {
-		watcher = watch(root, { recursive: true }, (eventType, filename) => {
-			if (!filename || closed) return;
-			const fullPath = resolve(root, filename.toString());
-			const relativePath = relative(root, fullPath);
-			if (!relativePath || relativePath.startsWith("..") || isAbsolute(relativePath)) return;
-			const normalizedPath = relativePath.replaceAll("\\", "/");
-			if (normalizedPath.split("/").some((part) => WORKSPACE_IGNORES.has(part))) return;
-			pending.set(normalizedPath, eventType);
-			scheduleFlush();
-		});
-	} catch (err) {
-		logger.warn({ err, root }, "workspace file monitoring unavailable");
-		return null;
-	}
-
-	watcher.on("error", (err) => {
-		logger.warn({ err, root }, "workspace file monitor failed");
-	});
-
-	return {
-		noteToolEnd(toolCallId, toolName) {
-			context = { toolCallId, toolName };
-			scheduleFlush();
-		},
-		close() {
-			closed = true;
-			flush();
-			watcher.close();
-		},
-	};
+/** Compaction replaces history, so normal user/assistant turn-count checks do not apply. */
+export function confirmCompactionPersistence(
+	parseSessionFile: ChatRouteContext["parseSessionFile"],
+	sessionRevision: ChatRouteContext["sessionRevision"],
+	state: SessionStreamState,
+	sessionPath: string,
+	notification: string,
+): StreamPersistence {
+	return evaluateCompactionPersistence(
+		parseSessionFile(sessionPath),
+		sessionRevision(sessionPath),
+		state,
+		notification,
+	);
 }
 
 /**
@@ -524,13 +346,21 @@ export async function handleChatRoutes(
 		paths,
 		sessionFileFromId,
 		releaseQueueFromQuestionBlockedTurn,
-		readSessionQuestionMetadata,
-		writeSessionQuestionMetadata,
+		getQueueBlocker,
+		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel,
 		maybeAutoGenerateTopic,
 		parseSessionFile,
+		parseSessionFileAsync,
+		parseSessionSummaryAsync,
 		sessionRevision,
+		sessionRevisionAsync,
 	} = ctx;
+
+	const resolveParsedSession = (filePath: string) =>
+		parseSessionFileAsync ? parseSessionFileAsync(filePath) : Promise.resolve(parseSessionFile(filePath));
+	const resolveSessionRevision = (filePath: string) =>
+		sessionRevisionAsync ? sessionRevisionAsync(filePath) : Promise.resolve(sessionRevision(filePath));
 
 	// --- Chat API ---
 	if (method === "POST" && url === "/api/chat") {
@@ -549,8 +379,8 @@ export async function handleChatRoutes(
 		const imageSessionId = requestedSessionId || getCurrentSessionId();
 		const imageWorkspaceId = workspaceRegistry.getSessionWorkspaceId(imageSessionId);
 		const imageWorkspaceRoot = workspaceRegistry.resolveWorkspaceDir(imageWorkspaceId) ?? paths.workspaceDir;
-		const imagePaths = persistInlineImages(images, imageWorkspaceRoot);
-						recordWorkspaceFileAccess(dataDir, {
+		const imagePaths = await persistInlineImagesAsync(images, imageWorkspaceRoot);
+		recordWorkspaceFileAccess(dataDir, {
 			sessionId: imageSessionId,
 			workspaceId: imageWorkspaceId,
 			workspaceRoot: imageWorkspaceRoot,
@@ -567,7 +397,7 @@ export async function handleChatRoutes(
 		// persisted prompt text stays untouched (pi-runner appends the block
 		// via transformContext only).
 		const parsedAttachments = parseChatAttachments(body.attachments);
-		const attachments = parsedAttachments ? validateChatAttachments(parsedAttachments, imageWorkspaceRoot) : null;
+		const attachments = parsedAttachments ? await validateChatAttachmentsAsync(parsedAttachments, imageWorkspaceRoot) : null;
 		const attachmentContext = attachments ? buildAttachmentContext(attachments) : "";
 		if (attachments) {
 			recordSessionAttachments(dataDir, imageSessionId, {
@@ -588,7 +418,7 @@ export async function handleChatRoutes(
 		try {
 			if (requestedSessionId) {
 				const sessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
-				if (sessionPath && existsSync(sessionPath)) {
+				if (sessionPath && (await fileExistsAsync(sessionPath))) {
 					output = await runPromptInSession(sessionPath, prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
 				} else {
 					output = await runPromptSerialized(prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
@@ -620,16 +450,27 @@ export async function handleChatRoutes(
 		}
 		const status = questionBridge.respond({ sessionId, turnId, questionId, result });
 		if (status === "not_found") {
-			// The live turn is gone (process restarted, or the turn ended while
-			// the card was parked). If a persisted card matches, consume it and
-			// tell the client to resubmit the answer as a fresh chat turn — the
-			// agent then picks the answer up from the session history.
-			const questionMeta = readSessionQuestionMetadata();
-			const persistedEntry = Object.entries(questionMeta).find(([, q]) => q.questionId === questionId);
-			if (persistedEntry) {
-				delete questionMeta[persistedEntry[0]];
-				writeSessionQuestionMetadata(questionMeta);
-				json(res, 200, { accepted: true, expired: true, sessionId: persistedEntry[0] });
+			const anchorEntryId = typeof body.anchorEntryId === "string" && body.anchorEntryId.length <= 128
+				? body.anchorEntryId || undefined
+				: undefined;
+			let expired = false;
+			let cancelledQuestion: CancelledSessionQuestion | undefined;
+			await updateSessionQuestionMetadata((questionMeta) => {
+				const questions = questionMeta[sessionId];
+				const persisted = questions?.pending;
+				const matches = (question: { questionId: string; turnId: string }) =>
+					question.questionId === questionId && question.turnId === turnId;
+				if (result.cancelled) cancelledQuestion = questions?.cancelled?.find(matches);
+				if (cancelledQuestion || !persisted || !matches(persisted)) return questionMeta;
+				expired = true;
+				// Keep an answered question recoverable until its continuation is
+				// accepted. Cancellation instead archives it in the same write.
+				if (!result.cancelled) return questionMeta;
+				cancelledQuestion = { ...persisted, anchorEntryId };
+				return { ...questionMeta, [sessionId]: { cancelled: [...(questions?.cancelled ?? []), cancelledQuestion] } };
+			});
+			if (expired || cancelledQuestion) {
+				json(res, 200, { accepted: true, expired: true, sessionId, cancelledQuestion });
 				return true;
 			}
 		}
@@ -699,6 +540,23 @@ export async function handleChatRoutes(
 		return true;
 	}
 
+	if (method === "GET" && url === "/api/chat/queue") {
+		streamRegistry.cleanupExpiredTurns();
+		const blocker = getQueueBlocker?.() ?? null;
+		const active = streamRegistry.listActive().map((state) => ({
+			sessionId: state.sessionId,
+			turnId: state.turnId,
+			status: state.status as "queued" | "running",
+			questionPending: blocker?.turnId === state.turnId
+				? blocker.questionPending
+				: Boolean(state.pendingQuestion),
+			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
+			createdAt: state.createdAt,
+		}));
+		json(res, 200, { active, completed: streamRegistry.listCompleted() });
+		return true;
+	}
+
 	const chatEventsMatch = matchRoute("GET", method, url, "/api/chat/events/:id");
 	if (chatEventsMatch) {
 		const sessionId = chatEventsMatch.id;
@@ -721,6 +579,12 @@ export async function handleChatRoutes(
 			"X-Accel-Buffering": "no",
 		});
 		let ended = false;
+		let unsub: () => void = () => {};
+		const cleanupEvents = () => {
+			ended = true;
+			clearInterval(eventsHeartbeat);
+			unsub();
+		};
 		const eventsHeartbeat = setInterval(() => {
 			if (!ended) {
 				try {
@@ -728,6 +592,7 @@ export async function handleChatRoutes(
 					logger.debug({ sessionId }, "SSE event replay heartbeat sent");
 				} catch (err) {
 					logger.warn({ sessionId, err }, "SSE event replay heartbeat write failed");
+					cleanupEvents();
 				}
 			}
 		}, 15_000);
@@ -738,13 +603,14 @@ export async function handleChatRoutes(
 			res.write("data: [DONE]\n\n");
 			res.end();
 		};
-		const unsub = streamRegistry.subscribe(state, after, (envelope) => {
+		unsub = streamRegistry.subscribe(state, after, (envelope) => {
 			if (ended) return;
 			res.write(`data: ${JSON.stringify(envelope)}\n\n`);
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
 		if (state.terminalEventPublished && !ended) finishResponse();
-		res.on("close", () => { clearInterval(eventsHeartbeat); unsub(); });
+		res.on("close", cleanupEvents);
+		res.on("error", cleanupEvents);
 		return true;
 	}
 
@@ -759,15 +625,19 @@ export async function handleChatRoutes(
 			json(res, 400, { error: "Missing prompt, sessionId or clientRequestId" });
 			return true;
 		}
-		if (streamRegistry.getActiveForSession(requestedSessionId)) {
+		if (streamRegistry.hasActiveSessionWork(requestedSessionId)) {
 			json(res, 409, { error: "Session already has an active chat turn" });
 			return true;
 		}
-		// Sending in a different session implicitly abandons another
-		// session's unanswered question card — release the queue (issue #124).
-		releaseQueueFromQuestionBlockedTurn(requestedSessionId);
+		const blocker = getQueueBlocker?.() ?? null;
+		const isBlockedByOtherSession = Boolean(blocker && blocker.sessionId !== requestedSessionId);
+		// An unanswered question keeps its slot. Accept normal submissions into
+		// the same queue so they survive navigation and run in submission order.
+		if (isBlockedByOtherSession && blocker?.questionPending && body.takeover === true) {
+			releaseQueueFromQuestionBlockedTurn(requestedSessionId);
+		}
 		const targetSessionPath = sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
-		if (!targetSessionPath || !existsSync(targetSessionPath)) {
+		if (!targetSessionPath || !(await fileExistsAsync(targetSessionPath))) {
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
@@ -784,7 +654,7 @@ export async function handleChatRoutes(
 			.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
 		// Persist inline images to the workspace so file-path tools (ocr_image,
 		// parse_document) can read them when the chat model can't see images.
-		const imagePaths = persistInlineImages(images, streamWorkspaceRoot);
+		const imagePaths = await persistInlineImagesAsync(images, streamWorkspaceRoot);
 		recordWorkspaceFileAccess(dataDir, {
 			sessionId: requestedSessionId,
 			workspaceId: streamWorkspaceId,
@@ -802,10 +672,15 @@ export async function handleChatRoutes(
 		// appended via transformContext while the persisted prompt stays raw.
 		const parsedStreamAttachments = parseChatAttachments(body.attachments);
 		const streamAttachments = parsedStreamAttachments
-			? validateChatAttachments(parsedStreamAttachments, streamWorkspaceRoot)
+			? await validateChatAttachmentsAsync(parsedStreamAttachments, streamWorkspaceRoot)
 			: null;
 		const attachmentContext = streamAttachments ? buildAttachmentContext(streamAttachments) : "";
-		const baseline = readSessionBaseline(parseSessionFile, sessionRevision, targetSessionPath);
+		const baseline = await readSessionBaselineAsync({
+			parseSessionFile,
+			parseSessionSummaryAsync,
+			sessionRevision,
+			sessionRevisionAsync,
+		}, targetSessionPath);
 		let state: SessionStreamState;
 		try {
 			state = streamRegistry.createTurn({
@@ -826,6 +701,27 @@ export async function handleChatRoutes(
 			json(res, 409, { error: "Session already has an active chat turn" });
 			return true;
 		}
+		if (typeof body.restoredQuestionId === "string") {
+			try {
+				await updateSessionQuestionMetadata((questionMeta) => {
+					const questions = questionMeta[requestedSessionId];
+					if (questions?.cancelled?.some((question) => question.questionId === body.restoredQuestionId)) {
+						throw new HttpError(409, "This questionnaire was already cancelled");
+					}
+					return questions?.pending?.questionId === body.restoredQuestionId
+						? withoutPendingSessionQuestion(questionMeta, requestedSessionId)
+						: questionMeta;
+				});
+			} catch (error) {
+				// Release the reserved stream slot if the cancellation wins the
+				// metadata transaction or the pending record cannot be cleared.
+				const message = error instanceof HttpError ? error.message : "Could not update the restored questionnaire";
+				streamRegistry.finishTurn(state, "aborted", { type: "aborted", message }, { persisted: false });
+				if (!(error instanceof HttpError)) logger.warn("Failed to accept restored questionnaire");
+				json(res, error instanceof HttpError ? error.statusCode : 500, { error: message });
+				return true;
+			}
+		}
 		// Accepted — record sidecar metadata for the session-detail merge. Even
 		// if this turn later fails, an unmatched entry is inert.
 		recordAgentCommandIfPresent(dataDir, requestedSessionId, prompt);
@@ -843,7 +739,11 @@ export async function handleChatRoutes(
 				attachments: streamAttachments,
 			});
 		}
-		streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "queued" });
+		streamRegistry.publishStreamEvent(state, {
+			type: "stream_state",
+			status: "queued",
+			...(isBlockedByOtherSession && blocker && !blocker.questionPending ? { blocking: blocker } : {}),
+		});
 
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
@@ -854,6 +754,12 @@ export async function handleChatRoutes(
 
 		let disconnected = false;
 		let responseEnded = false;
+		let unsubscribeResponse: () => void = () => {};
+		const cleanupStreamResponse = () => {
+			disconnected = true;
+			clearInterval(heartbeatInterval);
+			unsubscribeResponse();
+		};
 
 		const heartbeatInterval = setInterval(() => {
 			if (!disconnected && !responseEnded) {
@@ -862,6 +768,7 @@ export async function handleChatRoutes(
 					logger.debug({ sessionId: requestedSessionId, turnId: state.turnId }, "SSE heartbeat sent");
 				} catch (err) {
 					logger.warn({ sessionId: requestedSessionId, turnId: state.turnId, err }, "SSE heartbeat write failed");
+					cleanupStreamResponse();
 				}
 			}
 		}, 15_000);
@@ -872,19 +779,22 @@ export async function handleChatRoutes(
 			res.write("data: [DONE]\n\n");
 			res.end();
 		};
-		const unsubscribeResponse = streamRegistry.subscribe(state, 0, (envelope) => {
+		unsubscribeResponse = streamRegistry.subscribe(state, 0, (envelope) => {
 			if (disconnected || responseEnded) return;
 			res.write(`data: ${JSON.stringify(envelope)}\n\n`);
 			if (["done", "error", "aborted"].includes(envelope.event.type)) finishResponse();
 		});
-		res.on("close", () => {
-			disconnected = true;
-			clearInterval(heartbeatInterval);
-			unsubscribeResponse();
-		});
+		res.on("close", cleanupStreamResponse);
+		res.on("error", cleanupStreamResponse);
 
 		let workspaceChangeMonitor: ReturnType<typeof createWorkspaceChangeMonitor> = null;
-		const closeWorkspaceChangeMonitor = () => workspaceChangeMonitor?.close();
+		const closeWorkspaceChangeMonitor = () => {
+			try {
+				workspaceChangeMonitor?.close();
+			} catch (err) {
+				logger.warn({ err }, "failed to close workspace change monitor");
+			}
+		};
 
 		// Track whether the model API surfaced an error this turn. The PI SDK
 		// does NOT throw on model API errors (e.g. HTTP 413 from an over-long
@@ -917,6 +827,7 @@ export async function handleChatRoutes(
 					break;
 				}
 				case "tool_execution_start":
+					workspaceChangeMonitor?.noteToolStart?.();
 					logger.info(
 						{ toolName: event.toolName, toolCallId: event.toolCallId },
 						"tool call started: %s", event.toolName,
@@ -975,9 +886,24 @@ export async function handleChatRoutes(
 				token: state.turnId,
 				shouldStart: () => !state.cancelRequested,
 				isCancellationRequested: () => state.cancelRequested,
-				onStart: () => {
+				onStart: async () => {
+					// Refresh the baseline once this turn actually acquires the session slot,
+					// so messages written while queued (e.g. channel/scheduler/non-streaming)
+					// do not skew persistence checks or trace attribution.
+					try {
+						const freshBaseline = await readSessionBaselineAsync({
+							parseSessionFile,
+							parseSessionSummaryAsync,
+							sessionRevision,
+							sessionRevisionAsync,
+						}, targetSessionPath);
+						state.baselineMessageCount = freshBaseline.messageCount;
+						state.baselineSessionRevision = freshBaseline.revision;
+					} catch (err) {
+						logger.warn({ err, sessionId: state.sessionId, turnId: state.turnId }, "failed to refresh session baseline on turn start");
+					}
 					streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "running" });
-					const traceSkills = loadedSkillsForTrace(streamWorkspaceRoot);
+					const traceSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
 					streamRegistry.publishStreamEvent(state, {
 						type: "skill_loaded",
 						count: traceSkills.length,
@@ -1023,11 +949,18 @@ export async function handleChatRoutes(
 					} else if (!manualCompaction && outcome.type !== "completed") {
 						persistPendingUserTurn(state.sessionId);
 					}
+					// Parse the session file once and reuse the parsed messages for both
+					// persistence confirmation and trace sidecar attribution.
+					const needsParseAfterTurn = !manualCompaction || outcome.type === "completed";
+					const [parsedAfterTurn, revisionAfterTurn] = await Promise.all([
+						needsParseAfterTurn ? resolveParsedSession(targetSessionPath) : Promise.resolve(null),
+						resolveSessionRevision(targetSessionPath),
+					]);
 					const persistence = manualCompaction && outcome.type === "completed"
-						? confirmCompactionPersistence(parseSessionFile, sessionRevision, state, targetSessionPath, outcome.fullText)
+						? evaluateCompactionPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome.fullText)
 						: manualCompaction
-							? { persisted: false, finalSessionRevision: sessionRevision(targetSessionPath) }
-							: confirmTurnPersistence(parseSessionFile, sessionRevision, state, targetSessionPath, outcome);
+							? { persisted: false, finalSessionRevision: revisionAfterTurn }
+							: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome);
 					questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
 					permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
 					closeWorkspaceChangeMonitor();
@@ -1055,8 +988,10 @@ export async function handleChatRoutes(
 					// messages can distinguish a normal completion from an abort or error.
 					if (persistence.persisted && state.history.length > 0) {
 						try {
-							const persistedMessages = parseSessionFile(targetSessionPath)?.messages ?? [];
-							const assistantIndex = manualCompaction ? persistedMessages.length - 1 : state.baselineMessageCount + 1;
+							const persistedMessages = parsedAfterTurn?.messages ?? [];
+							const assistantIndex = manualCompaction
+								? persistedMessages.length - 1
+								: resolveTurnAssistantIndex(persistedMessages, state.baselineMessageCount);
 							const assistantMessage = persistedMessages[assistantIndex];
 							recordSessionTrace(dataDir, state.sessionId, {
 								assistantIndex,
@@ -1083,6 +1018,11 @@ export async function handleChatRoutes(
 						questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
 					} catch {
 						// Continue to the unique terminal event even if question cleanup fails.
+					}
+					try {
+						permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
+					} catch {
+						// Continue to the unique terminal event even if permission cleanup fails.
 					}
 					try {
 						closeWorkspaceChangeMonitor();

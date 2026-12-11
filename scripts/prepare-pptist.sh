@@ -3,8 +3,8 @@
 # embed patch. See web/public/pptist/SOURCE.md for source/license information.
 set -euo pipefail
 
-PPTIST_COMMIT="04e06cb397b7f146c6e3e4f62ccddc0b72c041d2"
-PPTIST_SHA256="f8e5bf9a08fff6b6c1950d19f15f26e282a263dc8da02257e335990b378ee6fd"
+PPTIST_COMMIT="f3b57809f553d80782357639e292a475fe71a9ca"
+PPTIST_SHA256="eeb08cd384b066e8f6fc2784bbf0ef00f6b270962150f9ba1417bae2302efd43"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_DIR="$REPO_ROOT/apps/inno-agent/web/public/pptist"
 TMP_DIR="$(mktemp -d)"
@@ -36,7 +36,7 @@ Rebuild: run scripts/prepare-pptist.sh from the Inno Agent repository.
 The upstream lockfile pins dependencies; the patch adds the host bridge,
 import completion/error signals, correlated full PPTX byte exports and embedded save shortcuts,
 fixed imported text boxes, immediate model updates, host-owned file actions,
-and the standalone export crop correction.
+and export fidelity fixes (crop range, physical slide dimensions, text inset/line-height/weight, preset shapes).
 SOURCE
 # Replace only after the entire rebuild succeeds.
 rm -rf "$DEST_DIR"

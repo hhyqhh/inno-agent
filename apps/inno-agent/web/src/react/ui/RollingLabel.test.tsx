@@ -1,0 +1,45 @@
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RollingLabel } from "./RollingLabel.js";
+
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
+
+describe("RollingLabel", () => {
+	it("preserves the active label across rapid back-and-forth updates and cleans up leaving text", () => {
+		vi.useFakeTimers();
+		const { container, rerender } = render(<RollingLabel label="高" />);
+		expect(container.querySelector(".inno-ui-rolling-label")?.getAttribute("title")).toBe("高");
+		expect(container.querySelector(".is-leaving")).toBeNull();
+		expect(container.querySelector(".is-entering")).toBeNull();
+
+		// Rapid scrub: 高 -> 最高 -> 高 -> 最高
+		rerender(<RollingLabel label="最高" />);
+		rerender(<RollingLabel label="高" />);
+		rerender(<RollingLabel label="最高" />);
+
+		const entering = container.querySelector(".inno-ui-rolling-label__item.is-entering");
+		const leaving = container.querySelector(".inno-ui-rolling-label__item.is-leaving");
+		expect(entering?.textContent).toBe("最高");
+		expect(leaving?.textContent).toBe("高");
+		expect(leaving?.getAttribute("aria-hidden")).toBe("true");
+
+		// Fallback timer cleans up the leaving item after the 220ms roll completes.
+		act(() => {
+			vi.advanceTimersByTime(260);
+		});
+		expect(container.querySelector(".is-leaving")).toBeNull();
+		expect(container.querySelector(".inno-ui-rolling-label__item")?.textContent).toBe("最高");
+
+		// Subsequent update rolls again and cleans up cleanly.
+		rerender(<RollingLabel label="中" />);
+		expect(container.querySelector(".is-leaving")?.textContent).toBe("最高");
+		act(() => {
+			vi.advanceTimersByTime(260);
+		});
+		expect(container.querySelector(".is-leaving")).toBeNull();
+		expect(container.querySelector(".inno-ui-rolling-label__item")?.textContent).toBe("中");
+	});
+});

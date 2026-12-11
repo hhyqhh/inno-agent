@@ -1,18 +1,66 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+
+// pi-ai@1.7+ StringEnum returns @earendil-works/pi-schema Schema<T> instead of TypeBox TUnsafe<T>,
+// which breaks TypeBox Static<> inference inside Type.Object(). Keep a TypeBox-typed helper.
+const StringEnum = <T extends readonly string[]>(
+	values: T,
+	options?: { description?: string; default?: T[number] },
+) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 import type { ChannelRegistry } from "../channels/channel.js";
-import { executeJob } from "./job-runner.js";
 import { validateCron } from "./cron-utils.js";
-import type { CheckInStore } from "../checkins/check-in-store.js";
+import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
+
+export interface ScheduledJobRunOutcome {
+	jobId: string;
+	success: boolean;
+	output?: string;
+	error?: string;
+	pushedToChannel?: string;
+	runId: string;
+}
+
+export type ScheduledJobExecutor = (
+	job: ScheduledJob,
+	jobStore: JobStore,
+	channelRegistry: ChannelRegistry,
+	trigger: "scheduled" | "manual" | "api",
+	checkInStore?: CheckInStorePort,
+	options?: { occurrenceId?: string },
+) => Promise<ScheduledJobRunOutcome>;
+
+export interface DeferredRunHooks {
+	cancelDeferredRun: (occurrenceId: string) => unknown;
+	cancelDeferredRunsForJob: (jobId: string) => number;
+	isDeferredExecuting: (occurrenceId: string) => boolean;
+}
+
+let registeredJobExecutor: ScheduledJobExecutor | null = null;
+let registeredDeferredHooks: DeferredRunHooks | null = null;
+
+/**
+ * Dependency-inversion hook registered by `job-runner.ts` at module load time,
+ * breaking the `inno-extension -> scheduler-tools -> job-runner -> pi-runner -> inno-extension` cycle.
+ */
+export function registerJobExecutor(executor: ScheduledJobExecutor): void {
+	registeredJobExecutor = executor;
+}
+
+/**
+ * Dependency-inversion hook registered by `deferred-runs.ts` at module load time,
+ * breaking the `scheduler-tools -> deferred-runs -> job-runner -> scheduler-tools` cycle.
+ */
+export function registerDeferredRunHooks(hooks: DeferredRunHooks): void {
+	registeredDeferredHooks = hooks;
+}
 
 /**
  * Create scheduler tools that allow the agent to manage scheduled jobs.
  * Works in both CLI and server contexts.
  */
-export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStore): ToolDefinition[] {
+export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStorePort): ToolDefinition[] {
 	const createJobTool = defineTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
@@ -57,7 +105,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				};
 			}
 			const defaultTarget = params.channel ? channelRegistry?.getDefaultTarget(params.channel) : undefined;
-			const job = jobStore.create({
+			const job = await jobStore.createAsync({
 				name: params.name,
 				cron: params.cron,
 				timezone: jobStore.defaultTimezone,
@@ -86,7 +134,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
 		parameters: Type.Object({}),
 		async execute() {
-			const jobs = jobStore.list();
+			const jobs = await jobStore.listAsync();
 			if (jobs.length === 0) {
 				return {
 					content: [{ type: "text" as const, text: "当前没有定时任务。" }],
@@ -130,12 +178,15 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					};
 				}
 			}
-			const updated = jobStore.update(id, patch);
+			const updated = await jobStore.mutate(id, () => patch);
 			if (!updated) {
 				return {
 					content: [{ type: "text" as const, text: `未找到任务 ${id}` }],
 					details: {} as Record<string, unknown>,
 				};
+			}
+			if (!updated.enabled || patch.cron !== undefined) {
+				registeredDeferredHooks?.cancelDeferredRunsForJob(id);
 			}
 			return {
 				content: [{ type: "text" as const, text: `任务 ${updated.name} (${updated.id}) 已更新。` }],
@@ -152,7 +203,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 			id: Type.String({ description: "要删除的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
-			const deleted = jobStore.delete(params.id);
+			const deleted = await jobStore.deleteAsync(params.id);
+			if (deleted) registeredDeferredHooks?.cancelDeferredRunsForJob(params.id);
 			return {
 				content: [{
 					type: "text" as const,
@@ -189,7 +241,49 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				};
 			}
 
-			const result = await executeJob(job, jobStore, channelRegistry, "manual", checkInStore);
+			if (!registeredJobExecutor) {
+				return {
+					content: [{
+						type: "text" as const,
+						text: "当前运行环境尚未初始化定时任务执行器，无法手动触发任务。",
+					}],
+					details: {},
+				};
+			}
+
+			const occurrenceId = isLearningJob(job) && checkInStore
+				? checkInStore.resolveOccurrence(job.id)?.occurrenceId
+				: undefined;
+			let claimed = false;
+			if (occurrenceId && checkInStore) {
+				registeredDeferredHooks?.cancelDeferredRun(occurrenceId);
+				if (registeredDeferredHooks?.isDeferredExecuting(occurrenceId) || !checkInStore.claimOccurrence(occurrenceId)) {
+					return {
+						content: [{
+							type: "text" as const,
+							text: `任务「${job.name}」的今日计划时段正在执行中，无需重复触发。`,
+						}],
+						details: { error: "slot_busy", jobId: job.id, occurrenceId } as Record<string, unknown>,
+					};
+				}
+				claimed = true;
+			}
+
+			let result: ScheduledJobRunOutcome;
+			try {
+				result = await registeredJobExecutor(
+					job,
+					jobStore,
+					channelRegistry,
+					"manual",
+					checkInStore,
+					occurrenceId ? { occurrenceId } : undefined,
+				);
+				if (claimed && !result.success) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+			} catch (err) {
+				if (claimed) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				throw err;
+			}
 			return {
 				content: [{
 					type: "text" as const,
@@ -197,7 +291,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 						? `任务「${job.name}」已执行完成。\nRun: ${result.runId}\n${result.pushedToChannel ? `已推送到: ${result.pushedToChannel}\n` : ""}\n输出：\n${result.output ?? ""}`
 						: `任务「${job.name}」执行失败。\nRun: ${result.runId}\n错误：${result.error}`,
 				}],
-				details: result,
+				details: { ...result } as Record<string, unknown>,
 			};
 		},
 	});

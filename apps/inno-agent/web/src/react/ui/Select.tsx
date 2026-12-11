@@ -1,7 +1,7 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Select = SelectPrimitive.Root;
 export const SelectGroup = SelectPrimitive.Group;
@@ -19,22 +19,29 @@ export const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trig
 				</SelectPrimitive.Icon>
 			</SelectPrimitive.Trigger>
 		);
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
-type SelectContentProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Content>;
+type SelectContentProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & {
+	/** Optional portal mount node (e.g. inside a native top-layer `<dialog>`). */
+	container?: HTMLElement | null;
+};
 
 export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Content>, SelectContentProps>(
-	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, ...props }, ref) {
+	function SelectContent({ className = "", children, collisionPadding = 8, position = "popper", sideOffset = 4, onCloseAutoFocus, container, ...props }, ref) {
 		return (
-			<SelectPrimitive.Portal>
+			<SelectPrimitive.Portal container={container}>
 				<SelectPrimitive.Content
 					ref={ref}
 					className={`inno-popover-surface inno-ui-select-content${className ? ` ${className}` : ""}`}
 					collisionPadding={collisionPadding}
 					position={position}
 					sideOffset={sideOffset}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				>
 					<SelectPrimitive.ScrollUpButton className="inno-ui-select-scroll-button">
@@ -62,7 +69,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
 				</SelectPrimitive.ItemIndicator>
 			</SelectPrimitive.Item>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 

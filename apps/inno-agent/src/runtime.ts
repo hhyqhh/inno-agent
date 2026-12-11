@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { prependLibreOfficeToPath } from "./office/engine-locator.js";
 
 export interface RuntimePaths {
 	codeDir: string;
@@ -20,11 +19,15 @@ export interface RuntimePaths {
 	webDistDir: string;
 }
 
+export const DEFAULT_SERVER_HOST = "127.0.0.1";
+
 export interface RuntimeCliOptions {
 	config?: string;
 	configDir?: string;
 	dataDir?: string;
+	eager?: boolean;
 	home?: string;
+	host?: string;
 	port?: number;
 	sandbox?: boolean;
 	skillsDir?: string;
@@ -90,6 +93,10 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
 			options.skillsDir = readValue(arg.startsWith("--skills-dir") ? "--skills-dir" : "--skills");
 		} else if (arg === "--workspace" || arg === "--workspace-dir" || arg.startsWith("--workspace=") || arg.startsWith("--workspace-dir=")) {
 			options.workspaceDir = readValue(arg.startsWith("--workspace-dir") ? "--workspace-dir" : "--workspace");
+		} else if (arg === "--host" || arg.startsWith("--host=")) {
+			const host = readValue("--host").trim();
+			if (!host) throw new Error(`Invalid host: ${arg}`);
+			options.host = host;
 		} else if (arg === "--port" || arg.startsWith("--port=")) {
 			const port = parsePort(readValue("--port"));
 			if (!port) throw new Error(`Invalid port: ${arg}`);
@@ -98,12 +105,48 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
 			options.sandbox = true;
 		} else if (arg === "--no-sandbox") {
 			options.sandbox = false;
+		} else if (arg === "--eager") {
+			options.eager = true;
+		} else if (arg === "--no-eager") {
+			options.eager = false;
 		} else {
 			rest.push(arg);
 		}
 	}
 
 	return { options, rest };
+}
+
+/**
+ * Resolve the HTTP bind address with precedence:
+ * `--host` CLI flag > `INNO_HOST` env var > `server.host` in `config.json` > `127.0.0.1`.
+ */
+export function resolveServerHost(
+	options?: Pick<RuntimeCliOptions, "host">,
+	configHost?: string,
+	env: NodeJS.ProcessEnv = process.env,
+): string {
+	const cliHost = options?.host?.trim();
+	if (cliHost) return cliHost;
+	const envHost = env.INNO_HOST?.trim();
+	if (envHost) return envHost;
+	const fileHost = configHost?.trim();
+	if (fileHost) return fileHost;
+	return DEFAULT_SERVER_HOST;
+}
+
+/**
+ * Resolve whether the HTTP server should bootstrap stores, channels, and the
+ * cron scheduler immediately on listen rather than lazily on the first `/api/*`
+ * request. CLI flags (`--eager` / `--no-eager`) override `INNO_EAGER_BOOT`.
+ */
+export function isEagerBootEnabled(
+	options?: Pick<RuntimeCliOptions, "eager">,
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	if (typeof options?.eager === "boolean") return options.eager;
+	const raw = env.INNO_EAGER_BOOT?.trim().toLowerCase();
+	return raw === "1" || raw === "true";
 }
 
 export function resolveRuntimePaths(options: RuntimeCliOptions = {}): RuntimePaths {
@@ -140,7 +183,18 @@ export function resolveRuntimePaths(options: RuntimeCliOptions = {}): RuntimePat
 	};
 }
 
-export async function applyRuntimeEnvironment(paths: RuntimePaths): Promise<void> {
+export interface ApplyRuntimeEnvironmentOptions {
+	/**
+	 * Optional async startup hook (e.g. prepending LibreOffice to PATH) injected
+	 * by entrypoints so `runtime.ts` stays free of reverse edges into `office/`.
+	 */
+	prepareEnvironment?: () => Promise<unknown>;
+}
+
+export async function applyRuntimeEnvironment(
+	paths: RuntimePaths,
+	options?: ApplyRuntimeEnvironmentOptions,
+): Promise<void> {
 	process.env.INNO_CONFIG_DIR = paths.configDir;
 	process.env.INNO_CONFIG_FILE = paths.configPath;
 	process.env.INNO_DATA_DIR = paths.dataDir;
@@ -149,7 +203,8 @@ export async function applyRuntimeEnvironment(paths: RuntimePaths): Promise<void
 	process.env.PI_CODING_AGENT_SESSION_DIR = paths.sessionDir;
 	// Redirect PI agent dir so pi-sandbox reads sandbox.json from configDir
 	process.env.PI_CODING_AGENT_DIR = paths.configDir;
-	// Await the shared lookup before any consumer snapshots PATH. A detached
-	// lookup raced the first document parse during startup.
-	await prependLibreOfficeToPath().catch(() => undefined);
+	// Await the injected environment hook before any consumer snapshots PATH.
+	if (options?.prepareEnvironment) {
+		await options.prepareEnvironment().catch(() => undefined);
+	}
 }

@@ -93,6 +93,15 @@ describe("streaming code block stability", () => {
 		expect(container.querySelector("[data-inno-code-body]")).toBe(body);
 	});
 
+	it("keeps the code body mounted when streaming transitions to static", async () => {
+		const { container, rerender } = render(<MarkdownArtifact content={PYTHON_REPLY} streaming />);
+		const body = container.querySelector("[data-inno-code-body]");
+
+		expect(body).not.toBeNull();
+		rerender(<MarkdownArtifact content={PYTHON_REPLY} streaming={false} />);
+		expect(container.querySelector("[data-inno-code-body]")).toBe(body);
+	});
+
 	it("keeps run code as a primary Python toolbar action", () => {
 		const { container, getByRole, queryByRole } = render(<MarkdownArtifact content={PYTHON_REPLY} />);
 		const runButton = getByRole("button", { name: "运行代码" });
@@ -100,5 +109,13 @@ describe("streaming code block stability", () => {
 		expect(runButton.closest('[data-streamdown="code-block-header"]')).not.toBeNull();
 		expect(queryByRole("menuitem", { name: "运行代码" })).toBeNull();
 		expect(container.querySelector('[data-streamdown="code-block-header"] button[aria-label="运行代码"]')).toBe(runButton);
+	});
+
+	it("marks the markdown root with the streaming class only while streaming", () => {
+		const { container, rerender } = render(<MarkdownArtifact content="正在输出内容" streaming />);
+		expect(container.querySelector(".inno-markdown.inno-markdown--streaming")).not.toBeNull();
+
+		rerender(<MarkdownArtifact content="正在输出内容" streaming={false} />);
+		expect(container.querySelector(".inno-markdown--streaming")).toBeNull();
 	});
 });

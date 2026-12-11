@@ -1,11 +1,10 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
-import type { WindowCloseBehavior, SmartCompactPreset } from "../../types/settings.js";
-import { SettingsSection, SettingsCard, SettingsRow } from "./primitives.js";
+import type { NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
 function ThemePicker() {
@@ -26,7 +25,7 @@ function ThemePicker() {
 						disabled={state.preference === "system"}
 						onClick={() => void themeStore.save(id)}
 					>
-						<span className="h-4 w-4 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
+						<span className="h-3.5 w-3.5 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
 						{t(`settings.themeOptions.${id}`)}
 					</Button>
 				);
@@ -38,11 +37,13 @@ function ThemePicker() {
 function FollowSystemToggle() {
 	const { t } = useTranslation();
 	const followsSystem = useStoreSnapshot(themeStore, () => themeStore.preference === "system");
-	return <Switch
-		checked={followsSystem}
-		aria-label={t("settings.followSystem")}
-		onChange={(enabled) => void themeStore.save(enabled ? "system" : themeStore.current)}
-	/>;
+	return (
+		<Switch
+			checked={followsSystem}
+			aria-label={t("settings.followSystem")}
+			onChange={(enabled) => void themeStore.save(enabled ? "system" : themeStore.current)}
+		/>
+	);
 }
 
 function LanguageSelect() {
@@ -52,8 +53,8 @@ function LanguageSelect() {
 			value={i18n.language}
 			onValueChange={(value) => setLocale(value as "zh-CN" | "en")}
 		>
-			<SelectTrigger className="text-xs" aria-label={t("settings.language")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.language")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
 				<SelectOption value="zh-CN" label={t("settings.languageOptions.zh-CN")} />
 				<SelectOption value="en" label={t("settings.languageOptions.en")} />
 			</SelectContent>
@@ -80,11 +81,95 @@ function CloseBehaviorSelect() {
 			disabled={!state.isReady || state.isSaving}
 			onValueChange={handleChange}
 		>
-			<SelectTrigger className="text-xs" aria-label={t("settings.closeBehavior.title")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.closeBehavior.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
 				<SelectOption value="ask" label={t("settings.closeBehavior.options.ask")} />
 				<SelectOption value="hide" label={t("settings.closeBehavior.options.hide")} />
 				<SelectOption value="quit" label={t("settings.closeBehavior.options.quit")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function NarrowWindowPanelModeSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		mode: settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
+		isSaving: settingsStore.isSavingNarrowWindowPanelMode,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "expand" && value !== "direct") return;
+		void settingsStore.saveNarrowWindowPanelMode(value as NarrowWindowPanelMode).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-44 text-xs" aria-label={t("settings.narrowWindowPanelMode.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="expand" label={t("settings.narrowWindowPanelMode.options.expand")} />
+				<SelectOption value="direct" label={t("settings.narrowWindowPanelMode.options.direct")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function UiScaleSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		scale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
+		isSaving: settingsStore.isSavingUiScale,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "comfortable" && value !== "compact") return;
+		void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.scale}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.uiScale.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="comfortable" label={t("settings.uiScale.options.comfortable")} />
+				<SelectOption value="compact" label={t("settings.uiScale.options.compact")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function TaskProcessDisplaySelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		mode: settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
+		isSaving: settingsStore.isSavingTaskProcessDisplay,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "summary" && value !== "expanded") return;
+		void settingsStore.saveTaskProcessDisplay(value as TaskProcessDisplay).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.taskProcessDisplay.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="summary" label={t("settings.taskProcessDisplay.options.summary")} />
+				<SelectOption value="expanded" label={t("settings.taskProcessDisplay.options.expanded")} />
 			</SelectContent>
 		</Select>
 	);
@@ -107,201 +192,65 @@ function MarkdownMathToggle() {
 	);
 }
 
-function ComputerUseToggle() {
-	const { t } = useTranslation();
-	const [changed, setChanged] = useState(false);
-	const state = useStoreSnapshot(settingsStore, () => ({
-		enabled: settingsStore.settings?.computerUse?.enabled === true,
-		isSaving: settingsStore.isSavingComputerUse,
-		isReady: settingsStore.settings !== null,
-	}));
-
-	function handleChange(enabled: boolean) {
-		settingsStore
-			.saveComputerUse(enabled)
-			.then(() => setChanged(true))
-			.catch(() => undefined);
-	}
-
-	return (
-		<div className="flex flex-col items-end gap-1">
-			<Switch
-				checked={state.enabled}
-				disabled={!state.isReady || state.isSaving}
-				aria-label={t("settings.computerUse.title")}
-				onChange={handleChange}
-			/>
-			{changed && (
-				<span className="text-[11px] text-[var(--inno-text-muted)]">
-					{t("settings.computerUse.restartHint")}
-				</span>
-			)}
-		</div>
-	);
-}
-
-function CodemodeToggle() {
-	const { t } = useTranslation();
-	const [changed, setChanged] = useState(false);
-	const state = useStoreSnapshot(settingsStore, () => ({
-		enabled: settingsStore.settings?.codemode?.enabled === true,
-		isSaving: settingsStore.isSavingCodemode,
-		isReady: settingsStore.settings !== null,
-	}));
-
-	function handleChange(enabled: boolean) {
-		settingsStore
-			.saveCodemode(enabled)
-			.then(() => setChanged(true))
-			.catch(() => undefined);
-	}
-
-	return (
-		<div className="flex flex-col items-end gap-1">
-			<Switch
-				checked={state.enabled}
-				disabled={!state.isReady || state.isSaving}
-				aria-label={t("settings.codemode.title")}
-				onChange={handleChange}
-			/>
-			{changed && (
-				<span className="text-[11px] text-[var(--inno-text-muted)]">
-					{t("settings.codemode.restartHint")}
-				</span>
-			)}
-		</div>
-	);
-}
-
-function SmartCompactToggle() {
-	const { t } = useTranslation();
-	const [changed, setChanged] = useState(false);
-	const state = useStoreSnapshot(settingsStore, () => ({
-		enabled: settingsStore.settings?.smartCompact?.enabled === true,
-		runtimeSupported: settingsStore.settings?.smartCompact?.runtimeSupported !== false,
-		isSaving: settingsStore.isSavingSmartCompact,
-		isReady: settingsStore.settings !== null,
-	}));
-
-	function handleChange(enabled: boolean) {
-		settingsStore
-			.saveSmartCompact({ enabled })
-			.then(() => setChanged(true))
-			.catch(() => undefined);
-	}
-
-	return (
-		<div className="flex max-w-64 flex-col items-end gap-1 text-right">
-			<Switch
-				checked={state.enabled}
-				disabled={!state.isReady || state.isSaving}
-				aria-label={t("settings.smartCompact.title")}
-				onChange={handleChange}
-			/>
-			{changed && <span className="text-[11px] text-[var(--inno-text-muted)]">{t("settings.smartCompact.restartHint")}</span>}
-			{!state.runtimeSupported && <span className="text-[11px] text-[var(--inno-text-muted)]">{t("settings.smartCompact.unsupported")}</span>}
-		</div>
-	);
-}
-
-const SMART_COMPACT_PRESET_IDS: SmartCompactPreset[] = ["150k", "300k", "500k"];
-
-function SmartCompactPresetSelect() {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		enabled: settingsStore.settings?.smartCompact?.enabled === true,
-		preset: settingsStore.settings?.smartCompact?.preset ?? "300k",
-		runtimeSupported: settingsStore.settings?.smartCompact?.runtimeSupported !== false,
-		settingsError: settingsStore.settings?.smartCompact?.settingsError === true,
-		isSaving: settingsStore.isSavingSmartCompact,
-		isReady: settingsStore.settings !== null,
-	}));
-
-	function handleChange(value: string) {
-		if (!SMART_COMPACT_PRESET_IDS.includes(value as SmartCompactPreset)) return;
-		void settingsStore.saveSmartCompact({ preset: value as SmartCompactPreset }).catch(() => undefined);
-	}
-
-	return (
-		<div className="flex max-w-72 flex-col items-end gap-1 text-right">
-			<select
-				aria-label={t("settings.smartCompact.thresholdTitle")}
-				className="max-w-full rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5 py-1.5 text-xs text-[var(--inno-text)] disabled:opacity-50"
-				value={state.preset}
-				disabled={!state.isReady || state.isSaving || !state.enabled || !state.runtimeSupported || state.settingsError}
-				onChange={(event) => handleChange(event.target.value)}
-			>
-				{state.preset === "custom" && <option value="custom" disabled>{t("settings.smartCompact.presets.custom")}</option>}
-				{SMART_COMPACT_PRESET_IDS.map((preset) => (
-					<option key={preset} value={preset}>{t(`settings.smartCompact.presets.${preset}`)}</option>
-				))}
-			</select>
-			{state.settingsError && <span className="text-[11px] text-[var(--inno-text-muted)]">{t("settings.smartCompact.settingsError")}</span>}
-		</div>
-	);
-}
-
 export function GeneralSettings() {
 	const { t } = useTranslation();
+	const isDesktopWindow = typeof window !== "undefined" && Boolean(window.innoDesktop);
 	return (
-		<>
-			<SettingsSection title={t("settings.tabs.general")} description={t("settings.sections.general.desc", "外观与语言偏好")}>
-			<SettingsCard className="space-y-4">
-				<SettingsRow
-					label={t("settings.theme")}
-					description={t("settings.sections.general.themeDesc", "选择界面配色主题")}
-					control={<ThemePicker />}
-				/>
-				<SettingsRow label={t("settings.followSystem")} description={t("settings.followSystemDesc")} control={<FollowSystemToggle />} />
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.language")}
-					description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
-					control={<LanguageSelect />}
-				/>
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.closeBehavior.title")}
-					description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}
-					control={<CloseBehaviorSelect />}
-				/>
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.markdownMath.title")}
-					description={t("settings.markdownMath.description")}
-					control={<MarkdownMathToggle />}
-				/>
-			</SettingsCard>
-			<SettingsCard className="space-y-4">
-				<SettingsRow
-					label={t("settings.smartCompact.title")}
-					description={t("settings.smartCompact.description")}
-					control={<SmartCompactToggle />}
-				/>
-				<SettingsRow
-					label={t("settings.smartCompact.thresholdTitle")}
-					description={t("settings.smartCompact.thresholdDescription")}
-					control={<SmartCompactPresetSelect />}
-				/>
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.computerUse.title")}
-					description={t("settings.computerUse.description")}
-					control={<ComputerUseToggle />}
-				/>
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.codemode.title")}
-					description={t("settings.codemode.description")}
-					control={<CodemodeToggle />}
-				/>
-			</SettingsCard>
-			</SettingsSection>
-		</>
+		<SettingsSection
+			title={t("settings.tabs.general")}
+			description={t("settings.sections.general.desc", "外观、语言与应用基础偏好")}
+		>
+			<SettingsGroup title={t("settings.groups.appearance", "外观与语言")}>
+				<SettingsCard divided>
+					<SettingsRow
+						label={t("settings.theme")}
+						description={t("settings.sections.general.themeDesc", "选择界面配色主题")}
+						control={<ThemePicker />}
+					/>
+					<SettingsRow
+						label={t("settings.followSystem")}
+						description={t("settings.followSystemDesc")}
+						control={<FollowSystemToggle />}
+					/>
+					<SettingsRow
+						label={t("settings.language")}
+						description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
+						control={<LanguageSelect />}
+					/>
+					<SettingsRow
+						label={t("settings.uiScale.title")}
+						description={t("settings.sections.general.uiScaleDesc", "调整页面使用的基础字号和元素尺寸")}
+						control={<UiScaleSelect />}
+					/>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.groups.appAndFormatting", "应用与排版")}>
+				<SettingsCard divided>
+					<SettingsRow
+						label={t("settings.taskProcessDisplay.title")}
+						description={t("settings.sections.general.taskProcessDisplayDesc", "选择对话中展示的任务执行信息")}
+						control={<TaskProcessDisplaySelect />}
+					/>
+					<SettingsRow
+						label={t("settings.closeBehavior.title")}
+						description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}
+						control={<CloseBehaviorSelect />}
+					/>
+					{isDesktopWindow ? (
+						<SettingsRow
+							label={t("settings.narrowWindowPanelMode.title")}
+							description={t("settings.sections.general.narrowWindowPanelModeDesc", "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。")}
+							control={<NarrowWindowPanelModeSelect />}
+						/>
+					) : null}
+					<SettingsRow
+						label={t("settings.markdownMath.title")}
+						description={t("settings.markdownMath.description")}
+						control={<MarkdownMathToggle />}
+					/>
+				</SettingsCard>
+			</SettingsGroup>
+		</SettingsSection>
 	);
 }

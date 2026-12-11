@@ -3,7 +3,7 @@
 > An open-source **personal learning agent** with layered memory, a proactive scheduler, multi-channel messaging, and a workspace-scoped Practice Lab — built on the [Pi coding-agent SDK](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) **without modifying its kernel**.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20.6.0-brightgreen.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](https://nodejs.org)
 [![Release](https://img.shields.io/github/v/release/hhyqhh/inno-agent.svg)](https://github.com/hhyqhh/inno-agent/releases)
 [![Website](https://img.shields.io/badge/Website-Inno%20Agent-ff6b35.svg)](https://hhyqhh.github.io/inno-agent-website/)
 
@@ -58,7 +58,7 @@ These constraints keep the memory layers, scheduler, and channels simple enough 
 - ✏️ **Conversation branch editing** — edit a previously sent plain-text Web message and regenerate from that point without keeping the abandoned branch in the active model context.
 - 🔌 **Pluggable providers** — any `openai-completions` or `anthropic-messages` endpoint (Anthropic, OpenAI, DeepSeek, Ollama, local models); switch models live in the UI.
 - 📚 **Literature review (optional)** — multi-source paper search, open-access PDFs, citation tracking, and grounded PDF Q&A with page-level citations. Uses your configured chat model plus a remote OpenAI-compatible embeddings service; no Ollama dependency. See [the setup guide](./docs/LITERATURE_REVIEW.md) (中文).
-- 🌍 **i18n & themes** — Chinese/English UI, four themes.
+- 🌍 **i18n & themes** — Chinese/English UI, light and dark themes.
 - 🎬 **Session replay showcase** — export any real session (button or CLI) and replay it in a standalone site built from the real product UI, with streaming messages, workspace/notebook/profile panels, and generated artifacts.
 - 🛡️ **Optional OS-level sandbox** — gate bash/file operations via [pi-sandbox](https://github.com/carderne/pi-sandbox); optional subagents via `pi-subagents`.
 - 🖥️ **Computer use (desktop)** — the desktop app can observe and control the local screen (accessibility-tree-first) via [`pi-computer-use`](https://github.com/injaneity/pi-computer-use); off by default on server deployments. See [Computer Use](#computer-use).
@@ -114,7 +114,7 @@ npm run dev:server & npm run web:dev
 
 ## Configuration
 
-Optional per-model reasoning effort is described in [Reasoning effort](docs/reasoning-effort.md).
+Optional per-model reasoning effort is described in [Reasoning effort](./docs/features/reasoning-effort.md).
 
 `runtime/config/config.json` (template: [`config.example.json`](./config.example.json)):
 
@@ -157,7 +157,7 @@ Both CLI and server resolve paths through `apps/inno-agent/src/runtime.ts`. Prec
 
 ### Permissions & Sandbox
 
-Two independent guardrails control what the agent's tools can do. The **permission layer** (pi-permission-system, on by default) gates tool calls with allow/ask/deny rules — `ask` pops an approval card in the web UI (allow once / allow for session / deny). Three policy modes — `default` (asks on non-allowlisted bash), `auto` (approves bash), `yolo` (approves everything) — switchable from the shield button in the composer toolbar, persisted as `plugins.permissionSystem.mode`, effective immediately without restart. A hard-deny floor (destructive commands, `~/.ssh/*`, `*.env`, …) applies in every mode. The **sandbox layer** (pi-sandbox, opt-in via `--sandbox`) enforces filesystem/network limits at the OS level (sandbox-exec on macOS, bubblewrap on Linux) — a permission approval never overrides it. Full details and configuration: [docs/PERMISSIONS_AND_SANDBOX.md](./docs/PERMISSIONS_AND_SANDBOX.md).
+Two independent guardrails control what the agent's tools can do. The **permission layer** (pi-permission-system, on by default) gates tool calls with allow/ask/deny rules — `ask` pops an approval card in the web UI (allow once / allow for session / deny). Three policy modes — `default` (asks on non-allowlisted bash), `auto` (approves bash), `yolo` (approves everything) — switchable from the shield button in the composer toolbar, persisted as `plugins.permissionSystem.mode`, effective immediately without restart. A hard-deny floor (destructive commands, `~/.ssh/*`, `*.env`, …) applies in every mode. The **sandbox layer** (pi-sandbox, opt-in via `--sandbox`) enforces filesystem/network limits at the OS level (sandbox-exec on macOS, bubblewrap on Linux) — a permission approval never overrides it. Full details and configuration: [docs/features/permissions-and-sandbox.md](./docs/features/permissions-and-sandbox.md).
 
 ### Computer Use
 
@@ -187,7 +187,7 @@ Enable **Settings → Integrations → Literature Search & Paper Reading** to re
 
 ### Content Hub
 
-The skill library and Simple Mode presets are fetched from a remote **content hub** — by default the public GitHub repo [`Chloris-Blaxk/inno-agent-hub`](https://github.com/Chloris-Blaxk/inno-agent-hub). Point `contentHub` in `config.json` (or **Settings → Content Hub**) at a private GitHub repo (`"type": "github"`) or a self-hosted bundle service (`"type": "bundle"`) — a zero-dependency bundle server lives in [`scripts/content-hub-server/`](./scripts/content-hub-server/). Presets are cached locally; bundled templates serve as an offline fallback.
+The skill library and Simple Mode presets are fetched from a remote **content hub** — by default the public GitHub repo [`Chloris-Blaxk/inno-agent-hub`](https://github.com/Chloris-Blaxk/inno-agent-hub). Point `contentHub` in `config.json` (or **Settings → Integrations → Content Hub**) at a private GitHub repo (`"type": "github"`) or a self-hosted bundle service (`"type": "bundle"`) — a zero-dependency bundle server lives in [`scripts/content-hub-server/`](./scripts/content-hub-server/). Presets are cached locally; bundled templates serve as an offline fallback.
 
 ## Architecture
 
@@ -205,7 +205,7 @@ Agent Runtime        Pi AgentSession · registered tools · inno extension
 Layered Memory       L1 learner profile · L2 native wiki · L3 session records
 ```
 
-- **Agent core** — `@earendil-works/pi-coding-agent` provides the loop. [`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) registers providers and tools (L1/L2/L3, scheduler, practice lab, documents, OCR) and a `before_agent_start` hook that injects the L1 context pack and threshold-gated L3 recall into the system prompt.
+- **Agent core** — `@earendil-works/pi-coding-agent` provides the loop. [`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) registers providers and tools (L1/L2/L3, scheduler, practice lab, documents, OCR, Office engine, skill generator, and optional literature review) and a `before_agent_start` hook that injects the L1 context pack and threshold-gated L3 recall into the system prompt.
 - **Memory** — L1 (`src/memory/learner/`): evidence-driven profile + event log. L2 (`src/memory/l2/`): structured wiki with graph, summarizer, ingestion, and hybrid retrieval; exposed via agent tools and `/api/wiki/*`. L3 (`src/memory/l3/`): a SQLite FTS5 index layered over Pi session JSONL files.
 - **Scheduler** (`src/scheduler/`) — cron jobs persisted to `jobs.json` + `runs.jsonl`.
 - **Channels** (`src/channels/`) — `ChannelRegistry` with Feishu, WeChat (iLink / bridge), and QQ (bridge).
@@ -238,7 +238,7 @@ INNO_PORT=3000 \
 npm run server
 ```
 
-A [`Dockerfile`](./Dockerfile) and [`docker-compose.yml`](./docker-compose.yml) are provided as starting points; see [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md) for the full dependency reference. Desktop packaging notes are in [`ELECTRON_BUILD.md`](./ELECTRON_BUILD.md).
+A [`Dockerfile`](./Dockerfile) and [`docker-compose.yml`](./docker-compose.yml) are provided as starting points; see [`docs/deployment/system-dependencies.md`](./docs/deployment/system-dependencies.md) for the full dependency reference. Desktop packaging notes are in [`docs/deployment/electron-and-mac-release.md`](./docs/deployment/electron-and-mac-release.md).
 
 ## Showcase — Session Replay Site
 
@@ -258,13 +258,14 @@ Exported cases land in `runtime/data/showcase-exports/cases/` with automatic pat
 
 ## Use Cases & Docs
 
-- [Skill Tutorial — Building a Workspace Agent](./docs/use-cases/skill-tutorial.md) — use `agent.md` and `.skills/` to build a custom learning agent scoped to a workspace.
+- [Documentation Center](./docs/README.md) — full architecture, feature specs, and deployment docs index (中文).
+- [Skill Tutorial — Building a Workspace Agent](./docs/guides/skill-tutorial.md) — use `agent.md` and `.skills/` to build a custom learning agent scoped to a workspace.
 - [QUICKSTART.md](./QUICKSTART.md) — 5-minute setup guide (中文).
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md) — backend API route table (中文).
 
 ## Contributing
 
-Issues and PRs are welcome. Before opening a PR, run `npm run build` locally — the TypeScript build doubles as the sanity check (no lint/test runner is wired up yet). Keep changes focused, match the existing code style, and update docs when behavior changes.
+Issues and PRs are welcome. Before opening a PR, run `npm run build` and `npm test` locally. Keep changes focused, match the existing code style, and update docs when behavior changes.
 
 ## Community
 
@@ -280,7 +281,7 @@ Join the WeChat user group to ask questions, share use cases, and follow updates
 
 ### Third-party licenses
 
-The preview-side WYSIWYG document editors include an **AGPL-3.0** component: [PPTist](https://github.com/pipipi-pikachu/PPTist) (pptx editing, vendored build staged by `scripts/prepare-pptist.sh`). Distributed builds of the web UI therefore carry AGPL obligations for that component; its source and our modifications are available in this repository (the pinned upstream commit plus `scripts/patches/pptist-embed.patch`). The xlsx editor ([Univer](https://github.com/dream-num/univer)) is Apache-2.0.
+The preview-side WYSIWYG document editors include an **AGPL-3.0** component: [PPTist](https://github.com/pipipi-pikachu/PPTist) (pptx editing, vendored build staged by `scripts/prepare-pptist.sh`). Distributed builds of the web UI therefore carry AGPL obligations for that component; its source and our modifications are available in this repository (the pinned upstream commit plus `scripts/patches/pptist-embed.patch`). The xlsx editor ([IronCalc](https://github.com/ironcalc/IronCalc), `@ironcalc/wasm-xlsx`) is dual-licensed **MIT OR Apache-2.0**, and the docx editor ([EigenPal DOCX Editor](https://www.docx-editor.dev/), `@docx-editor.dev/*`) is **Apache-2.0**.
 
 ## Citation
 

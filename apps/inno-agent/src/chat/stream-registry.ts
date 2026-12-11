@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
-import type { ChatAttachments } from "../server/attachments.js";
+import type { ChatAttachments } from "../shared/attachments.js";
 
 export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 
@@ -253,10 +253,11 @@ function reduceStreamState(state: SessionStreamState, event: ChatStreamEvent): v
 export class StreamRegistry {
 	private readonly streamsByTurn = new Map<string, SessionStreamState>();
 	private readonly latestTurnBySession = new Map<string, string>();
+	/** Non-chat streaming runs (e.g. manual job SSE runs) holding a session. */
+	private readonly externalSessionRuns = new Map<string, string>();
 
 	createTurn(input: CreateTurnInput): SessionStreamState {
-		const existing = this.getLatest(input.sessionId);
-		if (existing && ACTIVE_STATUSES.has(existing.status)) throw new Error("active_turn_exists");
+		if (this.hasActiveSessionWork(input.sessionId)) throw new Error("active_turn_exists");
 		const now = new Date().toISOString();
 		const state: SessionStreamState = {
 			...input,
@@ -289,11 +290,45 @@ export class StreamRegistry {
 		return state && ACTIVE_STATUSES.has(state.status) ? state : undefined;
 	}
 
+	/** True when either a chat stream turn or a manual job stream is active for this session. */
+	hasActiveSessionWork(sessionId: string): boolean {
+		return Boolean(this.getActiveForSession(sessionId)) || this.externalSessionRuns.has(sessionId);
+	}
+
+	/** Reserve a session for an external streaming run (e.g. POST /api/jobs/:id/run/stream). */
+	acquireSessionRun(sessionId: string, runId: string): boolean {
+		if (this.hasActiveSessionWork(sessionId)) return false;
+		this.externalSessionRuns.set(sessionId, runId);
+		return true;
+	}
+
+	releaseSessionRun(sessionId: string, runId: string): void {
+		if (this.externalSessionRuns.get(sessionId) === runId) {
+			this.externalSessionRuns.delete(sessionId);
+		}
+	}
+
 	getActiveForWorkspace(workspaceId: string): SessionStreamState | undefined {
 		for (const state of this.streamsByTurn.values()) {
 			if (state.workspaceId === workspaceId && ACTIVE_STATUSES.has(state.status)) return state;
 		}
 		return undefined;
+	}
+
+	listActive(): SessionStreamState[] {
+		const active: SessionStreamState[] = [];
+		for (const state of this.streamsByTurn.values()) {
+			if (ACTIVE_STATUSES.has(state.status)) active.push(state);
+		}
+		return active.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
+	listCompleted(): Array<{ sessionId: string; turnId: string }> {
+		const completed = [];
+		for (const [sessionId, turnId] of this.latestTurnBySession) {
+			if (this.streamsByTurn.get(turnId)?.status === "completed") completed.push({ sessionId, turnId });
+		}
+		return completed;
 	}
 
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
@@ -324,6 +359,7 @@ export class StreamRegistry {
 			event: compacted,
 		};
 		state.history.push(envelope);
+		trimStreamHistory(state);
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		return envelope;
 	}
@@ -362,7 +398,26 @@ export class StreamRegistry {
 		state.history.push(envelope);
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		state.subscribers.clear();
+		this.scheduleExpiredTurnCleanup();
 		return envelope;
+	}
+
+	private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+
+	private scheduleExpiredTurnCleanup(ttlMs = 300_000): void {
+		if (this.cleanupTimer) return;
+		this.cleanupTimer = setTimeout(() => {
+			this.cleanupTimer = null;
+			this.cleanupExpiredTurns(Date.now(), ttlMs);
+			// Re-arm if any non-active turns are still within their TTL window.
+			for (const state of this.streamsByTurn.values()) {
+				if (!ACTIVE_STATUSES.has(state.status)) {
+					this.scheduleExpiredTurnCleanup(ttlMs);
+					break;
+				}
+			}
+		}, ttlMs);
+		this.cleanupTimer.unref();
 	}
 
 	subscribe(state: SessionStreamState, after: number, subscriber: (event: StreamEventEnvelope) => void): () => void {
@@ -414,3 +469,71 @@ export class StreamRegistry {
 }
 
 export const streamRegistry = new StreamRegistry();
+
+/**
+ * Locate the final assistant message belonging to the turn that started after
+ * `baselineMessageCount`. When auto-retry emits an errored assistant message
+ * followed by a successful retry, this targets the final assistant entry
+ * instead of hardcoding `baselineMessageCount + 1`.
+ */
+export function resolveTurnAssistantIndex(
+	messages: ReadonlyArray<{ role: string }>,
+	baselineMessageCount: number,
+): number {
+	const safeBaseline = Math.max(0, baselineMessageCount);
+	let lastUserIdx = -1;
+	for (let i = safeBaseline; i < messages.length; i++) {
+		if (messages[i].role === "user") lastUserIdx = i;
+	}
+	const searchStart = lastUserIdx >= 0 ? lastUserIdx + 1 : safeBaseline;
+	for (let i = messages.length - 1; i >= searchStart; i--) {
+		if (messages[i].role === "assistant") return i;
+	}
+	return safeBaseline + 1;
+}
+
+const MAX_STREAM_HISTORY_EVENTS = 8_000;
+// Keep a raw tail window unmerged so recent reconnect cursors (`after`) never
+// land inside a coalesced delta block and replay already-applied text.
+const PRESERVE_RAW_TAIL_EVENTS = 1_000;
+const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
+	text_delta: "delta",
+	thinking_delta: "delta",
+};
+
+/**
+ * Keep per-turn event history bounded on very long streaming turns by
+ * coalescing runs of consecutive same-contentIndex text/thinking deltas in the
+ * older prefix (leaving a raw tail intact for `after` replay cursors) and
+ * trimming oldest entries if needed.
+ */
+function trimStreamHistory(state: SessionStreamState): void {
+	if (state.history.length <= MAX_STREAM_HISTORY_EVENTS) return;
+	const splitAt = Math.max(0, state.history.length - PRESERVE_RAW_TAIL_EVENTS);
+	const compacted: StreamEventEnvelope[] = [];
+	for (let i = 0; i < splitAt; i++) {
+		const item = state.history[i];
+		const field = MERGEABLE_DELTA_FIELDS[item.event.type];
+		const prev = compacted[compacted.length - 1];
+		if (
+			field && prev && prev.event.type === item.event.type
+			&& prev.event.contentIndex === item.event.contentIndex
+			&& typeof prev.event[field] === "string"
+			&& typeof item.event[field] === "string"
+		) {
+			prev.eventId = item.eventId;
+			prev.occurredAt = item.occurredAt;
+			prev.event = { ...prev.event, [field]: (prev.event[field] as string) + (item.event[field] as string) };
+			continue;
+		}
+		compacted.push(item);
+	}
+	for (let i = splitAt; i < state.history.length; i++) {
+		compacted.push(state.history[i]);
+	}
+	if (compacted.length > MAX_STREAM_HISTORY_EVENTS) {
+		state.history = compacted.slice(-MAX_STREAM_HISTORY_EVENTS);
+	} else {
+		state.history = compacted;
+	}
+}

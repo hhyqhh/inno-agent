@@ -4,32 +4,40 @@ import { Separator } from "./Separator.js";
 export interface ResizePoint { clientX: number; clientY: number }
 
 interface ResizeHandleProps {
+	axis?: "x" | "y";
 	value: number;
 	min: number;
-	max: number;
+	max: number | (() => number);
 	onValueChange: (value: number) => void;
+	onValueCommit?: (value: number) => void;
 	onResizeStart?: () => void;
 	onResizeEnd?: (point: ResizePoint | null) => void;
 	"aria-label": string;
 	"aria-controls"?: string;
 }
 
-/** Right-edge column splitter with pointer capture, keyboard sizing and cancel. */
+const resolveMax = (max: number | (() => number)) => (typeof max === "function" ? max() : max);
+
+/** Edge splitter with pointer capture, keyboard sizing and cancel. */
 export function ResizeHandle(props: ResizeHandleProps) {
+	const axis = props.axis ?? "x";
 	const current = useRef(props);
 	current.current = props;
-	const start = useRef<{ pointerId: number; clientX: number; value: number; element: HTMLElement } | null>(null);
+	const start = useRef<{ pointerId: number; coordinate: number; value: number; lastValue: number; element: HTMLElement } | null>(null);
 	const [resizing, setResizing] = useState(false);
-	const clamp = (value: number) => Math.max(current.current.min, Math.min(current.current.max, Math.round(value)));
+	const clamp = (value: number) => Math.max(current.current.min, Math.min(resolveMax(current.current.max), Math.round(value)));
 
 	useEffect(() => {
 		if (!resizing) return;
 		let frame = 0;
-		let latestClientX = 0;
-		const applyMove = (clientX: number) => {
+		let latestCoordinate = 0;
+		const coordinate = (point: ResizePoint) => axis === "y" ? point.clientY : point.clientX;
+		const applyMove = (position: number) => {
 			frame = 0;
 			if (!start.current) return;
-			current.current.onValueChange(clamp(start.current.value + clientX - start.current.clientX));
+			const value = clamp(start.current.value + position - start.current.coordinate);
+			start.current.lastValue = value;
+			current.current.onValueChange(value);
 		};
 		const move = (event: PointerEvent) => {
 			if (!start.current || event.pointerId !== start.current.pointerId) return;
@@ -37,8 +45,15 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			// Pointer events arrive at the input device's rate, faster than frames;
 			// one layout update per frame keeps the drag from stacking whole-app
 			// renders on every event.
-			latestClientX = event.clientX;
-			if (frame === 0) frame = requestAnimationFrame(() => applyMove(latestClientX));
+			latestCoordinate = coordinate(event);
+			if (frame === 0) frame = requestAnimationFrame(() => applyMove(latestCoordinate));
+		};
+		const flushPendingMove = () => {
+			if (frame !== 0) {
+				cancelAnimationFrame(frame);
+				frame = 0;
+				applyMove(latestCoordinate);
+			}
 		};
 		const finish = (cancel: boolean, point: ResizePoint | null) => {
 			if (frame !== 0) {
@@ -50,6 +65,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			start.current = null;
 			if (initial.element.hasPointerCapture?.(initial.pointerId)) initial.element.releasePointerCapture(initial.pointerId);
 			if (cancel) current.current.onValueChange(initial.value);
+			else if (initial.lastValue !== initial.value) current.current.onValueCommit?.(initial.lastValue);
 			setResizing(false);
 			current.current.onResizeEnd?.(point);
 		};
@@ -59,31 +75,45 @@ export function ResizeHandle(props: ResizeHandleProps) {
 					cancelAnimationFrame(frame);
 					frame = 0;
 				}
-				applyMove(event.clientX);
+				applyMove(coordinate(event));
 				finish(false, event);
 			}
 		};
 		const cancel = (event: PointerEvent) => {
 			if (event.pointerId === start.current?.pointerId) finish(true, event);
 		};
-		const blur = () => finish(true, null);
+		// Chromium/Electron can drop pointer capture mid-drag while the button is
+		// still pressed, or deliver lostpointercapture without a preceding pointerup
+		// when releasing across regions. Keep dragging while pressed, and commit the
+		// latest dragged width instead of rolling back once released.
+		const lostCapture = (event: PointerEvent) => {
+			if (event.pointerId !== start.current?.pointerId) return;
+			if (event.buttons !== 0) return;
+			flushPendingMove();
+			finish(false, event);
+		};
+		const blur = () => {
+			flushPendingMove();
+			finish(false, null);
+		};
 		const key = (event: KeyboardEvent) => {
 			if (event.key === "Escape") { event.preventDefault(); finish(true, null); }
 		};
-		document.body.classList.add("inno-ui-resizing-columns");
+		const bodyClass = axis === "y" ? "inno-ui-resizing-rows" : "inno-ui-resizing-columns";
+		document.body.classList.add(bodyClass);
 		window.addEventListener("pointermove", move);
 		window.addEventListener("pointerup", up);
 		window.addEventListener("pointercancel", cancel);
-		window.addEventListener("lostpointercapture", cancel);
+		window.addEventListener("lostpointercapture", lostCapture);
 		window.addEventListener("blur", blur);
 		window.addEventListener("keydown", key);
 		return () => {
 			if (frame !== 0) cancelAnimationFrame(frame);
-			document.body.classList.remove("inno-ui-resizing-columns");
+			document.body.classList.remove(bodyClass);
 			window.removeEventListener("pointermove", move);
 			window.removeEventListener("pointerup", up);
 			window.removeEventListener("pointercancel", cancel);
-			window.removeEventListener("lostpointercapture", cancel);
+			window.removeEventListener("lostpointercapture", lostCapture);
 			window.removeEventListener("blur", blur);
 			window.removeEventListener("keydown", key);
 			if (start.current) {
@@ -92,37 +122,45 @@ export function ResizeHandle(props: ResizeHandleProps) {
 				current.current.onResizeEnd?.(null);
 			}
 		};
-	}, [resizing]);
+	}, [axis, resizing]);
 
 	return (
 		<Separator
 			decorative={false}
-			orientation="vertical"
+			orientation={axis === "y" ? "horizontal" : "vertical"}
 			tabIndex={0}
 			className="inno-ui-resize-handle"
 			aria-label={props["aria-label"]}
 			aria-controls={props["aria-controls"]}
 			aria-valuemin={props.min}
-			aria-valuemax={props.max}
+			aria-valuemax={resolveMax(props.max)}
 			aria-valuenow={props.value}
 			data-resizing={resizing || undefined}
 			onPointerDown={(event) => {
 				if (event.button !== 0 || start.current) return;
 				event.preventDefault();
 				event.currentTarget.focus();
-				start.current = { pointerId: event.pointerId, clientX: event.clientX, value: props.value, element: event.currentTarget };
+				start.current = {
+					pointerId: event.pointerId,
+					coordinate: axis === "y" ? event.clientY : event.clientX,
+					value: props.value,
+					lastValue: props.value,
+					element: event.currentTarget,
+				};
 				event.currentTarget.setPointerCapture?.(event.pointerId);
 				props.onResizeStart?.();
 				setResizing(true);
 			}}
 			onKeyDown={(event) => {
 				const step = event.shiftKey ? 32 : 8;
-				const next = event.key === "ArrowLeft" ? props.value - step
-					: event.key === "ArrowRight" ? props.value + step
-						: event.key === "Home" ? props.min : event.key === "End" ? props.max : null;
+				const next = event.key === (axis === "y" ? "ArrowUp" : "ArrowLeft") ? props.value - step
+					: event.key === (axis === "y" ? "ArrowDown" : "ArrowRight") ? props.value + step
+						: event.key === "Home" ? props.min : event.key === "End" ? resolveMax(props.max) : null;
 				if (next === null) return;
 				event.preventDefault();
-				props.onValueChange(clamp(next));
+				const value = clamp(next);
+				props.onValueChange(value);
+				if (value !== props.value) props.onValueCommit?.(value);
 			}}
 		/>
 	);

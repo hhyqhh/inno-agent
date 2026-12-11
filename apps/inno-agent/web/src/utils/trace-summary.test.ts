@@ -5,7 +5,6 @@ import {
 	compressObject,
 	foldTraceFlow,
 	formatCompactDuration,
-	isFoldableTraceStep,
 	summarizeTraceRun,
 } from "./trace-summary.js";
 
@@ -84,38 +83,68 @@ describe("compressObject", () => {
 });
 
 describe("foldTraceFlow", () => {
-	const isText = (step: ChatTraceStep) => step.kind === "progress" || step.kind === "answer";
 	const flow = (steps: ChatTraceStep[]) => steps.map((step, index) => ({ step, index }));
-	const shape = (items: ReturnType<typeof foldTraceFlow>) => items.map((item) => item.type === "run" ? `run${item.members.length}` : "step");
+	const shape = (items: ReturnType<typeof foldTraceFlow>) =>
+		items.map((item) => item.type === "run" ? `run${item.members.length}:${item.isLiveTail ? "live" : "closed"}` : "step");
 
 	it("never merges a single step", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash")]), true, isText))).toEqual(["step"]);
+		expect(shape(foldTraceFlow(flow([tool("bash")]), true))).toEqual(["step"]);
 	});
 
-	it("folds every run of two or more once the turn is finished", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash"), tool("bash")]), true, isText)))
-			.toEqual(["run2", "step", "run3"]);
+	it("folds every run of two or more as closed once the turn is finished", () => {
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash"), tool("bash")]), false)))
+			.toEqual(["run2:closed", "step", "run3:closed"]);
 	});
 
-	it("keeps the trailing run open while streaming, folding earlier runs once prose follows", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash")]), false, isText)))
-			.toEqual(["run2", "step", "step", "step"]);
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read")]), false, isText))).toEqual(["step", "step"]);
-	});
-
-	it("leaves open steps and question steps as their own rows", () => {
+	it("keeps the trailing group live between active steps and closes it when another row follows", () => {
 		const running = tool("bash", undefined, { status: "running" });
+		expect(shape(foldTraceFlow(flow([thinking, running, prose, tool("read"), thinking]), true)))
+			.toEqual(["run2:closed", "step", "run2:live"]);
+		expect(shape(foldTraceFlow(flow([thinking, tool("read")]), true))).toEqual(["run2:live"]);
+		expect(shape(foldTraceFlow(flow([thinking, tool("read")]), true, true))).toEqual(["run2:closed"]);
+	});
+
+	it("groups learning assessments and record writes across thinking while keeping the question separate", () => {
+		const assess = tool("assess_learning_prerequisites", undefined, { status: "running" });
+		const record = tool("record_learning_evidence");
 		const ask = tool("ask_user_question", undefined, { questionId: "q1" });
-		expect(isFoldableTraceStep(running)).toBe(false);
-		expect(isFoldableTraceStep(ask)).toBe(false);
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), ask, tool("bash"), tool("read"), running]), true, isText)))
-			.toEqual(["run2", "step", "run2", "step"]);
+		expect(shape(foldTraceFlow(flow([thinking, ask, thinking, assess, thinking, record]), true)))
+			.toEqual(["step", "step", "run4:live"]);
+		expect(summarizeTraceRun([record, thinking], t).text).toBe("记录学习进展");
+	});
+
+	it("keeps Office engine checks, document rendering and practice creation in a consecutive work group", () => {
+		const steps = [
+			thinking,
+			tool("office_engine_status"),
+			tool("office_create_document"),
+			tool("office_render_document"),
+			thinking,
+			tool("create_practice_lab"),
+		];
+		expect(shape(foldTraceFlow(flow(steps), true))).toEqual(["run6:live"]);
+		expect(shape(foldTraceFlow(flow([...steps, prose]), true))).toEqual(["run6:closed", "step"]);
+	});
+
+	it.each([
+		{ ...thinking, kind: "skill" as const, skillState: "loaded" as const },
+		tool("custom_tool"),
+		tool("subagent"),
+		tool("mcp__service__invoke"),
+		tool("ask_user_question", undefined, { questionId: "q1" }),
+		tool("bash", undefined, { status: "waiting" }),
+		tool("bash", undefined, { id: "permission:approved", status: "running" }),
+		tool("bash", undefined, { status: "error" }),
+	])("keeps $kind $toolName $status standalone and closes the preceding group", (boundary) => {
+		const steps = [thinking, tool("bash"), boundary, thinking, tool("grep")];
+		expect(shape(foldTraceFlow(flow(steps), true))).toEqual(["run2:closed", "step", "run2:live"]);
 	});
 });
 
 describe("formatCompactDuration", () => {
 	it("matches the WorkBuddy format", () => {
-		expect(formatCompactDuration(400)).toBe("<1s");
+		expect(formatCompactDuration(0)).toBe("1s");
+		expect(formatCompactDuration(400)).toBe("1s");
 		expect(formatCompactDuration(42_000)).toBe("42s");
 		expect(formatCompactDuration(344_000)).toBe("5m44s");
 		expect(formatCompactDuration(300_000)).toBe("5m");

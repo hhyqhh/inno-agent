@@ -16,6 +16,11 @@ export interface ScheduledJob {
 	id: string;
 	name: string;
 	cron: string;
+	/** Absolute instant for an explicitly dated one-time reminder. */
+	runAt?: string | null;
+	delivery?: "in_app";
+	/** Optional workspace ID where this job's execution session should run. */
+	workspaceId?: string | null;
 	timezone: string;
 	enabled: boolean;
 	channel?: ChannelName;

@@ -1,0 +1,122 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true
+	},
+	"files": {
+		"includes": [
+			"apps/inno-agent/src/**",
+			"apps/inno-agent/web/src/**",
+			"apps/showcase/src/**",
+			"electron/**",
+			"scripts/**",
+			"!**/dist",
+			"!**/dist-electron"
+		]
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
+		}
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "none",
+			"correctness": {
+				"preset": "recommended"
+			},
+			"suspicious": {
+				"preset": "recommended",
+				"noAssignInExpressions": "off",
+				"noConfusingVoidType": "off",
+				"noControlCharactersInRegex": "off",
+				"noDuplicateProperties": "off",
+				"noExplicitAny": "off",
+				"noImplicitAnyLet": "off",
+				"noRedeclare": "off",
+				"noShadowRestrictedNames": "off",
+				"useIterableCallbackReturn": "off"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["**/*.test.ts", "**/*.test.tsx"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"useYield": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"apps/inno-agent/src/**/*.ts",
+				"!apps/inno-agent/src/**/*.test.ts",
+				"!apps/inno-agent/src/cli.ts"
+			],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noConsole": "error"
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"apps/inno-agent/src/server/**/*.ts",
+				"!apps/inno-agent/src/server/**/*.test.ts"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"paths": {
+									"node:fs": {
+										"importNames": [
+											"readFileSync",
+											"writeFileSync",
+											"rmSync",
+											"copyFileSync"
+										],
+										"message": "Request paths must not use synchronous fs APIs; use node:fs/promises or storage/file-store *Async APIs."
+									},
+									"fs": {
+										"importNames": [
+											"readFileSync",
+											"writeFileSync",
+											"rmSync",
+											"copyFileSync"
+										],
+										"message": "Request paths must not use synchronous fs APIs; use node:fs/promises or storage/file-store *Async APIs."
+									},
+									"node:child_process": {
+										"importNames": ["spawnSync"],
+										"message": "Request paths must not use spawnSync."
+									},
+									"child_process": {
+										"importNames": ["spawnSync"],
+										"message": "Request paths must not use spawnSync."
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	]
+}

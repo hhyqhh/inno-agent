@@ -21,6 +21,7 @@ export default defineConfig({
 					name: "web",
 					include: ["apps/inno-agent/web/src/**/*.test.tsx"],
 					environment: "jsdom",
+					setupFiles: ["./vitest.setup.ts", "./apps/inno-agent/web/src/i18n/index.ts"],
 				},
 			},
 		],

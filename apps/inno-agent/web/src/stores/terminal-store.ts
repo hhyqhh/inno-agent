@@ -2,11 +2,7 @@ import { EventEmitter } from "./event-emitter.js";
 import { closeTerminalSession, createTerminalSession, terminalWsUrl } from "../api/terminal.js";
 import type { ClientTerminalEvent, ServerTerminalEvent } from "../types/terminal.js";
 
-interface TerminalStoreEvents {
-	change: void;
-	/** Raw output chunk forwarded to whoever owns the xterm instance. */
-	output: string;
-}
+export type TerminalPlacement = "drawer" | "docked";
 
 export type TerminalStatus =
 	| "idle"
@@ -16,32 +12,310 @@ export type TerminalStatus =
 	| "disconnected"
 	| "error";
 
-class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
-	terminalId: string | null = null;
-	innoSessionId: string | null = null;
-	workspaceId: string | null = null;
-	cwd: string | null = null;
-	status: TerminalStatus = "idle";
-	error = "";
-	isOpen = false;
-	activeRunId: string | null = null;
-	lastCommand: string | null = null;
+export interface TerminalTabSnapshot {
+	id: string;
+	number: number;
+	placement: TerminalPlacement;
+	terminalId: string | null;
+	innoSessionId: string | null;
+	workspaceId: string | null;
+	cwd: string | null;
+	status: TerminalStatus;
+	error: string;
+	activeRunId: string | null;
+	lastCommand: string | null;
+}
 
-	private ws: WebSocket | null = null;
-	/** Commands queued while no live socket exists. Drained on the next
-	 * connection's `ready` event and cleared on every failure path so a stale
-	 * command can never fire into a later, unrelated session/workspace. */
-	private pendingRuns: Array<{ command: string; sourceFile?: string; content?: string }> = [];
-	/** Bumped on every connect()/disconnect(); a connect that wakes from an
-	 * await to find the generation moved has been superseded and must stop
-	 * before it touches shared state. StrictMode double-invokes the mounting
-	 * effect, so two connect() calls routinely interleave in dev. */
-	private connectGeneration = 0;
+interface TerminalStoreEvents {
+	change: void;
+	/** Legacy output event forwarded for the primary/active tab. */
+	output: string;
+	/** Tab-scoped output chunk forwarded to the mounted TerminalView for that tab. */
+	"tab-output": { tabId: string; data: string };
+	/** Tab-scoped clear event so mounted TerminalView resets its xterm screen. */
+	"tab-clear": { tabId: string };
+}
+
+/** Keep up to 256 KB of raw PTY output per tab so switching tabs or docking/undocking never blanks the terminal. */
+const MAX_TAB_BUFFER_CHARS = 256 * 1024;
+const MAX_TABS = 8;
+
+interface TerminalTabRecord extends TerminalTabSnapshot {
+	ws: WebSocket | null;
+	pendingRuns: Array<{ command: string; sourceFile?: string; content?: string }>;
+	connectGeneration: number;
+	outputBuffer: string;
+}
+
+function toSnapshot(tab: TerminalTabRecord): TerminalTabSnapshot {
+	return {
+		id: tab.id,
+		number: tab.number,
+		placement: tab.placement,
+		terminalId: tab.terminalId,
+		innoSessionId: tab.innoSessionId,
+		workspaceId: tab.workspaceId,
+		cwd: tab.cwd,
+		status: tab.status,
+		error: tab.error,
+		activeRunId: tab.activeRunId,
+		lastCommand: tab.lastCommand,
+	};
+}
+
+class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
+	drawerOpen = false;
+	activeDrawerTabId: string | null = null;
+	activeDockedTabId: string | null = null;
+
+	private tabRecords: TerminalTabRecord[] = [];
+	private nextTabNumber = 1;
+	private idCounter = 1;
+
+	// ─── Multi-tab getters ───
+
+	get tabs(): TerminalTabSnapshot[] {
+		return this.tabRecords.map(toSnapshot);
+	}
+
+	get drawerTabs(): TerminalTabSnapshot[] {
+		return this.tabRecords.filter((tab) => tab.placement === "drawer").map(toSnapshot);
+	}
+
+	get dockedTabs(): TerminalTabSnapshot[] {
+		return this.tabRecords.filter((tab) => tab.placement === "docked").map(toSnapshot);
+	}
+
+	get activeDrawerTab(): TerminalTabSnapshot | null {
+		const tab = this.resolveTabByPlacement("drawer");
+		return tab ? toSnapshot(tab) : null;
+	}
+
+	get activeDockedTab(): TerminalTabSnapshot | null {
+		const tab = this.resolveTabByPlacement("docked");
+		return tab ? toSnapshot(tab) : null;
+	}
+
+	getTab(tabId: string | null | undefined): TerminalTabSnapshot | null {
+		if (!tabId) return null;
+		const tab = this.findRecord(tabId);
+		return tab ? toSnapshot(tab) : null;
+	}
+
+	getBuffer(tabId: string): string {
+		return this.findRecord(tabId)?.outputBuffer ?? "";
+	}
+
+	// ─── Legacy single-terminal compatibility getters ───
+
+	get isOpen(): boolean {
+		return this.drawerOpen;
+	}
+
+	private get primaryTab(): TerminalTabRecord | null {
+		return this.resolveTabByPlacement("drawer")
+			?? this.resolveTabByPlacement("docked")
+			?? this.tabRecords[0]
+			?? null;
+	}
+
+	get terminalId(): string | null { return this.primaryTab?.terminalId ?? null; }
+	get innoSessionId(): string | null { return this.primaryTab?.innoSessionId ?? null; }
+	get workspaceId(): string | null { return this.primaryTab?.workspaceId ?? null; }
+	get cwd(): string | null { return this.primaryTab?.cwd ?? null; }
+	get status(): TerminalStatus { return this.primaryTab?.status ?? "idle"; }
+	get error(): string { return this.primaryTab?.error ?? ""; }
+	get activeRunId(): string | null { return this.primaryTab?.activeRunId ?? null; }
+	get lastCommand(): string | null { return this.primaryTab?.lastCommand ?? null; }
+
+	// ─── Tab lifecycle & placement (per-tab dock / undock) ───
+
+	private findRecord(tabId: string): TerminalTabRecord | undefined {
+		return this.tabRecords.find((tab) => tab.id === tabId);
+	}
+
+	private resolveTabByPlacement(placement: TerminalPlacement): TerminalTabRecord | null {
+		const preferredId = placement === "drawer" ? this.activeDrawerTabId : this.activeDockedTabId;
+		if (preferredId) {
+			const hit = this.tabRecords.find((tab) => tab.id === preferredId && tab.placement === placement);
+			if (hit) return hit;
+		}
+		return this.tabRecords.find((tab) => tab.placement === placement) ?? null;
+	}
+
+	private ensureTab(placement: TerminalPlacement): TerminalTabRecord {
+		const existing = this.resolveTabByPlacement(placement);
+		if (existing) {
+			if (placement === "drawer") this.activeDrawerTabId = existing.id;
+			else this.activeDockedTabId = existing.id;
+			return existing;
+		}
+		return this.createRecord(placement);
+	}
+
+	private createRecord(placement: TerminalPlacement): TerminalTabRecord {
+		const record: TerminalTabRecord = {
+			id: `term-${this.idCounter++}`,
+			number: this.nextTabNumber++,
+			placement,
+			terminalId: null,
+			innoSessionId: null,
+			workspaceId: null,
+			cwd: null,
+			status: "idle",
+			error: "",
+			activeRunId: null,
+			lastCommand: null,
+			ws: null,
+			pendingRuns: [],
+			connectGeneration: 0,
+			outputBuffer: "",
+		};
+		this.tabRecords.push(record);
+		if (placement === "drawer") {
+			this.activeDrawerTabId = record.id;
+			this.drawerOpen = true;
+		} else {
+			this.activeDockedTabId = record.id;
+		}
+		return record;
+	}
+
+	createTab(placement: TerminalPlacement = "drawer"): string | null {
+		if (this.tabRecords.length >= MAX_TABS) return null;
+		const record = this.createRecord(placement);
+		this.emit("change", undefined);
+		return record.id;
+	}
+
+	selectTab(tabId: string): void {
+		const record = this.findRecord(tabId);
+		if (!record) return;
+		if (record.placement === "drawer") {
+			if (this.activeDrawerTabId === tabId && this.drawerOpen) return;
+			this.activeDrawerTabId = tabId;
+			this.drawerOpen = true;
+		} else {
+			if (this.activeDockedTabId === tabId) return;
+			this.activeDockedTabId = tabId;
+		}
+		this.emit("change", undefined);
+	}
+
+	/** Open the bottom drawer, creating a drawer terminal tab if none exists. */
+	openInDrawer(): string {
+		const record = this.ensureTab("drawer");
+		this.drawerOpen = true;
+		this.activeDrawerTabId = record.id;
+		this.emit("change", undefined);
+		return record.id;
+	}
+
+	/** Ensure at least one docked terminal tab exists in the workspace and return its id. */
+	openInWorkspace(): string {
+		const record = this.ensureTab("docked");
+		this.activeDockedTabId = record.id;
+		this.emit("change", undefined);
+		return record.id;
+	}
+
+	/** Move a single terminal tab from the bottom drawer into the right workspace tab bar. */
+	dockTab(tabId: string): boolean {
+		const record = this.findRecord(tabId);
+		if (!record) return false;
+		if (record.placement === "docked") {
+			this.activeDockedTabId = record.id;
+			this.emit("change", undefined);
+			return true;
+		}
+		record.placement = "docked";
+		this.activeDockedTabId = record.id;
+		const remainingDrawer = this.tabRecords.filter((tab) => tab.placement === "drawer");
+		if (remainingDrawer.length === 0) {
+			this.activeDrawerTabId = null;
+			this.drawerOpen = false;
+		} else if (this.activeDrawerTabId === tabId) {
+			this.activeDrawerTabId = remainingDrawer[remainingDrawer.length - 1].id;
+		}
+		this.emit("change", undefined);
+		return true;
+	}
+
+	/** Move a single terminal tab from the right workspace back into the bottom drawer. */
+	undockTab(tabId: string): boolean {
+		const record = this.findRecord(tabId);
+		if (!record) return false;
+		if (record.placement === "drawer") {
+			this.activeDrawerTabId = record.id;
+			this.drawerOpen = true;
+			this.emit("change", undefined);
+			return true;
+		}
+		record.placement = "drawer";
+		this.activeDrawerTabId = record.id;
+		this.drawerOpen = true;
+		const remainingDocked = this.tabRecords.filter((tab) => tab.placement === "docked");
+		if (remainingDocked.length === 0) {
+			this.activeDockedTabId = null;
+		} else if (this.activeDockedTabId === tabId) {
+			this.activeDockedTabId = remainingDocked[remainingDocked.length - 1].id;
+		}
+		this.emit("change", undefined);
+		return true;
+	}
+
+	async closeTab(tabId: string): Promise<void> {
+		const index = this.tabRecords.findIndex((tab) => tab.id === tabId);
+		if (index < 0) return;
+		const [record] = this.tabRecords.splice(index, 1);
+		if (record.placement === "drawer") {
+			const remaining = this.tabRecords.filter((tab) => tab.placement === "drawer");
+			if (remaining.length === 0) {
+				this.activeDrawerTabId = null;
+				this.drawerOpen = false;
+			} else if (this.activeDrawerTabId === tabId) {
+				this.activeDrawerTabId = remaining[Math.min(index, remaining.length - 1)].id;
+			}
+		} else {
+			const remaining = this.tabRecords.filter((tab) => tab.placement === "docked");
+			if (remaining.length === 0) {
+				this.activeDockedTabId = null;
+			} else if (this.activeDockedTabId === tabId) {
+				this.activeDockedTabId = remaining[Math.min(index, remaining.length - 1)].id;
+			}
+		}
+		if (this.tabRecords.length === 0) {
+			this.nextTabNumber = 1;
+		}
+		this.emit("change", undefined);
+		await this.teardownRecord(record, { preserveQueue: false, emitChange: false });
+	}
 
 	setOpen(open: boolean): void {
-		if (this.isOpen === open) return;
-		this.isOpen = open;
+		if (open) {
+			this.ensureTab("drawer");
+			if (this.drawerOpen) {
+				this.emit("change", undefined);
+				return;
+			}
+			this.drawerOpen = true;
+			this.emit("change", undefined);
+			return;
+		}
+		if (!this.drawerOpen) return;
+		this.drawerOpen = false;
 		this.emit("change", undefined);
+	}
+
+	clearTab(tabId?: string): void {
+		const record = tabId ? this.findRecord(tabId) : this.primaryTab;
+		if (!record) return;
+		record.outputBuffer = "";
+		this.emit("tab-clear", { tabId: record.id });
+		// Send Ctrl+L so the shell redraws a clean prompt on the cleared screen.
+		if (record.ws?.readyState === WebSocket.OPEN) {
+			this.sendToRecord(record, { type: "input", data: "\x0c" });
+		}
 	}
 
 	/**
@@ -51,75 +325,97 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 	 * re-established for the same session (queued runs ride along).
 	 */
 	handleAppResume(): void {
-		if (!this.isOpen || !this.innoSessionId) return;
-		if (this.status === "connecting") return;
-		if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
-		if (this.ws) {
-			// Stale socket (killed while suspended without a close event): drop it
-			// first so connect() does not mistake this for a healthy session and
-			// short-circuit on the "already connected" guard.
-			try { this.ws.close(); } catch { /* ignore */ }
-			this.ws = null;
-			if (this.status === "connected" || this.status === "running") this.status = "disconnected";
+		for (const record of this.tabRecords) {
+			const isVisible = record.placement === "docked" || this.drawerOpen;
+			if (!isVisible || !record.innoSessionId) continue;
+			if (record.status === "connecting") continue;
+			if (record.ws && record.ws.readyState === WebSocket.OPEN) continue;
+			if (record.ws) {
+				// Stale socket (killed while suspended without a close event): drop it
+				// first so connectTab() does not short-circuit on the live guard.
+				try { record.ws.close(); } catch { /* ignore */ }
+				record.ws = null;
+				if (record.status === "connected" || record.status === "running") record.status = "disconnected";
+			}
+			void this.connectTab(record.id, record.innoSessionId, record.workspaceId ?? undefined);
 		}
-		void this.connect(this.innoSessionId, this.workspaceId ?? undefined);
 	}
 
+	// ─── Connection & IO ───
+
 	async connect(innoSessionId: string, workspaceId?: string, cols = 100, rows = 24): Promise<void> {
+		const record = this.primaryTab ?? this.createRecord("drawer");
+		await this.connectTab(record.id, innoSessionId, workspaceId, cols, rows);
+	}
+
+	async connectTab(
+		tabId: string,
+		innoSessionId: string,
+		workspaceId?: string,
+		cols = 100,
+		rows = 24,
+	): Promise<void> {
+		const record = this.findRecord(tabId);
+		if (!record) return;
 		// If already connected to same session, no-op.
-		if (this.innoSessionId === innoSessionId && this.status === "connected" && this.ws) return;
+		if (record.innoSessionId === innoSessionId && (record.status === "connected" || record.status === "running") && record.ws) return;
 		// A handshake for this same session is already in flight (StrictMode
 		// mounts the terminal view twice) — a second attempt would tear it down.
-		if (this.innoSessionId === innoSessionId && this.status === "connecting") return;
-		// A code-block Run action opens the drawer first; the drawer then creates
+		if (record.innoSessionId === innoSessionId && record.status === "connecting") return;
+		// A code-block Run action opens the terminal first; the view then creates
 		// its terminal connection. The queue is preserved across this teardown so
 		// queued commands are delivered with the server's `ready` event.
-		await this.teardown({ preserveQueue: true });
-		const generation = ++this.connectGeneration;
+		await this.teardownRecord(record, { preserveQueue: true, emitChange: false });
+		const generation = ++record.connectGeneration;
 
-		this.innoSessionId = innoSessionId;
-		this.status = "connecting";
-		this.error = "";
+		record.innoSessionId = innoSessionId;
+		record.status = "connecting";
+		record.error = "";
 		this.emit("change", undefined);
 
 		let info;
 		try {
-			info = await createTerminalSession({ sessionId: innoSessionId, workspaceId, cols, rows });
+			info = await createTerminalSession({
+				sessionId: innoSessionId,
+				workspaceId,
+				clientTabId: record.id,
+				cols,
+				rows,
+			});
 		} catch (err) {
-			if (generation !== this.connectGeneration) return;
-			this.pendingRuns = [];
-			this.status = "error";
-			this.error = err instanceof Error ? err.message : "Failed to create terminal";
+			if (generation !== record.connectGeneration) return;
+			record.pendingRuns = [];
+			record.status = "error";
+			record.error = err instanceof Error ? err.message : "Failed to create terminal";
 			this.emit("change", undefined);
 			return;
 		}
-		if (generation !== this.connectGeneration) {
+		if (generation !== record.connectGeneration || !this.findRecord(record.id)) {
 			// Superseded while the session was being created — don't leak it.
 			try { await closeTerminalSession(info.id); } catch { /* server may be gone */ }
 			return;
 		}
-		this.terminalId = info.id;
-		this.workspaceId = info.workspaceId;
-		this.cwd = info.cwd;
+		record.terminalId = info.id;
+		record.workspaceId = info.workspaceId;
+		record.cwd = info.cwd;
 
-		const ws = new WebSocket(terminalWsUrl(this.terminalId!));
-		this.ws = ws;
+		const ws = new WebSocket(terminalWsUrl(record.terminalId));
+		record.ws = ws;
 		// Watchdog: if the server's `ready` event doesn't arrive within 5s,
-		// flip to error so the UI stops showing 'connecting…' forever. The
-		// most common cause is a dev-mode proxy that isn't forwarding WS.
+		// flip to error so the UI stops showing 'connecting…' forever.
 		const watchdog = setTimeout(() => {
-			if (this.ws !== ws) return;
-			if (this.status === "connecting") {
-				this.pendingRuns = [];
-				this.status = "error";
-				this.error = "WebSocket connect timed out (check vite proxy `ws: true`?)";
+			if (record.ws !== ws) return;
+			if (record.status === "connecting") {
+				record.pendingRuns = [];
+				record.status = "error";
+				record.error = "WebSocket connect timed out (check vite proxy `ws: true`?)";
 				this.emit("change", undefined);
 				try { ws.close(); } catch { /* ignore */ }
 			}
 		}, 5000);
 		ws.onmessage = (ev) => {
 			// Ignore sockets from connections that were already replaced.
-			if (this.ws !== ws) return;
+			if (record.ws !== ws) return;
 			let event: ServerTerminalEvent;
 			try {
 				event = JSON.parse(ev.data) as ServerTerminalEvent;
@@ -129,32 +425,44 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 			switch (event.type) {
 				case "ready":
 					clearTimeout(watchdog);
-					this.status = "connected";
+					record.status = "connected";
 					this.emit("change", undefined);
-					if (this.pendingRuns.length > 0) {
-						const queued = this.pendingRuns;
-						this.pendingRuns = [];
+					if (record.pendingRuns.length > 0) {
+						const queued = record.pendingRuns;
+						record.pendingRuns = [];
 						for (const pending of queued) {
-							this.send({ type: "run", command: pending.command, sourceFile: pending.sourceFile, content: pending.content });
+							this.sendToRecord(record, {
+								type: "run",
+								command: pending.command,
+								sourceFile: pending.sourceFile,
+								content: pending.content,
+							});
 						}
 					}
 					break;
 				case "output":
-					this.emit("output", event.data);
+					record.outputBuffer += event.data;
+					if (record.outputBuffer.length > MAX_TAB_BUFFER_CHARS) {
+						record.outputBuffer = record.outputBuffer.slice(-MAX_TAB_BUFFER_CHARS);
+					}
+					this.emit("tab-output", { tabId: record.id, data: event.data });
+					if (record === this.primaryTab) {
+						this.emit("output", event.data);
+					}
 					break;
 				case "run_started":
-					this.activeRunId = event.runId;
-					this.lastCommand = event.command;
-					this.status = "running";
+					record.activeRunId = event.runId;
+					record.lastCommand = event.command;
+					record.status = "running";
 					this.emit("change", undefined);
 					break;
 				case "exit":
-					this.activeRunId = null;
-					this.status = "connected";
+					record.activeRunId = null;
+					record.status = "connected";
 					this.emit("change", undefined);
 					break;
 				case "error":
-					this.error = event.message;
+					record.error = event.message;
 					this.emit("change", undefined);
 					break;
 			}
@@ -164,78 +472,108 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 		};
 		ws.onclose = () => {
 			clearTimeout(watchdog);
-			// Ignore sockets from connections that were already replaced —
-			// otherwise a late close would wipe the queue connect() restored.
-			if (this.ws !== ws) return;
-			this.ws = null;
-			if (this.status !== "error") this.status = "disconnected";
-			// A socket that closes before `ready` can never drain the queue.
-			this.pendingRuns = [];
+			if (record.ws !== ws) return;
+			record.ws = null;
+			if (record.status !== "error") record.status = "disconnected";
+			record.pendingRuns = [];
 			this.emit("change", undefined);
 		};
 		ws.onerror = () => {
 			clearTimeout(watchdog);
-			// Same stale-socket guard as onclose: a replaced socket's error must
-			// not clobber the live connection's status or wipe its queue.
-			if (this.ws !== ws) return;
-			this.pendingRuns = [];
-			this.status = "error";
-			this.error = "WebSocket error";
+			if (record.ws !== ws) return;
+			record.pendingRuns = [];
+			record.status = "error";
+			record.error = "WebSocket error";
 			this.emit("change", undefined);
 		};
 	}
 
-	send(event: ClientTerminalEvent): void {
-		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-		this.ws.send(JSON.stringify(event));
+	async restartTab(tabId: string, innoSessionId: string, workspaceId?: string): Promise<void> {
+		const record = this.findRecord(tabId);
+		if (!record) return;
+		record.outputBuffer = "";
+		this.emit("tab-clear", { tabId: record.id });
+		await this.teardownRecord(record, { preserveQueue: false, emitChange: true });
+		await this.connectTab(tabId, innoSessionId, workspaceId);
 	}
 
-	input(data: string): void {
-		this.send({ type: "input", data });
+	private sendToRecord(record: TerminalTabRecord, event: ClientTerminalEvent): void {
+		if (!record.ws || record.ws.readyState !== WebSocket.OPEN) return;
+		record.ws.send(JSON.stringify(event));
 	}
 
-	resize(cols: number, rows: number): void {
-		this.send({ type: "resize", cols, rows });
+	send(event: ClientTerminalEvent, tabId?: string): void {
+		const record = tabId ? this.findRecord(tabId) : this.primaryTab;
+		if (!record) return;
+		this.sendToRecord(record, event);
 	}
 
-	runCommand(command: string, sourceFile?: string, content?: string): void {
-		if (!command.trim()) return;
-		this.lastCommand = command;
-		this.setOpen(true);
+	input(data: string, tabId?: string): void {
+		this.send({ type: "input", data }, tabId);
+	}
+
+	resize(cols: number, rows: number, tabId?: string): void {
+		this.send({ type: "resize", cols, rows }, tabId);
+	}
+
+	runCommand(
+		command: string,
+		sourceFile?: string,
+		content?: string,
+		placement: TerminalPlacement = "drawer",
+	): string | null {
+		if (!command.trim()) return null;
+		const record = this.ensureTab(placement);
+		record.lastCommand = command;
+		if (placement === "drawer") {
+			this.drawerOpen = true;
+			this.activeDrawerTabId = record.id;
+		} else {
+			this.activeDockedTabId = record.id;
+		}
+		this.emit("change", undefined);
 		// Any established session can take the command immediately — including
 		// while a previous run is still executing (status "running"); the server
 		// serializes runs. A missing or still-handshaking socket needs the queue.
-		if (this.ws?.readyState === WebSocket.OPEN && (this.status === "connected" || this.status === "running")) {
-			this.send({ type: "run", command, sourceFile, content });
+		if (record.ws?.readyState === WebSocket.OPEN && (record.status === "connected" || record.status === "running")) {
+			this.sendToRecord(record, { type: "run", command, sourceFile, content });
 		} else {
-			this.pendingRuns.push({ command, sourceFile, content });
-			// The socket died or errored with a session still bound (e.g. the
-			// backend restarted) — revive it on demand so a Run click is never
-			// a silent no-op. The queued command drains on `ready`.
-			if (this.innoSessionId && (this.status === "disconnected" || this.status === "error")) {
-				void this.connect(this.innoSessionId, this.workspaceId ?? undefined);
+			record.pendingRuns.push({ command, sourceFile, content });
+			// Revive a disconnected/errored tab on demand so a Run click is never a no-op.
+			if (record.innoSessionId && (record.status === "disconnected" || record.status === "error")) {
+				void this.connectTab(record.id, record.innoSessionId, record.workspaceId ?? undefined);
 			}
 		}
+		return record.id;
 	}
 
+	/** Disconnect and remove all terminal tabs (e.g. when switching conversations). */
 	async disconnect(): Promise<void> {
-		await this.teardown({ preserveQueue: false });
+		const existing = this.tabRecords.splice(0, this.tabRecords.length);
+		this.activeDrawerTabId = null;
+		this.activeDockedTabId = null;
+		this.nextTabNumber = 1;
+		this.emit("change", undefined);
+		await Promise.all(existing.map((record) => this.teardownRecord(record, { preserveQueue: false, emitChange: false })));
 	}
 
-	private async teardown({ preserveQueue }: { preserveQueue: boolean }): Promise<void> {
-		// Invalidate any in-flight connect() still waiting on an await.
-		this.connectGeneration += 1;
-		const id = this.terminalId;
-		const ws = this.ws;
-		this.ws = null;
-		this.terminalId = null;
-		this.innoSessionId = null;
-		this.workspaceId = null;
-		this.cwd = null;
-		this.activeRunId = null;
-		if (!preserveQueue) this.pendingRuns = [];
-		this.status = "idle";
-		this.emit("change", undefined);
+	private async teardownRecord(
+		record: TerminalTabRecord,
+		{ preserveQueue, emitChange }: { preserveQueue: boolean; emitChange: boolean },
+	): Promise<void> {
+		// Invalidate any in-flight connectTab() still waiting on an await.
+		record.connectGeneration += 1;
+		const id = record.terminalId;
+		const ws = record.ws;
+		record.ws = null;
+		record.terminalId = null;
+		record.innoSessionId = null;
+		record.workspaceId = null;
+		record.cwd = null;
+		record.activeRunId = null;
+		if (!preserveQueue) record.pendingRuns = [];
+		record.status = "idle";
+		if (emitChange) this.emit("change", undefined);
 		if (ws) {
 			try { ws.close(); } catch { /* ignore */ }
 		}

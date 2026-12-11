@@ -5,6 +5,7 @@ import { ArrowLeft, Check, ListChecks, Plus, RotateCcw, X, Zap } from "lucide-re
 import type { EngineAttachmentItem, SmartInputEngine } from "./engine.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
 import type { KwRange } from "./rules.js";
+import { computeSmartPanelPlacement, type SmartPanelSide } from "./drag-utils.js";
 import { KIND_LABEL_KEYS, kindFromName, kindFromRule, nameMatchesRule } from "./kinds.js";
 import type { PendingUpload } from "../composer-utils.js";
 import { FileName } from "../../FileName.js";
@@ -49,6 +50,8 @@ interface SmartInputOverlayProps {
 	onWorkspaceHighlight: (paths: string[] | null) => void;
 	/** Increments when bound files change without changing the slot count. */
 	refreshKey: number;
+	/** Preferred vertical placement (conversation composers prefer above; welcome prefers below). */
+	preferredSide?: SmartPanelSide;
 	onOpenFilePreview: (path: string) => void;
 	agentCommands: SlashCommandItem[];
 	onSelectAgentCommand: (command: SlashCommandItem) => void;
@@ -57,6 +60,7 @@ interface SmartInputOverlayProps {
 
 const AUTO_CLOSE_MS = 260;
 const UNPIN_MOVE_PX = 25;
+const PANEL_EXIT_MS = 120;
 type SkillTitleMarqueeState = ReturnType<typeof useTitleMarquee<HTMLSpanElement>>;
 
 function SkillNameMarquee({ name, titleState }: { name: string; titleState: SkillTitleMarqueeState }) {
@@ -71,9 +75,12 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 
 	return (
 		<Tooltip label={name}>
-		<span ref={titleViewportRef} className="inno-smart-agent-skill-title">
+		<span
+			ref={titleViewportRef}
+			className={`inno-smart-agent-skill-title${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
+		>
 			<span
-				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"}${titleOverflowing ? " inno-sidebar-title-fade" : ""} font-medium text-[var(--inno-text)]`}
+				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-medium text-[var(--inno-text)]`}
 				style={marqueeActive ? ({
 					"--inno-title-shift": `-${marqueeShift}px`,
 					"--inno-title-duration": `${titleMarqueeDuration}s`,
@@ -136,18 +143,62 @@ function panelAnchor(panel: SmartPanelState): HTMLElement | null {
 	return panel.slotId !== undefined ? chipFor(panel.slotId) : null;
 }
 
-export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel }: SmartInputOverlayProps) {
+export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, preferredSide = "bottom", onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel }: SmartInputOverlayProps) {
 	const { t } = useTranslation();
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	const closeTimer = useRef<number | null>(null);
+	const exitTimer = useRef<number | null>(null);
 	const pinned = useRef(false);
 	const pinPos = useRef({ x: 0, y: 0 });
+	const lockedSideRef = useRef<SmartPanelSide | null>(null);
 	const menuNextPanel = useRef<SmartPanelState | null>(null);
 	const [multiSelect, setMultiSelect] = useState(false);
 	const [picked, setPicked] = useState<Map<string, string>>(new Map());
+	const [renderedPanel, setRenderedPanel] = useState<SmartPanelState | null>(panel);
+	const [isClosing, setIsClosing] = useState(false);
 
-	const slot = panel && panel.kind !== "agent" && panel.slotId !== undefined
-		? engine?.slots.find((entry) => entry.id === panel.slotId) ?? null
+	// Keep the last non-menu panel mounted briefly while playing its exit
+	// animation so open/close transitions are symmetric.
+	useEffect(() => {
+		if (exitTimer.current !== null) {
+			window.clearTimeout(exitTimer.current);
+			exitTimer.current = null;
+		}
+		if (panel) {
+			setRenderedPanel(panel);
+			setIsClosing(false);
+			return;
+		}
+		if (renderedPanel && renderedPanel.kind !== "menu") {
+			setIsClosing(true);
+			exitTimer.current = window.setTimeout(() => {
+				exitTimer.current = null;
+				setRenderedPanel(null);
+				setIsClosing(false);
+			}, PANEL_EXIT_MS);
+			return;
+		}
+		setRenderedPanel(null);
+		setIsClosing(false);
+	}, [panel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	useEffect(() => () => {
+		if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
+	}, []);
+
+	const activePanel = panel ?? renderedPanel;
+	const panelIdentity = activePanel
+		? `${activePanel.kind}:${activePanel.slotId ?? ""}:${activePanel.agentKeyword?.start ?? ""}`
+		: null;
+
+	// Reset locked placement direction only when switching to a different panel
+	// or closing completely — never when toggling multi-select or picking items.
+	useEffect(() => {
+		lockedSideRef.current = null;
+	}, [panelIdentity]);
+
+	const slot = activePanel && activePanel.kind !== "agent" && activePanel.slotId !== undefined
+		? engine?.slots.find((entry) => entry.id === activePanel.slotId) ?? null
 		: null;
 	const boundFileCount = slot?.files.length ?? 0;
 
@@ -179,33 +230,35 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	// Clamp after layout so measurements are real. Re-read the currently visible
 	// chip instead of trusting a stale zero-sized anchor from a remounted input.
+	// Placement side is locked for the lifetime of an open panel so toggling
+	// multi-select or selecting items never makes the popover jump sides.
 	const repositionPanel = useCallback(() => {
-		if (!panel || panel.kind === "menu" || !panelRef.current) return;
+		if (!activePanel || activePanel.kind === "menu" || !panelRef.current) return;
 		cancelClose();
 		const el = panelRef.current;
-		const anchor = panelAnchor(panel);
+		const anchor = panelAnchor(activePanel);
 		const chipRect = anchor?.getBoundingClientRect();
-		// No visible chip (engine is mid-sync rebuilding the hit layer): keep the
-		// panel where it is instead of snapping to the stale open-time anchor.
 		if (!chipRect) return;
-		const desiredLeft = chipRect.left;
-		const desiredTop = chipRect.bottom + 4;
-		const width = el.offsetWidth;
-		const height = el.offsetHeight;
-		el.style.left = `${Math.max(8, Math.min(desiredLeft, window.innerWidth - width - 8))}px`;
-		el.style.top = `${Math.max(8, Math.min(desiredTop, window.innerHeight - height - 8))}px`;
-	}, [cancelClose, panel?.agentKeyword, panel?.kind, panel?.slotId]);
+		const placement = computeSmartPanelPlacement(
+			chipRect,
+			{ width: el.offsetWidth, height: el.offsetHeight },
+			{ width: window.innerWidth, height: window.innerHeight },
+			{ gap: 6, margin: 8, preferredSide, lockedSide: lockedSideRef.current },
+		);
+		lockedSideRef.current = placement.side;
+		el.dataset.side = placement.side;
+		el.style.left = `${placement.left}px`;
+		el.style.top = `${placement.top}px`;
+	}, [activePanel?.agentKeyword, activePanel?.kind, activePanel?.slotId, cancelClose, preferredSide]);
 
 	// The attachment row can wrap to another line without changing the panel
 	// state. Observe the actual composer and chip geometry so the portal follows
 	// the bubble after that layout shift, not only after a file-count change.
-	// ResizeObserver already batches callbacks before paint, so measurements
-	// here are real — no extra rAF deferral is needed.
 	useLayoutEffect(() => {
-		if (!panel || panel.kind === "menu" || !panelRef.current) return;
+		if (!activePanel || activePanel.kind === "menu" || !panelRef.current) return;
 		repositionPanel();
 
-		const chip = panelAnchor(panel);
+		const chip = panelAnchor(activePanel);
 		const composer = chip?.closest<HTMLElement>(".inno-composer")
 			?? document.querySelector<HTMLElement>(".inno-composer");
 		const attachments = composer?.querySelector<HTMLElement>(".inno-composer-attachments");
@@ -221,7 +274,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			resizeObserver?.disconnect();
 			window.removeEventListener("resize", repositionPanel);
 		};
-	}, [boundFileCount, engine, panel, refreshKey, repositionPanel]);
+	}, [activePanel, boundFileCount, engine, multiSelect, refreshKey, repositionPanel]);
 
 	// Reset transient state when the panel closes.
 	useEffect(() => {
@@ -250,7 +303,21 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			onClose();
 		};
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.key === "Escape") {
+				onClose();
+				return;
+			}
+			if ((event.key === "ArrowDown" || event.key === "ArrowUp") && panelRef.current) {
+				const options = Array.from(panelRef.current.querySelectorAll<HTMLElement>(".inno-smart-panel-pick:not(:disabled)"));
+				if (options.length === 0) return;
+				event.preventDefault();
+				const currentIndex = options.findIndex((option) => option === document.activeElement);
+				const delta = event.key === "ArrowDown" ? 1 : -1;
+				const nextIndex = currentIndex === -1
+					? (delta > 0 ? 0 : options.length - 1)
+					: (currentIndex + delta + options.length) % options.length;
+				options[nextIndex]?.focus();
+			}
 		};
 		const onMouseMove = (event: MouseEvent) => {
 			if (!pinned.current || !panelRef.current) return;
@@ -276,21 +343,22 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
 	}, []);
 
-	if (!panel || !engine) return null;
+	if (!activePanel || !engine) return null;
+
+	const closingClass = isClosing ? " is-closing" : "";
 
 	const renderAgentPicker = () => {
 		const skills = agentCommands.filter((command) => command.source === "skill");
 		return (
 			<PopoverSurface
 				ref={panelRef}
-				className="inno-smart-panel inno-smart-panel--agent"
+				className={`inno-smart-panel inno-smart-panel--agent${closingClass}`}
 				onMouseEnter={cancelClose}
 				onMouseLeave={scheduleClose}
-				style={{ left: panel.anchor.left, top: panel.anchor.bottom + 4 }}
 			>
 				<div className="inno-smart-fill-head">
 					<div className="inno-smart-panel-title">
-						{t(panel.slotId !== undefined ? "chat.smartInput.switchSkillTitle" : "chat.smartInput.chooseSkillTitle", panel.slotId !== undefined ? "切换技能" : "选择技能")}
+						{t(activePanel.slotId !== undefined ? "chat.smartInput.switchSkillTitle" : "chat.smartInput.chooseSkillTitle", activePanel.slotId !== undefined ? "切换技能" : "选择技能")}
 					</div>
 				</div>
 				{skills.length === 0 ? (
@@ -313,7 +381,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		);
 	};
 
-	if (panel.kind === "agent") return createPortal(renderAgentPicker(), document.body);
+	if (activePanel.kind === "agent") return createPortal(renderAgentPicker(), document.body);
 	if (!slot) return null;
 
 	const primaryKind = kindFromRule(slot.rule);
@@ -400,10 +468,9 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	const renderStatusPanel = () => (
 		<PopoverSurface
 			ref={panelRef}
-			className={`inno-smart-panel inno-smart-panel--status ${statusColumnCount === 1 ? "is-single-column" : ""}`}
+			className={`inno-smart-panel inno-smart-panel--status ${statusColumnCount === 1 ? "is-single-column" : ""}${closingClass}`}
 			onMouseEnter={cancelClose}
 			onMouseLeave={scheduleClose}
-			style={{ left: panel.anchor.left, top: panel.anchor.bottom + 4 }}
 		>
 			<div className="inno-smart-fill-head">
 				<div className="inno-smart-panel-title">
@@ -470,13 +537,14 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		</PopoverSurface>
 	);
 
+	const fillSingleColumn = fillCandidates.length <= 3;
+
 	const renderFillMenu = () => (
 		<PopoverSurface
 			ref={panelRef}
-			className={`inno-smart-panel inno-smart-panel--fill ${fillCandidates.length === 0 ? "is-empty" : ""}`}
+			className={`inno-smart-panel inno-smart-panel--fill ${fillCandidates.length === 0 ? "is-empty" : fillSingleColumn ? "is-single-column" : ""}${closingClass}`}
 			onMouseEnter={cancelClose}
 			onMouseLeave={scheduleClose}
-			style={{ left: panel.anchor.left, top: panel.anchor.bottom + 4 }}
 		>
 			<div className="inno-smart-fill-head">
 				<div className="flex min-w-0 items-center gap-1.5">
@@ -520,8 +588,14 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 									for (const [path, source] of picked) {
 										bindCandidate({ name: path.split("/").pop() ?? path, path, source });
 									}
-									if (picked.size > 0) openStatus();
-									onClose();
+									// Transition to the bound-files status panel instead of calling
+									// `onClose()` unconditionally after `openStatus()`, which used
+									// to dismiss the status panel immediately.
+									const next = picked.size > 0 ? panelFor("status") : null;
+									setMultiSelect(false);
+									setPicked(new Map());
+									if (next) onOpenPanel(next);
+									else onClose();
 								}}
 							>
 								<Check size={12} aria-hidden="true" />
@@ -551,7 +625,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				<div className="inno-smart-panel-empty">{t("chat.smartInput.workspaceNoMatch", "工作区暂无匹配该规则的文件")}</div>
 			) : (
 				<div
-					className={`inno-smart-panel-list inno-smart-panel-grid ${multiSelect ? "is-multi" : ""}`}
+					className={`inno-smart-panel-list inno-smart-panel-grid ${fillSingleColumn ? "is-single-column" : ""} ${multiSelect ? "is-multi" : ""}`}
 					onMouseEnter={() => onWorkspaceHighlight(fillCandidates.filter((c) => c.source === "workspace").map((c) => c.path))}
 					onMouseLeave={() => onWorkspaceHighlight(null)}
 				>
@@ -593,6 +667,21 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const renderMenu = () => {
 		const items: ContextMenuItem[] = [];
+		if (slot.bubbleType === "session") {
+			items.push({
+				label: t("chat.smartInput.deleteSessionBubble", "删除对话气泡"),
+				danger: true,
+				onSelect: () => engine.removeSlot(slot),
+			});
+			return (
+				<ContextMenu
+					x={activePanel.x ?? 0}
+					y={activePanel.y ?? 0}
+					items={items}
+					onClose={onClose}
+				/>
+			);
+		}
 		if (slot.bubbleType === "agent") {
 			const commandName = (slot.agentCommand ?? slot.word).replace(/^\/+/, "");
 			if (commandName.startsWith("skill:") && commandName.slice("skill:".length)) {
@@ -608,8 +697,8 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			});
 			return (
 				<ContextMenu
-					x={panel.x ?? 0}
-					y={panel.y ?? 0}
+					x={activePanel.x ?? 0}
+					y={activePanel.y ?? 0}
 					items={items}
 					onClose={onClose}
 				/>
@@ -625,8 +714,8 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 		return (
 			<ContextMenu
-				x={panel.x ?? 0}
-				y={panel.y ?? 0}
+				x={activePanel.x ?? 0}
+				y={activePanel.y ?? 0}
 				items={items}
 				onClose={() => {
 					const next = menuNextPanel.current;
@@ -638,7 +727,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		);
 	};
 
-	const node = panel.kind === "status" ? renderStatusPanel() : panel.kind === "fill" ? renderFillMenu() : renderMenu();
+	const node = activePanel.kind === "status" ? renderStatusPanel() : activePanel.kind === "fill" ? renderFillMenu() : renderMenu();
 	return createPortal(node, document.body);
 }
 

@@ -5,16 +5,14 @@ import { join } from "node:path";
 
 const completeMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({ complete: completeMock }));
-
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 import { buildAnalysisSystemPrompt, buildChunkSystemPrompt, hashLongSourceText, summarizeContent } from "./summarizer.js";
 import { computeWikiSourceBudget } from "./wiki-generator.js";
 import { splitSourceIntoSemanticChunks } from "./structural-chunker.js";
 
-const model = {} as never;
-const registry = {
-	getApiKeyAndHeaders: vi.fn().mockResolvedValue({ ok: true, apiKey: "test-key", headers: {} }),
-} as never;
+const completer: LlmCompleter = {
+	complete: completeMock,
+};
 const roots: string[] = [];
 
 afterEach(() => {
@@ -41,31 +39,31 @@ describe("L2 summarizer", () => {
 
 	it("passes short source content to the configured model unchanged", async () => {
 		completeMock.mockResolvedValue({
+			accepted: true,
 			stopReason: "stop",
-			content: [{ type: "text", text: "## 摘要\n\n结果" }],
+			text: "## 摘要\n\n结果",
 		});
 
-		await expect(summarizeContent(model, registry, "标题", "短资料正文")).resolves.toEqual({
+		await expect(summarizeContent(completer, "标题", "短资料正文")).resolves.toEqual({
 			analysis: "## 摘要\n\n结果",
 			sourceContext: "短资料正文",
 			chunked: false,
 		});
-		const request = completeMock.mock.calls[0][1];
+		const request = completeMock.mock.calls[0][0];
 		expect(request.systemPrompt).toContain("## Key Entities");
-		expect(request.messages).toHaveLength(1);
-		expect(request.messages[0].role).toBe("user");
-		const userPrompt = request.messages[0].content[0].text as string;
+		const userPrompt = request.userPrompt as string;
 		expect(userPrompt).toContain("短资料正文");
 		expect(userPrompt).not.toContain("内容已截断");
 	});
 
 	it("preserves trailing analysis whitespace for the generation stage", async () => {
 		completeMock.mockResolvedValue({
+			accepted: true,
 			stopReason: "stop",
-			content: [{ type: "text", text: "## 摘要\n\n结果\n" }],
+			text: "## 摘要\n\n结果\n",
 		});
 
-		await expect(summarizeContent(model, registry, "标题", "短资料正文")).resolves.toEqual({
+		await expect(summarizeContent(completer, "标题", "短资料正文")).resolves.toEqual({
 			analysis: "## 摘要\n\n结果\n",
 			sourceContext: "短资料正文",
 			chunked: false,
@@ -74,49 +72,51 @@ describe("L2 summarizer", () => {
 
 	it("injects the existing wiki into analysis so names and themes can be aligned", async () => {
 		completeMock.mockResolvedValue({
+			accepted: true,
 			stopReason: "stop",
-			content: [{ type: "text", text: "## 摘要\n\n结果" }],
+			text: "## 摘要\n\n结果",
 		});
 
-		await summarizeContent(model, registry, "标题", "正文", "## Existing index\n- [[规范概念名]]");
-		const systemPrompt = completeMock.mock.calls[0][1].systemPrompt as string;
+		await summarizeContent(completer, "标题", "正文", "## Existing index\n- [[规范概念名]]");
+		const systemPrompt = completeMock.mock.calls[0][0].systemPrompt as string;
 		expect(systemPrompt).toContain("[[规范概念名]]");
 		expect(systemPrompt).toContain("confirms, extends, qualifies, or disputes");
 	});
 
 	it("passes folder context through the short-source analysis request", async () => {
-		completeMock.mockResolvedValue({ stopReason: "stop", content: [{ type: "text", text: "analysis" }] });
-		await summarizeContent(model, registry, "标题", "正文", "", { sourceIdentity: "papers/source.md", folderContext: "AI研究 > 论文" });
-		const prompt = completeMock.mock.calls[0][1].messages[0].content[0].text as string;
+		completeMock.mockResolvedValue({ accepted: true, stopReason: "stop", text: "analysis" });
+		await summarizeContent(completer, "标题", "正文", "", { sourceIdentity: "papers/source.md", folderContext: "AI研究 > 论文" });
+		const prompt = completeMock.mock.calls[0][0].userPrompt as string;
 		expect(prompt).toContain("source = papers/source.md\nfolder_hint = AI研究 > 论文");
 	});
 
 	it("propagates the model error to the archive retry boundary", async () => {
-		completeMock.mockResolvedValue({ stopReason: "error", errorMessage: "provider unavailable", content: [] });
-		await expect(summarizeContent(model, registry, "标题", "正文")).rejects.toThrow("provider unavailable");
+		completeMock.mockResolvedValue({ accepted: false, stopReason: "error", errorMessage: "provider unavailable", text: "" });
+		await expect(summarizeContent(completer, "标题", "正文")).rejects.toThrow("provider unavailable");
 	});
 
 	it("preserves a key fact that appears after the first 50,000 characters", async () => {
 		const tailFact = "TAIL_FACT_长文档末尾事实";
-		completeMock.mockImplementation(async (_model, request) => {
-			const prompt = request.messages[0].content[0].text as string;
+		completeMock.mockImplementation(async (request) => {
+			const prompt = request.userPrompt as string;
 			return {
+				accepted: true,
 				stopReason: "stop",
-				content: [{ type: "text", text: `## Chunk Analysis\n${prompt.includes(tailFact) ? tailFact : "分块摘要"}\n## Updated Global Digest\n${prompt.includes(tailFact) ? `FIRST_DIGEST ${tailFact}` : "FIRST_DIGEST"}` }],
+				text: `## Chunk Analysis\n${prompt.includes(tailFact) ? tailFact : "分块摘要"}\n## Updated Global Digest\n${prompt.includes(tailFact) ? `FIRST_DIGEST ${tailFact}` : "FIRST_DIGEST"}`,
 			};
 		});
 
 		const content = `${"前文。\n\n".repeat(20_000)}${tailFact}`;
-		const result = await summarizeContent(model, registry, "长资料", content);
+		const result = await summarizeContent(completer, "长资料", content);
 		expect(result?.analysis).toContain(tailFact);
 		expect(result?.sourceContext).toContain("# Consolidated source context:");
 		expect(result?.sourceContext).toContain(tailFact);
 		expect(result?.chunked).toBe(true);
-		const prompts = completeMock.mock.calls.map((call) => call[1].messages[0].content[0].text as string);
+		const prompts = completeMock.mock.calls.map((call) => call[0].userPrompt as string);
 		expect(prompts.some((prompt) => prompt.includes(tailFact))).toBe(true);
 		expect(prompts.slice(1).some((prompt) => prompt.includes("FIRST_DIGEST"))).toBe(true);
 		expect(prompts.every((prompt) => !prompt.includes("内容已截断"))).toBe(true);
-		expect(completeMock.mock.calls.every((call) => call[1].systemPrompt.includes("main segment"))).toBe(true);
+		expect(completeMock.mock.calls.every((call) => call[0].systemPrompt.includes("main segment"))).toBe(true);
 	});
 
 	it("rejects a same-length checkpoint when the source hash changed", async () => {
@@ -128,10 +128,10 @@ describe("L2 summarizer", () => {
 		expect(contentA.length).toBe(contentB.length);
 		let phase: "A" | "B" = "A";
 		completeMock.mockImplementation(async () => {
-			return { stopReason: "stop", content: [{ type: "text", text: `## Chunk Analysis\n${phase} analysis\n## Updated Global Digest\n${phase} digest` }] };
+			return { accepted: true, stopReason: "stop", text: `## Chunk Analysis\n${phase} analysis\n## Updated Global Digest\n${phase} digest` };
 		});
 
-		await summarizeContent(model, registry, "Long", contentA, "", { checkpointPath, sourceIdentity: "same.md" });
+		await summarizeContent(completer, "Long", contentA, "", { checkpointPath, sourceIdentity: "same.md" });
 		const firstCalls = completeMock.mock.calls.length;
 		const checkpoint = JSON.parse(readFileSync(checkpointPath, "utf8"));
 		expect(checkpoint).toMatchObject({ sourceHash: hashLongSourceText(contentA), completedThrough: checkpoint.chunkTotal });
@@ -139,7 +139,7 @@ describe("L2 summarizer", () => {
 
 		completeMock.mockClear();
 		phase = "B";
-		const result = await summarizeContent(model, registry, "Long", contentB, "", { checkpointPath, sourceIdentity: "same.md" });
+		const result = await summarizeContent(completer, "Long", contentB, "", { checkpointPath, sourceIdentity: "same.md" });
 		expect(completeMock).toHaveBeenCalledTimes(firstCalls);
 		expect(result?.analysis).toContain("B analysis");
 		expect(result?.analysis).not.toContain("A analysis");
@@ -168,15 +168,16 @@ describe("L2 summarizer", () => {
 			analyses: [`## Chunk 1/${chunks.length} — Section\nPRIOR_ANALYSIS`],
 		}, null, 2));
 		completeMock.mockResolvedValue({
+			accepted: true,
 			stopReason: "stop",
-			content: [{ type: "text", text: "## Chunk Analysis\nRESUMED_ANALYSIS\n## Updated Global Digest\nRESUMED_DIGEST" }],
+			text: "## Chunk Analysis\nRESUMED_ANALYSIS\n## Updated Global Digest\nRESUMED_DIGEST",
 		});
 
-		const result = await summarizeContent(model, registry, "Long", content, "", {
+		const result = await summarizeContent(completer, "Long", content, "", {
 			checkpointPath, sourceIdentity: "resume.md", folderContext: "Research > Long",
 		});
 		expect(completeMock).toHaveBeenCalledTimes(chunks.length - 1);
-		const firstPrompt = completeMock.mock.calls[0][1].messages[0].content[0].text as string;
+		const firstPrompt = completeMock.mock.calls[0][0].userPrompt as string;
 		expect(firstPrompt).toContain("folder_hint = Research > Long");
 		expect(firstPrompt).toContain("segment = 2/");
 		expect(firstPrompt).toContain("PRIOR_DIGEST");

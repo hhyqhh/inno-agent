@@ -25,8 +25,20 @@ function mountBody() {
 		observe(target: Element) { this.target = target; }
 		unobserve() {}
 	});
-	const view = render(<AgentTraceTimeline showText liveBodies steps={[
-		{ id: "reply", kind: "answer", status: "completed", title: "回复", text: "A long reply" },
+	const pendingFrames = new Map<number, FrameRequestCallback>();
+	let nextFrameId = 1;
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+		const id = nextFrameId++;
+		pendingFrames.set(id, callback);
+		return id;
+	});
+	vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+		pendingFrames.delete(id);
+	});
+	// LiveTraceBody only pins a height watermark while a step is actively streaming
+	// (isSending && open status); settled steps reflow freely without an observer.
+	const view = render(<AgentTraceTimeline showText liveBodies isSending steps={[
+		{ id: "reply", kind: "answer", status: "running", title: "回复", text: "A long reply" },
 	]} />);
 	const body = view.container.querySelector<HTMLElement>(".inno-trace-body")!;
 	const observer = observers.find((item) => item.target === body)!;
@@ -41,7 +53,13 @@ function mountBody() {
 				target: body, contentRect: new DOMRect(0, 0, width, height),
 				borderBoxSize: box, contentBoxSize: box, devicePixelContentBoxSize: box,
 			};
-			act(() => observer.callback([entry], {} as ResizeObserver));
+			act(() => {
+				observer.callback([entry], {} as ResizeObserver);
+				for (const [id, cb] of Array.from(pendingFrames.entries())) {
+					pendingFrames.delete(id);
+					cb(0);
+				}
+			});
 		},
 	};
 }

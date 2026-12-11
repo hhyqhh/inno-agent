@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StreamEventEnvelope } from "../chat/stream-registry.js";
-import type { SessionMessageSummary } from "./session-model.js";
+import type { SessionMessageSummary } from "../shared/session-model.js";
 import {
 	clearSessionTraces,
 	mergeSessionTraces,
@@ -11,7 +11,7 @@ import {
 	resetTraceStoreForTests,
 	traceMetadataPath,
 } from "./trace-store.js";
-import { readJson } from "../storage/file-store.js";
+import { flushAllJsonWrites, readJson, writeJson } from "../storage/file-store.js";
 
 let dataDir: string;
 
@@ -20,7 +20,8 @@ beforeEach(() => {
 	resetTraceStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetTraceStoreForTests();
 	rmSync(dataDir, { recursive: true, force: true });
 });
@@ -38,7 +39,7 @@ function envelope(eventId: number, event: Record<string, unknown>): StreamEventE
 }
 
 describe("session UI trace sidecar", () => {
-	it("persists normalized events and merges them by assistant message index", () => {
+	it("persists normalized events and merges them by assistant message index", async () => {
 		recordSessionTrace(dataDir, "session-1", {
 			assistantIndex: 1,
 			assistantMessageId: "assistant-entry",
@@ -62,6 +63,7 @@ describe("session UI trace sidecar", () => {
 			{ eventId: 1, traceId: "turn-1", occurredAt: "2026-09-01T00:00:01.000Z", event: { type: "thinking_start" } },
 			{ eventId: 2, traceId: "turn-1", occurredAt: "2026-09-01T00:00:02.000Z", event: { type: "thinking_end" } },
 		]);
+		await flushAllJsonWrites();
 		expect(readJson(traceMetadataPath(dataDir), null)).toBeTruthy();
  	});
 
@@ -140,5 +142,33 @@ describe("session UI trace sidecar", () => {
 		// The merged run keeps the first envelope's id and timestamp.
 		expect(events[1]?.eventId).toBe(2);
 		expect(events[4]?.occurredAt).toBe("2026-09-01T00:00:06.000Z");
+	});
+
+	it("reloads externally modified traces.json and merges updates without losing other processes' sessions", async () => {
+		recordSessionTrace(dataDir, "session-local", {
+			assistantIndex: 0,
+			events: [envelope(1, { type: "text_delta", delta: "local" })],
+		});
+		await flushAllJsonWrites();
+
+		// Simulate another process writing session-external directly to traces.json.
+		const onDisk = readJson<Record<string, unknown>>(traceMetadataPath(dataDir), {});
+		writeJson(traceMetadataPath(dataDir), {
+			...onDisk,
+			"session-external": [{ assistantIndex: 0, events: [{ eventId: 1, event: { type: "text_delta", delta: "ext" } }] }],
+		});
+
+		// Cache revision check must pick up the external session without manual cache reset.
+		const mergedExternal = mergeSessionTraces(dataDir, "session-external", [{ role: "assistant", content: "x", timestamp: 1 }]);
+		expect(mergedExternal[0]?.traceEvents?.[0]?.event.delta).toBe("ext");
+
+		// A new local write must merge onto disk rather than clobbering session-external.
+		recordSessionTrace(dataDir, "session-local-2", {
+			assistantIndex: 0,
+			events: [envelope(2, { type: "text_delta", delta: "local-2" })],
+		});
+		await flushAllJsonWrites();
+		const finalDisk = readJson<Record<string, unknown>>(traceMetadataPath(dataDir), {});
+		expect(Object.keys(finalDisk).sort()).toEqual(["session-external", "session-local", "session-local-2"]);
 	});
 });

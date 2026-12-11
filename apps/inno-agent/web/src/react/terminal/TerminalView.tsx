@@ -8,42 +8,86 @@ import { terminalStore } from "../../stores/terminal-store.js";
 import { themeStore, type ThemeId } from "../../stores/theme-store.js";
 
 interface TerminalViewProps {
+	tabId: string;
 	innoSessionId: string;
 	workspaceId?: string;
 	className?: string;
 }
 
-// Per-theme xterm color schemes. Keys match ThemeId values.
+// Per-theme A1 fusion xterm palettes: soft cool-gray surface in light mode
+// (Cursor/Warp-inspired) and low-glare neutral dark surface in dark mode.
 const TERMINAL_THEMES: Record<ThemeId, ITheme> = {
 	light: {
-		background: "#ffffff",
-		foreground: "#1f1f1f",
-		cursor: "#444746",
-		cursorAccent: "#ffffff",
-		selectionBackground: "#d5dae2",
-		black: "#1f1f1f", red: "#c5221f", green: "#137333", yellow: "#b06000",
-		blue: "#0b57d0", magenta: "#7627bb", cyan: "#0d9488", white: "#444746",
-		brightBlack: "#5f6368", brightRed: "#dc2626", brightGreen: "#16a34a",
-		brightYellow: "#d97706", brightBlue: "#3b82f6", brightMagenta: "#9333ea",
-		brightCyan: "#06b6d4", brightWhite: "#1f1f1f",
+		background: "#f8fafc",
+		foreground: "#1e293b",
+		cursor: "#0b57d0",
+		cursorAccent: "#f8fafc",
+		selectionBackground: "rgba(11, 87, 208, 0.16)",
+		black: "#1e293b",
+		red: "#cf222e",
+		green: "#1a7f37",
+		yellow: "#9a6700",
+		blue: "#0969da",
+		magenta: "#8250df",
+		cyan: "#0e7490",
+		white: "#64748b",
+		brightBlack: "#64748b",
+		brightRed: "#dc2626",
+		brightGreen: "#16a34a",
+		brightYellow: "#b45309",
+		brightBlue: "#2563eb",
+		brightMagenta: "#9333ea",
+		brightCyan: "#0891b2",
+		brightWhite: "#0f172a",
 	},
 	dark: {
-		background: "#171717", foreground: "#ececec", cursor: "#c5c5c5",
-		cursorAccent: "#171717", selectionBackground: "#3b3b3b",
-		black: "#262626", red: "#f39a92", green: "#8bd3a0", yellow: "#f7bd55",
-		blue: "#a8c7fa", magenta: "#c58af9", cyan: "#78d9ec", white: "#c4c7cb",
-		brightBlack: "#979797", brightRed: "#f6aea9", brightGreen: "#a8dab5",
-		brightYellow: "#fdd663", brightBlue: "#c4ddfc", brightMagenta: "#dab5fb",
-		brightCyan: "#a5e5f2", brightWhite: "#ececec",
+		background: "#171717",
+		foreground: "#e5e7eb",
+		cursor: "#aecbfa",
+		cursorAccent: "#171717",
+		selectionBackground: "rgba(174, 203, 250, 0.24)",
+		black: "#262626",
+		red: "#f39a92",
+		green: "#8bd3a0",
+		yellow: "#f5c26b",
+		blue: "#93c5fd",
+		magenta: "#c4b5fd",
+		cyan: "#67e8f9",
+		white: "#cbd5e1",
+		brightBlack: "#737373",
+		brightRed: "#fca5a5",
+		brightGreen: "#a7f3d0",
+		brightYellow: "#fde68a",
+		brightBlue: "#bfdbfe",
+		brightMagenta: "#ddd6fe",
+		brightCyan: "#a5f3fc",
+		brightWhite: "#f8fafc",
 	},
 };
 
+/** Resolve live CSS theme tokens for xterm surface/foreground/cursor so terminal stays synced with themes.css. */
+function resolveTerminalTheme(themeId: ThemeId): ITheme {
+	const base = TERMINAL_THEMES[themeId];
+	if (typeof window === "undefined" || typeof document === "undefined") return base;
+	const styles = getComputedStyle(document.documentElement);
+	const cssBg = styles.getPropertyValue("--inno-workspace-bg").trim() || styles.getPropertyValue("--inno-background").trim();
+	const cssFg = styles.getPropertyValue("--inno-text").trim();
+	const cssAccent = styles.getPropertyValue("--inno-accent").trim();
+	return {
+		...base,
+		background: cssBg || base.background,
+		foreground: cssFg || base.foreground,
+		cursor: cssAccent || base.cursor,
+		cursorAccent: cssBg || base.cursorAccent,
+	};
+}
+
 /**
- * Mounts an xterm.js instance and wires it to the global terminalStore.
- * The store handles WS create/close + protocol. This component only owns the
- * DOM-level xterm + addon-fit lifecycle.
+ * Mounts an xterm.js instance for a specific terminal tab and wires it to
+ * terminalStore. Replays the tab's retained output buffer on mount so switching
+ * workspace tabs or docking/undocking never blanks previous terminal output.
  */
-export function TerminalView({ innoSessionId, workspaceId, className }: TerminalViewProps) {
+export function TerminalView({ tabId, innoSessionId, workspaceId, className }: TerminalViewProps) {
 	const hostRef = useRef<HTMLDivElement | null>(null);
 
 	useEffect(() => {
@@ -51,11 +95,15 @@ export function TerminalView({ innoSessionId, workspaceId, className }: Terminal
 		if (!host) return;
 
 		const term = new Terminal({
-			fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+			fontFamily: '"JetBrains Mono", "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, ui-monospace, monospace',
 			fontSize: 13,
+			lineHeight: 1.45,
+			letterSpacing: 0,
+			cursorStyle: "bar",
+			cursorWidth: 2,
 			cursorBlink: true,
 			convertEol: true,
-			theme: TERMINAL_THEMES[themeStore.current],
+			theme: resolveTerminalTheme(themeStore.current),
 			scrollback: 5000,
 		});
 		const fit = new FitAddon();
@@ -65,35 +113,47 @@ export function TerminalView({ innoSessionId, workspaceId, className }: Terminal
 		term.open(host);
 		try { fit.fit(); } catch { /* container may not have layout yet */ }
 
+		// Replay buffered output before subscribing to live chunks.
+		const buffered = terminalStore.getBuffer(tabId);
+		if (buffered) {
+			term.write(buffered);
+		}
+
 		// Input → server
 		const inputSub = term.onData((data) => {
-			terminalStore.input(data);
+			terminalStore.input(data, tabId);
 		});
 
 		// Server → xterm
-		const offOutput = terminalStore.on("output", (chunk) => {
-			term.write(chunk);
+		const offOutput = terminalStore.on("tab-output", (event) => {
+			if (event.tabId === tabId) term.write(event.data);
 		});
 
-		// Connect (idempotent if same session is already wired).
-		void terminalStore.connect(innoSessionId, workspaceId, term.cols, term.rows);
+		const offClear = terminalStore.on("tab-clear", (event) => {
+			if (event.tabId === tabId) term.clear();
+		});
+
+		// Connect (idempotent if this tab is already wired to the same session).
+		void terminalStore.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
 
 		// Resize tracking. A splitter drag resizes the host every frame; refitting
 		// xterm (DOM measure + canvas redraw + WS resize) at that rate drops
-		// frames, so refresh periodically mid-drag. On release the dragging body
-		// class is already gone, so the final resize delivery snaps to the
-		// committed layout.
+		// frames, so refresh periodically mid-drag.
 		let resizeTimer = 0;
 		const refit = () => {
 			try {
 				fit.fit();
-				terminalStore.resize(term.cols, term.rows);
+				terminalStore.resize(term.cols, term.rows, tabId);
 			} catch {
 				// ignore transient layout errors
 			}
 		};
 		const ro = new ResizeObserver(() => {
-			if (document.body.classList.contains("workspace-resizing") || document.body.classList.contains("inno-ui-resizing-columns")) {
+			if (
+				document.body.classList.contains("workspace-resizing")
+				|| document.body.classList.contains("inno-ui-resizing-columns")
+				|| document.body.classList.contains("terminal-resizing")
+			) {
 				if (resizeTimer === 0) resizeTimer = window.setTimeout(() => { resizeTimer = 0; refit(); }, 150);
 				return;
 			}
@@ -107,20 +167,25 @@ export function TerminalView({ innoSessionId, workspaceId, className }: Terminal
 
 		// React to theme switches live.
 		const offTheme = themeStore.on("change", () => {
-			term.options.theme = TERMINAL_THEMES[themeStore.current];
+			term.options.theme = resolveTerminalTheme(themeStore.current);
 		});
 
 		return () => {
 			if (resizeTimer !== 0) clearTimeout(resizeTimer);
 			ro.disconnect();
 			offOutput();
+			offClear();
 			offTheme();
 			inputSub.dispose();
 			term.dispose();
 		};
-		// Intentionally re-mount xterm only when innoSessionId/workspaceId change.
+		// Intentionally re-mount xterm only when tabId/innoSessionId/workspaceId change.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [innoSessionId, workspaceId]);
+	}, [tabId, innoSessionId, workspaceId]);
 
-	return <div ref={hostRef} className={className ?? "h-full w-full"} />;
+	return (
+		<div className={`inno-terminal-canvas-wrap ${className ?? ""}`}>
+			<div ref={hostRef} className="inno-terminal-host" />
+		</div>
+	);
 }

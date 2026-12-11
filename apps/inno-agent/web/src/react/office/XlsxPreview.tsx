@@ -4,6 +4,7 @@ import { Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { triggerDownload } from "../../api/workspace.js";
+import { sanitizeTableHtml } from "../../utils/sanitize-markup.js";
 
 /** Cap rendered rows per sheet to avoid blowing up the DOM on huge sheets. */
 const MAX_ROWS = 2000;
@@ -17,7 +18,6 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
 	const [active, setActive] = useState(0);
-	const [truncated, setTruncated] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -53,10 +53,10 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const sheetNames = workbook?.SheetNames ?? [];
 	const activeName = sheetNames[active];
 
-	const tableHtml = useMemo(() => {
-		if (!workbook || !activeName) return "";
+	const { html: tableHtml, truncated } = useMemo(() => {
+		if (!workbook || !activeName) return { html: "", truncated: false };
 		const sheet = workbook.Sheets[activeName];
-		if (!sheet) return "";
+		if (!sheet) return { html: "", truncated: false };
 		// Trim the sheet range to MAX_ROWS so sheet_to_html can't explode.
 		let wasTruncated = false;
 		const ref = sheet["!ref"];
@@ -69,8 +69,8 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 				wasTruncated = true;
 			}
 		}
-		setTruncated(wasTruncated);
-		return XLSX.utils.sheet_to_html(target, { id: `sheet-${activeName}` });
+		const rawHtml = XLSX.utils.sheet_to_html(target, { id: `sheet-${activeName}` });
+		return { html: sanitizeTableHtml(rawHtml), truncated: wasTruncated };
 	}, [workbook, activeName]);
 
 	useEffect(() => {
@@ -87,7 +87,8 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 		headerCells.forEach((th) => {
 			(th as HTMLElement).className = "border border-[var(--inno-border)] px-3 py-1.5 text-xs font-semibold bg-[var(--inno-surface-muted)] text-[var(--inno-text)] sticky top-0";
 		});
-	}, [tableHtml]);
+		// Re-run when loading or error clears so a freshly mounted tableRef receives tableHtml.
+	}, [tableHtml, loading, error]);
 
 	const downloadOriginal = () => {
 		if (file.url) triggerDownload(`${file.url}${file.url.includes("?") ? "&" : "?"}download=1`);
@@ -111,27 +112,28 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 
 	return (
 		<div className="flex h-full flex-col bg-[var(--inno-surface)]">
-			{sheetNames.length > 1 ? (
-				<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2 py-1">
-					{sheetNames.map((name, i) => (
-						<button
-							key={name}
-							onClick={() => setActive(i)}
-							className={`shrink-0 rounded px-2.5 py-1 text-xs ${i === active ? "bg-[var(--inno-surface)] font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface)]"}`}
-						>
-							{name}
-						</button>
-					))}
-				</div>
-			) : null}
 			{truncated ? (
-				<div className="shrink-0 bg-[var(--inno-warning-bg)] px-3 py-1 text-[11px] text-[var(--inno-warning)]">
+				<div className="shrink-0 bg-[var(--inno-warning-bg)] px-3 py-1 text-xs text-[var(--inno-warning)]">
 					{t("preview.xlsxLargeSheetWarning", "Large sheet — showing first {{n}} rows", { n: MAX_ROWS })}
 				</div>
 			) : null}
 			<div className="workspace-scroll flex-1 overflow-auto p-3">
 				<div ref={tableRef} />
 			</div>
+			{sheetNames.length > 1 ? (
+				<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5">
+					{sheetNames.map((name, i) => (
+						<button
+							key={name}
+							type="button"
+							onClick={() => setActive(i)}
+							className={`shrink-0 rounded-full px-3 py-0.5 text-xs font-medium transition-colors ${i === active ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"}`}
+						>
+							{name}
+						</button>
+					))}
+				</div>
+			) : null}
 		</div>
 	);
 }

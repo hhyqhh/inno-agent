@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Extension } from "@codemirror/state";
+import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyCodeEditorProps {
 	value: string;
@@ -62,11 +63,7 @@ async function loadLanguageUncached(lang: string): Promise<Extension[]> {
 }
 
 function CodeEditorFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-surface)] text-xs text-[var(--inno-text-muted)]">
-			Loading editor...
-		</div>
-	);
+	return <EditorContentSkeleton />;
 }
 
 export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: LazyCodeEditorProps) {

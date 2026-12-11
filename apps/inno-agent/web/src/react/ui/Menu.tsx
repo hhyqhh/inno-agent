@@ -1,9 +1,13 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
-export const DropdownMenu = DropdownMenuPrimitive.Root;
+export function DropdownMenu(props: Omit<ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>, "modal">) {
+	// Match the shared Popover: an outside click dismisses the menu and still
+	// reaches its target. Radix's modal default consumes that first click.
+	return <DropdownMenuPrimitive.Root {...props} modal={false} />;
+}
 export const DropdownMenuGroup = DropdownMenuPrimitive.Group;
 export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
@@ -14,7 +18,7 @@ type DropdownMenuTriggerProps = ComponentPropsWithoutRef<typeof DropdownMenuPrim
 export const DropdownMenuTrigger = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Trigger>, DropdownMenuTriggerProps>(
 	function DropdownMenuTrigger({ title, disabled, ...props }, ref) {
 		const trigger = <DropdownMenuPrimitive.Trigger ref={ref} disabled={disabled} title={disabled ? title : undefined} {...props} />;
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
@@ -35,7 +39,7 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 			{...props}
 		/>
 	);
-	return title && !disabled ? <Tooltip label={title}>{option}</Tooltip> : option;
+	return title && !disabled ? <Tooltip label={title} tier="info">{option}</Tooltip> : option;
 });
 
 type DropdownMenuSubTriggerProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger>;
@@ -54,14 +58,14 @@ export const DropdownMenuSubTrigger = forwardRef<ComponentRef<typeof DropdownMen
 				<ChevronRight className="inno-ui-menu-subtrigger-icon" size={14} aria-hidden="true" />
 			</DropdownMenuPrimitive.SubTrigger>
 		);
-		return title && !disabled ? <Tooltip label={title}>{trigger}</Tooltip> : trigger;
+		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
 	},
 );
 
 type DropdownMenuContentProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>;
 
 export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Content>, DropdownMenuContentProps>(
-	function DropdownMenuContent({ className = "", collisionPadding = 8, sideOffset = 4, loop = true, ...props }, ref) {
+	function DropdownMenuContent({ className = "", collisionPadding = 8, sideOffset = 4, loop = true, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<DropdownMenuPrimitive.Portal>
 				<DropdownMenuPrimitive.Content
@@ -70,6 +74,10 @@ export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPr
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
 					loop={loop}
+					onCloseAutoFocus={(event) => {
+						suppressTooltipForFocusRestoration();
+						onCloseAutoFocus?.(event);
+					}}
 					{...props}
 				/>
 			</DropdownMenuPrimitive.Portal>
@@ -92,7 +100,7 @@ export const DropdownMenuItem = forwardRef<ComponentRef<typeof DropdownMenuPrimi
 				{...props}
 			/>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 
@@ -114,7 +122,7 @@ export const DropdownMenuCheckboxItem = forwardRef<ComponentRef<typeof DropdownM
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.CheckboxItem>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 
@@ -136,7 +144,7 @@ export const DropdownMenuRadioItem = forwardRef<ComponentRef<typeof DropdownMenu
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.RadioItem>
 		);
-		return title && !disabled ? <Tooltip label={title}>{item}</Tooltip> : item;
+		return title && !disabled ? <Tooltip label={title} tier="info">{item}</Tooltip> : item;
 	},
 );
 
@@ -177,6 +185,23 @@ export function DropdownMenuOptionItem({ icon, label, className = "", ...props }
 			{icon ? <span className="inno-ui-menu-choice-icon" aria-hidden="true">{icon}</span> : null}
 			<span className="inno-ui-menu-option-row-label">{label}</span>
 		</DropdownMenuRadioItem>
+	);
+}
+
+type DropdownMenuSubItemProps = Omit<DropdownMenuSubTriggerProps, "children"> & {
+	icon?: ReactNode;
+	label: ReactNode;
+	value?: ReactNode;
+};
+
+/** Submenu trigger row with optional icon, label, current-value hint, and trailing chevron. */
+export function DropdownMenuSubItem({ icon, label, value, ...props }: DropdownMenuSubItemProps) {
+	return (
+		<DropdownMenuSubTrigger {...props}>
+			{icon ? <span className="inno-ui-menu-item-icon" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-item-label">{label}</span>
+			{value ? <span className="inno-ui-menu-subtrigger-value">{value}</span> : null}
+		</DropdownMenuSubTrigger>
 	);
 }
 

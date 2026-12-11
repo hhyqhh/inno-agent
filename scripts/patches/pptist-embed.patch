@@ -1,13 +1,13 @@
-diff --git a/src/App.vue b/src/App.vue
+diff --git i/src/App.vue w/src/App.vue
 index 660741e..34a2a1a 100644
---- a/src/App.vue
-+++ b/src/App.vue
+--- i/src/App.vue
++++ w/src/App.vue
 @@ -33,6 +33,7 @@ const { slides } = storeToRefs(slidesStore)
  const { screening } = storeToRefs(screenStore)
-
+ 
  const isAudienceMode = new URLSearchParams(window.location.search).get('mode') === 'audience'
 +const isEmbed = new URLSearchParams(window.location.search).has('embed')
-
+ 
  if (import.meta.env.MODE !== 'development') {
    window.onbeforeunload = () => false
 @@ -46,6 +47,12 @@ onMounted(async () => {
@@ -23,11 +23,11 @@ index 660741e..34a2a1a 100644
    else {
      const slides = await api.getMockData('slides')
      slidesStore.setSlides(slides)
-diff --git a/src/embed.ts b/src/embed.ts
+diff --git i/src/embed.ts w/src/embed.ts
 new file mode 100644
-index 0000000..9d9404d
+index 0000000..21dfaf6
 --- /dev/null
-+++ b/src/embed.ts
++++ w/src/embed.ts
 @@ -0,0 +1,62 @@
 +/** Same-origin embed bridge. Import completion comes from the importer. */
 +import useImport from '@/hooks/useImport'
@@ -91,23 +91,94 @@ index 0000000..9d9404d
 +  })
 +  send({ type: 'pptist:ready' })
 +}
-diff --git a/src/hooks/useExport.ts b/src/hooks/useExport.ts
-index 4c74ffb..63402e5 100644
---- a/src/hooks/useExport.ts
-+++ b/src/hooks/useExport.ts
-@@ -481,7 +481,7 @@
+diff --git i/src/hooks/useExport.ts w/src/hooks/useExport.ts
+index 8a8128d..b762065 100644
+--- i/src/hooks/useExport.ts
++++ w/src/hooks/useExport.ts
+@@ -30,27 +30,21 @@ export default () => {
+ 
+   const defaultFontSize = 16
+ 
+-  const ratioPx2Inch = computed(() => {
+-    return 96 * (viewportSize.value / 960)
+-  })
+-  const ratioPx2Pt = computed(() => {
+-    return 96 / 72 * (viewportSize.value / 960)
+-  })
++  // Preserve physical slide dimensions (96 CSS px = 1 in, 96/72 px = 1 pt)
++  // so 13.333x7.5 in widescreen decks are not compressed to 10x5.625 in on save.
++  const ratioPx2Inch = computed(() => 96)
++  const ratioPx2Pt = computed(() => 96 / 72)
+ 
+   const exporting = ref(false)
+ 
+   const setPPTXLayout = (pptx: pptxgen) => {
+-    if (viewportRatio.value === 0.625) pptx.layout = 'LAYOUT_16x10'
+-    else if (viewportRatio.value === 0.75) pptx.layout = 'LAYOUT_4x3'
+-    else {
+-      const layoutName = 'PPTIST_CUSTOM_LAYOUT'
+-      pptx.defineLayout({
+-        name: layoutName,
+-        width: viewportSize.value / ratioPx2Inch.value,
+-        height: viewportSize.value * viewportRatio.value / ratioPx2Inch.value,
+-      })
+-      pptx.layout = layoutName
+-    }
++    const layoutName = 'PPTIST_CUSTOM_LAYOUT'
++    pptx.defineLayout({
++      name: layoutName,
++      width: viewportSize.value / ratioPx2Inch.value,
++      height: viewportSize.value * viewportRatio.value / ratioPx2Inch.value,
++    })
++    pptx.layout = layoutName
    }
-
+ 
+   // 导出图片
+@@ -262,7 +256,7 @@ export default () => {
+           const options: pptxgen.TextPropsOptions = {}
+ 
+           if (styleObj['font-size']) {
+-            options.fontSize = parseInt(styleObj['font-size']) / ratioPx2Pt.value
++            options.fontSize = parseFloat(styleObj['font-size']) / ratioPx2Pt.value
+           }
+           if (styleObj['color']) {
+             options.color = formatColor(styleObj['color']).color
+@@ -297,7 +291,7 @@ export default () => {
+             if (styleObj['vertical-align'] === 'sub') options.subscript = true
+           }
+           if (styleObj['text-align']) options.align = styleObj['text-align'] as pptxgen.HAlign
+-          if (styleObj['font-weight']) options.bold = styleObj['font-weight'] === 'bold'
++          if (styleObj['font-weight']) options.bold = styleObj['font-weight'] === 'bold' || Number(styleObj['font-weight']) >= 600
+           if (styleObj['font-style']) options.italic = styleObj['font-style'] === 'italic'
+           if (styleObj['font-family']) options.fontFace = styleObj['font-family']
+           if (styleObj['href']) options.hyperlink = { url: styleObj['href'] }
+@@ -483,7 +477,7 @@ export default () => {
+   }
+ 
    // 导出PPTX文件
 -  const exportPPTX = (_slides: Slide[], masterOverwrite: boolean, ignoreMedia: boolean) => {
 +  const exportPPTX = (_slides: Slide[], masterOverwrite: boolean, ignoreMedia: boolean, asBuffer = false) => {
      exporting.value = true
      const pptx = new pptxgen()
      setPPTXLayout(pptx)
-@@ -605,18 +605,23 @@ export default () => {
+@@ -559,12 +553,10 @@ export default () => {
+             color: '#000000',
+             valign: el.vAlign || 'top',
+             margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt.value) as [number, number, number, number],
+-            paraSpaceBefore: 5 / ratioPx2Pt.value,
+-            lineSpacingMultiple: 1.5 / 1.25,
+           }
+           if (el.rotate) options.rotate = el.rotate
+           if (el.wordSpace) options.charSpacing = el.wordSpace / ratioPx2Pt.value
+-          if (el.lineHeight) options.lineSpacingMultiple = el.lineHeight / 1.25
++          if (el.lineHeight !== undefined) options.lineSpacingMultiple = el.lineHeight / 1.15
+           if (el.fill) {
+             const c = formatColor(el.fill)
+             const opacity = el.opacity === undefined ? 1 : el.opacity
+@@ -607,18 +599,23 @@ export default () => {
              const [startX, startY] = start
              const [endX, endY] = end
-
+ 
 -            const originW = el.width / ((endX - startX) / ratioPx2Inch.value)
 -            const originH = el.height / ((endY - startY) / ratioPx2Inch.value)
 +            // clip.range is 0-100 percent of the original image (same
@@ -117,10 +188,10 @@ index 4c74ffb..63402e5 100644
 +            // imported with any other slide width.
 +            const originW = el.width / ((endX - startX) / 100)
 +            const originH = el.height / ((endY - startY) / 100)
-
+ 
              options.w = originW / ratioPx2Inch.value
              options.h = originH / ratioPx2Inch.value
-
+ 
              options.sizing = {
                type: 'crop',
 -              x: startX / ratioPx2Inch.value * originW / ratioPx2Inch.value,
@@ -133,11 +204,135 @@ index 4c74ffb..63402e5 100644
 +              h: (endY - startY) / 100 * originH / ratioPx2Inch.value,
              }
            }
-
-@@ -998,6 +1003,12 @@
+ 
+@@ -695,12 +692,15 @@ export default () => {
+             pptxSlide.addImage(options)
+           }
+           else {
+-            const scale = {
+-              x: el.width / el.viewBox[0],
+-              y: el.height / el.viewBox[1],
+-            }
+-            const points = formatPoints(toPoints(el.path), scale)
+-  
++            const presetShapes = new Set([
++              'rect', 'roundRect', 'ellipse', 'triangle', 'rtTriangle', 'diamond',
++              'pentagon', 'hexagon', 'heptagon', 'octagon', 'parallelogram', 'trapezoid',
++              'rightArrow', 'leftArrow', 'upArrow', 'downArrow', 'star4', 'star5', 'star6', 'star8', 'plus',
++            ])
++            const presetName = el.pptxShapeType && presetShapes.has(el.pptxShapeType)
++              ? (pptx.ShapeType as Record<string, pptxgen.ShapeType>)[el.pptxShapeType]
++              : undefined
++
+             let fillColor = formatColor(el.fill)
+             if (el.gradient) {
+               const colors = el.gradient.colors
+@@ -711,14 +711,13 @@ export default () => {
+             }
+             if (el.pattern) fillColor = formatColor('#00000000')
+             const opacity = el.opacity === undefined ? 1 : el.opacity
+-  
++
+             const options: pptxgen.ShapeProps = {
+               x: el.left / ratioPx2Inch.value,
+               y: el.top / ratioPx2Inch.value,
+               w: el.width / ratioPx2Inch.value,
+               h: el.height / ratioPx2Inch.value,
+               fill: { color: fillColor.color, transparency: (1 - fillColor.alpha * opacity) * 100 },
+-              points,
+             }
+             if (el.flipH) options.flipH = el.flipH
+             if (el.flipV) options.flipV = el.flipV
+@@ -730,29 +729,20 @@ export default () => {
+               if (linkOption) options.hyperlink = linkOption
+             }
+ 
+-            pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options)
+-          }
+-          if (el.text) {
+-            const textProps = formatHTML(el.text.content)
+-            const inset = el.text.inset || [10, 10, 10, 10]
+-
+-            const options: pptxgen.TextPropsOptions = {
+-              x: el.left / ratioPx2Inch.value,
+-              y: el.top / ratioPx2Inch.value,
+-              w: el.width / ratioPx2Inch.value,
+-              h: el.height / ratioPx2Inch.value,
+-              fontSize: defaultFontSize / ratioPx2Pt.value,
+-              fontFace: '微软雅黑',
+-              color: '#000000',
+-              paraSpaceBefore: 5 / ratioPx2Pt.value,
+-              margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt.value) as [number, number, number, number],
+-              valign: el.text.align,
++            if (presetName) {
++              if (el.pptxShapeType === 'roundRect' && el.keypoints?.[0] !== undefined) {
++                options.rectRadius = el.keypoints[0] * Math.min(el.width, el.height) / ratioPx2Inch.value
++              }
++              pptxSlide.addShape(presetName, options)
++            }
++            else {
++              const scale = {
++                x: el.width / el.viewBox[0],
++                y: el.height / el.viewBox[1],
++              }
++              options.points = formatPoints(toPoints(el.path), scale)
++              pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options)
+             }
+-            if (el.rotate) options.rotate = el.rotate
+-            if (el.text.defaultColor) options.color = formatColor(el.text.defaultColor).color
+-            if (el.text.defaultFontName) options.fontFace = el.text.defaultFontName
+-
+-            pptxSlide.addText(textProps, options)
+           }
+           if (el.pattern) {
+             const options: pptxgen.ImageProps = {
+@@ -763,7 +753,7 @@ export default () => {
+             }
+             if (isBase64Image(el.pattern)) options.data = el.pattern
+             else options.path = el.pattern
+-  
++
+             if (el.flipH) options.flipH = el.flipH
+             if (el.flipV) options.flipV = el.flipV
+             if (el.rotate) options.rotate = el.rotate
+@@ -774,6 +764,33 @@ export default () => {
+ 
+             pptxSlide.addImage(options)
+           }
++          if (el.text) {
++            const textProps = formatHTML(el.text.content)
++            if (textProps.length) {
++              const inset = el.text.inset || [10, 10, 10, 10]
++
++              const options: pptxgen.TextPropsOptions = {
++                x: el.left / ratioPx2Inch.value,
++                y: el.top / ratioPx2Inch.value,
++                w: el.width / ratioPx2Inch.value,
++                h: el.height / ratioPx2Inch.value,
++                fontSize: defaultFontSize / ratioPx2Pt.value,
++                fontFace: '微软雅黑',
++                color: '#000000',
++                margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt.value) as [number, number, number, number],
++                valign: el.text.align,
++              }
++              if (el.rotate) options.rotate = el.rotate
++              if (el.text.defaultColor) options.color = formatColor(el.text.defaultColor).color
++              if (el.text.defaultFontName) options.fontFace = el.text.defaultFontName
++              if (el.text.lineHeight !== undefined) options.lineSpacingMultiple = el.text.lineHeight / 1.15
++              if (el.text.paragraphSpace !== undefined) options.paraSpaceBefore = el.text.paragraphSpace / ratioPx2Pt.value
++              if (el.text.wordSpace) options.charSpacing = el.text.wordSpace / ratioPx2Pt.value
++              if (el.opacity !== undefined) options.transparency = (1 - el.opacity) * 100
++
++              pptxSlide.addText(textProps, options)
++            }
++          }
+         }
+ 
+         else if (el.type === 'line') {
+@@ -1046,6 +1063,12 @@ export default () => {
        }
      }
-
+ 
 +    if (asBuffer) {
 +      // Await archive/media serialization and propagate failures to the host.
 +      // A successful message must carry actual PPTX bytes, not a model snapshot.
@@ -147,69 +342,142 @@ index 4c74ffb..63402e5 100644
      setTimeout(() => {
        pptx.writeFile({ fileName: `${title.value}.pptx` }).then(() => exporting.value = false).catch(() => {
          exporting.value = false
-diff --git a/src/hooks/useImport.ts b/src/hooks/useImport.ts
-index 810d4c8..6a9211c 100644
---- a/src/hooks/useImport.ts
-+++ b/src/hooks/useImport.ts
-@@ -645,7 +645,7 @@ export default () => {
+diff --git i/src/hooks/useImport.ts w/src/hooks/useImport.ts
+index 793ea41..04d15e0 100644
+--- i/src/hooks/useImport.ts
++++ w/src/hooks/useImport.ts
+@@ -292,7 +292,7 @@ const normalizeIndentValue = (indent: string, ratio: number) => {
+ const convertTextContent = (html: string, ratio: number) => {
+   if (!html) return ''
+   const processedHtml = html.replace(/font-size:\s*([\d.]+)pt/g, (match, p1) => {
+-    return `font-size: ${Math.floor(parseFloat(p1) * ratio)}px`
++    return `font-size: ${+(parseFloat(p1) * ratio).toFixed(2)}px`
+   }).replace(/&nbsp;/g, ' ').replace(/style="([^"]*)"/g, (match, styleStr: string) => {
+     let newStyle = styleStr
+     const gradientMatch = styleStr.match(/background:\s*(linear-gradient\([^)]+\))/)
+@@ -817,7 +817,7 @@ export default () => {
    }
-
+ 
    // 导入PPTX文件
 -  const importPPTXFile = (files: FileList | File[], options?: { cover?: boolean; fixedViewport?: boolean }) => {
 +  const importPPTXFile = (files: FileList | File[], options?: { cover?: boolean; fixedViewport?: boolean; onComplete?: () => void; onError?: (error: unknown) => void }) => {
      const defaultOptions = {
        cover: false,
        fixedViewport: false, 
-@@ -663,7 +663,9 @@ export default () => {
+@@ -835,7 +835,9 @@ export default () => {
      }
      
      const reader = new FileReader()
 +    reader.onerror = () => { exporting.value = false; options?.onError?.(reader.error) }
      reader.onload = async e => {
 +      try {
-       let json = null
+       let json: Awaited<ReturnType<typeof parse>>
        try {
          json = await parse(e.target!.result as ArrayBuffer, {
-@@ -676,6 +678,7 @@ export default () => {
+@@ -848,6 +850,7 @@ export default () => {
        catch {
          exporting.value = false
          message.error('无法正确读取 / 解析该文件')
 +        options?.onError?.(new Error('Unable to parse presentation'))
          return
        }
-
-@@ -1367,6 +1370,8 @@ export default () => {
+ 
+@@ -951,7 +954,6 @@ export default () => {
+                 defaultFontName: theme.value.fontName,
+                 defaultColor: theme.value.fontColor,
+                 content: convertTextContent(el.content, textRatio),
+-                lineHeight: 1,
+                 outline: {
+                   color: el.borderColor,
+                   width: +(el.borderWidth * ratio).toFixed(2),
+@@ -973,7 +975,12 @@ export default () => {
+                 }
+               }
+               if (el.link) textEl.link = { type: 'web', target: el.link }
+-              if (el.textInset) textEl.inset = [el.textInset.t, el.textInset.r, el.textInset.b, el.textInset.l]
++              if (el.textInset) textEl.inset = [
++                +(el.textInset.t * ratio).toFixed(2),
++                +(el.textInset.r * ratio).toFixed(2),
++                +(el.textInset.b * ratio).toFixed(2),
++                +(el.textInset.l * ratio).toFixed(2),
++              ]
+               if (metrics.lineHeight) textEl.lineHeight = metrics.lineHeight
+               if (metrics.margin) textEl.paragraphSpace = metrics.margin
+               slide.elements.push(textEl)
+@@ -1141,7 +1148,12 @@ export default () => {
+                   flipV: el.isFlipV,
+                 }
+                 if (el.link) element.link = { type: 'web', target: el.link }
+-                if (el.textInset) element.text!.inset = [el.textInset.t, el.textInset.r, el.textInset.b, el.textInset.l]
++                if (el.textInset) element.text!.inset = [
++                  +(el.textInset.t * ratio).toFixed(2),
++                  +(el.textInset.r * ratio).toFixed(2),
++                  +(el.textInset.b * ratio).toFixed(2),
++                  +(el.textInset.l * ratio).toFixed(2),
++                ]
+                 if (metrics.lineHeight) element.text!.lineHeight = metrics.lineHeight
+                 if (metrics.margin) element.text!.paragraphSpace = metrics.margin
+ 
+@@ -1159,6 +1171,7 @@ export default () => {
+                 if (shape) {
+                   element.path = shape.path
+                   element.viewBox = shape.viewBox
++                  if (el.shapType) element.pptxShapeType = el.shapType
+     
+                   if (shape.pathFormula) {
+                     element.pathFormula = shape.pathFormula
+@@ -1232,6 +1245,7 @@ export default () => {
+                       element.viewBox = [sourceBox.width, sourceBox.height]
+                       delete element.pathFormula
+                       delete element.keypoints
++                      delete element.pptxShapeType
+                     }
+                   }
+                 }
+@@ -1482,6 +1496,8 @@ export default () => {
        else addSlidesFromData(slides)
-
+ 
        exporting.value = false
 +      options?.onComplete?.()
 +      } catch (error) { exporting.value = false; options?.onError?.(error) }
      }
      reader.readAsArrayBuffer(file)
    }
-diff --git a/src/main.ts b/src/main.ts
+diff --git i/src/main.ts w/src/main.ts
 index c18fad9..2a780d6 100644
---- a/src/main.ts
-+++ b/src/main.ts
+--- i/src/main.ts
++++ w/src/main.ts
 @@ -6,11 +6,13 @@ import 'prosemirror-view/style/prosemirror.css'
  import 'animate.css'
  import '@/assets/styles/prosemirror.scss'
  import '@/assets/styles/global.scss'
 -import '@/assets/styles/font.scss'
 +// Embedded builds use installed fonts; avoid downloading 37MB of webfonts.
-
+ 
  import Directive from '@/directive'
 +import { setupEmbed } from './embed'
-
+ 
  const app = createApp(App)
  app.use(Directive)
  app.use(createPinia())
  app.mount('#app')
 +setupEmbed()
-diff --git a/src/views/Editor/EditorHeader/index.vue b/src/views/Editor/EditorHeader/index.vue
+diff --git i/src/types/slides.ts w/src/types/slides.ts
+index 1d60b48..c3492a6 100644
+--- i/src/types/slides.ts
++++ w/src/types/slides.ts
+@@ -411,6 +411,7 @@ export interface PPTShapeElement extends PPTBaseElement {
+   text?: ShapeText
+   pathFormula?: ShapePathFormulasKeys
+   keypoints?: number[]
++  pptxShapeType?: string
+ }
+ 
+ 
+diff --git i/src/views/Editor/EditorHeader/index.vue w/src/views/Editor/EditorHeader/index.vue
 index ad6ea2a..2dd3511 100644
---- a/src/views/Editor/EditorHeader/index.vue
-+++ b/src/views/Editor/EditorHeader/index.vue
+--- i/src/views/Editor/EditorHeader/index.vue
++++ w/src/views/Editor/EditorHeader/index.vue
 @@ -3,16 +3,6 @@
      <div class="left">
        <Popover trigger="click" placement="bottom-start" v-model:value="mainMenuVisible">
@@ -237,14 +505,14 @@ index ad6ea2a..2dd3511 100644
        <div class="menu-item" v-tooltip="'导出'" @click="setDialogForExport('pptx')">
          <i-icon-park-outline:download class="icon" />
        </div>
-diff --git a/src/views/Editor/Remark/Editor.vue b/src/views/Editor/Remark/Editor.vue
+diff --git i/src/views/Editor/Remark/Editor.vue w/src/views/Editor/Remark/Editor.vue
 index c7eaf74..5a80fbb 100644
---- a/src/views/Editor/Remark/Editor.vue
-+++ b/src/views/Editor/Remark/Editor.vue
+--- i/src/views/Editor/Remark/Editor.vue
++++ w/src/views/Editor/Remark/Editor.vue
 @@ -65,9 +65,13 @@ const hideMenuInstance = () => {
    if (menuInstance.value) menuInstance.value.hide()
  }
-
+ 
 -const handleInput = debounce(function() {
 +const updateModel = function() {
    emit('update', editorView.dom.innerHTML)
@@ -254,13 +522,13 @@ index c7eaf74..5a80fbb 100644
 +// the single slide store synchronously, before a model snapshot is requested.
 +const handleInput = new URLSearchParams(location.search).has('embed')
 +  ? updateModel : debounce(updateModel, 300, { trailing: true })
-
+ 
  const handleFocus = () => {
    mainStore.setDisableHotkeysState(true)
-diff --git a/src/views/Editor/index.vue b/src/views/Editor/index.vue
-index cdb05c9..ab85b81 100644
---- a/src/views/Editor/index.vue
-+++ b/src/views/Editor/index.vue
+diff --git i/src/views/Editor/index.vue w/src/views/Editor/index.vue
+index cdb05c9..1c669b7 100644
+--- i/src/views/Editor/index.vue
++++ w/src/views/Editor/index.vue
 @@ -1,7 +1,7 @@
  <template>
    <div class="pptist-editor">
@@ -273,7 +541,7 @@ index cdb05c9..ab85b81 100644
          <CanvasTool class="center-top" />
 @@ -26,7 +26,7 @@
    <LatexEditorDialog />
-
+ 
    <Modal
 -    :visible="!!dialogForExport" 
 +    :visible="!isEmbed && !!dialogForExport" 
@@ -283,17 +551,17 @@ index cdb05c9..ab85b81 100644
 @@ -71,6 +71,9 @@ import ImageLibPanel from './ImageLibPanel.vue'
  import AIPPTDialog from './AIPPTDialog.vue'
  import Modal from '@/components/Modal.vue'
-
+ 
 +// Embedded file actions belong to the host. The bridge returns the complete
 +// export bytes, avoiding a separate browser download as a second save path.
 +const isEmbed = new URLSearchParams(location.search).has('embed')
  const mainStore = useMainStore()
  const {
    dialogForExport,
-diff --git a/src/views/components/element/ProsemirrorEditor.vue b/src/views/components/element/ProsemirrorEditor.vue
+diff --git i/src/views/components/element/ProsemirrorEditor.vue w/src/views/components/element/ProsemirrorEditor.vue
 index 1b4798f..c1e87e9 100644
---- a/src/views/components/element/ProsemirrorEditor.vue
-+++ b/src/views/components/element/ProsemirrorEditor.vue
+--- i/src/views/components/element/ProsemirrorEditor.vue
++++ w/src/views/components/element/ProsemirrorEditor.vue
 @@ -56,13 +56,17 @@ let editorView: EditorView
  // 聚焦时取消全局快捷键事件
  // 输入文字时同步数据到vuex
@@ -311,7 +579,7 @@ index 1b4798f..c1e87e9 100644
 +// the single slide store synchronously, before a model snapshot is requested.
 +const handleInput = new URLSearchParams(location.search).has('embed')
 +  ? updateModel : debounce(updateModel, 300, { trailing: true })
-
+ 
  const handleFocus = () => {
    // 多选且按下了ctrl或shift键时，不禁用全局快捷键
 @@ -295,6 +299,14 @@ onMounted(() => {
@@ -329,24 +597,3 @@ index 1b4798f..c1e87e9 100644
      editable: () => props.editable,
    })
    if (props.autoFocus) editorView.focus()
-diff --git a/src/views/components/element/TableElement/EditableTable.vue b/src/views/components/element/TableElement/EditableTable.vue
-index 38d4be7..58d7384 100644
---- a/src/views/components/element/TableElement/EditableTable.vue
-+++ b/src/views/components/element/TableElement/EditableTable.vue
-@@ -701,10 +701,14 @@ onUnmounted(() => {
- })
-
- // 单元格文字输入时更新表格数据
--const handleInput = debounce(function(value, rowIndex, colIndex) {
-+const updateModel = function(value: string, rowIndex: number, colIndex: number) {
-   tableCells.value[rowIndex][colIndex].text = value
-   emit('change', tableCells.value)
--}, 300, { trailing: true })
-+}
-+// The host can save/close immediately after input. Embedded edits must reach
-+// the single slide store synchronously, before a model snapshot is requested.
-+const handleInput = new URLSearchParams(location.search).has('embed')
-+  ? updateModel : debounce(updateModel, 300, { trailing: true })
-
- // 插入来自Excel的数据，表格的行/列数不够时自动补足
- const insertExcelData = (data: string[][], rowIndex: number, colIndex: number) => {

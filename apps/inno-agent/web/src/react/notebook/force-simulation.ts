@@ -112,10 +112,6 @@ export class ForceSimulation {
 		return this.index.get(id);
 	}
 
-	get nodeCount(): number {
-		return this.nodes.length;
-	}
-
 	setCenter(x: number, y: number): void {
 		this.centerX = x;
 		this.centerY = y;

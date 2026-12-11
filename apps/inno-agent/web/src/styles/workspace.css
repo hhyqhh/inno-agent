@@ -1,0 +1,1231 @@
+.inno-workspace-switcher-trigger {
+	display: inline-flex;
+	max-width: min(100%, 320px);
+	align-items: center;
+	gap: 6px;
+	padding: 5px 13px;
+	border: 1px solid var(--inno-border);
+	border-radius: 15px;
+	background: var(--inno-surface);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-workspace-switcher-trigger:hover:not(:disabled),
+.inno-workspace-switcher-trigger[aria-expanded="true"] {
+	background: var(--inno-surface-muted);
+	border-color: var(--inno-border-strong);
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-trigger:disabled {
+	cursor: wait;
+	opacity: 0.62;
+}
+
+.inno-conversation-header .inno-workspace-switcher-trigger {
+	border-color: transparent;
+	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-conversation-header .inno-workspace-switcher-trigger:hover:not(:disabled),
+.inno-conversation-header .inno-workspace-switcher-trigger[aria-expanded="true"] {
+	border-color: transparent;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-folder {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-switcher-folder svg {
+	width: 16px;
+	height: 16px;
+}
+
+.inno-workspace-switcher-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-workspace-switcher-spinner {
+	flex: 0 0 auto;
+	animation: inno-workspace-spin 0.8s linear infinite;
+}
+
+@keyframes inno-workspace-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.inno-workspace-switcher-menu {
+	width: min(288px, calc(100vw - 16px));
+	min-width: min(260px, calc(100vw - 16px));
+}
+
+.inno-workspace-switcher-search {
+	height: 36px;
+	margin: -7px -7px 0;
+	padding: 0 11px;
+	border: 0;
+	border-bottom: 1px solid var(--inno-border);
+	border-radius: 0;
+	background: transparent;
+}
+
+.inno-workspace-switcher-search:focus-within {
+	border-bottom-color: var(--inno-border-strong);
+	box-shadow: none;
+}
+
+.inno-sidebar-user-menu {
+	z-index: 100;
+	width: min(244px, calc(100vw - 16px));
+	padding: 6px;
+}
+
+.inno-sidebar-user-menu-header {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 8px 8px;
+}
+
+.inno-sidebar-user-menu-avatar {
+	display: flex;
+	width: 34px;
+	height: 34px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid var(--inno-border);
+	border-radius: 9999px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-micro);
+	font-weight: var(--inno-font-weight-semibold);
+	user-select: none;
+}
+
+.inno-sidebar-user-menu-meta {
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.inno-sidebar-user-menu-name {
+	overflow: hidden;
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-medium);
+	line-height: 1.35;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-sidebar-user-menu-version {
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.3;
+}
+
+.inno-sidebar-user-menu-option {
+	min-height: 36px;
+	padding: 6px 10px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+}
+
+.inno-sidebar-user-menu-option .inno-ui-menu-item-icon {
+	color: var(--inno-text);
+}
+
+.inno-sidebar-user-submenu {
+	z-index: 101;
+	width: min(228px, var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px)));
+	max-width: var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px));
+	padding: 6px;
+}
+
+.inno-sidebar-user-sub-options {
+	z-index: 102;
+	min-width: 156px;
+	max-width: var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px));
+	padding: 6px;
+	box-shadow: var(--inno-shadow-medium, var(--inno-shadow-soft));
+}
+
+@media (max-width: 580px) {
+	.inno-sidebar-user-menu {
+		width: min(196px, calc(100vw - 16px));
+	}
+
+	.inno-sidebar-user-submenu {
+		width: min(204px, var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px)));
+	}
+}
+
+.inno-workspace-sort-menu {
+	min-width: 180px;
+}
+
+.inno-workspace-sort-option {
+	min-height: 32px;
+}
+
+.inno-workspace-sort-menu .inno-workspace-sort-option[data-highlighted]:not([data-disabled]) {
+	background: var(--inno-surface-muted);
+}
+
+.inno-workspace-search-input {
+	min-width: 0;
+	flex: 1;
+	height: 32px;
+	padding: 0 9px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	outline: 0;
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-body-xs);
+}
+
+.inno-workspace-search-input::placeholder {
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-search-input:focus {
+	border-color: var(--inno-border-strong);
+	box-shadow: none;
+}
+
+
+.inno-ui-searchable-select-option.inno-workspace-option {
+	min-height: 34px;
+	padding: 6px 10px;
+	gap: 9px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-regular);
+	line-height: 18px;
+}
+
+.inno-workspace-switcher-menu .inno-ui-searchable-select-option[data-selected="true"],
+.inno-workspace-switcher-menu .inno-ui-searchable-select-action[data-selected="true"] {
+	background: transparent;
+	color: var(--inno-text);
+}
+
+.inno-workspace-switcher-menu .inno-ui-searchable-select-check {
+	color: var(--inno-text-muted);
+}
+
+.inno-workspace-create-form {
+	display: flex;
+	min-height: 0;
+	overflow-y: auto;
+	flex-direction: column;
+	gap: 8px;
+	padding: 3px 2px 1px;
+}
+
+.inno-sidebar-project-create-popover {
+	width: 240px;
+	padding: 8px;
+}
+
+.inno-sidebar-project-create-error {
+	padding: 0 6px;
+	color: var(--inno-danger);
+	font-size: var(--inno-font-size-micro);
+}
+
+.inno-workspace-menu-heading {
+	padding: 0 6px;
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 600;
+}
+
+.inno-workspace-create-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.inno-workspace-create-submit {
+	display: inline-flex;
+	width: 32px;
+	height: 32px;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: var(--inno-primary-bg);
+	color: var(--inno-primary-fg);
+	cursor: pointer;
+}
+
+.inno-workspace-create-submit:disabled {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-subtle);
+	cursor: not-allowed;
+}
+
+.inno-workspace-menu-back {
+	display: inline-flex;
+	width: fit-content;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 6px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-micro);
+	cursor: pointer;
+}
+
+.inno-workspace-menu-back:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+
+.inno-composer .inno-composer-action {
+	border-color: transparent;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-composer .inno-composer-action:hover:not(:disabled) {
+	border-color: transparent;
+	background: var(--inno-surface-muted);
+	box-shadow: none;
+}
+
+.inno-composer-send {
+	border: 0;
+	background: var(--inno-send-bg);
+	color: var(--inno-send-fg);
+	box-shadow: none;
+}
+
+.inno-composer-send:hover:not(:disabled):not(.is-disabled) {
+	background: var(--inno-send-bg-hover);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.inno-composer-send:active:not(:disabled):not(.is-disabled),
+.inno-composer-stop:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.inno-composer-send.is-disabled,
+.inno-composer-send:disabled {
+	cursor: not-allowed;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-muted);
+	box-shadow: none;
+}
+
+.inno-composer-stop {
+	border: 0;
+	background: var(--inno-danger);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-composer .inno-composer-stop:hover:not(:disabled) {
+	background: var(--inno-danger);
+	color: white;
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-paste-card {
+	display: flex;
+	align-items: center;
+	width: min(100%, 240px);
+	min-height: 30px;
+	gap: 5px;
+	padding: 4px 6px;
+	border: 0;
+	border-radius: 12px;
+	background: var(--inno-surface-muted);
+	box-shadow: none;
+	cursor: pointer;
+	transition: background var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-paste-card:hover,
+.inno-paste-card:focus-visible {
+	background: var(--inno-surface-raised);
+	box-shadow: 0 3px 10px rgba(31, 35, 40, 0.1);
+	outline: none;
+}
+
+.inno-paste-card-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex: 0 0 auto;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--inno-accent);
+}
+
+.inno-paste-card-copy {
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: baseline;
+	gap: 4px;
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.2;
+}
+
+.inno-paste-card-preview {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--inno-text);
+}
+
+.inno-paste-card-count {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+}
+
+.inno-paste-card-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	flex: 0 0 auto;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+}
+
+.inno-paste-card-remove:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-workspace-card {
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+	box-shadow: none;
+}
+
+/* The browser owns two panes inside the workspace panel. Give both panes the
+   same quiet surface and radius so the tree and preview read as one file area
+   instead of unrelated floating cards. */
+.inno-workspace-pane {
+	border-radius: 10px;
+	box-shadow: 0 1px 2px rgba(31, 35, 40, 0.035);
+}
+
+.inno-workspace-subheader,
+.inno-workspace-content-toolbar {
+	flex-shrink: 0;
+}
+
+/* Sidebar files inherit the same pinned/preview surface as conversation history. */
+.inno-workspace-browser--sidebar {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	height: 100%;
+	min-height: 0;
+	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-tree-toolbar {
+	height: auto;
+	min-height: 26px;
+	padding: 2px 12px 4px;
+	border: 0;
+	background: transparent;
+}
+
+.inno-workspace-browser--sidebar .inno-sidebar-header .inno-ui-icon-button[aria-pressed="true"],
+.inno-workspace-browser--sidebar .inno-sidebar-header .inno-ui-icon-button[aria-pressed="true"]:hover:not(:disabled) {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-file-search {
+	flex: 0 0 auto;
+	margin: 6px 12px 0;
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-filter-bar {
+	gap: 4px;
+	padding: 8px 12px 6px;
+	border: 0;
+}
+
+.inno-workspace-browser--sidebar .workspace-scroll {
+	margin-inline: 6px;
+	padding-block-start: 4px;
+}
+
+.inno-workspace-browser--sidebar .workspace-scroll.overflow-y-auto {
+	padding-block-end: var(--inno-scroll-bottom-fade-size);
+}
+
+/* react-arborist sets inline `min-width: max-content` on every `[role="treeitem"]`
+   row (row-container.tsx), which defeats FileName's ellipsis truncation and makes
+   react-window's `overflow: auto` outer list render a horizontal scrollbar whenever
+   a filename + size exceeds the pane width. Constrain rows to the viewport width so
+   filenames truncate cleanly and suppress horizontal scrolling. */
+.inno-workspace-tree-pane [role="treeitem"] {
+	min-width: 0 !important;
+}
+
+.inno-workspace-tree-pane [role="tree"] > div {
+	overflow-x: hidden !important;
+}
+
+.inno-sidebar-file-row {
+	display: flex;
+	height: 100%;
+	align-items: center;
+	gap: 6px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	user-select: none;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-sidebar-file-leading {
+	display: inline-flex;
+	width: 15px;
+	height: 15px;
+	flex: 0 0 15px;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-sidebar-file-row:hover,
+.inno-sidebar-file-result:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-file-row[data-selected="true"],
+.inno-sidebar-file-result[aria-pressed="true"] {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-file-chevron {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-sidebar-file-chevron.is-open {
+	transform: rotate(90deg);
+}
+
+.inno-sidebar-file-size {
+	flex: 0 0 auto;
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-sidebar-file-result {
+	width: 100%;
+	height: auto;
+	min-height: 52px;
+	justify-content: flex-start;
+	gap: 8px;
+	text-align: left;
+}
+
+.inno-sidebar-file-result > span:last-child {
+	text-align: left;
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-file-icon {
+	color: var(--inno-text-subtle);
+}
+
+.inno-workspace-browser--sidebar .inno-workspace-file-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.inno-sidebar-files-footer {
+	display: flex;
+	height: 36px;
+	flex: 0 0 36px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 0 12px;
+	border-top: 1px solid var(--inno-border);
+	color: var(--inno-text-subtle);
+}
+
+.inno-sidebar-files-select-all {
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.inno-sidebar-files-select-all:hover:not(:disabled) span:last-child {
+	color: var(--inno-text);
+}
+
+.inno-sidebar-files-select-all:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+
+.inno-workspace-tree-toolbar .inno-ui-icon-button,
+.inno-workspace-content-toolbar .inno-ui-icon-button {
+	line-height: 0;
+}
+
+.inno-workspace-selection-card {
+	box-shadow: none;
+}
+
+.inno-filter-button,
+.inno-filter-button:hover:not(:disabled) {
+	box-shadow: none;
+}
+
+.inno-notebook-filter-button {
+	padding: 0 8px;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
+}
+
+.inno-notebook-filter-button--idle {
+	color: var(--inno-text-muted);
+	background: color-mix(in srgb, var(--inno-surface-muted) 65%, transparent);
+}
+
+.inno-notebook-filter-button--idle:hover:not(:disabled) {
+	color: var(--inno-text);
+	background: var(--inno-surface-muted);
+}
+
+.inno-notebook-tabs .inno-ui-tabs__trigger {
+	border-bottom-color: transparent;
+	font-weight: 400;
+	line-height: 1.3;
+}
+
+.inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] {
+	border-bottom-color: transparent;
+	color: var(--inno-text);
+	font-weight: 600;
+}
+
+.inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] svg {
+	stroke-width: 2.25;
+}
+
+.inno-danger-button.inno-ui-icon-button {
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-danger-button.inno-ui-icon-button:hover:not(:disabled) {
+	background: var(--inno-danger-bg);
+	color: var(--inno-danger);
+}
+
+/* Keep file extensions visible when the filename stem needs to truncate. */
+.inno-file-name {
+	display: inline-flex;
+	min-width: 0;
+	max-width: 100%;
+	align-items: baseline;
+}
+.inno-file-name-stem {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.inno-file-name-extension {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+
+.inno-stream-status-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--inno-success);
+	box-shadow: 0 0 0 3px var(--inno-success-bg);
+}
+
+.inno-stream-status-dot.is-streaming {
+	animation: inno-stream-pulse 1.2s ease-in-out infinite;
+}
+
+.inno-stream-cursor {
+	display: inline-block;
+	width: 7px;
+	height: 1.1em;
+	margin-left: 2px;
+	vertical-align: -0.18em;
+	background: var(--inno-accent);
+	animation: inno-stream-caret 1s steps(1, end) infinite;
+}
+
+@keyframes inno-stream-pulse {
+	0%, 100% {
+		opacity: 0.45;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@keyframes inno-stream-caret {
+	0%, 49% {
+		opacity: 1;
+	}
+	50%, 100% {
+		opacity: 0;
+	}
+}
+
+/* Sidebar uses its own subtle typography baseline so compact stays crisp at the
+   original 14px scale (12 / 10 / 9px) while comfortable lifts cleanly to 14.5px
+   (12.5 / 10.5 / 9.5px) without affecting the global 14px / 13px main scale. */
+.inno-sidebar-scope {
+	--inno-ui-font-size: 14.5px;
+	--inno-sidebar-badge-font-size: 9.5px;
+	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
+	--inno-font-size-2xs: 10.5px;
+	--inno-font-size-micro: 11.5px;
+	--inno-font-size-body-xs: 12.5px;
+	--inno-font-size-caption: 13.5px;
+	--inno-font-size-body-sm: 14.5px;
+	--inno-font-size-body-md: 16.5px;
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope .text-xs {
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.3;
+}
+
+.inno-sidebar-scope .text-sm {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope button,
+.inno-sidebar-scope input,
+.inno-sidebar-scope select,
+.inno-sidebar-scope textarea {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.35;
+}
+
+.inno-sidebar-scope .inno-sidebar-meta {
+	font-size: var(--inno-font-size-2xs);
+	line-height: 1.2;
+}
+
+.inno-sidebar-scope button.inno-sidebar-meta {
+	font-size: var(--inno-font-size-2xs);
+	line-height: 1.2;
+}
+
+/* Workspace group titles are transparent at rest; the row surface only
+   appears on hover. Remove the native button face from the title control. */
+.inno-sidebar-scope button.inno-sidebar-workspace-button {
+	-webkit-appearance: none;
+	appearance: none;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	text-align: left;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-title--collapsed {
+	color: color-mix(in srgb, var(--inno-text-subtle) 82%, var(--inno-sidebar-bg));
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header {
+	min-height: 36px;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 34px;
+	min-height: 34px;
+}
+
+/* Compact ("高效") sidebar density: uses the exact 14px baseline tokens
+   (12 / 10 / 9px) while tightening every row tier proportionally (28 / 31 / 40px). */
+:root[data-ui-scale="compact"] .inno-sidebar-scope {
+	--inno-ui-font-size: 14px;
+	--inno-sidebar-badge-font-size: 9px;
+	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
+	--inno-font-size-2xs: 10px;
+	--inno-font-size-micro: 11px;
+	--inno-font-size-body-xs: 12px;
+	--inno-font-size-caption: 13px;
+	--inno-font-size-body-sm: 14px;
+	--inno-font-size-body-md: 16px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header {
+	height: 26px;
+	min-height: 26px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header {
+	min-height: 32px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 31px;
+	min-height: 31px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-nav-button {
+	min-height: 32px;
+	padding-top: 5px;
+	padding-bottom: 5px;
+}
+
+.inno-workspace-scope {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.4;
+}
+
+/* Exclude docked "Ask on the side" (.inno-btw-docked) and the workspace start
+   page (.inno-workspace-start) at the selector boundary so both inherit the
+   main typography & Tailwind utilities directly with zero specificity clashes
+   against .inno-workspace-scope's compact overrides. Otherwise start-page text
+   suffers a double downshift under [data-ui-scale="compact"] (11px/10px). */
+.inno-workspace-scope .text-xs:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.35;
+}
+
+.inno-workspace-scope .text-sm:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.45;
+}
+
+.inno-workspace-scope .text-base:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	font-size: var(--inno-font-size-caption);
+	line-height: 1.35;
+}
+
+.inno-workspace-scope .text-lg:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	font-size: calc(var(--inno-ui-font-size) + 1px);
+	line-height: 1.25;
+}
+
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope input:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope select:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope textarea:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.35;
+}
+
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *) {
+	white-space: nowrap;
+}
+
+.inno-workspace-scope button.inno-settings-card-toggle {
+	white-space: normal;
+}
+
+/* Render the WorkspaceStartPage header workspace switcher at section-heading
+   scale (18px comfortable / 17px compact). */
+.inno-workspace-start button.inno-workspace-start-title {
+	font-size: var(--inno-font-size-body-lg);
+	line-height: 1.3;
+}
+
+.inno-workspace-scope .inno-btw-docked,
+.inno-workspace-scope .inno-workspace-start {
+	font-size: var(--inno-font-size-body-sm);
+	line-height: var(--inno-line-height-body-sm);
+}
+
+
+.inno-sidebar-workspace-title {
+	font-size: var(--inno-sidebar-workspace-font-size);
+	line-height: 1.3;
+}
+
+.inno-sidebar-title {
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 1.25;
+}
+
+:root:not([data-ui-scale="compact"]) .inno-sidebar-session-subrow {
+	margin-top: 3.5px;
+}
+
+.inno-sidebar-title-fade {
+	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.72) calc(100% - 5px), transparent 100%);
+	mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.72) calc(100% - 5px), transparent 100%);
+}
+
+.inno-sidebar-title-fade--marquee {
+	-webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6px, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	mask-image: linear-gradient(to right, transparent 0%, #000 6px, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+}
+
+.inno-sidebar-title-marquee-tail {
+	display: inline-block;
+	width: 2px;
+}
+
+.inno-sidebar-title-marquee {
+	display: block;
+	width: max-content;
+	white-space: nowrap;
+	animation: inno-sidebar-title-marquee var(--inno-title-duration, 8s) linear infinite alternate;
+}
+
+@keyframes inno-sidebar-title-marquee {
+	0%, 10% {
+		transform: translateX(0);
+	}
+	90%, 100% {
+		transform: translateX(var(--inno-title-shift, 0px));
+	}
+}
+
+
+.inno-sidebar-text {
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.35;
+}
+
+.inno-sidebar-meta {
+	font-size: var(--inno-font-size-2xs);
+	line-height: 1.2;
+}
+
+/* Keep sidebar channel pills one step below the 10.5px/10px meta row (9.5px
+   comfortable / 9px compact) so badge text does not crowd the pill edges;
+   commit fdcf78b7 lifted them to --inno-font-size-2xs (10.5px) by mistake. */
+.inno-sidebar-channel-badge {
+	font-size: var(--inno-sidebar-badge-font-size, 9.5px);
+	line-height: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.inno-sidebar-live-dot {
+		animation: inno-sidebar-breathe 3s ease-in-out infinite;
+	}
+}
+
+@keyframes inno-sidebar-breathe {
+	50% { opacity: 0.4; }
+}
+
+.vertical-label {
+	writing-mode: vertical-rl;
+	text-orientation: mixed;
+}
+
+.workspace-resize-handle {
+	position: absolute;
+	left: -4px;
+	top: 0;
+	bottom: 0;
+	z-index: 20;
+	width: 8px;
+	cursor: col-resize;
+	background: transparent;
+}
+
+.workspace-resize-handle::after {
+	content: "";
+	position: absolute;
+	left: 3px;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.workspace-resize-handle:hover::after,
+.workspace-resizing .workspace-resize-handle::after {
+	opacity: 1;
+}
+
+.workspace-resizing {
+	cursor: col-resize;
+	user-select: none;
+}
+
+/* Chromium dropped the splitter's pointer capture on entry into the PPT
+   iframe and delivered pointerup only there. Keep hit testing in the host. */
+.workspace-resizing .workspace-panel [data-pptx-viewport] iframe {
+	pointer-events: none;
+}
+
+/* The panel stays in place only when a requested width cannot be applied to
+ * the live layout; this ghost edge follows the pointer until release. */
+.workspace-resize-preview {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 999;
+	pointer-events: none;
+}
+
+.workspace-resize-preview::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+}
+
+/* Hover and drag are the same boundary. Sharing the paint prevents the
+   solid, inset hover highlight from returning as soon as a drag ends. */
+.inno-ui-resize-handle::after,
+.workspace-resize-handle::after,
+.workspace-resize-preview::after {
+	background: linear-gradient(to bottom,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-accent) 72%, transparent) 50%,
+		transparent 100%);
+}
+
+/* Tooltip portals have their own stacking context; keep drag feedback above
+   the line even when viewport collision handling places it over the content. */
+.workspace-resize-tooltip {
+	z-index: 1000;
+}
+
+.workspace-resize-tooltip-anchor {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+}
+
+/* Keep the panel's structural border visible when the preview moves beyond
+   its live bounds. Only suppress the duplicate hover paint during a drag. */
+.workspace-resize-preview-active .workspace-resize-handle::after {
+	opacity: 0;
+}
+
+
+@media (max-width: 960px) {
+	.app-layout--workspace-half {
+		--workspace-w: clamp(280px, 42vw, var(--inno-workspace-width));
+	}
+}
+
+@media (max-width: 820px) {
+	.app-layout--workspace-half {
+		--workspace-w: clamp(220px, 38vw, var(--inno-workspace-width));
+	}
+}
+
+
+/* Sidebar scrollbar */
+.sidebar-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable;
+}
+
+/*
+ * @uiw/react-md-editor renders the caret in an invisible <textarea>
+ * (.w-md-editor-text-input) overlaid on a syntax-highlighted <pre>
+ * (.w-md-editor-text-pre). They only stay aligned when both share the same
+ * font metrics, which the package guarantees by inheriting from the shared
+ * .w-md-editor-text parent (14px / 18px).
+ *
+ * Our global `textarea { font: inherit }` plus `.inno-*-scope textarea`
+ * font-size/line-height rules hit ONLY the textarea, leaving the <pre> at the
+ * package's metrics. The size/line-height mismatch drifts the caret away from
+ * the characters it sits on. Re-sync both layers to the package's intent.
+ */
+.w-md-editor-text-input,
+.w-md-editor-text-pre,
+.w-md-editor-text-pre > code {
+	font-size: inherit !important;
+	line-height: inherit !important;
+	letter-spacing: inherit !important;
+	tab-size: inherit !important;
+}
+
+/* Reduced motion — collapse non-essential animation for users who prefer it.
+   Keeps opacity/color transitions for comprehension; kills movement. */
+@media (prefers-reduced-motion: reduce) {
+	.inno-workspace-switcher-menu,
+	.inno-workspace-switcher-spinner,
+	.inno-composer-model-menu,
+	.inno-sidebar-title-marquee {
+		animation: none;
+	}
+	.inno-sidebar-title-fade--marquee {
+		-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+		mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
+	}
+	.inno-sidebar-file-chevron,
+	.inno-sidebar-file-row {
+		transition: none;
+	}
+	*, *::before, *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+/* DOCX editing is inline: the pane owns persistence controls and EigenPal's
+   paginated browser editor owns the document surface and formatting tools. */
+.inno-word-editor {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--inno-workspace-bg);
+	color: var(--inno-text);
+	font-family: inherit;
+}
+.inno-word-save-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
+.inno-word-save-dot { width: 6px; height: 6px; border-radius: 9999px; flex-shrink: 0; background: var(--inno-success); }
+.inno-word-save-state.is-dirty { color: var(--inno-warning); font-weight: 500; }
+.inno-word-save-state.is-dirty .inno-word-save-dot { background: var(--inno-warning); }
+.inno-filebar-divider { width: 1px; height: 14px; background: var(--inno-border-strong); flex-shrink: 0; }
+/* High-contrast neutral ink pill for the primary "Edit" CTA in preview headers. */
+.inno-filebar-edit-pill.inno-ui-button {
+	padding-inline: 12px;
+	background: var(--inno-text);
+	color: var(--inno-surface);
+	border-color: transparent;
+}
+.inno-filebar-edit-pill.inno-ui-button:hover:not(:disabled) {
+	background: var(--inno-text);
+	opacity: 0.88;
+}
+.inno-filebar-save-pill.is-saved.inno-ui-button {
+	background: color-mix(in srgb, var(--inno-success) 13%, transparent);
+	color: var(--inno-success);
+	border-color: transparent;
+}
+.inno-word-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.inno-word-loading { position: absolute; inset: 0; z-index: 51; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--inno-workspace-bg); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
+.inno-word-editor .inno-word-docx {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	--doc-bg: var(--inno-workspace-bg);
+	--doc-surface: var(--inno-surface);
+	--doc-bg-input: var(--inno-surface);
+	--doc-bg-subtle: var(--inno-surface-muted);
+	--doc-bg-hover: var(--inno-surface-muted);
+	--doc-popover-bg: var(--inno-surface-raised);
+	--doc-text: var(--inno-text);
+	--doc-text-muted: var(--inno-text-muted);
+	--doc-text-subtle: var(--inno-text-subtle);
+	--doc-border: var(--inno-border);
+	--doc-border-input: var(--inno-border);
+	--doc-primary: var(--inno-accent);
+	--doc-link: var(--inno-accent);
+}
+/* Word permits bold on regular-only faces such as SimSun. The application
+   chrome disables synthetic weight at :root; inheriting that policy made a
+   DOCX run with w:b and font-weight:bold paint as regular (e.g. “目录”). */
+.inno-word-docx .layout-run { font-synthesis-weight: auto; }
+/* The workspace file bar already names the document. Keep one owner for
+   opening and saving files; the packaged File menu is disabled in WordEditor. */
+/* The pinned 2.32 adapter renders this title row with inline display:flex.
+   Override it here because the workspace already owns the document title. */
+.inno-word-docx > div:first-child > div:first-child { display: none !important; }
+/* WordEditor opens in edit mode and the workspace owns returning to preview.
+   Remove the engine's redundant edit/suggest/view picker from the toolbar. */
+.inno-word-docx [data-slot="review.editingMode"] { display: none; }
+.inno-word-notice { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--inno-border); background: var(--inno-surface-muted); color: var(--inno-text-muted); font-size: var(--text-sm, 14px); }
+/* The save confirmation renders inside the pane (Dialog scoped mode) instead of
+   the body top layer: the overlay anchors to the editor pane, so the mask and
+   the centered card follow the pane through half/full/resized layouts. Explicit
+   flex centering is required because Tailwind preflight resets the UA dialog
+   `margin: auto`; z-index stays above the engine's internal overlays (max 50). */
+.inno-word-confirm-dialog {
+	position: absolute;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: rgba(0, 0, 0, 0.4);
+	color: var(--inno-text);
+}
+.inno-word-confirm-dialog:not([open]) { display: none; }
+.inno-word-confirm-card { width: min(480px, calc(100% - 32px)); }
+
+/* The preview pane is the size container for the shared file bar: in narrow
+   panes the bar collapses to icon-only actions instead of pushing buttons out
+   of the pane. Since the filename lives in the tab strip above, ~420px fits
+   leading controls plus labeled actions across ZH/EN preview & edit modes;
+   accessible names stay on the buttons when labels hide below 420px. */
+.inno-workspace-preview-pane { container-type: inline-size; }
+@container (max-width: 420px) {
+	.inno-workspace-filebar .inno-filebar-action-label { display: none; }
+}
+@container (max-width: 380px) {
+	.inno-workspace-filebar .inno-word-save-state { display: none; }
+}
+

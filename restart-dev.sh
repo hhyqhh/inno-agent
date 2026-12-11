@@ -163,12 +163,12 @@ kill_pidfile() {
 free_port() {
 	local p="$1"
 	local pids
-	pids="$(lsof -ti tcp:"$p" 2>/dev/null || true)"
+	pids="$(lsof -ti tcp:"$p" -sTCP:LISTEN 2>/dev/null || true)"
 	if [[ -n "$pids" ]]; then
 		# shellcheck disable=SC2086
 		kill $pids 2>/dev/null || true
 		sleep 0.3
-		pids="$(lsof -ti tcp:"$p" 2>/dev/null || true)"
+		pids="$(lsof -ti tcp:"$p" -sTCP:LISTEN 2>/dev/null || true)"
 		[[ -n "$pids" ]] && kill -9 $pids 2>/dev/null || true
 	fi
 }
@@ -200,10 +200,11 @@ wait_for_url() {
 
 # Build a clean restart of the configured services.
 start_services() {
-	# Verify build output exists if we're not building.
-	if [[ "$SKIP_BUILD" == true ]]; then
-		[[ -f apps/inno-agent/dist/server.js ]] || { fail "no apps/inno-agent/dist — run without --skip-build first"; exit 1; }
-		[[ "$MODE" == "prod" && ! -f apps/inno-agent/web/dist/index.html ]] && { fail "no web/dist — run a build first"; exit 1; }
+	# Verify build output exists before launching node directly so $SERVER_PID_FILE records the real node PID.
+	[[ -f apps/inno-agent/dist/server.js ]] || { fail "no apps/inno-agent/dist — run without --skip-build first"; exit 1; }
+	if [[ "$MODE" == "prod" && ! -f apps/inno-agent/web/dist/index.html ]]; then
+		fail "no web/dist — run a build first"
+		exit 1
 	fi
 
 	# Compose server args.
@@ -212,16 +213,16 @@ start_services() {
 
 	info "starting backend on :${PORT}  (mode=${MODE} sandbox=${SANDBOX})"
 	info "  home=${INNO_HOME} workspace=${WORKSPACE}"
-	nohup npm run server -- "${server_args[@]}" >"$SERVER_LOG" 2>&1 &
+	nohup node "${ROOT}/apps/inno-agent/dist/server.js" "${server_args[@]}" >"$SERVER_LOG" 2>&1 &
 	echo $! >"$SERVER_PID_FILE"
 
 	if [[ "$MODE" == "dev" ]]; then
 		info "starting Vite dev on :${WEB_PORT}"
-		# NOTE: invoke the workspace dev script directly with an explicit `--` so
-		# `--port` reaches vite. Going through `npm run web:dev -- --port` drops
-		# the separator in the nested npm call and vite treats the port as its
-		# project root (serving 404 for everything).
-		nohup npm --workspace inno-agent-web run dev -- --port "$WEB_PORT" >"$VITE_LOG" 2>&1 &
+		(
+			trap '' HUP
+			cd "${ROOT}/apps/inno-agent/web"
+			exec node "${ROOT}/node_modules/vite/bin/vite.js" --port "$WEB_PORT"
+		) </dev/null >"$VITE_LOG" 2>&1 &
 		echo $! >"$VITE_PID_FILE"
 	fi
 

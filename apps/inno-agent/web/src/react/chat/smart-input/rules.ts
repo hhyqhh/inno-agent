@@ -50,6 +50,18 @@ export function agentRule(command: string): SmartInputRule {
 	};
 }
 
+export function sessionRule(sessionId: string, word: string): SmartInputRule {
+	return {
+		id: `smart-session-${sessionId}`,
+		isPreset: true,
+		keyword: word,
+		extensions: [],
+		allExtensions: true,
+		excludeExtensions: [],
+		enabled: true,
+	};
+}
+
 // tokenRegexFor runs on every sync for every slot; RegExp compilation is
 // wasted work compared to reusing one instance per slot id.
 const tokenRegexCache = new Map<number, RegExp>();

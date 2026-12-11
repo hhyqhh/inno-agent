@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const completeMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({ complete: completeMock }));
-
+import type { LlmCompleter } from "../../shared/llm-completer.js";
 import { writeText } from "../../storage/file-store.js";
 import type { ManifestEntry } from "./types.js";
 import { buildWikiGraph } from "./wiki-graph.js";
@@ -39,8 +38,12 @@ function entry(): ManifestEntry {
 }
 
 function modelResponse(text: string) {
-	return { stopReason: "stop", content: [{ type: "text", text }] };
+	return { accepted: true, stopReason: "stop", text };
 }
+
+const completer: LlmCompleter = {
+	complete: completeMock,
+};
 
 afterEach(() => {
 	completeMock.mockReset();
@@ -95,8 +98,7 @@ describe("L2 wiki link maintenance", () => {
 			source,
 			sourcePath,
 			summary,
-			{} as any,
-			{ getApiKeyAndHeaders: vi.fn().mockResolvedValue({ ok: true, apiKey: "test", headers: {} }) } as any,
+			completer,
 		);
 
 		expect(result.pages).toHaveLength(3);
@@ -170,8 +172,7 @@ describe("L2 wiki link maintenance", () => {
 			source,
 			sourcePath,
 			summary,
-			{} as any,
-			{ getApiKeyAndHeaders: vi.fn().mockResolvedValue({ ok: true, apiKey: "test", headers: {} }) } as any,
+			completer,
 		);
 
 		expect(result.pages).toEqual(["wiki/concepts/shared-memory.md"]);

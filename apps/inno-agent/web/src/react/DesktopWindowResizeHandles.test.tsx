@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
+import * as windowExpansion from "../stores/window-expansion.js";
 
 const resize = vi.fn();
 function pointer(target: Element | Window, type: string, pointerId = 1) {
@@ -8,9 +9,10 @@ function pointer(target: Element | Window, type: string, pointerId = 1) {
 	Object.defineProperty(event, "pointerId", { value: pointerId });
 	fireEvent(target, event);
 }
-async function frame() { await act(async () => { await new Promise(requestAnimationFrame); }); }
-beforeEach(() => { resize.mockClear(); vi.stubGlobal("innoDesktop", { resizeWindow: resize }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+async function frame() { await act(async () => { await vi.advanceTimersByTimeAsync(20); }); }
+async function settleDebounce(ms = 100) { await act(async () => { await vi.advanceTimersByTimeAsync(ms + 20); }); }
+beforeEach(() => { vi.useFakeTimers(); resize.mockClear(); vi.stubGlobal("innoDesktop", { resizeWindow: resize }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("desktop outer resize targets", () => {
 	it("provides all eight directions and flushes a pending move at release", async () => {
@@ -62,5 +64,101 @@ describe("desktop outer resize targets", () => {
 		vi.stubGlobal("innoDesktop", {});
 		rerender(<DesktopWindowResizeHandles />);
 		expect(container.childElementCount).toBe(0);
+	});
+
+	it.each(["light", "dark"])("keeps native resize layout synchronous until the final layout paints (%s)", async (theme) => {
+		const originalTheme = document.documentElement.getAttribute("data-theme");
+		document.documentElement.setAttribute("data-theme", theme);
+		try {
+			const { container } = render(<DesktopWindowResizeHandles />);
+			pointer(container.querySelector('[data-edge="e"]')!, "pointerdown");
+			vi.stubGlobal("innerWidth", window.innerWidth - 40);
+			fireEvent.resize(window);
+			await frame();
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+			pointer(window, "pointerup");
+			expect(document.body.dataset.windowResizing).toBeUndefined();
+			// The main process may deliver the final fitted viewport after release.
+			vi.stubGlobal("innerWidth", window.innerWidth - 20);
+			fireEvent.resize(window);
+			await frame();
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+			await settleDebounce();
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+		} finally {
+			if (originalTheme === null) document.documentElement.removeAttribute("data-theme");
+			else document.documentElement.setAttribute("data-theme", originalTheme);
+		}
+	});
+
+	it("covers OS viewport resize without a pointer gesture or the custom resize bridge", async () => {
+		vi.stubGlobal("innoDesktop", {});
+		render(<DesktopWindowResizeHandles disabled />);
+		vi.stubGlobal("innerWidth", window.innerWidth - 40);
+		fireEvent.resize(window);
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		await settleDebounce();
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+		expect(resize).not.toHaveBeenCalled();
+	});
+
+	it("cleans up the viewport resize listener and pending animation frames on unmount", async () => {
+		const { unmount } = render(<DesktopWindowResizeHandles />);
+		vi.stubGlobal("innerWidth", window.innerWidth - 40);
+		fireEvent.resize(window);
+		unmount();
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+		fireEvent.resize(window);
+		await frame();
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+	});
+
+	it("suppresses transitions on manual expand and shrink, while preserving programmatic panel expansion animations", async () => {
+		render(<DesktopWindowResizeHandles />);
+		// Manual expansion suppresses transitions so the content edge stays locked to the window.
+		vi.stubGlobal("innerWidth", window.innerWidth + 200);
+		fireEvent.resize(window);
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		// Brief pauses shorter than the debounce window keep resizing active across rapid back-and-forth drags.
+		await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		fireEvent.resize(window);
+		await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		await settleDebounce();
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+
+		// Programmatic expansion (opening a panel) preserves smooth transitions.
+		const spy = vi.spyOn(windowExpansion, "isProgrammaticWindowExpanding").mockReturnValue(true);
+		try {
+			vi.stubGlobal("innerWidth", window.innerWidth + 200);
+			fireEvent.resize(window);
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("skips custom JS/IPC resize targets on macOS in favor of native OS resizing", () => {
+		const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+		Object.defineProperty(window.navigator, "platform", { configurable: true, value: "MacIntel" });
+		try {
+			const { container } = render(<DesktopWindowResizeHandles />);
+			expect(container.childElementCount).toBe(0);
+			// Layout transition suppression still works when shrinking on macOS.
+			vi.stubGlobal("innerWidth", window.innerWidth - 80);
+			fireEvent.resize(window);
+			expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(true);
+		} finally {
+			if (originalPlatform) Object.defineProperty(window.navigator, "platform", originalPlatform);
+			else delete (window.navigator as { platform?: string }).platform;
+		}
+	});
+
+	it("leaves browser resize transitions alone", () => {
+		vi.stubGlobal("innoDesktop", undefined);
+		render(<DesktopWindowResizeHandles />);
+		fireEvent.resize(window);
+		expect(document.body.hasAttribute("data-window-layout-resizing")).toBe(false);
 	});
 });

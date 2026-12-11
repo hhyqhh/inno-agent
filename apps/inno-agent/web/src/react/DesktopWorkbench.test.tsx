@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { appStore } from "../stores/app-store.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
 
 afterEach(cleanup);
@@ -56,5 +57,29 @@ describe("DesktopWorkbench fullscreen transition", () => {
 		rerender(<DesktopWorkbench {...props} mode="half" />);
 		expect(screen.getByRole("textbox")).toBe(draft);
 		expect((draft as HTMLTextAreaElement).value).toBe("unsaved");
+	});
+
+	it("syncs --inno-chat-reserved-width via DOM without re-rendering when workspaceWidth is omitted", () => {
+		const prevWidth = appStore.workspaceWidth;
+		appStore.workspaceWidth = 520;
+		const onRender = vi.fn();
+		function Probe() {
+			onRender();
+			return <div>Chat</div>;
+		}
+		try {
+			const { container } = render(<DesktopWorkbench mode="half" chatContent={<Probe />} />);
+			const workbench = container.firstElementChild as HTMLElement;
+			expect(workbench.style.getPropertyValue("--inno-chat-reserved-width")).toBe("517px");
+			expect(onRender).toHaveBeenCalledTimes(1);
+
+			act(() => {
+				appStore.setWorkspaceWidth(640, undefined, false);
+			});
+			expect(workbench.style.getPropertyValue("--inno-chat-reserved-width")).toBe("637px");
+			expect(onRender).toHaveBeenCalledTimes(1);
+		} finally {
+			appStore.workspaceWidth = prevWidth;
+		}
 	});
 });

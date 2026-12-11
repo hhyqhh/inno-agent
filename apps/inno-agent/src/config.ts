@@ -1,10 +1,9 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { parseThinkingLevel } from "./agent/thinking-settings.js";
+import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RuntimePaths } from "./runtime.js";
-import { DEFAULT_SCHEDULER_TIMEZONE } from "./scheduler/cron-utils.js";
-import { writeJson } from "./storage/file-store.js";
+import { DEFAULT_SCHEDULER_TIMEZONE } from "./shared/scheduler-defaults.js";
+import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 
 export type InnoProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages" | string;
 export type InnoModelInput = "text" | "image";
@@ -15,6 +14,8 @@ export interface InnoModelConfig {
 	reasoning: boolean;
 	/** Optional manual effort preference; omit to preserve existing defaults. */
 	thinkingLevel?: ModelThinkingLevel;
+	/** Level conversation turns use; falls back to `thinkingLevel` when unset. */
+	chatThinkingLevel?: ModelThinkingLevel;
 	input: InnoModelInput[];
 	contextWindow: number;
 	maxTokens: number;
@@ -149,18 +150,51 @@ export type InnoCloseBehavior = "ask" | "hide" | "quit";
 
 /**
  * Permission policy template selected via the settings UI. "default" asks on
- * bash commands outside the read-only allowlist; "auto" auto-approves all
- * bash; "yolo" auto-approves every surface (the plugin's yoloMode rewrites
- * ask → allow). All three keep the hard-deny floor (destructive commands,
- * credential paths) — yoloMode cannot rewrite a deny.
+ * bash commands outside the read-only allowlist and computer-use side effects;
+ * "auto" auto-approves all bash; "yolo" auto-approves every ask surface (both
+ * in the generated policy rules and in the `inno-web` authorizer chain link).
+ * All three keep the hard-deny floor (destructive commands, credential paths),
+ * which the plugin enforces before any authorizer runs.
  */
 export type PermissionPolicyMode = "default" | "auto" | "yolo";
+
+export interface InnoHomeShortcutCard {
+	key: string;
+	size: "standard" | "wide";
+}
+
+export interface InnoRecentWorkspaceFile {
+	workspaceId: string | null;
+	path: string;
+	name: string;
+	openedAt: number;
+}
+
+export interface InnoSidebarState {
+	collapsedGroups?: string[];
+	collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
+}
+
+export type InnoNarrowWindowPanelMode = "expand" | "direct";
+export type InnoUiScale = "comfortable" | "compact";
+export type InnoTaskProcessDisplay = "summary" | "expanded";
 
 export interface InnoUiConfig {
 	theme: string;
 	closeBehavior: InnoCloseBehavior;
 	/** Allow $...$ inline math. Disabled by default so currency stays plain text. */
 	mathSingleDollar: boolean;
+	/** Desktop narrow-window panel policy: auto-expand window ("expand", default) or open directly ("direct"). */
+	narrowWindowPanelMode?: InnoNarrowWindowPanelMode;
+	/** UI typography scale: lifted comfortable scale ("comfortable", default) or compact existing scale ("compact"). */
+	uiScale?: InnoUiScale;
+	/** Task process timeline display: auto-collapse after completion ("summary", default) or keep expanded ("expanded"). */
+	taskProcessDisplay?: InnoTaskProcessDisplay;
+	/** Developer toggle: skip automatic and manual remote update checks. */
+	skipUpdateCheck?: boolean;
+	homeShortcuts?: InnoHomeShortcutCard[];
+	recentFiles?: InnoRecentWorkspaceFile[];
+	sidebarState?: InnoSidebarState;
 }
 
 /**
@@ -247,6 +281,7 @@ export interface InnoConfig {
 	providers: Record<string, InnoProviderConfig>;
 	server?: {
 		port: number;
+		host?: string;
 	};
 	feishu?: {
 		appId: string;
@@ -359,7 +394,10 @@ export interface InnoConfig {
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
 		codemode?: { enabled?: boolean };
-		officeEngine?: { enabled?: boolean };
+		officeEngine?: { enabled?: boolean; path?: string };
+		wordEditor?: { enabled?: boolean };
+		xlsxEditor?: { enabled?: boolean };
+		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
 		literatureReview?: { enabled?: boolean };
 	};
@@ -398,6 +436,7 @@ export function normalizeModelConfig(model: Partial<InnoModelConfig> & { id: str
 		name: (model.name?.trim() || id),
 		reasoning: Boolean(model.reasoning),
 		...(model.thinkingLevel !== undefined ? { thinkingLevel: parseThinkingLevel(model.thinkingLevel) } : {}),
+		...(model.chatThinkingLevel !== undefined ? { chatThinkingLevel: parseThinkingLevel(model.chatThinkingLevel) } : {}),
 		input: supportsImages ? ["text", "image"] : ["text"],
 		contextWindow: contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0 ? Math.trunc(contextWindow) : 128000,
 		maxTokens: maxTokens !== undefined && Number.isFinite(maxTokens) && maxTokens > 0 ? Math.trunc(maxTokens) : 8192,
@@ -544,12 +583,97 @@ export function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig>
 	return { timezone };
 }
 
+export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
+	if (!Array.isArray(raw)) return [];
+	const keys = new Set<string>();
+	const result: InnoHomeShortcutCard[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Record<string, unknown>;
+		const key = rec.key;
+		const size = rec.size;
+		if (
+			typeof key !== "string"
+			|| !/^(reminders|(?:workspace|reminder):.+)$/.test(key)
+			|| (size !== "standard" && size !== "wide")
+			|| keys.has(key)
+		) continue;
+		keys.add(key);
+		result.push({ key, size });
+	}
+	return result;
+}
+
+export function normalizeRecentFiles(raw: unknown): InnoRecentWorkspaceFile[] {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<string>();
+	const result: InnoRecentWorkspaceFile[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Record<string, unknown>;
+		const workspaceId = rec.workspaceId;
+		const path = rec.path;
+		const name = rec.name;
+		const openedAt = rec.openedAt;
+		if (
+			(workspaceId !== null && typeof workspaceId !== "string")
+			|| typeof path !== "string" || path.length === 0
+			|| path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.split(/[\\/]/).includes("..")
+			|| typeof name !== "string"
+			|| typeof openedAt !== "number" || !Number.isFinite(openedAt)
+		) continue;
+		const dedupeKey = `${workspaceId ?? ""}::${path}`;
+		if (seen.has(dedupeKey)) continue;
+		seen.add(dedupeKey);
+		result.push({ workspaceId, path, name, openedAt });
+		if (result.length >= 40) break;
+	}
+	return result;
+}
+
+export function normalizeSidebarState(raw: unknown): InnoSidebarState | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const rec = raw as Record<string, unknown>;
+	const out: InnoSidebarState = {};
+	if (Array.isArray(rec.collapsedGroups)) {
+		out.collapsedGroups = [...new Set(rec.collapsedGroups.filter((id): id is string => typeof id === "string"))];
+	}
+	if (rec.collapsedSections && typeof rec.collapsedSections === "object") {
+		const sec = rec.collapsedSections as Record<string, unknown>;
+		out.collapsedSections = {
+			pinned: sec.pinned === true,
+			projects: sec.projects === true,
+			recent: sec.recent === true,
+		};
+	}
+	return out.collapsedGroups !== undefined || out.collapsedSections !== undefined ? out : undefined;
+}
+
 export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUiConfig {
 	const theme = typeof ui?.theme === "string" && ui.theme.trim() ? ui.theme.trim() : "light";
 	const closeBehavior: InnoCloseBehavior = ui?.closeBehavior === "hide" || ui?.closeBehavior === "quit"
 		? ui.closeBehavior
 		: "ask";
-	return { theme, closeBehavior, mathSingleDollar: ui?.mathSingleDollar === true };
+	const normalized: InnoUiConfig = {
+		theme,
+		closeBehavior,
+		mathSingleDollar: ui?.mathSingleDollar === true,
+		...(ui?.narrowWindowPanelMode === "direct" ? { narrowWindowPanelMode: "direct" } : {}),
+		...(ui?.uiScale === "compact" ? { uiScale: "compact" } : {}),
+		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
+		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),
+	};
+	if (Array.isArray(ui?.homeShortcuts)) {
+		normalized.homeShortcuts = normalizeHomeShortcuts(ui.homeShortcuts);
+	}
+	if (Array.isArray(ui?.recentFiles)) {
+		normalized.recentFiles = normalizeRecentFiles(ui.recentFiles);
+	}
+	const sidebarState = normalizeSidebarState(ui?.sidebarState);
+	if (sidebarState) {
+		normalized.sidebarState = sidebarState;
+	}
+	return normalized;
 }
 
 /**
@@ -589,21 +713,20 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		providers[LEGACY_OPENAI_PROVIDER_ID] = normalizeProviderConfig(config.openai);
 	}
 
-	if (Object.keys(providers).length === 0) {
-		throw new Error("Config must define at least one provider in providers");
-	}
-
 	const fallback = firstConfiguredModel(providers);
-	if (!fallback) throw new Error("Config must define at least one model");
-
-	const defaultProvider = config.defaultProvider?.trim() || fallback.provider;
-	const defaultModel = config.defaultModel?.trim() || fallback.model;
-	const defaultProviderConfig = providers[defaultProvider];
-	const hasDefaultModel = defaultProviderConfig?.models.some((model) => model.id === defaultModel);
+	const rawDefaultProvider = config.defaultProvider;
+	const rawDefaultModel = config.defaultModel;
+	// Preserve an explicit empty selection ("") so deleting the active model
+	// leaves the user in an unselected state instead of silently switching.
+	const explicitlyUnselected = rawDefaultProvider === "" && rawDefaultModel === "";
+	const defaultProvider = explicitlyUnselected ? "" : (rawDefaultProvider?.trim() || fallback?.provider || "");
+	const defaultModel = explicitlyUnselected ? "" : (rawDefaultModel?.trim() || fallback?.model || "");
+	const defaultProviderConfig = defaultProvider ? providers[defaultProvider] : undefined;
+	const hasDefaultModel = Boolean(defaultProviderConfig?.models.some((model) => model.id === defaultModel));
 
 	return {
-		defaultProvider: hasDefaultModel ? defaultProvider : fallback.provider,
-		defaultModel: hasDefaultModel ? defaultModel : fallback.model,
+		defaultProvider: hasDefaultModel ? defaultProvider : "",
+		defaultModel: hasDefaultModel ? defaultModel : "",
 		providers,
 		server: config.server,
 		feishu: config.feishu,
@@ -649,16 +772,66 @@ export function loadConfig(configPathOrDir: string): InnoConfig {
 	}
 }
 
-export function saveConfig(configPathOrDir: string, config: InnoConfig): InnoConfig {
-	const configPath = configPathOrDir.endsWith(".json")
+export function resolveConfigFilePath(configPathOrDir: string): string {
+	return configPathOrDir.endsWith(".json")
 		? configPathOrDir
 		: join(configPathOrDir, "config.json");
+}
+
+/**
+ * Best-effort startup read of `server.host` from `config.json` without
+ * triggering full config validation or permission/migration side effects
+ * before lazy server bootstrap.
+ */
+export function readConfiguredServerHost(configPathOrDir: string): string | undefined {
+	const configPath = resolveConfigFilePath(configPathOrDir);
+	try {
+		const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as { server?: { host?: unknown } };
+		const host = typeof parsed?.server?.host === "string" ? parsed.server.host.trim() : "";
+		return host || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function getConfigFileRevision(configPathOrDir: string): string {
+	return getFileRevision(resolveConfigFilePath(configPathOrDir));
+}
+
+export function saveConfig(configPathOrDir: string, config: InnoConfig): InnoConfig {
+	const configPath = resolveConfigFilePath(configPathOrDir);
 	const normalized = normalizeConfig(config);
-	// Atomic write (tmp + rename): a crash mid-write must not leave a truncated
+	// Atomic write (unique tmp + rename): a crash mid-write must not leave a truncated
 	// config.json — the server hot-rewrites this file on every model switch.
 	// 0o600: the file carries plaintext provider API keys and the bridge token.
 	writeJson(configPath, normalized, { mode: 0o600 });
 	return normalized;
+}
+
+/**
+ * Multi-process safe, serialized read-modify-write for `config.json`.
+ * Acquires the per-file lock, re-reads the latest on-disk config (falling back
+ * to `fallbackConfig` when the file does not yet exist), applies `mutator` to a
+ * fresh normalized copy, and writes back atomically with mode 0o600.
+ */
+export async function updateConfigAsync(
+	configPathOrDir: string,
+	mutator: (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>,
+	fallbackConfig?: InnoConfig,
+): Promise<InnoConfig> {
+	const configPath = resolveConfigFilePath(configPathOrDir);
+	const fallbackRaw: LegacyInnoConfig = fallbackConfig ?? { providers: {} };
+	return updateJsonLockedAsync<InnoConfig>(
+		configPath,
+		normalizeConfig(fallbackRaw),
+		async (diskRaw) => {
+			// Re-normalize raw disk JSON (which may come from an older schema or external process).
+			const fresh = normalizeConfig(diskRaw as LegacyInnoConfig);
+			const next = await mutator(fresh);
+			return normalizeConfig((next ?? fresh) as LegacyInnoConfig);
+		},
+		{ mode: 0o600 },
+	);
 }
 
 export function setDefaultModel(config: InnoConfig, provider: string, model: string): InnoConfig {
@@ -675,15 +848,50 @@ export function setDefaultModel(config: InnoConfig, provider: string, model: str
 	return normalizeConfig(config);
 }
 
+/**
+ * Set the level a model's conversation turns use; `undefined` clears it back
+ * to the default level. Returns a new config and leaves the input untouched,
+ * so a caller that applies the level to the runtime before saving cannot end
+ * up with a half-written config when the save fails.
+ */
+export function setChatThinkingLevel(
+	config: InnoConfig,
+	provider: string,
+	model: string,
+	level: ModelThinkingLevel | undefined,
+): InnoConfig {
+	const providerId = provider.trim();
+	const modelId = model.trim();
+	if (!providerId || !modelId) throw new Error("Provider and model are required");
+	const providerConfig = config.providers[providerId];
+	if (!providerConfig) throw new Error(`Provider ${providerId} not found`);
+	if (!providerConfig.models.some((m) => m.id === modelId)) {
+		throw new Error(`Model ${providerId}/${modelId} not found in config`);
+	}
+	const models = providerConfig.models.map((m) => {
+		if (m.id !== modelId) return m;
+		const next = { ...m };
+		if (level === undefined) delete next.chatThinkingLevel;
+		else next.chatThinkingLevel = level;
+		return next;
+	});
+	return normalizeConfig({ ...config, providers: { ...config.providers, [providerId]: { ...providerConfig, models } } });
+}
+
 export function upsertProvider(
 	config: InnoConfig,
 	providerId: string,
 	provider: InnoProviderConfig,
-	options: { makeDefault?: boolean; preserveApiKey?: boolean; preserveHeaders?: boolean } = {},
+	options: { makeDefault?: boolean; preserveApiKey?: boolean; preserveHeaders?: boolean; previousProviderId?: string } = {},
 ): InnoConfig {
 	const id = providerId.trim();
 	if (!id) throw new Error("Provider id is required");
-	const existing = config.providers[id];
+	const prevId = options.previousProviderId?.trim();
+	const isRename = Boolean(prevId && prevId !== id);
+	if (isRename && config.providers[id]) {
+		throw new Error(`Provider ${id} already exists`);
+	}
+	const existing = (isRename && prevId ? config.providers[prevId] : undefined) ?? config.providers[id];
 	const normalized = normalizeProviderConfig({
 		...provider,
 		headers: options.preserveHeaders && existing && provider.headers === undefined
@@ -694,10 +902,25 @@ export function upsertProvider(
 				? existing.apiKey
 				: provider.apiKey,
 	});
-	config.providers[id] = normalized;
+	if (isRename && prevId && config.providers[prevId]) {
+		// Rebuild providers in-place so renaming a custom provider keeps its list order.
+		const nextProviders: Record<string, InnoProviderConfig> = {};
+		for (const [key, value] of Object.entries(config.providers)) {
+			nextProviders[key === prevId ? id : key] = key === prevId ? normalized : value;
+		}
+		config.providers = nextProviders;
+		if (config.defaultProvider === prevId) {
+			config.defaultProvider = id;
+		}
+	} else {
+		config.providers[id] = normalized;
+	}
 	if (options.makeDefault) {
 		config.defaultProvider = id;
 		config.defaultModel = normalized.models[0].id;
+	} else if (config.defaultProvider === id && !normalized.models.some((m) => m.id === config.defaultModel)) {
+		config.defaultProvider = "";
+		config.defaultModel = "";
 	}
 	return normalizeConfig(config);
 }
@@ -706,16 +929,18 @@ export function deleteProvider(config: InnoConfig, providerId: string): InnoConf
 	const id = providerId.trim();
 	if (!id) throw new Error("Provider id is required");
 	if (!config.providers[id]) throw new Error(`Provider ${id} not found`);
-	const remaining = Object.keys(config.providers).filter((k) => k !== id);
-	if (remaining.length === 0) throw new Error("Cannot delete the last provider");
 	delete config.providers[id];
+	if (config.defaultProvider === id) {
+		config.defaultProvider = "";
+		config.defaultModel = "";
+	}
 	return normalizeConfig(config);
 }
 
 /**
  * Remove a single model from a provider. If the model was the provider's last
- * one, the provider itself is removed. Refuses to delete the very last model
- * across all providers (the config must always retain at least one model).
+ * one, the provider itself is removed. Deleting the active default model clears
+ * defaultProvider/defaultModel so the UI enters the unselected state.
  */
 export function deleteModel(config: InnoConfig, providerId: string, modelId: string): InnoConfig {
 	const id = providerId.trim();
@@ -726,11 +951,9 @@ export function deleteModel(config: InnoConfig, providerId: string, modelId: str
 	if (!provider) throw new Error(`Provider ${id} not found`);
 	if (!provider.models.some((m) => m.id === mid)) throw new Error(`Model ${id}/${mid} not found`);
 	if (id === config.defaultProvider && mid === config.defaultModel) {
-		throw new Error("Cannot delete the default model; switch to another model first");
+		config.defaultProvider = "";
+		config.defaultModel = "";
 	}
-
-	const totalModels = Object.values(config.providers).reduce((sum, p) => sum + p.models.length, 0);
-	if (totalModels <= 1) throw new Error("Cannot delete the last model");
 
 	const remainingModels = provider.models.filter((m) => m.id !== mid);
 	if (remainingModels.length === 0) {
@@ -739,13 +962,6 @@ export function deleteModel(config: InnoConfig, providerId: string, modelId: str
 		config.providers[id] = { ...provider, models: remainingModels };
 	}
 	return normalizeConfig(config);
-}
-
-export function getConfiguredPort(config: InnoConfig, override?: number): number {
-	if (override) return override;
-	const envPort = process.env.INNO_PORT ? Number.parseInt(process.env.INNO_PORT, 10) : undefined;
-	if (envPort && Number.isFinite(envPort)) return envPort;
-	return config.server?.port ?? 3000;
 }
 
 /**
@@ -778,50 +994,4 @@ export function isSmartCompactEnabled(config: InnoConfig): boolean {
 /** Literature review is an explicit opt-in because synthesis needs an embeddings service. */
 export function isLiteratureReviewEnabled(config: InnoConfig): boolean {
 	return config.plugins?.literatureReview?.enabled === true;
-}
-
-/**
- * Get the data directory path for the project.
- */
-export function getDataDir(projectDir: string): string {
-	return join(projectDir, "data");
-}
-
-export function getRuntimeDataDir(paths: RuntimePaths): string {
-	return paths.dataDir;
-}
-
-/**
- * Get the learner data directory path.
- */
-export function getLearnerDataDir(projectDir: string): string {
-	return join(projectDir, "data", "learner");
-}
-
-/**
- * Get the session directory path.
- */
-export function getSessionDir(projectDir: string): string {
-	return join(projectDir, "data", "sessions");
-}
-
-/**
- * Get the jobs directory path.
- */
-export function getJobsDir(projectDir: string): string {
-	return join(projectDir, "data", "jobs");
-}
-
-/**
- * Get the Inno Agent skills directory loaded by the PI resource loader.
- */
-export function getSkillsDir(projectDir: string): string {
-	return join(projectDir, ".inno", "skills");
-}
-
-/**
- * Get the L2 Wiki memory data directory path.
- */
-export function getL2DataDir(projectDir: string): string {
-	return join(projectDir, "data", "l2");
 }

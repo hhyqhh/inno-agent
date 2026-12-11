@@ -7,9 +7,10 @@
  * without a migration.
  *
  * Design notes:
- * - node:sqlite ships with Node >= 22.5. On older runtimes (the package
- *   engines field allows >=20.6) the import throws; callers must treat a null
- *   store as "L3 retrieval disabled" and degrade silently.
+ * - node:sqlite ships with Node >= 22.5 (the package engines field requires
+ *   >= 22.19). On runtimes where node:sqlite or FTS5 is unavailable, the
+ *   import/init fails safely; callers must treat a null store as "L3 retrieval
+ *   disabled" and degrade silently.
  * - FTS5's default unicode61 tokenizer treats a run of CJK characters as a
  *   single token, so we segment CJK to single characters before indexing and
  *   before querying. ASCII words are kept whole and lowercased.
@@ -179,7 +180,7 @@ export class L3Store {
 		try {
 			await mkdir(l3DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l3DataDir, "memory.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L3Store(db);
 		} catch (err) {
 			logger.warn({ err }, `[L3] failed to open sqlite store: ${err instanceof Error ? err.message : String(err)}`);

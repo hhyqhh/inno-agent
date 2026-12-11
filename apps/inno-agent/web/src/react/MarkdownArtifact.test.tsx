@@ -169,13 +169,13 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
-	it("animates a provider chunk character by character", async () => {
-		const { container } = render(<MarkdownArtifact content="AB" streaming />);
+	it("animates a provider chunk by word instead of splitting every character", async () => {
+		const { container } = render(<MarkdownArtifact content="Hello world" streaming />);
 
 		await waitFor(() => {
-			const animatedCharacters = Array.from(container.querySelectorAll("span[data-sd-animate]"))
+			const animatedWords = Array.from(container.querySelectorAll("span[data-sd-animate]"))
 				.map((node) => node.textContent);
-			expect(animatedCharacters).toEqual(["A", "B"]);
+			expect(animatedWords).toEqual(["Hello ", "world"]);
 		});
 	});
 
@@ -373,7 +373,7 @@ describe("MarkdownArtifact", () => {
 			fireEvent.pointerDown(panSurface, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
 			expect(panSurface.className).toContain("is-dragging");
 			fireEvent.pointerMove(panSurface, { clientX: 140, clientY: 130, movementX: 40, movementY: 30 });
-			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe("translate3d(40px, 30px, 0) scale(1)"));
+			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toMatch(/^translate3d\(40px,\s*30px,\s*0(?:px)?\)\s*scale\(1\)$/));
 			fireEvent.pointerUp(panSurface, { pointerId: 1, clientX: 140, clientY: 130 });
 			fireEvent.click(getByRole("button", { name: "重置视图" }));
 			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe(""));
@@ -481,5 +481,13 @@ describe("MarkdownArtifact", () => {
 		const citation = getByRole("link", { name: "引用 1：example.com" });
 		expect(citation.textContent).toBe("1");
 		expect(citation.className).toContain("rounded-full");
+	});
+
+	it("avoids external favicon fetches on hover and disables non-http(s) link targets", () => {
+		const { container, getByRole } = render(<MarkdownArtifact content={'[合法链接](https://example.com/ok) [危险](javascript:alert(1))'} />);
+		const link = getByRole("link", { name: "合法链接" });
+		fireEvent.mouseEnter(link);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
 	});
 });

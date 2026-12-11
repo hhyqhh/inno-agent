@@ -1,18 +1,5 @@
-declare global {
-	interface Window {
-		innoDesktop?: {
-			setCloseDialogCopy(copy: {
-				title: string;
-				message: string;
-				detail: string;
-				buttons: { hide: string; quit: string; cancel: string };
-				remember: string;
-			}): void;
-			expandWindowWidth(side: "left" | "right", additionalWidth: number): Promise<boolean>;
-			getWindowWidthCapacity(side: "left" | "right"): Promise<number>;
-			openLocalFile(file: File): Promise<boolean>;
-		};
-	}
-}
+// Reuse the canonical DesktopBridge declaration from apps/inno-agent/web so
+// showcase never drifts from the real Electron preload contract.
+import "@inno-web/types/desktop-bridge.js";
 
 export {};

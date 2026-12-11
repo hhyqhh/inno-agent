@@ -1,8 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useDragDropManager } from "react-dnd";
-import { workspaceStore, previewTabKey, isStartTab, isStartTabKey } from "../stores/workspace-store.js";
+import { appStore } from "../stores/app-store.js";
+import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
@@ -31,7 +31,7 @@ vi.mock("./office/WordEditor.js", () => ({
 	}),
 }));
 
-function Browser() { return <WorkspaceBrowser variant="workspace" dndManager={useDragDropManager()} />; }
+function Browser() { return <WorkspaceBrowser variant="workspace" />; }
 
 describe("Inline Word editor workspace ownership", () => {
 	let width: number;
@@ -87,13 +87,11 @@ describe("Inline Word editor workspace ownership", () => {
 		expect(lifecycle.mount).toHaveBeenCalledOnce();
 	});
 
-	it("offers the DOCX edit entry as a ghost button with the shared tooltip", async () => {
+	it("offers the DOCX edit entry as a primary pill button with the shared tooltip", async () => {
 		render(<InnoDndProvider><Browser /></InnoDndProvider>);
 		const edit = screen.getByRole("button", { name: "Edit" });
-		expect(edit.className).toContain("inno-ghost-button");
-		expect(edit.className).not.toContain("inno-secondary-button");
-		// The hint rides the shared tooltip (keyboard focus included), so the
-		// enabled trigger must not also expose a native title bubble.
+		expect(edit.className).toContain("inno-ui-button");
+		expect(edit.className).toContain("inno-filebar-edit-pill");
 		expect(edit.getAttribute("title")).toBeNull();
 		fireEvent.focus(edit);
 		expect((await screen.findByRole("tooltip")).textContent).toBe("Edit");
@@ -197,7 +195,8 @@ describe("Inline Word editor workspace ownership", () => {
 		expect(lifecycle.unmount).toHaveBeenCalledOnce();
 	});
 
-	it("closing the last file tab via save-and-close returns to a start page, not an empty pane", async () => {
+	it("closing the last file tab via save-and-close collapses the workspace without opening a start page", async () => {
+		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		const file: WorkspaceFileDetail = { path: "report.docx", name: "report.docx", kind: "office", format: "docx", mimeType: "", size: 100, updatedAt: "now" };
 		workspaceStore.previewTabs = [{ path: file.path, name: file.name, workspaceId: "owner", file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 1 }];
 		workspaceStore.activePreviewPath = previewTabKey({ path: file.path, workspaceId: "owner" });
@@ -208,13 +207,11 @@ describe("Inline Word editor workspace ownership", () => {
 		lifecycle.save.mockResolvedValue(true);
 		act(() => { workspaceStore.closePreview(previewTabKey({ path: file.path, workspaceId: "owner" })); });
 		fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
-		await waitFor(() => expect(workspaceStore.previewTabs).toHaveLength(1));
-		expect(isStartTab(workspaceStore.previewTabs[0])).toBe(true);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		await waitFor(() => expect(workspaceStore.previewTabs).toHaveLength(0));
+		expect(workspaceStore.activePreviewPath).toBeNull();
+		expect(collapse).toHaveBeenCalledWith("collapsed");
 		expect(lifecycle.save).toHaveBeenCalledWith("owner:report.docx");
 		expect(lifecycle.unmount).toHaveBeenCalledOnce();
-		// The pane must show start-page content instead of an empty body.
-		await waitFor(() => expect(document.querySelector(".inno-workspace-preview-pane")?.textContent).not.toBe(""));
 	});
 
 	const openEditorFor = async (path: string, workspaceId: string) => {
@@ -305,5 +302,21 @@ describe("Inline Word editor workspace ownership", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "wordEditor.closeTitle" })).toBeNull());
 		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["report.docx", "other.docx"]);
 		expect(lifecycle.unmount).not.toHaveBeenCalled();
+	});
+
+	it("does not let a mounted or unmounted sidebar instance overwrite the preview close guard", async () => {
+		function PreviewOnly() { return <WorkspaceBrowser variant="preview" />; }
+		function SidebarOnly() { return <WorkspaceBrowser variant="sidebar" />; }
+
+		render(<InnoDndProvider><PreviewOnly /></InnoDndProvider>);
+		await openEditorFor("report.docx", "owner");
+		lifecycle.isDirty.mockReturnValue(true);
+
+		const sidebarRender = render(<InnoDndProvider><SidebarOnly /></InnoDndProvider>);
+		sidebarRender.unmount();
+
+		act(() => { workspaceStore.closePreview(previewTabKey({ path: "report.docx", workspaceId: "owner" })); });
+		expect(screen.getByRole("dialog", { name: "wordEditor.closeTitle" })).toBeTruthy();
+		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["report.docx", "other.docx"]);
 	});
 });

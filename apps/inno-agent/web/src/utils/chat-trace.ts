@@ -48,7 +48,7 @@ export function isOpenStatus(status: ChatTraceStepStatus): boolean {
 	return status === "active" || status === "preparing" || status === "running" || status === "waiting";
 }
 
-const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end"]);
+const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", "session_interrupted_resumed"]);
 
 /**
  * PI emits a useful event stream for recovery and debugging, but most of its
@@ -112,10 +112,23 @@ function reclassifyTextSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
 			break;
 		}
 	}
+	// Avoid cloning every text step on every streaming delta when no step's
+	// classification actually changed.
+	let changed = false;
+	for (let index = 0; index < steps.length; index += 1) {
+		const step = steps[index]!;
+		if (!isTextKind(step.kind)) continue;
+		const nextKind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
+		if (step.kind !== nextKind) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed) return steps;
 	return steps.map((step, index) => {
 		if (!isTextKind(step.kind)) return step;
 		const kind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		return { ...step, kind };
+		return step.kind === kind ? step : { ...step, kind };
 	});
 }
 
@@ -566,11 +579,15 @@ export function applyChatTraceEvent(
 			const index = steps.findIndex((step) => step.id === `permission:${event.requestId}`);
 			if (index < 0) return steps;
 			const next = steps.slice();
+			const denied = event.allowed === false;
 			next[index] = {
 				...next[index]!,
-				status: event.allowed === false ? "error" : "running",
-				title: event.allowed === false ? "权限被拒绝" : "已通过审批",
-				titleKey: event.allowed === false ? "chat.trace.steps.permissionDenied" : "chat.trace.steps.permissionApproved",
+				// Settle the permission row inside AgentTraceTimeline immediately
+				// once decided instead of leaving a spinner running until turn end.
+				status: denied ? "error" : "completed",
+				isError: denied ? true : undefined,
+				title: denied ? "权限被拒绝" : "已通过审批",
+				titleKey: denied ? "chat.trace.steps.permissionDenied" : "chat.trace.steps.permissionApproved",
 			};
 			return next;
 		}

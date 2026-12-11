@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useRef } from "react";
+import { isProgrammaticWindowExpanding } from "../stores/window-expansion.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+const RESIZE_SETTLE_DEBOUNCE_MS = 100;
 type ResizeAction = "end" | "cancel";
 
-/** Invisible inner hit targets supplement the OS's thin window border. */
+function isMacOS(): boolean {
+	if (typeof navigator === "undefined") return false;
+	return /Mac/i.test(navigator.platform || navigator.userAgent);
+}
+
+/** Invisible inner hit targets supplement the OS's thin window border on non-macOS desktops.
+ *  macOS already provides generous native outer resize hit areas with compositor-level
+ *  responsiveness, so intercepting edges via JS+IPC there only adds latency. */
 export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: boolean }) {
+	const desktop = Boolean(window.innoDesktop);
+	const mac = isMacOS();
+	const handlesEnabled = Boolean(window.innoDesktop?.resizeWindow) && !disabled && !mac;
 	const resizeWindow = window.innoDesktop?.resizeWindow;
 	const gesture = useRef<{ pointerId: number; element: HTMLElement } | null>(null);
 	const frame = useRef(0);
@@ -21,7 +33,49 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 	}, [resizeWindow]);
 
 	useEffect(() => {
-		if (!resizeWindow || disabled) return;
+		if (!desktop) return;
+		let settleTimer = 0;
+		let isLayoutResizing = false;
+		const clearLayoutResizing = () => {
+			if (!isLayoutResizing) return;
+			isLayoutResizing = false;
+			delete document.body.dataset.windowLayoutResizing;
+		};
+		const resize = () => {
+			// Programmatic expansion (opening a preview or sidebar) needs its
+			// smooth layout transition; skip suppression while it is in flight.
+			// Manual native window resizes in either direction (shrink or expand)
+			// must suppress width/right transitions so the chat shell and header
+			// controls stay locked to the window edge without trailing gaps.
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
+			if (isProgrammaticWindowExpanding()) {
+				clearLayoutResizing();
+				return;
+			}
+			if (!isLayoutResizing) {
+				isLayoutResizing = true;
+				document.body.dataset.windowLayoutResizing = "";
+			}
+			// Debounce release so brief pauses during rapid back-and-forth window
+			// dragging do not toggle mask-image/clip-path/transition styles every few frames.
+			settleTimer = window.setTimeout(() => {
+				settleTimer = 0;
+				clearLayoutResizing();
+			}, RESIZE_SETTLE_DEBOUNCE_MS);
+		};
+		window.addEventListener("resize", resize);
+		return () => {
+			window.removeEventListener("resize", resize);
+			if (settleTimer) window.clearTimeout(settleTimer);
+			clearLayoutResizing();
+		};
+	}, [desktop]);
+
+	useEffect(() => {
+		if (!handlesEnabled || !resizeWindow) return;
 		const move = (event: PointerEvent) => {
 			if (event.pointerId !== gesture.current?.pointerId) return;
 			event.preventDefault();
@@ -55,9 +109,9 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 			window.removeEventListener("blur", blur);
 			window.removeEventListener("keydown", key);
 		};
-	}, [disabled, finish, resizeWindow]);
+	}, [finish, handlesEnabled, resizeWindow]);
 
-	if (!resizeWindow || disabled) return null;
+	if (!handlesEnabled || !resizeWindow) return null;
 	return <div className="inno-window-resize-targets" aria-hidden="true">
 		{EDGES.map((edge) => <div key={edge} data-edge={edge} className={`inno-window-resize-target inno-window-resize-target--${edge}`}
 			onPointerDown={(event) => {

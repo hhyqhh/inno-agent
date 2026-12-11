@@ -1,0 +1,1355 @@
+.inno-icon-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+	color: var(--inno-text-muted);
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-icon-button:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-ui-button {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-button--xs {
+	min-height: 28px;
+	padding: 0 8px;
+	font-size: var(--inno-font-size-body-xs);
+}
+
+.inno-ui-button--compact {
+	min-height: 20px;
+	padding: 0 6px;
+	font-size: var(--inno-font-size-2xs);
+}
+
+.inno-ui-button--sm {
+	min-height: 32px;
+	padding: 0 12px;
+	font-size: var(--inno-font-size-caption);
+}
+
+.inno-ui-button--md {
+	min-height: 36px;
+	padding: 0 14px;
+	font-size: var(--inno-font-size-body-sm);
+}
+
+.inno-ui-button--pill {
+	border-radius: 999px;
+}
+
+.inno-ui-button:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+:where(.inno-ui-input) {
+	width: 100%;
+	min-width: 0;
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 400;
+	line-height: 1.25;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+:where(.inno-ui-input--sm) {
+	height: 28px;
+	font-size: var(--inno-font-size-body-xs);
+}
+
+.inno-ui-input::placeholder,
+.inno-ui-textarea::placeholder {
+	color: var(--inno-text-subtle);
+}
+
+.inno-ui-input:hover:not(:disabled),
+.inno-ui-textarea:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+}
+
+.inno-ui-input:focus-visible,
+.inno-ui-textarea:focus-visible {
+	border-color: var(--inno-border-strong);
+	outline: none;
+	box-shadow: none;
+}
+
+.inno-ui-input:disabled,
+.inno-ui-textarea:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+.inno-ui-input--bare,
+.inno-ui-textarea--bare {
+	width: auto;
+	height: auto;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-ui-textarea--bare {
+	width: 100%;
+}
+
+.inno-ui-input--bare:hover:not(:disabled),
+.inno-ui-textarea--bare:hover:not(:disabled) {
+	border-color: transparent;
+}
+
+.inno-ui-input--bare:focus-visible,
+.inno-ui-textarea--bare:focus-visible {
+	border-color: transparent;
+	outline: none;
+	box-shadow: none;
+}
+
+.inno-ui-input--has-leading-adornment:not(.inno-ui-input--bare) {
+	padding-left: 28px;
+}
+
+.inno-ui-input--has-trailing-adornment:not(.inno-ui-input--bare) {
+	padding-right: 28px;
+}
+
+.inno-ui-input-leading-adornment {
+	position: absolute;
+	z-index: 1;
+	left: 8px;
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--inno-text-subtle);
+	pointer-events: none;
+}
+
+:where(.inno-ui-textarea) {
+	width: 100%;
+	min-width: 0;
+	padding: 6px 10px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 400;
+	line-height: 1.4;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+:where(.inno-ui-checkbox) {
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-grid;
+	place-content: center;
+	width: 15px;
+	height: 15px;
+	flex: 0 0 auto;
+	border: 1px solid var(--inno-border-strong);
+	border-radius: 4px;
+	background-color: var(--inno-surface);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-checkbox:hover:not(:disabled):not(:checked):not([aria-checked="true"]):not([aria-checked="mixed"]) {
+	border-color: var(--inno-text-subtle);
+}
+
+.inno-ui-checkbox:checked,
+.inno-ui-checkbox[aria-checked="true"] {
+	border-color: var(--inno-switch-on, var(--inno-accent));
+	background-color: var(--inno-switch-on, var(--inno-accent));
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2 4.9 8.6 9.5 3.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
+}
+
+.inno-ui-checkbox[aria-checked="mixed"] {
+	border-color: var(--inno-switch-on, var(--inno-accent));
+	background-color: var(--inno-switch-on, var(--inno-accent));
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 6h6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
+}
+
+.inno-ui-checkbox:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-ui-checkbox:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+:where(.inno-ui-radio) {
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-grid;
+	place-content: center;
+	width: 15px;
+	height: 15px;
+	flex: 0 0 auto;
+	border: 1px solid var(--inno-border-strong);
+	border-radius: 999px;
+	background-color: var(--inno-surface);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out), box-shadow var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-radio:hover:not(:disabled):not(:checked) {
+	border-color: var(--inno-text-subtle);
+}
+
+.inno-ui-radio:checked {
+	border-color: var(--inno-accent);
+	background-color: var(--inno-accent);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='2.5' fill='%23ffffff'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 11px 11px;
+}
+
+.inno-ui-radio:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-ui-radio:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+.inno-secondary-button {
+	border-color: var(--inno-border);
+	background: var(--inno-surface);
+	color: var(--inno-text-muted);
+}
+
+.inno-secondary-button:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-ghost-button {
+	background: transparent;
+	color: var(--inno-text-muted);
+}
+
+.inno-ghost-button:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-nav-button {
+	width: 100%;
+	justify-content: flex-start;
+	border-radius: 10px;
+	padding: 8px 14px;
+	text-align: left;
+	font-size: var(--inno-font-size-caption);
+	line-height: 1.35;
+	color: var(--inno-text);
+}
+
+.app-layout--desktop .inno-sidebar-nav-button {
+	padding-left: 4px;
+}
+
+.inno-sidebar-nav-button:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-nav-button[aria-current="page"],
+.inno-sidebar-nav-button[aria-current="page"]:hover:not(:disabled) {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-user-trigger {
+	width: 100%;
+	justify-content: flex-start;
+	border-radius: 12px;
+	padding: 8px 10px;
+	text-align: left;
+	color: var(--inno-text);
+}
+
+.inno-sidebar-user-trigger.is-open,
+.inno-sidebar-user-trigger[aria-expanded="true"],
+.inno-sidebar-user-trigger:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-workspace-move {
+	color: var(--inno-text-subtle);
+}
+
+.inno-sidebar-workspace-move:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-sidebar-workspace-move:disabled {
+	opacity: 0.25;
+}
+
+.inno-sidebar-session-actions {
+	transition: opacity var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+/* Keep both text rows and hover actions vertically centered, including cards
+   with an empty preview; allow rename fields to grow beyond the normal height. */
+.app-layout--desktop .inno-sidebar-session-card {
+	display: flex;
+	min-height: 44px;
+	flex-direction: column;
+	justify-content: center;
+}
+
+:root[data-ui-scale="compact"] .app-layout--desktop .inno-sidebar-session-card {
+	min-height: 40px;
+	padding-top: 4px;
+	padding-bottom: 4px;
+}
+
+.inno-sidebar-group-sessions::before {
+	content: "";
+	position: absolute;
+	left: 12.5px;
+	top: 3px;
+	bottom: 4px;
+	width: 1px;
+	background: color-mix(in srgb, var(--inno-border) 75%, transparent);
+	pointer-events: none;
+}
+
+.inno-sidebar-session-actions-container {
+	transition: min-width var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+	.inno-sidebar-session-card:hover .inno-sidebar-session-actions-container {
+		min-width: 64px;
+	}
+}
+
+/* Keep card layout/style isolated without content-visibility: auto, which can
+   skip painting card text while the sidebar animates out of clip-path. */
+.inno-sidebar-session-card {
+	contain: layout style;
+}
+
+.inno-sidebar-session-workspace-badge {
+	display: inline-flex;
+	max-width: 100%;
+	align-items: center;
+	gap: 4px;
+}
+
+.inno-danger-button {
+	background: var(--inno-danger-bg);
+	color: var(--inno-danger);
+}
+
+.inno-danger-button:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--inno-danger) 12%, var(--inno-surface));
+	color: var(--inno-danger);
+}
+
+.inno-ui-icon-button {
+	width: 28px;
+	flex: 0 0 auto;
+	padding: 0;
+}
+
+.inno-ui-button--compact.inno-ui-icon-button {
+	width: 20px;
+	min-height: 20px;
+}
+
+.inno-ui-button--sm.inno-ui-icon-button {
+	width: 32px;
+}
+
+.inno-ui-button--md.inno-ui-icon-button {
+	width: 36px;
+}
+
+.inno-ui-icon-button[aria-pressed="true"],
+.inno-ui-icon-button[aria-pressed="true"]:hover:not(:disabled) {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+.inno-ui-icon-button[aria-expanded="true"]:not([aria-pressed="true"]) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-primary-button {
+	border-color: transparent;
+	background: var(--inno-primary-bg);
+	color: var(--inno-primary-fg);
+	box-shadow: var(--inno-shadow-soft);
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-primary-button:hover:not(:disabled) {
+	background: var(--inno-primary-bg-hover);
+	color: var(--inno-primary-fg);
+	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.inno-primary-button:disabled {
+	cursor: not-allowed;
+}
+
+.inno-ui-button:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-ui-tabs {
+	display: flex;
+	min-width: 0;
+	align-items: stretch;
+}
+
+.inno-ui-tabs--spacing-compact {
+	gap: 4px;
+}
+
+.inno-ui-tabs--spacing-comfortable {
+	gap: 16px;
+}
+
+.inno-ui-tabs__trigger {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 6px 6px 0 0;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-tabs--size-sm .inno-ui-tabs__trigger {
+	min-height: 36px;
+	padding: 0 10px;
+	font-size: var(--inno-font-size-body-sm);
+}
+
+.inno-ui-tabs--size-compact .inno-ui-tabs__trigger {
+	min-height: 28px;
+	padding: 0 8px;
+	font-size: var(--inno-font-size-caption);
+}
+
+.inno-ui-tabs__trigger:hover:not(:disabled) {
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs__trigger[aria-selected="true"] {
+	border-bottom-color: var(--inno-accent);
+	color: var(--inno-accent);
+}
+
+.inno-ui-tabs--pill .inno-ui-tabs__trigger {
+	max-width: 100%;
+	justify-content: flex-start;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-weight: 400;
+}
+
+.inno-ui-tabs--pill .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs--pill .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-ui-tabs--pill .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	border-color: transparent;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+/* Browser-style file tabs: the active tab raises as a neutral card, the rest
+   stay quiet ghosts; no underline indicator. Used by the window toolbar's
+   workspace preview strip. */
+.inno-ui-tabs--browser {
+	align-items: center;
+}
+
+/* Browser tabs keep their natural width and let the strip scroll, instead of
+   squeezing each other when several files are open. */
+.inno-ui-tabs--browser .inno-ui-tabs__trigger {
+	flex: 0 0 auto;
+	min-height: 26px;
+	justify-content: flex-start;
+	padding: 0 4px 0 8px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 400;
+	-webkit-app-region: no-drag;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: var(--inno-surface);
+	box-shadow: inset 0 0 0 1px var(--inno-border);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__label {
+	max-width: 160px;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__close {
+	width: 18px;
+	height: 18px;
+	flex: 0 0 18px;
+}
+
+/* The active tab already sits on --inno-surface; hover needs the muted step
+   to stay visible. */
+.inno-ui-tabs--browser .inno-ui-tabs__close:hover {
+	background: var(--inno-surface-muted);
+}
+
+.inno-ui-tabs__label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-ui-tabs__trigger--closable {
+	gap: 2px;
+	padding-right: 3px;
+}
+
+.inno-ui-tabs__trigger--closable .inno-ui-tabs__label {
+	max-width: 144px;
+}
+
+.inno-ui-tabs__close {
+	display: inline-flex;
+	width: 20px;
+	height: 20px;
+	flex: 0 0 20px;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	color: var(--inno-text-subtle);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-tabs__close:hover {
+	background: var(--inno-surface);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs__trigger:focus-visible,
+.inno-ui-segmented-control__option:focus-visible,
+.inno-ui-tab-panel:focus-visible {
+	outline: 2px solid var(--inno-border-strong);
+	outline-offset: 2px;
+	box-shadow: none;
+}
+
+.inno-ui-tabs__trigger:disabled,
+.inno-ui-segmented-control__option:disabled {
+	cursor: not-allowed;
+	opacity: 0.56;
+}
+
+.inno-ui-segmented-control {
+	position: relative;
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	background: var(--inno-surface-muted);
+}
+
+/* Gliding active-item thumb for default horizontal SegmentedControl (Tabs.tsx measures
+   active option offsetLeft/offsetWidth). Must be position: absolute in the base rule so
+   shape="default" does not lay it out as a static flex child and shift options right. */
+.inno-ui-segmented-control__thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	z-index: 0;
+	border: 1px solid var(--inno-border);
+	border-radius: 6px;
+	background: var(--inno-surface);
+	box-shadow: var(--inno-shadow-soft);
+	pointer-events: none;
+	transition:
+		transform var(--inno-dur-modal) var(--inno-ease-out),
+		width var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-segmented-control__option {
+	position: relative;
+	z-index: 1;
+	overflow: hidden;
+	display: inline-flex;
+	min-height: 26px;
+	min-width: 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-segmented-control__option:hover:not(:disabled) {
+	color: var(--inno-text);
+}
+
+.inno-ui-segmented-control__option[aria-checked="true"] {
+	border-color: var(--inno-border);
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	box-shadow: var(--inno-shadow-soft);
+}
+
+.inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	background: var(--inno-surface);
+	color: var(--inno-text);
+}
+
+.inno-ui-segmented-control[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-ui-segmented-control[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	border-color: transparent;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-ui-segmented-control--pill {
+	position: relative;
+	padding: 3px;
+	gap: 2px;
+	border: none;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text) 6%, transparent);
+}
+
+.inno-ui-segmented-control--pill .inno-ui-segmented-control__thumb {
+	top: 3px;
+	bottom: 3px;
+	border: none;
+	border-radius: 999px;
+	background: var(--inno-settings-control-bg, var(--inno-surface));
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.04);
+}
+
+.inno-ui-segmented-control--pill .inno-ui-segmented-control__option {
+	position: relative;
+	z-index: 1;
+	min-height: 28px;
+	padding: 0 12px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-ui-segmented-control--pill .inno-ui-segmented-control__option[aria-checked="true"] {
+	border: none;
+	background: var(--inno-settings-control-bg, var(--inno-surface));
+	color: var(--inno-text);
+	font-weight: 600;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.inno-ui-segmented-control--pill[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-ui-segmented-control--pill[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-ui-segmented-control--pill[aria-disabled="true"] {
+	opacity: 0.6;
+}
+
+.inno-ui-segmented-control--compact .inno-ui-segmented-control__option {
+	min-height: 24px;
+	padding: 0 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-ui-segmented-control__thumb {
+		transition: none;
+	}
+}
+
+.inno-ui-segmented-control__option[data-long-press-hint="true"] {
+	transform: scale(0.94);
+	color: var(--inno-accent);
+}
+
+.inno-ui-segmented-control__label-stack {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-ui-segmented-control__label--default,
+.inno-ui-segmented-control__label--hint {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: opacity 150ms var(--inno-ease-out), transform 150ms var(--inno-ease-out);
+}
+
+.inno-ui-segmented-control__label--hint {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	transform: scale(0.75);
+	pointer-events: none;
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--default {
+	opacity: 0;
+	transform: scale(0.75);
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--hint {
+	opacity: 1;
+	transform: scale(1);
+}
+
+.inno-ui-segmented-control[aria-orientation="vertical"] {
+	flex-direction: column;
+}
+
+/* Height pushes the following icons: a 160ms ease-out made hover expansion abrupt.
+   Give expansion two UI beats with a gradual start; collapse uses panel timing. */
+.inno-ui-segmented-control--rail {
+	position: relative;
+	box-sizing: border-box;
+	width: 36px;
+	height: 36px;
+	gap: 4px;
+	overflow: hidden;
+	padding: 1px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: transparent;
+	contain: layout style paint;
+	will-change: height;
+	transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease;
+}
+
+.inno-ui-segmented-control--rail[data-option-count="2"] {
+	height: 72px;
+	border-color: var(--inno-border);
+	background: color-mix(in srgb, var(--inno-sidebar-active) 60%, transparent);
+}
+
+.inno-ui-segmented-control--rail::before {
+	position: absolute;
+	top: 1px;
+	left: 1px;
+	box-sizing: border-box;
+	width: 32px;
+	height: 32px;
+	border: 1px solid var(--inno-border);
+	border-radius: 999px;
+	background: var(--inno-surface-raised);
+	box-shadow: 0 1px 3px color-mix(in srgb, var(--inno-text) 10%, transparent);
+	content: "";
+	will-change: transform, opacity;
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out), opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease;
+}
+
+.inno-ui-segmented-control--rail[data-selected-index="1"]::before {
+	transform: translateY(36px);
+}
+
+.inno-ui-segmented-control--rail[data-option-count="1"]::before,
+.inno-ui-segmented-control--rail[data-selected-index="-1"]::before {
+	opacity: 0;
+}
+
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option,
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"]:hover {
+	position: relative;
+	z-index: 1;
+	width: 32px;
+	height: 32px;
+	min-height: 32px;
+	flex: 0 0 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+	opacity: 1;
+	transform: translateY(0);
+	transition: opacity var(--inno-dur-modal) var(--inno-ease-in-out), transform var(--inno-dur-modal) var(--inno-ease-in-out), color var(--inno-dur-ui) var(--inno-ease-out), background-color 180ms ease;
+}
+
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-hidden="true"] {
+	opacity: 0;
+	transform: translateY(-4px);
+	pointer-events: none;
+}
+
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option:focus-visible {
+	outline-offset: -2px;
+}
+
+.inno-ui-segmented-control--rail[data-option-count="1"] .inno-ui-segmented-control__option:hover {
+	background: color-mix(in srgb, var(--inno-sidebar-active) 60%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-ui-segmented-control--rail,
+	.inno-ui-segmented-control--rail::before,
+	.inno-ui-segmented-control--rail .inno-ui-segmented-control__option {
+		transition: none !important;
+	}
+	.inno-sidebar-view {
+		animation: none;
+	}
+}
+
+.inno-ui-segmented-control--toolbar {
+	gap: 0;
+	padding: 0.125rem;
+	border: 0;
+	border-radius: 0.5rem;
+	/* Strengthen the shared base behind both options, not the selected pill. */
+	background: color-mix(in srgb, var(--inno-content-border) 60%, transparent);
+}
+
+.inno-ui-segmented-control--toolbar .inno-ui-segmented-control__option {
+	width: auto;
+	min-width: var(--inno-content-control-size);
+	height: var(--inno-content-control-size);
+	min-height: var(--inno-content-control-size);
+	flex: 0 0 auto;
+	gap: 0.35rem;
+	padding: 0 0.5rem;
+	border: 0;
+	border-radius: 0.4rem;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 550;
+	color: var(--inno-text-muted);
+}
+
+.inno-ui-segmented-control--toolbar .inno-ui-segmented-control__option:hover:not(:disabled) {
+	background: var(--inno-content-control-hover);
+	color: var(--inno-text);
+}
+
+.inno-ui-segmented-control--toolbar .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-ui-segmented-control--toolbar .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	background: var(--inno-surface);
+	color: var(--inno-text);
+	box-shadow: 0 1px 3px color-mix(in srgb, var(--inno-text) 14%, transparent);
+}
+
+
+/* ─── Slider ────────────────────────────────────────────────────────────────
+   Discrete named stops. A native range input handles keyboard, touch and
+   assistive tech; the capsule track, fill, stop dots and thumb are painted
+   beneath it and never receive pointer events. */
+.inno-ui-slider {
+	position: relative;
+	width: 100%;
+	height: 30px;
+	/* Avoid `contain: paint` here because the thumb and max-stop track glow
+	   intentionally paint box-shadows outside the slider's 100% × 30px box. */
+	contain: layout style;
+}
+
+.inno-ui-slider[data-disabled="true"] {
+	opacity: 0.5;
+}
+
+.inno-ui-slider:has(.inno-ui-slider__range:focus-visible) {
+	border-radius: 8px;
+	outline: 2px solid var(--inno-focus-border);
+	outline-offset: 2px;
+}
+
+.inno-ui-slider__visual {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+/* The edge is an inset shadow so the fill, a child, covers it where it has reached. */
+.inno-ui-slider__track {
+	position: absolute;
+	inset: 5px 0;
+	overflow: hidden;
+	contain: layout style paint;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text) 10%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--inno-text) 10%, transparent);
+	transition: box-shadow var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-slider[data-max="true"] .inno-ui-slider__track {
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--inno-slider-fill-max) 24%, transparent),
+		0 0 8px -2px color-mix(in srgb, var(--inno-slider-fill-max) 32%, transparent);
+}
+
+.inno-ui-slider__fill {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--inno-slider-fill);
+	will-change: transform;
+	transition:
+		transform var(--inno-dur-fast) var(--inno-ease-out),
+		opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-slider__fill[data-empty="true"] {
+	opacity: 0;
+}
+
+/* The top-stop gradient is always painted; only its opacity changes, because a
+   solid color and a gradient cannot be interpolated directly. */
+.inno-ui-slider__fill::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	opacity: 0;
+	background: linear-gradient(
+		90deg,
+		var(--inno-slider-fill) 0%,
+		var(--inno-slider-fill-max) 50%,
+		var(--inno-slider-fill) 100%
+	);
+	background-size: 200% 100%;
+	transition: opacity var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-slider__fill[data-max="true"]::before {
+	opacity: 1;
+	animation: inno-ui-slider-aurora-flow 4.5s linear infinite;
+}
+
+/* Soft sheen sweeping left-to-right across the maxed-out track. */
+.inno-ui-slider__fill[data-max="true"]::after {
+	content: "";
+	position: absolute;
+	inset: -2px auto -2px 0;
+	width: 34%;
+	background: linear-gradient(
+		108deg,
+		transparent 18%,
+		color-mix(in srgb, var(--inno-slider-thumb) 26%, transparent) 50%,
+		transparent 82%
+	);
+	filter: blur(1px);
+	animation: inno-ui-slider-shimmer-sweep 3.2s var(--inno-ease-in-out) infinite;
+}
+
+@keyframes inno-ui-slider-aurora-flow {
+	0% {
+		background-position: 0% 50%;
+	}
+
+	100% {
+		background-position: 200% 50%;
+	}
+}
+
+@keyframes inno-ui-slider-shimmer-sweep {
+	0% {
+		transform: translateX(-140%);
+		opacity: 0;
+	}
+
+	25% {
+		opacity: 0.75;
+	}
+
+	70% {
+		opacity: 0.65;
+	}
+
+	100% {
+		transform: translateX(340%);
+		opacity: 0;
+	}
+}
+
+.inno-ui-slider__bubbles {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+/* Full-width lane translates via GPU-composited transform so particles traverse the entire track. */
+.inno-ui-slider__bubble-lane {
+	position: absolute;
+	inset: 0;
+	animation: inno-ui-slider-bubble-flow cubic-bezier(0.4, 0, 0.7, 1) infinite;
+}
+
+.inno-ui-slider__bubble {
+	position: absolute;
+	left: 0;
+	border-radius: 999px;
+	background: var(--inno-slider-thumb);
+	opacity: 0.55;
+}
+
+.inno-ui-slider__bubble[data-glow="true"] {
+	box-shadow: 0 0 4px color-mix(in srgb, var(--inno-slider-thumb) 60%, transparent);
+}
+
+@keyframes inno-ui-slider-bubble-flow {
+	0% {
+		transform: translateX(-4%) scale(0.75);
+		opacity: 0;
+	}
+
+	20% {
+		opacity: 0.65;
+	}
+
+	78% {
+		opacity: 0.65;
+	}
+
+	100% {
+		transform: translateX(102%) scale(1);
+		opacity: 0;
+	}
+}
+
+.inno-ui-slider__stops {
+	position: absolute;
+	inset: 0 12px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+/* A filled dot keeps the thumb's white in both themes; a neutral gray would not read on the fill. */
+.inno-ui-slider__stop {
+	width: 4px;
+	height: 4px;
+	flex: 0 0 auto;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text) 28%, transparent);
+	scale: 1;
+	transition:
+		scale var(--inno-dur-fast) var(--inno-ease-out),
+		opacity var(--inno-dur-fast) var(--inno-ease-out),
+		background-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-slider__stop[data-filled="true"] {
+	background: var(--inno-slider-thumb);
+	opacity: 0.45;
+}
+
+.inno-ui-slider__stop[data-hovered="true"] {
+	scale: 1.75;
+	opacity: 1;
+}
+
+/* Full-travel lane (width = track - thumb) translates by progress% on the compositor. */
+.inno-ui-slider__thumb-lane {
+	position: absolute;
+	inset: 3px 24px 3px 0;
+	will-change: transform;
+	transition: transform var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-ui-slider__thumb {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 24px;
+	height: 24px;
+	border-radius: 999px;
+	background: var(--inno-slider-thumb);
+	box-shadow:
+		0 1px 3px color-mix(in srgb, var(--inno-text) 24%, transparent),
+		0 0 0 0.5px color-mix(in srgb, var(--inno-text) 10%, transparent);
+	transition: box-shadow var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-slider[data-max="true"] .inno-ui-slider__thumb {
+	box-shadow:
+		0 0 0 1.5px color-mix(in srgb, var(--inno-slider-fill-max) 38%, transparent),
+		0 0 8px color-mix(in srgb, var(--inno-slider-fill-max) 32%, transparent),
+		0 1px 3px color-mix(in srgb, var(--inno-text) 20%, transparent);
+}
+
+/* The native range spans the whole hit area with an invisible thumb the same
+   size as the painted one, so first and last stops line up with it. */
+.inno-ui-slider__range {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 30px;
+	margin: 0;
+	appearance: none;
+	background: transparent;
+	cursor: pointer;
+	outline: none;
+}
+
+.inno-ui-slider__range[aria-disabled="true"] {
+	cursor: default;
+}
+
+.inno-ui-slider__range::-webkit-slider-runnable-track {
+	height: 30px;
+	background: transparent;
+}
+
+.inno-ui-slider__range::-webkit-slider-thumb {
+	appearance: none;
+	width: 24px;
+	height: 24px;
+	margin-top: 3px;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+}
+
+.inno-ui-slider__range::-moz-range-track {
+	height: 30px;
+	background: transparent;
+}
+
+.inno-ui-slider__range::-moz-range-thumb {
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+}
+
+.inno-ui-slider__range::-moz-range-progress {
+	background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-ui-slider__bubbles,
+	.inno-ui-slider__fill[data-max="true"]::after {
+		display: none;
+	}
+
+	.inno-ui-slider__bubble-lane,
+	.inno-ui-slider__fill[data-max="true"]::before {
+		animation: none;
+	}
+
+	.inno-ui-slider__thumb-lane,
+	.inno-ui-slider__thumb,
+	.inno-ui-slider__fill,
+	.inno-ui-slider__fill::before,
+	.inno-ui-slider__track,
+	.inno-ui-slider__stop {
+		transition: none;
+	}
+}
+
+/* ─── Rolling label ─────────────────────────────────────────────────────────
+   A value that changes often swaps by sliding: the new text enters from below
+   while the old one leaves upward. */
+.inno-ui-rolling-label {
+	position: relative;
+	display: inline-grid;
+	min-width: 0;
+	height: 1.3em;
+	align-items: center;
+	justify-items: end;
+	overflow: hidden;
+	line-height: 1.25;
+}
+
+.inno-ui-rolling-label__item {
+	grid-area: 1 / 1;
+	display: inline-block;
+	white-space: nowrap;
+}
+
+.inno-ui-rolling-label__text {
+	display: inline-block;
+	white-space: nowrap;
+}
+
+.inno-ui-rolling-label__item.is-entering {
+	animation: inno-rolling-label-in var(--inno-dur-modal) cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.inno-ui-rolling-label__item.is-leaving {
+	pointer-events: none;
+	animation: inno-rolling-label-out var(--inno-dur-modal) cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes inno-rolling-label-in {
+	from {
+		transform: translateY(0.75em);
+		opacity: 0;
+	}
+	to {
+		transform: translateY(0);
+		opacity: 1;
+	}
+}
+
+@keyframes inno-rolling-label-out {
+	from {
+		transform: translateY(0);
+		opacity: 1;
+	}
+	to {
+		transform: translateY(-0.75em);
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-ui-rolling-label__item.is-entering,
+	.inno-ui-rolling-label__item.is-leaving {
+		animation: none;
+	}
+}
+
+/* ─── Skeleton shimmer ──────────────────────────────────────────────────────
+   Unified placeholder surface with a subtle horizontal light sweep across both
+   light and dark themes; degrades to a calm static fill under reduced motion. */
+.inno-skeleton {
+	position: relative;
+	overflow: hidden;
+	background-color: color-mix(in srgb, var(--inno-surface-muted) 90%, var(--inno-text) 5%);
+}
+
+.inno-skeleton::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	transform: translateX(-100%);
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-surface) 78%, transparent) 50%,
+		transparent 100%
+	);
+	animation: inno-skeleton-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	pointer-events: none;
+}
+
+:root[data-theme="dark"] .inno-skeleton {
+	background-color: color-mix(in srgb, var(--inno-surface-muted) 88%, var(--inno-text) 4%);
+}
+
+:root[data-theme="dark"] .inno-skeleton::after {
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-text) 9%, transparent) 50%,
+		transparent 100%
+	);
+}
+
+@keyframes inno-skeleton-shimmer {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(100%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-skeleton::after {
+		display: none;
+		animation: none;
+	}
+}

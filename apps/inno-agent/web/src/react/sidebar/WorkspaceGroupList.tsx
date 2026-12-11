@@ -1,0 +1,460 @@
+import { Fragment, type ReactNode } from "react";
+import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
+import { useSortable } from "@dnd-kit/react/sortable";
+import { motion } from "motion/react";
+import { ArrowUpDown, ChevronDown, Plus } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type { SessionMeta } from "../../api/sessions.js";
+import type { WorkspaceMeta } from "../../api/workspaces.js";
+import type { AppPage } from "../../stores/app-store.js";
+import { sessionsStore } from "../../stores/sessions-store.js";
+import {
+	Button,
+	Collapsible,
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuOptionItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+	IconButton,
+	Spinner,
+	useUITransition,
+} from "../ui/index.js";
+import { panelDragSensors } from "../ui/PanelDrag.js";
+import { ProjectCreatePopover } from "./SidebarDialogs.js";
+import { GroupHeader } from "./SidebarItems.js";
+import { SESSIONS_PAGE_SIZE, type SidebarListMode, type WorkspaceSort, type WsGroup } from "./sidebar-prefs.js";
+
+function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
+	id: string;
+	index: number;
+	disabled: boolean;
+	className: string;
+	children: (handleRef?: (element: Element | null) => void) => ReactNode;
+}) {
+	const { ref, handleRef } = useSortable({ id, index, disabled });
+	return <div ref={ref} className={className}>{children(disabled ? undefined : handleRef)}</div>;
+}
+
+export interface WorkspaceGroupListProps {
+	page: AppPage;
+	isLoading: boolean;
+	sidebarListMode: SidebarListMode;
+	hasOpenedFlatSessions: boolean;
+	sidebarDndVisible: boolean;
+	workspaceFiltering: boolean;
+	workspaces: WorkspaceMeta[];
+	pinnedGroups: WsGroup[];
+	groups: WsGroup[];
+	allWorkspaceGroups: WsGroup[];
+	recentSessions: SessionMeta[];
+	recentVisibleSessions: SessionMeta[];
+	recentVisibleCount: number;
+	flatSessions: SessionMeta[];
+	collapsedGroups: Set<string>;
+	visibleSessionCounts: Record<string, number>;
+	pinnedSectionCollapsed: boolean;
+	projectSectionCollapsed: boolean;
+	recentSectionCollapsed: boolean;
+	workspaceSort: WorkspaceSort;
+	sortMenuOpen: boolean;
+	isCustomSorting: boolean;
+	isDraggingPinned: boolean;
+	customOrderDraft: string[];
+	pinnedWorkspaceIds: string[];
+	editingWsId: string | null;
+	editingWsName: string;
+	renderSession: (session: SessionMeta, showWorkspaceBadge?: boolean) => ReactNode;
+	onToggleGroup: (groupId: string) => void;
+	onNewChatIn: (workspaceId: string | null) => void;
+	onTogglePinnedWorkspace: (workspaceId: string) => void;
+	onStartEditWorkspace: (group: WsGroup) => void;
+	onEditWorkspaceChange: (value: string) => void;
+	onSaveWorkspaceName: (workspaceId: string) => void;
+	onCancelEditWorkspace: () => void;
+	onConfigureWorkspace: (workspace: WorkspaceMeta) => void;
+	onDeleteWorkspace: (group: WsGroup) => void;
+	onMovePinnedWorkspace: (id: string, targetId: string | undefined) => void;
+	onMoveCustomWorkspace: (workspaceId: string, targetIndex: number) => void;
+	onBeginPinnedWorkspaceDrag: () => void;
+	onFinishWorkspaceGroupDrag: (event: DragEndEvent, visibleGroups: WsGroup[], pinned: boolean) => void;
+	onShowMoreGroupSessions: (groupId: string, nextCount: number) => void;
+	onTogglePinnedSection: () => void;
+	onToggleProjectSection: () => void;
+	onToggleRecentSection: () => void;
+	onShowMoreRecent: () => void;
+	onSortMenuOpenChange: (open: boolean) => void;
+	onChooseWorkspaceSort: (sort: Exclude<WorkspaceSort, "custom">) => void;
+	onBeginCustomSort: () => void;
+	onFinishCustomSort: () => void;
+	onCancelCustomSort: () => void;
+}
+
+/**
+ * Renders the sidebar's scrollable workspace-grouped view (pinned, projects,
+ * recent, channels, archived) and flat sessions view with drag-and-drop sorting.
+ */
+export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
+	const { t } = useTranslation();
+	const uiTransition = useUITransition();
+	const {
+		page,
+		isLoading,
+		sidebarListMode,
+		hasOpenedFlatSessions,
+		sidebarDndVisible,
+		workspaceFiltering,
+		workspaces,
+		pinnedGroups,
+		groups,
+		allWorkspaceGroups,
+		recentSessions,
+		recentVisibleSessions,
+		recentVisibleCount,
+		flatSessions,
+		collapsedGroups,
+		visibleSessionCounts,
+		pinnedSectionCollapsed,
+		projectSectionCollapsed,
+		recentSectionCollapsed,
+		workspaceSort,
+		sortMenuOpen,
+		isCustomSorting,
+		isDraggingPinned,
+		customOrderDraft,
+		pinnedWorkspaceIds,
+		editingWsId,
+		editingWsName,
+		renderSession,
+		onToggleGroup,
+		onNewChatIn,
+		onTogglePinnedWorkspace,
+		onStartEditWorkspace,
+		onEditWorkspaceChange,
+		onSaveWorkspaceName,
+		onCancelEditWorkspace,
+		onConfigureWorkspace,
+		onDeleteWorkspace,
+		onMovePinnedWorkspace,
+		onMoveCustomWorkspace,
+		onBeginPinnedWorkspaceDrag,
+		onFinishWorkspaceGroupDrag,
+		onShowMoreGroupSessions,
+		onTogglePinnedSection,
+		onToggleProjectSection,
+		onToggleRecentSection,
+		onShowMoreRecent,
+		onSortMenuOpenChange,
+		onChooseWorkspaceSort,
+		onBeginCustomSort,
+		onFinishCustomSort,
+		onCancelCustomSort,
+	} = props;
+
+	if (isLoading) {
+		return (
+			<div className="flex items-center justify-center py-8">
+				<Spinner size={16} className="text-[var(--inno-border-strong)]" />
+			</div>
+		);
+	}
+
+	const renderWorkspaceGroup = (group: WsGroup, isPinned = false, topSpacing = "mt-0.5", showWorkspaceBadges = false, sortIndex?: number) => {
+		const isGroupCollapsed = collapsedGroups.has(group.id);
+		const customIndex = customOrderDraft.indexOf(group.id);
+		const pinnedIndex = pinnedWorkspaceIds.indexOf(group.id);
+		const canMoveUp = isPinned ? pinnedIndex > 0 : customIndex > 0;
+		const canMoveDown = isPinned
+			? pinnedIndex >= 0 && pinnedIndex < pinnedWorkspaceIds.length - 1
+			: customIndex >= 0 && customIndex < customOrderDraft.length - 1;
+		const visibleCount = visibleSessionCounts[group.id] ?? SESSIONS_PAGE_SIZE;
+		const content = (handleRef?: (element: Element | null) => void) => (
+			<>
+				<GroupHeader
+					group={group}
+					collapsed={isGroupCollapsed}
+					isPinned={isPinned}
+					onToggle={() => {
+						onToggleGroup(group.id);
+						if (!isGroupCollapsed) return;
+						if (page === "chat" && sessionsStore.isWelcomeView && group.section === "projects") {
+							sessionsStore.setPreselectedWorkspace(group.id);
+						}
+					}}
+					onNewChat={() => onNewChatIn(group.id)}
+					onTogglePin={() => onTogglePinnedWorkspace(group.id)}
+					editing={editingWsId === group.id}
+					editingName={editingWsName}
+					onStartEdit={() => onStartEditWorkspace(group)}
+					onEditChange={onEditWorkspaceChange}
+					onEditSave={() => onSaveWorkspaceName(group.id)}
+					onEditCancel={onCancelEditWorkspace}
+					onConfigure={() => {
+						const ws = workspaces.find((item) => item.id === group.id);
+						if (ws) onConfigureWorkspace(ws);
+					}}
+					onDelete={() => onDeleteWorkspace(group)}
+					reorderMode={isCustomSorting && group.sortable}
+					isDraggingPinned={isPinned && isDraggingPinned}
+					dragHandleRef={editingWsId === group.id ? undefined : handleRef}
+					canMoveUp={canMoveUp}
+					canMoveDown={canMoveDown}
+					onMoveUp={() => isPinned
+						? onMovePinnedWorkspace(group.id, pinnedWorkspaceIds[pinnedIndex - 1])
+						: onMoveCustomWorkspace(group.id, customIndex - 1)}
+					onMoveDown={() => isPinned
+						? onMovePinnedWorkspace(group.id, pinnedWorkspaceIds[pinnedIndex + 1])
+						: onMoveCustomWorkspace(group.id, customIndex + 1)}
+				/>
+				<Collapsible open={!isGroupCollapsed} duration="ui">
+					<div className="inno-sidebar-group-sessions relative pl-[20px]">
+						{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
+					</div>
+					{group.section === "projects" && group.sessions.length > visibleCount ? (
+						<button
+							type="button"
+							className="pl-[28px] pr-2 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+							onClick={() => onShowMoreGroupSessions(group.id, Math.min(group.sessions.length, visibleCount + SESSIONS_PAGE_SIZE))}
+						>
+							{t("sidebar.showMore")}
+						</button>
+					) : null}
+				</Collapsible>
+			</>
+		);
+		if (sortIndex === undefined) return <div key={group.id} className={topSpacing}>{content()}</div>;
+		return (
+			<SortableWorkspaceGroup
+				key={group.id}
+				id={group.id}
+				index={sortIndex}
+				className={topSpacing}
+				disabled={workspaceFiltering || !(isPinned || (isCustomSorting && group.sortable))}
+			>
+				{content}
+			</SortableWorkspaceGroup>
+		);
+	};
+
+	const workspaceSortControl = isCustomSorting ? (
+		<div className="flex shrink-0 items-center gap-0.5">
+			<Button variant="ghost" size="xs" className="inno-sidebar-meta" onClick={onCancelCustomSort}>
+				{t("common.cancel")}
+			</Button>
+			<Button variant="primary" size="xs" className="inno-sidebar-meta" onClick={onFinishCustomSort}>
+				{t("common.done")}
+			</Button>
+		</div>
+	) : (
+		<DropdownMenu open={sortMenuOpen} onOpenChange={onSortMenuOpenChange}>
+			<DropdownMenuTrigger asChild>
+				<IconButton size="xs" aria-label={t("sidebar.sortWorkspaces")} title={t("sidebar.sortWorkspaces")}>
+					<ArrowUpDown size={13} />
+				</IconButton>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" side="bottom" sideOffset={4} aria-label={t("sidebar.sortWorkspaces")} className="inno-workspace-sort-menu">
+				<DropdownMenuRadioGroup
+					value={workspaceSort}
+					onValueChange={(value) => {
+						if (value === "custom") onBeginCustomSort();
+						else onChooseWorkspaceSort(value as Exclude<WorkspaceSort, "custom">);
+					}}
+				>
+					{([
+						["recent", t("sidebar.sortRecent")],
+						["oldest", t("sidebar.sortOldest")],
+						["nameAsc", t("sidebar.sortNameAsc")],
+						["nameDesc", t("sidebar.sortNameDesc")],
+					] as const).map(([sort, label]) => (
+						<DropdownMenuOptionItem key={sort} value={sort} label={label} className="inno-workspace-sort-option" />
+					))}
+					<DropdownMenuSeparator />
+					<DropdownMenuOptionItem
+						value="custom"
+						label={t("sidebar.sortCustom")}
+						className="inno-workspace-sort-option"
+						disabled={workspaceFiltering}
+						title={workspaceFiltering ? t("sidebar.sortCustomClearFilter") : undefined}
+					/>
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+
+	const projectGroups = groups.filter((group) => group.section === "projects");
+	const projectGroupsSortable = sidebarDndVisible && isCustomSorting && !workspaceFiltering && projectGroups.length > 1;
+	const pinnedGroupsSortable = sidebarDndVisible && !workspaceFiltering && pinnedGroups.length > 1;
+
+	const projectSection = (
+		<section aria-label={t("sidebar.projects")}>
+			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+				<button
+					type="button"
+					className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+					aria-expanded={!projectSectionCollapsed}
+					onClick={onToggleProjectSection}
+				>
+					<span className="text-xs">{t("sidebar.projects")}</span>
+					<motion.span
+						className="inline-flex shrink-0"
+						animate={{ rotate: projectSectionCollapsed ? -90 : 0 }}
+						transition={uiTransition}
+					>
+						<ChevronDown size={13} aria-hidden="true" />
+					</motion.span>
+				</button>
+				<div className="flex shrink-0 items-center gap-0.5">
+					<ProjectCreatePopover disabled={isCustomSorting} />
+					{workspaceSortControl}
+				</div>
+			</div>
+			<Collapsible open={!projectSectionCollapsed} duration="modal">
+				{projectGroupsSortable ? (
+					<DragDropProvider sensors={panelDragSensors} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, projectGroups, false)}>
+						<div className="mt-0.5 flex flex-col gap-0.5">
+							{projectGroups.map((group, index) => renderWorkspaceGroup(group, false, "mt-0", false, index))}
+						</div>
+					</DragDropProvider>
+				) : (
+					<div className="mt-0.5 flex flex-col gap-0.5">
+						{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0", false))}
+					</div>
+				)}
+			</Collapsible>
+		</section>
+	);
+
+	return (
+		<>
+			<div data-sidebar-list-view="workspaces" hidden={sidebarListMode !== "workspaces"}>
+				{([
+					pinnedGroups.length > 0 ? (
+						<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+								<button
+									type="button"
+									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									aria-expanded={!pinnedSectionCollapsed}
+									onClick={onTogglePinnedSection}
+								>
+									<span className="text-xs">{t("sidebar.pinnedProjects")}</span>
+									<motion.span
+										className="inline-flex shrink-0"
+										animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
+										transition={uiTransition}
+									>
+										<ChevronDown size={13} aria-hidden="true" />
+									</motion.span>
+								</button>
+							</div>
+							<Collapsible open={!pinnedSectionCollapsed} duration="modal">
+								{pinnedGroupsSortable ? (
+									<DragDropProvider sensors={panelDragSensors} onDragStart={onBeginPinnedWorkspaceDrag} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, pinnedGroups, true)}>
+										<div className="mt-0.5 flex flex-col gap-0.5">
+											{pinnedGroups.map((group, index) => renderWorkspaceGroup(group, true, "mt-0", false, index))}
+										</div>
+									</DragDropProvider>
+								) : (
+									<div className="mt-0.5 flex flex-col gap-0.5">
+										{pinnedGroups.map((group) => renderWorkspaceGroup(group, true, "mt-0", false))}
+									</div>
+								)}
+							</Collapsible>
+						</section>
+					) : null,
+					<Fragment key="projects">{projectSection}</Fragment>,
+					<section key="recent" aria-label={t("sidebar.recent")}>
+						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+							{recentSessions.length > 0 ? (
+								<button
+									type="button"
+									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									aria-expanded={!recentSectionCollapsed}
+									onClick={onToggleRecentSection}
+								>
+									<span className="text-xs">{t("sidebar.recent")}</span>
+									<motion.span
+										className="inline-flex shrink-0"
+										animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
+										transition={uiTransition}
+									>
+										<ChevronDown size={13} aria-hidden="true" />
+									</motion.span>
+								</button>
+							) : <span className="text-xs">{t("sidebar.recent")}</span>}
+							<IconButton
+								size="xs"
+								title={t("sidebar.newTemporaryChat")}
+								aria-label={t("sidebar.newTemporaryChat")}
+								onClick={() => onNewChatIn(null)}
+							>
+								<Plus size={13} aria-hidden="true" />
+							</IconButton>
+						</div>
+						<Collapsible open={!recentSectionCollapsed} duration="modal">
+							<div className="mt-0.5">{recentVisibleSessions.map((session) => renderSession(session))}</div>
+							{recentSessions.length > recentVisibleCount ? (
+								<button
+									type="button"
+									className="mb-1 pl-1.5 pr-3.5 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									onClick={onShowMoreRecent}
+								>
+									{t("sidebar.showMore")}
+								</button>
+							) : null}
+						</Collapsible>
+					</section>,
+					groups.some((group) => group.section === "channels") ? (
+						<section key="channels" aria-label={t("sidebar.channels")}>
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+								<span className="text-xs">{t("sidebar.channels")}</span>
+							</div>
+							<div className="mt-0.5 flex flex-col gap-0.5">
+								{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+							</div>
+						</section>
+					) : null,
+					groups.some((group) => group.section === "archived") ? (
+						<Fragment key="archived">
+							{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+						</Fragment>
+					) : null,
+				] as ReactNode[])
+					.filter(Boolean)
+					.map((section, index) => (
+						<Fragment key={index}>
+							{index > 0 ? (
+								<div
+									aria-hidden="true"
+									className="mx-1.5 my-2 h-px bg-[var(--inno-border)]/70"
+								/>
+							) : null}
+							{section}
+						</Fragment>
+					))}
+				{allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
+					<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+						{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
+					</div>
+				) : null}
+			</div>
+			{hasOpenedFlatSessions ? (
+				<div data-sidebar-list-view="sessions" hidden={sidebarListMode !== "sessions"}>
+					{flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
+						<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+							{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
+						</div>
+					) : (
+						<>
+							<div className="mt-0.5 flex flex-col">
+								{flatSessions.map((session) => renderSession(session, true))}
+							</div>
+							{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-2", true))}
+						</>
+					)}
+				</div>
+			) : null}
+		</>
+	);
+}

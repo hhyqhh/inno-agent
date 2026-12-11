@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
 import { patchWordEditorMath } from "./word-editor-math-compat.js";
@@ -7,8 +8,7 @@ import type { OoxmlNode, OmmlEquationProjection } from "@docx-editor.dev/core/st
 
 const M = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-// Use Vitest's existing DOM runtime without adding a production dependency.
-const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: new (html: string) => { window: { document: Document; close(): void } } };
+const coreDist = dirname(createRequire(import.meta.url).resolve("@docx-editor.dev/core"));
 let serial = 0;
 function node(localName: string, children: OoxmlNode[] = [], namespaceUri = M, attrs: Record<string, string> = {}): OoxmlNode {
 	return { kind: "generic", id: `math-${serial++}`, namespaceUri, localName, namespaceBindings: [], attributes: Object.entries(attrs).map(([localName, value]) => ({ kind: "genericExtension" as const, namespaceUri, localName, value })), children } as OoxmlNode;
@@ -18,20 +18,18 @@ function run(value: string) {
 }
 let layout: any, runStyle: any, measurer: any;
 let project: (node: OoxmlNode) => OmmlEquationProjection | null;
-let paint: any;
 beforeAll(async () => {
 	// Exercise the actual pinned projector, including its existing budgets and
 	// refusal paths, instead of testing only the replacement strings.
 	const result = await build({
-		stdin: { contents: 'export { projectOmmlAtom } from "@docx-editor.dev/core/store"; export { layoutEquation, DEFAULT_RUN_STYLE, createFixedMeasurer } from "@docx-editor.dev/core/layout"; export { innoTestPaint } from "./node_modules/@docx-editor.dev/core/dist/chunk-FS7CMYLT.js";', resolveDir: process.cwd() },
-		bundle: true, platform: "node", format: "esm", write: false,
+		stdin: { contents: `export { projectOmmlAtom } from ${JSON.stringify(join(coreDist, "store.js"))}; export { layoutEquation, DEFAULT_RUN_STYLE, createFixedMeasurer } from ${JSON.stringify(join(coreDist, "layout.js"))};`, resolveDir: process.cwd() },
+		bundle: true, platform: "node", format: "esm", write: false, external: ["@napi-rs/canvas"],
 		plugins: [{ name: "math-compat-test", setup(b) {
-			b.onLoad({ filter: /chunk-(GWM3AKUD|DDFHKQFU|FS7CMYLT)\.js$/ }, async ({ path }) => ({ contents: patchWordEditorMath(await readFile(path, "utf8"), path)! + (path.endsWith("chunk-FS7CMYLT.js") ? '\nexport { E as innoTestPaint };' : ''), loader: "js" }));
+			b.onLoad({ filter: /chunk-(WTE4ZS44|DGTOIBQS)\.js$/ }, async ({ path }) => ({ contents: patchWordEditorMath(await readFile(path, "utf8"), path)!, loader: "js" }));
 		} }],
 	});
 	const module = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`));
 	project = module.projectOmmlAtom; layout = module.layoutEquation; runStyle = module.DEFAULT_RUN_STYLE; measurer = module.createFixedMeasurer();
-	paint = module.innoTestPaint;
 });
 
 describe("pinned Word OMML compatibility", () => {
@@ -55,7 +53,7 @@ describe("pinned Word OMML compatibility", () => {
 		const expression = JSON.stringify(result.expression);
 		expect(expression).toContain('"fraction"');
 		expect(expression).not.toContain('"fallback"');
-		expect(expression).toContain('"value":"("');
+		expect(expression).toContain('"opening":"("');
 		expect(expression).toContain('"controlProperties":true'); // prevents lossy compact editing
 	});
 
@@ -71,8 +69,8 @@ describe("pinned Word OMML compatibility", () => {
 		const stack = find(geometry);
 		expect(stack).toBeTruthy();
 		expect(stack.items).toHaveLength(2);
-		expect(stack.items[0].items).toHaveLength(4);
-		expect(stack.items[0].items[3].box.x).toBeGreaterThan(stack.items[0].items[0].box.x);
+		expect(stack.items[0].items.length).toBeGreaterThanOrEqual(4);
+		expect(stack.items[0].items.at(-1).box.x).toBeGreaterThan(stack.items[0].items[0].box.x);
 		expect(stack.items[1].box.y).toBeGreaterThanOrEqual(stack.items[0].box.height);
 		expect(JSON.stringify(source)).toBe(before);
 		expect(JSON.stringify(project(node("oMath", [run("#")]))!.expression)).toContain('"value":"#"');
@@ -117,47 +115,27 @@ describe("pinned Word OMML compatibility", () => {
 		}
 	});
 
-	it("fits tall matrix parentheses without magnifying their stroke width", () => {
-		const host = globalThis as { __innoMathDelimFamilies?: string[] };
-		host.__innoMathDelimFamilies = [1, 2, 3, 4].map(i => `InnoMathDelim${i}`);
-		try {
-			const matrix = node("m", Array.from({ length: 6 }, () => node("mr", Array.from({ length: 6 }, () => node("e", [run("r")])))));
-			const source = node("oMath", [node("d", [node("e", [matrix])])]);
-			const before = JSON.stringify(source);
-			const g = layout(project(source), measurer, runStyle).geometry;
-			expect(g.items).toHaveLength(3);
-			const [left, body, right] = g.items;
-			for (const delimiter of [left, right]) {
-				expect(delimiter.box.height).toBeGreaterThanOrEqual(body.box.height);
-				expect(delimiter.fontSizePt).toBe(runStyle.fontSizePt);
-				expect(delimiter.box.width).toBeLessThan(runStyle.fontSizePt);
-				expect(delimiter.runStyle.fontFamily).toBe("InnoMathDelim4");
-				expect(delimiter.runStyle.bold).toBe(false);
-				expect(delimiter.runStyle.italic).toBe(false);
-				expect(delimiter.innoDelimiterPaint.scaleY).toBeGreaterThan(1);
-			}
-			const dom = new JSDOM("<!doctype html><body></body>");
-			try {
-				const doc = dom.window.document;
-				paint(doc, doc.body, g, {}, 2, 0, 0, [], "0", (el: HTMLElement, style: any) => { el.style.fontFamily = style.fontFamily; });
-				const painted = [...doc.querySelectorAll<HTMLElement>("span")].filter(el => el.textContent === "(" || el.textContent === ")");
-				expect(painted).toHaveLength(2);
-				for (const el of painted) {
-					expect(el.style.transform).toBe(`scaleY(${left.innoDelimiterPaint.scaleY})`);
-					expect(parseFloat(el.style.height)).toBeCloseTo(left.innoDelimiterPaint.lineHeight * 2);
-					expect(parseFloat(el.style.width)).toBeCloseTo(left.box.width * 2);
-					expect(el.style.fontFamily).toBe("InnoMathDelim4");
-				}
-			} finally { dom.window.close(); }
-			expect(left.text).toBe("("); expect(right.text).toBe(")");
-			expect(JSON.stringify(source)).toBe(before);
-		} finally { delete host.__innoMathDelimFamilies; }
+	it("stretches tall matrix parentheses natively without changing the source", () => {
+		const matrix = node("m", Array.from({ length: 6 }, () => node("mr", Array.from({ length: 6 }, () => node("e", [run("r")])))));
+		const source = node("oMath", [node("d", [node("e", [matrix])])]);
+		const before = JSON.stringify(source);
+		const g = layout(project(source), measurer, runStyle).geometry;
+		expect(g.kind).toBe("delimiter");
+		expect(g.fences).toHaveLength(2);
+		const [left, right] = g.fences;
+		const [body] = g.items;
+		for (const delimiter of [left, right]) {
+			expect(delimiter.stretch?.scale).toBeGreaterThan(1);
+			expect(delimiter.box.height * delimiter.stretch.scale).toBeGreaterThanOrEqual(body.box.height * 0.9);
+		}
+		expect(left.text).toBe("("); expect(right.text).toBe(")");
+		expect(JSON.stringify(source)).toBe(before);
 	});
 
 	it("only patches the pinned chunk and fails visibly on dependency drift", async () => {
 		expect(patchWordEditorMath("unrelated", "/other.js")).toBeNull();
-		expect(() => patchWordEditorMath("new upstream", "/@docx-editor.dev/core/dist/chunk-GWM3AKUD.js")).toThrow("no longer matches");
-		const path = "node_modules/@docx-editor.dev/core/dist/chunk-GWM3AKUD.js";
+		expect(() => patchWordEditorMath("new upstream", "/@docx-editor.dev/core/dist/chunk-WTE4ZS44.js")).toThrow("no longer matches");
+		const path = join(coreDist, "chunk-WTE4ZS44.js");
 		const patched = patchWordEditorMath(await readFile(path, "utf8"), path)!;
 		expect(patchWordEditorMath(patched, `${path}?v=1`)).toBe(patched);
 	});

@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	DEFAULT_SMART_INPUT_RULES,
 	normalizeSmartInputConfig,
@@ -10,7 +11,7 @@ import {
 import {
 	buildAttachmentContext,
 	parseChatAttachments,
-	validateChatAttachments,
+	validateChatAttachmentsAsync,
 	type ChatAttachments,
 } from "./attachments.js";
 import {
@@ -148,7 +149,7 @@ describe("validateChatAttachments + buildAttachmentContext", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("drops refs outside the workspace or pointing at missing files", () => {
+	it("drops refs outside the workspace or pointing at missing files", async () => {
 		const attachments: ChatAttachments = {
 			bindings: [
 				{
@@ -164,7 +165,7 @@ describe("validateChatAttachments + buildAttachmentContext", () => {
 			],
 			loose: [{ path: "c.xlsx", kind: "xls", source: "workspace" }, { path: "/etc/passwd", kind: "file", source: "workspace" }],
 		};
-		const validated = validateChatAttachments(attachments, root);
+		const validated = await validateChatAttachmentsAsync(attachments, root);
 		expect(validated.bindings).toHaveLength(1);
 		expect(validated.bindings[0].files).toEqual([{ path: "a.pdf", kind: "pdf", source: "workspace" }]);
 		expect(validated.loose).toEqual([{ path: "c.xlsx", kind: "xls", source: "workspace" }]);
@@ -176,8 +177,8 @@ describe("validateChatAttachments + buildAttachmentContext", () => {
 		expect(context).not.toContain("escape");
 	});
 
-	it("returns an empty context when nothing survives", () => {
-		const validated = validateChatAttachments(
+	it("returns an empty context when nothing survives", async () => {
+		const validated = await validateChatAttachmentsAsync(
 			{ bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "gone.pdf", kind: "pdf", source: "workspace" }] }], loose: [] },
 			root,
 		);
@@ -216,7 +217,8 @@ describe("attachments sidecar store", () => {
 		resetAttachmentsStoreForTests();
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await flushAllJsonWrites();
 		rmSync(dataDir, { recursive: true, force: true });
 		resetAttachmentsStoreForTests();
 	});

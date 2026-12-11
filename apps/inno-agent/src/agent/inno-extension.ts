@@ -492,11 +492,13 @@ export function createInnoExtension(
 					workspaceDir,
 					reason: check.reason,
 				},
-				"blocked file mutation outside active workspace",
+				"blocked unsafe file mutation",
 			);
 			return {
 				block: true,
-				reason: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
+				reason: check.reason === "git_metadata"
+					? "为保护仓库安全，不允许修改 .git、.gitmodules 或 .gitattributes。Git 元数据可能触发命令执行，请让用户自行处理。"
+					: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
 			};
 		});
 

@@ -5,9 +5,9 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
-import { saveConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { getSmartCompactSettingsPath, SMART_COMPACT_PRESETS } from "../../agent/smart-compact-extension.js";
+import { createMemoryConfigStore, type ConfigStore } from "../config-store.js";
 import { handleSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
@@ -17,25 +17,22 @@ vi.mock("../../agent/pi-runner.js", () => ({
 	switchModel: vi.fn(),
 	syncConfig: vi.fn(),
 }));
-vi.mock("../../config.js", async (original) => ({
-	...await original<typeof import("../../config.js")>(),
-	saveConfig: vi.fn((_path, config) => config),
-}));
 
 describe("Smart Compact settings routes", () => {
 	let home: string;
-	let config: InnoConfig;
+	let configStore: ConfigStore;
+	let onSync: ReturnType<typeof vi.fn<(config: InnoConfig) => void>>;
 
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "inno-smart-compact-route-"));
 		vi.stubEnv("HOME", home);
-		config = {
+		onSync = vi.fn<(config: InnoConfig) => void>();
+		configStore = createMemoryConfigStore({
 			defaultProvider: "test",
 			defaultModel: "test-model",
 			providers: {},
 			plugins: { smartCompact: { enabled: true } },
-		} as InnoConfig;
-		vi.mocked(saveConfig).mockClear();
+		} as InnoConfig, { onSync });
 	});
 
 	afterEach(() => {
@@ -54,8 +51,7 @@ describe("Smart Compact settings routes", () => {
 		} as unknown as ServerResponse;
 		const ctx = {
 			paths: { configPath: join(home, "config.json") } as RuntimePaths,
-			getConfig: () => config,
-			setConfig: (next: InnoConfig) => { config = next; },
+			configStore,
 			reloadFeishuChannel: vi.fn(),
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
@@ -67,9 +63,9 @@ describe("Smart Compact settings routes", () => {
 	it("persists the enable switch in Inno config and returns restartable desired state", async () => {
 		const result = await request({ enabled: false });
 		expect(result.status).toBe(200);
-		expect(config.plugins?.smartCompact?.enabled).toBe(false);
+		expect(configStore.get().plugins?.smartCompact?.enabled).toBe(false);
 		expect(result.payload.smartCompact).toMatchObject({ enabled: false, preset: "300k" });
-		expect(saveConfig).toHaveBeenCalledOnce();
+		expect(onSync).toHaveBeenCalledOnce();
 	});
 
 	it("writes a preset to the real global file without touching unrelated settings", async () => {
@@ -85,7 +81,7 @@ describe("Smart Compact settings routes", () => {
 		const saved = JSON.parse(readFileSync(path, "utf8"));
 		expect(saved.retry).toEqual({ provider: { timeoutMs: 456 } });
 		expect(saved.smartCompact).toMatchObject({ ...SMART_COMPACT_PRESETS["150k"], requireApproval: false, customOption: "keep" });
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(onSync).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -96,7 +92,7 @@ describe("Smart Compact settings routes", () => {
 		const result = await request(body);
 		expect(result.status).toBe(400);
 		expect(result.payload.error).toContain(message);
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(onSync).not.toHaveBeenCalled();
 	});
 
 	it("returns a server error and preserves corrupt global JSON", async () => {
@@ -106,6 +102,6 @@ describe("Smart Compact settings routes", () => {
 		const result = await request({ preset: "500k" });
 		expect(result.status).toBe(500);
 		expect(readFileSync(path, "utf8")).toBe("{ broken");
-		expect(saveConfig).not.toHaveBeenCalled();
+		expect(onSync).not.toHaveBeenCalled();
 	});
 });

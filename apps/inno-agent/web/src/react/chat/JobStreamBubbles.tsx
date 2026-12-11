@@ -7,7 +7,7 @@ import { PermissionDialog } from "../PermissionDialog.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
 
 /** Live view of a manual job run. Deliberately renders with the exact same
- *  trace timeline as a normal chat turn (StreamingBubbles), but is driven by
+ *  trace timeline as a normal chat turn, but is driven by
  *  the job-run SSE namespace so the composer never locks (isSending stays
  *  false) and an active chat stream is never disturbed. */
 export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: boolean }) {

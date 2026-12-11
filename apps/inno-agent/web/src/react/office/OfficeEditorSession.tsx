@@ -1,12 +1,25 @@
-import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Check, Copy, Download, Save, X } from "lucide-react";
+import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeft, Check, Copy, Download, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
 import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
-import { Button, Dialog, Spinner } from "../ui/index.js";
+import {
+	Button,
+	ConfirmCard,
+	Dialog,
+	DropdownMenu,
+	DropdownMenuActionItem,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+	IconButton,
+	PromptButton,
+	pushNotice,
+	Spinner,
+} from "../ui/index.js";
 import { hashOfficeBytes, type OfficeEditorHandle } from "./office-editor-handle.js";
 
 const PptxEditor = lazy(() => import("./PptxEditor.js"));
@@ -14,7 +27,7 @@ const XlsxEditor = lazy(() => import("./XlsxEditor.js"));
 
 export interface OfficeSessionHandle { requestCloseTab(): boolean }
 
-export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
+export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     file: WorkspaceFileDetail; workspaceId: string | null; active: boolean; onClose(): void;
 }>(function OfficeEditorSession({ file, workspaceId, active, onClose }, ref) {
     const { t } = useTranslation();
@@ -26,15 +39,24 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
     const [ready, setReady] = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty] = useState(false);
+    const [justSaved, setJustSaved] = useState(false);
     const [copyPath, setCopyPath] = useState("");
     const [downloadPath, setDownloadPath] = useState("");
     const [error, setError] = useState("");
     const [leave, setLeave] = useState<"tab" | "preview" | null>(null);
+    const justSavedTimer = useRef<number | null>(null);
     const key = previewTabKey({ path: file.path, workspaceId });
-    const markDirty = useCallback(() => { revision.current++; setDirty(true); }, []);
+    const markDirty = useCallback(() => { revision.current++; setDirty(true); setJustSaved(false); }, []);
+
+    useEffect(() => () => {
+        if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
+    }, []);
 
     const save = useCallback(async (asCopy = false) => {
         if (busy.current || !editor.current || !ready) return false;
+        // PPTist re-synthesizes PPTX via pptxgenjs on export; avoid overwriting
+        // the original presentation when no edits have been made.
+        if (!asCopy && file.format === "pptx" && revision.current === savedRevision.current) return true;
         busy.current = true;
         setSaving(true);
         setError("");
@@ -66,13 +88,25 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
             savedRevision.current = exportingRevision;
             const clean = revision.current === exportingRevision;
             setDirty(!clean);
+            setJustSaved(true);
+            if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
+            justSavedTimer.current = window.setTimeout(() => { setJustSaved(false); justSavedTimer.current = null; }, 1600);
+            const savedFileName = result.path.split("/").pop() || file.name;
+            pushNotice({
+                id: "workspace-file-saved",
+                scope: "workspace",
+                tone: "success",
+                title: asCopy
+                    ? t("wordEditor.copySavedToast", "已另存备份 {{name}}", { name: savedFileName })
+                    : t("wordEditor.savedToast", "已保存 {{name}}", { name: savedFileName }),
+            });
             if (workspaceStore.activeWorkspaceId === workspaceId) void workspaceStore.loadTree();
             return clean;
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
             return false;
         } finally { busy.current = false; setSaving(false); }
-    }, [file.path, workspaceId, ready, t]);
+    }, [file.path, file.format, workspaceId, ready, t]);
 
     const requestLeave = useCallback((target: "tab" | "preview") => {
         if (busy.current) return true;
@@ -93,7 +127,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
         setLeave(null);
         if (target === "tab") {
             workspaceStore.closePreview(key);
-            if (!workspaceStore.previewTabs.length) workspaceStore.openStartPage();
+            reconcileWorkspaceAfterTabRemoved();
         }
         onClose();
     };
@@ -112,13 +146,61 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
     }, [active, save]);
 
     return <>
-        <div className={`absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
-            <WorkspaceFileBar name={file.name} path={file.path}>
-                <span role="status" className="inno-word-save-state">{saving ? <><Spinner size={14} />{t("wordEditor.saving")}</> : dirty ? t("wordEditor.unsaved") : downloadPath ? <><Check size={14} />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</> : null}</span>
-                <Button variant="ghost" size="xs" aria-label={t("wordEditor.save")} disabled={!ready || saving} onClick={() => void save()}><Save size={14} /><span className="inno-filebar-action-label">{t("wordEditor.save")}</span></Button>
-                <Button variant="ghost" size="xs" aria-label={t("officeEditor.saveCopy")} disabled={!ready || saving} onClick={() => void save(true)}><Copy size={14} /><span className="inno-filebar-action-label">{t("officeEditor.saveCopy")}</span></Button>
-                <Button variant="ghost" size="xs" aria-label={t("wordEditor.downloadCopy")} disabled={!downloadPath || dirty || saving} onClick={() => triggerDownload(workspaceFileUrl(downloadPath, workspaceId ?? undefined, true))}><Download size={14} /><span className="inno-filebar-action-label">{t("wordEditor.downloadCopy")}</span></Button>
-                <Button variant="ghost" size="xs" aria-label={t("wordEditor.back")} disabled={saving} onClick={() => requestLeave("preview")}><X size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span></Button>
+        <div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+            <WorkspaceFileBar
+                name={file.name}
+                path={file.path}
+                leading={
+                    <>
+                        <Button variant="ghost" size="xs" shape="pill" aria-label={t("wordEditor.back")} title={t("wordEditor.back")} disabled={saving} onClick={() => requestLeave("preview")}>
+                            <ArrowLeft size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span>
+                        </Button>
+                        <span className="inno-filebar-divider" aria-hidden="true" />
+                        <span role="status" className={`inno-word-save-state${dirty && !saving ? " is-dirty" : ""}`}>
+                            {saving ? (
+                                <><Spinner size={13} />{t("wordEditor.saving")}</>
+                            ) : dirty ? (
+                                <><span className="inno-word-save-dot" aria-hidden="true" />{t("wordEditor.unsaved")}</>
+                            ) : downloadPath ? (
+                                <><span className="inno-word-save-dot" aria-hidden="true" />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</>
+                            ) : null}
+                        </span>
+                    </>
+                }
+            >
+                <Button
+                    variant={dirty ? "primary" : "secondary"}
+                    size="xs"
+                    shape="pill"
+                    className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved" : ""}`}
+                    aria-label={t("wordEditor.save")}
+                    disabled={!ready || saving || (file.format === "pptx" && !dirty)}
+                    onClick={() => void save()}
+                >
+                    {saving ? <Spinner size={13} /> : <Check size={13} />}
+                    <span className="inno-filebar-action-label">{t("wordEditor.save")}</span>
+                </Button>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <IconButton size="xs" shape="pill" aria-label={t("wordEditor.moreActions", "更多操作")} title={t("wordEditor.moreActions", "更多操作")} disabled={!ready || saving}>
+                            <MoreHorizontal size={15} />
+                        </IconButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuActionItem
+                            icon={<Copy size={14} />}
+                            label={t("officeEditor.saveCopy")}
+                            disabled={!ready || saving}
+                            onSelect={() => void save(true)}
+                        />
+                        <DropdownMenuActionItem
+                            icon={<Download size={14} />}
+                            label={t("wordEditor.downloadCopy")}
+                            disabled={!downloadPath || dirty || saving}
+                            onSelect={() => triggerDownload(workspaceFileUrl(downloadPath, workspaceId ?? undefined, true))}
+                        />
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </WorkspaceFileBar>
             {copyPath ? <div role="note" className="border-b border-[var(--inno-border)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">{t("officeEditor.copyPath")} {copyPath}</div> : null}
             {error && !leave ? <div role="alert" className="px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
@@ -126,18 +208,25 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
                 {file.format === "pptx" ? <PptxEditor ref={editor} onSaveRequest={() => void save()} file={file} onReadyChange={setReady} onInteract={markDirty} /> : <XlsxEditor ref={editor} file={file} onReadyChange={setReady} onInteract={markDirty} />}
             </Suspense>
         </div>
-        {leave ? <Dialog label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => { if (!saving) setLeave(null); }}>
-            <div className="inno-word-confirm-card flex flex-col gap-5 p-6">
-                <h2 className="text-base font-medium">{t("wordEditor.closeTitle")}</h2>
-                <p className="text-sm text-[var(--inno-text-muted)]">{t("wordEditor.closeMessage")}</p>
-                {/* A native modal makes the pane inert: save failures must be visible here. */}
-                {error ? <p role="alert" className="text-sm text-[var(--inno-danger)]">{error}</p> : null}
-                <div className="flex flex-wrap justify-end gap-2">
-                    <Button size="sm" disabled={saving} onClick={() => setLeave(null)}>{t("wordEditor.continueEditing")}</Button>
-                    <Button size="sm" disabled={saving} onClick={() => void finishLeave(false)}>{t("wordEditor.discard")}</Button>
-                    <Button variant="primary" size="sm" disabled={!ready || saving} onClick={() => void finishLeave(true)}>{t("wordEditor.saveAndClose")}</Button>
-                </div>
-            </div>
-        </Dialog> : null}
+        {leave ? (
+            <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => { if (!saving) setLeave(null); }}>
+                <ConfirmCard
+                    className="inno-word-confirm-card"
+                    icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
+                    title={t("wordEditor.closeTitle")}
+                    description={t("wordEditor.closeMessage")}
+                    actions={
+                        <>
+                            <PromptButton variant="secondary" disabled={saving} onClick={() => setLeave(null)}>{t("wordEditor.continueEditing")}</PromptButton>
+                            <PromptButton variant="secondary" disabled={saving} onClick={() => void finishLeave(false)}>{t("wordEditor.discard")}</PromptButton>
+                            <PromptButton variant="primary" disabled={!ready || saving} onClick={() => void finishLeave(true)}>{t("wordEditor.saveAndClose")}</PromptButton>
+                        </>
+                    }
+                >
+                    {/* A scoped modal makes the pane inert: save failures must be visible here. */}
+                    {error ? <p role="alert" className="text-sm text-[var(--inno-danger)]">{error}</p> : null}
+                </ConfirmCard>
+            </Dialog>
+        ) : null}
     </>;
-});
+}));

@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "./Dialog.js";
+import { Tooltip } from "./Tooltip.js";
+import { renderWithTooltipProvider as render } from "../test-utils.js";
 
 const showModal = vi.fn(function(this: HTMLDialogElement) { this.open = true; });
 const show = vi.fn(function(this: HTMLDialogElement) { this.open = true; });
@@ -16,7 +18,10 @@ describe("Dialog", () => {
  it("opens through native showModal", () => {
   render(<Dialog label="Modal" onClose={vi.fn()}>Content</Dialog>);
   expect(showModal).toHaveBeenCalledOnce();
-  expect(screen.getByRole("dialog", { name: "Modal" }).getAttribute("aria-modal")).toBe("true");
+  const dialog = screen.getByRole("dialog", { name: "Modal" });
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(dialog.classList.contains("inno-dialog")).toBe(true);
+  expect(dialog.classList.contains("inno-dialog--scoped")).toBe(false);
  });
  it("reports the native cancel request (Escape) through onClose", () => {
   const onClose = vi.fn();
@@ -43,6 +48,8 @@ describe("scoped Dialog", () => {
   expect(show).toHaveBeenCalledOnce();
   expect(showModal).not.toHaveBeenCalled();
   expect(dialog.getAttribute("tabindex")).toBe("-1");
+  expect(dialog.classList.contains("inno-dialog")).toBe(true);
+  expect(dialog.classList.contains("inno-dialog--scoped")).toBe(true);
  });
  it("mirrors showModal modality: outside content turns inert, the host panel stays interactive inside the dialog", () => {
   render(<><button>Outside</button><section data-testid="panel"><button>Panel trigger</button><Dialog scoped label="Panel" onClose={vi.fn()}><button>Confirm</button></Dialog></section></>);
@@ -52,16 +59,18 @@ describe("scoped Dialog", () => {
  });
  it("restores outside inert states and the previous focus on close", () => {
   const open = <Dialog scoped label="Panel" onClose={vi.fn()}><button>Confirm</button></Dialog>;
-  const { unmount, rerender } = render(<><button>Trigger</button></>);
+  const triggerWithTooltip = <Tooltip label="Open settings"><button>Trigger</button></Tooltip>;
+  const { unmount, rerender } = render(<>{triggerWithTooltip}</>);
   const trigger = screen.getByRole("button", { name: "Trigger" });
-  trigger.focus();
-  rerender(<><button>Trigger</button>{open}</>);
+  act(() => trigger.focus());
+  rerender(<>{triggerWithTooltip}{open}</>);
   expect((trigger as HTMLElement).inert).toBe(true);
   expect(document.activeElement?.textContent).toBe("Confirm");
   // Removing only the dialog runs the cleanup: inert states and focus return.
-  rerender(<><button>Trigger</button></>);
+  rerender(<>{triggerWithTooltip}</>);
   expect((trigger as HTMLElement).inert).toBeFalsy();
   expect(document.activeElement).toBe(trigger);
+  expect(screen.queryByRole("tooltip")).toBeNull();
   unmount();
  });
  it("closes through Escape unless an unrelated dialog is already open", () => {

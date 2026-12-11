@@ -2,8 +2,11 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureDir, readJson, writeJson } from "../storage/file-store.js";
-import type { RunRecord } from "./terminal-types.js";
+import { resolveContainedPath } from "../utils/path-safety.js";
+import type { RunRecord } from "../shared/terminal-types.js";
 import { logger } from "../logger.js";
+
+const RUN_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** Cap how much of a log file we'll slurp into memory when building a tail. */
 const MAX_TAIL_BYTES = 256 * 1024;
@@ -119,11 +122,12 @@ export class RunRecordStore {
 	}
 
 	get(runId: string): RunRecord | null {
+		if (!RUN_ID_RE.test(runId)) return null;
 		// Scan recent date dirs from newest to oldest. Cap to last 14 days.
 		const dirs = this.listDateDirs().slice(0, 14);
 		for (const dir of dirs) {
-			const meta = join(dir, `${runId}.json`);
-			if (existsSync(meta)) {
+			const meta = resolveContainedPath(dir, `${runId}.json`);
+			if (meta && existsSync(meta)) {
 				return readJson<RunRecord | null>(meta, null);
 			}
 		}

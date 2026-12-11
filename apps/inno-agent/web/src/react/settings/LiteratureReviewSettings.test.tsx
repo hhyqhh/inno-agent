@@ -73,4 +73,22 @@ describe("literature review settings", () => {
 		fireEvent.click(screen.getByText("settings.literatureReview.title"));
 		expect(screen.getByText("settings.literatureReview.unsupported")).toBeTruthy();
 	});
+
+	it("renders unified settings card primitives, custom Select, and collapsible advanced fields", () => {
+		const { container } = render(<LiteratureReviewSettingsCard settings={makeSettings({ enabled: true })} />);
+		expect(container.querySelector("select")).toBeNull();
+		expect(container.querySelector("details")).toBeNull();
+		expect(screen.getByText("common.enabled")).toBeTruthy();
+		expect(screen.getByText("settings.literatureReview.ready")).toBeTruthy();
+
+		fireEvent.click(screen.getByText("settings.literatureReview.title"));
+		expect(screen.getByRole("combobox", { name: "settings.literatureReview.chatModel" })).toBeTruthy();
+
+		const advancedToggle = screen.getByRole("button", { name: "settings.literatureReview.advanced" });
+		expect(advancedToggle.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(advancedToggle);
+		expect(advancedToggle.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByLabelText("settings.literatureReview.semanticScholarApiKey")).toBeTruthy();
+		expect(screen.getByLabelText("settings.literatureReview.mailto")).toBeTruthy();
+	});
 });

@@ -22,5 +22,5 @@ export function FileName({ name, className, title, ...props }: FileNameProps) {
 			{extension ? <span className="inno-file-name-extension">{extension}</span> : null}
 		</span>
 	);
-	return title ? <Tooltip label={title}>{fileName}</Tooltip> : fileName;
+	return title ? <Tooltip label={title} tier="passive" onlyWhenTruncated={title === name}>{fileName}</Tooltip> : fileName;
 }

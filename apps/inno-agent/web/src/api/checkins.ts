@@ -1,8 +1,12 @@
 import { apiFetch } from "./client.js";
-import type { CheckInStatus } from "../types/checkins.js";
+import type { CheckInHistoryDay, CheckInStatus } from "../../../src/shared/checkin-contract.js";
 
 export function getCheckInStatus(): Promise<CheckInStatus> {
 	return apiFetch<CheckInStatus>("/api/checkins/today");
+}
+
+export function getCheckInHistory(): Promise<CheckInHistoryDay[]> {
+	return apiFetch<CheckInHistoryDay[]>("/api/checkins/history");
 }
 
 /** A fired-but-not-yet-started interactive scheduled slot. */
@@ -19,10 +23,10 @@ export function getPendingRuns(): Promise<PendingRun[]> {
 	return apiFetch<PendingRun[]>("/api/checkins/pending-runs");
 }
 
-export async function skipOccurrence(occurrenceId: string): Promise<void> {
+export async function skipOccurrence(occurrenceId: string, options?: { manual?: boolean }): Promise<void> {
 	await apiFetch("/api/checkins/skip", {
 		method: "POST",
-		body: JSON.stringify({ occurrenceId }),
+		body: JSON.stringify({ occurrenceId, ...(options?.manual ? { manual: true } : {}) }),
 	});
 }
 

@@ -41,4 +41,9 @@ test("release overlay preserves packaging and requires Developer ID + notarizati
 	}
 	assert.deepEqual(signed.mac.target, base.mac.target);
 	assert.equal(base.forceCodeSigning, undefined);
+	const targets = base.mac.target.map((t) => (typeof t === "string" ? t : t.target));
+	assert.ok(targets.includes("dmg"), "mac targets must include dmg");
+	assert.ok(targets.includes("zip"), "mac targets must include zip for electron-updater");
+	const signedPkgScript = require("../package.json").scripts["electron:package:mac:signed"];
+	assert.match(signedPkgScript, /--mac\s+dmg\s+zip\b/);
 });

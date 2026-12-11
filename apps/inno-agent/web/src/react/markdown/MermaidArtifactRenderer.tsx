@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
 import { SegmentedControl } from "../ui/index.js";
+import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
@@ -313,7 +314,14 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 		void mermaid.getMermaid(MERMAID_CONFIG).render(renderId, code)
 			.then((result) => {
 				if (!active) return;
-				setSvg(result.svg);
+				const safeSvg = sanitizeSvgMarkup(result.svg, { allowForeignObject: true });
+				if (!safeSvg) {
+					setSvg(null);
+					setLoading(false);
+					setError(true);
+					return;
+				}
+				setSvg(safeSvg);
 				setLoading(false);
 				setZoom(1);
 				setPan({ x: 0, y: 0 });

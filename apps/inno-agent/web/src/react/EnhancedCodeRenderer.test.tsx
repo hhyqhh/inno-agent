@@ -69,4 +69,18 @@ describe("code block header actions", () => {
 		expect(block?.querySelector('[data-streamdown="code-block-header"] > span')?.textContent).toBe("output");
 		expect(block?.querySelector('[data-streamdown="code-block-copy-button"]')).not.toBeNull();
 	});
+
+	it("defers syntax highlighting until a streaming code fence closes", async () => {
+		const { code: codeHighlighter } = await import("@streamdown/code");
+		const highlightSpy = vi.spyOn(codeHighlighter, "highlight");
+		try {
+			const { rerender } = render(<MarkdownArtifact content={["```typescript", "const n = 1;"].join("\n")} streaming />);
+			expect(highlightSpy).not.toHaveBeenCalled();
+
+			rerender(<MarkdownArtifact content={["```typescript", "const n = 1;", "```"].join("\n")} streaming />);
+			await waitFor(() => expect(highlightSpy).toHaveBeenCalledTimes(1));
+		} finally {
+			highlightSpy.mockRestore();
+		}
+	});
 });

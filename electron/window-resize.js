@@ -9,9 +9,9 @@ export function getWindowResizeBounds(start, edge, delta, minimum, maximum) {
     ? Math.max(minimum[1], Math.min(maximum[1] || Infinity, start.height + (edge.includes("n") ? -delta.y : delta.y)))
     : start.height;
   return {
-    x: edge.includes("w") ? start.x + start.width - width : start.x,
-    y: edge.includes("n") ? start.y + start.height - height : start.y,
-    width,
-    height,
+    x: Math.round(edge.includes("w") ? start.x + start.width - width : start.x),
+    y: Math.round(edge.includes("n") ? start.y + start.height - height : start.y),
+    width: Math.round(width),
+    height: Math.round(height),
   };
 }

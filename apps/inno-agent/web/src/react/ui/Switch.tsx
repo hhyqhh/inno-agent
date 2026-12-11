@@ -20,13 +20,13 @@ export function Switch({ checked, onChange, disabled, "aria-label": ariaLabel, c
 			aria-label={ariaLabel}
 			disabled={disabled}
 			onClick={() => onChange(!checked)}
-			className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.97] ${
-				checked ? "bg-[var(--inno-accent)]" : "bg-[var(--inno-border-strong)]"
+			className={`relative inline-flex h-[22px] w-[40px] flex-shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-45 active:scale-[0.97] ${
+				checked ? "bg-[var(--inno-switch-on)]" : "bg-[var(--inno-switch-off)]"
 			} ${className}`}
 			style={{ transitionTimingFunction: "var(--inno-ease-out)", transitionDuration: "var(--inno-dur-ui)" }}
 		>
 			<span
-				className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[var(--inno-surface)] transition-transform ${checked ? "translate-x-[18px]" : "translate-x-1"}`}
+				className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)] transition-transform ${checked ? "translate-x-[20px]" : "translate-x-[2px]"}`}
 				style={{ transitionTimingFunction: "var(--inno-ease-out)", transitionDuration: "var(--inno-dur-ui)" }}
 			/>
 		</button>

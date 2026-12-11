@@ -1,15 +1,16 @@
-import { Component, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
-import type { DragDropManager } from "dnd-core";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import type { WorkspaceMode } from "../stores/app-store.js";
-import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
+import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { appStore } from "../stores/app-store.js";
+import { settingsStore } from "../stores/settings-store.js";
+import { sessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import type { WorkspaceTreeNode } from "../types/workspace.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
@@ -17,31 +18,25 @@ import {
 	IconButton,
 	Tooltip,
 	TabPanel,
+	WorkspacePanelSkeleton,
 	getTabTriggerId,
 } from "./ui/index.js";
-import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID } from "./WorkspacePreviewTabs.js";
+import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
+import { BtwDockedPanel } from "./BtwPanel.js";
+import { TerminalDockedPanel } from "./terminal/TerminalDrawer.js";
 import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 
 interface WorkspacePanelProps {
 	mode: WorkspaceMode;
-	width: number;
+	width?: number;
 	showFileTree?: boolean;
 	merged?: boolean;
 	showTerminalToggle?: boolean;
+	conversationVisible?: boolean;
 	onModeChange(mode: WorkspaceMode): void;
 	onWidthChange(width: number): void;
+	onResizingChange?(resizing: boolean): void;
 	onPreviewFile(width: number): void | Promise<void>;
-}
-
-/** Total file (leaf) count in the workspace tree, for the panel header. */
-function countTreeFiles(nodes: WorkspaceTreeNode[] | undefined): number {
-	if (!nodes) return 0;
-	let count = 0;
-	for (const node of nodes) {
-		if (node.type === "file") count += 1;
-		else count += countTreeFiles(node.children);
-	}
-	return count;
 }
 
 interface WorkspaceResizeStart {
@@ -51,10 +46,25 @@ interface WorkspaceResizeStart {
 }
 
 const RESIZE_FULLSCREEN_THRESHOLD = 24;
+// Editors stay mounted under inert containers when another tab is selected.
+const ACTIVE_PPTX_VIEWPORT = "[data-pptx-viewport]:not([inert] *)";
 
 function clampResizeWidth(width: number, mode: WorkspaceMode, maxWidth: number): number {
 	const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
 	return Math.max(minWidth, Math.min(Math.max(minWidth, maxWidth), Math.round(width)));
+}
+
+function getBrowserFullscreenWidth(panel: HTMLElement | null): number {
+	// Narrow session drawers overlay both panes and consume none of their width.
+	const layoutWidth = panel?.parentElement?.getBoundingClientRect().width || window.innerWidth;
+	const sidebarWidth = hasWorkbenchSidebar(window.innerWidth, false)
+		? getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth) : 0;
+	return layoutWidth - sidebarWidth;
+}
+
+function getMaximumSplitWidth(mode: WorkspaceMode, viewportWidth = window.innerWidth): number {
+	return getMaximumWorkspaceWidth(viewportWidth, appStore.sidebarCollapsed, mode,
+		hasWorkbenchSidebar(viewportWidth, Boolean(window.innoDesktop)), appStore.sidebarWidth);
 }
 
 function waitForWindowLayoutToSettle(): Promise<void> {
@@ -67,7 +77,13 @@ function waitForWindowLayoutToSettle(): Promise<void> {
 }
 
 class WorkspaceContentErrorBoundary extends Component<
-	{ resetKey: string; onRetry(): void; children: ReactNode },
+	{
+		resetKey: string;
+		onRetry(): void;
+		t: TFunction;
+		inline?: boolean;
+		children: ReactNode;
+	},
 	{ error: Error | null }
 > {
 	state: { error: Error | null } = { error: null };
@@ -89,14 +105,36 @@ class WorkspaceContentErrorBoundary extends Component<
 
 	render() {
 		if (this.state.error) {
+			const { t, inline } = this.props;
+			if (inline) {
+				return (
+					<div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-[var(--inno-danger)]">
+						<span className="truncate">{t("workspacePanel.loadFailed", "面板加载失败")}</span>
+						<Button
+							variant="ghost"
+							size="xs"
+							onClick={() => {
+								if (isDynamicImportError(this.state.error)) {
+									window.location.reload();
+									return;
+								}
+								this.setState({ error: null });
+								this.props.onRetry();
+							}}
+						>
+							{t("workspacePanel.retryPanel", "重试面板")}
+						</Button>
+					</div>
+				);
+			}
 			return (
 				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-					<div className="text-sm font-medium text-[var(--inno-text)]">Panel failed to load</div>
+					<div className="text-sm font-medium text-[var(--inno-text)]">{t("workspacePanel.loadFailed", "面板加载失败")}</div>
 					<div className="max-w-sm text-xs text-[var(--inno-text-muted)]">
-						Switch tabs or close and reopen the panel to try again.
+						{t("workspacePanel.loadFailedHint", "请切换标签页，或关闭后重新打开面板重试。")}
 					</div>
 					{this.state.error.message ? (
-						<div className="max-w-sm break-words text-[10px] text-[var(--inno-danger)]">
+						<div className="max-w-sm break-words text-xs text-[var(--inno-danger)]">
 							{this.state.error.message}
 						</div>
 					) : null}
@@ -116,7 +154,7 @@ class WorkspaceContentErrorBoundary extends Component<
 							this.props.onRetry();
 						}}
 					>
-						Retry panel
+						{t("workspacePanel.retryPanel", "重试面板")}
 					</Button>
 					<Button
 						variant="ghost"
@@ -124,7 +162,7 @@ class WorkspaceContentErrorBoundary extends Component<
 						className="underline underline-offset-2"
 						onClick={() => window.location.reload()}
 					>
-						Refresh page
+						{t("workspacePanel.refreshPage", "刷新页面")}
 					</Button>
 				</div>
 			);
@@ -135,36 +173,45 @@ class WorkspaceContentErrorBoundary extends Component<
 
 // Drag tooltip updates must not reconcile the file tree and office editor.
 // Their own store subscriptions still deliver content/selection changes.
-const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, dndManager, showFileTree }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; dndManager: DragDropManager; showFileTree: boolean }) {
+const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, showFileTree }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; showFileTree: boolean }) {
 	const Browser = useMemo(
 		() => lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser }))),
 		[retryKey],
 	);
 	return (
 		<Suspense fallback={<WorkspaceContentFallback />}>
-			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} dndManager={dndManager} />
+			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} />
 		</Suspense>
 	);
 });
 
 function WorkspaceContentFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-workspace-bg)] text-xs text-[var(--inno-text-muted)]">
-			Loading panel...
-		</div>
-	);
+	return <WorkspacePanelSkeleton />;
 }
 
-function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true }: WorkspacePanelProps) {
+function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onResizingChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true, conversationVisible = false }: WorkspacePanelProps) {
 	const { t } = useTranslation();
 	const dndManager = useDragDropManager();
+	const resolvedWidth = width ?? appStore.workspaceWidth;
 	const [isResizing, setIsResizing] = useState(false);
-	const [resizeDragWidth, setResizeDragWidth] = useState(width);
+	const [settledWidth, setSettledWidth] = useState<number | string | null>(null);
+	// CSS moves the strip during a splitter gesture, including native expansion
+	// after release. Disable its Motion projection for that whole interval:
+	// hiding transforms in CSS left old projection offsets ready to reappear.
+	useLayoutEffect(() => {
+		onResizingChange?.(isResizing);
+		return () => onResizingChange?.(false);
+	}, [isResizing, onResizingChange]);
 	const panelRef = useRef<HTMLElement | null>(null);
 	const layoutRef = useRef<HTMLElement | null>(null);
+	const resizeHandleRef = useRef<HTMLButtonElement | null>(null);
 	const resizePreviewRef = useRef<HTMLDivElement | null>(null);
-	const resizeBoundsRef = useRef({ top: 0, right: 0, bottom: 0, widthOffset: 0 });
+	const resizeTooltipTextRef = useRef<HTMLSpanElement | null>(null);
+	const resizeChromeRef = useRef<HTMLElement | null>(null);
+	const resizeBoundsRef = useRef({ top: 0, right: 0, bottom: 0, widthOffset: 0, layoutLeft: 0, hasPptx: false });
 	const [resizeFullscreenReady, setResizeFullscreenReady] = useState(false);
+	const resizeFullscreenReadyRef = useRef(false);
+	const resizeDragWidthRef = useRef(resolvedWidth);
 	const resizeRequestedWidthRef = useRef<number | null>(null);
 	const resizeStartRef = useRef<WorkspaceResizeStart | null>(null);
 	const resizePreviewWidthRef = useRef<number | null>(null);
@@ -175,25 +222,56 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 	const [hasOpenedWorkspace, setHasOpenedWorkspace] = useState(mode !== "collapsed");
 	const retryContent = useCallback(() => setContentRetryKey((key) => key + 1), []);
 
-	// CSS owns transient drag widths. Calling onWidthChange on every frame
-	// notified the whole App and synchronously persisted localStorage, on top
-	// of the office engine's resize work. Commit through the existing owner
-	// only on release; toolbar, panel and chat still follow the live CSS width.
+	const formatResizeLabel = useCallback((dragWidth: number, fullscreenReady: boolean) => {
+		if (fullscreenReady) return t("workspace.releaseToFullscreen");
+		const displayW = dragWidth - resizeBoundsRef.current.widthOffset;
+		const contentW = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, hasWorkbenchSidebar(window.innerWidth, Boolean(window.innoDesktop)), appStore.sidebarWidth));
+		return `${t("workspace.resize")} (${Math.min(100, Math.round(displayW / contentW * 100))}%)`;
+	}, [t]);
+	// Keep writeDragGeometry referentially stable so re-renders (e.g. fullscreen
+	// threshold toggle) never tear down the active drag effect and clear CSS vars.
+	const formatResizeLabelRef = useRef(formatResizeLabel);
+	formatResizeLabelRef.current = formatResizeLabel;
+
+	// CSS owns transient drag widths. Calling onWidthChange or setState on every
+	// frame re-rendered WorkspacePanel + Radix Tooltip at 60fps and janked PPT
+	// dragging. Update DOM geometry, aria-valuenow and tooltip text directly via
+	// refs during pointermove; commit through the owner only on release.
 	const writeDragGeometry = useCallback((nextDragWidth: number) => {
 		const layout = layoutRef.current;
 		if (!layout) return;
+		resizeDragWidthRef.current = nextDragWidth;
 		const displayWidth = nextDragWidth - resizeBoundsRef.current.widthOffset;
 		const edgeX = window.innerWidth - resizeBoundsRef.current.right - displayWidth;
-		// Read the root before invalidating its layout. Previously this read
-		// separated two geometry writes, forcing an extra layout before the
-		// controls' required post-position measurement below.
-		const layoutLeft = layout.getBoundingClientRect().left;
-		layout.style.setProperty("--inno-workspace-drag-width", `${nextDragWidth}px`);
-		layout.style.setProperty("--inno-workspace-live-width", `${resizeLiveWidthRef.current ?? nextDragWidth}px`);
-		layout.style.setProperty("--inno-workspace-drag-left", `${edgeX - layoutLeft}px`);
-		layout.toggleAttribute("data-workspace-resize-overlay", resizePreviewWidthRef.current !== null);
+		const deferred = resizePreviewWidthRef.current !== null;
+		// The root origin is stable within a gesture (refreshed on window resize).
+		// Only the visible deferred plate needs fresh layout measurements. Keep
+		// that root read before writes to avoid an extra forced layout there too.
+		const layoutLeft = deferred ? layout.getBoundingClientRect().left : resizeBoundsRef.current.layoutLeft;
+		const chrome = resizeChromeRef.current ?? layout;
+		// Safe-area moves always drive the live layout width directly, including
+		// PPT (whose inner viewport stays pinned via settledWidth to avoid
+		// per-frame SVG/iframe reflows).
+		const liveWidth = resizeLiveWidthRef.current ?? nextDragWidth;
+		// Only the toolbar consumes the changing drag coordinates. Writing
+		// them on the layout root invalidated styles in the SVG and chat trees.
+		chrome.style.setProperty("--inno-workspace-drag-width", `${nextDragWidth}px`);
+		chrome.style.setProperty("--inno-workspace-drag-left", `${edgeX - layoutLeft}px`);
+		layout.style.setProperty("--inno-workspace-live-width", `${liveWidth}px`);
+		// Enable drag selectors only after every coordinate exists. The same
+		// owner removes the selectors before deleting their variables below.
+		document.body.classList.add("workspace-resizing");
+		layout.toggleAttribute("data-workspace-resize-overlay", deferred);
 		const preview = resizePreviewRef.current;
 		if (preview) preview.style.width = `${displayWidth}px`;
+		resizeHandleRef.current?.setAttribute("aria-valuenow", String(nextDragWidth));
+		const nextLabel = formatResizeLabelRef.current(nextDragWidth, resizeFullscreenReadyRef.current);
+		if (resizeTooltipTextRef.current && resizeTooltipTextRef.current.textContent !== nextLabel) {
+			resizeTooltipTextRef.current.textContent = nextLabel;
+		}
+		// During ordinary live resizing the plate is hidden. Measuring it here
+		// used to force a document layout immediately after every width write.
+		if (!deferred) return;
 		// Measure the controls without changing the tab track's layout. Padding
 		// the track to paint a plate both covered its earlier siblings and let
 		// long tab lists run into the fixed window buttons (the narrow case).
@@ -209,42 +287,79 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			const newTab = track?.querySelector<HTMLElement>(".inno-workspace-tabs > button");
 			const trackRight = track?.getBoundingClientRect().right ?? edgeX + 11;
 			const clusterRight = Math.min(newTab?.getBoundingClientRect().right ?? trackRight, trackRight) + 4;
-			layout.style.setProperty("--inno-drag-plate-left", `${clusterLeft - layoutLeft}px`);
-			layout.style.setProperty("--inno-drag-plate-width", `${Math.max(0, clusterRight - clusterLeft)}px`);
+			chrome.style.setProperty("--inno-drag-plate-left", `${clusterLeft - layoutLeft}px`);
+			chrome.style.setProperty("--inno-drag-plate-width", `${Math.max(0, clusterRight - clusterLeft)}px`);
 		}
 	}, []);
 
 	const clearDragGeometry = useCallback(() => {
+		// React batches the end state, so passive-effect cleanup can run later.
+		// Deleting drag-left while .workspace-resizing still matched made left
+		// invalid (auto): the right-anchored tab strip flashed at the far right.
+		document.body.classList.remove("workspace-resizing");
+		resizeBoundsRef.current.hasPptx = false;
 		const layout = layoutRef.current;
-		if (!layout) return;
-		layout.removeAttribute("data-workspace-resize-overlay");
-		layout.style.removeProperty("--inno-workspace-drag-width");
-		layout.style.removeProperty("--inno-workspace-live-width");
-		layout.style.removeProperty("--inno-workspace-drag-left");
-		layout.style.removeProperty("--inno-drag-plate-left");
-		layout.style.removeProperty("--inno-drag-plate-width");
+		const chrome = resizeChromeRef.current ?? layout;
+		layout?.removeAttribute("data-workspace-resize-overlay");
+		layout?.style.removeProperty("--inno-workspace-live-width");
+		chrome?.style.removeProperty("--inno-workspace-drag-width");
+		chrome?.style.removeProperty("--inno-workspace-drag-left");
+		chrome?.style.removeProperty("--inno-drag-plate-left");
+		chrome?.style.removeProperty("--inno-drag-plate-width");
 	}, []);
 
-	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
-	const fileCount = useStoreSnapshot(workspaceStore, () => countTreeFiles(workspaceStore.tree?.children));
+	const terminalOpen = useStoreSnapshot(
+		terminalStore,
+		() => terminalStore.drawerOpen || (workspaceStore.activeSurface === "terminal" && terminalStore.dockedTabs.length > 0),
+		!merged,
+	);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
-	const workspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
-	const conversationActive = merged && mode === "full" && activeSurface === "conversation";
+	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
+	const hasOpenConversation = useStoreSnapshot(
+		sessionsStore,
+		() => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView,
+	);
+	// Match SessionSidebar/DesktopWorkbench: never mark the workspace panel
+	// inert when there is no active conversation (e.g. welcome view).
+	const conversationActive = merged && mode === "full" && activeSurface === "conversation" && hasOpenConversation;
+	const errorBoundaryResetKey = `${activeSurface}:${activeWorkspaceId ?? ""}:${activePreview ?? ""}:${contentRetryKey}`;
+
+	const commitWorkspaceWidth = useCallback((nextWidth: number, fullscreen = false, animatePptxLanding = false) => {
+		const panel = panelRef.current;
+		flushSync(() => {
+			if (!fullscreen && animatePptxLanding && panel
+				&& !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+				// Keep the PPT canvas pinned while the panel slides into its
+				// post-expansion width so PPTist resizes once on landing.
+				const inset = panel.clientLeft + (merged ? 3 : 0);
+				setSettledWidth(`max(${panel.clientWidth}px, calc(var(--workspace-w) - ${inset}px))`);
+			} else if (!fullscreen) {
+				// Direct safe-area release: the panel is already at nextWidth,
+				// so release any drag-time PPT pin immediately to adapt once.
+				setSettledWidth(null);
+			}
+			onWidthChange(nextWidth);
+			if (fullscreen) onModeChange("full");
+		});
+	}, [merged, onModeChange, onWidthChange]);
 
 	const commitResize = useCallback(async (nextWidth: number) => {
 		const generation = ++resizeCommitGenerationRef.current;
+		const hasPptx = resizeBoundsRef.current.hasPptx;
 		try {
 			// Growing right cancelled the panel's leftward move. Keep the native
 			// right edge anchored so the released preview is also the body landing.
 			await ensureWindowForPanel("right", nextWidth, mode, { preserveRightEdge: true });
 			// Native expansion may emit a second resize/fit event. Keep the preview
-			// visible throughout, then commit the real DOM before removing it;
-			// clearing on pointerup previously exposed the old body for these frames.
+			// visible throughout, then remove .workspace-resizing right before
+			// committing the target width so CSS width transitions are not
+			// suppressed by `.workspace-resizing { transition: none }`.
 			await waitForWindowLayoutToSettle();
 			if (generation !== resizeCommitGenerationRef.current) return;
-			writeDragGeometry(nextWidth);
-			flushSync(() => onWidthChange(nextWidth));
+			const liveWidth = resizeLiveWidthRef.current;
+			clearDragGeometry();
+			commitWorkspaceWidth(nextWidth, false, hasPptx && liveWidth !== nextWidth);
 		} finally {
 			if (generation === resizeCommitGenerationRef.current) {
 				resizePreviewWidthRef.current = null;
@@ -253,7 +368,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 				setIsResizing(false);
 			}
 		}
-	}, [clearDragGeometry, mode, onWidthChange, writeDragGeometry]);
+	}, [clearDragGeometry, commitWorkspaceWidth, mode]);
 
 	// A pending native resize must not commit into a closed/replaced panel.
 	useEffect(() => {
@@ -288,11 +403,15 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			// so crossing the split-view limit only enters fullscreen on release.
 			const requestedWidth = start.width + start.clientX - clientX;
 			resizeRequestedWidthRef.current = requestedWidth;
-			setResizeFullscreenReady(requestedWidth >= maxWidth + RESIZE_FULLSCREEN_THRESHOLD);
+			const nextFullscreenReady = requestedWidth >= maxWidth + RESIZE_FULLSCREEN_THRESHOLD;
+			if (resizeFullscreenReadyRef.current !== nextFullscreenReady) {
+				resizeFullscreenReadyRef.current = nextFullscreenReady;
+				setResizeFullscreenReady(nextFullscreenReady);
+			}
 			const nextWidth = clampResizeWidth(requestedWidth, mode, maxWidth);
 			const directMaxWidth = Math.max(
 				start.width,
-				getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth),
+				getMaximumSplitWidth(mode),
 			);
 			const deferred = nextWidth > directMaxWidth;
 			if (deferred) {
@@ -306,7 +425,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 				resizeLiveWidthRef.current = nextWidth;
 			}
 			writeDragGeometry(nextWidth);
-			setResizeDragWidth(nextWidth);
 		};
 		const handlePointerMove = (event: PointerEvent) => {
 			const start = resizeStartRef.current;
@@ -326,19 +444,24 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			resizeStartRef.current = null;
 			resizeRequestedWidthRef.current = null;
 			resizeMaxWidthRef.current = WORKSPACE_MAX_WIDTH;
+			resizeFullscreenReadyRef.current = false;
 			setResizeFullscreenReady(false);
 			if (!fullscreen && deferredWidth !== null) {
 				// The gesture ended, but its geometry stays until commitResize has
 				// handed it to the real panel. Further pointer moves are ignored.
 				void commitResize(deferredWidth);
 			} else {
-				if (commit) flushSync(() => {
-					onWidthChange(nextWidth);
-					if (fullscreen) onModeChange("full");
-				});
+				// Clear .workspace-resizing (which sets transition: none) BEFORE
+				// committing the final width so any post-release transition is not
+				// swallowed.
 				resizePreviewWidthRef.current = null;
 				resizeLiveWidthRef.current = null;
 				clearDragGeometry();
+				if (commit) {
+					commitWorkspaceWidth(nextWidth, fullscreen, false);
+				} else {
+					setSettledWidth(null);
+				}
 				setIsResizing(false);
 			}
 		};
@@ -352,52 +475,57 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			if (resizeStartRef.current?.pointerId !== event.pointerId) return;
 			finishResize(false);
 		};
+		const handleLostPointerCapture = (event: PointerEvent) => {
+			// Chromium can drop capture with the button still pressed. The host
+			// continues to receive the gesture while iframe hit testing is off.
+			if (resizeBoundsRef.current.hasPptx && event.buttons === 0) handlePointerCancel(event);
+		};
 		const handleWindowBlur = () => finishResize(false);
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") finishResize(false);
 		};
 		const handleWindowResize = () => {
+			resizeBoundsRef.current.layoutLeft = layoutRef.current?.getBoundingClientRect().left ?? 0;
 			// Left expansion moves the window origin. Recompute local coordinates
 			// so toolbar, preview and the stationary screen-space right edge agree.
 			if (!resizeStartRef.current && resizePreviewWidthRef.current !== null) {
 				const targetWidth = resizePreviewWidthRef.current;
 				// Let the body catch up as native space becomes available rather
 				// than leaving it frozen until the entire expansion has finished.
-				resizeLiveWidthRef.current = Math.min(targetWidth, getMaximumWorkspaceWidth(
-					window.innerWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth,
-				));
+				resizeLiveWidthRef.current = Math.min(targetWidth, getMaximumSplitWidth(mode));
 				writeDragGeometry(targetWidth);
 			}
 		};
 
-		document.body.classList.add("workspace-resizing");
 		window.addEventListener("pointermove", handlePointerMove);
 		window.addEventListener("pointerup", handlePointerUp);
 		window.addEventListener("pointercancel", handlePointerCancel);
+		window.addEventListener("lostpointercapture", handleLostPointerCapture);
 		window.addEventListener("blur", handleWindowBlur);
 		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("resize", handleWindowResize);
 		return () => {
 			cancelPendingMove();
-			document.body.classList.remove("workspace-resizing");
 			// Unmounting mid-drag must not strand the vars on the layout root;
 			// regular endings already cleared them in finishResize.
 			clearDragGeometry();
 			window.removeEventListener("pointermove", handlePointerMove);
 			window.removeEventListener("pointerup", handlePointerUp);
 			window.removeEventListener("pointercancel", handlePointerCancel);
+			window.removeEventListener("lostpointercapture", handleLostPointerCapture);
 			window.removeEventListener("blur", handleWindowBlur);
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("resize", handleWindowResize);
 		};
-	}, [clearDragGeometry, commitResize, isResizing, mode, onModeChange, onWidthChange, writeDragGeometry]);
+	}, [clearDragGeometry, commitResize, commitWorkspaceWidth, isResizing, mode, writeDragGeometry]);
 
 	// Keep the workspace browser mounted after its first open. Collapsing the
 	// panel should hide it, not restart its tree/preview lifecycle on reopen.
+	// Do not auto-open a start page here: start pages are only opened when the
+	// user explicitly opens an empty workspace or clicks "+".
 	useEffect(() => {
 		if (mode !== "collapsed") setHasOpenedWorkspace(true);
-		if (mode !== "collapsed" && !showFileTree && !workspaceStore.previewTabs.length && !workspaceStore.streamingPreview) workspaceStore.openStartPage();
-	}, [mode, showFileTree, workspaceId]);
+	}, [mode]);
 
 	const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
 		if (event.button !== 0 || resizeStartRef.current) return;
@@ -405,19 +533,38 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 		// Invalidate a previous asynchronous commit if the user starts another
 		// resize before a host-window expansion has finished.
 		resizeCommitGenerationRef.current += 1;
-		const layoutMaxWidth = getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth);
-		const liveWidth = resizeLiveWidthRef.current ?? width;
+		const panel = panelRef.current;
+		const bounds = panel?.getBoundingClientRect();
+		const hasPptx = Boolean(panel?.querySelector(ACTIVE_PPTX_VIEWPORT));
+		const animatingPptx = hasPptx && settledWidth !== null && Boolean(bounds?.width);
+		// A second drag grabs the visible edge while the previous release is
+		// still animating. Starting at the saved target would jump on press.
+		const renderedWidth = animatingPptx && bounds ? bounds.width + (merged ? 3 : 0) : (width ?? appStore.workspaceWidth);
+		const layoutMaxWidth = getMaximumSplitWidth(mode);
+		const liveWidth = resizeLiveWidthRef.current ?? renderedWidth;
 		const startWidth = clampResizeWidth(liveWidth, mode, Math.max(liveWidth, layoutMaxWidth));
 		resizeMaxWidthRef.current = Math.max(startWidth, layoutMaxWidth);
-		const bounds = panelRef.current?.getBoundingClientRect();
+		layoutRef.current = panel?.closest<HTMLElement>(".app-layout") ?? null;
+		resizeChromeRef.current = layoutRef.current?.querySelector<HTMLElement>(":scope > .inno-window-chrome") ?? null;
 		resizeBoundsRef.current = {
 			top: bounds?.top ?? 0,
 			right: bounds?.width ? window.innerWidth - bounds.right : 0,
 			bottom: bounds?.height ? window.innerHeight - bounds.bottom : 0,
 			widthOffset: bounds?.width ? startWidth - bounds.width : 0,
+			layoutLeft: layoutRef.current?.getBoundingClientRect().left ?? 0,
+			hasPptx,
 		};
-		layoutRef.current = panelRef.current?.closest<HTMLElement>(".app-layout") ?? null;
-		setResizeDragWidth(startWidth);
+		// Pin PPT's inner content width during the drag so the outer shell and
+		// chat column resize live at 60fps while the PPT SVG/iframe avoids
+		// per-frame reflows and re-rasterization.
+		if (hasPptx) {
+			const inset = (panel?.clientLeft ?? 0) + (merged ? 3 : 0);
+			const pinnedPx = panel?.clientWidth && panel.clientWidth > 0
+				? panel.clientWidth
+				: Math.max(1, startWidth - inset);
+			setSettledWidth(pinnedPx);
+		}
+		resizeDragWidthRef.current = startWidth;
 		resizeStartRef.current = {
 			pointerId: event.pointerId,
 			clientX: event.clientX,
@@ -426,6 +573,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 		resizePreviewWidthRef.current = null;
 		resizeLiveWidthRef.current = startWidth;
 		resizeRequestedWidthRef.current = null;
+		resizeFullscreenReadyRef.current = false;
 		writeDragGeometry(startWidth);
 		setResizeFullscreenReady(false);
 		setIsResizing(true);
@@ -436,7 +584,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 		// A splitter release anchors the native right edge. Only left-side room
 		// is usable; counting right-side room offered a preview the body could
 		// never reach without jumping back when the window grew to the right.
-		const getWindowWidthCapacity = window.innoDesktop?.getWindowWidthCapacity;
+		// When narrowWindowPanelMode is "direct", automatic native expansion is
+		// disabled (see window-expansion.ts), so skip capacity lookup and keep
+		// the drag capped at the current window's split limit.
+		const allowsWindowExpansion = settingsStore.settings?.ui?.narrowWindowPanelMode !== "direct";
+		const getWindowWidthCapacity = allowsWindowExpansion ? window.innoDesktop?.getWindowWidthCapacity : undefined;
 		if (getWindowWidthCapacity) {
 			void getWindowWidthCapacity("left").catch(() => 0).then((leftCapacity) => {
 				const active = resizeStartRef.current;
@@ -447,15 +599,19 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 					WORKSPACE_MAX_WIDTH,
 					Math.max(
 						resizeMaxWidthRef.current,
-						getMaximumWorkspaceWidth(expandedViewportWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth),
+						getMaximumSplitWidth(mode, expandedViewportWidth),
 					),
 				);
 				const maxWidth = resizeMaxWidthRef.current;
-				setResizeFullscreenReady(resizeRequestedWidthRef.current !== null
-					&& resizeRequestedWidthRef.current >= maxWidth + RESIZE_FULLSCREEN_THRESHOLD);
+				const nextFullscreenReady = resizeRequestedWidthRef.current !== null
+					&& resizeRequestedWidthRef.current >= maxWidth + RESIZE_FULLSCREEN_THRESHOLD;
+				if (resizeFullscreenReadyRef.current !== nextFullscreenReady) {
+					resizeFullscreenReadyRef.current = nextFullscreenReady;
+					setResizeFullscreenReady(nextFullscreenReady);
+				}
 			});
 		}
-	}, [mode, width, writeDragGeometry]);
+	}, [merged, mode, settledWidth, width, writeDragGeometry]);
 
 	const collapsed = mode === "collapsed";
 	// The document engine (WordEditor stays mounted through collapse) relayouts
@@ -466,16 +622,18 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 	// releasing the pin at the settled width changes nothing. Render-phase state
 	// so the pin lands in the same commit as the mode flip — the engine's first
 	// laid-out frame must never be width 0.
-	const [settledWidth, setSettledWidth] = useState<number | null>(null);
 	const previousModeRef = useRef(mode);
 	if (previousModeRef.current !== mode) {
-		const wasCollapsed = previousModeRef.current === "collapsed";
+		const previousMode = previousModeRef.current;
 		previousModeRef.current = mode;
-		if (wasCollapsed && !collapsed) {
+		const panel = panelRef.current;
+		if (previousMode === "collapsed") {
 			const inset = merged && mode !== "full" ? 3 : 0;
 			if (mode === "full") {
-				setSettledWidth(typeof window === "undefined" ? null
-					: Math.max(0, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, merged, appStore.sidebarWidth) - inset));
+				const openWidth = merged
+					? window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth)
+					: getBrowserFullscreenWidth(panel) - (panel?.clientLeft ?? 0);
+				setSettledWidth(openWidth > 0 ? openWidth : null);
 			} else {
 				setSettledWidth(Math.max(0, getEffectiveWorkspaceWidth(appStore.workspaceWidth, mode) - inset));
 			}
@@ -485,18 +643,32 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			// a black edge plus a burst of work. Keep its last positive viewport
 			// while the owner clips/hides it, including rapid close/open reversals.
 			const currentWidth = panelRef.current?.querySelector<HTMLElement>(".inno-ui-tab-panel")?.getBoundingClientRect().width;
-			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, width - (merged ? 3 : 0)));
+			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, resolvedWidth - (merged ? 3 : 0)));
+		} else if (mode === "full" || previousMode === "full") {
+			if (panel?.querySelector(ACTIVE_PPTX_VIEWPORT) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+				// PPTist resizes its canvas for each iframe width change. Keep the
+				// fullscreen content width while the workbench clips the moving panel.
+				const fullWidth = (merged ? panel?.parentElement?.getBoundingClientRect().width ?? 0
+					: getBrowserFullscreenWidth(panel)) - (panel?.clientLeft ?? 0);
+				setSettledWidth(fullWidth > 0 ? fullWidth : null);
+			}
 		}
 	}
 	useEffect(() => {
-		if (settledWidth === null || collapsed) return;
+		// Keep the drag-time PPT pin active until the gesture finishes.
+		if (settledWidth === null || mode === "collapsed" || isResizing) return;
 		const panel = panelRef.current;
 		const onEnd = (event: TransitionEvent) => {
-			if (event.target === panel && event.propertyName === "width") {
-				panel?.removeEventListener("transitionend", onEnd);
-				window.clearTimeout(fallback);
-				setSettledWidth(null);
+			if (!panel || event.target !== panel || event.propertyName !== "width") return;
+			if (!merged) {
+				// A quick maximize/restore can deliver the old width event after
+				// the new slide starts. Keep the canvas pinned until its new edge lands.
+				const targetWidth = mode === "full" ? getBrowserFullscreenWidth(panel) : getEffectiveWorkspaceWidth(width ?? appStore.workspaceWidth, mode);
+				if (Math.abs(panel.getBoundingClientRect().width - targetWidth) > 1) return;
 			}
+			panel.removeEventListener("transitionend", onEnd);
+			window.clearTimeout(fallback);
+			setSettledWidth(null);
 		};
 		// Fallback for contexts without a running width transition (reduced
 		// motion, an interrupted slide): never strand the pinned width.
@@ -509,12 +681,10 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			panel?.removeEventListener("transitionend", onEnd);
 			window.clearTimeout(fallback);
 		};
-	}, [settledWidth, collapsed]);
+	}, [settledWidth, mode, isResizing, merged, width]);
 	const shouldMountContent = hasOpenedWorkspace || !collapsed;
-	const displayWidth = isResizing ? resizeDragWidth - resizeBoundsRef.current.widthOffset : width;
-	const contentWidth = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, Boolean(window.innoDesktop), appStore.sidebarWidth));
-	const resizeLabel = resizeFullscreenReady ? t("workspace.releaseToFullscreen")
-		: `${t("workspace.resize")} (${Math.min(100, Math.round(displayWidth / contentWidth * 100))}%)`;
+	const displayWidth = isResizing ? resizeDragWidthRef.current - resizeBoundsRef.current.widthOffset : resolvedWidth;
+	const resizeLabel = formatResizeLabel(isResizing ? resizeDragWidthRef.current : resolvedWidth, resizeFullscreenReady);
 	// Align hover and drag hints to the content's top edge. The hover hit target
 	// extends 3px beyond the drag anchor, so its right-side gap is 3px smaller.
 
@@ -527,7 +697,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 				// frame; this style prop only seeds the first paint after mount.
 				style={{ width: displayWidth, top: resizeBoundsRef.current.top, right: resizeBoundsRef.current.right, bottom: resizeBoundsRef.current.bottom }}
 			>
-				<Tooltip label={resizeLabel} open side="right" align="start" contentClassName="workspace-resize-tooltip">
+				<Tooltip label={<span ref={resizeTooltipTextRef}>{resizeLabel}</span>} open side="right" align="start" contentClassName="workspace-resize-tooltip">
 					<span className="workspace-resize-tooltip-anchor" />
 				</Tooltip>
 			</div>, document.body,
@@ -539,46 +709,69 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 		}
 	}, [dndManager]);
 
+	const animateWidth = settledWidth !== null && !collapsed && !isResizing;
+	// Sync the PPT instant-width flag onto .app-layout only when the active
+	// tab, panel mode, or width-animation state changes, replacing a root :has()
+	// selector that previously re-evaluated on every chat keystroke and stream chunk.
+	useLayoutEffect(() => {
+		const panel = panelRef.current;
+		const layout = panel?.closest<HTMLElement>(".app-layout");
+		if (!layout) return;
+		const isSplit = mode === "half" || mode === "quarter";
+		const instant = isSplit && !animateWidth && Boolean(panel?.querySelector(ACTIVE_PPTX_VIEWPORT));
+		layout.toggleAttribute("data-pptx-instant-width", instant);
+		return () => {
+			layout.removeAttribute("data-pptx-instant-width");
+		};
+	}, [activePreview, animateWidth, mode]);
+
 	return (
-		<aside ref={panelRef} id="workspace-preview" aria-hidden={collapsed || conversationActive || undefined} inert={collapsed || conversationActive || undefined} className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${isResizing ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>
+		<aside ref={panelRef} id="workspace-preview" data-state={collapsed ? "closed" : "open"} data-animate-width={animateWidth ? "" : undefined} aria-hidden={collapsed || conversationActive || undefined} inert={collapsed || conversationActive || undefined} className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${isResizing ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>
 			{resizePreviewPortal}
 			{mode === "half" || mode === "quarter" ? (
 				<Tooltip label={resizeLabel} side="right" align="start" sideOffset={3} contentClassName="workspace-resize-tooltip" open={isResizing ? false : undefined}>
 					<button
+						ref={resizeHandleRef}
 						className="workspace-resize-handle"
 						role="separator"
 						aria-orientation="vertical"
-						aria-valuenow={isResizing ? resizeDragWidth : width}
+						aria-valuenow={isResizing ? resizeDragWidthRef.current : resolvedWidth}
 						aria-valuemin={mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH}
-						aria-valuemax={getMaximumWorkspaceWidth(typeof window === "undefined" ? 1440 : window.innerWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth)}
+						aria-valuemax={getMaximumSplitWidth(mode)}
 						aria-label={t("workspace.resize") ?? ""}
 						onPointerDown={startResize}
 						onKeyDown={(event) => {
 							const step = event.shiftKey ? 32 : 8;
 							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 							event.preventDefault();
-							onWidthChange(clampResizeWidth(width + (event.key === "ArrowLeft" ? step : -step), mode, getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode, Boolean(window.innoDesktop), appStore.sidebarWidth)));
+							const currentWidth = width ?? appStore.workspaceWidth;
+							onWidthChange(clampResizeWidth(currentWidth + (event.key === "ArrowLeft" ? step : -step), mode, getMaximumSplitWidth(mode)));
 						}}
 					/>
 				</Tooltip>
 			) : null}
 
-			{/* Panel header — mirrors the design mockup's artifact-panel head:
-			    title + file count on the left, chrome actions on the right. */}
 			{!merged ? <div hidden={collapsed} className="inno-workspace-header inno-workspace-panel-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-bg)] px-3.5">
-				<div className="min-w-0 flex items-baseline gap-1.5">
-					<span className="whitespace-nowrap text-[14.5px] font-semibold text-[var(--inno-text)]">{t("workspace.panelTitle")}</span>
-					<span className="whitespace-nowrap text-[11.5px] text-[var(--inno-text-subtle)]">{t("workspace.fileCount", { count: fileCount })}</span>
-				</div>
+				<WorkspaceContentErrorBoundary resetKey={`tabs:${errorBoundaryResetKey}`} onRetry={retryContent} t={t} inline>
+					<WorkspacePreviewTabs resizing={isResizing} />
+				</WorkspaceContentErrorBoundary>
 				<div className="inno-workspace-header-actions">
-					{showTerminalToggle ? (
+					{showTerminalToggle && (mode !== "full" || conversationVisible) ? (
 						<IconButton
 							size="sm"
 							className={`inno-workspace-header-button ${terminalOpen ? "is-active" : ""}`}
 							title={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-label={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-pressed={terminalOpen}
-							onClick={() => terminalStore.setOpen(!terminalOpen)}
+							onClick={() => {
+								if (mode === "collapsed") {
+									if (terminalStore.drawerOpen) terminalStore.setOpen(false);
+									else terminalStore.openInDrawer();
+								} else {
+									terminalStore.openInWorkspace();
+									workspaceStore.setActiveSurface("terminal");
+								}
+							}}
 						>
 							<TerminalIcon size={15} strokeWidth={1.8} />
 						</IconButton>
@@ -598,16 +791,24 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 
 			<TabPanel
 				id={`${WORKSPACE_PREVIEW_TABS_ID}-panel`}
-				labelledBy={merged && activePreview ? getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, activePreview) : undefined}
+				labelledBy={activePreview ? getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, activePreview) : undefined}
 				aria-label={activePreview ? undefined : t("files.previewTabs")}
-				className={`flex-1 min-h-0 overflow-hidden bg-[var(--inno-workspace-bg)] ${collapsed ? "invisible" : ""}`}
+				aria-hidden={conversationVisible || undefined}
+				inert={conversationVisible || undefined}
+				className="flex-1 min-h-0 overflow-hidden bg-[var(--inno-workspace-bg)]"
 				style={settledWidth !== null ? { width: settledWidth } : undefined}
 			>
 				{shouldMountContent ? (
-					<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent}>
-						<Suspense fallback={<WorkspaceContentFallback />}>
-							<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
-						</Suspense>
+					<WorkspaceContentErrorBoundary resetKey={errorBoundaryResetKey} onRetry={retryContent} t={t}>
+						{activeSurface === "btw" ? (
+							<BtwDockedPanel />
+						) : activeSurface === "terminal" ? (
+							<TerminalDockedPanel />
+						) : (
+							<Suspense fallback={<WorkspaceContentFallback />}>
+								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} showFileTree={showFileTree} />
+							</Suspense>
+						)}
 					</WorkspaceContentErrorBoundary>
 				) : null}
 			</TabPanel>
@@ -620,6 +821,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
  * Keeping the manager above both the workspace panel and workbench prevents a
  * page transition from briefly registering two HTML5 backends on document.
  */
-export function WorkspacePanel(props: WorkspacePanelProps) {
+export const WorkspacePanel = memo(function WorkspacePanel(props: WorkspacePanelProps) {
 	return <WorkspacePanelContent {...props} />;
-}
+});

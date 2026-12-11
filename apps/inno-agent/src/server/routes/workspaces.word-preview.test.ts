@@ -44,6 +44,18 @@ describe("workspace Word previews", () => {
 		});
 	});
 
+	it("exposes pdfPreviewUrl for pptx alongside legacy pptx-preview", async () => {
+		await writeFile(join(root, "deck.pptx"), "test");
+		const res = await get("/api/workspace/file?workspaceId=workspace-a&path=deck.pptx");
+		expect(res.status).toBe(200);
+		expect(JSON.parse(res.body as string)).toMatchObject({
+			kind: "office",
+			format: "pptx",
+			previewUrl: "/api/workspace/pptx-preview?workspaceId=workspace-a&path=deck.pptx",
+			pdfPreviewUrl: "/api/workspace/word-preview?workspaceId=workspace-a&path=deck.pptx",
+		});
+	});
+
 	it("returns a versioned direct PDF URL after conversion is ready", async () => {
 		vi.mocked(getWordPdfPreview).mockResolvedValue({ path: "/cache/pdf", size: 123, etag: '"abc123"' });
 		const res = await get("/api/workspace/word-preview?workspaceId=workspace-a&path=report.docx&metadata=1");

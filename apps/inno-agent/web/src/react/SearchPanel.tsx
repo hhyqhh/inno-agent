@@ -179,7 +179,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 		}
 		if (event.key === "Enter" && orderedResults[activeIndex]) {
 			event.preventDefault();
-			void onNavigate(orderedResults[activeIndex]);
+			void onNavigate(orderedResults[activeIndex].category === "conversation" ? { ...orderedResults[activeIndex], query: query.trim() } : orderedResults[activeIndex]);
 		}
 	};
 
@@ -196,6 +196,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 					<Search size={16} aria-hidden="true" />
 					<Input
 						ref={inputRef}
+						data-autofocus
 						variant="bare"
 						className="flex-1 text-sm"
 						role="combobox"
@@ -264,7 +265,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 									data-active={active && keyboardActive}
 									data-highlighted={active && keyboardActive ? "" : undefined}
 									onPointerMove={() => setKeyboardActive(false)}
-									onClick={() => void onNavigate(result)}
+									onClick={() => void onNavigate(result.category === "conversation" ? { ...result, query: query.trim() } : result)}
 								>
 									<span className="inno-search-result-icon" aria-hidden="true">{resultIcon(result.category)}</span>
 									<span className="inno-search-result-copy">

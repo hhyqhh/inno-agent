@@ -12,21 +12,41 @@
 # apps/inno-agent/src/office/engine-locator.ts).
 #
 # Usage:
-#   scripts/prepare-libreoffice.sh [--keep-locales] [--version <lo-version>]
+#   scripts/prepare-libreoffice.sh [--keep-locales] [--version <lo-version>] [--require-sha256]
 #
 # Env:
-#   LO_SHA256   optional expected SHA-256 of the DMG; verified when set.
+#   LO_SHA256          optional expected SHA-256 of the DMG; required when --require-sha256 or LO_REQUIRE_SHA256=1.
+#   LO_REQUIRE_SHA256  set to 1 to fail closed if LO_SHA256 is unset.
+#   NOTO_CJK_REF       git ref/commit for googlefonts/noto-cjk (default: main).
+#   NOTO_{SANS,SERIF}_{REGULAR,BOLD}_SHA256  optional SHA-256 checksums for fetched OTF fonts.
 set -euo pipefail
 
 LO_VERSION="26.8.3"
 KEEP_LOCALES=0
+REQUIRE_SHA256="${LO_REQUIRE_SHA256:-0}"
+NOTO_CJK_REF="${NOTO_CJK_REF:-main}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --keep-locales) KEEP_LOCALES=1; shift ;;
-    --version) LO_VERSION="$2"; shift 2 ;;
+    --require-sha256) REQUIRE_SHA256=1; shift ;;
+    --version)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "--version requires a value" >&2; exit 2; }
+      LO_VERSION="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+verify_sha256() {
+  local expected="$1" file="$2" label="$3"
+  if [[ -n "$expected" ]]; then
+    echo "${expected}  ${file}" | shasum -a 256 -c -
+  elif [[ "$REQUIRE_SHA256" == "1" ]]; then
+    echo "missing required SHA-256 checksum for ${label}" >&2
+    exit 1
+  else
+    echo "warning: skipping SHA-256 verification for ${label} (checksum env var unset)" >&2
+  fi
+}
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_DIR="$REPO_ROOT/vendor/libreoffice/darwin-arm64"
@@ -39,14 +59,13 @@ TMP_DIR="$(mktemp -d)"
 trap 'hdiutil detach "$TMP_DIR/mnt" -quiet 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
 
 echo "downloading $URL"
-curl -fL --retry 3 -o "$TMP_DIR/$DMG" "$URL"
+curl --proto '=https' --tlsv1.2 -fL --retry 3 -o "$TMP_DIR/$DMG" "$URL"
 
-if [[ -n "${LO_SHA256:-}" ]]; then
-  echo "$LO_SHA256  $TMP_DIR/$DMG" | shasum -a 256 -c -
-fi
+verify_sha256 "${LO_SHA256:-}" "$TMP_DIR/$DMG" "$DMG"
 
 mkdir -p "$TMP_DIR/mnt" "$DEST_DIR"
 hdiutil attach -readonly -nobrowse -mountpoint "$TMP_DIR/mnt" "$TMP_DIR/$DMG"
+[[ -d "$TMP_DIR/mnt/LibreOffice.app" ]] || { echo "LibreOffice.app missing from mounted DMG" >&2; exit 1; }
 cp -R "$TMP_DIR/mnt/LibreOffice.app" "$DEST_DIR/LibreOffice.app"
 hdiutil detach "$TMP_DIR/mnt" -quiet
 
@@ -81,16 +100,26 @@ fi
 FONTS_DIR="$DEST_DIR/LibreOffice.app/Contents/Resources/fonts/truetype"
 mkdir -p "$FONTS_DIR"
 for family in Sans Serif; do
+  family_upper="$(echo "$family" | tr '[:lower:]' '[:upper:]')"
   for weight in Regular Bold; do
+    weight_upper="$(echo "$weight" | tr '[:lower:]' '[:upper:]')"
     font="Noto${family}SC-${weight}.otf"
+    var_name="NOTO_${family_upper}_${weight_upper}_SHA256"
+    expected_font_sha="${!var_name:-}"
     if [[ ! -f "$FONTS_DIR/$font" ]]; then
       echo "fetching $font"
-      curl -fL --retry 3 -o "$FONTS_DIR/$font" \
-        "https://raw.githubusercontent.com/googlefonts/noto-cjk/main/$family/SubsetOTF/SC/$font"
+      curl --proto '=https' --tlsv1.2 -fL --retry 3 -o "$FONTS_DIR/$font.tmp" \
+        "https://raw.githubusercontent.com/googlefonts/noto-cjk/${NOTO_CJK_REF}/${family}/SubsetOTF/SC/${font}"
+      [[ -s "$FONTS_DIR/$font.tmp" ]] || { echo "downloaded font is empty: $font" >&2; exit 1; }
+      if [[ -n "$expected_font_sha" ]]; then
+        echo "${expected_font_sha}  $FONTS_DIR/$font.tmp" | shasum -a 256 -c -
+      fi
+      mv -f "$FONTS_DIR/$font.tmp" "$FONTS_DIR/$font"
     fi
   done
-  curl -fL --retry 3 -o "$FONTS_DIR/Noto${family}-LICENSE.txt" \
-    "https://raw.githubusercontent.com/googlefonts/noto-cjk/main/$family/LICENSE"
+  curl --proto '=https' --tlsv1.2 -fL --retry 3 -o "$FONTS_DIR/Noto${family}-LICENSE.txt.tmp" \
+    "https://raw.githubusercontent.com/googlefonts/noto-cjk/${NOTO_CJK_REF}/${family}/LICENSE"
+  mv -f "$FONTS_DIR/Noto${family}-LICENSE.txt.tmp" "$FONTS_DIR/Noto${family}-LICENSE.txt"
 done
 
 # The copy loses its quarantine attribute, but the engine runs headless and

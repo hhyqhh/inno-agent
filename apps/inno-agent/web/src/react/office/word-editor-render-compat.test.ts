@@ -1,16 +1,19 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
 import { patchWordEditorRendering } from "./word-editor-render-compat.js";
 
 let engine: any;
-const chunk = "node_modules/@docx-editor.dev/core/dist/chunk-GDS24SZN.js";
+const coreDist = dirname(createRequire(import.meta.url).resolve("@docx-editor.dev/core"));
+const chunk = join(coreDist, "chunk-AUVSC4F2.js");
 beforeAll(async () => {
 	const result = await build({
-		entryPoints: [chunk], bundle: true, platform: "node", format: "esm", write: false,
+		entryPoints: [chunk], bundle: true, platform: "node", format: "esm", write: false, external: ["@napi-rs/canvas"],
 		plugins: [{ name: "render-compat-test", setup(b) {
-			b.onLoad({ filter: /chunk-(GDS24SZN|DDFHKQFU|SRVKFUFI)\.js$/ }, async ({ path }) => ({
-				contents: (patchWordEditorRendering(await readFile(path, "utf8"), path) ?? await readFile(path, "utf8")) + (path.endsWith("chunk-GDS24SZN.js") ? '\nexport { $F as requestedFamilies, WT as selectedFormatting, Sg as fontMark, A2 as fontSource, innoStyleForFontSlot }; export { innoBudgetConfiguration } from "./chunk-SRVKFUFI.js";' : path.endsWith("chunk-SRVKFUFI.js") ? '\nexport { Qr as innoBudgetConfiguration };' : ''), loader: "js",
+			b.onLoad({ filter: /chunk-(AUVSC4F2|DGTOIBQS|DXJU6KZR)\.js$/ }, async ({ path }) => ({
+				contents: (patchWordEditorRendering(await readFile(path, "utf8"), path) ?? await readFile(path, "utf8")) + (path.endsWith("chunk-AUVSC4F2.js") ? '\nexport { Jk as requestedFamilies, m8 as selectedFormatting, ja as fontMark, MJ as fontSource }; export { vo as innoBudgetConfiguration } from "./chunk-DXJU6KZR.js";' : path.endsWith("chunk-DXJU6KZR.js") ? '\nexport { vo };' : ''), loader: "js",
 			}));
 		} }],
 	});
@@ -58,7 +61,7 @@ describe("pinned Word rendering compatibility", () => {
 	});
 	it("loads fonts used by rendered content without admitting latent style families", () => {
 		const session = {
-			packageRevision: () => 0, storyParts: () => [], stylesRoot: () => null, numberingRoot: () => null, documentThemeFonts: () => ({}), symbolFontFamilies: () => [],
+			packageRevision: () => 0, storyParts: () => [], stylesRoot: () => null, numberingRoot: () => null, documentThemeFonts: () => ({}), symbolFontFamilies: () => [], currentPackage: () => ({ listParts: () => [], parts: new Map(), partBytes: new Map() }),
 			documentFonts: () => { throw new Error("must not load unused style fonts"); },
 			renderedFontFamilies: () => ["宋体", "黑体"],
 		};

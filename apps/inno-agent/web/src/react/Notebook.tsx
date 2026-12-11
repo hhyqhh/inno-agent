@@ -1,208 +1,244 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { Network, FileText, PanelLeftClose, PanelLeftOpen, Trash2, ClipboardCheck } from "lucide-react";
-import { notebookStore } from "../stores/notebook-store.js";
-import type { WikiPageType } from "../types/wiki.js";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { appStore } from "../stores/app-store.js";
+import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app-layout.js";
+import { notebookStore, type NotebookView } from "../stores/notebook-store.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Button, getTabTriggerId, IconButton, Input, TabPanel, Tabs } from "./ui/index.js";
+import {
+	IconButton,
+	promptConfirm,
+	ResizeHandle,
+	TabPanel,
+	Tooltip,
+	workbenchPageTabClass,
+	WorkbenchPageTabCount,
+} from "./ui/index.js";
 import { GraphView } from "./notebook/GraphView.js";
+import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
 import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
 
-const FILTER_TYPES: (WikiPageType | "all")[] = ["all", "source", "entity", "concept", "query", "comparison", "synthesis", "analysis"];
-
-function typeColor(type?: WikiPageType): string {
-	switch (type) {
-		case "source":
-		case "source-summary":
-			return "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]";
-		case "entity":
-			return "bg-[var(--inno-success-bg)] text-[var(--inno-success)]";
-		case "concept":
-			return "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]";
-		case "query":
-		case "comparison":
-		case "synthesis":
-		case "analysis":
-			return "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]";
-		default:
-			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
-	}
+export interface NotebookProps {
+	/**
+	 * When rendered inside the desktop shell, SessionSidebar owns the shared
+	 * pinned/preview sidebar panel and outer frame, so Notebook renders only
+	 * the main content column.
+	 */
+	desktopManagedSidebar?: boolean;
 }
 
-export function Notebook() {
+export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) {
 	const { t } = useTranslation();
 	const [sidebarOpen, setSidebarOpen] = useState(
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
+	const [sidebarResizing, setSidebarResizing] = useState(false);
+	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
+	const sidebarState = useStoreSnapshot(appStore, () => ({
+		sidebarWidth: appStore.sidebarWidth,
+		sidebarCollapsed: appStore.sidebarCollapsed,
+	}));
+	const { sidebarWidth } = sidebarState;
+	const isSidebarCollapsed = desktopManagedSidebar ? sidebarState.sidebarCollapsed : !sidebarOpen;
 	const state = useStoreSnapshot(notebookStore, () => ({
-		pages: notebookStore.filteredPages,
-		filterType: notebookStore.filterType,
-		searchQuery: notebookStore.searchQuery,
 		view: notebookStore.view,
 		currentPagePath: notebookStore.currentPage?.path ?? null,
-		selectedNodeId: notebookStore.selectedNodeId,
 		reviews: notebookStore.reviews,
-		isLoadingPages: notebookStore.isLoadingPages,
-		isDeletingPage: notebookStore.isDeletingPage,
+		isEditing: notebookStore.isEditing,
 	}));
 
-	async function handleDelete(path: string, title: string) {
-		const ok = window.confirm(t("notebook.delete.confirm", { title }));
-		if (!ok) return;
-		try {
-			await notebookStore.deletePage(path);
-		} catch {
-			// store logs the error; nothing else to do
+	// Keep GraphView mounted once visited so switching sub-tabs inside Notebook
+	// does not destroy and recreate Cytoscape every time.
+	const [hasVisitedGraph, setHasVisitedGraph] = useState(() => state.view === "graph");
+	useEffect(() => {
+		if (state.view === "graph" && !hasVisitedGraph) {
+			setHasVisitedGraph(true);
 		}
-	}
+	}, [state.view, hasVisitedGraph]);
 
 	useEffect(() => {
 		void notebookStore.loadAll();
 	}, []);
 
 	useEffect(() => {
+		if (desktopManagedSidebar) return;
 		const narrowScreen = window.matchMedia("(max-width: 767px)");
 		const closeSidebarOnNarrowScreen = (event: MediaQueryListEvent) => {
 			if (event.matches) setSidebarOpen(false);
 		};
 		narrowScreen.addEventListener("change", closeSidebarOnNarrowScreen);
 		return () => narrowScreen.removeEventListener("change", closeSidebarOnNarrowScreen);
-	}, []);
+	}, [desktopManagedSidebar]);
 
-	return (
-		<div className={`relative grid h-full min-h-0 gap-4 p-5 transition-[grid-template-columns] duration-200 max-md:grid-cols-[minmax(0,1fr)] ${sidebarOpen ? "grid-cols-[260px_minmax(0,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]"}`}>
-			<aside className={`flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)] transition-opacity duration-200 max-md:absolute max-md:inset-3 max-md:z-20 ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}>
-				<div className="flex gap-2 border-b border-[var(--inno-border)] p-2">
-					<Input
-						className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-sm"
-						placeholder={t("notebook.search") ?? ""}
-						value={state.searchQuery}
-						onChange={(event) => notebookStore.setSearchQuery(event.target.value)}
-					/>
-					<IconButton
-						size="sm"
-						className="hidden shrink-0 max-md:flex"
-						aria-label={t("common.collapseSidebar", "Collapse sidebar")}
-						onClick={() => setSidebarOpen(false)}
-						title={t("common.collapseSidebar", "Collapse sidebar")}
+	async function switchView(next: NotebookView) {
+		if (next === state.view) return;
+		if (notebookStore.hasUnsavedChanges) {
+			const ok = await promptConfirm({
+				message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃并离开吗？"),
+				confirmLabel: t("common.confirm", "确定"),
+				danger: true,
+			});
+			if (!ok) return;
+			notebookStore.cancelEditing();
+		}
+		notebookStore.setView(next);
+	}
+
+	const tabs: Array<{ value: NotebookView; label: string; count?: number }> = [
+		{ value: "page", label: t("notebook.view.page") },
+		{ value: "graph", label: t("notebook.view.graph") },
+		{ value: "reviews", label: t("notebook.reviews.title"), count: state.reviews.length },
+	];
+
+	const toggleSidebar = () => {
+		if (desktopManagedSidebar) {
+			appStore.toggleSidebar();
+		} else {
+			setSidebarOpen((prev) => !prev);
+		}
+	};
+
+	const mainSection = (
+		<section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
+			{/* Topbar aligned with WorkbenchPage (SkillsPanel / JobsPanel): text-base tabs, feathered bottom edge */}
+			<div
+				data-testid="notebook-topbar"
+				className="relative z-20 @container flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-[var(--inno-chat-bg)] px-5 py-2"
+			>
+				<div className="flex max-w-full shrink-0 items-center gap-3">
+					<Tooltip
+						label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
+						side="bottom"
 					>
-						<PanelLeftClose size={16} />
-					</IconButton>
-				</div>
-				<div className="flex flex-wrap gap-1 border-b border-[var(--inno-border)] px-2 py-2">
-					{FILTER_TYPES.map((type) => (
-						<Button
-							key={type}
-							variant={state.filterType === type ? "primary" : "secondary"}
-							size="compact"
+						<IconButton
+							size="xs"
 							shape="pill"
-							className="inno-filter-button inno-notebook-filter-button"
-							aria-pressed={state.filterType === type}
-							onClick={() => notebookStore.setFilterType(type)}
+							className="shrink-0"
+							onClick={toggleSidebar}
+							aria-label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
 						>
-							{t(`notebook.filter.${type}`, { defaultValue: type })}
-						</Button>
-					))}
-				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto p-2">
-					{state.pages.length === 0 ? (
-						<p className="p-4 text-center text-sm text-[var(--inno-text-muted)]">{t("notebook.noPages")}</p>
-					) : null}
-					<div className="flex flex-col gap-2">
-						{state.pages.map((page) => {
-							const selected = state.currentPagePath === page.path || state.selectedNodeId === page.path;
-							const title = page.frontmatter?.title || page.path;
+							{isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+						</IconButton>
+					</Tooltip>
+
+					<div role="tablist" aria-label={t("notebook.view.label")} className="flex min-w-0 items-center gap-6 overflow-x-auto">
+						{tabs.map((tab) => {
+							const active = state.view === tab.value;
 							return (
-								<div
-									key={page.path}
-									className={`group relative rounded-[14px] border transition-shadow hover:shadow-[var(--inno-shadow-soft)] ${selected ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : "border-[var(--inno-border)] bg-[var(--inno-card-bg)]"}`}
+								<button
+									key={tab.value}
+									id={`notebook-tab-${tab.value}`}
+									type="button"
+									role="tab"
+									aria-selected={active}
+									aria-controls="notebook-view-panel"
+									onClick={() => void switchView(tab.value)}
+									className={workbenchPageTabClass(active)}
 								>
-									<button
-										className="w-full px-[15px] py-[13px] pr-9 text-left text-sm"
-										onClick={() => void notebookStore.selectPage(page.path)}
-									>
-										<div className="truncate text-[13.5px] font-medium text-[var(--inno-text)]">{title}</div>
-										<div className="mt-1.5 flex items-center gap-1.5">
-											<span className={`rounded px-1.5 text-xs ${typeColor(page.frontmatter?.type)}`}>
-												{page.frontmatter?.type ? t(`notebook.types.${page.frontmatter.type}`, { defaultValue: page.frontmatter.type }) : t("notebook.types.unknown")}
-											</span>
-											<span className="truncate text-[11.5px] text-[var(--inno-text-subtle)]">{page.frontmatter?.updated || ""}</span>
-										</div>
-									</button>
-									<IconButton
-										variant="danger"
-										size="xs"
-										className={`absolute right-1.5 top-1.5 ${state.isDeletingPage ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-										title={t("notebook.delete.button")}
-										aria-label={t("notebook.delete.button")}
-										disabled={state.isDeletingPage}
-										onClick={(e) => {
-											e.stopPropagation();
-											void handleDelete(page.path, title);
-										}}
-									>
-										<Trash2 size={14} />
-									</IconButton>
-								</div>
+									<span>{tab.label}</span>
+									<WorkbenchPageTabCount count={tab.count} />
+								</button>
 							);
 						})}
 					</div>
 				</div>
-			</aside>
 
-			<section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-card-bg)] max-md:col-start-1 max-md:row-start-1">
-				<div className="@container flex items-center gap-2 border-b border-[var(--inno-border)] px-3">
-					<IconButton
-						size="xs"
-						className="shrink-0"
-						onClick={() => setSidebarOpen((v) => !v)}
-						title={sidebarOpen ? t("common.collapseSidebar", "Collapse sidebar") : t("common.expandSidebar", "Expand sidebar")}
-						aria-label={sidebarOpen ? t("common.collapseSidebar", "Collapse sidebar") : t("common.expandSidebar", "Expand sidebar")}
-					>
-						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-					</IconButton>
-					<Tabs
-						id="notebook-view"
-						value={state.view}
-						onValueChange={(view) => notebookStore.setView(view)}
-						ariaLabel={t("notebook.view.label")}
-						size="sm"
-						items={[
-							{
-								value: "page",
-								ariaLabel: t("notebook.view.page"),
-								title: t("notebook.view.page"),
-								label: <><FileText size={14} /><span className="hidden @[680px]:inline">{t("notebook.view.page")}</span></>,
-							},
-							{
-								value: "graph",
-								ariaLabel: t("notebook.view.graph"),
-								title: t("notebook.view.graph"),
-								label: <><Network size={14} /><span className="hidden @[680px]:inline">{t("notebook.view.graph")}</span></>,
-							},
-							{
-								value: "reviews",
-								ariaLabel: t("notebook.reviews.title"),
-								title: t("notebook.reviews.title"),
-								label: <><ClipboardCheck size={14} /><span className="hidden @[680px]:inline">{t("notebook.reviews.title")}</span>{state.reviews.length > 0 ? <span className="text-[10px]">{state.reviews.length}</span> : null}</>,
-							},
-						]}
+				{/* Right-aligned contextual actions portaled by active view (PageView / GraphView) */}
+				<div
+					ref={setHeaderActionsHost}
+					data-testid="notebook-header-actions"
+					className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2.5 empty:hidden"
+				/>
+
+				{/* Pure soft downward feathering fade — hidden in Markdown edit mode so the editor toolbar stays crisp */}
+				{!(state.view === "page" && state.isEditing) ? (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-x-0 top-full h-6"
+						style={{
+							background: "linear-gradient(to bottom, var(--inno-chat-bg) 0%, color-mix(in srgb, var(--inno-chat-bg) 72%, transparent) 40%, transparent 100%)",
+						}}
 					/>
-					<div className="ml-auto truncate pl-2 text-xs text-[var(--inno-text-subtle)]">{state.currentPagePath ?? ""}</div>
-				</div>
-				<TabPanel
-					id="notebook-view-panel"
-					labelledBy={getTabTriggerId("notebook-view", state.view)}
-					className={`min-h-0 flex-1 ${state.view === "graph" ? "overflow-hidden" : "overflow-auto"}`}
+				) : null}
+			</div>
+
+			<TabPanel
+				id="notebook-view-panel"
+				labelledBy={`notebook-tab-${state.view}`}
+				className="relative min-h-0 flex-1 overflow-hidden"
+			>
+				{hasVisitedGraph ? (
+					<div className={state.view === "graph" ? "h-full w-full" : "hidden"}>
+						<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
+					</div>
+				) : null}
+				{state.view === "reviews" ? (
+					<ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
+				) : state.view === "page" ? (
+					<PageView sidebarCollapsed={isSidebarCollapsed} headerActionsHost={headerActionsHost} />
+				) : null}
+			</TabPanel>
+		</section>
+	);
+
+	if (desktopManagedSidebar) {
+		return mainSection;
+	}
+
+	const maxSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, false);
+
+	return (
+		<div
+			className={`relative grid h-full min-h-0 overflow-hidden max-md:grid-cols-[minmax(0,1fr)] ${sidebarResizing ? "" : "transition-[grid-template-columns] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)]"}`}
+			style={{
+				gridTemplateColumns: sidebarOpen ? `${sidebarWidth}px minmax(0, 1fr)` : "0px minmax(0, 1fr)",
+			} as CSSProperties}
+		>
+			<aside
+				aria-label={t("notebook.title")}
+				aria-hidden={!sidebarOpen}
+				className={`relative flex h-full min-h-0 flex-col border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(280px,82vw)] max-md:shadow-[var(--inno-shadow-soft)] ${sidebarOpen ? "overflow-visible opacity-100" : "pointer-events-none overflow-hidden border-r-0 opacity-0 max-md:hidden"}`}
+			>
+				<div
+					className="h-full min-h-0 overflow-hidden"
+					style={{ width: `${sidebarWidth}px`, minWidth: `${sidebarWidth}px` }}
 				>
-					{state.view === "graph"
-						? <GraphView />
-						: state.view === "reviews"
-							? <ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
-							: <PageView />}
-				</TabPanel>
-			</section>
+					<NotebookSidebar
+						showCollapseButton
+						visible={sidebarOpen}
+						onCollapse={() => setSidebarOpen(false)}
+						onSelectPage={() => {
+							if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
+								setSidebarOpen(false);
+							}
+						}}
+					/>
+				</div>
+				{sidebarOpen ? (
+					<div className="max-md:hidden">
+						<ResizeHandle
+							value={sidebarWidth}
+							min={DESKTOP_SIDEBAR_MIN_WIDTH}
+							max={maxSidebarWidth}
+							onValueChange={(width) => appStore.setSidebarWidth(width)}
+							onResizeStart={() => setSidebarResizing(true)}
+							onResizeEnd={() => setSidebarResizing(false)}
+							aria-label={t("sidebar.resize")}
+						/>
+					</div>
+				) : null}
+			</aside>
+			{sidebarOpen ? (
+				<div
+					aria-hidden="true"
+					className="hidden max-md:fixed max-md:inset-0 max-md:z-10 max-md:block max-md:bg-black/20"
+					onClick={() => setSidebarOpen(false)}
+				/>
+			) : null}
+			<div className="min-h-0 min-w-0 max-md:col-start-1 max-md:row-start-1">
+				{mainSection}
+			</div>
 		</div>
 	);
 }

@@ -3,7 +3,7 @@
 > 开源的**个人学习智能体**——分层记忆、主动调度、多渠道消息、工作区级练习实验室,基于 [Pi coding-agent SDK](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) 构建,**不修改其内核**。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20.6.0-brightgreen.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](https://nodejs.org)
 [![Release](https://img.shields.io/github/v/release/hhyqhh/inno-agent.svg)](https://github.com/hhyqhh/inno-agent/releases)
 [![Website](https://img.shields.io/badge/Website-Inno%20Agent-ff6b35.svg)](https://hhyqhh.github.io/inno-agent-website/)
 
@@ -48,7 +48,7 @@ Inno Agent 是服务于单个学习者的长期学习伙伴。它把长期学习
 - ✏️ **对话分支编辑**——重新编辑已发送的纯文本 Web 消息，并从该节点重新生成后续对话；旧分支不会进入当前模型上下文。
 - 🔌 **可插拔模型供应商**——任意 `openai-completions` 或 `anthropic-messages` 端点(Anthropic、OpenAI、DeepSeek、Ollama、本地模型),UI 内实时切换。
 - 📚 **文献检索与论文精读(可选)**——多源论文检索、开放获取 PDF、引文追踪与带页码引用的 PDF 问答。复用已配置聊天模型和远程 OpenAI-compatible embedding 服务，不依赖 Ollama。见[配置指南](./docs/LITERATURE_REVIEW.md)。
-- 🌍 **国际化与主题**——中/英文界面,四套主题。
+- 🌍 **国际化与主题**——中/英文界面,亮色与暗色双主题。
 - 🛡️ **可选系统级沙箱**——通过 [pi-sandbox](https://github.com/carderne/pi-sandbox) 管控 bash/文件操作;可选 `pi-subagents` 子代理。
 - 🖥️ **电脑控制(桌面端)**——桌面应用可通过 [`pi-computer-use`](https://github.com/injaneity/pi-computer-use) 查看并操作本机屏幕(无障碍树优先);服务器部署默认关闭。见[电脑控制](#电脑控制-computer-use)。
 
@@ -103,7 +103,7 @@ npm run dev:server & npm run web:dev
 
 ## 配置
 
-模型的可选推理强度设置及接口兼容说明见[推理强度配置](docs/reasoning-effort.md)。
+模型的可选推理强度设置及接口兼容说明见[推理强度配置](./docs/features/reasoning-effort.md)。
 
 `runtime/config/config.json`(模板:[`config.example.json`](./config.example.json)):
 
@@ -172,7 +172,7 @@ CLI 与 server 都通过 `apps/inno-agent/src/runtime.ts` 解析路径。优先�
 
 ### 内容中心(Content Hub)
 
-技能库与简单模式预设均从远程**内容中心**拉取——默认是公开 GitHub 仓库 [`Chloris-Blaxk/inno-agent-hub`](https://github.com/Chloris-Blaxk/inno-agent-hub)。在 `config.json` 的 `contentHub`(或 **设置 → 内容中心**)中可切换为私有 GitHub 仓库(`"type": "github"`)或自建 bundle 服务(`"type": "bundle"`)——零依赖的 bundle 服务器见 [`scripts/content-hub-server/`](./scripts/content-hub-server/)。预设下载后本地缓存,应用内置模板作为离线兜底。
+技能库与简单模式预设均从远程**内容中心**拉取——默认是公开 GitHub 仓库 [`Chloris-Blaxk/inno-agent-hub`](https://github.com/Chloris-Blaxk/inno-agent-hub)。在 `config.json` 的 `contentHub`(或 **设置 → 集成 → 内容中心**)中可切换为私有 GitHub 仓库(`"type": "github"`)或自建 bundle 服务(`"type": "bundle"`)——零依赖的 bundle 服务器见 [`scripts/content-hub-server/`](./scripts/content-hub-server/)。预设下载后本地缓存,应用内置模板作为离线兜底。
 
 ## 架构
 
@@ -190,7 +190,7 @@ Agent 运行时      Pi AgentSession · 注册工具 · inno 扩展
 分层记忆          L1 学习者画像 · L2 原生 wiki · L3 会话记录
 ```
 
-- **Agent 核心**——`@earendil-works/pi-coding-agent` 提供主循环。[`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) 注册供应商与工具(L1/L2/L3、调度器、练习实验室、文档、OCR),并通过 `before_agent_start` 钩子把 L1 上下文包与阈值门控的 L3 召回注入系统提示词。
+- **Agent 核心**——`@earendil-works/pi-coding-agent` 提供主循环。[`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) 注册供应商与工具(L1/L2/L3、调度器、练习实验室、文档、OCR、Office 引擎、技能生成器与可选文献综述),并通过 `before_agent_start` 钩子把 L1 上下文包与阈值门控的 L3 召回注入系统提示词。
 - **记忆**——L1(`src/memory/learner/`):证据驱动的画像 + 事件日志。L2(`src/memory/l2/`):带图谱、摘要、文档摄入与混合检索的结构化 wiki,经 agent 工具和 `/api/wiki/*` 暴露。L3(`src/memory/l3/`):叠加在 Pi 会话 JSONL 文件上的 SQLite FTS5 索引。
 - **调度器**(`src/scheduler/`)——cron 任务持久化到 `jobs.json` + `runs.jsonl`。
 - **渠道**(`src/channels/`)——`ChannelRegistry`,支持飞书、微信(iLink / bridge)、QQ(bridge)。
@@ -222,17 +222,18 @@ INNO_PORT=3000 \
 npm run server
 ```
 
-提供 [`Dockerfile`](./Dockerfile) 与 [`docker-compose.yml`](./docker-compose.yml) 作为起点;完整依赖说明见 [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md)。桌面打包说明见 [`ELECTRON_BUILD.md`](./ELECTRON_BUILD.md)。
+提供 [`Dockerfile`](./Dockerfile) 与 [`docker-compose.yml`](./docker-compose.yml) 作为起点;完整依赖说明见 [`docs/deployment/system-dependencies.md`](./docs/deployment/system-dependencies.md)。桌面打包说明见 [`docs/deployment/electron-and-mac-release.md`](./docs/deployment/electron-and-mac-release.md)。
 
 ## 使用案例与文档
 
-- [技能教程 —— 构建工作区 Agent](./docs/use-cases/skill-tutorial.md)——用 `agent.md` 和 `.skills/` 构建工作区范围的自定义学习 agent。
+- [文档中心](./docs/README.md)——完整的架构设计、特性规格与部署运维文档索引。
+- [技能教程 —— 构建工作区 Agent](./docs/guides/skill-tutorial.md)——用 `agent.md` 和 `.skills/` 构建工作区范围的自定义学习 agent。
 - [QUICKSTART.md](./QUICKSTART.md)——5 分钟上手指南。
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md)——后端 API 路由表。
 
 ## 贡献
 
-欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run build`——TypeScript 构建兼作健全性检查(暂未配置 lint/测试流程)。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
+欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run build` 与 `npm test`。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
 
 ## 社区
 
@@ -248,7 +249,7 @@ npm run server
 
 ### 第三方许可
 
-预览侧 WYSIWYG 文档编辑器包含一个 **AGPL-3.0** 组件:[PPTist](https://github.com/pipipi-pikachu/PPTist)(pptx 编辑,经 `scripts/prepare-pptist.sh` 暂存 vendored 构建)。因此分发版 Web UI 对该组件承担 AGPL 义务;其源码与我们的修改在本仓库可得(钉住的 upstream commit 加 `scripts/patches/pptist-embed.patch`)。xlsx 编辑器 [Univer](https://github.com/dream-num/univer) 为 Apache-2.0。
+预览侧 WYSIWYG 文档编辑器包含一个 **AGPL-3.0** 组件:[PPTist](https://github.com/pipipi-pikachu/PPTist)(pptx 编辑,经 `scripts/prepare-pptist.sh` 暂存 vendored 构建)。因此分发版 Web UI 对该组件承担 AGPL 义务;其源码与我们的修改在本仓库可得(钉住的 upstream commit 加 `scripts/patches/pptist-embed.patch`)。xlsx 编辑器 [IronCalc](https://github.com/ironcalc/IronCalc)（`@ironcalc/wasm-xlsx`）为 **MIT OR Apache-2.0** 双许可，docx 编辑器 [EigenPal DOCX Editor](https://www.docx-editor.dev/)（`@docx-editor.dev/*`）为 **Apache-2.0**。
 
 ## 引用
 

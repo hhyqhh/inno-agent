@@ -20,7 +20,7 @@ import { readdir, stat as statFile } from "node:fs/promises";
 import { readJsonlAsync } from "../../storage/file-store.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { basename } from "node:path";
-import { selectActiveSessionEntries } from "../../server/session-model.js";
+import { selectActiveSessionEntries } from "../../shared/session-model.js";
 import type { L3Chunk, L3Store } from "./sqlite-store.js";
 
 /** Bump when the indexed conversation branch/message metadata changes. */

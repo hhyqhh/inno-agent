@@ -8,6 +8,7 @@ workspace
 .git
 .gitignore
 *.md
+!apps/inno-agent/presets/**/*.md
 !Dockerfile
 docker-compose.yml
 .env

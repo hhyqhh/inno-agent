@@ -1,15 +1,68 @@
-import { AnimatePresence, motion } from "motion/react";
-import { lazy, Suspense, useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Terminal as TerminalIcon, RotateCcw, History } from "lucide-react";
+import {
+	ArrowLeft,
+	Check,
+	Copy,
+	Folder,
+	History,
+	Maximize2,
+	Minimize2,
+	PanelBottom,
+	PanelRight,
+	Plus,
+	RotateCcw,
+	Trash2,
+	X,
+} from "lucide-react";
 import { RunsPanel } from "./RunsPanel.js";
-import { terminalStore, type TerminalStatus } from "../../stores/terminal-store.js";
+import { terminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
+import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
+import { appStore } from "../../stores/app-store.js";
+import { settingsStore } from "../../stores/settings-store.js";
+import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
+import { ensureWindowForPanel } from "../../stores/window-expansion.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { IconButton, Tooltip } from "../ui/index.js";
+import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
 
 const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
+
+const DRAWER_HEIGHT_STORAGE_KEY = "inno.terminal.drawerHeight";
+const DEFAULT_DRAWER_HEIGHT = 240;
+const MIN_DRAWER_HEIGHT = 160;
+const MAX_DRAWER_HEIGHT_RATIO = 0.65;
+
+function readSavedDrawerHeight(): number {
+	try {
+		const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(DRAWER_HEIGHT_STORAGE_KEY);
+		const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+		if (Number.isFinite(parsed) && parsed >= MIN_DRAWER_HEIGHT && parsed <= 900) return parsed;
+	} catch { /* ignore storage errors */ }
+	return DEFAULT_DRAWER_HEIGHT;
+}
+
+function saveDrawerHeight(height: number): void {
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(DRAWER_HEIGHT_STORAGE_KEY, String(Math.round(height)));
+		}
+	} catch { /* ignore storage errors */ }
+}
+
+/**
+ * Compact absolute filesystem paths while keeping more context for the bottom
+ * status bar (e.g. `~/Documents/.presets/ai4math-optimization`).
+ */
+export function formatCompactCwd(cwd: string): string {
+	const normalized = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+	if (!normalized) return cwd;
+	const homeShortened = normalized.replace(/^\/Users\/[^/]+(?=\/|$)/, "~").replace(/^\/home\/[^/]+(?=\/|$)/, "~");
+	const parts = homeShortened.split("/").filter(Boolean);
+	if (parts.length <= 4) return homeShortened;
+	return `${parts[0] === "~" ? "~/" : "…/"}…/${parts.slice(-3).join("/")}`;
+}
 
 /**
  * Touch accessory keys. Soft keyboards have no Esc/Tab/arrows/Ctrl, so coarse
@@ -29,7 +82,7 @@ const TOUCH_KEY_BAR: { label: string; data: string; title: string }[] = [
 	{ label: "⌃Z", data: "\x1a", title: "Ctrl+Z" },
 ];
 
-const STATUS_DOT: Record<TerminalStatus, string> = {
+export const TERMINAL_STATUS_DOT: Record<TerminalStatus, string> = {
 	idle: "bg-[var(--inno-border-strong)]",
 	connecting: "bg-[var(--inno-warning)] animate-pulse",
 	connected: "bg-[var(--inno-success)]",
@@ -38,9 +91,92 @@ const STATUS_DOT: Record<TerminalStatus, string> = {
 	error: "bg-[var(--inno-danger)]",
 };
 
+function TerminalCwdChip({ cwd }: { cwd: string }) {
+	const { t } = useTranslation();
+	const [copied, setCopied] = useState(false);
+	const timerRef = useRef<number | null>(null);
+
+	useEffect(() => () => {
+		if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+	}, []);
+
+	const copy = useCallback(() => {
+		if (typeof navigator === "undefined" || !navigator.clipboard) return;
+		void navigator.clipboard.writeText(cwd).then(() => {
+			setCopied(true);
+			if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+			timerRef.current = window.setTimeout(() => {
+				setCopied(false);
+				timerRef.current = null;
+			}, 1400);
+		}).catch(() => { /* ignore clipboard failure */ });
+	}, [cwd]);
+
+	return (
+		<Tooltip label={copied ? t("terminal.copiedPath") : `${cwd} · ${t("terminal.copyPath")}`}>
+			<button type="button" className="inno-terminal-cwd" onClick={copy}>
+				<Folder size={12} className="shrink-0 opacity-70" />
+				<span className="truncate">{formatCompactCwd(cwd)}</span>
+				{copied ? (
+					<Check size={11} className="shrink-0 text-[var(--inno-success)]" />
+				) : (
+					<Copy size={11} className="inno-terminal-cwd-copy shrink-0" />
+				)}
+			</button>
+		</Tooltip>
+	);
+}
+
+function TerminalStatusFooter({
+	tab,
+	statusLabel,
+}: {
+	tab: TerminalTabSnapshot | null;
+	statusLabel: string;
+}) {
+	if (!tab || (!tab.cwd && !tab.error)) return null;
+	return (
+		<div className="inno-terminal-footer">
+			{tab.cwd ? <TerminalCwdChip cwd={tab.cwd} /> : <span />}
+			<div className="ml-auto flex shrink-0 items-center gap-2">
+				{tab.error ? (
+					<span className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-danger)]">{tab.error}</span>
+				) : (
+					<span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{statusLabel}</span>
+				)}
+			</div>
+		</div>
+	);
+}
+
+function TouchKeyBar({ tabId }: { tabId: string }) {
+	const { t } = useTranslation();
+	return (
+		<div className="inno-terminal-keybar" role="toolbar" aria-label={t("terminal.title")}>
+			{TOUCH_KEY_BAR.map((key) => (
+				<Tooltip key={key.label} label={key.title}>
+					<button
+						type="button"
+						className="inno-terminal-key"
+						onClick={() => terminalStore.input(key.data, tabId)}
+					>
+						{key.label}
+					</button>
+				</Tooltip>
+			))}
+		</div>
+	);
+}
+
+/** Restore the right workspace surface after the last docked terminal tab leaves. */
+export function fallbackWorkspaceAfterTerminalLeaves(sessionId: string | null): void {
+	reconcileWorkspaceAfterTabRemoved(sessionId);
+}
+
 /**
- * Bottom drawer hosting the xterm. The closed state is not rendered; the
- * actual xterm DOM is kept through the exit animation and then unmounted.
+ * Bottom drawer hosting undocked terminal tabs. Supports multi-tab switching,
+ * vertical drag-resize, docking individual tabs into the right workspace, and
+ * A1 light/dark fusion styling.
  */
 export function TerminalDrawer() {
 	const { t } = useTranslation();
@@ -53,11 +189,9 @@ export function TerminalDrawer() {
 		error: t("terminal.status.error"),
 	};
 	const term = useStoreSnapshot(terminalStore, () => ({
-		isOpen: terminalStore.isOpen,
-		status: terminalStore.status,
-		cwd: terminalStore.cwd,
-		error: terminalStore.error,
-		lastCommand: terminalStore.lastCommand,
+		isOpen: terminalStore.drawerOpen,
+		tabs: terminalStore.drawerTabs,
+		activeTab: terminalStore.activeDrawerTab,
 	}));
 	const sess = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
@@ -67,115 +201,446 @@ export function TerminalDrawer() {
 	}));
 
 	const [showHistory, setShowHistory] = useState(false);
+	const [drawerHeight, setDrawerHeight] = useState<number>(readSavedDrawerHeight);
+	const [isExpanded, setIsExpanded] = useState(false);
+	const [dragging, setDragging] = useState(false);
+	const savedHeightBeforeExpandRef = useRef<number>(DEFAULT_DRAWER_HEIGHT);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const dragCleanupRef = useRef<(() => void) | null>(null);
 
-	const toggle = useCallback(() => {
-		terminalStore.setOpen(!term.isOpen);
-	}, [term.isOpen]);
+	useEffect(() => () => {
+		dragCleanupRef.current?.();
+		dragCleanupRef.current = null;
+		document.body.classList.remove("terminal-resizing");
+	}, []);
 
-	const toggleHistory = useCallback(() => {
-		// Make sure the drawer itself is open when showing history.
-		if (!term.isOpen) terminalStore.setOpen(true);
-		setShowHistory((v) => !v);
-	}, [term.isOpen]);
+	const activeTab: TerminalTabSnapshot | null = term.activeTab;
 
-	const restart = useCallback(async () => {
-		if (!sess.currentSessionId) return;
-		await terminalStore.disconnect();
-		await terminalStore.connect(sess.currentSessionId, ws.activeWorkspaceId ?? undefined);
-	}, [sess.currentSessionId, ws.activeWorkspaceId]);
+	const clampHeight = useCallback((next: number) => {
+		const max = typeof window !== "undefined"
+			? Math.max(MIN_DRAWER_HEIGHT + 80, Math.round(window.innerHeight * MAX_DRAWER_HEIGHT_RATIO))
+			: 560;
+		return Math.min(max, Math.max(MIN_DRAWER_HEIGHT, Math.round(next)));
+	}, []);
+
+	const onResizePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		dragCleanupRef.current?.();
+		const startY = event.clientY;
+		const startHeight = drawerHeight;
+		let latestHeight = startHeight;
+		let rafId = 0;
+		setDragging(true);
+		setIsExpanded(false);
+		document.body.classList.add("terminal-resizing");
+
+		// Drive transient drawer height directly on the DOM element via rAF
+		// instead of calling setDrawerHeight on every raw pointermove event;
+		// commit React state and localStorage once on pointerup.
+		const applyHeight = () => {
+			rafId = 0;
+			if (bodyRef.current) bodyRef.current.style.height = `${latestHeight}px`;
+		};
+		const onMove = (moveEvent: PointerEvent) => {
+			latestHeight = clampHeight(startHeight + (startY - moveEvent.clientY));
+			if (rafId === 0) rafId = window.requestAnimationFrame(applyHeight);
+		};
+		const cleanup = () => {
+			if (rafId !== 0) {
+				window.cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
+			document.body.classList.remove("terminal-resizing");
+			dragCleanupRef.current = null;
+		};
+		const onUp = (upEvent: PointerEvent) => {
+			const finalHeight = clampHeight(startHeight + (startY - upEvent.clientY));
+			cleanup();
+			setDragging(false);
+			setDrawerHeight(finalHeight);
+			saveDrawerHeight(finalHeight);
+		};
+		dragCleanupRef.current = cleanup;
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
+	}, [clampHeight, drawerHeight]);
+
+	const toggleExpandHeight = useCallback(() => {
+		if (isExpanded) {
+			setDrawerHeight(savedHeightBeforeExpandRef.current);
+			setIsExpanded(false);
+			return;
+		}
+		savedHeightBeforeExpandRef.current = drawerHeight;
+		const target = typeof window !== "undefined" ? clampHeight(window.innerHeight * 0.52) : 420;
+		setDrawerHeight(target);
+		setIsExpanded(true);
+	}, [clampHeight, drawerHeight, isExpanded]);
+
+	const closeDrawer = useCallback(() => {
+		terminalStore.setOpen(false);
+	}, []);
+
+	const createDrawerTab = useCallback(() => {
+		setShowHistory(false);
+		terminalStore.createTab("drawer");
+	}, []);
+
+	const dockActiveTab = useCallback(() => {
+		if (!activeTab) return;
+		const tabId = activeTab.id;
+		setShowHistory(false);
+		void (async () => {
+			if (appStore.workspaceMode === "collapsed") {
+				const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+				const result = await ensureWindowForPanel("right", requestedWidth, "half");
+				if (result === "busy") return;
+				if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
+				terminalStore.dockTab(tabId);
+				workspaceStore.setActiveSurface("terminal");
+				appStore.setWorkspaceMode("half");
+				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+					appStore.setWorkspaceMode("full");
+				}
+				return;
+			}
+			terminalStore.dockTab(tabId);
+			workspaceStore.setActiveSurface("terminal");
+		})();
+	}, [activeTab]);
+
+	const effectiveSessionId = sess.currentSessionId || `workspace:${ws.activeWorkspaceId ?? "temp"}`;
+
+	const restartActive = useCallback(async () => {
+		if (!activeTab) return;
+		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
+
+	const clearActive = useCallback(() => {
+		if (!activeTab) return;
+		terminalStore.clearTab(activeTab.id);
+	}, [activeTab]);
 
 	return (
-		<AnimatePresence>
-			{term.isOpen ? (
-				<motion.div
-					key="practice-terminal"
-					initial={{ height: 0, opacity: 0 }}
-					animate={{ height: "auto", opacity: 1 }}
-					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
-					className="flex shrink-0 flex-col overflow-hidden border-t border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"
-				>
-					<div className="flex h-8 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-chrome)] px-2 text-xs text-[var(--inno-text-muted)]">
-						<Tooltip label={term.isOpen ? t("terminal.collapse") : t("terminal.expand")}>
-							<button
-								type="button"
-								onClick={toggle}
-								className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface)] hover:text-[var(--inno-text)]"
-							>
-								<TerminalIcon size={12} />
-								<span className="font-medium">{t("terminal.title")}</span>
-								<ChevronDown size={12} />
-							</button>
-						</Tooltip>
-						<Tooltip label={STATUS_LABEL[term.status]}>
-							<span
-								className={`inline-block h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[term.status]}`}
-								aria-label={STATUS_LABEL[term.status]}
-							/>
-						</Tooltip>
-						{term.cwd ? <Tooltip label={term.cwd}><span className="truncate text-[11px] text-[var(--inno-text-subtle)]">{term.cwd}</span></Tooltip> : null}
-						{term.error ? <span className="text-[11px] text-[var(--inno-danger)]">{term.error}</span> : null}
-						<div className="ml-auto flex items-center gap-1">
-							{term.isOpen && sess.currentSessionId ? (
-								<>
-					<IconButton
-						size="xs"
-						aria-label={t("terminal.history")}
-						aria-pressed={showHistory}
-						title={t("terminal.history")}
-						onClick={toggleHistory}
-					>
-						<History size={12} />
-					</IconButton>
-					<IconButton
-						size="xs"
-						aria-label={t("terminal.restart")}
-						title={t("terminal.restart")}
-						onClick={() => void restart()}
-					>
-						<RotateCcw size={12} />
-					</IconButton>
-								</>
-							) : null}
-						</div>
-					</div>
-					{sess.currentSessionId ? (
-						showHistory ? (
-							<div className="min-h-[220px] flex-1">
-								<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} />
-							</div>
-						) : (
-							<div className="flex-1 min-h-0 p-2">
-								<div className="inno-terminal-keybar" role="toolbar" aria-label={t("terminal.title")}>
-								{TOUCH_KEY_BAR.map((key) => (
-										<Tooltip key={key.label} label={key.title}>
-											<button
-												type="button"
-												className="inno-terminal-key"
-												onClick={() => terminalStore.input(key.data)}
-											>
-												{key.label}
-											</button>
+		<Collapsible
+			open={term.isOpen}
+			duration="modal"
+			className="shrink-0"
+			innerClassName="inno-terminal-shell"
+		>
+			<div
+				className="inno-terminal-resize-handle"
+				role="separator"
+				aria-orientation="horizontal"
+				aria-label={t("terminal.resize")}
+				data-dragging={dragging ? "true" : undefined}
+				onPointerDown={onResizePointerDown}
+				onDoubleClick={toggleExpandHeight}
+			/>
+			<div className="inno-terminal-header">
+				{showHistory ? (
+					<>
+						<IconButton
+							size="xs"
+							aria-label={t("terminal.backToTerminal")}
+							title={t("terminal.backToTerminal")}
+							onClick={() => setShowHistory(false)}
+						>
+							<ArrowLeft size={14} />
+						</IconButton>
+						<span className="font-medium text-[var(--inno-text)]">{t("terminal.runs.title")}</span>
+					</>
+				) : (
+					<>
+						<div className="inno-terminal-tabs" role="tablist" aria-label={t("terminal.title")}>
+							{term.tabs.map((tab) => {
+								const isActive = tab.id === activeTab?.id;
+								const label = t("terminal.tabLabel", { number: tab.number });
+								return (
+									<div
+										key={tab.id}
+										role="tab"
+										tabIndex={isActive ? 0 : -1}
+										aria-selected={isActive}
+										className={`inno-terminal-tab ${isActive ? "is-active" : ""}`}
+										onClick={() => terminalStore.selectTab(tab.id)}
+										onKeyDown={(e) => {
+											if (e.key === "Enter" || e.key === " ") {
+												e.preventDefault();
+												terminalStore.selectTab(tab.id);
+											}
+										}}
+									>
+										<Tooltip label={STATUS_LABEL[tab.status]}>
+											<span
+												className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${TERMINAL_STATUS_DOT[tab.status]}`}
+												aria-label={STATUS_LABEL[tab.status]}
+											/>
 										</Tooltip>
-									))}
-								</div>
-								<Suspense fallback={<div className="h-[200px] w-full" aria-busy="true" />}>
-									<TerminalView
-										key={`${sess.currentSessionId}:${ws.activeWorkspaceId ?? "default"}`}
-										innoSessionId={sess.currentSessionId}
-										workspaceId={ws.activeWorkspaceId ?? undefined}
-										className="h-[200px] w-full max-md:h-[38dvh]"
-									/>
-								</Suspense>
-							</div>
-						)
-					) : (
-						<div className="flex h-[120px] items-center justify-center text-xs text-[var(--inno-text-muted)]">
-							{t("terminal.noSession")}
+										<span className="truncate">{label}</span>
+										<button
+											type="button"
+											className="inno-terminal-tab-close"
+											aria-label={t("terminal.closeTab", { name: label })}
+											onClick={(e) => {
+												e.stopPropagation();
+												void terminalStore.closeTab(tab.id);
+											}}
+										>
+											<X size={11} />
+										</button>
+									</div>
+								);
+							})}
 						</div>
-					)}
-				</motion.div>
+						<IconButton
+							size="xs"
+							aria-label={t("terminal.newTab")}
+							title={t("terminal.newTab")}
+							onClick={createDrawerTab}
+						>
+							<Plus size={14} />
+						</IconButton>
+					</>
+				)}
+
+				<div className="ml-auto flex shrink-0 items-center gap-0.5">
+					{activeTab && !showHistory ? (
+						<>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.clear")}
+								title={t("terminal.clear")}
+								onClick={clearActive}
+							>
+								<Trash2 size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.history")}
+								aria-pressed={showHistory}
+								title={t("terminal.history")}
+								onClick={() => setShowHistory(true)}
+							>
+								<History size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.restart")}
+								title={t("terminal.restart")}
+								onClick={() => void restartActive()}
+							>
+								<RotateCcw size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.dockToWorkspace")}
+								title={t("terminal.dockToWorkspace")}
+								onClick={dockActiveTab}
+							>
+								<PanelRight size={14} />
+							</IconButton>
+						</>
+					) : null}
+					<IconButton
+						size="xs"
+						aria-label={isExpanded ? t("terminal.restoreHeight") : t("terminal.expandHeight")}
+						title={isExpanded ? t("terminal.restoreHeight") : t("terminal.expandHeight")}
+						onClick={toggleExpandHeight}
+					>
+						{isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+					</IconButton>
+					<IconButton
+						size="xs"
+						aria-label={t("terminal.collapse")}
+						title={t("terminal.collapse")}
+						onClick={closeDrawer}
+					>
+						<X size={14} />
+					</IconButton>
+				</div>
+			</div>
+
+			<div
+				ref={bodyRef}
+				className="flex min-h-0 flex-col max-md:h-[38dvh]"
+				style={{ height: `${drawerHeight}px` }}
+			>
+				{showHistory && sess.currentSessionId ? (
+					<div className="min-h-0 flex-1">
+						<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
+					</div>
+				) : activeTab ? (
+					<div className="flex min-h-0 flex-1 flex-col">
+						<TouchKeyBar tabId={activeTab.id} />
+						<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+							<TerminalView
+								key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+								tabId={activeTab.id}
+								innoSessionId={effectiveSessionId}
+								workspaceId={ws.activeWorkspaceId ?? undefined}
+							/>
+						</Suspense>
+						<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
+					</div>
+				) : null}
+			</div>
+		</Collapsible>
+	);
+}
+
+/**
+ * Docked terminal view rendered inside the right workspace tab pane, mirroring
+ * BtwDockedPanel. Shares the same A1 surface and toolbar controls.
+ */
+export function TerminalDockedPanel() {
+	const { t } = useTranslation();
+	const STATUS_LABEL: Record<TerminalStatus, string> = {
+		idle: t("terminal.status.idle"),
+		connecting: t("terminal.status.connecting"),
+		connected: t("terminal.status.connected"),
+		running: t("terminal.status.running"),
+		disconnected: t("terminal.status.disconnected"),
+		error: t("terminal.status.error"),
+	};
+	const activeTab = useStoreSnapshot(terminalStore, () => terminalStore.activeDockedTab);
+	const sess = useStoreSnapshot(sessionsStore, () => ({
+		currentSessionId: sessionsStore.currentSessionId,
+	}));
+	const ws = useStoreSnapshot(workspaceStore, () => ({
+		activeWorkspaceId: workspaceStore.activeWorkspaceId,
+	}));
+
+	const [showHistory, setShowHistory] = useState(false);
+
+	const createDockedTab = useCallback(() => {
+		setShowHistory(false);
+		terminalStore.createTab("docked");
+		workspaceStore.setActiveSurface("terminal");
+	}, []);
+
+	const undockActiveTab = useCallback(() => {
+		if (!activeTab) return;
+		setShowHistory(false);
+		terminalStore.undockTab(activeTab.id);
+		fallbackWorkspaceAfterTerminalLeaves(sess.currentSessionId);
+	}, [activeTab, sess.currentSessionId]);
+
+	const effectiveSessionId = sess.currentSessionId || `workspace:${ws.activeWorkspaceId ?? "temp"}`;
+
+	const restartActive = useCallback(async () => {
+		if (!activeTab) return;
+		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
+
+	const clearActive = useCallback(() => {
+		if (!activeTab) return;
+		terminalStore.clearTab(activeTab.id);
+	}, [activeTab]);
+
+	return (
+		<div className="inno-terminal-shell h-full w-full">
+			<div className="inno-terminal-header">
+				{showHistory ? (
+					<>
+						<IconButton
+							size="xs"
+							aria-label={t("terminal.backToTerminal")}
+							title={t("terminal.backToTerminal")}
+							onClick={() => setShowHistory(false)}
+						>
+							<ArrowLeft size={14} />
+						</IconButton>
+						<span className="font-medium text-[var(--inno-text)]">{t("terminal.runs.title")}</span>
+					</>
+				) : (
+					<>
+						{activeTab ? (
+							<Tooltip label={STATUS_LABEL[activeTab.status]}>
+								<span
+									className={`inline-block h-2 w-2 shrink-0 rounded-full ${TERMINAL_STATUS_DOT[activeTab.status]}`}
+									aria-label={STATUS_LABEL[activeTab.status]}
+								/>
+							</Tooltip>
+						) : null}
+						<span className="font-medium text-[var(--inno-text)]">
+							{activeTab ? t("terminal.tabLabel", { number: activeTab.number }) : t("terminal.title")}
+						</span>
+					</>
+				)}
+
+				<div className="ml-auto flex shrink-0 items-center gap-0.5">
+					<IconButton
+						size="xs"
+						aria-label={t("terminal.newTab")}
+						title={t("terminal.newTab")}
+						onClick={createDockedTab}
+					>
+						<Plus size={14} />
+					</IconButton>
+					{activeTab && !showHistory ? (
+						<>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.clear")}
+								title={t("terminal.clear")}
+								onClick={clearActive}
+							>
+								<Trash2 size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.history")}
+								aria-pressed={showHistory}
+								title={t("terminal.history")}
+								onClick={() => setShowHistory(true)}
+							>
+								<History size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.restart")}
+								title={t("terminal.restart")}
+								onClick={() => void restartActive()}
+							>
+								<RotateCcw size={14} />
+							</IconButton>
+							<IconButton
+								size="xs"
+								aria-label={t("terminal.moveToDrawer")}
+								title={t("terminal.moveToDrawer")}
+								onClick={undockActiveTab}
+							>
+								<PanelBottom size={14} />
+							</IconButton>
+						</>
+					) : null}
+				</div>
+			</div>
+
+			{showHistory && sess.currentSessionId ? (
+				<div className="min-h-0 flex-1">
+					<RunsPanel sessionId={sess.currentSessionId} onClose={() => setShowHistory(false)} embedded />
+				</div>
+			) : activeTab ? (
+				<div className="flex min-h-0 flex-1 flex-col">
+					<TouchKeyBar tabId={activeTab.id} />
+					<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+						<TerminalView
+							key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+							tabId={activeTab.id}
+							innoSessionId={effectiveSessionId}
+							workspaceId={ws.activeWorkspaceId ?? undefined}
+						/>
+					</Suspense>
+					<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
+				</div>
 			) : null}
-		</AnimatePresence>
+		</div>
 	);
 }

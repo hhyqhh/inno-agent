@@ -1,53 +1,13 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { cpSync, existsSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { linkKatexFontsPlugin, patchMiniLitMarkedPlugin, stubLmStudioPlugin } from "../inno-agent/web/vite-shared-plugins.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const monoRoot = resolve(__dirname, "../..");
 const webSrc = resolve(__dirname, "../inno-agent/web/src");
-
-// The plugins below mirror apps/inno-agent/web/vite.config.ts — they exist to
-// make @earendil-works/pi-web-ui (pulled in by MarkdownArtifact) bundle
-// correctly. Keep them in sync with the main app's config.
-
-// pi-web-ui depends on @lmstudio/sdk for model discovery,
-// but inno-agent does not use LM Studio — stub it out to avoid bundling.
-const stubLmStudioPlugin = {
-	name: "stub-lmstudio-sdk",
-	enforce: "pre" as const,
-	resolveId(id: string) {
-		if (id === "@lmstudio/sdk") return "\0stub:@lmstudio/sdk";
-	},
-	load(id: string) {
-		if (id === "\0stub:@lmstudio/sdk") return "export const LMStudioClient = class {};";
-	},
-};
-
-// See the main app's vite.config.ts for the rationale: mini-lit's
-// MarkdownBlock re-registers marked extensions on every render; route through
-// a once-per-page-load guard as a source transform.
-const MINILIT_MARKED_GUARD = "__innoRegisterMarkedExtensionsOnce";
-const patchMiniLitMarkedPlugin = {
-	name: "inno-patch-minilit-marked",
-	enforce: "pre" as const,
-	transform(code: string, id: string) {
-		const path = id.split("?", 1)[0];
-		if (!path.includes("@mariozechner/mini-lit") || !path.endsWith("MarkdownBlock.js")) return null;
-		if (code.includes(MINILIT_MARKED_GUARD)) return null;
-		if (code.split("marked.use({").length !== 2) {
-			console.warn("[inno-patch-minilit-marked] unexpected marked.use() count in MarkdownBlock.js — leaving upstream code untouched");
-			return null;
-		}
-		const prelude = `function ${MINILIT_MARKED_GUARD}(markedInstance, options) {\n\tif (globalThis.__innoMarkedExtensionsDone) return;\n\tglobalThis.__innoMarkedExtensionsDone = true;\n\tmarkedInstance.use(options);\n}\n`;
-		return {
-			code: prelude + code.replace("marked.use({", `${MINILIT_MARKED_GUARD}(marked, {`),
-			map: null,
-		};
-	},
-};
 
 export default defineConfig({
 	// Relative base so the site works under any sub-path (GitHub Pages project
@@ -77,7 +37,7 @@ export default defineConfig({
 			"highlight.js/lib/languages/typescript",
 			"highlight.js/lib/languages/xml",
 		],
-		exclude: ["@mariozechner/mini-lit"],
+		exclude: ["@mariozechner/mini-lit", "@silurus/ooxml"],
 	},
 	resolve: {
 		alias: {
@@ -90,32 +50,21 @@ export default defineConfig({
 		stubLmStudioPlugin,
 		patchMiniLitMarkedPlugin,
 		react(),
-		{
-			name: "link-katex-fonts",
-			buildStart() {
-				// pi-web-ui's built CSS references url(fonts/KaTeX_...) relative to
-				// its dist/; the fonts live in node_modules/katex/dist/fonts/.
-				const source = resolve(monoRoot, "node_modules/katex/dist/fonts");
-				const target = resolve(monoRoot, "node_modules/@earendil-works/pi-web-ui/dist/fonts");
-				if (!existsSync(target)) {
-					try {
-						symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
-					} catch (err) {
-						if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
-						cpSync(source, target, { recursive: true });
-					}
-				}
-			},
-		},
+		linkKatexFontsPlugin(monoRoot),
 		tailwindcss(),
 	],
 	server: {
 		port: 5174,
 	},
+	worker: {
+		// Mirror apps/inno-agent/web: BetterOffice spawns ESM workers that require chunk splitting.
+		format: "es",
+	},
 	build: {
+		// Mirror apps/inno-agent/web: DOCX HarfBuzz WASM loader uses top-level await.
+		target: "es2022",
 		rollupOptions: {
 			output: {
-				onlyExplicitManualChunks: true,
 				manualChunks(id) {
 					if (!id.includes("node_modules")) return undefined;
 					if (

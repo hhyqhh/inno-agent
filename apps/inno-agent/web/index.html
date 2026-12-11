@@ -11,21 +11,254 @@
 		<meta name="apple-mobile-web-app-title" content="Inno Agent" />
 		<title>Inno Agent</title>
 		<script>
-			// Apply theme before first paint to prevent flash of wrong theme (FOWT).
+			// Apply theme and startup mode before first paint to prevent FOWT/flash.
 			(function () {
 				try {
-					var t = localStorage.getItem("inno.theme") || "light";
+					var params = new URLSearchParams(window.location.search);
+					var windowKind = params.get("window");
+					var isElectronOverlay = params.get("electronShell") === "1";
+					var stored = localStorage.getItem("inno.theme");
+					var startupTheme = params.get("startupTheme");
+					var t = stored || (startupTheme === "dark" || startupTheme === "light" ? startupTheme : "light");
 					if (t === "system") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 					if (t !== "light" && t !== "dark") t = "light";
 					document.documentElement.setAttribute("data-theme", t);
 					document.documentElement.style.colorScheme = t;
 					if (t === "dark") document.documentElement.classList.add("dark");
+					// Electron 搜索窗或上层有 WebContentsView 启动遮罩时，跳过内部 #loading 避免双层遮挡
+					if (windowKind === "search" || isElectronOverlay) {
+						document.documentElement.classList.add("inno-skip-startup");
+					}
 				} catch (e) {}
 			})();
 		</script>
+		<style>
+			html,
+			body,
+			#root {
+				margin: 0;
+				width: 100%;
+				height: 100%;
+			}
+
+			/* Web 端：随 React 就绪瞬间淡出 */
+			#root {
+				opacity: 0;
+				transition: opacity 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+			}
+
+			body.inno-startup-ready #root {
+				opacity: 1;
+			}
+
+			#loading {
+				position: fixed;
+				inset: 0;
+				z-index: 2147483647;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				background: #f8fafd;
+				user-select: none;
+				transition: opacity 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+			}
+
+			html[data-theme="dark"] #loading {
+				background: #202020;
+			}
+
+			body.inno-startup-ready #loading {
+				pointer-events: none;
+				opacity: 0;
+			}
+
+			body.inno-startup-ready .inno-badge-shell {
+				animation: none;
+			}
+
+			html.inno-skip-startup #root {
+				opacity: 1;
+				transition: none;
+			}
+
+			html.inno-skip-startup #loading {
+				display: none;
+			}
+
+			.inno-badge-shell {
+				position: relative;
+				width: 96px;
+				height: 96px;
+				border-radius: 24px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				overflow: hidden;
+				background: linear-gradient(155deg, #1b1f2e 0%, #10121c 56%, #090a10 100%);
+				box-shadow:
+					0 20px 44px -12px rgba(15, 23, 42, 0.32),
+					0 8px 18px -8px rgba(88, 76, 255, 0.22),
+					0 1px 2px rgba(15, 23, 42, 0.14);
+				transform-origin: center;
+				/* Web 秒开刷新时延迟 150ms 再显现徽章，避免一闪而过 */
+				opacity: 0;
+				animation: inno-web-badge-reveal 0.14s ease 0.15s forwards;
+			}
+
+			html[data-theme="dark"] .inno-badge-shell {
+				box-shadow:
+					0 24px 48px -12px rgba(0, 0, 0, 0.68),
+					0 8px 22px -8px rgba(107, 147, 255, 0.2);
+			}
+
+			@keyframes inno-web-badge-reveal {
+				to {
+					opacity: 1;
+				}
+			}
+
+			.inno-badge-shell::before {
+				content: "";
+				position: absolute;
+				inset: 0;
+				border-radius: inherit;
+				padding: 1px;
+				background: linear-gradient(
+					140deg,
+					rgba(255, 255, 255, 0.26) 0%,
+					rgba(147, 180, 255, 0.14) 38%,
+					rgba(255, 255, 255, 0.04) 100%
+				);
+				-webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+				-webkit-mask-composite: xor;
+				mask-composite: exclude;
+				pointer-events: none;
+			}
+
+			.inno-badge-glow {
+				position: absolute;
+				width: 72px;
+				height: 72px;
+				border-radius: 50%;
+				background: radial-gradient(
+					circle,
+					rgba(107, 147, 255, 0.32) 0%,
+					rgba(88, 76, 255, 0.14) 48%,
+					transparent 74%
+				);
+				filter: blur(8px);
+				opacity: 0.78;
+				pointer-events: none;
+			}
+
+			.inno-badge-svg {
+				position: relative;
+				z-index: 1;
+				width: 58px;
+				height: 58px;
+				display: block;
+			}
+
+			@media (prefers-reduced-motion: reduce) {
+				#root,
+				#loading {
+					transition: opacity 0.12s linear;
+				}
+				.inno-badge-shell {
+					animation: none;
+					opacity: 1;
+				}
+			}
+		</style>
 	</head>
 	<body class="h-full m-0 bg-background text-foreground">
 		<div id="root" class="h-full"></div>
+		<div id="loading" role="status" aria-busy="true" aria-label="Loading...">
+			<div class="inno-badge-shell">
+				<div class="inno-badge-glow" aria-hidden="true"></div>
+				<svg
+					class="inno-badge-svg"
+					viewBox="0 0 64 64"
+					fill="none"
+					xmlns="http://www.w3.org/2000/svg"
+					aria-hidden="true"
+				>
+					<defs>
+						<linearGradient id="inno-web-i-grad" x1="13" y1="47" x2="27" y2="19" gradientUnits="userSpaceOnUse">
+							<stop offset="0%" stop-color="#C7D7FF" />
+							<stop offset="100%" stop-color="#FFFFFF" />
+						</linearGradient>
+						<linearGradient id="inno-web-a-grad" x1="24" y1="47" x2="51" y2="19" gradientUnits="userSpaceOnUse">
+							<stop offset="0%" stop-color="#6B93FF" />
+							<stop offset="52%" stop-color="#7B6CFF" />
+							<stop offset="100%" stop-color="#C4B5FD" />
+						</linearGradient>
+						<linearGradient id="inno-web-bridge-grad" x1="31" y1="48" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+							<stop offset="0%" stop-color="#85A6FF" />
+							<stop offset="100%" stop-color="#B8A9FF" />
+						</linearGradient>
+						<linearGradient id="inno-web-spark-grad" x1="45" y1="10" x2="56" y2="21" gradientUnits="userSpaceOnUse">
+							<stop offset="0%" stop-color="#FFFFFF" />
+							<stop offset="100%" stop-color="#BFD3FF" />
+						</linearGradient>
+					</defs>
+					<path
+						d="M13.1 46.9Q20.2 33.4 27.0 19.1"
+						stroke="url(#inno-web-i-grad)"
+						stroke-width="4.2"
+						stroke-linecap="round"
+					/>
+					<path
+						d="M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9"
+						stroke="url(#inno-web-a-grad)"
+						stroke-width="4.2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					/>
+					<path
+						d="M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z"
+						fill="url(#inno-web-bridge-grad)"
+					/>
+					<path
+						d="M50.5 10.2L52.0 14.2L56.0 15.7L52.0 17.2L50.5 21.2L49.0 17.2L45.0 15.7L49.0 14.2L50.5 10.2Z"
+						fill="url(#inno-web-spark-grad)"
+					/>
+				</svg>
+			</div>
+		</div>
+		<script type="module">
+			const startupLoading = document.getElementById("loading");
+			const skipStartup = document.documentElement.classList.contains("inno-skip-startup");
+			let finished = false;
+
+			const stripElectronStartupParams = () => {
+				try {
+					const url = new URL(window.location.href);
+					if (!url.searchParams.has("electronShell") && !url.searchParams.has("startupTheme")) return;
+					url.searchParams.delete("electronShell");
+					url.searchParams.delete("startupTheme");
+					window.history.replaceState(window.history.state, "", url.toString());
+				} catch {}
+			};
+
+			const finishStartup = () => {
+				if (finished) return;
+				finished = true;
+				stripElectronStartupParams();
+				document.body.classList.add("inno-startup-ready");
+				window.setTimeout(() => startupLoading?.remove(), 180);
+			};
+
+			if (skipStartup) {
+				finished = true;
+				stripElectronStartupParams();
+				document.body.classList.add("inno-startup-ready");
+				startupLoading?.remove();
+			} else {
+				window.addEventListener("inno-react-startup-ready", finishStartup, { once: true });
+				window.setTimeout(finishStartup, 3000);
+			}
+		</script>
 		<script type="module" src="/src/main.tsx"></script>
 	</body>
 </html>

@@ -64,6 +64,8 @@ afterEach(() => {
 	renderer.cy = null;
 	themeStyle.remove();
 	document.documentElement.removeAttribute("data-theme");
+	delete document.body.dataset.windowLayoutResizing;
+	delete document.body.dataset.windowResizing;
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
@@ -150,5 +152,108 @@ describe("graph viewport interactions", () => {
 		expect(Number(node.numericStyle("font-size")) * renderer.cy!.zoom()).toBeGreaterThanOrEqual(12);
 		expect(node.style("color")).toBe(labelColor);
 		expect(node.numericStyle("min-zoomed-font-size")).toBe(10);
+	});
+
+	it("selects a node on single tap without leaving graph, and opens page on dbltap", () => {
+		const selectPageSpy = vi.spyOn(notebookStore, "selectPage").mockResolvedValue();
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		act(() => cy.getElementById("a").emit("tap"));
+		expect(notebookStore.selectedNodeId).toBe("a");
+		expect(selectPageSpy).not.toHaveBeenCalled();
+		expect(screen.getByText("Page A")).toBeTruthy();
+
+		act(() => cy.getElementById("a").emit("dbltap"));
+		expect(selectPageSpy).toHaveBeenCalledWith("a");
+	});
+
+	it("keeps query nodes visible by default and preserves search highlight after mouseout", () => {
+		notebookStore.nodes = [
+			...notebookStore.nodes,
+			{ id: "q1", title: "Research Question", type: "query", tags: ["research"], community: 0 },
+		];
+		notebookStore.searchQuery = "Research";
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		expect(cy.getElementById("q1").hasClass("hidden")).toBe(false);
+		expect(cy.getElementById("q1").hasClass("hl")).toBe(true);
+
+		act(() => cy.getElementById("a").emit("mouseover"));
+		act(() => cy.getElementById("a").emit("mouseout"));
+		expect(cy.getElementById("q1").hasClass("hl")).toBe(true);
+		expect(cy.getElementById("a").hasClass("dim")).toBe(true);
+	});
+
+	it("resizes synchronously on container size change without clipping and skips redundant internal resizes", () => {
+		const observations: Array<{ target: Element; cb: ResizeObserverCallback }> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			private cb: ResizeObserverCallback;
+			constructor(cb: ResizeObserverCallback) { this.cb = cb; }
+			observe(target: Element) { observations.push({ target, cb: this.cb }); }
+			disconnect() {}
+		});
+
+		const { container } = renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		const onResizeSpy = vi.fn();
+		cy.on("resize", onResizeSpy);
+		const stageObs = observations.find((entry) => entry.target.className === "h-full w-full");
+		expect(stageObs).toBeTruthy();
+		const graphStage = stageObs!.target as HTMLElement;
+		expect(container.contains(graphStage)).toBe(true);
+
+		let width = 426;
+		let height = 600;
+		Object.defineProperty(graphStage, "clientWidth", { configurable: true, get: () => width });
+		Object.defineProperty(graphStage, "clientHeight", { configurable: true, get: () => height });
+
+		// Widening the container resizes immediately in the ResizeObserver frame
+		// so the canvas never lags behind and clips against the old width.
+		width = 640;
+		stageObs!.cb([], {} as ResizeObserver);
+		expect(onResizeSpy).toHaveBeenCalledTimes(1);
+
+		// Cytoscape's delayed internal cy.resize() or duplicate ResizeObserver
+		// ticks at the same dimensions should be skipped.
+		cy.resize();
+		stageObs!.cb([], {} as ResizeObserver);
+		expect(onResizeSpy).toHaveBeenCalledTimes(1);
+
+		// Collapsing to 0x0 temporarily should not wipe the sized canvas.
+		width = 0;
+		height = 0;
+		stageObs!.cb([], {} as ResizeObserver);
+		expect(onResizeSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("flushes the pending render synchronously when cy.resize clears a live canvas", () => {
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		const fakeRenderer = {
+			destroyed: false,
+			requestedFrame: false,
+			renderOptions: { forced: false },
+			render: vi.fn(),
+		};
+		const cyInternal = cy as unknown as {
+			headless: () => boolean;
+			batching: () => boolean;
+			renderer: () => typeof fakeRenderer;
+			notify: (eventName: string) => void;
+		};
+		vi.spyOn(cyInternal, "headless").mockReturnValue(false);
+		vi.spyOn(cyInternal, "batching").mockReturnValue(false);
+		vi.spyOn(cyInternal, "renderer").mockReturnValue(fakeRenderer);
+		vi.spyOn(cyInternal, "notify").mockImplementation((eventName: string) => {
+			if (eventName === "resize") {
+				fakeRenderer.requestedFrame = true;
+			}
+		});
+
+		cy.resize();
+
+		expect(fakeRenderer.render).toHaveBeenCalledTimes(1);
+		expect(fakeRenderer.render).toHaveBeenCalledWith(fakeRenderer.renderOptions);
+		expect(fakeRenderer.requestedFrame).toBe(false);
 	});
 });

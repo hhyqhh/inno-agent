@@ -20,7 +20,7 @@ beforeEach(async () => {
 afterEach(async () => { await service.dispose(); await rm(root, { recursive: true, force: true }); vi.clearAllMocks(); });
 
 describe("Word PDF previews", () => {
-	it.each(["doc", "docx"])("converts an immutable %s snapshot without changing the original", async (extension) => {
+	it.each(["doc", "docx", "pptx"])("converts an immutable %s snapshot without changing the original", async (extension) => {
 		await writeFile(join(root, `source.${extension}`), "original document");
 		const result = await service.get(root, `source.${extension}`);
 		expect(await readFile(result.path)).toEqual(pdf);

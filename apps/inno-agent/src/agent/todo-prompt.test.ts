@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../config.js";
 import { closeL2Memory } from "../memory/l2/l2-memory.js";
-import { closeL3Memory } from "../memory/l3/l3-tools.js";
+import { closeL3Memory } from "../memory/l3/l3-memory.js";
 import { resolveRuntimePaths } from "../runtime.js";
 import { createInnoExtension } from "./inno-extension.js";
 import { TODO_PROMPT_HINT } from "./system-prompt.js";

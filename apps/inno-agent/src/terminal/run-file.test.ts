@@ -1,17 +1,20 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MAX_RUN_FILE_CONTENT_LENGTH, resolveRunFilePath, writeRunFile } from "./run-file.js";
 
 let dir: string;
+let outsideDir: string;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), "inno-run-file-"));
+	outsideDir = mkdtempSync(path.join(tmpdir(), "inno-run-file-outside-"));
 });
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
+	rmSync(outsideDir, { recursive: true, force: true });
 });
 
 describe("resolveRunFilePath", () => {
@@ -42,5 +45,15 @@ describe("writeRunFile", () => {
 
 	it("rejects an escaping file name", () => {
 		expect(() => writeRunFile(dir, "../evil.py", "x")).toThrow(/Invalid run file name/);
+	});
+
+	it.skipIf(process.platform === "win32")("rejects symlinks pointing outside cwd", () => {
+		const outsideTarget = path.join(outsideDir, "escaped.py");
+		writeFileSync(outsideTarget, "original");
+		symlinkSync(outsideTarget, path.join(dir, "link.py"));
+
+		expect(resolveRunFilePath(dir, "link.py")).toBeNull();
+		expect(() => writeRunFile(dir, "link.py", "overwritten")).toThrow(/Invalid run file name/);
+		expect(readFileSync(outsideTarget, "utf8")).toBe("original");
 	});
 });

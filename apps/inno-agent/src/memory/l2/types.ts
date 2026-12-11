@@ -85,15 +85,3 @@ export interface WikiPageFrontmatter {
 	/** Explicit teaching dependencies. Ordinary wikilinks remain non-directional relatedness. */
 	prerequisites?: WikiPrerequisite[];
 }
-
-/**
- * Result returned from an ingest operation.
- */
-export interface IngestResult {
-	id: string;
-	title: string;
-	rawPath: string;
-	extractedPath: string;
-	wikiPagePath: string;
-	message: string;
-}

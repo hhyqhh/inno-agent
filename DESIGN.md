@@ -1,0 +1,133 @@
+# InnoAgent GUI 设计规范
+
+> 状态：现行规范（随 UI 演进持续同步）。作为新增和调整 GUI 的共同依据，聚焦全局视觉 Token、共享控件契约、动效与全站文案术语；具体模块的界面与交互规格拆分在 [docs/features/](./docs/README.md)。
+
+## 目标与范围
+
+本规范适用于 `apps/inno-agent/web/src/` 中由项目维护的 GUI（React 页面、共享控件、弹层和 Electron/Web 共用界面），约束视觉表现与交互反馈，不替代业务状态或数据流设计。
+
+整体追求克制、轻盈、协调的视觉语言：信息密度高但不拥挤，表面层次明确但不靠重阴影，品牌色用于强调而不铺满界面。**统一指同一语义角色共享基础规则，而非所有控件外观一致。**
+
+## 代码中的设计来源
+
+- `apps/inno-agent/web/src/app.css`：样式入口，**仅保留 `@import`**，按层叠顺序引入第三方样式、Tailwind、`themes.css` 和 `styles/*.css`；新规则加入 `styles/` 对应域文件。
+- `apps/inno-agent/web/src/themes.css`：`light` 和 `dark` 两套主题的语义变量覆写（同步检查两套主题）。
+- `apps/inno-agent/web/src/styles/`：按域拆分的样式，`base.css` 定义 CJK 优先字体栈、Tailwind 字号映射、全局基础样式与 `:root` 默认语义变量。
+- `apps/inno-agent/web/src/react/ui/`：项目共享控件库（`index.ts` 为公开入口），基于 Radix 行为基元包装 InnoAgent 的表面、行高、选中态与键盘行为。业务组件**优先从 `react/ui/index.ts` 导入**，避免直接拼装 Radix 与局部样式。
+
+### 自动化守卫与手工检查
+
+- [app.css.test.ts](./apps/inno-agent/web/src/app.css.test.ts) 等前端测试已覆盖关键布局与交互回归（如全屏预览工具栏、拖动轨道、消息动作焦点等）。
+- 视觉 Token、裸色值与明暗主题对称性仍需开发者在审阅与验证阶段重点把关（不新增未映射的一次性像素字号和裸 `#hex` 色值）。
+
+---
+
+## 视觉基础（Tokens）
+
+### 颜色与表面
+
+使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据除外）：
+
+| 语义 | 变量 | 用途 |
+| --- | --- | --- |
+| 页面底色 | `--inno-background` | 页面与主工作区背景（共享菜单与弹层跟随此底色） |
+| 默认表面 | `--inno-surface` | 输入控件、普通面板和卡片 |
+| 柔和内嵌面 | `--inno-surface-muted` | 输入背景、次级区域、弱强调区域 |
+| 浮起表面 | `--inno-surface-raised` | 抬起卡片、标签、提示条 |
+| 结构区域 | `--inno-sidebar-bg` / `expanded-bg` / `preview-bg` / `rail-bg` / `active`、`--inno-window-chrome-bg`、`--inno-chat-bg`、`--inno-workspace-bg` / `chrome` | 对应布局区域与状态，禁止跨语义泛用 |
+| 边界与文本 | `--inno-border`、`--inno-border-strong`、`--inno-text`、`--inno-text-muted`、`--inno-text-subtle` | 细边界与三层文字对比 |
+| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色 |
+| 滑杆与开关 | `--inno-slider-fill` / `fill-max` / `thumb`、`--inno-switch-on` / `off` | 离散滑杆与 `Switch` 轨道 |
+| 设置面板层级 | `--inno-settings-bg` / `card-bg` / `card-hover` / `control-bg` / `control-shadow` / `divider` / `nav-active` / `nav-hover` | 设置弹窗专用纯白/深灰画布与无边框卡片层级 |
+| 状态色 | `--inno-success`、`--inno-warning`、`--inno-danger`（及自动派生的 `*-bg`、`*-border`） | 仅用于真实状态，不作装饰色 |
+
+先用表面明度、留白与文字层级建立主次，再加边框或颜色；浅色与深色主题必须同步维护。
+
+### 字体与界面密度
+
+使用 `styles/base.css` 定义的 CJK 优先字体栈与单一基准变量 `--inno-ui-font-size`，支持 **舒适（默认，14px）** 与 **高效（`:root[data-ui-scale="compact"]`，13px）**。**禁止修改 `html { font-size }`**。
+
+| 角色 | 语义变量 / Tailwind 类 | 舒适 | 高效 |
+| --- | --- | ---: | ---: |
+| 极紧凑角标/微按钮 | `--inno-font-size-2xs` | 10px | 9px |
+| 微型辅助标签 | `--inno-font-size-micro` | 11px | 10px |
+| 极弱辅助信息 | `--inno-font-size-body-xs` / `text-xs` | 12px | 11px |
+| 次级说明/过程行/胶囊 | `--inno-font-size-caption` | 13px | 12px |
+| 默认正文与常规控件 | `--inno-font-size-body-sm` / `text-sm` | 14px | 13px |
+| 主要列表标题 | `--inno-font-size-body-md` / `text-base` | 16px | 15px |
+| 区块标题 | `--inno-font-size-body-lg` / `text-lg` | 18px | 17px |
+| 页面大标题 | `--text-xl` / `text-xl` | 20px | 19px |
+
+新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**。
+
+### 间距、尺寸、圆角与阴影
+
+- **间距与尺寸**：以 4px 为基准（4 / 8 / 12 / 16 / 24px）。常用图标 14 / 16 / 18 / 20px；常规控件高度 28 / 32 / 36px（`Button` `compact` 固定 20px 仅用于高密度辅助区；主要/触控操作从 `xs` 28px 起）。
+- **圆角层级**：
+  - `rounded-md`（6px）：极紧凑行与小控件；
+  - `rounded-lg`（8px）：普通表单控件（`Input`/`Textarea`/`Select`/`Button`）与紧凑列表项卡片；
+  - `rounded-xl`（12px）：独立区块卡片、设置页 `SettingsFieldTile`、表单弹窗输入框及轻量确认卡；
+  - `rounded-2xl`（16px）：中大型模态框与设置页 `SettingsCard`；
+  - `rounded-full`：仅用于标签、胶囊控件、搜索胶囊或圆形图标按钮。
+  - 内嵌控件圆角必须小于或等于外层容器；不新增任意圆角值。
+- **阴影**：靠背景差与细边界建立基础层次；普通卡片不用明显阴影；菜单与对话框使用克制的统一浮层阴影。
+- **滚动条防抖动**：纵向可滚动区域禁止裸写 `overflow-y: auto` / `overflow-y-auto` 而不预留槽位——居中内容容器用 `.inno-centered-scroll`（`scrollbar-gutter: stable both-edges`），非居中列表、侧边栏与弹窗正文用 `.inno-stable-scroll` / `.workspace-scroll` / `.sidebar-scroll`（`scrollbar-gutter: stable`），防止滚动条出现时内容向左跳动。
+
+---
+
+## 共享控件族契约（`react/ui/`）
+
+| 语义场景 | 强制复用组件 | 核心规则 |
+| --- | --- | --- |
+| 按钮 / 图标按钮 | `Button` / `IconButton` | 使用 `primary` / `secondary` / `ghost` / `danger` 与 `compact` / `xs` / `sm` / `md`；筛选项用 `primary` 表示已选 + `aria-pressed`；`IconButton` 必传 `aria-label`；按下仅变色不默认缩放；键盘保留焦点环、程序化恢复聚焦不显焦点环 |
+| 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(350ms) / `info`(550ms) / `passive`(700ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
+| 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
+| 输入、日期与开关 | `Input` / `Textarea` / `Switch` / `Checkbox` / `Radio` / `DatePicker` / `TimePicker` | 聚焦用中性加深边界（不用蓝框/外发光）；外层已有输入面时内层用 `variant="bare"`，禁用双层焦点环；带图标用 `hasLeadingAdornment` / `hasTrailingAdornment`；设置表单包裹 `react/settings/primitives.tsx` 的 `SettingsFieldTile`；操作区右对齐「左次右主」 |
+| 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；轨道 20px / 滑块 24px / 命中区 30px；最高档流光特效在 `prefers-reduced-motion` 下关闭 |
+| 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；当前选中保持正文色 + 右侧中性勾选标记（不铺彩底）；含滑杆等复杂交互面板用 `Popover`；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
+| 页面与弹层容器 | `WorkbenchPage` / `PageSkeletons` / `Dialog` / `ConfirmCard` / `NoticeHost` | 功能页复用 `WorkbenchPage`（`max-w-[1080px]`）；模态框用 `Dialog`（原生 `showModal()` + `rgba(0,0,0,0.4)` 遮罩，局部用 `scoped` + `inert`，要求 `pointerdown` 落在遮罩才关闭）；二次确认用 `ConfirmCard`；提示用 `pushNotice`（`toast` ≤ 3 条，`banner` 支持倒计时），禁止业务自建悬浮 toast |
+
+---
+
+## 动效基础
+
+优先仅动画 `opacity` 和 `transform`，避免布局重排和锚点漂移；持续动画仅用于真实加载或运行状态。**必须响应 `prefers-reduced-motion`**。
+
+| 变量 | 当前值 | 主要用途 |
+| --- | ---: | --- |
+| `--inno-dur-fast` | `120ms` | 图标、颜色与短反馈 |
+| `--inno-dur-ui` | `160ms` | hover、选中、紧凑菜单与一般控件 |
+| `--inno-dur-modal` | `220ms` | 对话框或较大面板进出 |
+| `--inno-ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | 常见进入与响应 |
+| `--inno-ease-in-out` | `cubic-bezier(0.77, 0, 0.175, 1)` | 连续展开与收起 |
+
+CSS 与 `motion/react`（`useUITransition`）统一消费以上时长层级，**不在业务组件内联新时长或对 CSS 变量直接做 JS 色彩插值**。
+
+---
+
+## 主题、可访问性与文案规范
+
+- **主题与响应式**：新增表面/边界/状态必须同时验证 `light` 与 `dark`；跟随系统开关实时生效；窄屏下不隐藏主要操作、不依赖固定宽度单行截断。
+- **可访问性**：菜单/选择器支持完整键盘路径与 ARIA role/state；焦点必须可见；状态不能只靠颜色传达。
+- **全站文案与术语红线**（用户可见文本一律走 `i18next`，中英文键保持对称）：
+  - 中文固定术语：**「提供方」**（不用提供商/服务商/Provider）、**「思考强度」**（不用推理强度）、**「启用 / 停用」**（不用禁用）、**「对话」**、**「Inno Agent」**（带空格），人称统一用**「你」**；
+  - 搜索占位符统一为**「搜索<对象>…」**（标准省略号 `…`，不用 `...`）；
+  - 中文界面使用全角标点（`，`、`：`、`（）`、`？`），中英文/数字间留空格；
+  - 英文表单标签采用 **Sentence case**（如 `Provider ID`、`API Key`、`Supports reasoning`）。
+
+---
+
+## 模块级 UI 规格索引（按需阅读）
+
+- **桌面工作台、分栏与侧栏**：[docs/features/desktop-workbench.md](./docs/features/desktop-workbench.md)
+- **起始页、文件预览与 Office 编辑器**：[docs/features/workspace-and-office-editors.md](./docs/features/workspace-and-office-editors.md)、[docs/features/word-editor.md](./docs/features/word-editor.md)
+- **欢迎页、时间线、问卷与知识图谱**：[docs/features/chat-and-notebook.md](./docs/features/chat-and-notebook.md)
+- **上下文用量指示器 & 思考强度选择器**：[docs/features/context-usage.md](./docs/features/context-usage.md)、[docs/features/reasoning-effort.md](./docs/features/reasoning-effort.md)
+
+---
+
+## 渐进迁移规则
+
+1. 先复用现有 token 与 `react/ui/`；跨组件重复需求再提炼为共享变体。
+2. 按语义组件族分批收敛，不在单次 PR 中无关扫改未迁移页面。
+3. 有意保留的例外需在对应规范说明原因；新增全局 token 必须具备跨组件语义。

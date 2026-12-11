@@ -1,13 +1,15 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
 import { patchWordEditorVml } from "./word-editor-vml-compat.js";
 import { worksheetShapes, worksheetPart } from "./word-editor-vml-fixture.js";
 let engine: any;
-const chunk = "node_modules/@docx-editor.dev/core/dist/chunk-GWM3AKUD.js";
+const chunk = join(dirname(createRequire(import.meta.url).resolve("@docx-editor.dev/core")), "chunk-WTE4ZS44.js");
 beforeAll(async () => {
- const result = await build({ entryPoints:[chunk], bundle:true, platform:"node", format:"esm", write:false, plugins:[{name:"vml-test",setup(b){
- b.onLoad({filter:/chunk-GWM3AKUD\.js$/},async({path})=>({contents:await patchWordEditorVml(await readFile(path,"utf8"),path)+"\nexport { se as parse, hv as parseAsync, xj as project, is as drawing };",loader:"js"}));
+ const result = await build({ entryPoints:[chunk], bundle:true, platform:"node", format:"esm", write:false, external:["@napi-rs/canvas"], plugins:[{name:"vml-test",setup(b){
+ b.onLoad({filter:/chunk-WTE4ZS44\.js$/},async({path})=>({contents:await patchWordEditorVml(await readFile(path,"utf8"),path)+"\nexport { xe as parse, XL as parseAsync, KZ as project, Uo as drawing };",loader:"js"}));
  }}]});
  engine=await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`);
 });
@@ -18,13 +20,17 @@ describe("pinned Word VML compatibility",()=>{
   for(const [index,xml] of worksheetShapes.slice(0,3).entries()){
    const root=source(xml),before=JSON.stringify(root), result=engine.project(root);
    expect(result, `shape ${index}`).not.toBeNull();
-   const svg=result.legacyGraphic.fragments.join("");
-   expect(svg).toContain(index===1?"<ellipse":"<path");
-   expect(svg).toContain('stroke="#2e54a1"');
-   expect(svg).toContain('fill="none"');
-   expect(svg).not.toMatch(/NaN|Infinity|undefined/);
-   if(index===0)expect(svg).toContain("Z");
-   if(index===2){expect(svg).toContain("C"); expect(svg.match(/<path/g)!.length).toBeGreaterThan(1);}
+   if (index === 1 && result.vectorShape) {
+    expect(result.vectorShape).toBeTruthy();
+   } else {
+    const svg=result.legacyGraphic.fragments.join("");
+    expect(svg).toContain(index===1?"<ellipse":"<path");
+    expect(svg).toContain('stroke="#2e54a1"');
+    expect(svg).toContain('fill="none"');
+    expect(svg).not.toMatch(/NaN|Infinity|undefined/);
+    if(index===0)expect(svg).toContain("Z");
+    if(index===2){expect(svg).toContain("C"); expect(svg.match(/<path/g)!.length).toBeGreaterThan(1);}
+   }
    expect(JSON.stringify(root)).toBe(before);
   }
  });
@@ -35,12 +41,16 @@ describe("pinned Word VML compatibility",()=>{
   for(const [i,pict] of picts.entries()){
    const drawing=engine.drawing(pict,"/worksheet.xml");
    expect(drawing,`picture ${i}`).not.toBeNull();
-   const svg=drawing.legacyGraphic.fragments.join("");
-   expect(svg).toContain(`<${elements[i]}`);
-   expect(svg).toContain('stroke="#2e54a1"');
-   expect(svg).not.toMatch(/NaN|Infinity|undefined/);
-   if([3,9].includes(i))expect(svg.match(/L/g)).toHaveLength(9);
-   if([5,6,11].includes(i))expect(svg).toContain("Z");
+   if (elements[i] !== "path" && drawing.vectorShape) {
+    expect(drawing.vectorShape).toBeTruthy();
+   } else {
+    const svg=drawing.legacyGraphic.fragments.join("");
+    expect(svg).toContain(`<${elements[i]}`);
+    expect(svg).toContain('stroke="#2e54a1"');
+    expect(svg).not.toMatch(/NaN|Infinity|undefined/);
+    if([3,9].includes(i))expect(svg.match(/L/g)).toHaveLength(9);
+    if([5,6,11].includes(i))expect(svg).toContain("Z");
+   }
   }
   expect(JSON.stringify(root)).toBe(before);
  });

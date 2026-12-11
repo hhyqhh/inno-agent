@@ -8,7 +8,7 @@
 import { tavily, type TavilySearchResponse } from "@tavily/core";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { ConfigHolder } from "./inno-extension.js";
+import type { ConfigHolder } from "./config-holder.js";
 import { logger } from "../logger.js";
 
 /** Upper bound for a single search request (seconds, Tavily API timeout). */

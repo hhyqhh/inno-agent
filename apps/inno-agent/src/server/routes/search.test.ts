@@ -6,9 +6,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRuntimePaths } from "../../runtime.js";
 import { closeL2Memory, getL2Memory } from "../../memory/l2/l2-memory.js";
-import { closeL3Memory, getL3Memory } from "../../memory/l3/l3-tools.js";
+import { closeL3Memory, getL3Memory } from "../../memory/l3/l3-memory.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { resetAgentCommandStoreForTests } from "../agent-command-store.js";
+import { flushAllJsonWrites } from "../../storage/file-store.js";
+import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
 import { handleSearchRoutes, type SearchRouteContext } from "./search.js";
 
@@ -36,11 +37,13 @@ describe("global search", () => {
 		ctx = { dataDir: paths.dataDir, paths, workspaceRegistry };
 		resetAgentCommandStoreForTests();
 	});
-	afterEach(() => {
+	afterEach(async () => {
 		vi.restoreAllMocks();
 		closeL2Memory(ctx.paths.l2DataDir);
 		closeL3Memory(ctx.paths.l3DataDir);
 		resetAgentCommandStoreForTests();
+		// Drain async scheduleJsonWrite calls (e.g. workspaceRegistry.createWorkspace) before removing temp dir.
+		await flushAllJsonWrites();
 		rmSync(dir, { recursive: true, force: true });
 	});
 

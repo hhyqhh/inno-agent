@@ -23,6 +23,7 @@ apps/*/web/dist/
 graphify-out/
 .claude/
 .tmp/
+.vitest/
 
 # Icon build intermediates (keep icon.svg/icns/png)
 build/icon.iconset/
@@ -30,6 +31,7 @@ build/icon.iconset/
 # Docs (local only)
 apps/inno-agent/docs/
 .zcode/
+.zcodeignore
 
 # Signing credentials: never commit private keys, exports, or local passwords
 *.p12

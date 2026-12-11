@@ -1,4 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
+import { saveRecentFiles } from "../api/settings.js";
 import {
 	getWorkspaceFile,
 	getWorkspaceTree,
@@ -59,6 +60,14 @@ export function previewTabKey(tab: Pick<WorkspacePreviewTab, "path" | "workspace
 // key (`<prefix>#<n>`) per click so multiple start pages can coexist.
 export const WORKSPACE_START_TAB = "/__inno_start__";
 export const WORKSPACE_CONVERSATION_TAB = "/__inno_conversation__";
+export const WORKSPACE_BTW_TAB_PREFIX = "/__inno_btw__/";
+export function btwTabKey(tabId: string): string { return `${WORKSPACE_BTW_TAB_PREFIX}${tabId}`; }
+export function isBtwTabKey(key: string): boolean { return key.startsWith(WORKSPACE_BTW_TAB_PREFIX); }
+export function btwTabIdFromKey(key: string): string { return key.slice(WORKSPACE_BTW_TAB_PREFIX.length); }
+export const WORKSPACE_TERMINAL_TAB_PREFIX = "/__inno_terminal__/";
+export function terminalTabKey(tabId: string): string { return `${WORKSPACE_TERMINAL_TAB_PREFIX}${tabId}`; }
+export function isTerminalTabKey(key: string): boolean { return key.startsWith(WORKSPACE_TERMINAL_TAB_PREFIX); }
+export function terminalTabIdFromKey(key: string): string { return key.slice(WORKSPACE_TERMINAL_TAB_PREFIX.length); }
 
 export function isStartTabKey(key: string | null | undefined): boolean {
 	return typeof key === "string" && key.startsWith(WORKSPACE_START_TAB);
@@ -97,8 +106,8 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	/** Opaque tab key (workspace + relative path), not a filesystem path. */
 	activePreviewPath: string | null = null;
 	/** Fullscreen surface selection; file tabs continue owning their drafts. */
-	activeSurface: "conversation" | "preview" = "preview";
-	setActiveSurface(surface: "conversation" | "preview"): void {
+	activeSurface: "conversation" | "preview" | "btw" | "terminal" = "preview";
+	setActiveSurface(surface: "conversation" | "preview" | "btw" | "terminal"): void {
 		if (this.activeSurface === surface) return;
 		this.activeSurface = surface;
 		this.emit("change", undefined);
@@ -157,15 +166,52 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.newStartPage();
 	}
 
-	/** Mint a fresh start-page tab; the "+" button allows repeated start tabs. */
+	/** Mint a fresh start-page tab; the "+" button places it right next to the existing start tab. */
 	newStartPage(): void {
 		const key = `${WORKSPACE_START_TAB}#${++this.startTabSeq}`;
-		this.previewTabs = [...this.previewTabs, { ...emptyFilePreview(), path: key, name: "" }];
+		const nextTab = { ...emptyFilePreview(), path: key, name: "" };
+		const activeIdx = this.activePreviewPath
+			? this.previewTabs.findIndex((tab) => previewTabKey(tab) === this.activePreviewPath && isStartTab(tab))
+			: -1;
+		let insertAfter = activeIdx;
+		if (insertAfter < 0) {
+			for (let i = this.previewTabs.length - 1; i >= 0; i -= 1) {
+				if (isStartTab(this.previewTabs[i]!)) {
+					insertAfter = i;
+					break;
+				}
+			}
+		}
+		if (insertAfter >= 0) {
+			const tabs = [...this.previewTabs];
+			tabs.splice(insertAfter + 1, 0, nextTab);
+			this.previewTabs = tabs;
+		} else {
+			this.previewTabs = [...this.previewTabs, nextTab];
+		}
 		this.activatePreview(key);
 	}
 
-	private persistRecentFiles(): void {
+	private persistRecentFiles(syncRemote = true): void {
 		try { if (typeof localStorage !== "undefined") localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(this.recentFiles)); } catch { /* History is optional when storage is unavailable/full. */ }
+		if (syncRemote) void saveRecentFiles(this.recentFiles).catch(() => {});
+	}
+
+	/** Sync recent file history from backend settings on startup; migrate local cache if backend is empty. */
+	hydrateRecentFiles(serverFiles: unknown): void {
+		if (!Array.isArray(serverFiles) || serverFiles.length === 0) {
+			if (this.recentFiles.length > 0) void saveRecentFiles(this.recentFiles).catch(() => {});
+			return;
+		}
+		const valid = serverFiles.filter((file): file is RecentWorkspaceFile => Boolean(file)
+			&& (file.workspaceId === null || typeof file.workspaceId === "string")
+			&& typeof file.path === "string" && file.path.length > 0 && !file.path.startsWith("/") && !/^[A-Za-z]:/.test(file.path) && !file.path.split(/[\\/]/).includes("..")
+			&& typeof file.name === "string" && typeof file.openedAt === "number" && Number.isFinite(file.openedAt)).slice(0, 40);
+		if (valid.length > 0) {
+			this.recentFiles = valid;
+			this.persistRecentFiles(false);
+			this.emit("change", undefined);
+		}
 	}
 
 	private rememberFile(path: string, name: string, workspaceId: string | null): void {

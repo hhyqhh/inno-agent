@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
-import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuTrigger } from "./Menu.js";
+import { Fragment, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "./Menu.js";
 
 export interface ContextMenuItem {
 	label: ReactNode;
+	icon?: ReactNode;
 	onSelect: () => void;
 	danger?: boolean;
+	separatorBefore?: boolean;
 }
 
 interface ContextMenuProps {
@@ -16,7 +19,11 @@ interface ContextMenuProps {
 
 /** Fixed-coordinate context actions using the shared menu behavior and styling. */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
-	return (
+	// Portal the fixed-position trigger anchor to document.body: callers pass
+	// viewport coordinates (clientX/clientY), while ancestors such as
+	// .inno-desktop-sidebar-panel use `contain: layout` / `transform` and would
+	// otherwise capture `position: fixed` and offset the menu from the cursor.
+	const menu = (
 		<DropdownMenu open onOpenChange={(open) => { if (!open) onClose(); }}>
 			<DropdownMenuTrigger asChild>
 				<button
@@ -36,15 +43,19 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 				onCloseAutoFocus={(event) => event.preventDefault()}
 			>
 				{items.map((item, index) => (
-					<DropdownMenuActionItem
-						key={index}
-						label={item.label}
-						variant={item.danger ? "danger" : "default"}
-						className="inno-smart-menu-item"
-						onSelect={item.onSelect}
-					/>
+					<Fragment key={index}>
+						{item.separatorBefore && index > 0 ? <DropdownMenuSeparator /> : null}
+						<DropdownMenuActionItem
+							icon={item.icon}
+							label={item.label}
+							variant={item.danger ? "danger" : "default"}
+							className="inno-smart-menu-item"
+							onSelect={item.onSelect}
+						/>
+					</Fragment>
 				))}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
+	return typeof document !== "undefined" ? createPortal(menu, document.body) : menu;
 }

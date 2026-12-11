@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { readAppCss } from "./read-app-css.test-helper.js";
 
 describe("workspace drag overlay", () => {
 	it("shows a borderless translucent plate only when the preview crosses into chat", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const resizingRules = [...css.matchAll(/([^{}]*\.workspace-resizing[^{}]*)\{([^{}]*)\}/g)];
 		const plate = css.match(/(?<![\w -])\.inno-window-chrome-drag-plate\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(plate).toContain("display: none");
@@ -33,7 +33,7 @@ describe("workspace drag overlay", () => {
 	});
 
 	it("keeps every toolbar control above the plate", async () => {
-		const css = await readFile(new URL("./app.css", import.meta.url), "utf8");
+		const css = await readAppCss();
 		const raise = css.match(/\.workspace-resizing [^{]*\{([^}]*)\}/g) ?? [];
 		const topLayer = raise.find((block) => block.includes("z-index: 3")) ?? "";
 		// Any control left below the plate (the maximize and workspace-toggle

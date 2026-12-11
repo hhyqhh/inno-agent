@@ -27,7 +27,7 @@ done
 # ── 1. 可选：升版本号 ──────────────────────────────────────────────────────────
 if [[ -n "$BUMP" ]]; then
   echo "▶ 升级版本号 ($BUMP)…"
-  npm version "$BUMP" --no-git-tag-version
+  node scripts/sync-version.cjs "$BUMP"
 fi
 
 VERSION=$(node -p "require('./package.json').version")

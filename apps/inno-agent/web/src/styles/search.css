@@ -1,0 +1,407 @@
+/* Unified search: an in-page overlay in browsers and a focused surface in the
+   Electron search window. */
+.inno-search-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 250;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	border: 0;
+	background: transparent;
+	backdrop-filter: blur(3px);
+}
+
+.inno-search-overlay:not([open]) { display: none; }
+
+.inno-search-overlay::backdrop {
+	background: color-mix(in srgb, var(--inno-background) 65%, transparent);
+}
+
+.inno-search-window-root {
+	box-sizing: border-box;
+	width: 100%;
+	height: 100vh;
+	height: 100dvh;
+	min-height: 0;
+	padding: 8px 16px 0;
+	color: var(--inno-text);
+	background: var(--inno-chat-bg);
+}
+
+.inno-search-window-root--mac-titlebar {
+	position: relative;
+	/* Keep the original full-width search field below the native window controls;
+	   sharing their row squeezed the field into the title bar. */
+	padding-top: 32px;
+}
+
+.inno-search-window-drag-region {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 76px;
+	height: 32px;
+	-webkit-app-region: drag;
+}
+
+.inno-search-surface {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	color: var(--inno-text);
+	background: var(--inno-surface);
+	border: 1px solid var(--inno-border);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--inno-shadow-soft);
+	overflow: hidden;
+}
+
+.inno-search-surface--overlay {
+	width: min(800px, 100%);
+	height: min(640px, calc(100dvh - 48px));
+	max-height: min(640px, calc(100dvh - 48px));
+	padding: 16px;
+}
+
+.inno-search-surface--window {
+	width: 100%;
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.inno-search-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 36px;
+	flex-shrink: 0;
+}
+
+.inno-search-input-wrap {
+	/* Keep the regular input palette: accent surfaces made search differ from
+	   other controls using the same light or dark theme. */
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex: 1;
+	min-height: 36px;
+	padding: 0 12px;
+	border: 1px solid var(--inno-border);
+	border-radius: var(--radius-lg);
+	background: var(--inno-surface);
+	color: var(--inno-text-subtle);
+	-webkit-app-region: no-drag;
+}
+
+.inno-search-input-wrap:focus-within {
+	border-color: var(--inno-border-strong);
+}
+
+.inno-search-input-wrap > svg {
+	flex-shrink: 0;
+}
+
+.inno-search-tabs {
+	margin-top: 8px;
+	flex-shrink: 0;
+	border-bottom: 1px solid var(--inno-border);
+}
+
+.inno-search-results {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 16px 0;
+}
+
+.inno-search-empty,
+.inno-search-status {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 150px;
+	color: var(--inno-text-muted);
+	font-size: var(--text-sm);
+}
+
+.inno-search-empty {
+	flex-direction: column;
+	position: absolute;
+	inset: 0;
+	color: var(--inno-text-subtle);
+}
+
+.inno-search-empty p {
+	margin: 0;
+	color: var(--inno-text-subtle);
+}
+
+.inno-search-group + .inno-search-group {
+	margin-top: 24px;
+}
+
+.inno-search-group-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 28px;
+	padding: 0 8px;
+}
+
+.inno-search-group-title {
+	margin: 0;
+	color: var(--inno-text-subtle);
+	font-size: var(--text-xs);
+	font-weight: 500;
+}
+
+.inno-search-group-title span {
+	margin-left: 4px;
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-search-result {
+	align-items: center;
+	width: 100%;
+	min-width: 0;
+	min-height: 56px;
+	padding: 8px;
+	text-align: left;
+}
+
+.inno-search-result-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	flex: 0 0 auto;
+	border-radius: var(--radius-lg);
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-subtle);
+}
+
+.inno-search-result-copy {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.inno-search-result-heading {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.inno-search-result-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--text-sm);
+	line-height: var(--text-sm--line-height);
+	font-weight: 500;
+}
+
+.inno-search-result-subtitle,
+.inno-search-result-snippet,
+.inno-search-result-time {
+	overflow: hidden;
+	color: var(--inno-text-muted);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs--line-height);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-search-result-time {
+	flex-shrink: 0;
+	margin-left: auto;
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-search-result-badge {
+	flex: 0 0 auto;
+	padding: 2px 6px;
+	border-radius: 999px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-subtle);
+	font-size: var(--text-xs);
+	line-height: 1;
+	font-weight: 400;
+}
+
+.inno-search-more {
+	display: flex;
+	justify-content: center;
+	padding: 12px 0 4px;
+}
+
+.inno-search-page-error {
+	padding: 8px;
+	color: var(--inno-danger);
+	font-size: var(--text-xs);
+}
+
+.inno-search-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	min-height: 36px;
+	padding: 5px 8px 0;
+	border-top: 1px solid var(--inno-border);
+	color: var(--inno-text-subtle);
+	font-size: var(--text-xs);
+}
+
+.inno-search-window-root .inno-search-footer {
+	min-height: 37px;
+	padding-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+	.inno-search-overlay {
+		align-items: stretch;
+		padding: 8px;
+	}
+	.inno-search-surface--overlay {
+		width: 100%;
+		height: 100%;
+		max-height: 100%;
+		padding: 12px;
+		border-radius: var(--radius-xl);
+	}
+	.inno-search-result-time {
+		display: none;
+	}
+}
+
+/* Fit controls to the chat column, not the window. Keep the normal single
+   row at the 560px chat minimum; forcing full-width groups there added an
+   unnecessary second row. Long model names yield space before controls wrap. */
+.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+	flex-shrink: 0;
+}
+
+.inno-composer--conversation .inno-composer-toolbar > div:last-child {
+	min-width: 0;
+	flex-shrink: 1;
+}
+
+.inno-composer--conversation .inno-composer-model-trigger {
+	min-width: 0;
+	max-width: 100%;
+	flex-shrink: 1;
+}
+
+/* Keep the welcome subrow on a single line across narrow desktop widths by
+   tightening spacing and letting workspace/model labels shrink with ellipsis
+   before falling back to wrapping in very tight split panes. */
+@container (max-width: 560px) {
+	.inno-composer-subrow {
+		gap: 6px;
+	}
+
+	.inno-composer-subrow .inno-composer-subrow-control {
+		padding: 0 10px;
+	}
+
+	.inno-composer-subrow > .flex-1 {
+		min-width: 0;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher,
+	.inno-composer-subrow > .inno-composer-model-trigger {
+		min-width: 0;
+		flex-shrink: 1;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher .inno-workspace-switcher-trigger {
+		max-width: 100%;
+	}
+}
+
+/* Compact composer widths (e.g. 480px desktop window -> ~396px composer):
+   collapse the permission trigger to an icon-only button so the toolbar and
+   welcome subrow stay on a single row with room for the model name. */
+@container (max-width: 460px) {
+	.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+		gap: 4px;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline {
+		width: 32px;
+		justify-content: center;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label {
+		display: none;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill {
+		width: 32px;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron {
+		display: none;
+	}
+}
+
+@container (max-width: 320px) {
+	.inno-composer--conversation .inno-composer-toolbar {
+		flex-wrap: wrap;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div {
+		width: 100%;
+		min-width: 0;
+		justify-content: flex-start;
+		gap: 8px;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div:last-child {
+		justify-content: flex-end;
+	}
+
+	.inno-composer-subrow {
+		flex-wrap: wrap;
+	}
+
+	.inno-composer-subrow > .flex-1 {
+		display: none;
+	}
+
+	.inno-composer-subrow > .inno-composer-model-trigger {
+		max-width: 100%;
+	}
+}

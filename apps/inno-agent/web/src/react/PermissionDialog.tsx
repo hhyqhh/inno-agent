@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { ShieldAlert, Terminal, FileText, Wrench, Puzzle } from "lucide-react";
@@ -6,16 +6,23 @@ import type { PendingPermission, PermissionDecisionKind } from "../types/chat.js
 import { chatStore } from "../stores/chat-store.js";
 import { Button } from "./ui/index.js";
 
-function surfaceIcon(pending: PendingPermission) {
-	if (pending.command) return <Terminal size={14} aria-hidden="true" />;
-	if (pending.path) return <FileText size={14} aria-hidden="true" />;
-	if (pending.source === "skill_input" || pending.source === "skill_read") return <Puzzle size={14} aria-hidden="true" />;
-	return <Wrench size={14} aria-hidden="true" />;
+const HIGH_RISK_COMMAND_RE = /\b(rm\s+-[^\n]*r[^\n]*f|rm\s+-[^\n]*f[^\n]*r|git\s+reset\s+--hard|git\s+push\s+[^\n]*--force|mkfs\.|dd\s+if=|drop\s+table|truncate\s+table|chmod\s+-R\s+777)\b/i;
+
+function isHighRiskPermission(pending: PendingPermission): boolean {
+	const text = pending.command ?? pending.value ?? "";
+	return Boolean(text && HIGH_RISK_COMMAND_RE.test(text));
 }
 
-/** Approval card for a parked pi-permission-system `ask`. The agent loop is
- *  blocked until the user picks one of the three decisions; every dismissal
- *  path on the server (timeout, abort, turn end) resolves to a deny. */
+function surfaceIcon(pending: PendingPermission) {
+	if (pending.command) return <Terminal size={13} aria-hidden="true" />;
+	if (pending.path) return <FileText size={13} aria-hidden="true" />;
+	if (pending.source === "skill_input" || pending.source === "skill_read") return <Puzzle size={13} aria-hidden="true" />;
+	return <Wrench size={13} aria-hidden="true" />;
+}
+
+/** Approval card for a parked pi-permission-system `ask`. Rendered as a trailing
+ *  card inside `AgentTraceTimeline`; once decided, `permission_resolved` settles
+ *  the corresponding trace row inside the timeline. */
 export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 	const { t } = useTranslation();
 	const [submitting, setSubmitting] = useState<PermissionDecisionKind | null>(null);
@@ -48,6 +55,25 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 		[pending.requestId, submitting],
 	);
 
+	// Allow quick keyboard decision when the user is not typing inside an input/editor.
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (submitting !== null) return;
+			const target = event.target as HTMLElement | null;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				decide("deny");
+			} else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+				event.preventDefault();
+				decide("allow_once");
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [decide, submitting]);
+
+	const highRisk = isHighRiskPermission(pending);
 	const displayValue = pending.command ?? pending.path ?? pending.value ?? pending.toolName ?? "";
 	const surfaceLabel = pending.command
 		? "bash"
@@ -56,55 +82,82 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 	return (
 		<motion.div
 			className="flex justify-start"
-			initial={{ opacity: 0, y: 16 }}
+			initial={{ opacity: 0, y: 10 }}
 			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: 0.3, ease: "easeOut" }}
+			transition={{ duration: 0.22, ease: "easeOut" }}
 		>
-			<div ref={cardRef} className="w-full max-w-[36.5rem] rounded-lg border border-[var(--inno-warning-border,var(--inno-accent-soft))] bg-[var(--inno-surface)] px-4 py-3 shadow-sm">
-				<div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--inno-text)]">
-					<ShieldAlert size={16} className="text-[var(--inno-warning,var(--inno-accent))]" aria-hidden="true" />
-					<span>{t("permission.title")}</span>
+			<div
+				ref={cardRef}
+				className={`w-full max-w-[36.5rem] overflow-hidden rounded-xl border bg-[var(--inno-surface)] shadow-[var(--inno-shadow-soft)] ${
+					highRisk
+						? "border-[color-mix(in_srgb,var(--inno-danger)_36%,var(--inno-border))]"
+						: "border-[color-mix(in_srgb,var(--inno-warning)_32%,var(--inno-border))]"
+				}`}
+			>
+				<div className="flex items-center justify-between gap-2.5 border-b border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3.5 py-2.5">
+					<div className="flex min-w-0 items-center gap-2.5">
+						<div
+							className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
+								highRisk
+									? "bg-[color-mix(in_srgb,var(--inno-danger)_14%,transparent)] text-[var(--inno-danger)]"
+									: "bg-[color-mix(in_srgb,var(--inno-warning)_14%,transparent)] text-[var(--inno-warning)]"
+							}`}
+						>
+							<ShieldAlert size={15} aria-hidden="true" />
+						</div>
+						<div className="min-w-0">
+							<div className="truncate text-sm font-medium text-[var(--inno-text)]">
+								{highRisk ? t("permission.highRiskTitle", "高危操作需要明确授权") : t("permission.title")}
+							</div>
+							<div className="flex items-center gap-1.5 text-xs text-[var(--inno-text-subtle)]">
+								{surfaceIcon(pending)}
+								<span className="font-mono">{surfaceLabel}</span>
+							</div>
+						</div>
+					</div>
 					{pending.forwardedFrom ? (
-						<span className="rounded bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--inno-text-muted)]">
+						<span className="shrink-0 rounded-full bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)]">
 							{t("permission.fromSubagent", { name: pending.forwardedFrom })}
 						</span>
 					) : null}
 				</div>
 
-				<div className="flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]">
-					{surfaceIcon(pending)}
-					<span className="font-mono">{surfaceLabel}</span>
-				</div>
-
 				{displayValue ? (
-					<pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2.5 py-1.5 font-mono text-xs text-[var(--inno-text)]">{displayValue}</pre>
+					<div className="px-3.5 py-2.5">
+						<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 font-mono text-xs text-[var(--inno-text)]">{displayValue}</pre>
+					</div>
 				) : null}
 
-				<div className="mt-3 flex items-center justify-end gap-2">
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={submitting !== null}
-						onClick={() => decide("deny")}
-					>
-						{t("permission.deny")}
-					</Button>
-					<Button
-						variant="secondary"
-						size="sm"
-						disabled={submitting !== null}
-						onClick={() => decide("allow_session")}
-					>
-						{t("permission.allowSession")}
-					</Button>
-					<Button
-						variant="primary"
-						size="md"
-						disabled={submitting !== null}
-						onClick={() => decide("allow_once")}
-					>
-						{t("permission.allowOnce")}
-					</Button>
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3.5 py-2">
+					<span className="text-xs text-[var(--inno-text-subtle)]">
+						{t("permission.shortcutHint", "Esc 拒绝 · Enter 允许一次")}
+					</span>
+					<div className="flex items-center gap-1.5">
+						<Button
+							variant="ghost"
+							size="xs"
+							disabled={submitting !== null}
+							onClick={() => decide("deny")}
+						>
+							{t("permission.deny")}
+						</Button>
+						<Button
+							variant="secondary"
+							size="xs"
+							disabled={submitting !== null}
+							onClick={() => decide("allow_session")}
+						>
+							{t("permission.allowSession")}
+						</Button>
+						<Button
+							variant={highRisk ? "danger" : "primary"}
+							size="xs"
+							disabled={submitting !== null}
+							onClick={() => decide("allow_once")}
+						>
+							{t("permission.allowOnce")}
+						</Button>
+					</div>
 				</div>
 			</div>
 		</motion.div>

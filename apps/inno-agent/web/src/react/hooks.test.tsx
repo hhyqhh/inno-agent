@@ -1,0 +1,143 @@
+import { act, cleanup, render } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { isLiveLayoutResizing, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+
+class MockResizeObserver {
+	static instances: MockResizeObserver[] = [];
+	private readonly cb: ResizeObserverCallback;
+	readonly observed = new Set<Element>();
+
+	constructor(cb: ResizeObserverCallback) {
+		this.cb = cb;
+		MockResizeObserver.instances.push(this);
+	}
+
+	observe(target: Element) {
+		this.observed.add(target);
+	}
+
+	unobserve(target: Element) {
+		this.observed.delete(target);
+	}
+
+	disconnect() {
+		this.observed.clear();
+	}
+
+	trigger(target: Element) {
+		if (!this.observed.has(target)) return;
+		this.cb([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+	}
+}
+
+function TitleProbe({ name, hovered }: { name: string; hovered: boolean }) {
+	const state = useTitleMarquee<HTMLDivElement>(name, hovered);
+	return (
+		<div
+			ref={state.titleViewportRef}
+			data-testid="viewport"
+			data-overflowing={String(state.titleOverflowing)}
+			data-marquee={String(state.marqueeActive)}
+			data-shift={String(state.marqueeShift)}
+		>
+			<span ref={state.titleMeasureRef} data-testid="measure">
+				{name}
+			</span>
+		</div>
+	);
+}
+
+function PreviewProbe({ text }: { text: string }) {
+	const { ref, overflowing } = useHorizontalOverflow<HTMLDivElement>(text);
+	return (
+		<div ref={ref} data-testid="preview" data-overflowing={String(overflowing)}>
+			{text}
+		</div>
+	);
+}
+
+describe("useTitleMarquee & useHorizontalOverflow", () => {
+	beforeAll(() => {
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+		vi.stubGlobal("requestAnimationFrame", undefined);
+	});
+
+	afterEach(() => {
+		cleanup();
+	});
+
+	afterAll(() => {
+		MockResizeObserver.instances = [];
+		vi.unstubAllGlobals();
+	});
+
+	it("triggers overflow for 1px clip (e.g. trailing parenthesis) and pads marquee shift for crisp right fade", () => {
+		const { getByTestId, rerender } = render(
+			<TitleProbe name="Please analyze the attached file(s)" hovered={false} />,
+		);
+		const viewport = getByTestId("viewport");
+		const measure = getByTestId("measure");
+
+		vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ width: 150 } as DOMRect);
+		vi.spyOn(measure, "getBoundingClientRect").mockReturnValue({ width: 151 } as DOMRect);
+
+		act(() => {
+			for (const observer of MockResizeObserver.instances) observer.trigger(viewport);
+		});
+
+		expect(viewport.getAttribute("data-overflowing")).toBe("true");
+		expect(viewport.getAttribute("data-marquee")).toBe("false");
+		expect(viewport.getAttribute("data-shift")).toBe("3");
+
+		rerender(<TitleProbe name="Please analyze the attached file(s)" hovered />);
+		expect(viewport.getAttribute("data-marquee")).toBe("true");
+	});
+
+	it("ignores subpixel noise <= 0.5px in useTitleMarquee", () => {
+		const { getByTestId } = render(<TitleProbe name="Short title" hovered={false} />);
+		const viewport = getByTestId("viewport");
+		const measure = getByTestId("measure");
+
+		vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ width: 150 } as DOMRect);
+		vi.spyOn(measure, "getBoundingClientRect").mockReturnValue({ width: 150.4 } as DOMRect);
+
+		act(() => {
+			for (const observer of MockResizeObserver.instances) observer.trigger(viewport);
+		});
+
+		expect(viewport.getAttribute("data-overflowing")).toBe("false");
+	});
+
+	it("tracks subtitle horizontal overflow dynamically when container width shrinks", () => {
+		const { getByTestId } = render(<PreviewProbe text="Please analyze the attached file(s)" />);
+		const preview = getByTestId("preview");
+
+		let clientWidth = 200;
+		Object.defineProperty(preview, "scrollWidth", { configurable: true, get: () => 180 });
+		Object.defineProperty(preview, "clientWidth", { configurable: true, get: () => clientWidth });
+
+		act(() => {
+			for (const observer of MockResizeObserver.instances) observer.trigger(preview);
+		});
+		expect(preview.getAttribute("data-overflowing")).toBe("false");
+
+		// Simulate hover action buttons expanding and shrinking preview width below scrollWidth
+		clientWidth = 150;
+		act(() => {
+			for (const observer of MockResizeObserver.instances) observer.trigger(preview);
+		});
+		expect(preview.getAttribute("data-overflowing")).toBe("true");
+	});
+
+	it("treats window resizing attributes as active live layout resizing", () => {
+		expect(isLiveLayoutResizing()).toBe(false);
+		document.body.dataset.windowLayoutResizing = "";
+		expect(isLiveLayoutResizing()).toBe(true);
+		delete document.body.dataset.windowLayoutResizing;
+
+		document.body.dataset.windowResizing = "e";
+		expect(isLiveLayoutResizing()).toBe(true);
+		delete document.body.dataset.windowResizing;
+		expect(isLiveLayoutResizing()).toBe(false);
+	});
+});

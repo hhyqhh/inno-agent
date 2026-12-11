@@ -103,7 +103,47 @@ describe("Workspace preview tab activation", () => {
 		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
 	});
-	it("collapses only when closing the final start page", () => {
+	it("preserves scroll, focus and file drafts when the tab row enters and leaves a sidebar drag", () => {
+		appStore.workspaceMode = "full";
+		sessionsStore.currentSessionId = "session-a";
+		sessionsStore.sessions = [{ id: "session-a", name: "Conversation", hasTopic: true }] as typeof sessionsStore.sessions;
+		workspaceStore.previewTabs[0].isEditing = true;
+		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
+		const { rerender } = render(<WorkspacePreviewTabs />);
+		const strip = screen.getByRole("tablist");
+		const plus = screen.getByRole("button", { name: "workspaceStart.open" });
+		strip.scrollLeft = 82;
+		plus.focus();
+		for (const resizing of [true, false, true, false]) {
+			rerender(<WorkspacePreviewTabs resizing={resizing} />);
+			expect(screen.getByRole("tablist")).toBe(strip);
+			expect(strip.scrollLeft).toBe(82);
+			expect(document.activeElement).toBe(plus);
+		}
+		fireEvent.click(plus);
+		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(1);
+		expect(workspaceStore.previewTabs[0].editBuffer).toBe("unsaved draft");
+	});
+	it("keeps fullscreen tab geometry in the CSS track during sidebar toggles", () => {
+		appStore.workspaceMode = "full";
+		sessionsStore.currentSessionId = "session-a";
+		sessionsStore.sessions = [{ id: "session-a", name: "Conversation", hasTopic: true }] as typeof sessionsStore.sessions;
+		const view = (collapsed: boolean) => (
+			<div className={collapsed ? "app-layout--sidebar-collapsed" : "app-layout--sidebar-expanded"}>
+				<WorkspacePreviewTabs />
+			</div>
+		);
+		const { rerender } = render(view(false));
+		const strip = screen.getByRole("tablist");
+		const conversation = screen.getByRole("tab", { name: "Conversation" });
+		const plus = screen.getByRole("button", { name: "workspaceStart.open" });
+		const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+		rerender(view(true));
+		rerender(view(false));
+		expect(screen.getByRole("tab", { name: "Conversation" })).toBe(conversation);
+		expect(measure.mock.contexts.some((node) => node === plus || (node instanceof Node && strip.contains(node)))).toBe(false);
+	});
+	it("collapses the workspace when closing the last tab without opening a start page", () => {
 		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		workspaceStore.openStartPage();
 		render(<WorkspacePreviewTabs />);
@@ -111,10 +151,8 @@ describe("Workspace preview tab activation", () => {
 		expect(collapse).not.toHaveBeenCalled();
 		expect(workspaceStore.previewTabs).toHaveLength(2);
 		fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts" }), { key: "Delete" });
-		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
-		expect(workspaceStore.activePreviewPath != null && isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(collapse).not.toHaveBeenCalled();
-		fireEvent.keyDown(screen.getByRole("tab", { name: "workspaceStart.tab" }), { key: "Delete" });
+		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
 		expect(collapse).toHaveBeenCalledWith("collapsed");
 		expect(workspaceStore.previewTabs).toEqual([]);
 	});
@@ -172,12 +210,14 @@ describe("Workspace preview tab context menu", () => {
 		expect(workspaceStore.activePreviewPath).toBe("a.ts");
 	});
 
-	it("closes all tabs from the context menu", () => {
+	it("closes all tabs from the context menu and collapses the workspace", () => {
+		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "c.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(1);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activePreviewPath).toBeNull();
+		expect(collapse).toHaveBeenCalledWith("collapsed");
 	});
 
 	it("offers only close-all over the streaming tab without touching file tabs", () => {
@@ -191,5 +231,45 @@ describe("Workspace preview tab context menu", () => {
 		expect(workspaceStore.previewTabs).toEqual([]);
 		expect(workspaceStore.activePreviewPath).toBeNull();
 		expect(workspaceStore.streamingPreview?.title).toBe("generated.ts");
+	});
+
+	it("defers tab-strip overflow measurement while window layout resizing is active", () => {
+		const observers: Array<{ callback: ResizeObserverCallback; target: Element }> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		class MockResizeObserver {
+			callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+			observe(target: Element) { observers.push({ callback: this.callback, target }); }
+			unobserve() {}
+			disconnect() {}
+		}
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+		vi.useFakeTimers();
+		try {
+			const { container } = render(<WorkspacePreviewTabs />);
+			const strip = container.querySelector<HTMLElement>(".inno-workspace-tabs-strip")!;
+			const scrollWidthSpy = vi.fn(() => 600);
+			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => 200 });
+			Object.defineProperty(strip, "scrollWidth", { configurable: true, get: scrollWidthSpy });
+
+			document.body.setAttribute("data-window-layout-resizing", "");
+			act(() => {
+				for (const entry of observers) {
+					if (entry.target === strip) entry.callback([], {} as ResizeObserver);
+				}
+			});
+			expect(scrollWidthSpy).not.toHaveBeenCalled();
+
+			document.body.removeAttribute("data-window-layout-resizing");
+			act(() => {
+				vi.advanceTimersByTime(150);
+			});
+			expect(scrollWidthSpy).toHaveBeenCalledTimes(1);
+			expect(container.querySelector(".inno-workspace-tabs-strip.has-fade-right")).toBeTruthy();
+		} finally {
+			document.body.removeAttribute("data-window-layout-resizing");
+			vi.useRealTimers();
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
 	});
 });

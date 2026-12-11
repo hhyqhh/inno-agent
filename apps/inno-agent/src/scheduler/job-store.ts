@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { appendJsonl, readJson, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";
+import { appendJsonl, readJson, readJsonAsync, readJsonlTail, readJsonlTailAsync, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
 
@@ -28,6 +29,7 @@ export class JobStore {
 	 * back values computed from a stale snapshot.
 	 */
 	private mutationChains = new Map<string, Promise<void>>();
+	private asyncListCache: { revision: string; jobs: ScheduledJob[] } | null = null;
 
 	constructor(jobsDir: string, defaultTimezone: string = DEFAULT_SCHEDULER_TIMEZONE) {
 		ensureDir(jobsDir);
@@ -40,9 +42,41 @@ export class JobStore {
 		return readJson<Partial<ScheduledJob>[]>(this.filePath, []).map((job) => this.normalizeJob(job));
 	}
 
+	/**
+	 * Non-blocking mtime+size cached list for periodic scheduler ticks so polling
+	 * every 5s does not synchronously read and parse `jobs.json` when unchanged.
+	 */
+	async listAsync(): Promise<ScheduledJob[]> {
+		let revision = "missing";
+		try {
+			const info = await stat(this.filePath);
+			revision = `${info.size}:${info.mtimeMs}`;
+		} catch {
+			this.asyncListCache = { revision: "missing", jobs: [] };
+			return [];
+		}
+		if (this.asyncListCache && this.asyncListCache.revision === revision) {
+			return this.asyncListCache.jobs.map((job) => ({ ...job }));
+		}
+		const raw = await readJsonAsync<Partial<ScheduledJob>[]>(this.filePath, []);
+		const normalized = raw.map((job) => this.normalizeJob(job));
+		this.asyncListCache = { revision, jobs: normalized };
+		return normalized.map((job) => ({ ...job }));
+	}
+
 	normalizePersistedJobs(): ScheduledJob[] {
 		const jobs = this.list();
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
+		return jobs;
+	}
+
+	async normalizePersistedJobsAsync(): Promise<ScheduledJob[]> {
+		const normalized = await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) =>
+			rawJobs.map((job) => this.normalizeJob(job)),
+		);
+		const jobs = normalized.map((job) => this.normalizeJob(job));
+		this.asyncListCache = null;
 		return jobs;
 	}
 
@@ -50,22 +84,43 @@ export class JobStore {
 		return this.list().find((j) => j.id === id);
 	}
 
-	create(input: ScheduledJobCreateInput): ScheduledJob {
-		const jobs = this.list();
+	async getAsync(id: string): Promise<ScheduledJob | undefined> {
+		const jobs = await this.listAsync();
+		return jobs.find((j) => j.id === id);
+	}
+
+	private buildNewJob(input: ScheduledJobCreateInput): ScheduledJob {
 		const now = new Date().toISOString();
 		const timezone = input.timezone || this.defaultTimezone;
-		const job: ScheduledJob = {
+		return {
 			...input,
 			id: `job_${randomUUID().slice(0, 8)}`,
 			timezone,
 			runCount: input.runCount ?? 0,
 			failureCount: input.failureCount ?? 0,
-			nextRunAt: input.nextRunAt ?? computeNextRunAt(input.cron, timezone),
+			nextRunAt: input.enabled ? (input.runAt ?? input.nextRunAt ?? computeNextRunAt(input.cron, timezone)) : undefined,
 			createdAt: now,
 			updatedAt: now,
 		};
+	}
+
+	create(input: ScheduledJobCreateInput): ScheduledJob {
+		const jobs = this.list();
+		const job = this.buildNewJob(input);
 		jobs.push(job);
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
+		return job;
+	}
+
+	async createAsync(input: ScheduledJobCreateInput): Promise<ScheduledJob> {
+		const job = this.buildNewJob(input);
+		await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+			const jobs = rawJobs.map((entry) => this.normalizeJob(entry));
+			jobs.push(job);
+			return jobs;
+		});
+		this.asyncListCache = null;
 		return job;
 	}
 
@@ -75,42 +130,49 @@ export class JobStore {
 		if (idx < 0) return undefined;
 		const current = jobs[idx];
 		const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
-		if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined) {
-			next.nextRunAt = next.enabled ? computeNextRunAt(next.cron, next.timezone) : undefined;
+		if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined || "runAt" in patch) {
+			next.nextRunAt = next.enabled ? (next.runAt ?? computeNextRunAt(next.cron, next.timezone)) : undefined;
 		}
 		jobs[idx] = next;
 		writeJson(this.filePath, jobs);
+		this.asyncListCache = null;
 		return jobs[idx];
 	}
 
 	/**
-	 * Serialized read-modify-write for one job. The mutator receives the job's
-	 * *fresh* state (re-read inside the per-job promise chain), so increments
-	 * like `runCount + 1` are computed from the latest persisted values instead
-	 * of a snapshot captured before a possibly minutes-long run. Semantics
-	 * (updatedAt bump, nextRunAt recompute) mirror `update()`.
+	 * Serialized in-process and cross-process locked read-modify-write for one job.
+	 * The mutator receives the job's *fresh* state re-read under file lock, so
+	 * concurrent runs (cron + manual + CLI) can't lose counter increments.
 	 */
 	mutate(id: string, mutator: (current: ScheduledJob) => Partial<ScheduledJob>): Promise<ScheduledJob | undefined> {
 		const prev = this.mutationChains.get(id) ?? Promise.resolve();
-		const next = prev.then((): ScheduledJob | undefined => {
-			const jobs = this.list();
-			const idx = jobs.findIndex((j) => j.id === id);
-			if (idx < 0) return undefined;
-			const current = jobs[idx];
-			const patch = mutator(current);
-			const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
-			if (patch.enabled === false) {
-				merged.nextRunAt = undefined;
-			} else if ("nextRunAt" in patch) {
-				// A run tied to a concrete planned slot may provide the next slot
-				// explicitly. Preserve it even though lastRunAt also changes.
-				merged.nextRunAt = patch.nextRunAt;
-			} else if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined) {
-				merged.nextRunAt = merged.enabled ? computeNextRunAt(merged.cron, merged.timezone) : undefined;
-			}
-			jobs[idx] = merged;
-			writeJson(this.filePath, jobs);
-			return merged;
+		const next = prev.then(async (): Promise<ScheduledJob | undefined> => {
+			let updatedJob: ScheduledJob | undefined;
+			await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+				const jobs = rawJobs.map((job) => this.normalizeJob(job));
+				const idx = jobs.findIndex((j) => j.id === id);
+				if (idx < 0) {
+					updatedJob = undefined;
+					return jobs;
+				}
+				const current = jobs[idx];
+				const patch = mutator(current);
+				const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
+				if (patch.enabled === false) {
+					merged.nextRunAt = undefined;
+				} else if ("nextRunAt" in patch) {
+					// A run tied to a concrete planned slot may provide the next slot
+					// explicitly. Preserve it even though lastRunAt also changes.
+					merged.nextRunAt = patch.nextRunAt;
+				} else if (patch.cron || patch.timezone || patch.lastRunAt || patch.enabled !== undefined || "runAt" in patch) {
+					merged.nextRunAt = merged.enabled ? (merged.runAt ?? computeNextRunAt(merged.cron, merged.timezone)) : undefined;
+				}
+				jobs[idx] = merged;
+				updatedJob = merged;
+				return jobs;
+			});
+			this.asyncListCache = null;
+			return updatedJob;
 		});
 		// Keep the chain alive even if this mutation rejects; swallow in the
 		// stored link so later mutations still run. The caller gets the real
@@ -124,7 +186,22 @@ export class JobStore {
 		const filtered = jobs.filter((j) => j.id !== id);
 		if (filtered.length === jobs.length) return false;
 		writeJson(this.filePath, filtered);
+		this.asyncListCache = null;
 		return true;
+	}
+
+	async deleteAsync(id: string): Promise<boolean> {
+		let removed = false;
+		await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) => {
+			const jobs = rawJobs.map((entry) => this.normalizeJob(entry));
+			const filtered = jobs.filter((j) => j.id !== id);
+			removed = filtered.length !== jobs.length;
+			return removed ? filtered : rawJobs;
+		});
+		if (removed) {
+			this.asyncListCache = null;
+		}
+		return removed;
 	}
 
 	appendRun(record: JobRunRecord): void {
@@ -137,7 +214,13 @@ export class JobStore {
 		return filtered.slice(-limit).reverse();
 	}
 
-	getStatus(): {
+	async listRunsAsync(jobId?: string, limit = 50): Promise<JobRunRecord[]> {
+		const runs = await readJsonlTailAsync<JobRunRecord>(this.runsFilePath, LIST_RUNS_TAIL_BYTES);
+		const filtered = jobId ? runs.filter((run) => run.jobId === jobId) : runs;
+		return filtered.slice(-limit).reverse();
+	}
+
+	private computeStatus(jobs: ScheduledJob[]): {
 		total: number;
 		enabled: number;
 		disabled: number;
@@ -145,7 +228,6 @@ export class JobStore {
 		failed: number;
 		nextRunAt?: string;
 	} {
-		const jobs = this.list();
 		const enabledJobs = jobs.filter((job) => job.enabled);
 		const nextRunAt = enabledJobs
 			.map((job) => job.nextRunAt)
@@ -161,6 +243,28 @@ export class JobStore {
 		};
 	}
 
+	getStatus(): {
+		total: number;
+		enabled: number;
+		disabled: number;
+		running: number;
+		failed: number;
+		nextRunAt?: string;
+	} {
+		return this.computeStatus(this.list());
+	}
+
+	async getStatusAsync(): Promise<{
+		total: number;
+		enabled: number;
+		disabled: number;
+		running: number;
+		failed: number;
+		nextRunAt?: string;
+	}> {
+		return this.computeStatus(await this.listAsync());
+	}
+
 	private normalizeJob(job: Partial<ScheduledJob>): ScheduledJob {
 		const now = new Date().toISOString();
 		const timezone = job.timezone || this.defaultTimezone;
@@ -169,6 +273,9 @@ export class JobStore {
 			id: job.id ?? `job_${randomUUID().slice(0, 8)}`,
 			name: job.name ?? "Untitled job",
 			cron: job.cron ?? "0 9 * * *",
+			runAt: job.runAt,
+			delivery: job.delivery,
+			workspaceId: job.workspaceId ?? undefined,
 			timezone,
 			enabled,
 			channel: job.channel,
@@ -176,7 +283,7 @@ export class JobStore {
 			taskType: job.taskType ?? "custom_prompt",
 			prompt: job.prompt ?? "",
 			lastRunAt: job.lastRunAt,
-			nextRunAt: enabled ? (job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
+			nextRunAt: enabled ? (job.runAt ?? job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
 			lastStatus: job.lastStatus,
 			lastError: job.lastError,
 			runCount: job.runCount ?? 0,

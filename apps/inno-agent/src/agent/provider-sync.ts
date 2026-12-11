@@ -4,12 +4,13 @@
  * can use the same providers as the parent agent.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
-import { manualThinkingLevelMap } from "./thinking-settings.js";
+import { readTextAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
+import { toSdkModel, type SdkModelConfig } from "./model-registration.js";
 
 const INNO_MANAGED_MARKER = "__inno_managed";
 
@@ -28,14 +29,7 @@ interface PiModelsJson {
 		api?: string;
 		headers?: Record<string, string>;
 		authHeader?: boolean;
-		models?: Array<{
-			id: string;
-			name?: string;
-			reasoning?: boolean;
-			input?: Array<"text" | "image">;
-			contextWindow?: number;
-			maxTokens?: number;
-		}>;
+		models?: Array<Omit<SdkModelConfig, "cost">>
 	}>;
 }
 
@@ -45,12 +39,33 @@ interface PiSettingsJson {
 	defaultModel?: string;
 }
 
+function buildSyncedModels(existing: PiModelsJson, config: InnoConfig): PiModelsJson {
+	const next: PiModelsJson = { ...existing, providers: { ...(existing.providers ?? {}) } };
+	for (const [providerId, providerConfig] of Object.entries(config.providers)) {
+		next.providers[providerId] = {
+			baseUrl: providerConfig.baseUrl,
+			apiKey: providerConfig.apiKey,
+			api: providerConfig.api,
+			headers: providerConfig.headers,
+			authHeader: providerConfig.authHeader,
+			models: providerConfig.models.map((m) => {
+				// Subagents are plain pi processes: they need the same thinking
+				// levels and request shape as the parent runtime.
+				const { cost: _cost, ...model } = toSdkModel(m, providerConfig);
+				return model;
+			}),
+		};
+	}
+	next[INNO_MANAGED_MARKER] = true;
+	return next;
+}
+
 /**
  * Write Inno's configured providers into `~/.pi/agent/models.json`
  * and set default provider/model in `~/.pi/agent/settings.json`.
  *
  * Only overwrites provider entries that came from Inno — leaves
- * any manually-added providers untouched.
+ * any manually-added providers untouched. Leaves corrupt global files untouched.
  */
 export function syncProvidersForSubagents(config: InnoConfig): void {
 	const agentDir = getAgentDir();
@@ -58,55 +73,91 @@ export function syncProvidersForSubagents(config: InnoConfig): void {
 
 	// --- models.json ---
 	const modelsPath = join(agentDir, "models.json");
-	let existing: PiModelsJson = { providers: {} };
+	let existing: PiModelsJson | null = { providers: {} };
 	if (existsSync(modelsPath)) {
 		try {
 			existing = JSON.parse(readFileSync(modelsPath, "utf-8")) as PiModelsJson;
-			if (!existing.providers) existing.providers = {};
+			if (!existing || typeof existing !== "object" || Array.isArray(existing)) existing = null;
+			else if (!existing.providers) existing.providers = {};
 		} catch (err) {
-			logger.warn({ err }, "Failed to parse existing models.json, starting fresh");
-			existing = { providers: {} };
+			logger.warn({ err }, "Failed to parse existing models.json; leaving untouched");
+			existing = null;
 		}
 	}
 
-	for (const [providerId, providerConfig] of Object.entries(config.providers)) {
-		existing.providers[providerId] = {
-			baseUrl: providerConfig.baseUrl,
-			apiKey: providerConfig.apiKey,
-			api: providerConfig.api,
-			headers: providerConfig.headers,
-			authHeader: providerConfig.authHeader,
-			models: providerConfig.models.map((m) => ({
-				id: m.id,
-				name: m.name,
-				reasoning: m.reasoning,
-				thinkingLevelMap: manualThinkingLevelMap(m.thinkingLevel),
-				input: m.input,
-				contextWindow: m.contextWindow,
-				maxTokens: m.maxTokens,
-			})),
-		};
+	let providerCount = 0;
+	if (existing) {
+		const merged = buildSyncedModels(existing, config);
+		writeJson(modelsPath, merged, { mode: 0o600 });
+		providerCount = Object.keys(merged.providers).length;
 	}
-
-	existing[INNO_MANAGED_MARKER] = true;
-	writeFileSync(modelsPath, `${JSON.stringify(existing, null, 2)}\n`, "utf-8");
 
 	// --- settings.json (merge defaultProvider/defaultModel only) ---
 	const settingsPath = join(agentDir, "settings.json");
-	let settings: PiSettingsJson = {};
+	let settings: PiSettingsJson | null = {};
 	if (existsSync(settingsPath)) {
 		try {
 			settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as PiSettingsJson;
+			if (!settings || typeof settings !== "object" || Array.isArray(settings)) settings = null;
 		} catch (err) {
-			logger.warn({ err }, "Failed to parse existing settings.json, starting fresh");
-			settings = {};
+			logger.warn({ err }, "Failed to parse existing settings.json; leaving untouched");
+			settings = null;
 		}
 	}
 
-	settings.defaultProvider = config.defaultProvider;
-	settings.defaultModel = config.defaultModel;
-	writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf-8");
+	if (settings) {
+		settings.defaultProvider = config.defaultProvider;
+		settings.defaultModel = config.defaultModel;
+		writeJson(settingsPath, settings);
+	}
 
-	const providerCount = Object.keys(existing.providers).length;
+	logger.info({ providerCount, agentDir }, "Subagent providers synced");
+}
+
+/** Cross-process locked async variant for server/agent initialization. */
+export async function syncProvidersForSubagentsAsync(config: InnoConfig): Promise<void> {
+	const agentDir = getAgentDir();
+	const modelsPath = join(agentDir, "models.json");
+	let providerCount = 0;
+
+	await withFileLockAsync(modelsPath, async () => {
+		const raw = await readTextAsync(modelsPath, "");
+		let existing: PiModelsJson | null = { providers: {} };
+		if (raw.trim()) {
+			try {
+				const parsed = JSON.parse(raw) as PiModelsJson;
+				existing = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+					? { ...parsed, providers: parsed.providers ?? {} }
+					: null;
+			} catch (err) {
+				logger.warn({ err }, "Failed to parse existing models.json; leaving untouched");
+				existing = null;
+			}
+		}
+		if (!existing) return;
+		const merged = buildSyncedModels(existing, config);
+		await writeTextAsync(modelsPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+		providerCount = Object.keys(merged.providers).length;
+	});
+
+	const settingsPath = join(agentDir, "settings.json");
+	await withFileLockAsync(settingsPath, async () => {
+		const raw = await readTextAsync(settingsPath, "");
+		let settings: PiSettingsJson | null = {};
+		if (raw.trim()) {
+			try {
+				const parsed = JSON.parse(raw) as PiSettingsJson;
+				settings = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+			} catch (err) {
+				logger.warn({ err }, "Failed to parse existing settings.json; leaving untouched");
+				settings = null;
+			}
+		}
+		if (!settings) return;
+		settings.defaultProvider = config.defaultProvider;
+		settings.defaultModel = config.defaultModel;
+		await writeTextAsync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+	});
+
 	logger.info({ providerCount, agentDir }, "Subagent providers synced");
 }

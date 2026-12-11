@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { isSmartCompactEnabled, type InnoConfig } from "../config.js";
-import { writeJson } from "../storage/file-store.js";
+import { withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
 import { logger } from "../logger.js";
 
 /**
@@ -66,12 +67,9 @@ export function getSmartCompactSettingsPath(): string {
 	return join(home, ".pi", "agent", "settings.json");
 }
 
-/** Read the shared Pi file without ever replacing malformed user content. */
-function readSmartCompactFile(): SmartCompactFile | null {
-	const settingsPath = getSmartCompactSettingsPath();
-	if (!existsSync(settingsPath)) return { settings: {}, smartCompact: {} };
+function parseSmartCompactFile(raw: string): SmartCompactFile | null {
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(settingsPath, "utf-8"));
+		const parsed: unknown = JSON.parse(raw);
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
 		const settings = parsed as SettingsRecord;
 		const existing = settings.smartCompact;
@@ -82,13 +80,33 @@ function readSmartCompactFile(): SmartCompactFile | null {
 	}
 }
 
+/** Read the shared Pi file without ever replacing malformed user content. */
+function readSmartCompactFile(): SmartCompactFile | null {
+	const settingsPath = getSmartCompactSettingsPath();
+	if (!existsSync(settingsPath)) return { settings: {}, smartCompact: {} };
+	try {
+		return parseSmartCompactFile(readFileSync(settingsPath, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+async function readSmartCompactFileAsync(): Promise<SmartCompactFile | null> {
+	const settingsPath = getSmartCompactSettingsPath();
+	try {
+		const raw = await readFile(settingsPath, "utf-8");
+		return parseSmartCompactFile(raw);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { settings: {}, smartCompact: {} };
+		return null;
+	}
+}
+
 export function isSmartCompactPreset(value: unknown): value is SmartCompactPreset {
 	return typeof value === "string" && Object.prototype.hasOwnProperty.call(SMART_COMPACT_PRESETS, value);
 }
 
-/** Effective state for the settings UI; reading it never writes the global file. */
-export function getSmartCompactSettingsView(config: InnoConfig): SmartCompactSettingsView {
-	const file = readSmartCompactFile();
+function buildSmartCompactSettingsView(config: InnoConfig, file: SmartCompactFile | null): SmartCompactSettingsView {
 	const current = { ...SMART_COMPACT_DEFAULTS, ...file?.smartCompact };
 	const preset = (Object.keys(SMART_COMPACT_PRESETS) as SmartCompactPreset[]).find((candidate) => {
 		const values = SMART_COMPACT_PRESETS[candidate];
@@ -104,12 +122,33 @@ export function getSmartCompactSettingsView(config: InnoConfig): SmartCompactSet
 	};
 }
 
+/** Effective state for the settings UI; reading it never writes the global file. */
+export function getSmartCompactSettingsView(config: InnoConfig): SmartCompactSettingsView {
+	return buildSmartCompactSettingsView(config, readSmartCompactFile());
+}
+
+/** Non-blocking variant for HTTP request paths. */
+export async function getSmartCompactSettingsViewAsync(config: InnoConfig): Promise<SmartCompactSettingsView> {
+	return buildSmartCompactSettingsView(config, await readSmartCompactFileAsync());
+}
+
 /** Update only the three preset-owned keys, preserving all other Pi settings. */
 export function updateSmartCompactPreset(preset: SmartCompactPreset): void {
 	const file = readSmartCompactFile();
 	if (!file) throw new Error(`Cannot update Smart Compact: invalid JSON in ${getSmartCompactSettingsPath()}`);
 	file.settings.smartCompact = { ...file.smartCompact, ...SMART_COMPACT_PRESETS[preset] };
 	writeJson(getSmartCompactSettingsPath(), file.settings);
+}
+
+/** Cross-process locked, non-blocking preset update for `/api/settings/smart-compact`. */
+export async function updateSmartCompactPresetAsync(preset: SmartCompactPreset): Promise<void> {
+	const settingsPath = getSmartCompactSettingsPath();
+	await withFileLockAsync(settingsPath, async () => {
+		const file = await readSmartCompactFileAsync();
+		if (!file) throw new Error(`Cannot update Smart Compact: invalid JSON in ${settingsPath}`);
+		file.settings.smartCompact = { ...file.smartCompact, ...SMART_COMPACT_PRESETS[preset] };
+		await writeTextAsync(settingsPath, JSON.stringify(file.settings, null, 2) + "\n");
+	});
 }
 
 /** Smart Compact upstream requires Node 22.19+; older Inno runtimes keep native compaction. */
@@ -146,6 +185,29 @@ export function syncSmartCompactDefaults(): void {
 	writeJson(settingsPath, settings);
 }
 
+/** Cross-process locked atomic variant symmetric with `updateSmartCompactPresetAsync`. */
+export async function syncSmartCompactDefaultsAsync(): Promise<void> {
+	const settingsPath = getSmartCompactSettingsPath();
+	await withFileLockAsync(settingsPath, async () => {
+		const file = await readSmartCompactFileAsync();
+		if (!file) {
+			logger.warn({ settingsPath }, "Invalid PI or Smart Compact settings; leaving the global file unchanged");
+			return;
+		}
+		const { settings, smartCompact: current } = file;
+		let changed = false;
+		for (const [key, value] of Object.entries(SMART_COMPACT_DEFAULTS)) {
+			if (current[key] === undefined) {
+				current[key] = value;
+				changed = true;
+			}
+		}
+		if (!changed) return;
+		settings.smartCompact = current;
+		await writeTextAsync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+	});
+}
+
 /**
  * Load the bundled extension in both CLI and SDK/server mode. The package ships
  * compiled ESM, so unlike the TS-only plugins it does not need jiti. A broken
@@ -165,7 +227,7 @@ export async function loadSmartCompactExtension(
 		return null;
 	}
 	try {
-		syncSmartCompactDefaults();
+		await syncSmartCompactDefaultsAsync();
 		const mod = await import("pi-smart-compact");
 		if (typeof mod.default !== "function") throw new TypeError("pi-smart-compact has no default extension factory");
 		smartCompactLoaded = true;

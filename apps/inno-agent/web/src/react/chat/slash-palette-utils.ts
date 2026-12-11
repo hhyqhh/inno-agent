@@ -30,10 +30,10 @@ function matchesQuery(name: string, description: string | undefined, query: stri
 }
 
 /**
- * Build the flat, display-ordered palette entries: app actions first
- * (Codex-style), then agent commands sorted by name within each source group
- * (extension → prompt → skill). Matches against both the command name and
- * its description, so localized queries (e.g. "画像") find English slugs.
+ * Build the flat, display-ordered palette entries for `/`: app actions first
+ * (Codex-style), then non-skill agent commands sorted by name within each
+ * source group (extension → prompt). Skills have their own `$` trigger and
+ * `+` action menu section so `/` stays focused on commands.
  */
 export function buildSlashPaletteEntries(
 	appActions: Array<{ action: SlashPaletteAction; name: string; description: string }>,
@@ -46,8 +46,9 @@ export function buildSlashPaletteEntries(
 			entries.push({ key: `app:${item.action}`, name: item.name, description: item.description, group: "app", action: item.action });
 		}
 	}
-	const sourceOrder: Record<SlashCommandItem["source"], number> = { extension: 0, prompt: 1, skill: 2 };
-	const sorted = [...commands].sort((a, b) => sourceOrder[a.source] - sourceOrder[b.source] || a.name.localeCompare(b.name));
+	const sourceOrder: Record<Exclude<SlashCommandItem["source"], "skill">, number> = { extension: 0, prompt: 1 };
+	const nonSkillCommands = commands.filter((command): command is SlashCommandItem & { source: "extension" | "prompt" } => command.source !== "skill");
+	const sorted = [...nonSkillCommands].sort((a, b) => sourceOrder[a.source] - sourceOrder[b.source] || a.name.localeCompare(b.name));
 	for (const command of sorted) {
 		if (matchesQuery(command.name, command.description, query)) {
 			entries.push({ key: `agent:${command.name}`, name: command.name, description: command.description, group: "agent" });

@@ -1,17 +1,51 @@
-<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <clipPath id="squircle">
-      <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228"/>
+    <clipPath id="inno-squircle">
+      <rect x="64" y="64" width="896" height="896" rx="224" ry="224" />
     </clipPath>
+    <linearGradient id="inno-shell-bg" x1="120" y1="80" x2="880" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b1f2e" />
+      <stop offset="56%" stop-color="#10121c" />
+      <stop offset="100%" stop-color="#090a10" />
+    </linearGradient>
+    <linearGradient id="inno-shell-border" x1="120" y1="80" x2="900" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+      <stop offset="38%" stop-color="#93b4ff" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05" />
+    </linearGradient>
+    <radialGradient id="inno-badge-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6b93ff" stop-opacity="0.28" />
+      <stop offset="38%" stop-color="#584cff" stop-opacity="0.14" />
+      <stop offset="62%" stop-color="#584cff" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#584cff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="inno-i-grad" x1="13" y1="47" x2="27" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C7D7FF" />
+      <stop offset="100%" stop-color="#FFFFFF" />
+    </linearGradient>
+    <linearGradient id="inno-a-grad" x1="24" y1="47" x2="51" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B93FF" />
+      <stop offset="52%" stop-color="#7B6CFF" />
+      <stop offset="100%" stop-color="#C4B5FD" />
+    </linearGradient>
+    <linearGradient id="inno-bridge-grad" x1="31" y1="48" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#85A6FF" />
+      <stop offset="100%" stop-color="#B8A9FF" />
+    </linearGradient>
+    <linearGradient id="inno-spark-grad" x1="45" y1="10" x2="56" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#BFD3FF" />
+    </linearGradient>
   </defs>
-  <g clip-path="url(#squircle)">
-    <rect x="0" y="0" width="1024" height="1024" fill="#ffffff"/>
-    <rect x="0" y="0" width="1024" height="1024" fill="none" stroke="#e2e8f0" stroke-width="16"/>
+  <g clip-path="url(#inno-squircle)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#inno-shell-bg)" />
+    <circle cx="512" cy="512" r="364" fill="url(#inno-badge-glow)" />
+    <rect x="70" y="70" width="884" height="884" rx="218" ry="218" stroke="url(#inno-shell-border)" stroke-width="12" />
   </g>
-  <text x="512" y="512"
-        font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif"
-        font-size="460" font-weight="700"
-        fill="#1e293b"
-        text-anchor="middle" dominant-baseline="central"
-        letter-spacing="-10">IA</text>
+  <g transform="translate(176 176) scale(10.5)">
+    <path d="M13.1 46.9Q20.2 33.4 27.0 19.1" stroke="url(#inno-i-grad)" stroke-width="4.2" stroke-linecap="round" />
+    <path d="M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9" stroke="url(#inno-a-grad)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z" fill="url(#inno-bridge-grad)" />
+    <path d="M50.5 10.2L52.0 14.2L56.0 15.7L52.0 17.2L50.5 21.2L49.0 17.2L45.0 15.7L49.0 14.2L50.5 10.2Z" fill="url(#inno-spark-grad)" />
+  </g>
 </svg>

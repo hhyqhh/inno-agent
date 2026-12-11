@@ -1,5 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { Tooltip } from "./Tooltip.js";
+import { Tooltip, type TooltipTier } from "./Tooltip.js";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "compact" | "xs" | "sm" | "md";
@@ -9,6 +9,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 	variant?: ButtonVariant;
 	size?: ButtonSize;
 	shape?: ButtonShape;
+	tooltipTier?: TooltipTier;
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
@@ -20,7 +21,7 @@ const variantClasses: Record<ButtonVariant, string> = {
 
 /** Standard action button. Product behavior and icon/text content stay with the caller. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-	{ variant = "secondary", size = "sm", shape = "default", type = "button", className = "", title, ...props },
+	{ variant = "secondary", size = "sm", shape = "default", type = "button", className = "", title, tooltipTier = "info", ...props },
 	ref,
 ) {
 	const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
@@ -33,7 +34,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 			{...props}
 		/>
 	);
-	return title && !disabled ? <Tooltip label={title}>{button}</Tooltip> : button;
+	return title && !disabled ? <Tooltip label={title} tier={tooltipTier}>{button}</Tooltip> : button;
 });
 
 export interface IconButtonProps extends Omit<ButtonProps, "children"> {
@@ -43,7 +44,7 @@ export interface IconButtonProps extends Omit<ButtonProps, "children"> {
 
 /** Icon action button with a required accessible name and optional pill shape. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-	{ variant = "ghost", size = "sm", shape = "default", className = "", ...props },
+	{ variant = "ghost", size = "sm", shape = "default", className = "", tooltipTier = "action", ...props },
 	ref,
 ) {
 	return (
@@ -52,6 +53,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
 			variant={variant}
 			size={size}
 			shape={shape}
+			tooltipTier={tooltipTier}
 			className={`inno-ui-icon-button${className ? ` ${className}` : ""}`}
 			{...props}
 		/>

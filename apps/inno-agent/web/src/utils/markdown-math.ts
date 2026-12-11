@@ -54,68 +54,94 @@ interface DelimitedMathOptions {
 }
 
 function normalizeDelimitedMath(source: string, options: DelimitedMathOptions): string {
-	let output = "";
+	// Slice-based assembly avoids per-character string concatenation and regex
+	// slicing on long streaming responses.
+	const chunks: string[] = [];
+	let lastFlush = 0;
 	let index = 0;
 
+	const pushReplacement = (from: number, replacement: string) => {
+		if (from > lastFlush) chunks.push(source.slice(lastFlush, from));
+		chunks.push(replacement);
+	};
+
 	while (index < source.length) {
-		if (source[index] === "`") {
-			const match = /^`+/.exec(source.slice(index));
-			const fence = match?.[0] ?? "`";
-			const end = source.indexOf(fence, index + fence.length);
+		const ch = source[index];
+		if (ch === "`") {
+			let fenceEnd = index + 1;
+			while (fenceEnd < source.length && source[fenceEnd] === "`") fenceEnd += 1;
+			const fenceLen = fenceEnd - index;
+			const fence = source.slice(index, fenceEnd);
+			const end = source.indexOf(fence, fenceEnd);
 			if (end === -1) {
-				output += source.slice(index);
 				break;
 			}
-			output += source.slice(index, end + fence.length);
-			index = end + fence.length;
+			index = end + fenceLen;
 			continue;
 		}
 
-		if (source.startsWith("$$", index) && !isEscaped(source, index)) {
+		if (ch === "$" && source[index + 1] === "$" && !isEscaped(source, index)) {
 			const end = source.indexOf("$$", index + 2);
 			if (end !== -1) {
-				output += `$$${normalizeMathExpression(source.slice(index + 2, end))}$$`;
-				index = end + 2;
-				continue;
-			}
-		}
-
-		if (options.singleDollar && source[index] === "$" && !source.startsWith("$$", index) && !isEscaped(source, index)) {
-			const end = findClosingDollar(source, index + 1);
-			if (end !== -1) {
-				output += `$${normalizeMathExpression(source.slice(index + 1, end))}$`;
-				index = end + 1;
-				continue;
-			}
-		}
-
-		if ((source.startsWith("\\(", index) || source.startsWith("\\[", index)) && !isEscaped(source, index)) {
-			const inline = source[index + 1] === "(";
-			const close = inline ? "\\)" : "\\]";
-			const end = source.indexOf(close, index + 2);
-			if (end !== -1) {
-				const expression = normalizeMathExpression(source.slice(index + 2, end));
-				if (options.delimiters === "preserve") {
-					output += `${source.slice(index, index + 2)}${expression}${close}`;
-				} else if (inline) {
-					// Inline math must stay on one line for remark-math.
-					output += `$$${expression.replace(/\s*\n\s*/g, " ")}$$`;
-				} else {
-					// remark-math only treats `$$` on its own lines as display math,
-					// and a blank line would split the paragraph and leak raw `$$`.
-					const body = expression.replace(/\n[ \t]*\n+/g, "\n").trim();
-					output += `$$\n${body}\n$$`;
+				const rawExpr = source.slice(index + 2, end);
+				const normalizedExpr = normalizeMathExpression(rawExpr);
+				if (normalizedExpr !== rawExpr) {
+					pushReplacement(index, `$$${normalizedExpr}$$`);
+					lastFlush = end + 2;
 				}
 				index = end + 2;
 				continue;
 			}
 		}
 
-		output += source[index];
+		if (options.singleDollar && ch === "$" && source[index + 1] !== "$" && !isEscaped(source, index)) {
+			const end = findClosingDollar(source, index + 1);
+			if (end !== -1) {
+				const rawExpr = source.slice(index + 1, end);
+				const normalizedExpr = normalizeMathExpression(rawExpr);
+				if (normalizedExpr !== rawExpr) {
+					pushReplacement(index, `$${normalizedExpr}$`);
+					lastFlush = end + 1;
+				}
+				index = end + 1;
+				continue;
+			}
+		}
+
+		if (ch === "\\" && (source[index + 1] === "(" || source[index + 1] === "[") && !isEscaped(source, index)) {
+			const inline = source[index + 1] === "(";
+			const close = inline ? "\\)" : "\\]";
+			const end = source.indexOf(close, index + 2);
+			if (end !== -1) {
+				const rawExpr = source.slice(index + 2, end);
+				const expression = normalizeMathExpression(rawExpr);
+				if (options.delimiters === "preserve") {
+					if (expression !== rawExpr) {
+						pushReplacement(index, `${source.slice(index, index + 2)}${expression}${close}`);
+						lastFlush = end + 2;
+					}
+				} else if (inline) {
+					// Inline math must stay on one line for remark-math.
+					pushReplacement(index, `$$${expression.replace(/\s*\n\s*/g, " ")}$$`);
+					lastFlush = end + 2;
+				} else {
+					// remark-math only treats `$$` on its own lines as display math,
+					// and a blank line would split the paragraph and leak raw `$$`.
+					const body = expression.replace(/\n[ \t]*\n+/g, "\n").trim();
+					pushReplacement(index, `$$\n${body}\n$$`);
+					lastFlush = end + 2;
+				}
+				index = end + 2;
+				continue;
+			}
+		}
+
 		index += 1;
 	}
 
-	return output;
+	if (chunks.length === 0) return source;
+	if (lastFlush < source.length) chunks.push(source.slice(lastFlush));
+	return chunks.join("");
 }
 
 function normalizeOutsideFencedCode(content: string, options: DelimitedMathOptions): string {

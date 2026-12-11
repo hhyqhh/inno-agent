@@ -1,13 +1,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { createRouteDispatcher, requiresAgent, type RouteHandlers } from "./route-dispatch.js";
 
 const routesDir = join(import.meta.dirname, "routes");
-// Fonts is a settings sub-handler; its HTTP routes are tested in fonts.test.ts.
-const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && file !== "fonts.ts");
+// Settings sub-handlers delegated by settings.ts; their URLs are verified under the settings domain.
+const SETTINGS_SUB_ROUTE_FILES = new Set(["fonts.ts", "settings-providers.ts", "settings-ui.ts"]);
+const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !SETTINGS_SUB_ROUTE_FILES.has(file));
 const req = {} as IncomingMessage;
 const res = {} as ServerResponse;
 
@@ -17,6 +17,7 @@ function makeHandlers() {
 		jobs: vi.fn<RouteHandlers["jobs"]>().mockResolvedValue(false),
 		channels: vi.fn<RouteHandlers["channels"]>().mockResolvedValue(false),
 		skills: vi.fn<RouteHandlers["skills"]>().mockResolvedValue(false),
+		plugins: vi.fn<RouteHandlers["plugins"]>().mockResolvedValue(false),
 		sessions: vi.fn<RouteHandlers["sessions"]>().mockResolvedValue(false),
 		search: vi.fn<RouteHandlers["search"]>().mockResolvedValue(false),
 		wiki: vi.fn<RouteHandlers["wiki"]>().mockResolvedValue(false),
@@ -25,32 +26,43 @@ function makeHandlers() {
 		presets: vi.fn<RouteHandlers["presets"]>().mockResolvedValue(false),
 		practice: vi.fn<RouteHandlers["practice"]>().mockResolvedValue(false),
 		settings: vi.fn<RouteHandlers["settings"]>().mockResolvedValue(false),
+		mcp: vi.fn<RouteHandlers["mcp"]>().mockResolvedValue(false),
 		commands: vi.fn<RouteHandlers["commands"]>().mockResolvedValue(false),
 		btw: vi.fn<RouteHandlers["btw"]>().mockResolvedValue(false),
 		chat: vi.fn<RouteHandlers["chat"]>().mockResolvedValue(false),
 	} satisfies RouteHandlers;
 }
 
+// TypeScript 7 (tsgo) no longer ships a JS AST Compiler API; extract /api/ literals and anchored regexes directly.
 function routePatterns(file: string): string[] {
-	const source = ts.createSourceFile(file, readFileSync(join(routesDir, file), "utf8"), ts.ScriptTarget.Latest, true);
+	const text = readFileSync(join(routesDir, file), "utf8");
 	const patterns = new Set<string>();
-	const visit = (node: ts.Node): void => {
-		if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text.startsWith("/api/")) {
-			patterns.add(node.text);
-		} else if (ts.isTemplateExpression(node) && node.head.text.startsWith("/api/")) {
-			patterns.add(node.head.text + node.templateSpans.map((span) => "route-probe" + span.literal.text).join(""));
-		} else if (ts.isRegularExpressionLiteral(node)) {
-			// The settings model-delete route uses an anchored regex instead of
-			// matchRoute. Replace its variable path segments with a concrete ID.
-			const pattern = node.text.slice(1, node.text.lastIndexOf("/")).replaceAll("\\/", "/");
-			if (pattern.startsWith("^/api/")) {
-				patterns.add(pattern.replace(/^\^|\$$/g, "").replaceAll("[^/]+", "route-probe"));
-			}
-		}
-		ts.forEachChild(node, visit);
-	};
-	visit(source);
+	// Quoted string literals ("/api/..." or '/api/...')
+	for (const match of text.matchAll(/(["'])(\/api\/[^"'\\]*)\1/g)) {
+		patterns.add(match[2]);
+	}
+	// Template literals (`/api/...${expr}...`)
+	for (const match of text.matchAll(/`(\/api\/[^`]*)`/g)) {
+		patterns.add(match[1].replace(/\$\{[^}]+\}/g, "route-probe"));
+	}
+	// Anchored regex literals (/^\/api\/.../)
+	for (const match of text.matchAll(/\/(\^\\\/api\\\/(?:[^/\n\\]|\\.)+)\//g)) {
+		const pattern = match[1].replaceAll("\\/", "/");
+		patterns.add(pattern.replace(/^\^|\$$/g, "").replaceAll("[^/]+", "route-probe"));
+	}
 	return [...patterns].map((pattern) => pattern.replace(/:[A-Za-z]\w*/g, "route-probe"));
+}
+
+function domainRoutePatterns(domain: string): string[] {
+	if (domain === "settings") {
+		return [...new Set([
+			...routePatterns("settings.ts"),
+			...routePatterns("settings-providers.ts"),
+			...routePatterns("settings-ui.ts"),
+			...routePatterns("fonts.ts"),
+		])];
+	}
+	return routePatterns(`${domain}.ts`);
 }
 
 describe("route prefix dispatch", () => {
@@ -60,7 +72,7 @@ describe("route prefix dispatch", () => {
 		expect(routeFiles.map((file) => file.slice(0, -3)).sort()).toEqual(Object.keys(handlers).sort());
 		for (const { prefix, handler } of registry) {
 			const domain = Object.entries(handlers).find(([, candidate]) => candidate === handler)![0];
-			expect(routePatterns(`${domain}.ts`).some((pattern) => pattern.split("?", 1)[0].split("/", 3).join("/") === prefix), prefix)
+			expect(domainRoutePatterns(domain).some((pattern) => pattern.split("?", 1)[0].split("/", 3).join("/") === prefix), prefix)
 				.toBe(true);
 		}
 	});
@@ -70,7 +82,7 @@ describe("route prefix dispatch", () => {
 		const domain = file.slice(0, -3) as keyof RouteHandlers;
 		handlers[domain].mockResolvedValue(true);
 		const { dispatch } = createRouteDispatcher(handlers);
-		const patterns = routePatterns(file);
+		const patterns = domainRoutePatterns(domain);
 		expect(patterns.length).toBeGreaterThan(0);
 		for (const url of patterns) {
 			vi.clearAllMocks();

@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, ChevronUp, Circle, Link2, Loader2 } from "lucide-react";
 import type { ChatMessage, ChatToolRecord } from "../../types/chat.js";
+import { useUITransition } from "../ui/index.js";
 
 /* ---------- todo state extraction (from rpiv-todo tool result details) ---------- */
 
@@ -113,8 +114,20 @@ function TaskStatusIcon({ task }: { task: TodoTaskItem }) {
 export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
+	const panelId = useId();
+	const transition = useUITransition("ui");
 
 	const visible = useMemo(() => tasks.filter((task) => task.status !== "deleted"), [tasks]);
+
+	useEffect(() => {
+		if (!expanded) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setExpanded(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [expanded]);
+
 	if (visible.length === 0) return null;
 
 	const completed = visible.filter((task) => task.status === "completed").length;
@@ -125,16 +138,19 @@ export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
 	const currentStep = inProgressIndex >= 0 ? inProgressIndex + 1 : Math.min(completed + 1, total);
 
 	return (
-		<div className="mb-2 flex flex-col items-center">
+		<div className="relative mb-2 flex justify-center">
 			<AnimatePresence initial={false}>
 				{expanded ? (
 					<motion.div
 						key="todo-detail"
-						initial={{ opacity: 0, y: 6, scale: 0.98 }}
-						animate={{ opacity: 1, y: 0, scale: 1 }}
-						exit={{ opacity: 0, y: 6, scale: 0.98 }}
-						transition={{ duration: 0.15, ease: "easeOut" }}
-						className="mb-1.5 w-full max-w-md overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-lg"
+						id={panelId}
+						initial={{ opacity: 0, y: 6 }}
+						animate={{ opacity: 1, y: 0 }}
+						exit={{ opacity: 0, y: 6 }}
+						transition={transition}
+						// Position as an overlay anchored above the pill so expanding the
+						// checklist never grows the composer height or shifts chat prose up.
+						className="absolute inset-x-0 bottom-full z-20 mx-auto mb-1.5 w-full max-w-md overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] [box-shadow:var(--inno-shadow-panel)]"
 					>
 						<div className="max-h-56 overflow-y-auto px-3 py-2">
 							{visible.map((task) => (
@@ -142,7 +158,7 @@ export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
 									<span className="shrink-0"><TaskStatusIcon task={task} /></span>
 									<div className="min-w-0 flex-1">
 										<span
-											className={`break-words text-[13px] leading-snug ${
+											className={`break-words text-sm leading-snug ${
 												task.status === "completed"
 													? "text-[var(--inno-text-subtle)] line-through"
 													: "text-[var(--inno-text)]"
@@ -170,8 +186,11 @@ export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
 			</AnimatePresence>
 
 			<button
+				type="button"
+				aria-expanded={expanded}
+				aria-controls={panelId}
 				onClick={() => setExpanded((v) => !v)}
-				className="flex items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1 text-xs text-[var(--inno-text-muted)] shadow-sm transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+				className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1 text-xs text-[var(--inno-text-muted)] shadow-sm transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
 			>
 				<ProgressRing ratio={total > 0 ? completed / total : 0} active={!allDone} />
 				<span>

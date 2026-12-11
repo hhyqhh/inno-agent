@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen } from "lucide-react";
-import { IconButton, Tooltip, useUITransition } from "./ui/index.js";
+import { IconButton, Tooltip } from "./ui/index.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 
 interface DesktopWindowChromeProps {
@@ -9,8 +8,11 @@ interface DesktopWindowChromeProps {
 	showSidebarControl: boolean;
 	showNewChatControl: boolean;
 	showChatHeader: boolean;
+	showPageDragHeader?: boolean;
+	pageTitle?: string;
+	pageTitleCount?: number;
 	hasOpenConversation?: boolean;
-	isDesktopWindow: boolean;
+	workbenchLayout: boolean;
 	sidebarCollapsed: boolean;
 	newChatLabel: string;
 	sidebarExpandLabel: string;
@@ -40,15 +42,19 @@ interface DesktopWindowChromeProps {
 /**
  * Renderer-owned desktop toolbar. macOS keeps its traffic lights in the
  * hidden native title bar; Windows keeps its standard native title bar above
- * this toolbar. Browser layouts keep their local chat header.
+ * this toolbar. The wide Web workbench uses the same toolbar and the narrow
+ * drawer layout keeps its local chat header.
  */
 export function DesktopWindowChrome({
 	showWorkspaceControl,
 	showSidebarControl,
 	showNewChatControl,
 	showChatHeader,
+	showPageDragHeader = false,
+	pageTitle,
+	pageTitleCount,
 	hasOpenConversation = false,
-	isDesktopWindow,
+	workbenchLayout,
 	sidebarCollapsed,
 	newChatLabel,
 	sidebarExpandLabel,
@@ -74,21 +80,21 @@ export function DesktopWindowChrome({
 	onNavigateForward,
 	onToggleWorkspace,
 }: DesktopWindowChromeProps) {
-	const showSidebarToggle = isDesktopWindow ? showSidebarControl : sidebarCollapsed;
-	const showNavigationControls = isDesktopWindow;
-	const transition = useUITransition("modal");
+	const showSidebarToggle = workbenchLayout ? showSidebarControl : sidebarCollapsed;
 
 	return (
 		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}`} aria-label="窗口工具栏">
-			{isDesktopWindow && showChatHeader ? (
+			{workbenchLayout && showChatHeader ? (
 				<>
 					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
 					<div className="inno-window-chrome-divider" aria-hidden="true" />
 				</>
+			) : workbenchLayout && showPageDragHeader ? (
+				<div className="inno-window-chrome-page-header" aria-hidden="true" />
 			) : null}
-			{showNavigationControls || showSidebarToggle ? (
+			{workbenchLayout || showSidebarToggle ? (
 				<div className="inno-window-chrome-bar">
-					{showNavigationControls ? (
+					{workbenchLayout ? (
 						<>
 							<Tooltip label={backLabel} side="bottom">
 								<button type="button" className="inno-window-chrome-button" aria-label={backLabel} disabled={!canNavigateBack} onClick={onNavigateBack}>
@@ -123,6 +129,16 @@ export function DesktopWindowChrome({
 							</button>
 						</Tooltip>
 					) : null}
+					{workbenchLayout && pageTitle ? (
+						<span className="inno-window-chrome-page-title inline-flex items-center gap-1.5">
+							<span>{pageTitle}</span>
+							{pageTitleCount && pageTitleCount > 0 ? (
+								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-xs font-medium tabular-nums text-[var(--inno-text-muted)]">
+									{pageTitleCount}
+								</span>
+							) : null}
+						</span>
+					) : null}
 				</div>
 			) : null}
 			{btwControl ? (
@@ -130,20 +146,27 @@ export function DesktopWindowChrome({
 					{btwControl}
 				</div>
 			) : null}
-			{isDesktopWindow && showWorkspaceControl && workspaceMode ? (
+			{workbenchLayout && showWorkspaceControl && workspaceMode ? (
 				<>
 					{/* A sibling plate can sit below every moving control; painting it
 					    on the tab track covered the earlier question/terminal buttons. */}
 					<div className="inno-window-chrome-drag-plate" aria-hidden="true" />
 					<div className="inno-window-chrome-preview-terminal">{terminalControl}</div>
-					<motion.div layout={hasOpenConversation ? "position" : false} layoutDependency={`${workspaceMode}:${sidebarCollapsed}`} transition={transition} className="inno-window-chrome-preview-tabs">
+					{/* The track is a plain box: its left/right insets tween through CSS
+					    on the sidebar grid's curve. Motion projection here measured its
+					    snapshot at the START of each toggle, so the next toggle projected
+					    the full distance in reverse, pinning the visual at the old
+					    position while the CSS tween ran underneath — and the inner
+					    viewport's clamped scrollLeft clipped the first tab's leading
+					    characters at rest.*/}
+					<div className="inno-window-chrome-preview-tabs">
 						{/* A single moving track keeps the separator and tabs together
 						    throughout maximize/restore, including the welcome screen. */}
 						<div className="inno-window-chrome-preview-divider" aria-hidden="true" />
 						<div className="inno-window-chrome-preview-tab-content" aria-hidden={workspaceCollapsed || undefined} inert={workspaceCollapsed || undefined}>
 							{workspaceTabs}
 						</div>
-					</motion.div>
+					</div>
 					{!workspaceCollapsed ? <IconButton
 						size="xs"
 						className="inno-window-chrome-preview-fullscreen"

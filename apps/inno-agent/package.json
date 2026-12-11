@@ -6,7 +6,7 @@
 	"bin": {
 		"inno": "dist/cli.js"
 	},
-	"main": "./dist/index.js",
+	"main": "./dist/server.js",
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch",
@@ -16,41 +16,38 @@
 		"web:build": "npm --workspace inno-agent-web run build"
 	},
 	"dependencies": {
-		"@earendil-works/pi-ai": "^1.1.0",
-		"@earendil-works/pi-coding-agent": "^1.1.0",
-		"@gotgenes/pi-permission-system": "^36.2.0",
-		"@hyzyla/pdfium": "^2.1.13",
+		"@earendil-works/pi-ai": "^1.7.0",
+		"@earendil-works/pi-coding-agent": "^1.7.0",
+		"@gotgenes/pi-permission-system": "^46.1.0",
+		"@hyzyla/pdfium": "^3.0.0",
 		"@injaneity/pi-computer-use": "^0.5.1",
-		"@juicesharp/rpiv-ask-user-question": "^2.12.0",
-		"@juicesharp/rpiv-todo": "^2.12.0",
-		"@larksuiteoapi/node-sdk": "^1.63.1",
-		"@llamaindex/liteparse": "^1.3.0",
-		"@tavily/core": "^0.7.6",
-		"@types/ws": "^8.18.1",
-		"cron-parser": "^5.5.0",
+		"@juicesharp/rpiv-ask-user-question": "^2.16.0",
+		"@juicesharp/rpiv-todo": "^2.16.0",
+		"@larksuiteoapi/node-sdk": "^1.77.0",
+		"@llamaindex/liteparse": "^2.21.5",
+		"@tavily/core": "^1.1.0",
+		"@types/ws": "^8.18.2",
+		"cron-parser": "^5.10.7",
 		"graphology": "^0.26.0",
 		"graphology-communities-louvain": "^2.0.2",
 		"jiti": "^2.7.0",
 		"node-pty": "^1.0.0",
 		"pi-literature-review": "0.5.0",
-		"pi-mcp-adapter": "^5.1.0",
-		"pi-sandbox": "0.4.3",
-		"pi-smart-compact": "^10.8.1",
-		"pi-subagents": "^0.74.0",
-		"pi-web-access": "^0.36.0",
-		"pino": "^10.3.1",
+		"pi-mcp-adapter": "^7.0.1",
+		"pi-sandbox": "0.9.0",
+		"pi-smart-compact": "^10.9.0",
+		"pi-subagents": "^0.90.0",
+		"pi-web-access": "^0.48.0",
+		"pino": "^10.4.0",
 		"pino-caller": "^4.0.0",
-		"sharp": "^0.34.5",
+		"sharp": "^0.35.6",
 		"source-map-support": "^0.5.21",
-		"typebox": "^1.3.7",
-		"undici": "^7.19.1",
-		"ws": "^8.21.0",
-		"yaml": "^2.6.1"
+		"typebox": "^1.4.7",
+		"undici": "^8.14.0",
+		"ws": "^8.23.1",
+		"yaml": "^2.9.1"
 	},
 	"engines": {
-		"node": ">=20.6.0"
-	},
-	"devDependencies": {
-		"@types/pino": "^7.0.4"
+		"node": ">=22.19.0"
 	}
 }

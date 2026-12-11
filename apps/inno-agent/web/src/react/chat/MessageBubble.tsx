@@ -1,23 +1,25 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, ChatMessage, ChatToolRecord, ChatTraceStep } from "../../types/chat.js";
+import { AlertTriangle, BellRing, ChevronRight, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
+import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { splitContentByBindings } from "../../utils/attachment-render.js";
-import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline } from "../../utils/questionnaire.js";
+import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
+import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
-import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
+import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
 import { FileName } from "../FileName.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
 import { skillMessageFromContent } from "./skill-message-collapse.js";
 import { parseAgentCommandMessage, type AgentCommandMessage } from "./agent-command-message.js";
 import { PopoverSurface } from "../ui/PopoverSurface.js";
-import { IconButton, Tooltip } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
 import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
 
@@ -27,6 +29,66 @@ import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceSt
 
 const LONG_ASSISTANT_CHARS = 6000;
 const LONG_ASSISTANT_LINES = 140;
+
+function parseBtwBroughtBackContent(content: string): { question: string; answer: string } | null {
+	if (!content.startsWith("📌 旁注问答")) return null;
+	const match = content.match(/\nQ:\s*([\s\S]*?)\n\nA:\s*([\s\S]*)$/);
+	if (!match) return { question: "", answer: content.replace(/^📌 旁注问答[^\n]*\n*/, "").trim() };
+	return { question: match[1].trim(), answer: match[2].trim() };
+}
+
+function BtwBroughtBackRecord({ content, time, animateEntry }: { content: string; time: string; animateEntry: boolean }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const parsed = parseBtwBroughtBackContent(content);
+	const question = parsed?.question ?? "";
+	const answer = parsed?.answer ?? content;
+
+	return (
+		<motion.div
+			className="-mt-3 mb-2 flex justify-end"
+			initial={animateEntry ? { opacity: 0, y: 4 } : false}
+			animate={{ opacity: 1, y: 0 }}
+			transition={{ duration: 0.18, ease: "easeOut" }}
+		>
+			<Popover open={open} onOpenChange={setOpen}>
+				<PopoverTrigger asChild>
+					<button
+						type="button"
+						className="inline-flex w-fit max-w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--inno-surface-muted)]"
+					>
+						<MessageCircleQuestion size={14} strokeWidth={1.85} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
+						<span className="shrink-0 font-medium text-[var(--inno-text)]">{t("chat.btwBroughtIn.badge", "已从随便问问带入")}</span>
+						{time ? (
+							<span className="ml-1 shrink-0 tabular-nums text-[var(--inno-text-subtle)]">{time}</span>
+						) : null}
+						<ChevronRight
+							size={13}
+							aria-hidden="true"
+							className={`shrink-0 text-[var(--inno-text-subtle)] transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+						/>
+					</button>
+				</PopoverTrigger>
+				<PopoverContent align="end" sideOffset={6} className="w-[min(90vw,28rem)] max-h-[60vh] overflow-y-auto p-3.5">
+					<div className="space-y-3 text-sm">
+						{question ? (
+							<div className="flex flex-col gap-1">
+								<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("chat.btwBroughtIn.question", "提问")}</span>
+								<div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text)]">{question}</div>
+							</div>
+						) : null}
+						<div className="flex flex-col gap-1">
+							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("chat.btwBroughtIn.answer", "回答")}</span>
+							<div className="text-sm leading-relaxed text-[var(--inno-text)]">
+								<MarkdownArtifact content={answer} compact />
+							</div>
+						</div>
+					</div>
+				</PopoverContent>
+			</Popover>
+		</motion.div>
+	);
+}
 
 type RecordedMessageStreamSegment =
 	| { kind: "thinking"; text: string }
@@ -94,7 +156,7 @@ export function ChannelBadge({ channel }: { channel: string }) {
 	// resolve it through i18n like the rest of the UI.
 	const label = channel === "scheduler" ? t("sidebar.channelScheduler") : CHANNEL_LABEL[channel] ?? channel;
 	return (
-		<span className={`inline-block rounded px-1.5 py-px text-[9px] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
+		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
 			{label}
 		</span>
 	);
@@ -150,7 +212,7 @@ function AgentCommandMessageContent({ command, args, onOpenSkill }: AgentCommand
 			) : skillName ? (
 				<span className={bubbleClassName}>{chipContent}</span>
 			) : (
-				<Tooltip label={hint || displayName}><span className={bubbleClassName}>{chipContent}</span></Tooltip>
+				<Tooltip label={hint || displayName} tier="passive"><span className={bubbleClassName}>{chipContent}</span></Tooltip>
 			)}
 			{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
 		</span>
@@ -197,11 +259,11 @@ function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
 	);
 	const className = "inno-smart-ref-chip";
 	if (onOpenFile) {
-		return <Tooltip label={file.path}><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
+		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
 	}
 	return url
-		? <Tooltip label={file.path}><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
-		: <Tooltip label={file.path}><span className={className}>{inner}</span></Tooltip>;
+		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
+		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
 }
 
 /** Read-only hover panel for a sent bubble: bound files with source + path.
@@ -210,50 +272,66 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 	const { t } = useTranslation();
 	const panelRef = useRef<HTMLDivElement | null>(null);
 
-	// Streaming reflow, window expansion and sidebar/workspace layout shifts
-	// move the anchor pill without resizing it, so neither window resize nor
-	// ResizeObserver would fire. Track anchor geometry directly: reposition on
-	// resize/scroll events (which still fire when the page is not painting) and
-	// follow every animation frame while the hover panel is alive.
-	const trackPosition = (anchorEl: HTMLElement) => () => {
-		const el = panelRef.current;
-		if (!el) return;
-		if (!anchorEl.isConnected) {
-			el.style.display = "none";
-			return;
-		}
-		const rect = anchorEl.getBoundingClientRect();
-		const width = 260;
-		el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-		el.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - el.offsetHeight - 8))}px`;
-	};
-	useEffect(() => {
+	// Reposition on layout/scroll/resize events instead of spinning an idle
+	// 60fps requestAnimationFrame loop while the panel is stationary.
+	useLayoutEffect(() => {
 		if (!anchor) return;
-		const position = trackPosition(anchor);
-		let frame = 0;
-		const tick = () => { position(); frame = requestAnimationFrame(tick); };
-		const onReflow = () => position();
-		window.addEventListener("resize", onReflow);
-		document.addEventListener("scroll", onReflow, true);
-		frame = requestAnimationFrame(tick);
+		const width = 260;
+		const position = () => {
+			const el = panelRef.current;
+			if (!el) return;
+			if (!anchor.isConnected) {
+				el.style.display = "none";
+				return;
+			}
+			const rect = anchor.getBoundingClientRect();
+			const pos = computeSmartPanelPosition(
+				rect,
+				{ width, height: el.offsetHeight },
+				{ width: window.innerWidth, height: window.innerHeight },
+				6,
+				8,
+			);
+			el.style.left = `${pos.left}px`;
+			el.style.top = `${pos.top}px`;
+		};
+		position();
+		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+		const observed = new Set<Element>();
+		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
+		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
+		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
+			if (!target || observed.has(target)) continue;
+			observed.add(target);
+			resizeObserver?.observe(target);
+		}
+		window.addEventListener("resize", position);
+		document.addEventListener("scroll", position, true);
 		return () => {
-			cancelAnimationFrame(frame);
-			window.removeEventListener("resize", onReflow);
-			document.removeEventListener("scroll", onReflow, true);
+			resizeObserver?.disconnect();
+			window.removeEventListener("resize", position);
+			document.removeEventListener("scroll", position, true);
 		};
 	}, [anchor]);
 
 	if (!anchor) return null;
 	const initialRect = anchor.getBoundingClientRect();
 	const width = 260;
+	const initialPos = computeSmartPanelPosition(
+		initialRect,
+		{ width, height: 180 },
+		{ width: window.innerWidth, height: window.innerHeight },
+		6,
+		8,
+	);
 
 	return createPortal(
 		<PopoverSurface
 			ref={panelRef}
 			className="inno-smart-panel inno-smart-panel--readonly"
 			style={{
-				left: Math.max(8, Math.min(initialRect.left, window.innerWidth - width - 8)),
-				top: Math.max(8, Math.min(initialRect.bottom + 6, window.innerHeight - 190)),
+				left: initialPos.left,
+				top: initialPos.top,
 				width,
 			}}
 			role="tooltip"
@@ -298,7 +376,6 @@ function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }:
 	resolveUrl?: AttachmentUrlResolver;
 	onOpenFile?: AttachmentOpenHandler;
 }) {
-	const { t } = useTranslation();
 	const { segments, unplaced } = useMemo(
 		() => splitContentByBindings(content, attachments.bindings),
 		[content, attachments.bindings],
@@ -370,15 +447,16 @@ function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }:
 }
 
 export function ErrorBlock({ error }: { error: string }) {
+	const { t } = useTranslation();
 	const isLong = error.length > 80 || error.includes("\n");
 	return (
 		<details className="rounded-md border border-[var(--inno-danger-border)] bg-[var(--inno-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--inno-danger)]" open={!isLong}>
 			<summary className="flex cursor-pointer select-none items-center gap-1.5 font-medium">
 				<AlertTriangle size={14} className="shrink-0" />
-				Request failed
-				{isLong ? <span className="text-[var(--inno-danger)]">· click to expand</span> : null}
+				{localizedRequestError(error, t) ?? t("chat.trace.steps.requestFailed", "请求失败")}
+				{isLong ? <span className="text-[var(--inno-danger)]">· {t("chat.trace.details.expandError", "点击展开")}</span> : null}
 			</summary>
-			<pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--inno-danger)]">{error}</pre>
+			<pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] leading-relaxed text-[var(--inno-danger)]">{error}</pre>
 		</details>
 	);
 }
@@ -441,12 +519,14 @@ function AssistantContent({ content }: { content: string }) {
 					<MarkdownArtifact content={trimmed} />
 				</div>
 			) : (
-				<pre className="max-h-36 overflow-hidden whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--inno-text-muted)] [overflow-wrap:anywhere]">
+				<pre className="max-h-36 overflow-hidden whitespace-pre-wrap break-words font-mono text-[length:var(--inno-font-size-micro)] leading-relaxed text-[var(--inno-text-muted)] [overflow-wrap:anywhere]">
 					{preview}
 					{trimmed.length > preview.length ? "\n\n…" : ""}
 				</pre>
 			)}
 			<button
+				type="button"
+				aria-expanded={expanded}
 				className="mt-2 rounded-md border border-[var(--inno-border)] px-2.5 py-1 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface)] hover:text-[var(--inno-text)]"
 				onClick={() => setExpanded((v) => !v)}
 			>
@@ -460,45 +540,26 @@ function AssistantContent({ content }: { content: string }) {
  * assistant text. Session history merges the text before and after a tool call
  * into one message, so rendering every tool above the message moves the card
  * away from the point at which the learner originally answered it. */
-function AssistantTimelineContent({ content, questionnaires }: { content: string; questionnaires: AnsweredQuestionnaireView[] }) {
+const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+
+const AssistantTimelineContent = memo(function AssistantTimelineContent({ content, questionnaires }: { content: string; questionnaires: AnsweredQuestionnaireView[] }) {
 	const timeline = buildAnsweredQuestionnaireTimeline(content, questionnaires);
 	return (
 		<>
-			{timeline.entries.map(({ tool, questionnaire, before }) => (
+			{timeline.entries.map(({ tool, questionnaire, restored, createdAt, before }) => (
 				<Fragment key={tool.toolCallId}>
 					<AssistantContent content={before} />
 					<div className="my-2">
-						<AnsweredQuestionCard questionnaire={questionnaire} />
+						<AnsweredQuestionCard questionnaire={questionnaire} restored={restored} createdAt={createdAt} collapsible />
 					</div>
 				</Fragment>
 			))}
 			<AssistantContent content={timeline.tail} />
 		</>
 	);
-}
+});
 
-export function ToolRecordDetails({ tool, className }: { tool: ChatToolRecord; className: string }) {	const [open, setOpen] = useState(false);
-	const detail = useMemo(() => {
-		if (!open) return "";
-		return JSON.stringify({
-			args: tool.args,
-			result: tool.result,
-		}, null, 2);
-	}, [open, tool.args, tool.result]);
-
-	return (
-		<details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
-			<summary className={tool.isError ? "cursor-pointer break-words text-[var(--inno-danger)] [overflow-wrap:anywhere]" : "cursor-pointer break-words text-[var(--inno-text-muted)] [overflow-wrap:anywhere]"}>
-				{tool.toolName}
-			</summary>
-			{open ? (
-				<pre className="mt-1 max-h-40 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] [overflow-wrap:anywhere]">{detail}</pre>
-			) : null}
-		</details>
-	);
-}
-
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, liveBodies = false, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -517,14 +578,34 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	showRetry?: boolean;
 	/** Hide actions for assistant fragments that are not the last message in a turn. */
 	showActions?: boolean;
+	restoredQuestionContext?: boolean;
+	resumedQuestionTurn?: boolean;
+	/** Preceding interruption timestamp when merged from a cold-start question turn. */
+	interruptedAt?: string | number;
+	/** Preceding trace steps merged from an interrupted question turn. */
+	prependedTraceSteps?: ChatTraceStep[];
+	cancelledQuestions?: CancelledQuestion[];
 	/** Optional whole-turn questionnaire views when a trace represents several assistant records. */
 	answeredQuestionnaires?: AnsweredQuestionnaireView[];
 	/** Play the bubble entrance fade. Disabled only for the assistant record
 	 *  that mounts the instant a live stream finishes. */
 	animateEntry?: boolean;
+	animateStreamingText?: boolean;
 	/** Keep the live stream's markdown DOM shape for text bodies so the
 	 *  finalize swap does not relayout the content. */
 	liveBodies?: boolean;
+	/** Active streaming turn rendered in place; settles into the canonical
+	 *  assistant bubble without unmounting the prose DOM tree. */
+	isStreaming?: boolean;
+	isQueued?: boolean;
+	/** Live interactive question card anchored inside the active trace timeline. */
+	pendingQuestion?: {
+		questionId: string;
+		restored?: boolean;
+		card: ReactNode;
+	};
+	/** Extra trailing card (e.g. permission approval) rendered at the end of a live turn. */
+	trailingCard?: ReactNode;
 	/** Final assistant deliverables, above the message's time and actions. */
 	resultContent?: ReactNode;
 	onRetry?: () => void;
@@ -533,25 +614,33 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
 	const copyResetTimerRef = useRef<number | null>(null);
-	const answeredQuestionnaires = suppliedQuestionnaires ?? (message.tools ?? []).flatMap((tool): AnsweredQuestionnaireView[] => {
-		const questionnaire = answeredQuestionnaireFromTool(tool);
-		return questionnaire ? [{ tool, questionnaire }] : [];
-	});
-	const hasAnsweredQuestionnaire = answeredQuestionnaires.length > 0;
+	const answeredQuestionnaires = useMemo(() => {
+		if (suppliedQuestionnaires) return suppliedQuestionnaires;
+		if (!message.tools?.length) return EMPTY_QUESTIONNAIRES;
+		const derived = message.tools.flatMap((tool): AnsweredQuestionnaireView[] => {
+			const questionnaire = answeredQuestionnaireFromTool(tool);
+			return questionnaire ? [{ tool, questionnaire }] : [];
+		});
+		return derived.length ? derived : EMPTY_QUESTIONNAIRES;
+	}, [message.tools, suppliedQuestionnaires]);
 	const terminalState = useMemo(
 		() => traceTerminalState(message.traceEvents, message.stopReason, message.error),
 		[message.error, message.stopReason, message.traceEvents],
 	);
 	const traceSteps = useMemo(() => {
-		if (message.trace?.length) return message.trace;
-		if (message.traceEvents?.length) {
+		let baseSteps: ChatTraceStep[];
+		if (message.trace?.length) baseSteps = message.trace;
+		else if (message.traceEvents?.length) {
 			const steps = traceStepsFromEvents(message.traceEvents);
-			return terminalState?.status === "unknown" ? steps : finalizeTraceSteps(steps);
+			baseSteps = terminalState?.status === "unknown" ? steps : finalizeTraceSteps(steps);
+		} else {
+			const recordedStream = traceStepsFromRecordedStream(message);
+			baseSteps = recordedStream?.length
+				? recordedStream
+				: traceStepsFromLegacy(message.content, message.thinking, message.tools);
 		}
-		const recordedStream = traceStepsFromRecordedStream(message);
-		if (recordedStream?.length) return recordedStream;
-		return traceStepsFromLegacy(message.content, message.thinking, message.tools);
-	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, terminalState]);
+		return prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
+	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
 	// When process records exist, the trace renderer owns the whole assistant
 	// flow so text stays at its original position among thinking/tool rows.
 	const hasTraceTimeline = hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
@@ -578,6 +667,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	};
 
 	if (message.role === "user") {
+		const restoredQuestion = readRestoredQuestionPrompt(message.content);
+		if (restoredQuestion) return <AnsweredQuestionCard questionnaire={restoredQuestion.questionnaire} restored createdAt={restoredQuestion.createdAt} collapsible />;
 		const skillMessage = skillMessageFromContent(message.content);
 		const agentCommandMessage = skillMessage
 			? { command: `skill:${skillMessage.skillName}`, args: skillMessage.args }
@@ -598,12 +689,12 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		return (
 			<motion.div
 				className="flex justify-end"
-				initial={{ opacity: 0 }}
+				initial={animateEntry ? { opacity: 0 } : false}
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
 				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
-					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-[14px] leading-[1.65] text-[var(--inno-text)] shadow-none">
+					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
 						) : null}
@@ -641,7 +732,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						{canEdit ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action"
+								className="inno-message-action inno-message-action--edit"
 								title={t("chat.editAndResend")}
 								aria-label={t("chat.editAndResend")}
 								onClick={() => onEdit?.(message)}
@@ -675,8 +766,101 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		);
 	}
 
-	// Let the shared questionnaire card own its width. The old percentage
-	// limit on this parent made archived cards narrower than pending cards.
+	// Let assistant messages span the full conversation lane (100% width) so
+	// plain-text replies match live streaming and trace-backed replies without
+	// width reflow on completion.
+	const hasCancelledQuestions = Boolean(cancelledQuestions?.length);
+	const effectiveInterruptedAt = interruptedAt
+		?? (pendingQuestion?.restored ? (message.traceFinishedAt ?? message.timestamp) : undefined);
+	const foldOriginalQuestionStatus = !isStreaming && (!terminalState || terminalState.status === "unknown")
+		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
+	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
+		|| terminalState?.status === "aborted"
+		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
+	// Live turns usually reserve room for the settled action row. A dismissed
+	// question leaves its trace step but no answer card, so keep the space
+	// collapsed while the reply continues, just as when the question was open.
+	const showAssistantActions = showActions && !pendingQuestion;
+	const reserveLiveActions = isStreaming && !message.trace?.some((step) =>
+		step.questionId && !answeredQuestionnaires.some(({ tool }) => tool.toolCallId === step.toolCallId));
+	const reserveAssistantActions = !pendingQuestion && (showActions || reserveLiveActions);
+	const assistantActions = showAssistantActions ? (
+		<>
+			{(message.content.trim() || !hasCancelledQuestions) ? (
+				<IconButton
+					size="xs"
+					className="inno-message-action"
+					title={copied ? t("common.copied") : t("common.copy")}
+					aria-label={copied ? t("common.copied") : t("common.copy")}
+					onClick={() => { void copyMessage(); }}
+				>
+					{copied ? <Check size={14} /> : <Copy size={14} />}
+				</IconButton>
+			) : null}
+			{showRetry && onRetry ? (
+				<IconButton
+					size="xs"
+					className="inno-message-action"
+					title={t("chat.retryLast")}
+					aria-label={t("chat.retryLast")}
+					onClick={onRetry}
+				>
+					<RotateCcw size={14} />
+				</IconButton>
+			) : null}
+		</>
+	) : null;
+	if (!isStreaming && !message.error && !hasCancelledQuestions && (message.notificationKind === "btw" || message.content.startsWith("📌 旁注问答"))) {
+		return <BtwBroughtBackRecord content={message.content} time={messageTime} animateEntry={animateEntry} />;
+	}
+	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+		return (
+			<motion.div
+				className="flex justify-center"
+				initial={animateEntry ? { opacity: 0 } : false}
+				animate={{ opacity: 1 }}
+				transition={{ duration: 0.22, ease: "easeOut" }}
+			>
+				<div className="inno-compaction-divider" role="status">
+					<span className="inno-compaction-pill">
+						<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-success)]" aria-hidden="true" />
+						<span>{message.content}</span>
+					</span>
+				</div>
+			</motion.div>
+		);
+	}
+	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "scheduler") {
+		return (
+			<motion.div
+				className="flex justify-start"
+				initial={animateEntry ? { opacity: 0, y: 6 } : false}
+				animate={{ opacity: 1, y: 0 }}
+				transition={{ duration: 0.22, ease: "easeOut" }}
+			>
+				<div className="inno-reminder-card" role="status">
+					<div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]">
+						<BellRing size={15} aria-hidden="true" />
+					</div>
+					<div className="min-w-0 flex-1">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-xs font-semibold text-[var(--inno-text)]">
+								{t("notice.scheduledReminderTitle", "站内定时提醒")}
+							</span>
+							{messageTime ? (
+								<time className="text-xs text-[var(--inno-text-subtle)]" dateTime={new Date(message.timestamp).toISOString()}>
+									{messageTime}
+								</time>
+							) : null}
+						</div>
+						<div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text-muted)]">
+							{message.content}
+						</div>
+					</div>
+				</div>
+			</motion.div>
+		);
+	}
 	return (
 		<motion.div
 			className="flex justify-start"
@@ -684,57 +868,52 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${hasTraceTimeline ? "inno-trace-assistant-message" : resultContent || hasAnsweredQuestionnaire ? "w-full max-w-full" : "max-w-[78%]"} max-md:max-w-full ${showActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-[14px] leading-[1.75] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.75] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
-				{hasTraceTimeline ? (
+				{useTraceRenderer ? (
 					<div className="inno-trace-shell">
 						<AgentTraceTimeline
 							steps={traceSteps}
+							isSending={isStreaming}
+							isQueued={isQueued}
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}
-							terminalState={terminalState}
+							terminalState={isStreaming ? undefined : terminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
+							foldOriginalQuestionStatus={foldOriginalQuestionStatus}
+							resumedQuestionTurn={resumedQuestionTurn}
+							questionCancelled={hasCancelledQuestions}
+							interruptedAt={effectiveInterruptedAt}
 							showText
 							liveBodies={liveBodies}
+							animateStreamingText={animateStreamingText}
 							fallbackText={message.content}
 							answeredQuestionnaires={answeredQuestionnaires}
+							pendingQuestion={pendingQuestion}
+							trailingCard={trailingCard}
 							onOpenSkill={onOpenSkill}
 						/>
 					</div>
 				) : (
 					<AssistantTimelineContent content={message.content} questionnaires={answeredQuestionnaires} />
 				)}
-				{message.error && !hasTraceError ? (
+				{message.error && !hasTraceError && !useTraceRenderer ? (
 					<div className={message.content.trim() ? "mt-2" : ""}>
 						<ErrorBlock error={message.error} />
+					</div>
+				) : null}
+				{cancelledQuestions?.length ? (
+					<div className={`mt-2 space-y-2 ${resultContent ? "" : "pb-3"}`}>
+						{cancelledQuestions.map((question) => <CancelledQuestionCard key={question.questionId} question={question} />)}
 					</div>
 				) : null}
 				{/* The action row is positioned at this bubble's bottom; cards outside
 				    the bubble previously appeared below its time instead of above it. */}
 				{resultContent}
-				{showActions ? <div className="inno-message-actions">
-					<IconButton
-						size="xs"
-						className="inno-message-action"
-						title={copied ? t("common.copied") : t("common.copy")}
-						aria-label={copied ? t("common.copied") : t("common.copy")}
-						onClick={() => { void copyMessage(); }}
-					>
-						{copied ? <Check size={14} /> : <Copy size={14} />}
-					</IconButton>
-					{showRetry && onRetry ? (
-						<IconButton
-							size="xs"
-							className="inno-message-action"
-							title={t("chat.retryLast")}
-							aria-label={t("chat.retryLast")}
-							onClick={onRetry}
-						>
-							<RotateCcw size={14} />
-						</IconButton>
-					) : null}
+				{showAssistantActions ? <div className="inno-message-actions">
+					{assistantActions}
 					{messageTime ? (
 						<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>
 					) : null}

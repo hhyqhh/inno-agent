@@ -22,10 +22,12 @@
  * upgraded to the new coexistence default, since it was never user-edited.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
+import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
 
 export const WEB_ACCESS_CONFIG_FILE = "web-search.json";
 
@@ -77,7 +79,7 @@ export function readWebAccessConfig(configDir: string): Record<string, unknown> 
 
 function writeWebAccessConfig(configDir: string, config: Record<string, unknown>): void {
 	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
-	writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf-8");
+	writeJson(configPath, config, { mode: 0o600 });
 }
 
 /**
@@ -99,6 +101,34 @@ export function ensureWebAccessConfig(configDir: string): void {
 	} catch (err) {
 		// Non-fatal: pi-web-access still loads with its own defaults; without
 		// the rename its web_search would override inno's Tavily tool.
+		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
+	}
+}
+
+/** Cross-process locked atomic variant for server/extension initialization. */
+export async function ensureWebAccessConfigAsync(configDir: string): Promise<void> {
+	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
+	try {
+		await withFileLockAsync(configPath, async () => {
+			const exists = await stat(configPath).then(() => true, () => false);
+			if (!exists) {
+				await writeTextAsync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", { mode: 0o600 });
+				logger.info({ configPath }, "wrote managed pi-web-access default config");
+				return;
+			}
+			const rawText = await readTextAsync(configPath, "");
+			let parsed: unknown = {};
+			try {
+				parsed = rawText.trim() ? JSON.parse(rawText) : {};
+			} catch {
+				return;
+			}
+			if (deepEqual(parsed, LEGACY_MANAGED_DEFAULT)) {
+				await writeTextAsync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", { mode: 0o600 });
+				logger.info({ configPath }, "upgraded legacy pi-web-access default config (search now enabled as web_research)");
+			}
+		});
+	} catch (err) {
 		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
 	}
 }
@@ -162,8 +192,7 @@ export interface WebAccessSettingsView {
 	providers: WebAccessProviderView[];
 }
 
-export function getWebAccessSettingsView(configDir: string): WebAccessSettingsView {
-	const raw = readWebAccessConfig(configDir);
+function buildWebAccessSettingsView(raw: Record<string, unknown>): WebAccessSettingsView {
 	const defaultProvider = typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : "auto";
 	return {
 		defaultProvider,
@@ -180,6 +209,16 @@ export function getWebAccessSettingsView(configDir: string): WebAccessSettingsVi
 	};
 }
 
+export function getWebAccessSettingsView(configDir: string): WebAccessSettingsView {
+	return buildWebAccessSettingsView(readWebAccessConfig(configDir));
+}
+
+export async function getWebAccessSettingsViewAsync(configDir: string): Promise<WebAccessSettingsView> {
+	const raw = await readJsonAsync<Record<string, unknown>>(join(configDir, WEB_ACCESS_CONFIG_FILE), {});
+	const normalized = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+	return buildWebAccessSettingsView(normalized);
+}
+
 export interface WebAccessSettingsUpdate {
 	/** Default provider id ("auto", "duckduckgo", "tavily", ...). Empty string resets to auto. */
 	provider?: string;
@@ -188,14 +227,15 @@ export interface WebAccessSettingsUpdate {
 	values?: Record<string, string>;
 }
 
-/** Merge-apply a settings update; preserves every unrelated key in the file. */
-export function updateWebAccessSettings(configDir: string, update: WebAccessSettingsUpdate): WebAccessSettingsView {
-	const raw = readWebAccessConfig(configDir);
-
+function applyWebAccessSettingsUpdate(
+	raw: Record<string, unknown>,
+	update: WebAccessSettingsUpdate,
+): Record<string, unknown> {
+	const next = { ...raw };
 	if (typeof update.provider === "string") {
 		const provider = update.provider.trim();
-		if (provider && provider !== "auto") raw.provider = provider;
-		else delete raw.provider;
+		if (provider && provider !== "auto") next.provider = provider;
+		else delete next.provider;
 	}
 
 	for (const spec of WEB_ACCESS_PROVIDERS) {
@@ -204,12 +244,35 @@ export function updateWebAccessSettings(configDir: string, update: WebAccessSett
 		if (typeof incoming !== "string") continue;
 		const trimmed = incoming.trim();
 		if (trimmed.startsWith("****")) continue; // masked → keep existing
-		if (trimmed) raw[spec.field] = trimmed;
-		else delete raw[spec.field];
+		if (trimmed) next[spec.field] = trimmed;
+		else delete next[spec.field];
 	}
+	return next;
+}
 
-	writeWebAccessConfig(configDir, raw);
-	return getWebAccessSettingsView(configDir);
+/** Merge-apply a settings update; preserves every unrelated key in the file. */
+export function updateWebAccessSettings(configDir: string, update: WebAccessSettingsUpdate): WebAccessSettingsView {
+	const next = applyWebAccessSettingsUpdate(readWebAccessConfig(configDir), update);
+	writeWebAccessConfig(configDir, next);
+	return buildWebAccessSettingsView(next);
+}
+
+/** Non-blocking cross-process locked update for `/api/settings/web-access`. */
+export async function updateWebAccessSettingsAsync(
+	configDir: string,
+	update: WebAccessSettingsUpdate,
+): Promise<WebAccessSettingsView> {
+	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
+	const persisted = await updateJsonLockedAsync<Record<string, unknown>>(
+		configPath,
+		{},
+		(current) => {
+			const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+			return applyWebAccessSettingsUpdate(base, update);
+		},
+		{ mode: 0o600 },
+	);
+	return buildWebAccessSettingsView(persisted);
 }
 
 /**

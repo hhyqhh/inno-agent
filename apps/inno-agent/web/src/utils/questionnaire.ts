@@ -8,6 +8,37 @@ export interface AnsweredQuestionnaire {
 export interface AnsweredQuestionnaireView {
 	tool: ChatToolRecord;
 	questionnaire: AnsweredQuestionnaire;
+	restored?: boolean;
+	createdAt?: string;
+}
+
+const RESTORED_QUESTION_PROMPT = "Continue the conversation using this submitted questionnaire:\n";
+
+// A restarted process has no parked tool call to receive the result. Store the
+// structured submission in the existing turn so live and reopened chats can
+// render the same card, while PI receives the answers as continuation context.
+export function restoredQuestionPrompt(questionId: string, params: unknown, result: QuestionnaireResult, createdAt?: string): string {
+	return RESTORED_QUESTION_PROMPT + JSON.stringify({ questionId, params, result, createdAt });
+}
+
+export function readRestoredQuestionPrompt(prompt: string): { questionId: string; questionnaire: AnsweredQuestionnaire; createdAt?: string } | null {
+	if (!prompt.startsWith(RESTORED_QUESTION_PROMPT)) return null;
+	try {
+		const value: unknown = JSON.parse(prompt.slice(RESTORED_QUESTION_PROMPT.length));
+		if (!isRecord(value) || typeof value.questionId !== "string" || !value.questionId) return null;
+		const questions = readQuestions(value.params);
+		const result = readQuestionnaireResult(value.result);
+		if (questions.length && result?.answers.length && !result.cancelled) {
+			return {
+				questionId: value.questionId,
+				questionnaire: { questions, result },
+				...(typeof value.createdAt === "string" ? { createdAt: value.createdAt } : {}),
+			};
+		}
+	} catch {
+		// Ordinary user messages can share the prefix without containing a submission.
+	}
+	return null;
 }
 
 /** Split merged assistant text at the original positions of completed
@@ -56,7 +87,7 @@ export function answeredQuestionnaireFromTool(tool: ChatToolRecord): AnsweredQue
 		: null;
 }
 
-function readQuestions(value: unknown): QuestionData[] {
+export function readQuestions(value: unknown): QuestionData[] {
 	if (!isRecord(value) || !Array.isArray(value.questions)) return [];
 	return value.questions.flatMap((question) => {
 		if (!isRecord(question) || typeof question.question !== "string" || !Array.isArray(question.options)) return [];

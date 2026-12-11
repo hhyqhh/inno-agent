@@ -13,29 +13,85 @@ import {
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
 	type AgentSessionRuntimeDiagnostic,
-	type CompactionResult,
 	type ExtensionFactory,
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import { complete } from "@earendil-works/pi-ai/compat";
 import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
-import { basename, join, resolve } from "node:path";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createInnoExtension, expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES, type ConfigHolder, type InnoExtensionDeps } from "./inno-extension.js";
+import { basename, dirname, resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
+import type { ConfigHolder } from "./config-holder.js";
+import { toSdkModel } from "./model-registration.js";
+import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
-import { loadSmartCompactExtension, isSmartCompactLoaded } from "./smart-compact-extension.js";
-import { manualThinkingLevelMap } from "./thinking-settings.js";
+import { loadSmartCompactExtension } from "./smart-compact-extension.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
+import {
+	eventErrorMessage,
+	isNativeImageCapabilityError,
+	isNativeImagePayloadError,
+	isOversizedPayloadError,
+	nativeImageModelKey,
+	nativeImagesForSession,
+	promptWithNativeImageFallback,
+	withAttachmentContext,
+	type NativeImageRetryCallbacks,
+} from "./native-image-fallback.js";
+import {
+	createPromptQueue,
+	finalizePromptRun,
+	isQueueTaskCancelled,
+	QueueTaskCancelledError,
+	type PromptRunLifecycle,
+	type PromptRunOutcome,
+} from "./prompt-queue.js";
+import {
+	applyDefaultProviderTimeoutAsync,
+	syncCodemodeDefaultTools,
+	syncCodemodeDefaultToolsAsync,
+} from "./pi-settings-sync.js";
+import { compactSessionManually, runManualCompactionWithDeps } from "./compaction-runner.js";
+import {
+	createSideCompletionRunner,
+	type SideQuestionInput,
+	type SideQuestionResult,
+	type SideQuestionStreamCallbacks,
+	type SideThinking,
+} from "./side-completion.js";
+
+export {
+	compactSessionManually,
+	finalizePromptRun,
+	isNativeImageCapabilityError,
+	isNativeImagePayloadError,
+	isOversizedPayloadError,
+	isQueueTaskCancelled,
+	nativeImageModelKey,
+	QueueTaskCancelledError,
+	syncCodemodeDefaultTools,
+	syncCodemodeDefaultToolsAsync,
+	type NativeImageRetryCallbacks,
+	type PromptRunLifecycle,
+	type PromptRunOutcome,
+	type SideQuestionInput,
+	type SideQuestionResult,
+	type SideQuestionStreamCallbacks,
+	type SideThinking,
+};
 import type { InnoConfig } from "../config.js";
-import { isCodemodeEnabled, isSmartCompactEnabled } from "../config.js";
+import { isCodemodeEnabled } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { ensureDir } from "../storage/file-store.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import { logger } from "../logger.js";
 
 let _runtime: AgentSessionRuntime | null = null;
-let _queue: Promise<void> = Promise.resolve();
+const _promptQueue = createPromptQueue();
+const enqueue = _promptQueue.enqueue;
 let _workspaceDir = "";
+let _sessionDir = "";
 let _currentCwd = "";
 let _configHolder: ConfigHolder | null = null;
 let _cwdResolver: ((sessionPath: string) => string | null) | null = null;
@@ -44,6 +100,16 @@ let _activePromptToken: string | null = null;
 let _promptEventObserver: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null = null;
 /** Provider IDs registered into the active model registry by Inno's config. */
 const _registeredProviderIds = new Set<string>();
+
+const _sideCompletion = createSideCompletionRunner({
+	getRuntime: () => _runtime,
+	getConfig: () => _configHolder?.current ?? null,
+});
+
+export const completePromptOnce = _sideCompletion.completePromptOnce;
+export const completeSideQuestion = _sideCompletion.completeSideQuestion;
+export const completeSideQuestionDetailed = _sideCompletion.completeSideQuestionDetailed;
+export const streamSideQuestion = _sideCompletion.streamSideQuestion;
 
 /**
  * pi >= 0.80.8 removed `modelRegistry` from AgentSession/AgentSessionServices
@@ -111,153 +177,12 @@ async function switchToSession(sessionPath: string, opts?: { force?: boolean; cw
 	_currentCwd = desiredCwd;
 }
 
-/** Error thrown when a queued task is cancelled before it starts executing. */
-export class QueueTaskCancelledError extends Error {
-	constructor(message = "Queue task was cancelled before it started") {
-		super(message);
-		this.name = "QueueTaskCancelledError";
-	}
-}
-
 export type SessionEditErrorCode = "entry_not_found" | "not_user_message" | "not_active_branch";
 
 export class SessionEditError extends Error {
 	constructor(public readonly code: SessionEditErrorCode, message: string) {
 		super(message);
 		this.name = "SessionEditError";
-	}
-}
-
-export function isQueueTaskCancelled(err: unknown): boolean {
-	return err instanceof QueueTaskCancelledError;
-}
-
-function enqueue<T>(task: () => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T> {
-	// A cancelled task must NEVER execute once its slot arrives — otherwise
-	// ops whose caller already gave up (client disconnected / timed out)
-	// would run later in a jumbled order (ghost sessions, surprise session
-	// switches). Cancellation is also EAGER: the returned promise rejects as
-	// soon as the signal fires, so HTTP handlers waiting on a queued op can
-	// answer 409 immediately instead of hanging until the slot frees up.
-	// See https://github.com/hhyqhh/inno-agent/issues/124.
-	return new Promise<T>((resolve, reject) => {
-		const signal = opts?.signal;
-		let settled = false;
-		const onAbort = () => {
-			if (settled) return;
-			settled = true;
-			reject(new QueueTaskCancelledError());
-		};
-		if (signal) {
-			if (signal.aborted) {
-				reject(new QueueTaskCancelledError());
-				return;
-			}
-			signal.addEventListener("abort", onAbort, { once: true });
-		}
-		const guarded = () => {
-			if (signal?.aborted) return Promise.reject(new QueueTaskCancelledError());
-			return task();
-		};
-		const run = _queue.then(guarded, guarded);
-		_queue = run.then(() => undefined, () => undefined);
-		const cleanup = () => signal?.removeEventListener("abort", onAbort);
-		run.then(
-			(value) => { cleanup(); if (!settled) { settled = true; resolve(value); } },
-			(err) => { cleanup(); if (!settled) { settled = true; reject(err); } },
-		);
-	});
-}
-
-/**
- * Initialize an AgentSessionRuntime for server use.
- * This matches CLI's PI runtime model (runtime + services + session replacement).
- */
-/**
- * Sync the managed `+codemode` entry in PI's settings.json `defaultTools`
- * with the `plugins.codemode.enabled` toggle. Codemode registers its tool
- * inactive; `defaultTools` is the activation mechanism for both entry points
- * (server sessions resolve the loadout from SettingsManager, CLI `main()`
- * reads the same settings.json), so this one key covers both modes.
- *
- * Rules:
- * - enabled: append `+codemode` to an all-`+/-` list (or create the key);
- *   append plain `codemode` to a plain-name list (the two forms cannot be
- *   mixed per pi's `--tools` semantics).
- * - disabled: remove the `+codemode`/`codemode` entries we manage; if the
- *   list becomes empty the key is deleted. A hand-added codemode entry is
- *   treated as managed too — this key is owned by the toggle, like the
- *   managed permission-system template.
- *
- * Called from both server (initSession) and CLI (cli.ts) bootstrap, before
- * SettingsManager is constructed.
- */
-export function syncCodemodeDefaultTools(agentDir: string, enabled: boolean): void {
-	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown> = {};
-	if (existsSync(settingsPath)) {
-		try {
-			settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-		} catch {
-			// corrupt file — start from an empty object below
-			settings = {};
-		}
-	}
-	const current = Array.isArray(settings.defaultTools)
-		? (settings.defaultTools as unknown[]).filter((e): e is string => typeof e === "string")
-		: undefined;
-	let next: string[] | undefined;
-	if (enabled) {
-		if (current === undefined) {
-			next = ["+codemode"];
-		} else if (current.some((e) => e === "+codemode" || e === "codemode")) {
-			return; // already active — leave the file untouched
-		} else {
-			const isAdjustForm = current.every((e) => e.startsWith("+") || e.startsWith("-"));
-			next = [...current, isAdjustForm ? "+codemode" : "codemode"];
-		}
-	} else {
-		if (current === undefined) return; // nothing to remove
-		next = current.filter((e) => e !== "+codemode" && e !== "codemode");
-		if (next.length === current.length) return; // not present — untouched
-	}
-	if (next !== undefined && next.length > 0) {
-		settings.defaultTools = next;
-	} else {
-		delete settings.defaultTools;
-	}
-	writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
-	logger.info({ enabled, path: settingsPath }, "codemode defaultTools synced");
-}
-
-/**
- * Write a default {@code retry.provider.timeoutMs} into the PI SDK settings
- * file when none is configured yet.  This gives every provider request a hard
- * deadline so that stalled LLM connections don't leak when the HTTP client
- * (gateway / browser) has already disconnected.
- *
- * When the user already has an explicit value in settings.json it is left
- * untouched.
- */
-function applyDefaultProviderTimeout(agentDir: string, defaultMs: number): void {
-	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown> = {};
-	if (existsSync(settingsPath)) {
-		try {
-			settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-		} catch {
-			// corrupt file — overwrite below
-		}
-	}
-	const retry = (settings.retry ??= {}) as Record<string, unknown>;
-	const provider = (retry.provider ??= {}) as Record<string, unknown>;
-	if (provider.timeoutMs === undefined) {
-		provider.timeoutMs = defaultMs;
-		writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
-		logger.info(
-			{ timeoutMs: defaultMs, path: settingsPath },
-			"provider retry timeoutMs set to default",
-		);
 	}
 }
 
@@ -273,6 +198,7 @@ export async function initSession(
 	ensureDir(paths.workspaceDir);
 
 	const cwd = paths.workspaceDir;
+	_sessionDir = paths.sessionDir;
 	const agentDir = getAgentDir();
 	const configHolder: ConfigHolder = { current: config };
 	const innoExtension = createInnoExtension(configHolder, paths, channelRegistry, options?.extensionDeps);
@@ -323,11 +249,11 @@ export async function initSession(
 	// as a default — explicit user configuration in settings.json takes
 	// precedence.
 	const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
-	applyDefaultProviderTimeout(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
+	await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
 
 	// Sync the codemode activation entry before SettingsManager is created so
 	// the loadout picks it up for every session (boot + replacements).
-	syncCodemodeDefaultTools(agentDir, isCodemodeEnabled(config));
+	await syncCodemodeDefaultToolsAsync(agentDir, isCodemodeEnabled(config));
 
 	// Re-create settingsManager so it picks up any defaults we just wrote.
 	const settingsManager = SettingsManager.create(cwd, agentDir);
@@ -369,7 +295,7 @@ export async function initSession(
 				api: providerConfig.api ?? "openai-completions",
 				headers: providerConfig.headers,
 				authHeader: providerConfig.authHeader,
-				models: providerConfig.models.map(modelConfigToProviderModel),
+				models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
 			});
 			_registeredProviderIds.add(providerId);
 		}
@@ -408,8 +334,8 @@ export async function initSession(
 	// first "new chat".)
 	const bindSessionExtensions = async (target: AgentSession): Promise<void> => {
 		const model = target.model;
-		const preference = model && configHolder.current.providers[model.provider]?.models.find(m => m.id === model.id);
-		if (preference?.reasoning && preference.thinkingLevel !== undefined) target.setThinkingLevel(preference.thinkingLevel);
+		const chatLevel = model ? resolveChatThinkingLevel(configHolder.current, model) : undefined;
+		if (chatLevel !== undefined) target.setThinkingLevel(chatLevel);
 		await target.bindExtensions({
 			commandContextActions: {
 				waitForIdle: () => target.agent.waitForIdle(),
@@ -462,22 +388,6 @@ export async function initSession(
 	return runtime.session;
 }
 
-function modelConfigToProviderModel(model: InnoConfig["providers"][string]["models"][number]) {
-	return {
-		id: model.id,
-		name: model.name,
-		reasoning: model.reasoning,
-		thinkingLevelMap: manualThinkingLevelMap(model.thinkingLevel),
-		input: model.input,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: model.contextWindow,
-		maxTokens: model.maxTokens,
-		compat: {
-			supportsDeveloperRole: false,
-		},
-	};
-}
-
 /**
  * Re-register configured providers for the active runtime after config changes.
  * Bypasses the enqueue queue — this is pure in-memory registry work and must
@@ -509,7 +419,7 @@ export async function refreshConfiguredProviders(config: InnoConfig): Promise<vo
 			api: providerConfig.api ?? "openai-completions",
 			headers: providerConfig.headers,
 			authHeader: providerConfig.authHeader,
-			models: providerConfig.models.map(modelConfigToProviderModel),
+			models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
 		});
 		_registeredProviderIds.add(providerId);
 		providerIds.push(providerId);
@@ -591,403 +501,6 @@ export function listSlashCommands(): SlashCommandItem[] {
 	return items;
 }
 
-function nativeImagesForSession(
-	session: AgentSession,
-	images?: ImageContent[],
-): ImageContent[] | undefined {
-	if (!images?.length) return undefined;
-	if (modelAllowsNativeImages(session)) return images;
-	logger.info(
-		{
-			provider: session.model?.provider,
-			model: session.model?.id,
-			imageCount: images.length,
-		},
-		"native image payload omitted for text-only model; workspace OCR fallback remains available",
-	);
-	return undefined;
-}
-
-const rejectedNativeImageModels = new WeakMap<AgentSession, Set<string>>();
-
-export function nativeImageModelKey(session: AgentSession): string {
-	return JSON.stringify([
-		session.model?.provider ?? "unknown",
-		session.model?.baseUrl ?? "unknown",
-		session.model?.id ?? "unknown",
-	]);
-}
-
-function hasRejectedNativeImages(session: AgentSession): boolean {
-	return rejectedNativeImageModels.get(session)?.has(nativeImageModelKey(session)) ?? false;
-}
-
-function rememberNativeImageRejection(session: AgentSession): void {
-	const rejected = rejectedNativeImageModels.get(session) ?? new Set<string>();
-	rejected.add(nativeImageModelKey(session));
-	rejectedNativeImageModels.set(session, rejected);
-}
-
-function modelAllowsNativeImages(session: AgentSession): boolean {
-	return Boolean(
-		session.model?.input.includes("image") &&
-		!hasRejectedNativeImages(session),
-	);
-}
-
-type AgentMessages = AgentSession["agent"]["state"]["messages"];
-
-function isImageBlock(item: unknown): boolean {
-	return Boolean(
-		item && typeof item === "object" &&
-		["image", "image_url"].includes(String((item as { type?: unknown }).type)),
-	);
-}
-
-function messageHasImageBlock(message: unknown): boolean {
-	const content = (message as { content?: unknown }).content;
-	return Array.isArray(content) && content.some(isImageBlock);
-}
-
-/** Index of the last user message (the current turn), or -1. */
-function lastUserMessageIndex(messages: AgentMessages): number {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		if (messages[index].role === "user") return index;
-	}
-	return -1;
-}
-
-/**
- * Image blocks anywhere in the context except the current turn's user
- * message. History images are re-sent with every request, so they are what
- * makes follow-up turns 413 even when the current turn carries no image.
- */
-function hasHistoryImageBlocks(messages: AgentMessages): boolean {
-	const currentTurn = lastUserMessageIndex(messages);
-	return messages.some((message, index) => index !== currentTurn && messageHasImageBlock(message));
-}
-
-const NATIVE_IMAGE_OMITTED_NOTICE = [
-	"[当前 Provider 无法接收图片内容，因此这张图片没有发送给模型。",
-	"你并没有看到图片；不要猜测或声称已经看到。",
-	"如需识别，请使用对话中提供的工作区图片路径调用 ocr_image。",
-	"read 工具返回“Read image file”也不代表你看到了图片。",
-	"如果 OCR 无法提供足够信息，请明确说明限制。]",
-].join("");
-
-const HISTORY_IMAGE_OMITTED_NOTICE = [
-	"[较早轮次的图片已从本次请求的上下文中移除（请求体过大）。",
-	"你当前只能看到本轮新发送的图片；不要声称看到了被移除的历史图片。]",
-].join("");
-
-function withoutNativeImageBlocks(messages: AgentMessages): AgentMessages {
-	return messages.map((message) => {
-		const content = (message as { content?: unknown }).content;
-		if (!Array.isArray(content)) return message;
-		const filtered = content.filter((item) => !isImageBlock(item));
-		if (filtered.length === content.length) return message;
-		return {
-			...message,
-			content: filtered.length > 0
-				? [...filtered, { type: "text", text: NATIVE_IMAGE_OMITTED_NOTICE }]
-				: [{ type: "text", text: NATIVE_IMAGE_OMITTED_NOTICE }],
-		};
-	}) as AgentMessages;
-}
-
-/**
- * Strip image blocks from history only, keeping the current turn's images.
- * Used for the first retry after an oversized-body (413) rejection so a
- * vision turn keeps its own images while the accumulated history shrinks.
- */
-function withoutHistoryImageBlocks(messages: AgentMessages): AgentMessages {
-	const currentTurn = lastUserMessageIndex(messages);
-	return messages.map((message, index) => {
-		if (index === currentTurn) return message;
-		const content = (message as { content?: unknown }).content;
-		if (!Array.isArray(content)) return message;
-		const filtered = content.filter((item) => !isImageBlock(item));
-		if (filtered.length === content.length) return message;
-		return {
-			...message,
-			content: filtered.length > 0
-				? [...filtered, { type: "text", text: HISTORY_IMAGE_OMITTED_NOTICE }]
-				: [{ type: "text", text: HISTORY_IMAGE_OMITTED_NOTICE }],
-		};
-	}) as AgentMessages;
-}
-
-async function promptWithoutNativeImages(
-	session: AgentSession,
-	prompt: string,
-): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutNativeImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt);
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
-}
-
-/**
- * Append a text block to the last user message of the outgoing model context.
- * Used for structured chat attachments: the persisted session keeps the user's
- * original prompt verbatim while the model-visible copy carries the validated
- * file-binding context. Copy-on-write — the source message list is untouched,
- * so retries that re-run the transform never accumulate the block.
- */
-function appendToLastUserMessage(messages: AgentMessages, extra: string): AgentMessages {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i] as { role?: string; content?: unknown };
-		if (message.role !== "user") continue;
-		const copy = [...messages];
-		if (typeof message.content === "string") {
-			copy[i] = { ...messages[i], content: `${message.content}\n\n${extra}` } as AgentMessages[number];
-		} else if (Array.isArray(message.content)) {
-			copy[i] = {
-				...messages[i],
-				content: [...message.content, { type: "text" as const, text: extra }],
-			} as AgentMessages[number];
-		} else {
-			continue;
-		}
-		return copy;
-	}
-	return messages;
-}
-
-/**
- * Run `run` with a temporary transformContext that appends the attachment
- * context block to the last user message just before it reaches the model.
- * Composes with the image-fallback transform (which may wrap the same hook):
- * whichever wrapper is installed first becomes the other's "original", so
- * both effects apply and both are restored in order.
- */
-async function withAttachmentContext(
-	session: AgentSession,
-	attachmentContext: string | undefined,
-	run: () => Promise<void>,
-): Promise<void> {
-	if (!attachmentContext) {
-		await run();
-		return;
-	}
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return appendToLastUserMessage(transformed, attachmentContext);
-	};
-	try {
-		await run();
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
-}
-
-/**
- * Send the prompt with the current turn's images but history image blocks
- * stripped — the first retry after an oversized-body (413) rejection.
- */
-async function promptWithTrimmedHistoryImages(
-	session: AgentSession,
-	prompt: string,
-	nativeImages: ImageContent[] | undefined,
-): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutHistoryImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt, nativeImages?.length ? { images: nativeImages } : undefined);
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
-}
-
-export function isNativeImagePayloadError(message: string | undefined): boolean {
-	if (!message) return false;
-	const normalized = message.toLowerCase();
-	// Text-only deployments that answer image requests with a plain
-	// "model only support(s) text input" 400 — no image keyword at all.
-	if (/only supports? text( |-)?input/.test(normalized)) return true;
-	const mentionsImagePayload = /image_url|image message|image input|image content|vision/.test(normalized);
-	const rejectsPayload = /unknown variant|expected [`'"]?text|unsupported|not support|does not support|invalid|malformed|decode failed|too large/.test(normalized);
-	return mentionsImagePayload && rejectsPayload;
-}
-
-export function isNativeImageCapabilityError(message: string | undefined): boolean {
-	if (!message) return false;
-	const normalized = message.toLowerCase();
-	if (/only supports? text( |-)?input/.test(normalized)) return true;
-	if (/unknown variant.{0,80}image_url|image_url.{0,80}unknown variant/.test(normalized)) return true;
-	if (/expected [`'"]?text.{0,80}(?:image|vision)|(?:image|vision).{0,80}expected [`'"]?text/.test(normalized)) {
-		return true;
-	}
-	return /(?:image|vision).{0,80}(?:unsupported|not support|does not support)|(?:unsupported|not support|does not support).{0,80}(?:image|vision)/.test(normalized) &&
-		!/format|mime|base64|decode|dimension|resolution|too large|file size/.test(normalized);
-}
-
-/**
- * HTTP 413-style rejections. Reverse proxies (e.g. nginx in front of a
- * provider) answer an oversized base64 image request with a bare
- * "413 Request Entity Too Large" page that never mentions images, so
- * isNativeImagePayloadError cannot catch it. Only treat this as an image
- * payload error when the turn actually carried native images.
- */
-export function isOversizedPayloadError(message: string | undefined): boolean {
-	if (!message) return false;
-	return /^\s*413\b|\brequest entity too large\b|\bpayload too large\b|\bcontent too large\b/i.test(message);
-}
-
-function eventErrorMessage(event: AgentSessionEvent): string | undefined {
-	if (event.type === "message_update" && event.assistantMessageEvent.type === "error") {
-		return event.assistantMessageEvent.error.errorMessage;
-	}
-	if (
-		event.type === "message_end" &&
-		event.message.role === "assistant" &&
-		event.message.stopReason === "error"
-	) {
-		return event.message.errorMessage;
-	}
-	return undefined;
-}
-
-function lastAssistantError(session: AgentSession): string | undefined {
-	for (let index = session.messages.length - 1; index >= 0; index--) {
-		const message = session.messages[index];
-		if (message.role !== "assistant") continue;
-		return message.stopReason === "error" ? message.errorMessage : undefined;
-	}
-	return undefined;
-}
-
-function restoreSessionBeforeFailedPrompt(session: AgentSession, previousLeafId: string | null): void {
-	if (previousLeafId) {
-		session.sessionManager.branch(previousLeafId);
-	} else {
-		session.sessionManager.resetLeaf();
-	}
-	// pi ≥0.87: SessionManager is canonical for provider context — assigning
-	// session.agent.state.messages no longer has any effect. refreshContext()
-	// rebuilds agent state from the session manager after branch navigation.
-	session.refreshContext();
-}
-
-/**
- * Callbacks for the tiered native-image retry. `onRetry` fires before the
- * history-trimming retry (the turn keeps its images, so it is NOT a fallback
- * to OCR); `onFallback` fires before the final OCR-friendly retry.
- */
-export interface NativeImageRetryCallbacks {
-	onRetry?: () => void;
-	onFallback: (errorMessage: string) => void;
-}
-
-/**
- * Run a prompt with native images, degrading gracefully when the
- * model/provider cannot accept them:
- *
- *  1. Native attempt (current turn's images + full history).
- *  2. On an oversized-body rejection (413) with images anywhere in the
- *     context: retry with history image blocks stripped but the current
- *     turn's images kept. History images are re-sent with every request, so
- *     they are what 413s follow-up turns even when the current turn is
- *     small or carries no image at all.
- *  3. On a payload rejection (or a second 413): restore the session and
- *     retry with all image blocks stripped, using `fallbackPrompt` — the
- *     variant of `prompt` carrying the saved-image path hint for
- *     `ocr_image`. Vision-capable turns never see that hint, so they are not
- *     steered toward `ocr_image`.
- */
-async function promptWithNativeImageFallback(
-	session: AgentSession,
-	prompt: string,
-	nativeImages: ImageContent[] | undefined,
-	callbacks: NativeImageRetryCallbacks,
-	fallbackPrompt?: string,
-): Promise<void> {
-	const allowsNativeImages = modelAllowsNativeImages(session);
-	if (!allowsNativeImages) {
-		await promptWithoutNativeImages(session, fallbackPrompt ?? prompt);
-		return;
-	}
-
-	const previousLeafId = session.sessionManager.getLeafId();
-	let thrownError: unknown;
-	try {
-		await session.prompt(prompt, nativeImages ? { images: nativeImages } : undefined);
-	} catch (error) {
-		thrownError = error;
-	}
-	let errorMessage = thrownError instanceof Error
-		? thrownError.message
-		: lastAssistantError(session);
-
-	// Tier 2: oversized body with images in history — trim history images and
-	// retry while keeping the current turn's images.
-	if (
-		errorMessage &&
-		isOversizedPayloadError(errorMessage) &&
-		hasHistoryImageBlocks(session.messages)
-	) {
-		logger.warn(
-			{
-				provider: session.model?.provider,
-				model: session.model?.id,
-				errorMessage,
-			},
-			"request body too large; retrying the turn with history images stripped from context",
-		);
-		restoreSessionBeforeFailedPrompt(session, previousLeafId);
-		callbacks.onRetry?.();
-		thrownError = undefined;
-		try {
-			await promptWithTrimmedHistoryImages(session, prompt, nativeImages);
-		} catch (error) {
-			thrownError = error;
-		}
-		errorMessage = thrownError instanceof Error
-			? thrownError.message
-			: lastAssistantError(session);
-		if (!errorMessage) return;
-	}
-
-	const contextHasImages = Boolean(nativeImages?.length) || hasHistoryImageBlocks(session.messages);
-	const payloadRejected = isNativeImagePayloadError(errorMessage) ||
-		(contextHasImages && isOversizedPayloadError(errorMessage));
-	if (!payloadRejected) {
-		if (thrownError) throw thrownError;
-		return;
-	}
-
-	if (isNativeImageCapabilityError(errorMessage)) {
-		rememberNativeImageRejection(session);
-	}
-	logger.warn(
-		{
-			provider: session.model?.provider,
-			model: session.model?.id,
-			errorMessage,
-		},
-		"provider rejected native image payload; retrying the turn with workspace OCR fallback",
-	);
-	restoreSessionBeforeFailedPrompt(session, previousLeafId);
-	callbacks.onFallback(errorMessage ?? "Provider rejected the native image payload.");
-	await promptWithoutNativeImages(session, fallbackPrompt ?? prompt);
-}
-
 /**
  * Abort the currently running agent prompt, releasing the enqueue queue.
  * Safe to call even when no prompt is running.
@@ -1061,9 +574,25 @@ export async function switchModel(provider: string, modelId: string): Promise<vo
 		throw new Error(`Model ${provider}/${modelId} not found`);
 	}
 	await _runtime.session.setModel(model);
-	const preference = _configHolder?.current.providers[provider]?.models.find(m => m.id === modelId);
-	if (preference?.reasoning && preference.thinkingLevel !== undefined) _runtime.session.setThinkingLevel(preference.thinkingLevel);
+	// Reset to the SDK default when switching to a reasoning model without a configured level,
+	// so a previous model's explicit off/max level does not leak across model switches.
+	const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model)
+		?? (model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
+	if (chatLevel !== undefined) _runtime.session.setThinkingLevel(chatLevel);
 	logger.info({ provider, modelId }, "Model switched");
+}
+
+/**
+ * Apply a model's configured chat thinking level to the active runtime.
+ * No-op when the model is not the active one. With no configured level the
+ * runtime returns to the SDK default; the SDK clamps whatever it gets to the
+ * nearest level the model supports.
+ */
+export function applyChatThinkingLevel(provider: string, modelId: string): void {
+	const session = getSessionIfInitialized();
+	if (!session?.model || session.model.provider !== provider || session.model.id !== modelId || !_configHolder) return;
+	const chatLevel = resolveChatThinkingLevel(_configHolder.current, session.model) ?? DEFAULT_CHAT_THINKING_LEVEL;
+	session.setThinkingLevel(chatLevel);
 }
 
 /**
@@ -1128,74 +657,13 @@ export function appendAssistantNotification(text: string, model = "scheduler"): 
  * session switch and append share one queue slot so a concurrent chat turn
  * cannot switch the singleton runtime between those two operations.
  */
-export function appendAssistantNotificationInSession(sessionPath: string, text: string): Promise<void> {
+export function appendAssistantNotificationInSession(sessionPath: string, text: string, model = "scheduler"): Promise<void> {
 	return enqueue(async () => {
 		await switchToSession(sessionPath);
-		appendAssistantNotification(text);
+		appendAssistantNotification(text, model);
 	});
 }
 
-function formatCompactionNotification(result: CompactionResult | undefined): string {
-	if (!result) return "上下文压缩完成。";
-	const before = result.tokensBefore;
-	const after = result.estimatedTokensAfter;
-	if (typeof before === "number" && typeof after === "number") {
-		return `上下文压缩完成：约 ${before.toLocaleString("en-US")} → ${after.toLocaleString("en-US")} tokens。`;
-	}
-	return "上下文压缩完成。";
-}
-
-/** Execute one manual compaction and wait until Pi has committed or rejected it. */
-export async function compactSessionManually(
-	session: AgentSession,
-	useSmartCompact: boolean,
-	onEvent: StreamEventCallback,
-): Promise<CompactionResult | undefined> {
-	let sawManualStart = false;
-	let compactionResult: CompactionResult | undefined;
-	let markStarted: () => void = () => {};
-	const started = new Promise<void>((resolve) => { markStarted = resolve; });
-	let markSettled: (error?: Error) => void = () => {};
-	const settled = new Promise<Error | undefined>((resolve) => { markSettled = resolve; });
-	const unsubscribe = session.subscribe((event) => {
-		onEvent(event);
-		if (event.type === "compaction_start" && event.reason === "manual") {
-			sawManualStart = true;
-			markStarted();
-		} else if (event.type === "compaction_end" && event.reason === "manual") {
-			compactionResult = event.result;
-			markSettled(event.result ? undefined : new Error(event.errorMessage ?? "Compaction cancelled"));
-		}
-	});
-	try {
-		if (!useSmartCompact) return await session.compact();
-		await session.prompt("/smart-compact fast");
-		// ctx.compact() starts after an abort/idle await, so the start event may
-		// trail command return by one event-loop turn.
-		if (!sawManualStart) {
-			await Promise.race([started, new Promise<void>((resolve) => setTimeout(resolve, 50))]);
-		}
-		if (!sawManualStart) {
-			throw new Error("Smart Compact did not start compaction; the session may be too small or no summary model is available");
-		}
-		const compactionError = await settled;
-		if (compactionError) throw compactionError;
-		return compactionResult;
-	} finally {
-		unsubscribe();
-	}
-}
-
-/**
- * Execute /compact-now without creating a model chat turn.
- *
- * Smart Compact's own headless command forces a Fast compaction below the
- * automatic threshold. Its command returns after requesting application, not
- * after Pi commits the compaction, so this runner also waits for the matching
- * manual compaction_end event. A zero-usage assistant notification makes the
- * completed action visible in canonical history and gives the web stream a
- * persistable terminal result.
- */
 export function runManualCompactionInSession(
 	sessionPath: string,
 	_prompt: string,
@@ -1204,50 +672,24 @@ export function runManualCompactionInSession(
 	lifecycle?: PromptRunLifecycle,
 	cwdOverride?: string,
 ): Promise<string> {
-	return enqueue(async () => {
-		let outcome: PromptRunOutcome = { type: "error", error: new Error("Compaction did not start") };
-		let fullText = "";
-		try {
-			await switchToSession(sessionPath, { cwdOverride });
-			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
-				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
-			} else {
-				_activePromptToken = lifecycle?.token ?? null;
-				await lifecycle?.onStart?.();
-				const session = getSession();
-				try {
-					const useSmartCompact = Boolean(
-						_configHolder && isSmartCompactEnabled(_configHolder.current) && isSmartCompactLoaded(),
-					);
-					const compactionResult = await compactSessionManually(session, useSmartCompact, (event) => {
-						notifyPromptEvent(event);
-						onEvent(event);
-					});
-					fullText = formatCompactionNotification(compactionResult);
-					// Once Pi commits compaction, cancellation cannot roll it back. Keep
-					// the visible notification and terminal result consistent with history.
-					appendAssistantNotification(fullText, "compaction");
-					outcome = { type: "completed", fullText };
-				} catch (error) {
-					outcome = lifecycle?.isCancellationRequested?.()
-						? { type: "aborted", reason: "cancelled", error, fullText }
-						: { type: "error", error, fullText };
-				}
-			}
-		} catch (error) {
-			outcome = lifecycle?.isCancellationRequested?.()
-				? { type: "aborted", reason: "cancelled", error, fullText }
-				: { type: "error", error, fullText };
-		}
-
-		try {
-			await finalizePromptRun(outcome, lifecycle, sessionPath);
-		} finally {
-			if (_activePromptToken === lifecycle?.token) _activePromptToken = null;
-		}
-		if (outcome.type === "error") throw outcome.error instanceof Error ? outcome.error : new Error("Compaction failed");
-		return outcome.fullText ?? "";
-	});
+	return runManualCompactionWithDeps(
+		{
+			enqueue,
+			switchToSession,
+			getSession,
+			getConfig: () => _configHolder?.current ?? null,
+			notifyPromptEvent,
+			appendAssistantNotification,
+			setActivePromptToken: (token) => { _activePromptToken = token; },
+			clearActivePromptTokenIfMatches: (token) => {
+				if (_activePromptToken === token) _activePromptToken = null;
+			},
+		},
+		sessionPath,
+		onEvent,
+		lifecycle,
+		cwdOverride,
+	);
 }
 
 /**
@@ -1434,6 +876,45 @@ export async function createNewSession(opts?: { signal?: AbortSignal }): Promise
 	}, opts);
 }
 
+/**
+ * Detach the runtime from its current session file without materializing a new
+ * `.jsonl` on disk. Used when deleting the currently active session so the
+ * runtime stops referencing the deleted file while returning the UI to the
+ * welcome page instead of leaving an empty ghost session behind.
+ * Relies on PI SDK's lazy file creation in `newSession()` (the file is only
+ * created on the first assistant message).
+ */
+export async function detachActiveSession(opts?: { signal?: AbortSignal }): Promise<void> {
+	if (!_runtime) return;
+	await enqueue(async () => {
+		await _runtime!.newSession();
+		_currentCwd = _workspaceDir;
+	}, opts);
+}
+
+/**
+ * Create a new empty session JSONL file on disk without touching the singleton
+ * `_runtime` or entering `_queue`. Used by the Web UI so creating a new
+ * conversation never blocks on (or gets 409 from) an in-flight chat turn in
+ * another session. When the user later sends a prompt in this session,
+ * `runPromptStreamingInSession` atomically switches `_runtime` and applies its
+ * bound workspace cwd.
+ */
+export async function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
+	const targetSessionDir = opts?.sessionDir || _sessionDir;
+	if (!targetSessionDir) throw new Error("Session directory not initialized.");
+	const manager = SessionManager.create(opts?.cwd || _workspaceDir || process.cwd(), targetSessionDir);
+	const sessionFile = manager.getSessionFile();
+	if (!sessionFile) throw new Error("Failed to allocate session file.");
+	await mkdir(dirname(sessionFile), { recursive: true });
+	try {
+		await writeFile(sessionFile, "", { encoding: "utf-8", flag: "wx" });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+	}
+	return basename(sessionFile);
+}
+
 /** Token (turnId) of the prompt currently occupying the shared queue, if any. */
 export function getActivePromptToken(): string | null {
 	return _activePromptToken;
@@ -1448,47 +929,68 @@ export function getLoadedSkills() {
 }
 
 /**
- * Run a prompt through the session and collect the full text response.
- * Optionally pass images (base64 encoded) for multimodal input.
- * `imageFallbackPrompt` is sent instead of `prompt` when the images cannot go
- * to the model natively (text-only model or provider rejection).
+ * Callback type for streaming events from the AgentSession.
  */
-export async function runPrompt(
-	prompt: string,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-	attachmentContext?: string,
-): Promise<string> {
-	// See expandInnoSlashCommand for why Inno commands can't ride
-	// session.prompt()'s extension-command dispatch. The fallback twin must
-	// be expanded too: text-only models run fallbackPrompt ?? prompt, and the
-	// routes always build it from the raw (unexpanded) text.
-	prompt = expandInnoSlashCommand(prompt) ?? prompt;
-	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
-	const session = getSession();
+export type StreamEventCallback = (event: AgentSessionEvent) => void;
 
+interface PromptExecutionResult {
+	output: string;
+	streamError: string | undefined;
+}
+
+/**
+ * Shared prompt executor used by runPrompt, runPromptStreaming, and
+ * runPromptStreamingInSession: wires observability, native-image payload
+ * fallback suppression, retry logging, and terminal stream error capture.
+ */
+async function executeSessionPrompt(params: {
+	session: AgentSession;
+	prompt: string;
+	images?: ImageContent[];
+	imageFallbackPrompt?: string;
+	attachmentContext?: string;
+	onEvent?: StreamEventCallback;
+	logLabel: string;
+	logMeta?: Record<string, unknown>;
+	logAutoRetry?: boolean;
+}): Promise<PromptExecutionResult> {
+	const { session, prompt, images, imageFallbackPrompt, attachmentContext, onEvent, logLabel, logMeta, logAutoRetry = true } = params;
 	let output = "";
 	let streamError: string | undefined;
 	const promptStartTime = Date.now();
+	const nativeImages = nativeImagesForSession(session, images);
+	let nativeAttemptRejected = false;
+	let retryingWithoutNativeImages = false;
 
-	// Observability: agent lifecycle + tool-call details
 	const promptObserver = createPromptObserver({ promptStartTime });
 	const obsUnsub = session.subscribe(promptObserver);
 
 	const unsubscribe = session.subscribe((event) => {
 		notifyPromptEvent(event);
+		if (onEvent) {
+			if (!retryingWithoutNativeImages && isNativeImagePayloadError(eventErrorMessage(event))) {
+				nativeAttemptRejected = true;
+			}
+			if (!nativeAttemptRejected || retryingWithoutNativeImages) {
+				onEvent(event);
+			}
+		}
+		if (event.type === "message_end") {
+			const terminalError = eventErrorMessage(event);
+			if (terminalError) streamError = terminalError;
+		}
 		if (event.type === "message_update") {
 			const ev = event.assistantMessageEvent;
 			if (ev.type === "text_delta") {
 				output += ev.delta;
 			} else if (ev.type === "error") {
 				streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-				logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPrompt");
+				logger.error(
+					{ errorMessage: streamError, stopReason: ev.error.stopReason, ...logMeta, elapsedMs: Date.now() - promptStartTime },
+					`LLM API stream error in ${logLabel}`,
+				);
 			}
-		} else if (event.type === "message_end") {
-			const terminalError = eventErrorMessage(event);
-			if (terminalError) streamError = terminalError;
-		} else if (event.type === "auto_retry_start") {
+		} else if (logAutoRetry && event.type === "auto_retry_start") {
 			obsLogger.warn({
 				event: "auto_retry_start",
 				attempt: event.attempt,
@@ -1497,54 +999,69 @@ export async function runPrompt(
 				errorMessage: event.errorMessage,
 				elapsedMs: Date.now() - promptStartTime,
 			}, "LLM API call failed, auto-retrying...");
-		} else if (event.type === "auto_retry_end") {
+		} else if (logAutoRetry && event.type === "auto_retry_end") {
 			if (event.success) {
-				obsLogger.info({
-					event: "auto_retry_end",
-					success: true,
-					attempt: event.attempt,
-				}, "LLM API auto-retry succeeded");
+				obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
 			} else {
-				obsLogger.error({
-					event: "auto_retry_end",
-					success: false,
-					finalError: event.finalError,
-					elapsedMs: Date.now() - promptStartTime,
-				}, "LLM API auto-retry failed");
+				obsLogger.error(
+					{ event: "auto_retry_end", success: false, finalError: event.finalError, elapsedMs: Date.now() - promptStartTime },
+					"LLM API auto-retry failed",
+				);
 			}
 		}
 	});
 
 	try {
-		const nativeImages = nativeImagesForSession(session, images);
-		const resetAttempt = () => {
-			output = "";
-			streamError = undefined;
-		};
 		await withAttachmentContext(session, attachmentContext, () =>
 			promptWithNativeImageFallback(session, prompt, nativeImages, {
-				onRetry: resetAttempt,
-				onFallback: resetAttempt,
+				onRetry: () => {
+					nativeAttemptRejected = false;
+					output = "";
+					streamError = undefined;
+				},
+				onFallback: () => {
+					retryingWithoutNativeImages = true;
+					output = "";
+					streamError = undefined;
+				},
 			}, imageFallbackPrompt));
 	} finally {
 		unsubscribe();
 		obsUnsub();
 	}
 
-	if (streamError) {
-		throw new Error(streamError);
-	}
+	return { output, streamError };
+}
 
+/**
+ * Run a prompt through the session and collect the full text response.
+ */
+export async function runPrompt(
+	prompt: string,
+	images?: ImageContent[],
+	imageFallbackPrompt?: string,
+	attachmentContext?: string,
+): Promise<string> {
+	prompt = expandInnoSlashCommand(prompt) ?? prompt;
+	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
+	const { output, streamError } = await executeSessionPrompt({
+		session: getSession(),
+		prompt,
+		images,
+		imageFallbackPrompt,
+		attachmentContext,
+		logLabel: "runPrompt",
+	});
+
+	if (streamError) throw new Error(streamError);
 	if (!output.trim()) {
 		obsLogger.warn({ event: "empty_output", fn: "runPrompt" }, "runPrompt returned empty output — the model may have produced no text or an API error may have been swallowed");
 	}
-
 	return output.trim();
 }
 
 /**
  * Run a prompt with serialized access (only one prompt at a time).
- * All concurrent calls are queued and executed sequentially.
  */
 export function runPromptSerialized(
 	prompt: string,
@@ -1556,9 +1073,7 @@ export function runPromptSerialized(
 }
 
 /**
- * Atomically switch to a specific session file and run a prompt, all within
- * a single enqueue slot.  This prevents other queued operations from changing
- * the active session between the switch and the prompt execution.
+ * Atomically switch to a specific session file and run a prompt in one queue slot.
  */
 export function runPromptInSession(
 	sessionPath: string,
@@ -1574,179 +1089,6 @@ export function runPromptInSession(
 }
 
 /**
- * Complete a small prompt through the current model without appending anything
- * to the active chat session. Useful for UI metadata such as session titles.
- *
- * IMPORTANT: this is a stateless side-channel completion and must NOT go through
- * the shared prompt/session `enqueue` queue. It makes its own network call that
- * `abortCurrentPrompt()` cannot cancel, so queueing it would let a slow/dead API
- * hold the queue and block `createNewSession` / `switchSessionFile` / chat — the
- * exact "new conversation hangs, sidebar won't load" lockup. We also hard-cap it
- * with an abortable timeout so it can never wait on the provider's long default.
- */
-export async function completePromptOnce(prompt: string, maxTokens = 64, timeoutMs = 20_000): Promise<string> {
-	if (!_runtime) return "";
-	const session = _runtime.session;
-	const model = session.model;
-	if (!model) return "";
-
-	const auth = await registryOf(session).getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) return "";
-
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const promptStartTime = Date.now();
-	try {
-		const response = await complete(
-			model,
-			{
-				messages: [
-					{
-						role: "user" as const,
-						content: [{ type: "text" as const, text: prompt }],
-						timestamp: Date.now(),
-					},
-				],
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens,
-				signal: controller.signal,
-				timeoutMs,
-			},
-		);
-
-		if (response.stopReason === "error") {
-			logger.warn({ errorMessage: response.errorMessage, stopReason: response.stopReason }, "completePromptOnce received error stopReason");
-			return "";
-		}
-		return response.content
-			.filter((item): item is { type: "text"; text: string } => item.type === "text")
-			.map((item) => item.text)
-			.join("\n")
-			.trim();
-	} catch (err) {
-		// best-effort metadata generation — timeout/abort/network errors are non-fatal
-		logger.warn({ err, elapsedMs: Date.now() - promptStartTime }, "completePromptOnce failed (non-fatal)");
-		return "";
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-/**
- * Answer a "btw" side question without touching the active chat session.
- *
- * Same side-channel discipline as completePromptOnce (own network call, own
- * abortable timeout, NEVER through the shared `enqueue` queue — the whole
- * point of btw is that it works while the main turn is streaming), but the
- * request carries a read-only digest of the recent conversation plus the
- * follow-up thread, so the answer is grounded in what the learner is looking
- * at. Tool-less by design: fast, safe, and never mutates the workspace.
- *
- * Returns "" on any failure (best-effort; the route maps that to a 502).
- */
-export async function completeSideQuestion(input: {
-	contextDigest: string;
-	thread: Array<{ question: string; answer: string }>;
-	question: string;
-	maxTokens?: number;
-	timeoutMs?: number;
-	signal?: AbortSignal;
-}): Promise<string> {
-	if (!_runtime) return "";
-	if (input.signal?.aborted) return "";
-	const session = _runtime.session;
-	const model = session.model;
-	if (!model) return "";
-
-	const auth = await registryOf(session).getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) return "";
-
-	const timeoutMs = input.timeoutMs ?? 60_000;
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const abortFromCaller = () => controller.abort(input.signal?.reason);
-	input.signal?.addEventListener("abort", abortFromCaller, { once: true });
-	if (input.signal?.aborted) controller.abort(input.signal.reason);
-	const promptStartTime = Date.now();
-	try {
-		const messages: Array<UserMessage | AssistantMessage> = [];
-		if (input.contextDigest) {
-			messages.push({
-				role: "user" as const,
-				content: [{ type: "text" as const, text: input.contextDigest }],
-				timestamp: Date.now(),
-			});
-		}
-		for (const exchange of input.thread) {
-			messages.push(
-				{ role: "user" as const, content: [{ type: "text" as const, text: exchange.question }], timestamp: Date.now() },
-				{
-					role: "assistant" as const,
-					content: [{ type: "text" as const, text: exchange.answer }],
-					api: model.api,
-					provider: model.provider,
-					model: model.id,
-					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, totalTokens: 0 },
-					stopReason: "stop" as const,
-					timestamp: Date.now(),
-				} as AssistantMessage,
-			);
-		}
-		messages.push({
-			role: "user" as const,
-			content: [{ type: "text" as const, text: input.question }],
-			timestamp: Date.now(),
-		});
-
-		const response = await complete(
-			model,
-			{
-				systemPrompt: [
-					"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
-					"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
-					"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",
-					"用中文回答,除非学生用其他语言提问。",
-				].join("\n"),
-				messages,
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens: input.maxTokens ?? 2048,
-				signal: controller.signal,
-				timeoutMs,
-			},
-		);
-
-		if (response.stopReason === "error" || response.stopReason === "aborted") {
-			logger.warn({ errorMessage: response.errorMessage, stopReason: response.stopReason }, "completeSideQuestion received error stopReason");
-			return "";
-		}
-		return response.content
-			.filter((item): item is { type: "text"; text: string } => item.type === "text")
-			.map((item) => item.text)
-			.join("\n")
-			.trim();
-	} catch (err) {
-		if (!controller.signal.aborted) {
-			logger.warn({ err, elapsedMs: Date.now() - promptStartTime }, "completeSideQuestion failed (non-fatal)");
-		}
-		return "";
-	} finally {
-		clearTimeout(timer);
-		input.signal?.removeEventListener("abort", abortFromCaller);
-	}
-}
-
-/**
- * Callback type for streaming events from the AgentSession.
- */
-export type StreamEventCallback = (event: AgentSessionEvent) => void;
-
-/**
  * Run a prompt with streaming — forwards all AgentEvents via onEvent callback.
  * Serialized: only one prompt runs at a time.
  */
@@ -1759,97 +1101,19 @@ export function runPromptStreaming(
 	prompt = expandInnoSlashCommand(prompt) ?? prompt;
 	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
 	return enqueue(async () => {
-		const session = getSession();
-		let output = "";
-		let streamError: string | undefined;
-		const promptStartTime = Date.now();
-		const nativeImages = nativeImagesForSession(session, images);
-		let nativeAttemptRejected = false;
-		let retryingWithoutNativeImages = false;
-
-		// Observability: agent lifecycle + tool-call details
-		const promptObserver = createPromptObserver({ promptStartTime });
-		const obsUnsub = session.subscribe(promptObserver);
-
-		const unsubscribe = session.subscribe((event) => {
-			notifyPromptEvent(event);
-			if (
-				!retryingWithoutNativeImages &&
-				isNativeImagePayloadError(eventErrorMessage(event))
-			) {
-				nativeAttemptRejected = true;
-			}
-			if (!nativeAttemptRejected || retryingWithoutNativeImages) {
-				onEvent(event);
-			}
-			// The PI SDK converts provider failures into a terminal assistant
-			// message (message_end, stopReason "error") instead of throwing —
-			// capture it so the outcome reflects the failure. A rejected native
-			// attempt also lands here but is cleared by the fallback callback.
-			if (event.type === "message_end") {
-				const terminalError = eventErrorMessage(event);
-				if (terminalError) streamError = terminalError;
-			}
-			if (event.type === "message_update") {
-				const ev = event.assistantMessageEvent;
-				if (ev.type === "text_delta") {
-					output += ev.delta;
-				} else if (ev.type === "error") {
-					streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-					logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPromptStreaming");
-				}
-			} else if (event.type === "auto_retry_start") {
-				obsLogger.warn({
-					event: "auto_retry_start",
-					attempt: event.attempt,
-					maxAttempts: event.maxAttempts,
-					delayMs: event.delayMs,
-					errorMessage: event.errorMessage,
-					elapsedMs: Date.now() - promptStartTime,
-				}, "LLM API call failed, auto-retrying...");
-			} else if (event.type === "auto_retry_end") {
-				if (event.success) {
-					obsLogger.info({
-						event: "auto_retry_end",
-						success: true,
-						attempt: event.attempt,
-					}, "LLM API auto-retry succeeded");
-				} else {
-					obsLogger.error({
-						event: "auto_retry_end",
-						success: false,
-						finalError: event.finalError,
-						elapsedMs: Date.now() - promptStartTime,
-					}, "LLM API auto-retry failed");
-				}
-			}
+		const { output, streamError } = await executeSessionPrompt({
+			session: getSession(),
+			prompt,
+			images,
+			imageFallbackPrompt,
+			onEvent,
+			logLabel: "runPromptStreaming",
 		});
-		try {
-			await promptWithNativeImageFallback(session, prompt, nativeImages, {
-				onRetry: () => {
-					nativeAttemptRejected = false;
-					output = "";
-					streamError = undefined;
-				},
-				onFallback: () => {
-					retryingWithoutNativeImages = true;
-					output = "";
-					streamError = undefined;
-				},
-			}, imageFallbackPrompt);
-		} finally {
-			unsubscribe();
-			obsUnsub();
-		}
 
-		if (streamError) {
-			throw new Error(streamError);
-		}
-
+		if (streamError) throw new Error(streamError);
 		if (!output.trim()) {
 			obsLogger.warn({ event: "empty_output", fn: "runPromptStreaming" }, "runPromptStreaming returned empty output — the model may have produced no text or an API error may have been swallowed");
 		}
-
 		return output.trim();
 	});
 }
@@ -1871,7 +1135,6 @@ export function runPromptStreamingInSession(
 	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
 	return enqueue(async () => {
 		let output = "";
-		let streamError: string | undefined;
 		let outcome: PromptRunOutcome = { type: "error", error: new Error("Prompt did not start") };
 		try {
 			await switchToSession(sessionPath, { cwdOverride });
@@ -1880,61 +1143,22 @@ export function runPromptStreamingInSession(
 			} else {
 				_activePromptToken = lifecycle?.token ?? null;
 				await lifecycle?.onStart?.();
-				const session = getSession();
-				const promptStartTime = Date.now();
-				const nativeImages = nativeImagesForSession(session, images);
-				let nativeAttemptRejected = false;
-				let retryingWithoutNativeImages = false;
-				const promptObserver = createPromptObserver({ promptStartTime });
-				const obsUnsub = session.subscribe(promptObserver);
-				const unsubscribe = session.subscribe((event) => {
-					notifyPromptEvent(event);
-					if (
-						!retryingWithoutNativeImages &&
-						isNativeImagePayloadError(eventErrorMessage(event))
-					) {
-						nativeAttemptRejected = true;
-					}
-					if (!nativeAttemptRejected || retryingWithoutNativeImages) {
-						onEvent(event);
-					}
-					// See runPromptStreaming: terminal provider failures arrive as
-					// message_end with stopReason "error", not as thrown errors.
-					if (event.type === "message_end") {
-						const terminalError = eventErrorMessage(event);
-						if (terminalError) streamError = terminalError;
-					}
-					if (event.type === "message_update") {
-						const ev = event.assistantMessageEvent;
-						if (ev.type === "text_delta") output += ev.delta;
-						else if (ev.type === "error") {
-							streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-							logger.error({ errorMessage: streamError, stopReason: ev.error.stopReason, sessionPath, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error in runPromptStreamingInSession");
-						}
-					}
+				const result = await executeSessionPrompt({
+					session: getSession(),
+					prompt,
+					images,
+					imageFallbackPrompt,
+					attachmentContext,
+					onEvent,
+					logLabel: "runPromptStreamingInSession",
+					logMeta: { sessionPath },
+					logAutoRetry: false,
 				});
-				try {
-					await withAttachmentContext(session, attachmentContext, () =>
-						promptWithNativeImageFallback(session, prompt, nativeImages, {
-							onRetry: () => {
-								nativeAttemptRejected = false;
-								output = "";
-								streamError = undefined;
-							},
-							onFallback: () => {
-								retryingWithoutNativeImages = true;
-								output = "";
-								streamError = undefined;
-							},
-						}, imageFallbackPrompt));
-				} finally {
-					unsubscribe();
-					obsUnsub();
-				}
+				output = result.output;
 				if (lifecycle?.isCancellationRequested?.()) {
 					outcome = { type: "aborted", reason: "cancelled", fullText: output.trim() };
-				} else if (streamError) {
-					outcome = { type: "error", error: new Error(streamError), fullText: output.trim() };
+				} else if (result.streamError) {
+					outcome = { type: "error", error: new Error(result.streamError), fullText: output.trim() };
 				} else {
 					outcome = { type: "completed", fullText: output.trim() };
 				}
@@ -1956,40 +1180,4 @@ export function runPromptStreamingInSession(
 		if (outcome.type === "error") throw outcome.error instanceof Error ? outcome.error : new Error("Prompt failed");
 		return outcome.fullText ?? "";
 	});
-}
-
-export type PromptRunOutcome =
-	| { type: "completed"; fullText: string }
-	| { type: "error"; error: unknown; fullText?: string }
-	| { type: "aborted"; reason: string; error?: unknown; fullText?: string };
-
-export interface PromptRunLifecycle {
-	token?: string;
-	shouldStart?: () => boolean | Promise<boolean>;
-	isCancellationRequested?: () => boolean;
-	onStart?: () => void | Promise<void>;
-	onFinish: (outcome: PromptRunOutcome) => void | Promise<void>;
-	onFinalizeFailure: (outcome: PromptRunOutcome, error: unknown) => void | Promise<void>;
-}
-
-/** Complete primary/fallback finalization before the caller releases its queue slot. */
-export async function finalizePromptRun(
-	outcome: PromptRunOutcome,
-	lifecycle: PromptRunLifecycle | undefined,
-	sessionPath = "",
-): Promise<void> {
-	if (!lifecycle) return;
-	try {
-		await lifecycle.onFinish(outcome);
-	} catch (error) {
-		try {
-			await lifecycle.onFinalizeFailure(outcome, error);
-		} catch (finalizeError) {
-			try {
-				logger.error({ error, finalizeError, sessionPath }, "prompt finalization fallback failed");
-			} catch {
-				// Logging must not widen the serialized finalization boundary.
-			}
-		}
-	}
 }

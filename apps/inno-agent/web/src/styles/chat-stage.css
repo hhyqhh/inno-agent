@@ -1,0 +1,414 @@
+/* Current-conversation minimap. It belongs to the chat viewport (not the
+   session sidebar) and only appears when the chat column has enough room for
+   the hover card without crowding the message column. */
+.conversation-stage {
+	container: conversation-stage / inline-size;
+	--inno-conversation-composer-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.conversation-minimap {
+	display: none;
+}
+
+@container conversation-stage (min-width: 42rem) {
+	.conversation-minimap {
+		display: block;
+	}
+}
+
+/* Match the closed width to the 28px button plus the panel padding and border.
+   Interpolate between explicit widths so the label can fade without jumping. */
+.inno-chat-queue {
+	width: 38px;
+	max-width: calc(100% - 2rem);
+	border-radius: 1.25rem;
+	transition:
+		width var(--inno-dur-ui) var(--inno-ease-in-out),
+		border-radius var(--inno-dur-ui) var(--inno-ease-in-out);
+}
+
+.inno-chat-queue[data-expanded="true"] {
+	width: min(20rem, calc(100% - 2rem));
+	border-radius: var(--radius-lg);
+}
+
+.inno-chat-queue .inno-chat-queue-toggle {
+	display: flex;
+	width: 100%;
+	justify-content: flex-start;
+	gap: 0;
+	overflow: hidden;
+}
+
+.inno-chat-queue .inno-chat-queue-toggle[aria-expanded="true"]:not(:hover):not(:disabled) {
+	background: transparent;
+	color: var(--inno-text-muted);
+}
+
+.inno-chat-queue-label {
+	opacity: 0;
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-chat-queue[data-expanded="true"] .inno-chat-queue-label {
+	opacity: 1;
+}
+
+.inno-chat-queue-icon {
+	transition: transform var(--inno-dur-ui) var(--inno-ease-in-out);
+}
+
+.inno-chat-queue[data-expanded="true"] .inno-chat-queue-icon {
+	transform: scale(0.778);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-chat-queue,
+	.inno-chat-queue-label,
+	.inno-chat-queue-icon {
+		transition: none;
+	}
+
+	.inno-chat-queue-ring :is(svg, circle) {
+		animation: none;
+	}
+
+	.inno-chat-queue-ring circle:last-child {
+		stroke-dasharray: 25 75;
+	}
+}
+
+/* Keep the footer aligned with the conversation lane as messages scroll
+   underneath it. */
+.inno-conversation-composer-layer {
+	position: absolute;
+	inset-inline: 0;
+	bottom: var(--inno-conversation-composer-bottom);
+	z-index: 10;
+	pointer-events: none;
+}
+
+/* Keep the side-question panel in an isolated overlay layer. Its entrance
+   animation and focus target must never become layout inputs for the main
+   composer or the conversation scroll lane. */
+.inno-conversation-btw-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 30;
+	pointer-events: none;
+}
+
+.inno-conversation-btw-layer > * {
+	pointer-events: auto;
+}
+
+.inno-btw-window {
+	box-sizing: border-box;
+	contain: layout paint;
+}
+
+.inno-btw-titlebar {
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+}
+
+.inno-btw-titlebar:active {
+	cursor: grabbing;
+}
+
+.inno-btw-tab-strip {
+	overflow: hidden;
+}
+
+/* Keep the create control pinned while the tab strip scrolls horizontally. */
+.inno-btw-tab-scroll {
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: thin;
+	overscroll-behavior-x: contain;
+}
+
+.inno-btw-tabs {
+	min-width: max-content;
+}
+
+.inno-btw-thread-list {
+	scrollbar-gutter: stable;
+	overscroll-behavior: contain;
+}
+
+.inno-btw-resize-handle {
+	position: absolute;
+	z-index: 10;
+	touch-action: none;
+}
+
+.inno-btw-resize-handle-n,
+.inno-btw-resize-handle-s {
+	left: 16px;
+	right: 16px;
+	height: 10px;
+}
+
+.inno-btw-resize-handle-n {
+	top: 0;
+	cursor: n-resize;
+}
+
+.inno-btw-resize-handle-s {
+	bottom: 0;
+	cursor: s-resize;
+}
+
+.inno-btw-resize-handle-e,
+.inno-btw-resize-handle-w {
+	top: 16px;
+	bottom: 16px;
+	width: 10px;
+}
+
+.inno-btw-resize-handle-e {
+	right: 0;
+	cursor: e-resize;
+}
+
+.inno-btw-resize-handle-w {
+	left: 0;
+	cursor: w-resize;
+}
+
+.inno-btw-resize-handle-ne,
+.inno-btw-resize-handle-nw,
+.inno-btw-resize-handle-se,
+.inno-btw-resize-handle-sw {
+	width: 16px;
+	height: 16px;
+}
+
+.inno-btw-resize-handle-ne {
+	top: 0;
+	right: 0;
+	cursor: nesw-resize;
+}
+
+.inno-btw-resize-handle-nw {
+	top: 0;
+	left: 0;
+	cursor: nwse-resize;
+}
+
+.inno-btw-resize-handle-se {
+	right: 0;
+	bottom: 0;
+	cursor: nwse-resize;
+}
+
+.inno-btw-resize-handle-sw {
+	left: 0;
+	bottom: 0;
+	cursor: nesw-resize;
+}
+
+.inno-conversation-composer-content {
+	width: calc(100% - 2rem);
+	/* Keep the column itself transparent to pointer events so the gaps between
+	   status strip / todo widget / composer do not swallow wheel scrolling over
+	   the conversation lane; only the interactive children receive events. */
+	pointer-events: none;
+}
+
+/* Paint behind both cards so scrolled messages cannot leak through the gap
+   or through the cutouts around their rounded corners. */
+.inno-conversation-composer-content:has(> .inno-conversation-status) {
+	background: var(--inno-chat-bg);
+}
+
+.inno-conversation-composer-content > * {
+	pointer-events: auto;
+}
+
+/* Mask the lower half of the composer lane through the bottom of the chat.
+   The composer card sits above this invisible region, so only conversation
+   text is covered while the input remains fully interactive. */
+.inno-conversation-composer-wrap {
+	position: relative;
+	isolation: isolate;
+}
+
+.inno-conversation-composer-mask {
+	position: absolute;
+	inset-inline: -2px;
+	top: 50%;
+	bottom: -12px;
+	z-index: 0;
+	/* Fade the mask's top edge so scrolled text dissolves instead of hard-clipping
+	   at the composer lane (InnoSpark composer-bottom treatment). */
+	background: linear-gradient(to bottom, transparent, var(--inno-chat-bg) 32%);
+	pointer-events: none;
+}
+
+.inno-conversation-composer-wrap > .inno-composer {
+	position: relative;
+	z-index: 1;
+}
+
+/* Workspace panel */
+inno-workspace-panel {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	border-left: 1px solid var(--inno-border);
+	background: var(--inno-workspace-bg);
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+inno-workspace-panel button,
+inno-workspace-panel input,
+inno-workspace-panel select,
+inno-workspace-panel textarea {
+	font-size: inherit;
+	line-height: inherit;
+}
+
+.chat-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	/* Keep the centered message lane aligned with the overlaid composer even
+	   when the native scrollbar takes space on the right. */
+	scrollbar-gutter: stable both-edges;
+	/* Stick-to-bottom is managed explicitly by the ResizeObserver in
+	   ChatCenter. Browser scroll anchoring would otherwise shift scrollTop
+	   during streaming markdown re-renders and fight that pinning. */
+	overflow-anchor: none;
+	padding-bottom: calc(var(--inno-conversation-composer-height, 0px) + var(--inno-conversation-composer-bottom) + 8px);
+}
+
+/* Isolate settled historical turns from streaming layout/paint passes so
+   height growth in the active turn never forces full-history reflows.
+   Avoid content-visibility: auto here: its 120px intrinsic placeholder shifts
+   cold-loaded scroll position after first paint (overflow-anchor: none) and
+   causes mid-stream layout+paint spikes when scrolling past old rows. */
+.inno-history-message-row {
+	contain: layout style;
+}
+
+.inno-active-assistant-turn {
+	contain: layout style;
+}
+
+::highlight(conversation-search) {
+	background-color: var(--inno-accent);
+	color: var(--inno-surface);
+}
+
+/* Keep centered page content on the same x-coordinate before and after a tab
+   introduces enough content to need a vertical scrollbar. Both-edge guttering
+   keeps the available inline space symmetric across that transition. */
+.skills-panel-scroll,
+.inno-centered-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable both-edges;
+}
+
+/* Reserve scrollbar space on non-centered scroll panes so content width does
+   not jump when a vertical scrollbar appears. */
+.workspace-scroll,
+.sidebar-scroll,
+.inno-stable-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	scrollbar-gutter: stable;
+}
+
+.chat-scroll::-webkit-scrollbar,
+.workspace-scroll::-webkit-scrollbar,
+.sidebar-scroll::-webkit-scrollbar,
+.skills-panel-scroll::-webkit-scrollbar,
+.inno-centered-scroll::-webkit-scrollbar,
+.inno-stable-scroll::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+.chat-scroll::-webkit-scrollbar-track,
+.workspace-scroll::-webkit-scrollbar-track,
+.sidebar-scroll::-webkit-scrollbar-track,
+.skills-panel-scroll::-webkit-scrollbar-track,
+.inno-centered-scroll::-webkit-scrollbar-track,
+.inno-stable-scroll::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb,
+.workspace-scroll::-webkit-scrollbar-thumb,
+.sidebar-scroll::-webkit-scrollbar-thumb,
+.skills-panel-scroll::-webkit-scrollbar-thumb,
+.inno-centered-scroll::-webkit-scrollbar-thumb,
+.inno-stable-scroll::-webkit-scrollbar-thumb {
+	border: 2px solid transparent;
+	border-radius: 999px;
+	background: var(--inno-scrollbar-thumb);
+	background-clip: padding-box;
+}
+
+.chat-scroll:hover::-webkit-scrollbar-thumb,
+.workspace-scroll:hover::-webkit-scrollbar-thumb,
+.sidebar-scroll:hover::-webkit-scrollbar-thumb,
+.skills-panel-scroll:hover::-webkit-scrollbar-thumb,
+.inno-centered-scroll:hover::-webkit-scrollbar-thumb,
+.inno-stable-scroll:hover::-webkit-scrollbar-thumb {
+	background: var(--inno-scrollbar-thumb-hover);
+	background-clip: padding-box;
+}
+
+/* Horizontal chip rows (sidebar channel filters): scroll without a visible scrollbar. */
+.chip-scroll {
+	scrollbar-width: none;
+}
+.chip-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+/* Office previews: make injected SVG / docx pages fit the preview width. */
+/* pptx: the converter emits <svg width="960" height="540">; override so it
+   scales to the slide card instead of overflowing at its intrinsic size. */
+.pptx-slide svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* Reflow DOCX pages to the panel width. On narrow panels, also reduce the
+   original print margins; retaining e.g. 120px on each side leaves only a
+   few characters of usable text on a phone. */
+.docx-host {
+	container-type: inline-size;
+}
+
+@container (max-width: 640px) {
+	.docx-host .docx-wrapper > section.docx {
+		padding-inline: 24px !important;
+	}
+}
+
+.docx-host .docx-wrapper {
+	width: 100%;
+	max-width: 100%;
+	padding: 0;
+	background: transparent;
+}
+
+.docx-host .docx-wrapper > section.docx {
+	width: 100% !important;
+	max-width: 100%;
+	margin: 0 auto 1rem;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+

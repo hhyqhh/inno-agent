@@ -6,7 +6,10 @@ import { MessageBubble } from "./MessageBubble.js";
 import type { ChatMessage } from "../../types/chat.js";
 
 vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
+	useTranslation: () => ({
+		t: (key: string, fallback?: string, options?: Record<string, unknown>) =>
+			(fallback ?? key).replace(/\{\{(\w+)\}\}/g, (match, name: string) => String(options?.[name] ?? match)),
+	}),
 }));
 
 afterEach(cleanup);
@@ -64,8 +67,9 @@ describe("sent Agent command bubbles", () => {
 			/>,
 		);
 
-		fireEvent.click(document.querySelector<HTMLElement>(".inno-trace-row-toggle")!);
-		fireEvent.click(document.querySelector<HTMLElement>(".inno-trace-open-skill")!);
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开.*backwards-design-unit-planner/ }));
+		fireEvent.click(screen.getByRole("button", { name: "打开 Skills 面板" }));
 		expect(openedSkill).toBe("backwards-design-unit-planner");
 	});
 
@@ -76,9 +80,8 @@ describe("sent Agent command bubbles", () => {
 			/>,
 		);
 
-		const row = document.querySelector<HTMLElement>(".inno-trace-row");
-		expect(row).not.toBeNull();
-		expect(row?.textContent).toContain("思考");
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		expect(screen.getByRole("button", { name: /展开思考/ }).textContent).toContain("思考");
 		expect(document.querySelector("details")).toBeNull();
 	});
 

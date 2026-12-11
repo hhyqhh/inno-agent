@@ -38,7 +38,6 @@ function scrollToHeading(anchor: HTMLAnchorElement, href: string) {
 
 export function EnhancedLink({ href, children, className, node: _node, onClick, ...props }: EnhancedLinkProps) {
 	const { t } = useTranslation();
-	const [hovered, setHovered] = useState(false);
 	const [confirming, setConfirming] = useState(false);
 	const url = useMemo(() => parseWebUrl(href), [href]);
 	const childText = Children.toArray(children).join("").trim();
@@ -53,7 +52,7 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 		}}>{children}</a>;
 	}
 
-	if (!url) return <a {...props} href={href} className={className} onClick={onClick}>{children}</a>;
+	if (!url) return <span className={className}>{children}</span>;
 
 	const openExternal = () => {
 		setConfirming(false);
@@ -69,15 +68,7 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 
 	return (
 		<Popover open={confirming} onOpenChange={setConfirming}>
-			<span
-				className="group/link relative inline"
-				onMouseEnter={() => setHovered(true)}
-				onMouseLeave={() => setHovered(false)}
-				onFocus={() => setHovered(true)}
-				onBlur={(event) => {
-					if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
-				}}
-			>
+			<span className="group/link relative inline">
 				<Tooltip
 					label={<span className="inline-flex items-center gap-1"><ExternalLink size={12} />{isCitation ? `${t("markdown.citation", "引用 {{index}}", { index: childText })} · ` : ""}{url.hostname}</span>}
 					description={url.href}
@@ -91,10 +82,9 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 							target="_blank"
 							rel="noopener noreferrer"
 							aria-label={isCitation ? t("markdown.citationAt", "引用 {{index}}：{{host}}", { index: childText, host: url.hostname }) : props["aria-label"]}
-							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[10px] font-semibold leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
+							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[length:var(--inno-font-size-2xs)] font-semibold leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
 							onClick={handleClick}
 						>
-							{hovered && !isCitation ? <img src={`${url.origin}/favicon.ico`} alt="" aria-hidden="true" className="mr-1 inline size-3.5 rounded-sm align-[-0.1em]" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : null}
 							{isCitation ? childText : children}
 						</a>
 					</PopoverTrigger>
@@ -107,7 +97,7 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 				aria-label={t("markdown.externalLinkConfirm", "打开外部链接确认")}
 				className="inno-markdown-link-confirm"
 			>
-				<span className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--inno-accent)]" /><span className="min-w-0"><span className="block font-medium">{t("markdown.externalLinkTitle", "即将打开外部网站")}</span><span className="mt-0.5 block truncate text-[11px] text-[var(--inno-text-muted)]">{url.hostname}</span></span></span>
+				<span className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--inno-accent)]" /><span className="min-w-0"><span className="block font-medium">{t("markdown.externalLinkTitle", "即将打开外部网站")}</span><span className="mt-0.5 block truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{url.hostname}</span></span></span>
 				<span className="mt-2 flex justify-end gap-1.5">
 					<Button variant="ghost" size="xs" onClick={() => setConfirming(false)}><X size={12} />{t("common.cancel", "取消")}</Button>
 					<Button variant="primary" size="xs" onClick={openExternal}>{t("markdown.continueOpen", "继续打开")}</Button>

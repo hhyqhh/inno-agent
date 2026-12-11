@@ -4,7 +4,8 @@ import {
 	deleteWorkspace,
 	importWorkspaceZip,
 	listWorkspaces,
-	renameWorkspace,
+	updateWorkspace,
+	type WorkspaceConfiguration,
 	type CreateWorkspaceInput,
 	type WorkspaceMeta,
 } from "../api/workspaces.js";
@@ -16,6 +17,7 @@ interface WorkspacesStoreEvents {
 class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 	workspaces: WorkspaceMeta[] = [];
 	isLoading = false;
+	hasLoaded = false;
 	error = "";
 
 	get nonTemp(): WorkspaceMeta[] {
@@ -36,13 +38,14 @@ class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 			this.error = err instanceof Error ? err.message : "Failed to load workspaces";
 		} finally {
 			this.isLoading = false;
+			this.hasLoaded = true;
 			this.emit("change", undefined);
 		}
 	}
 
 	async create(input: CreateWorkspaceInput): Promise<WorkspaceMeta> {
 		const ws = await createWorkspace(input);
-		this.workspaces = [...this.workspaces, ws];
+		this.workspaces = [...this.workspaces.filter((item) => item.id !== ws.id), ws];
 		this.emit("change", undefined);
 		return ws;
 	}
@@ -55,9 +58,15 @@ class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 	}
 
 	async rename(id: string, name: string): Promise<void> {
-		const updated = await renameWorkspace(id, name);
-		this.workspaces = this.workspaces.map((w) => (w.id === id ? { ...w, ...updated } : w));
+		await this.update(id, { name });
+	}
+
+	async update(id: string, configuration: WorkspaceConfiguration & { name?: string }): Promise<WorkspaceMeta> {
+		const updated = await updateWorkspace(id, configuration);
+		// PATCH returns registry metadata. Session IDs and private skills come from the list endpoint.
+		this.workspaces = this.workspaces.map((workspace) => workspace.id === id ? { ...workspace, ...updated } : workspace);
 		this.emit("change", undefined);
+		return updated;
 	}
 
 	async remove(id: string, removeFiles = false): Promise<void> {

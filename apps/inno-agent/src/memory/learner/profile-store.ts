@@ -1,5 +1,17 @@
 import { join } from "node:path";
-import { readJson, writeJson, appendJsonl, readJsonl, readJsonlTail } from "../../storage/file-store.js";
+import {
+	appendJsonl,
+	appendJsonlAsync,
+	readJson,
+	readJsonAsync,
+	readJsonl,
+	readJsonlAsync,
+	readJsonlTail,
+	readJsonlTailAsync,
+	updateJsonLockedAsync,
+	withFileLockAsync,
+	writeJson,
+} from "../../storage/file-store.js";
 import { type LearnerProfile, type LearningEvent, createDefaultProfile } from "./types.js";
 import { applyLearningEventToProfile } from "./auto-profile.js";
 
@@ -23,6 +35,10 @@ export function loadProfile(dataDir: string): LearnerProfile {
 	return readJson<LearnerProfile>(join(dataDir, PROFILE_FILE), createDefaultProfile());
 }
 
+export async function loadProfileAsync(dataDir: string): Promise<LearnerProfile> {
+	return readJsonAsync<LearnerProfile>(join(dataDir, PROFILE_FILE), createDefaultProfile());
+}
+
 /**
  * Save the learner profile (increments version, updates timestamp).
  */
@@ -30,6 +46,31 @@ export function saveProfile(dataDir: string, profile: LearnerProfile): void {
 	profile.version += 1;
 	profile.updated_at = new Date().toISOString();
 	writeJson(join(dataDir, PROFILE_FILE), profile);
+}
+
+/**
+ * Cross-process locked read-modify-write for `profile.json`.
+ * Returning `null` from `mutator` aborts the write cleanly (e.g. missing target).
+ */
+export async function updateProfileLockedAsync(
+	dataDir: string,
+	mutator: (current: LearnerProfile) => LearnerProfile | null | Promise<LearnerProfile | null>,
+): Promise<LearnerProfile> {
+	const filePath = join(dataDir, PROFILE_FILE);
+	let changed = false;
+	const finalProfile = await updateJsonLockedAsync<LearnerProfile>(
+		filePath,
+		createDefaultProfile(),
+		async (diskProfile) => {
+			const next = await mutator(diskProfile);
+			if (!next) return diskProfile;
+			changed = true;
+			next.version += 1;
+			next.updated_at = new Date().toISOString();
+			return next;
+		},
+	);
+	return changed ? finalProfile : await loadProfileAsync(dataDir);
 }
 
 /**
@@ -46,6 +87,19 @@ export function recordEvent(dataDir: string, event: LearningEvent): boolean {
 	return true;
 }
 
+/** Cross-process locked & non-blocking event append with atomic dedupe_key guard. */
+export async function recordEventAsync(dataDir: string, event: LearningEvent): Promise<boolean> {
+	const eventsPath = join(dataDir, EVENTS_FILE);
+	return withFileLockAsync(eventsPath, async () => {
+		if (event.dedupe_key) {
+			const existing = await readJsonlAsync<LearningEvent>(eventsPath);
+			if (existing.some((item) => item.dedupe_key === event.dedupe_key)) return false;
+		}
+		await appendJsonlAsync(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
+		return true;
+	});
+}
+
 /**
  * Record a learning event and immediately fold deterministic signals into the
  * learner profile. This makes L1 useful even when the model only remembers to
@@ -59,6 +113,18 @@ export function recordEventAndUpdateProfile(dataDir: string, event: LearningEven
 		saveProfile(dataDir, profile);
 	}
 	return profile;
+}
+
+/** Locked non-blocking variant for async agent tools. */
+export async function recordEventAndUpdateProfileAsync(
+	dataDir: string,
+	event: LearningEvent,
+): Promise<LearnerProfile> {
+	const recorded = await recordEventAsync(dataDir, event);
+	if (!recorded) return loadProfileAsync(dataDir);
+	return updateProfileLockedAsync(dataDir, (profile) =>
+		applyLearningEventToProfile(profile, event) ? profile : null,
+	);
 }
 
 /**
@@ -82,6 +148,10 @@ export function loadEvents(dataDir: string): LearningEvent[] {
 	return readJsonl<LearningEvent>(join(dataDir, EVENTS_FILE));
 }
 
+export async function loadEventsAsync(dataDir: string): Promise<LearningEvent[]> {
+	return readJsonlAsync<LearningEvent>(join(dataDir, EVENTS_FILE));
+}
+
 /**
  * Load only the most recent learning events, read from the tail of
  * events.jsonl. The per-turn context pack needs just the last few events, so
@@ -90,4 +160,12 @@ export function loadEvents(dataDir: string): LearningEvent[] {
  */
 export function loadRecentEvents(dataDir: string, count: number, tailBytes: number = EVENTS_TAIL_BYTES): LearningEvent[] {
 	return readJsonlTail<LearningEvent>(join(dataDir, EVENTS_FILE), tailBytes).slice(-count);
+}
+
+export async function loadRecentEventsAsync(
+	dataDir: string,
+	count: number,
+	tailBytes: number = EVENTS_TAIL_BYTES,
+): Promise<LearningEvent[]> {
+	return (await readJsonlTailAsync<LearningEvent>(join(dataDir, EVENTS_FILE), tailBytes)).slice(-count);
 }

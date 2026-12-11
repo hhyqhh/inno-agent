@@ -1,6 +1,6 @@
 /*
  * Theme presets — each [data-theme] block overrides the --inno-* variables.
- * :root in app.css provides the fallback (= light theme).
+ * :root in styles/base.css provides the fallback (= light theme).
  *
  * Two themes only: light (default) and dark, following the InnoSpark harness
  * design language (Gemini-style). Legacy themes (warm/ocean/innospark) were
@@ -17,7 +17,7 @@
 	--inno-sidebar-expanded-bg: #f8fafd;
 	--inno-sidebar-preview-bg: #f5f7fa;
 	--inno-sidebar-active: #dde3ea;
-	--inno-chat-bg: #ffffff;
+	--inno-chat-bg: #fdfdfe;
 	--inno-window-chrome-bg: #f8fafd;
 	--inno-workspace-bg: #f8fafd;
 	--inno-workspace-chrome: #f1f4f9;
@@ -39,6 +39,21 @@
 	--inno-scrollbar-thumb-hover: rgba(60, 64, 67, 0.28);
 	--inno-selection-bg: rgba(11, 87, 208, 0.12);
 	--inno-grid-color: rgba(31, 35, 40, 0.025);
+	--inno-slider-fill: var(--inno-accent);
+	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-thumb: #ffffff;
+	--inno-switch-on: var(--inno-accent);
+	--inno-switch-off: rgba(31, 31, 31, 0.16);
+
+	/* Settings modal surface hierarchy (pure white canvas + borderless neutral cards + lifted controls) */
+	--inno-settings-bg: #ffffff;
+	--inno-settings-card-bg: #f7f7f8;
+	--inno-settings-card-hover: #f1f1f3;
+	--inno-settings-control-bg: #ffffff;
+	--inno-settings-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+	--inno-settings-divider: rgba(0, 0, 0, 0.055);
+	--inno-settings-nav-active: #f1f1f2;
+	--inno-settings-nav-hover: #f6f6f7;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #6b93ff;
@@ -52,7 +67,7 @@
 	--inno-send-bg: #1f1f1f;
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
-	--inno-shadow-composer: 0 1px 3px rgba(60, 64, 67, 0.18), 0 4px 12px rgba(60, 64, 67, 0.10);
+	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
 	color-scheme: light;
 }
 
@@ -63,7 +78,7 @@
 	--inno-surface-muted: #3a3a3a;
 	--inno-surface-raised: #383838;
 	--inno-sidebar-bg: #202020;
-	--inno-sidebar-expanded-bg: #252525;
+	--inno-sidebar-expanded-bg: #202020;
 	--inno-sidebar-preview-bg: #202020;
 	--inno-sidebar-rail-bg: #282828;
 	--inno-sidebar-active: #3a3a3a;
@@ -84,12 +99,28 @@
 	--inno-danger: #f39a92;
 	--inno-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
 	--inno-shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.16);
-	--inno-shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.14);
+	--inno-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.24);
 	--inno-ring: 0 0 0 3px rgba(174, 203, 250, 0.28);
 	--inno-scrollbar-thumb: rgba(232, 234, 237, 0.18);
 	--inno-scrollbar-thumb-hover: rgba(232, 234, 237, 0.3);
 	--inno-selection-bg: rgba(174, 203, 250, 0.25);
 	--inno-grid-color: rgba(255, 255, 255, 0.035);
+	/* Medium-saturation brand blues: the dark theme's accent is too pale for a white thumb. */
+	--inno-slider-fill: #4a86e8;
+	--inno-slider-fill-max: #8b6cf5;
+	--inno-slider-thumb: #ffffff;
+	--inno-switch-on: #4a86e8;
+	--inno-switch-off: rgba(255, 255, 255, 0.18);
+
+	/* Settings modal surface hierarchy */
+	--inno-settings-bg: #1f1f1f;
+	--inno-settings-card-bg: #292929;
+	--inno-settings-card-hover: #323232;
+	--inno-settings-control-bg: #363636;
+	--inno-settings-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+	--inno-settings-divider: rgba(255, 255, 255, 0.075);
+	--inno-settings-nav-active: #2e2e2e;
+	--inno-settings-nav-hover: #272727;
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #8ab4f8;

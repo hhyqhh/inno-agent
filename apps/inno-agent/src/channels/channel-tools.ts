@@ -1,11 +1,12 @@
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { basename } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ChannelRegistry, FileSendNotSupportedError } from "./channel.js";
 import type { ChannelName } from "./types.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
 
 export interface ChannelToolsDeps {
@@ -41,19 +42,6 @@ function resolveWorkspaceDir(deps: ChannelToolsDeps): string {
 		}
 	}
 	return deps.workspaceDir;
-}
-
-/**
- * Safely resolve a user-supplied path against the workspace root, refusing any
- * path that escapes the workspace via `..` or absolute traversal.
- */
-function safeResolveInWorkspace(workspaceDir: string, userPath: string): string | null {
-	const root = resolve(workspaceDir);
-	const cleaned = isAbsolute(userPath) ? userPath : userPath.replace(/^\/+/, "");
-	const resolved = resolve(root, cleaned);
-	const rel = relative(root, resolved);
-	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-	return resolved;
 }
 
 /**
@@ -146,9 +134,11 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 				};
 			}
 
-			// Resolve and validate the file path within the workspace.
+			// Resolve and validate the file path within the workspace (including symlink containment).
 			const workspaceDir = resolveWorkspaceDir(deps);
-			const resolved = safeResolveInWorkspace(workspaceDir, params.filePath);
+			const resolved = params.filePath.trim()
+				? await resolveContainedPathAsync(workspaceDir, params.filePath.trim())
+				: null;
 			if (!resolved) {
 				return {
 					content: [{
@@ -158,7 +148,13 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 					details: { error: "invalid_path", filePath: params.filePath } as Record<string, unknown>,
 				};
 			}
-			if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+			let isRegularFile = false;
+			try {
+				isRegularFile = (await stat(resolved)).isFile();
+			} catch {
+				isRegularFile = false;
+			}
+			if (!isRegularFile) {
 				return {
 					content: [{
 						type: "text" as const,
@@ -171,7 +167,7 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 			try {
 				await channel.sendFile({ channel: channelName, chatId }, resolved, params.fileName);
 			} catch (err) {
-				logger.warn({ err, channel: channelName, filePath: params.filePath }, "send_file_to_channel tool failed");
+				logger.warn({ err, channel: channelName, fileName: basename(resolved) }, "send_file_to_channel tool failed");
 				if (err instanceof FileSendNotSupportedError) {
 					return {
 						content: [{ type: "text" as const, text: err.message }],

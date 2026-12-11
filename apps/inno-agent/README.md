@@ -6,18 +6,15 @@
 
 ## 前置条件
 
-- Node.js >= 20.6.0（可选文献检索与 PDF 问答集成需要 Node.js >= 22.19.0）
+- Node.js >= 22.19.0
 - 已 `npm install` 并 `npm run build`（在仓库根目录执行）
 - `runtime/config/config.json` 已配置（参考 `config.example.json`，至少填好一个 provider 的 `apiKey`）
 
 ## 安装
 
 ```bash
-# 后端依赖
+# 安装依赖（在仓库根目录通过 npm workspaces 统一安装）
 npm install
-
-# 前端依赖
-cd web && npm install && cd ..
 ```
 
 ## 启动
@@ -75,10 +72,7 @@ curl http://localhost:5173/api/wiki/pages
 ### 生产模式
 
 ```bash
-# 编译前端到 web/dist/
-npm run web:build
-
-# 编译后端并启动（自动托管 web/dist/ 静态文件）
+# 并行编译后端与前端（自动产出 web/dist/ 并由后端托管）
 npm run build && npm run server
 ```
 
@@ -153,7 +147,7 @@ src/                  # 后端 (Node.js)
 ├── terminal/         # Practice Lab WebSocket 终端与运行记录
 └── storage/          # 文件存储
 
-.inno/skills/         # Inno Agent 实际加载的项目级 Skills 目录
+<skillsDir>/          # 运行时 Skills 目录（默认 ~/.inno-agent/skills/，--home ./runtime 时为 runtime/skills/）
 
 web/                  # 前端 (React + Lit + Tailwind + Vite)
 ├── src/
@@ -181,9 +175,9 @@ web/                  # 前端 (React + Lit + Tailwind + Vite)
 | PUT | `/api/wiki/page` | 保存 Wiki 页面 |
 | GET | `/api/wiki/graph` | 知识图谱数据 |
 | GET | `/api/wiki/stats` | Wiki 统计 |
-| GET | `/api/skills` | Skills 列表（读取 `.inno/skills/`） |
+| GET | `/api/skills` | Skills 列表（读取 `<skillsDir>`） |
 | GET | `/api/commands` | 斜杠命令列表（extension 命令 / prompt 模板 / skills），供前端对话框命令面板使用 |
-| POST | `/api/skills/upload` | 上传 `<skill-name>.zip` 并解压到 `.inno/skills/<name>/` |
+| POST | `/api/skills/upload` | 上传 `<skill-name>.zip` 并解压到 `<skillsDir>/<name>/` |
 | PATCH | `/api/skills/:name` | 启用/关闭 Skill |
 | DELETE | `/api/skills/:name` | 删除 Skill |
 | POST | `/api/skills/reload` | 重新加载 PI 资源 |
@@ -198,10 +192,10 @@ web/                  # 前端 (React + Lit + Tailwind + Vite)
 
 ## 定时任务运行时
 
-后端启动时会加载 `data/jobs/jobs.json` 并补齐旧任务的运行状态字段：
+后端启动时会加载 `<dataDir>/jobs/jobs.json` 并补齐旧任务的运行状态字段：
 
 - `nextRunAt`：根据 cron 和 timezone 计算的下一次触发时间。
 - `lastStatus` / `lastError`：最近一次运行状态。
 - `runCount` / `failureCount`：累计执行和失败次数。
 
-每次任务执行都会追加一条 JSONL 记录到 `data/jobs/runs.jsonl`，包含 run id、开始/结束时间、耗时、触发来源、错误信息和输出摘要。任务可以由后台 cron 自动触发，也可以通过 `/api/jobs/:id/run` 或 agent 工具 `run_scheduled_job` 手动触发。
+每次任务执行都会追加一条 JSONL 记录到 `<dataDir>/jobs/runs.jsonl`，包含 run id、开始/结束时间、耗时、触发来源、错误信息和输出摘要。任务可以由后台 cron 自动触发，也可以通过 `/api/jobs/:id/run` 或 agent 工具 `run_scheduled_job` 手动触发。

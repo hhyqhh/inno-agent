@@ -4,6 +4,7 @@ import type { RunRecord, TerminalSessionInfo } from "../types/terminal.js";
 export async function createTerminalSession(input: {
 	sessionId: string;
 	workspaceId?: string;
+	clientTabId?: string;
 	cols?: number;
 	rows?: number;
 }): Promise<TerminalSessionInfo> {

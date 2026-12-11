@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimePaths } from "../../runtime.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
+import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "../workspace-activity-store.js";
 import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
@@ -70,6 +71,7 @@ beforeEach(() => {
 		installSkillZip: () => { throw new Error("not used"); },
 		installSkillMarkdown: () => { throw new Error("not used"); },
 		importWorkspaceZip: () => { throw new Error("not used"); },
+		listSkillLibrary: async () => [],
 		scheduleSkillsReload: () => undefined,
 		sessionFileFromId: (_sessionDir, id) => id === sessionId ? sessionPath : null,
 		releaseQueueFromQuestionBlockedTurn: () => undefined,
@@ -77,7 +79,8 @@ beforeEach(() => {
 	};
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetWorkspaceActivityStoreForTests();
 	rmSync(dir, { recursive: true, force: true });
 });

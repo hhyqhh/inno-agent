@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { QuestionDialog } from "./QuestionDialog.js";
-import { AnsweredQuestionCard } from "./chat/AnsweredQuestionCard.js";
+import { AnsweredQuestionCard, CancelledQuestionCard } from "./chat/AnsweredQuestionCard.js";
 import type { PendingQuestion } from "../types/chat.js";
 
 const store = vi.hoisted(() => ({ submitQuestionResponse: vi.fn(), dismissQuestion: vi.fn() }));
@@ -94,10 +94,14 @@ it("keeps historical answers visible and read-only", () => {
 	render(<AnsweredQuestionCard questionnaire={{ questions: pending.params.questions.slice(0, 1), result: {
 		cancelled: false, answers: [{ questionIndex: 0, question: "希望如何处理页数？", kind: "option", answer: "保留三页" }],
 	} }} />);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[28rem]")).toBe(true);
 	expect(screen.getByText("页数取舍").classList.contains("text-xs")).toBe(true);
+	expect(screen.queryByText("1 / 1")).toBeNull();
 	expect(document.querySelector('markdown-block[content="希望如何处理页数？"]')?.classList.contains("text-xs")).toBe(true);
 	const option = screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement;
-	expect(option.closest("label")?.classList.contains("text-xs")).toBe(true);
+	const row = option.closest("label");
+	expect(row?.classList.contains("text-xs")).toBe(true);
+	expect(row?.querySelector(".inno-question-indicator")?.classList.contains("bg-[var(--inno-accent)]")).toBe(true);
 	expect(option.checked).toBe(true);
 	expect(option.disabled).toBe(true);
 });
@@ -132,4 +136,74 @@ it("shows a saved custom answer only on its archived question tab", () => {
 	expect(screen.getByText("附一份学生版")).not.toBeNull();
 	fireEvent.click(screen.getByRole("tab", { name: "页数取舍" }));
 	expect(screen.queryByText("附一份学生版")).toBeNull();
+});
+
+it("collapses into a compact single-header summary when collapsible is enabled and expands cleanly on click", () => {
+	const questionnaire = { questions: pending.params.questions, result: {
+		cancelled: false, answers: [
+			{ questionIndex: 0, question: "希望如何处理页数？", kind: "option" as const, answer: "保留三页" },
+			{ questionIndex: 1, question: "需要哪些配套材料？", kind: "multi" as const, answer: null, selected: ["参考答案", "评分标准"] },
+		],
+	} };
+	const view = render(<AnsweredQuestionCard collapsible autoCollapse={false} restored questionnaire={questionnaire} />);
+	// Expanded state shows a single unified header (no stacked summary bar).
+	expect(document.querySelectorAll(".inno-question-card-header")).toHaveLength(1);
+	const collapseBtn = screen.getByRole("button", { name: "question.collapse" });
+	expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+	expect((screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement).disabled).toBe(true);
+
+	// Auto-collapses once streaming output settles into Option A title-only summary + count badge.
+	view.rerender(<AnsweredQuestionCard collapsible autoCollapse restored questionnaire={questionnaire} />);
+	expect(document.querySelectorAll(".inno-question-card-header")).toHaveLength(0);
+	expect(document.querySelector(".inno-ui-collapsible")?.getAttribute("data-state")).toBe("closed");
+	const expandBtn = screen.getByRole("button", { name: /页数取舍.*配套材料.*question.questionCount/ });
+	expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+	expect(expandBtn.textContent).not.toContain("保留三页");
+
+	fireEvent.click(expandBtn);
+	expect(document.querySelectorAll(".inno-question-card-header")).toHaveLength(1);
+	expect(screen.getByRole("button", { name: "question.collapse" }).getAttribute("aria-expanded")).toBe("true");
+	expect((screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement).disabled).toBe(true);
+
+	// Multi-question expanded header matches single-question layout with right-side 1/2 index tabs.
+	const header = document.querySelector(".inno-question-card-header")!;
+	expect(header.textContent).toContain("页数取舍");
+	expect(header.textContent).not.toContain("配套材料");
+	expect(header.textContent).not.toContain("1 / 2");
+	const tab0 = screen.getByRole("tab", { name: "页数取舍" });
+	const tab1 = screen.getByRole("tab", { name: "配套材料" });
+	expect(tab0.textContent).toBe("1");
+	expect(tab1.textContent).toBe("2");
+	fireEvent.click(tab1);
+	expect(header.textContent).toContain("配套材料");
+	expect(header.textContent).not.toContain("页数取舍");
+
+	// Clicking the right-side status badge or title area collapses the multi-question card.
+	fireEvent.click(screen.getByText("question.submitted"));
+	expect(document.querySelector(".inno-ui-collapsible")?.getAttribute("data-state")).toBe("closed");
+});
+
+it("uses the full header bar as the collapse target for single-question cards and hides question count", () => {
+	render(<AnsweredQuestionCard collapsible autoCollapse={false} questionnaire={{
+		questions: pending.params.questions.slice(0, 1),
+		result: { cancelled: false, answers: [{ questionIndex: 0, question: "希望如何处理页数？", kind: "option", answer: "保留三页" }] },
+	}} />);
+	const fullHeaderBtn = screen.getByRole("button", { name: "question.collapse" });
+	expect(fullHeaderBtn.className).toContain("w-full");
+	expect(fullHeaderBtn.textContent).toContain("页数取舍");
+	expect(fullHeaderBtn.textContent).toContain("question.answered");
+	fireEvent.click(fullHeaderBtn);
+	expect(document.querySelector(".inno-ui-collapsible")?.getAttribute("data-state")).toBe("closed");
+	const collapsedBtn = screen.getByRole("button", { name: /页数取舍：保留三页/ });
+	expect(collapsedBtn.getAttribute("aria-expanded")).toBe("false");
+	expect(collapsedBtn.textContent).not.toContain("question.questionCount");
+});
+
+it("annotates multiple questions on cancelled question cards and collapses without duplicate headers", () => {
+	render(<CancelledQuestionCard question={{ questionId: "cancelled-multi", params: pending.params, createdAt: "2026-11-29T11:00:00.000Z" }} />);
+	const toggle = screen.getByRole("button", { name: /页数取舍.*配套材料.*question.cancelled/ });
+	expect(toggle.textContent).toContain("question.questionCount");
+	expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	fireEvent.click(toggle);
+	expect(document.querySelectorAll(".inno-question-card-header")).toHaveLength(1);
 });

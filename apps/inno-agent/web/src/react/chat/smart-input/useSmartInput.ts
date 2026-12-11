@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { SmartInputEngine, type EngineAttachmentItem, type EngineCallbacks, type EngineSnapshot } from "./engine.js";
 import type { SmartInputRule, SmartInputSettings } from "../../../types/settings.js";
@@ -7,6 +7,8 @@ export interface UseSmartInputOptions {
 	enabled: boolean;
 	/** Changes when the composer DOM remounts (welcome ↔ conversation view). */
 	remountKey: string;
+	/** Optional external ref so stashed slots survive unmounting/remounting the hook owner. */
+	stashedSlotsRef?: MutableRefObject<SmartInputEngine["slots"]>;
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
 	mirrorRef: RefObject<HTMLDivElement | null>;
 	hitRef: RefObject<HTMLDivElement | null>;
@@ -37,7 +39,8 @@ export function useSmartInput(options: UseSmartInputOptions) {
 	const engineRef = useRef<SmartInputEngine | null>(null);
 	// Slot list survives composer remounts: tokens in the draft keep their PUA
 	// ids, so a fresh engine instance adopts the previous slots.
-	const stashedSlots = useRef<SmartInputEngine["slots"]>([]);
+	const internalStashedSlots = useRef<SmartInputEngine["slots"]>([]);
+	const stashedSlots = options.stashedSlotsRef ?? internalStashedSlots;
 	// Latest callbacks without re-instantiating the engine on every render.
 	const optionsRef = useRef(options);
 	optionsRef.current = options;

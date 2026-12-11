@@ -1,7 +1,7 @@
-import { chmodSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { logger } from "../../logger.js";
+import { writeJson, writeJsonAsync } from "../../storage/file-store.js";
 
 const ILINK_API = "https://ilinkai.weixin.qq.com";
 const VER = "2.1.10";
@@ -86,22 +86,22 @@ export class ILinkClient {
 		}
 	}
 
-	private save(extra?: Partial<TokenData>): void {
-		const dir = dirname(this.tokenFilePath);
-		if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-		const data: TokenData = {
+	private buildTokenData(extra?: Partial<TokenData>): TokenData {
+		return {
 			bot_token: this.token,
 			ilink_bot_id: this.botId,
 			updates_buf: this.updatesBuf,
 			...extra,
 		};
-		// 0o600: this file carries the live bot token.
-		writeFileSync(this.tokenFilePath, JSON.stringify(data, null, 2) + "\n", { encoding: "utf-8", mode: 0o600 });
-		try {
-			chmodSync(this.tokenFilePath, 0o600);
-		} catch {
-			// permissions are best-effort (Windows)
-		}
+	}
+
+	private save(extra?: Partial<TokenData>): void {
+		// 0o600: atomic write + restricted permissions because the file carries the live bot token.
+		writeJson(this.tokenFilePath, this.buildTokenData(extra), { mode: 0o600 });
+	}
+
+	private async saveAsync(extra?: Partial<TokenData>): Promise<void> {
+		await writeJsonAsync(this.tokenFilePath, this.buildTokenData(extra), { mode: 0o600 });
 	}
 
 	private buildHeaders(): Record<string, string> {
@@ -119,12 +119,21 @@ export class ILinkClient {
 		return headers;
 	}
 
-	private async post(endpoint: string, body: unknown, timeout = 15_000): Promise<Record<string, unknown>> {
+	private async post(
+		endpoint: string,
+		body: unknown,
+		timeout = 15_000,
+		externalSignal?: AbortSignal,
+	): Promise<Record<string, unknown>> {
+		const timeoutSignal = AbortSignal.timeout(timeout);
+		const signal = externalSignal
+			? AbortSignal.any([timeoutSignal, externalSignal])
+			: timeoutSignal;
 		const resp = await fetch(`${ILINK_API}/${endpoint}`, {
 			method: "POST",
 			headers: this.buildHeaders(),
 			body: JSON.stringify(body),
-			signal: AbortSignal.timeout(timeout),
+			signal,
 		});
 		if (!resp.ok) {
 			throw new Error(`iLink ${endpoint} HTTP ${resp.status}`);
@@ -163,7 +172,7 @@ export class ILinkClient {
 		logger.info({ botId: this.botId }, "[wechat] QR login confirmed");
 	}
 
-	async getUpdates(timeout = 30): Promise<ILinkMessage[]> {
+	async getUpdates(timeout = 30, signal?: AbortSignal): Promise<ILinkMessage[]> {
 		let resp: Record<string, unknown>;
 		try {
 			resp = await this.post(
@@ -173,9 +182,11 @@ export class ILinkClient {
 					base_info: { channel_version: VER },
 				},
 				(timeout + 5) * 1000,
+				signal,
 			);
 		} catch (err) {
-			if (err instanceof Error && err.name === "TimeoutError") return [];
+			if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return [];
+			if (signal?.aborted) return [];
 			throw err;
 		}
 
@@ -185,7 +196,7 @@ export class ILinkClient {
 				this.updatesBuf = "";
 				this.token = "";
 				this.botId = "";
-				this.save();
+				await this.saveAsync();
 				throw new AuthExpiredError(String(resp.errmsg ?? ""));
 			}
 			logger.warn({ errcode, errmsg: resp.errmsg }, "[wechat] getUpdates error");
@@ -195,7 +206,7 @@ export class ILinkClient {
 		const newBuf = resp.get_updates_buf as string | undefined;
 		if (newBuf) {
 			this.updatesBuf = newBuf;
-			this.save();
+			await this.saveAsync();
 		}
 
 		return (resp.msgs as ILinkMessage[] | undefined) ?? [];
@@ -216,13 +227,6 @@ export class ILinkClient {
 			msg,
 			base_info: { channel_version: VER },
 		});
-	}
-
-	clearAuth(): void {
-		this.token = "";
-		this.botId = "";
-		this.updatesBuf = "";
-		this.save();
 	}
 
 	static extractText(msg: ILinkMessage): string {

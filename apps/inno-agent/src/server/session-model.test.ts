@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectActiveSessionEntries } from "./session-model.js";
+import { selectActiveSessionEntries } from "../shared/session-model.js";
 
 describe("selectActiveSessionEntries", () => {
 	it("keeps only the newest branch after a user question is replaced", () => {

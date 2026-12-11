@@ -1,14 +1,17 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { existsSync } from "node:fs";
-import { resolve, isAbsolute } from "node:path";
-import { parseDocument, screenshotDocument, DocumentParseError } from "../memory/l2/document-parser.js";
+import { access } from "node:fs/promises";
+import { basename } from "node:path";
+import { parseDocument, screenshotDocument, DocumentParseError } from "../utils/document-parser.js";
+import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
 
 /**
  * Create document parsing tools for the Inno Agent.
  */
-export function createDocumentTools(): ToolDefinition[] {
+export function createDocumentTools(
+	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
+): ToolDefinition[] {
 	const parseDocumentTool = defineTool({
 		name: "parse_document",
 		label: "解析文档",
@@ -50,13 +53,20 @@ export function createDocumentTools(): ToolDefinition[] {
 			// the runtime's default workspace and can be different from the
 			// workspace bound to the current chat session.
 			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
-			const resolvedPath = isAbsolute(typed.filePath)
-				? typed.filePath
-				: resolve(workspaceDir, typed.filePath);
+			const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
+			const resolvedPath = await resolveAllowedReadPathAsync(typed.filePath, [workspaceDir, ...extraDirs]);
+			if (!resolvedPath) {
+				return {
+					content: [{ type: "text" as const, text: `文件路径不在允许的工作区或附件目录内，已拒绝: ${typed.filePath}` }],
+					details: { error: "path_outside_workspace", filePath: "", pageCount: 0, textLength: 0 },
+				};
+			}
 
 			// Check file existence before attempting parse
 			reportProgress("正在检查文件", "checking");
-			if (!existsSync(resolvedPath)) {
+			try {
+				await access(resolvedPath);
+			} catch {
 				return {
 					content: [{ type: "text" as const, text: `文件不存在: ${typed.filePath}` }],
 					details: { error: "file_not_found", filePath: resolvedPath, pageCount: 0, textLength: 0 },
@@ -70,7 +80,7 @@ export function createDocumentTools(): ToolDefinition[] {
 				parsed = await parseDocument(resolvedPath);
 				reportProgress(`已读取 ${parsed.pageCount} 页，正在整理内容`, "parsed");
 			} catch (err) {
-				logger.warn({ err, filePath: resolvedPath }, "parse_document tool: document parsing failed");
+				logger.warn({ err, fileName: basename(resolvedPath) }, "parse_document tool: document parsing failed");
 				const msg = err instanceof DocumentParseError
 					? err.message
 					: (err instanceof Error ? err.message : String(err));

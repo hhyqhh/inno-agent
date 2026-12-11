@@ -7,10 +7,12 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	Checkbox,
+	ConfirmCard,
+	Dialog,
 	IconButton,
+	PromptButton,
 } from "../ui/index.js";
 import { AlertTriangle, ChevronDown, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
-import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -94,10 +96,10 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 						disabled={state.isSaving}
 					>
 						<TriggerIcon size={14} />
-						<span className="whitespace-nowrap">{t(`settings.permissions.modes.${state.mode}`)}</span>
+						<span className="inno-composer-permission-label whitespace-nowrap">{t(`settings.permissions.modes.${state.mode}`)}</span>
 						{variant === "pill" ? (
 							<motion.span
-								className="inline-flex shrink-0"
+								className="inno-composer-permission-chevron inline-flex shrink-0"
 								animate={{ rotate: open ? 180 : 0 }}
 								transition={uiTransition}
 							>
@@ -126,6 +128,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 								key={mode}
 								value={mode}
 								disabled={state.isSaving}
+								className={mode === "yolo" ? "is-perm-full" : undefined}
 								icon={<Icon size={15} />}
 								label={t(`settings.permissions.modes.${mode}`)}
 								description={t(`settings.permissions.modeDesc.${mode}`)}
@@ -136,53 +139,41 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 				<DropdownMenuSeparator />
 				<p className="inno-permission-menu-note">{t("settings.permissions.denyFloorNote")}</p>
 			</DropdownMenuContent>
-			{riskOpen && typeof document !== "undefined" ? createPortal(
-				<div
-					className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
-					onClick={() => setRiskOpen(false)}
+			{riskOpen && typeof document !== "undefined" ? (
+				<Dialog
+					role="alertdialog"
+					label={t("settings.permissions.risk.title")}
+					className="inno-prompt-dialog"
+					onClose={() => setRiskOpen(false)}
 				>
-					<div
-						role="alertdialog"
-						aria-modal="true"
-						aria-label={t("settings.permissions.risk.title")}
-						className="w-[min(460px,88vw)] rounded-[20px] bg-[var(--inno-surface)] p-6 shadow-2xl"
-						onClick={(event) => event.stopPropagation()}
+					<ConfirmCard
+						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
+						title={t("settings.permissions.risk.title")}
+						description={t("settings.permissions.risk.body")}
+						actions={
+							<>
+								<PromptButton variant="secondary" onClick={() => setRiskOpen(false)}>
+									{t("common.cancel")}
+								</PromptButton>
+								<PromptButton
+									variant="danger"
+									disabled={!riskAccepted || state.isSaving}
+									onClick={confirmRisk}
+								>
+									{t("settings.permissions.risk.confirm")}
+								</PromptButton>
+							</>
+						}
 					>
-						<div className="mb-3 flex items-center gap-2.5 text-base font-semibold text-[var(--inno-text)]">
-							<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />
-							{t("settings.permissions.risk.title")}
-						</div>
-						<p className="mb-4 text-[13.5px] leading-[1.75] text-[var(--inno-text-muted)]">
-							{t("settings.permissions.risk.body")}
-						</p>
-						<label className="mb-5 flex cursor-pointer select-none items-center gap-2 text-[13px] text-[var(--inno-text)]">
+						<label className="flex cursor-pointer select-none items-center gap-2 text-sm text-[var(--inno-text)]">
 							<Checkbox
-								className="h-[15px] w-[15px] accent-[var(--inno-send-bg)]"
 								checked={riskAccepted}
 								onChange={(event) => setRiskAccepted(event.target.checked)}
 							/>
 							{t("settings.permissions.risk.checkbox")}
 						</label>
-						<div className="flex justify-end gap-2.5">
-							<button
-								type="button"
-								className="rounded-[18px] bg-[var(--inno-surface-muted)] px-5 py-2 text-[13px] text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-border)]"
-								onClick={() => setRiskOpen(false)}
-							>
-								{t("common.cancel")}
-							</button>
-							<button
-								type="button"
-								disabled={!riskAccepted || state.isSaving}
-								className="rounded-[18px] bg-[var(--inno-danger)] px-5 py-2 text-[13px] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-								onClick={confirmRisk}
-							>
-								{t("settings.permissions.risk.confirm")}
-							</button>
-						</div>
-					</div>
-				</div>,
-				document.body,
+					</ConfirmCard>
+				</Dialog>
 			) : null}
 		</DropdownMenu>
 	);

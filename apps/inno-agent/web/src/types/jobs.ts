@@ -1,3 +1,5 @@
+import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
+
 export type TaskType =
 	| "daily_review"
 	| "weekly_summary"
@@ -13,10 +15,33 @@ export function requiresCheckIn(taskType: TaskType): boolean {
 	return taskType !== "push_reminder" && taskType !== "check_in_reminder";
 }
 
+export type JobRunStatus = "running" | "success" | "error" | "skipped";
+
+export interface JobRunRecord {
+	id: string;
+	jobId: string;
+	jobName: string;
+	occurrenceId?: string;
+	scheduledAt?: string;
+	status: JobRunStatus;
+	startedAt: string;
+	finishedAt?: string;
+	durationMs?: number;
+	outputPreview?: string;
+	error?: string;
+	pushedToChannel?: string;
+	pushSkippedReason?: string;
+	trigger: "scheduled" | "manual" | "api";
+}
+
 export interface ScheduledJob {
 	id: string;
 	name: string;
 	cron: string;
+	/** Absolute instant for an explicitly dated one-time reminder. */
+	runAt?: string | null;
+	delivery?: "in_app";
+	workspaceId?: string | null;
 	timezone: string;
 	enabled: boolean;
 	channel?: string;
@@ -25,6 +50,8 @@ export interface ScheduledJob {
 	prompt: string;
 	lastRunAt?: string;
 	nextRunAt?: string;
+	lastStatus?: JobRunStatus;
+	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -36,7 +63,7 @@ export interface JobRunResult {
 	error?: string;
 	pushedToChannel?: string;
 	runId: string;
-	checkInStatus?: import("./checkins.js").CheckInStatus;
+	checkInStatus?: CheckInStatus;
 }
 
 /** Normalized events emitted while a manual job run is streaming to chat. */
@@ -58,15 +85,5 @@ export type JobRunStreamEvent =
 	| { type: "job_result"; result: JobRunResult }
 	| { type: "error"; message: string };
 
-export type CreateJobInput = Omit<ScheduledJob, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "nextRunAt">;
-
-export const TASK_TYPE_LABELS: Record<TaskType, string> = {
-	daily_review: "Daily Review",
-	weekly_summary: "Weekly Summary",
-	graphify_update: "Graph Update",
-	learner_profile_reflection: "Profile Reflection",
-	spaced_review: "Spaced Review",
-	check_in_reminder: "Check-in Reminder",
-	push_reminder: "Push Reminder",
-	custom_prompt: "Custom Prompt",
-};
+export type CreateJobInput = Omit<ScheduledJob, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "nextRunAt" | "runAt"> & { scheduledDate?: string };
+export type UpdateJobInput = Partial<Omit<ScheduledJob, "runAt">> & { scheduledDate?: string | null };

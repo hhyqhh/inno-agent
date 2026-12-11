@@ -1,7 +1,16 @@
 import { join } from "node:path";
-import { readJson, writeJson } from "../storage/file-store.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+} from "../storage/file-store.js";
+import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 
 export const BTW_STATE_VERSION = 1 as const;
+export const GLOBAL_BTW_SESSION_ID = "__global__";
 export const BTW_INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 
 export type BtwExchangeStatus = "pending" | "done" | "error";
@@ -10,9 +19,14 @@ export interface BtwExchangeState {
 	id: string;
 	question: string;
 	answer: string;
+	thinking?: string;
+	startedAt?: string;
+	finishedAt?: string;
 	status: BtwExchangeStatus;
 	error?: string;
 	broughtBack?: boolean;
+	traceSteps?: BtwTraceStepState[];
+	refs?: BtwReference[];
 }
 
 export interface BtwTabState {
@@ -21,6 +35,10 @@ export interface BtwTabState {
 	draft: string;
 	scrollTop: number;
 	exchanges: BtwExchangeState[];
+	scope?: "session" | "global";
+	investigate?: boolean;
+	modelOverride?: { provider: string; id: string } | null;
+	thinkingLevelOverride?: string | null;
 }
 
 export interface BtwSessionState {
@@ -41,6 +59,7 @@ export interface BtwPersistedState {
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
+	docked?: boolean;
 	sessions: Record<string, BtwSessionState>;
 }
 
@@ -49,6 +68,7 @@ export interface BtwStateResponse {
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
+	docked?: boolean;
 }
 
 const DEFAULT_WINDOW: BtwWindowGeometry = {
@@ -58,7 +78,7 @@ const DEFAULT_WINDOW: BtwWindowGeometry = {
 	height: 420,
 };
 
-let cache = new Map<string, BtwPersistedState>();
+let cache = new Map<string, { revision: string; state: BtwPersistedState }>();
 
 export function btwStatePath(dataDir: string): string {
 	return join(dataDir, "sessions", "btw.json");
@@ -98,10 +118,15 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 		id,
 		question,
 		answer,
+		...(typeof item.thinking === "string" && item.thinking ? { thinking: item.thinking } : {}),
+		...(typeof item.startedAt === "string" && item.startedAt ? { startedAt: item.startedAt } : {}),
+		...(typeof item.finishedAt === "string" && item.finishedAt ? { finishedAt: item.finishedAt } : {}),
 		status: interrupted ? "error" : status,
 		...(typeof item.error === "string" && item.error ? { error: item.error } : {}),
 		...(interrupted ? { error: BTW_INTERRUPTED_ERROR } : {}),
 		...(item.broughtBack === true ? { broughtBack: true } : {}),
+		...(Array.isArray(item.traceSteps) && item.traceSteps.length > 0 ? { traceSteps: item.traceSteps as BtwTraceStepState[] } : {}),
+		...(Array.isArray(item.refs) && item.refs.length > 0 ? { refs: item.refs as BtwReference[] } : {}),
 	};
 }
 
@@ -112,6 +137,10 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 	const number = finiteNumber(item.number, 0);
 	if (!id || number < 1) return null;
 	const rawExchanges = Array.isArray(item.exchanges) ? item.exchanges : [];
+	const rawModel = item.modelOverride && typeof item.modelOverride === "object" ? item.modelOverride as Record<string, unknown> : null;
+	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
+		? { provider: rawModel.provider, id: rawModel.id }
+		: undefined;
 	return {
 		id,
 		number: Math.floor(number),
@@ -120,6 +149,10 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 		exchanges: rawExchanges
 			.map((exchange) => normalizeExchange(exchange, restorePending))
 			.filter((exchange): exchange is BtwExchangeState => exchange !== null),
+		...(item.scope === "global" || item.scope === "session" ? { scope: item.scope } : {}),
+		...(typeof item.investigate === "boolean" ? { investigate: item.investigate } : {}),
+		...(modelOverride ? { modelOverride } : {}),
+		...(typeof item.thinkingLevelOverride === "string" && item.thinkingLevelOverride ? { thinkingLevelOverride: item.thinkingLevelOverride } : {}),
 	};
 }
 
@@ -164,38 +197,81 @@ function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedStat
 		},
 		windowInitialized: item.windowInitialized === true,
 		minimized: item.minimized === true,
+		docked: item.docked === true,
 		sessions,
 	};
 }
 
 function read(dataDir: string): BtwPersistedState {
 	const key = btwStatePath(dataDir);
+	const diskRev = getFileRevision(key);
 	const cached = cache.get(key);
-	if (cached) return cached;
+	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
+		return cached.state;
+	}
 	const loaded = normalizeState(readJson<unknown>(key, null), true);
-	cache.set(key, loaded);
+	cache.set(key, { revision: diskRev, state: loaded });
 	return loaded;
 }
 
-function write(dataDir: string, state: BtwPersistedState): void {
+async function readAsync(dataDir: string): Promise<BtwPersistedState> {
 	const key = btwStatePath(dataDir);
-	cache.set(key, state);
-	writeJson(key, state);
+	const diskRev = await getFileRevisionAsync(key);
+	const cached = cache.get(key);
+	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
+		return cached.state;
+	}
+	const loaded = normalizeState(await readJsonAsync<unknown>(key, null), true);
+	if (!hasPendingJsonWrite(key)) {
+		cache.set(key, { revision: diskRev, state: loaded });
+	}
+	return cache.get(key)?.state ?? loaded;
 }
 
-export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
-	const state = read(dataDir);
+function formatBtwResponse(state: BtwPersistedState, sessionId: string): BtwStateResponse {
 	return {
 		session: state.sessions[sessionId] ?? defaultSession(),
 		window: { ...state.window },
 		windowInitialized: state.windowInitialized,
 		minimized: state.minimized,
+		...(state.docked === true ? { docked: true } : {}),
 	};
 }
 
-export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
-	const state = read(dataDir);
-	const next: BtwPersistedState = {
+function mutateBtwStateWithBase(
+	key: string,
+	base: BtwPersistedState,
+	revisionHint: string,
+	updater: (current: BtwPersistedState) => BtwPersistedState,
+): BtwPersistedState {
+	const next = updater(base);
+	cache.set(key, { revision: revisionHint, state: next });
+	void scheduleJsonUpdate<BtwPersistedState>(
+		key,
+		defaultState(),
+		(diskRaw) => updater(normalizeState(diskRaw, false)),
+		(merged) => {
+			if (cache.has(key)) {
+				cache.set(key, { revision: getFileRevision(key), state: merged });
+			}
+		},
+	);
+	return next;
+}
+
+function mutateBtwState(
+	dataDir: string,
+	updater: (current: BtwPersistedState) => BtwPersistedState,
+): BtwPersistedState {
+	const key = btwStatePath(dataDir);
+	const current = read(dataDir);
+	const currentRev = cache.get(key)?.revision ?? getFileRevision(key);
+	return mutateBtwStateWithBase(key, current, currentRev, updater);
+}
+
+function applyBtwStateInput(state: BtwPersistedState, sessionId: string, input: BtwStateResponse): BtwPersistedState {
+	const normalizedSession = normalizeSession(input.session, false);
+	return {
 		...state,
 		window: {
 			x: finiteNumber(input.window.x, state.window.x),
@@ -205,23 +281,63 @@ export function writeBtwState(dataDir: string, sessionId: string, input: BtwStat
 		},
 		windowInitialized: input.windowInitialized === true,
 		minimized: input.minimized === true,
+		docked: input.docked === true,
 		sessions: {
 			...state.sessions,
-			[sessionId]: normalizeSession(input.session, false),
+			[sessionId]: normalizedSession,
 		},
 	};
-	write(dataDir, next);
-	return readBtwState(dataDir, sessionId);
+}
+
+export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
+	return formatBtwResponse(read(dataDir), sessionId);
+}
+
+export async function readBtwStateAsync(dataDir: string, sessionId: string): Promise<BtwStateResponse> {
+	return formatBtwResponse(await readAsync(dataDir), sessionId);
+}
+
+export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
+	const next = mutateBtwState(dataDir, (state) => applyBtwStateInput(state, sessionId, input));
+	return formatBtwResponse(next, sessionId);
+}
+
+export async function writeBtwStateAsync(
+	dataDir: string,
+	sessionId: string,
+	input: BtwStateResponse,
+): Promise<BtwStateResponse> {
+	const key = btwStatePath(dataDir);
+	const current = await readAsync(dataDir);
+	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
+	const next = mutateBtwStateWithBase(key, current, currentRev, (state) => applyBtwStateInput(state, sessionId, input));
+	return formatBtwResponse(next, sessionId);
 }
 
 export function clearSessionBtw(dataDir: string, sessionId: string): void {
 	const state = read(dataDir);
 	if (!(sessionId in state.sessions)) return;
-	const sessions = { ...state.sessions };
-	delete sessions[sessionId];
-	write(dataDir, { ...state, sessions });
+	mutateBtwState(dataDir, (current) => {
+		if (!(sessionId in current.sessions)) return current;
+		const sessions = { ...current.sessions };
+		delete sessions[sessionId];
+		return { ...current, sessions };
+	});
+}
+
+export async function clearSessionBtwAsync(dataDir: string, sessionId: string): Promise<void> {
+	const key = btwStatePath(dataDir);
+	const state = await readAsync(dataDir);
+	if (!(sessionId in state.sessions)) return;
+	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
+	mutateBtwStateWithBase(key, state, currentRev, (current) => {
+		if (!(sessionId in current.sessions)) return current;
+		const sessions = { ...current.sessions };
+		delete sessions[sessionId];
+		return { ...current, sessions };
+	});
 }
 
 export function resetBtwStoreForTests(): void {
-	cache = new Map<string, BtwPersistedState>();
+	cache = new Map<string, { revision: string; state: BtwPersistedState }>();
 }

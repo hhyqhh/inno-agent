@@ -26,7 +26,7 @@ beforeEach(async () => {
 		const child = Object.assign(new EventEmitter(), { unref: vi.fn(), kill: () => { server?.close(); return true; } });
 		return child;
 	}) as unknown as typeof spawn);
-	vi.mocked(execFile).mockImplementation(((path: string, args: string[], options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+	vi.mocked(execFile).mockImplementation(((_path: string, args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
 		const output = join(args[args.indexOf("--outdir") + 1], "document.pdf");
 		void (fail ? Promise.reject(new Error("timeout")) : writeFile(output, "%PDF-1.7\n")).then(() => callback(null, "", ""), (e) => callback(e, "", ""));
 		return {};
@@ -39,7 +39,10 @@ describe("resident Office converter", () => {
 		expect(await converter.fingerprint()).toBe("26.8.1"); expect(getOfficeEngine).toHaveBeenCalledTimes(1);
 		await converter.convert(Buffer.from("a"), ".doc", join(root, "a.pdf"));
 		await converter.convert(Buffer.from("b"), ".docx", join(root, "b.pdf"));
-		expect(spawn).toHaveBeenCalledTimes(1); expect(execFile).toHaveBeenCalledTimes(2);
+		await converter.convert(Buffer.from("c"), ".pptx", join(root, "c.pdf"));
+		expect(spawn).toHaveBeenCalledTimes(1); expect(execFile).toHaveBeenCalledTimes(3);
+		expect(vi.mocked(execFile).mock.calls[0][1]).toContain("pdf:writer_pdf_Export");
+		expect(vi.mocked(execFile).mock.calls[2][1]).toContain("pdf:impress_pdf_Export");
 		expect(await readFile(join(profile, "user/registrymodifications.xcu"), "utf8")).toContain("SimSun;Songti SC");
 		if (process.platform === "darwin") {
 			const config = await readFile(fontConfig, "utf8"); expect(config).toContain("Microsoft Word.app/Contents/Resources/DFonts"); expect(config).toContain(`${root}/font-cache`);

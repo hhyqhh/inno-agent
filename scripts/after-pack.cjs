@@ -15,15 +15,18 @@ exports.default = async function afterPack(context) {
 			? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, "Contents", "Resources")
 			: join(context.appOutDir, "resources");
 
-	const unpacked = join(resourcesDir, "app.asar.unpacked", "node_modules", "node-pty");
-	const candidates = [
+	const unpackedBases = [
+		join(resourcesDir, "app.asar.unpacked", "node_modules", "node-pty"),
+		join(resourcesDir, "app.asar.unpacked", "apps", "inno-agent", "node_modules", "node-pty"),
+	];
+	const candidates = unpackedBases.flatMap((unpacked) => [
 		join(unpacked, "build", "Release", "spawn-helper"),
 		join(unpacked, "build", "Debug", "spawn-helper"),
 		join(unpacked, "prebuilds", "darwin-arm64", "spawn-helper"),
 		join(unpacked, "prebuilds", "darwin-x64", "spawn-helper"),
 		join(unpacked, "prebuilds", "linux-x64", "spawn-helper"),
 		join(unpacked, "prebuilds", "linux-arm64", "spawn-helper"),
-	];
+	]);
 
 	let fixed = 0;
 	for (const helper of candidates) {

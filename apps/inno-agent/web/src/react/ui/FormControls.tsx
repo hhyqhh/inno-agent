@@ -15,10 +15,12 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ s
 	return <input ref={ref} className={`inno-ui-input inno-ui-input--${size}${variant === "bare" ? " inno-ui-input--bare" : ""}${adornmentClasses}${className ? ` ${className}` : ""}`} {...props} />;
 });
 
-export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {}
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+	variant?: InputVariant;
+}
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea({ className = "", ...props }, ref) {
-	return <textarea ref={ref} className={`inno-ui-textarea${className ? ` ${className}` : ""}`} {...props} />;
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea({ variant = "default", className = "", ...props }, ref) {
+	return <textarea ref={ref} className={`inno-ui-textarea${variant === "bare" ? " inno-ui-textarea--bare" : ""}${className ? ` ${className}` : ""}`} {...props} />;
 });
 
 export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {}

@@ -1,0 +1,70 @@
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync } from "./config.js";
+
+describe("config multi-process persistence", () => {
+	let dir: string;
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "inno-config-test-"));
+	});
+
+	afterEach(() => {
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("preserves concurrent updates and external disk edits via updateConfigAsync", async () => {
+		const configPath = join(dir, "config.json");
+		saveConfig(configPath, {
+			defaultProvider: "",
+			defaultModel: "",
+			providers: {},
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+		});
+		const initialRevision = getConfigFileRevision(configPath);
+		expect(initialRevision).not.toBe("missing");
+
+		// Simulate an external process writing tavily.apiKey directly to disk.
+		const external = loadConfig(configPath);
+		saveConfig(configPath, { ...external, tavily: { apiKey: "tvly-external" } });
+
+		await Promise.all([
+			updateConfigAsync(configPath, async (cur) => {
+				await new Promise((r) => setTimeout(r, 15));
+				return {
+					...cur,
+					ui: { ...cur.ui, theme: "dark", closeBehavior: cur.ui?.closeBehavior ?? "ask", mathSingleDollar: cur.ui?.mathSingleDollar ?? false },
+				};
+			}),
+			updateConfigAsync(configPath, async (cur) => {
+				await new Promise((r) => setTimeout(r, 5));
+				return {
+					...cur,
+					plugins: { ...cur.plugins, wordEditor: { enabled: false } },
+				};
+			}),
+		]);
+
+		const finalConfig = loadConfig(configPath);
+		expect(finalConfig.tavily?.apiKey).toBe("tvly-external");
+		expect(finalConfig.ui?.theme).toBe("dark");
+		expect(finalConfig.plugins?.wordEditor?.enabled).toBe(false);
+		expect(getConfigFileRevision(configPath)).not.toBe(initialRevision);
+		if (process.platform !== "win32") {
+			expect(statSync(configPath).mode & 0o777).toBe(0o600);
+		}
+	});
+
+	it("reads optional server.host without requiring full config validation", () => {
+		const configPath = join(dir, "config.json");
+		expect(readConfiguredServerHost(configPath)).toBeUndefined();
+
+		writeFileSync(configPath, JSON.stringify({ server: { port: 3000, host: " 0.0.0.0 " } }));
+		expect(readConfiguredServerHost(configPath)).toBe("0.0.0.0");
+
+		writeFileSync(configPath, "{not-json");
+		expect(readConfiguredServerHost(configPath)).toBeUndefined();
+	});
+});

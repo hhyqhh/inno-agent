@@ -1,6 +1,19 @@
 export type InnoThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export interface InnoModelInfo {
+/** Display name of a thinking stop: a level, or "on" for the enabled half of an on/off model. */
+export type InnoThinkingLabel = InnoThinkingLevel | "on";
+
+/** Thinking stops a model supports, as the backend resolved them. */
+export interface InnoThinkingSupport {
+	/** Supported levels, lowest first. Empty when the model does not reason. */
+	thinkingLevels?: InnoThinkingLevel[];
+	/** Stops whose display name differs from the level itself. */
+	thinkingLabels?: Partial<Record<InnoThinkingLevel, InnoThinkingLabel>>;
+	/** Level conversation turns use; unset falls back to `thinkingLevel`. */
+	chatThinkingLevel?: InnoThinkingLevel;
+}
+
+export interface InnoModelInfo extends InnoThinkingSupport {
 	id: string;
 	name: string;
 	provider: string;
@@ -12,7 +25,7 @@ export interface InnoModelInfo {
 	baseUrl?: string;
 }
 
-export interface InnoProviderModel {
+export interface InnoProviderModel extends InnoThinkingSupport {
 	id: string;
 	name: string;
 	reasoning: boolean;
@@ -34,6 +47,7 @@ export interface InnoProviderSettings {
 
 export interface UpsertProviderRequest {
 	providerId: string;
+	previousProviderId?: string;
 	baseUrl: string;
 	apiKey: string;
 	api: string;
@@ -75,7 +89,34 @@ export interface ChannelsSettingsPayload {
 	};
 }
 
+export type AppUpdateStatus =
+	| "idle"
+	| "checking"
+	| "available"
+	| "not-available"
+	| "downloading"
+	| "downloaded"
+	| "error"
+	| "skipped";
+
+export interface AppUpdateState {
+	status: AppUpdateStatus;
+	currentVersion: string;
+	latestVersion: string | null;
+	releaseUrl: string;
+	releaseNotes?: string | null;
+	progress?: number | null;
+	error?: string | null;
+	canAutoInstall?: boolean;
+	isDev?: boolean;
+	hasUpdate?: boolean;
+	skipped?: boolean;
+}
+
 export type WindowCloseBehavior = "ask" | "hide" | "quit";
+export type NarrowWindowPanelMode = "expand" | "direct";
+export type UiScale = "comfortable" | "compact";
+export type TaskProcessDisplay = "summary" | "expanded";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
 
@@ -129,6 +170,8 @@ export interface InnoSettings {
 	defaultModel: string;
 	configuredModels?: InnoModelInfo[];
 	availableModels?: InnoModelInfo[];
+	/** Level the running session is at, for display before the user picks one. */
+	activeThinkingLevel?: InnoThinkingLevel;
 	providers: Record<string, InnoProviderSettings>;
 	server?: { port: number };
 	feishu?: { appId: string; appSecret: string }; // appSecret masked
@@ -165,6 +208,10 @@ export interface InnoSettings {
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
 		codemode?: { enabled?: boolean };
+		officeEngine?: { enabled?: boolean; path?: string };
+		wordEditor?: { enabled?: boolean };
+		xlsxEditor?: { enabled?: boolean };
+		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
 		literatureReview?: { enabled?: boolean };
 	};
@@ -180,7 +227,21 @@ export interface InnoSettings {
 	literatureReview?: LiteratureReviewSettings;
 	smartInput?: SmartInputSettings;
 	mcp?: { enabled: boolean };
-	ui?: { theme: string; closeBehavior: WindowCloseBehavior; mathSingleDollar: boolean };
+	ui?: {
+		theme: string;
+		closeBehavior: WindowCloseBehavior;
+		mathSingleDollar: boolean;
+		narrowWindowPanelMode?: NarrowWindowPanelMode;
+		uiScale?: UiScale;
+		taskProcessDisplay?: TaskProcessDisplay;
+		skipUpdateCheck?: boolean;
+		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
+		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;
+		sidebarState?: {
+			collapsedGroups?: string[];
+			collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
+		};
+	};
 }
 
 /* ---------- Web research (pi-web-access: web_research / source_check / fetch_content) ---------- */

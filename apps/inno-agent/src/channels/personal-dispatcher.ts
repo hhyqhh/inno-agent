@@ -5,9 +5,10 @@ import type { IncomingMessage } from "./types.js";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { DedupeStore } from "./dedupe-store.js";
 import { ChannelRunLog, generateRunId } from "./run-log.js";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { logger } from "../logger.js";
+import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
 const MAX_TEXT_LENGTH = 20_000;
@@ -48,6 +49,9 @@ export class PersonalChannelDispatcher {
 	private opts: PersonalChannelDispatcherOptions;
 	private chatSessionMap: ChatSessionMap;
 	private chatSessionMapPath: string;
+	/** Coalesce concurrent first-time session creations for the same chatKey. */
+	private pendingSessionCreates = new Map<string, Promise<string>>();
+	private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(opts: PersonalChannelDispatcherOptions) {
 		this.opts = opts;
@@ -56,7 +60,15 @@ export class PersonalChannelDispatcher {
 		this.chatSessionMapPath = join(opts.channelsDataDir, "chat-sessions.json");
 		this.chatSessionMap = this.loadChatSessionMap();
 
-		setInterval(() => this.dedupeStore.cleanup(), 60 * 60 * 1000);
+		this.cleanupTimer = setInterval(() => this.dedupeStore.cleanup(), 60 * 60 * 1000);
+		this.cleanupTimer.unref();
+	}
+
+	stop(): void {
+		if (this.cleanupTimer) {
+			clearInterval(this.cleanupTimer);
+			this.cleanupTimer = null;
+		}
 	}
 
 	async handle(channel: ChatChannel, msg: IncomingMessage): Promise<void> {
@@ -83,8 +95,7 @@ export class PersonalChannelDispatcher {
 				this.opts.recordSessionChannel(msg.channel, newSessionId);
 				// Bind this chatId to the new session
 				if (chatKey) {
-					this.chatSessionMap[chatKey] = newSessionId;
-					this.saveChatSessionMap();
+					this.setChatSession(chatKey, newSessionId);
 					logger.info({ chatKey, newSessionId }, "dispatcher bound chat to session");
 				}
 				await channel.reply(msg, `已新建会话：${newSessionId}\n后续消息将在新会话中继续。`);
@@ -127,17 +138,14 @@ export class PersonalChannelDispatcher {
 
 		// If this chatKey has no session binding yet, create a dedicated session
 		// so channel messages never piggy-back on the current web/global session.
+		// Coalesce concurrent arrivals for the same chatKey so two simultaneous
+		// messages do not create duplicate orphan sessions.
 		if (!targetSessionPath && chatKey) {
 			try {
-				const newSessionId = await this.opts.createNewSession();
-				this.opts.onSessionCreated?.(newSessionId, msg.channel);
-				this.chatSessionMap[chatKey] = newSessionId;
-				this.saveChatSessionMap();
-				this.opts.recordSessionChannel(msg.channel, newSessionId);
+				const newSessionId = await this.getOrCreateChatSession(chatKey, msg.channel);
 				// Build path directly — don't use resolveSessionPath which checks
 				// existsSync (PI SDK creates session files lazily).
 				targetSessionPath = resolve(join(this.opts.sessionDir, newSessionId));
-				logger.info({ chatKey, newSessionId }, "dispatcher auto-created session");
 			} catch (err) {
 				logger.error({ err }, "dispatcher failed to auto-create session");
 				// Fall through to global session as last resort
@@ -177,7 +185,12 @@ export class PersonalChannelDispatcher {
 				await this.safeReply(channel, msg, output);
 			}
 
-			const sessionId = this.opts.getCurrentSessionId();
+			// Attribute the channel tag and topic generation to the session that
+			// actually ran this turn — never read the mutable global active session,
+			// which a concurrent Web switch/detach may have changed while awaiting.
+			const sessionId = targetSessionPath
+				? basename(targetSessionPath)
+				: this.opts.getCurrentSessionId();
 			this.opts.recordSessionChannel(msg.channel, sessionId);
 			this.opts.maybeAutoGenerateTopic?.(sessionId);
 
@@ -229,31 +242,61 @@ export class PersonalChannelDispatcher {
 		const sessionPath = resolve(join(this.opts.sessionDir, targetSessionId));
 		if (!existsSync(sessionPath)) {
 			// Session was deleted — remove stale mapping
-			delete this.chatSessionMap[chatKey];
-			this.saveChatSessionMap();
+			this.deleteChatSession(chatKey);
 			return null;
 		}
 		return sessionPath;
 	}
 
-	private loadChatSessionMap(): ChatSessionMap {
-		try {
-			if (existsSync(this.chatSessionMapPath)) {
-				return JSON.parse(readFileSync(this.chatSessionMapPath, "utf-8")) as ChatSessionMap;
+	private getOrCreateChatSession(chatKey: string, channel: string): Promise<string> {
+		const existing = this.pendingSessionCreates.get(chatKey);
+		if (existing) return existing;
+		const createPromise = (async () => {
+			const newSessionId = await this.opts.createNewSession();
+			this.opts.onSessionCreated?.(newSessionId, channel);
+			this.setChatSession(chatKey, newSessionId);
+			this.opts.recordSessionChannel(channel, newSessionId);
+			logger.info({ chatKey, newSessionId }, "dispatcher auto-created session");
+			return newSessionId;
+		})().finally(() => {
+			if (this.pendingSessionCreates.get(chatKey) === createPromise) {
+				this.pendingSessionCreates.delete(chatKey);
 			}
-		} catch (err) {
-			logger.warn({ err }, "failed to load chat-sessions.json, starting fresh");
-			// ignore corrupt file
-		}
-		return {};
+		});
+		this.pendingSessionCreates.set(chatKey, createPromise);
+		return createPromise;
 	}
 
-	private saveChatSessionMap(): void {
-		try {
-			writeFileSync(this.chatSessionMapPath, JSON.stringify(this.chatSessionMap, null, 2), "utf-8");
-		} catch (err) {
-			logger.warn({ err }, "dispatcher failed to save chat-sessions.json");
-		}
+	private loadChatSessionMap(): ChatSessionMap {
+		return readJson<ChatSessionMap>(this.chatSessionMapPath, {});
+	}
+
+	private setChatSession(chatKey: string, sessionId: string): void {
+		this.chatSessionMap = { ...this.chatSessionMap, [chatKey]: sessionId };
+		void scheduleJsonUpdate<ChatSessionMap>(
+			this.chatSessionMapPath,
+			{},
+			(disk) => ({ ...disk, [chatKey]: sessionId }),
+			(merged) => { this.chatSessionMap = merged; },
+		);
+	}
+
+	private deleteChatSession(chatKey: string): void {
+		if (!(chatKey in this.chatSessionMap)) return;
+		const next = { ...this.chatSessionMap };
+		delete next[chatKey];
+		this.chatSessionMap = next;
+		void scheduleJsonUpdate<ChatSessionMap>(
+			this.chatSessionMapPath,
+			{},
+			(disk) => {
+				if (!(chatKey in disk)) return disk;
+				const updated = { ...disk };
+				delete updated[chatKey];
+				return updated;
+			},
+			(merged) => { this.chatSessionMap = merged; },
+		);
 	}
 
 	private async safeReply(channel: ChatChannel, msg: IncomingMessage, text: string): Promise<void> {

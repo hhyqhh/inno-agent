@@ -1,5 +1,5 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { access, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
@@ -7,8 +7,8 @@ import { readManifest, removeWikiPathFromManifest } from "../../memory/l2/manife
 import { buildWikiGraph } from "../../memory/l2/wiki-graph.js";
 import { parseFrontmatter, rebuildIndex } from "../../memory/l2/wiki-maintainer.js";
 import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
-import { ensureDir, readJsonl, readText, writeText } from "../../storage/file-store.js";
-import { safeJoinReal } from "../file-helpers.js";
+import { readJsonlAsync, readTextAsync, writeTextAsync } from "../../storage/file-store.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { json, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpers.js";
 import { listWikiPagePaths } from "../../memory/l2/wiki-page-files.js";
 
@@ -59,6 +59,15 @@ function uploadExtension(fileName: string, mimeType: string): string {
  * split — behavior unchanged. (The L2 upload route previously sat ~170 lines
  * below the wiki routes; exact-path matching makes the reordering inert.)
  */
+async function fileExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await access(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function handleWikiRoutes(
 	req: HttpReq,
 	res: ServerResponse,
@@ -75,8 +84,8 @@ export async function handleWikiRoutes(
 			const pages: unknown[] = [];
 			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
 				const fullPath = join(l2DataDir, wikiPath);
-				if (existsSync(fullPath)) {
-					const content = readText(fullPath);
+				if (await fileExistsAsync(fullPath)) {
+					const content = await readTextAsync(fullPath);
 					const { frontmatter, body } = parseFrontmatter(content);
 					pages.push({
 						path: wikiPath,
@@ -101,16 +110,16 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path parameter" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;
 		}
-		if (!existsSync(fullPath)) {
+		if (!(await fileExistsAsync(fullPath))) {
 			json(res, 404, { error: "Wiki page not found" });
 			return true;
 		}
-		const content = readText(fullPath);
+		const content = await readTextAsync(fullPath);
 		json(res, 200, { path, content });
 		return true;
 	}
@@ -123,12 +132,12 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path or content" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;
 		}
-		writeText(fullPath, content);
+		await writeTextAsync(fullPath, content);
 		await getL2Memory(l2DataDir).indexPageByPath(path);
 		try {
 			rebuildIndex(l2DataDir, readManifest(l2DataDir));
@@ -146,17 +155,17 @@ export async function handleWikiRoutes(
 			json(res, 400, { error: "Missing path parameter" });
 			return true;
 		}
-		const fullPath = safeJoinReal(l2DataDir, path);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, path);
 		if (!fullPath) {
 			json(res, 400, { error: "Invalid wiki path" });
 			return true;
 		}
-		if (!existsSync(fullPath)) {
+		if (!(await fileExistsAsync(fullPath))) {
 			json(res, 404, { error: "Wiki page not found" });
 			return true;
 		}
 		try {
-			rmSync(fullPath);
+			await rm(fullPath);
 			removeWikiPathFromManifest(l2DataDir, path);
 			await getL2Memory(l2DataDir).removePage(path);
 			try {
@@ -174,7 +183,7 @@ export async function handleWikiRoutes(
 
 	if (method === "GET" && url === "/api/wiki/reviews") {
 		try {
-			const reviews = readJsonl<WikiIngestReview>(join(l2DataDir, "reviews.jsonl"))
+			const reviews = (await readJsonlAsync<WikiIngestReview>(join(l2DataDir, "reviews.jsonl")))
 				.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
 			json(res, 200, reviews);
 		} catch (err) {
@@ -201,9 +210,12 @@ export async function handleWikiRoutes(
 			let pageCount = 0;
 			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
 				const fullPath = join(l2DataDir, wikiPath);
-				if (existsSync(fullPath)) {
-					totalSize += statSync(fullPath).size;
+				try {
+					const info = await stat(fullPath);
+					totalSize += info.size;
 					pageCount++;
+				} catch {
+					// file vanished between listing and stat
 				}
 			}
 			json(res, 200, { pageCount, totalSize, entryCount: entries.length });
@@ -226,7 +238,7 @@ export async function handleWikiRoutes(
 		}
 
 		const dir = join(l2DataDir, "raw", "uploads");
-		ensureDir(dir);
+		await mkdir(dir, { recursive: true });
 		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 		const safeName = sanitizeUploadName(fileName);
 		const ext = uploadExtension(safeName, mimeType);
@@ -234,7 +246,7 @@ export async function handleWikiRoutes(
 		const outputName = `${timestamp}-${base}${ext}`;
 		const outputPath = join(dir, outputName);
 		const data = Buffer.from(dataBase64, "base64");
-		writeFileSync(outputPath, data);
+		await writeFile(outputPath, data);
 		const rawPath = join("raw", "uploads", outputName);
 		json(res, 201, {
 			fileName,

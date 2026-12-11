@@ -1,10 +1,10 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { probeProviderModels } from "../../agent/model-probe.js";
+import { getAgentExecutor } from "../../agent/executor.js";
 import {
 	applyChatThinkingLevel,
 	getSessionIfInitialized,
-	refreshConfiguredProviders,
 	switchModel,
 } from "../../agent/pi-runner.js";
 import {
@@ -189,7 +189,10 @@ export async function handleSettingsProviderRoutes(
 		}
 		applyProviderProxyBypass(updatedConfig);
 		const session = getSessionIfInitialized();
-		if (session) await refreshConfiguredProviders(updatedConfig);
+		const executor = getAgentExecutor();
+		if (session || executor.mode === "worker-pool") {
+			await executor.refreshConfiguredProviders(updatedConfig);
+		}
 		const active = session?.model;
 		const matchedPrev = payload.previousProviderId && active?.provider === payload.previousProviderId;
 		const editingActive = (active?.provider === payload.providerId || matchedPrev) && payload.provider.models.some(m => m.id === active!.id);
@@ -253,7 +256,10 @@ export async function handleSettingsProviderRoutes(
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => deleteModel(current, providerId, modelId));
-			if (getSessionIfInitialized()) await refreshConfiguredProviders(updatedConfig);
+			const executor = getAgentExecutor();
+			if (getSessionIfInitialized() || executor.mode === "worker-pool") {
+				await executor.refreshConfiguredProviders(updatedConfig);
+			}
 		} catch (err) {
 			logger.error({ err, providerId, modelId }, "failed to delete model");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -272,7 +278,10 @@ export async function handleSettingsProviderRoutes(
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => deleteProvider(current, providerId));
-			if (getSessionIfInitialized()) await refreshConfiguredProviders(updatedConfig);
+			const executor = getAgentExecutor();
+			if (getSessionIfInitialized() || executor.mode === "worker-pool") {
+				await executor.refreshConfiguredProviders(updatedConfig);
+			}
 		} catch (err) {
 			logger.error({ err, providerId }, "failed to delete provider");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });

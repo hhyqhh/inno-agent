@@ -38,7 +38,8 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 		{ id: "kimi-k3", name: "Kimi K3", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 	],
 	minimax: [
-		{ id: "MiniMax-M3", name: "MiniMax-M3", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "MiniMax-M4", name: "MiniMax-M4", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "MiniMax-M3", name: "MiniMax-M3", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "MiniMax-M3.1-Flash", name: "MiniMax-M3.1-Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 	],
 	xiaomimimo: [

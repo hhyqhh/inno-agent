@@ -28,7 +28,8 @@ describe("model thinking catalog: effective levels per vendor", () => {
 		["kimi-k3.1-pro", "low>low high>high xhigh>max"],
 		["kimi-k3.1-pro-highspeed", "low>low high>high xhigh>max"],
 		["kimi-k3", "low>low high>high xhigh>max"],
-		// MiniMax: M3.1-Flash has five real depths and cannot be disabled; M3 is on/off.
+		// MiniMax: M4 and M3.1-Flash have five real depths and cannot be disabled; M3 is on/off.
+		["MiniMax-M4", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["MiniMax-M3.1-Flash", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["MiniMax-M3", "off>off high>high"],
 		// MiMo V2.6 is a plain switch.
@@ -127,6 +128,12 @@ describe("model thinking catalog: request shapes", () => {
 		expect(resolveThinkingSpec("glm-5.3", openai("https://open.bigmodel.cn/api/paas/v4"))?.wire).toBe("zai");
 		expect(resolveThinkingSpec("qwen3.7-plus", openai("https://dashscope.aliyuncs.com/compatible-mode/v1"))?.wire).toBe("qwen");
 		expect(resolveThinkingSpec("qwen4-max")?.wire).toBe("qwen-effort");
+		expect(resolveThinkingSpec("MiniMax-M4")?.wire).toBe("minimax-adaptive");
+		expect(resolveThinkingSpec("MiniMax-M4", { api: "anthropic-messages", baseUrl: "https://api.minimaxi.com/anthropic" })).toMatchObject({
+			wire: "anthropic",
+			forceAdaptiveThinking: true,
+			levels: ["low", "medium", "high", "xhigh", "max"],
+		});
 		expect(resolveThinkingSpec("MiniMax-M3.1-Flash")?.wire).toBe("minimax-adaptive");
 		expect(resolveThinkingSpec("MiniMax-M3")?.wire).toBe("minimax-toggle");
 		expect(resolveThinkingSpec("mimo-v2.6-flash")?.wire).toBe("thinking-toggle");

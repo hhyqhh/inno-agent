@@ -4,8 +4,9 @@ import { inferModelMetadata } from "./model-metadata.js";
 import { PROVIDER_PRESETS } from "./provider-presets.js";
 
 describe("model catalog", () => {
-	it("covers every non-custom provider preset with valid, unique entries", () => {
-		for (const preset of PROVIDER_PRESETS.filter((p) => p.id !== "custom")) {
+	it("covers every non-custom, non-gateway provider preset with valid, unique entries", () => {
+		// Multi-vendor gateway presets (preferModelIcon) rely on /v1/models probing + cross-vendor catalog lookup.
+		for (const preset of PROVIDER_PRESETS.filter((p) => p.id !== "custom" && !p.preferModelIcon)) {
 			const models = catalogForProvider(preset.id);
 			expect(models.length, preset.id).toBeGreaterThan(0);
 			expect(models.some((m) => m.recommended), `${preset.id} recommended`).toBe(true);
@@ -33,6 +34,7 @@ describe("model catalog", () => {
 	});
 
 	it("prefills the domestic providers from their own model pages", () => {
+		expect(findCatalogModel("MiniMax-M4", "minimax")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true });
 		expect(findCatalogModel("glm-5.3-flash", "bigmodel")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, supportsImages: true });
 		// GLM-5.4 is Coding Plan only so far, and StepFun's step-3 is retired.
 		expect(findCatalogModel("glm-5.4", "bigmodel")).toBeUndefined();

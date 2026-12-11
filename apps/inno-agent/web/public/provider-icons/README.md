@@ -40,6 +40,7 @@ models use the Wenxin mark.
 | `sensenova.svg` | 商汤日日新 | `SenseNova` | Color |
 | `ling.svg` | 蚂蚁百灵 | `Ling` | Color |
 | `longcat.svg` / `longcat-dark.svg` | 美团 LongCat | `LongCat` | Color + Mono |
+| `iaie.svg` | litellm.innospark.cn | iAIE mark (without "Shanghai"), redrawn | Tile |
 
 ## Model marks
 
@@ -54,6 +55,7 @@ models use the Wenxin mark.
 | `doubao.svg` | Doubao | `Doubao` | Color |
 | `hunyuan.svg` | Hunyuan (`hunyuan-*`, `hy3`, `hy4`) | `Hunyuan` | Color |
 | `wenxin.svg` | ERNIE | `Wenxin` | Color |
+| `innospark.svg` | InnoSpark | InnoSpark flame mark (without wordmark), redrawn | Color |
 | `deepseek.svg`, `kimi*.svg`, `minimax.svg`, `xiaomimimo*.svg`, `zhipu*.svg`, `stepfun*.svg`, `sensenova.svg`, `ling.svg`, `longcat*.svg` | the same lines as above | same files | |
 
 - **Dark-theme twins**: LobeHub draws Mono marks, and the main shape of the

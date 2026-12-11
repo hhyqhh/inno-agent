@@ -20,6 +20,24 @@ describe("ModelProviderIcon", () => {
 		expect(icons()).toEqual(["/provider-icons/tencentcloud.svg"]);
 	});
 
+	it("prefers model marks on gateway presets and falls back to the gateway icon", () => {
+		render(<ModelProviderIcon provider="litellm.innospark.cn" modelId="innospark-pro" />);
+		expect(icons()).toEqual(["/provider-icons/innospark.svg"]);
+		cleanup();
+
+		render(<ModelProviderIcon provider="litellm.innospark.cn" modelId="claude-opus-5-5" />);
+		expect(icons()).toEqual(["/provider-icons/claude.svg"]);
+		cleanup();
+
+		render(<ModelProviderIcon provider="litellm.innospark.cn" modelId="custom-unrecognized" />);
+		expect(icons()).toEqual(["/provider-icons/iaie.svg"]);
+		cleanup();
+
+		// Custom providerId (e.g. "ecnu") pointing at litellm.innospark.cn resolves the same gateway preset via baseUrl.
+		render(<ModelProviderIcon provider="ecnu" baseUrl="https://litellm.innospark.cn/v1" modelId="custom-unrecognized" />);
+		expect(icons()).toEqual(["/provider-icons/iaie.svg"]);
+	});
+
 	it.each([
 		["claude-opus-5-5", "/provider-icons/claude.svg", null],
 		["gpt-6.2-astra", "/provider-icons/openai.svg", "/provider-icons/openai-dark.svg"],
@@ -36,6 +54,7 @@ describe("ModelProviderIcon", () => {
 		["sensenova-6.8-flash", "/provider-icons/sensenova.svg", null],
 		["Ling-3.2-flash", "/provider-icons/ling.svg", null],
 		["LongCat-2.5", "/provider-icons/longcat.svg", "/provider-icons/longcat-dark.svg"],
+		["innospark-v1", "/provider-icons/innospark.svg", null],
 	])("shows the model mark behind %s on a provider without an icon", (modelId, src, darkSrc) => {
 		render(<ModelProviderIcon provider="my-endpoint" modelId={modelId} />);
 		// Marks that follow the text color ship a dark-theme twin; colored marks are a single file.

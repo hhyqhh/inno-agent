@@ -136,8 +136,8 @@ const RULES: readonly CatalogRule[] = [
 	{ vendor: "kimi", wire: "reasoning-effort", match: /^kimi-k3(\.1-pro(-highspeed)?)?$/, exceptHost: AGGREGATOR, spec: MAX_TOPPED() },
 	{ vendor: "kimi", wire: "thinking-toggle", match: /^kimi-k2\.6$/, spec: spec(["off", "high"], {}, ENABLED) },
 
-	// ---- MiniMax: M3.1-Flash requires adaptive thinking; M3 is on/off only ----
-	{ vendor: "minimax", wire: "minimax-adaptive", match: /^minimax-m3\.1-flash$/, spec: spec(["low", "medium", "high", "xhigh", "max"]) },
+	// ---- MiniMax: M4 / M3.1-Flash require adaptive thinking; M3 is on/off only ----
+	{ vendor: "minimax", wire: "minimax-adaptive", adaptiveOnly: true, match: /^minimax-(m4|m3\.1-flash)$/, spec: spec(["low", "medium", "high", "xhigh", "max"]) },
 	{ vendor: "minimax", wire: "minimax-toggle", match: /^minimax-m3$/, spec: spec(["off", "high"], {}, ENABLED) },
 
 	// ---- Xiaomi MiMo V2.6: thinking.type enabled/disabled only ----
@@ -280,7 +280,7 @@ export function resolveThinkingSpec(modelId: string, target: ThinkingCatalogTarg
 	const base = { levels: rule.spec.levels, map: rule.spec.map, labels: rule.spec.labels };
 	const api = target.api?.trim() || "openai-completions";
 	if (api === "anthropic-messages") {
-		if (rule.vendor !== "anthropic") return undefined;
+		if (rule.vendor !== "anthropic" && !(rule.vendor === "minimax" && rule.adaptiveOnly)) return undefined;
 		// The SDK sends an unmapped level as "high", so every stop is spelled out.
 		return { ...base, map: explicitMap(rule.spec), wire: "anthropic", forceAdaptiveThinking: rule.adaptiveOnly ?? false };
 	}

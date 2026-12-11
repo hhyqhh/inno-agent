@@ -34,6 +34,7 @@ describe("toSdkModel", () => {
 			off: { thinking: { type: "disabled" } },
 			high: { thinking: { type: "adaptive" } },
 		});
+		expect(toSdkModel({ ...base, id: "MiniMax-M4" }, { baseUrl: "https://api.minimaxi.com/v1" }).samplingParams).toEqual({ thinking: { type: "adaptive" } });
 		expect(toSdkModel({ ...base, id: "MiniMax-M3.1-Flash" }, { baseUrl: "https://api.minimax.cn/v1" }).samplingParams).toEqual({ thinking: { type: "adaptive" } });
 	});
 
@@ -76,6 +77,9 @@ describe("thinking levels on the wire", () => {
 		const minimax = sdk({ ...base, id: "MiniMax-M3" }, "https://api.minimax.cn/v1");
 		expect(await requestBody(minimax, "off")).toMatchObject({ thinking: { type: "disabled" } });
 		expect(await requestBody(minimax, "high")).toMatchObject({ thinking: { type: "adaptive" } });
+		const minimaxM4 = sdk({ ...base, id: "MiniMax-M4" }, "https://api.minimaxi.com/v1");
+		expect(await requestBody(minimaxM4, "high")).toMatchObject({ thinking: { type: "adaptive" }, reasoning_effort: "high" });
+		expect(await requestBody(minimaxM4, "off", true)).toMatchObject({ thinking: { type: "adaptive" }, reasoning_effort: "low" });
 		const mimo = sdk({ ...base, id: "mimo-v2.6-pro" }, "https://api.xiaomimimo.com/v1");
 		expect(await requestBody(mimo, "off")).toMatchObject({ thinking: { type: "disabled" } });
 		expect(await requestBody(mimo, "high")).toMatchObject({ thinking: { type: "enabled" } });

@@ -38,6 +38,9 @@ export interface SessionMessageSummary {
 	}>;
 	/** Normalized PI stream records restored from the UI-only trace sidecar. */
 	traceEvents?: SessionTraceEvent[];
+	/** Message count before this turn started; lets the UI deterministically fold
+	 *  intermediate assistant/user records created by mid-turn `steer` calls. */
+	traceBaselineIndex?: number;
 	traceStartedAt?: string;
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledSessionQuestion[];

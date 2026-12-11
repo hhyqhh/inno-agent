@@ -7,7 +7,7 @@ import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from ".
 import { Button, Checkbox, Collapsible, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
 import { SettingsFieldTile } from "./primitives.js";
 import { formatTokens } from "./shared.js";
-import { PROVIDER_PRESETS, findPreset, type ProviderPreset } from "./provider-presets.js";
+import { PROVIDER_PRESETS, findPreset, presetDisplayName, type ProviderPreset } from "./provider-presets.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { vendorIconForModel } from "./vendor-icons.js";
 import { catalogForProvider, type CatalogModel } from "./model-catalog.js";
@@ -20,8 +20,8 @@ const API_OPTIONS = [
 ] as const;
 
 /** Brand icon for a provider, with a clean plus tile for custom endpoints or a colored glyph fallback. */
-export function ProviderIcon({ providerId, size = 28 }: { providerId: string; size?: number }) {
-	const preset = findPreset(providerId);
+export function ProviderIcon({ providerId, baseUrl, size = 28 }: { providerId: string; baseUrl?: string; size?: number }) {
+	const preset = findPreset(providerId, baseUrl);
 	if (providerId === "custom" || preset?.id === "custom") {
 		return (
 			<span
@@ -95,13 +95,13 @@ function AddModelDialog({
 	editProviderId?: string;
 	onClose: () => void;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const isEditMode = Boolean(editProviderId && providers[editProviderId]);
 	const initialProvider = editProviderId ? providers[editProviderId] : undefined;
 	const initialPreset = useMemo<ProviderPreset | null>(() => {
 		if (!isEditMode || !editProviderId) return null;
-		return findPreset(editProviderId) ?? PROVIDER_PRESETS.find((p) => p.id === "custom") ?? null;
-	}, [isEditMode, editProviderId]);
+		return findPreset(editProviderId, initialProvider?.baseUrl) ?? PROVIDER_PRESETS.find((p) => p.id === "custom") ?? null;
+	}, [isEditMode, editProviderId, initialProvider?.baseUrl]);
 	const [preset, setPreset] = useState<ProviderPreset | null>(initialPreset);
 	const [conn, setConn] = useState<ConnectionForm | null>(() => {
 		if (!isEditMode || !editProviderId || !initialProvider) return null;
@@ -346,7 +346,7 @@ function AddModelDialog({
 
 	const pickList = PROVIDER_PRESETS.filter((p) => {
 		const q = pickQuery.trim().toLowerCase();
-		return !q || p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q) || p.id.includes(q);
+		return !q || p.name.toLowerCase().includes(q) || (p.nameEn?.toLowerCase().includes(q) ?? false) || p.description.toLowerCase().includes(q) || p.id.includes(q);
 	});
 	const isCustom = preset?.id === "custom";
 
@@ -374,12 +374,12 @@ function AddModelDialog({
 							{isEditMode
 								? t("settings.editProvider", "编辑提供方")
 								: preset
-									? preset.name
+									? presetDisplayName(preset, i18n.language)
 									: t("settings.wizard.title", "添加模型")}
 						</h2>
 						<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
 							{isEditMode
-								? (isCustom ? (conn?.baseUrl || editProviderId) : preset?.name)
+								? (isCustom ? (conn?.baseUrl || editProviderId) : (preset ? presetDisplayName(preset, i18n.language) : undefined))
 								: preset
 									? (isCustom ? t("settings.wizard.customHint", "接入任意 OpenAI / Anthropic 兼容端点") : preset.description)
 									: t("settings.wizard.pickHint", "选择提供方，已知模型的上下文等参数会自动预置")}
@@ -446,7 +446,7 @@ function AddModelDialog({
 											<ProviderIcon providerId={p.id} size={24} />
 										</span>
 										<span className="min-w-0 flex-1">
-											<span className="block truncate text-sm font-semibold text-[var(--inno-text)]">{p.name}</span>
+											<span className="block truncate text-sm font-semibold text-[var(--inno-text)]">{presetDisplayName(p, i18n.language)}</span>
 											<span className="mt-0.5 block truncate text-xs text-[var(--inno-text-subtle)]">{p.description}</span>
 										</span>
 										<span className="flex shrink-0 flex-col items-end justify-center gap-1 text-right text-xs">

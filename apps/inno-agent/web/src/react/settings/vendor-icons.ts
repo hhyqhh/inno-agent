@@ -44,6 +44,7 @@ export const PROVIDER_ICONS: Record<string, VendorIcon> = {
 	sensenova: icon("sensenova"),
 	bailing: icon("ling"),
 	longcat: icon("longcat"),
+	"litellm.innospark.cn": icon("iaie"),
 };
 
 /** Marks of model lines, shown when the provider has no brand of its own. */
@@ -65,6 +66,7 @@ export const MODEL_ICONS: Record<string, VendorIcon> = {
 	sensenova: icon("sensenova"),
 	ling: icon("ling"),
 	longcat: icon("longcat"),
+	innospark: icon("innospark"),
 };
 
 type ModelIcon = keyof typeof MODEL_ICONS;
@@ -90,6 +92,7 @@ const MODEL_ICONS_BY_ID: ReadonlyArray<readonly [ModelIcon, RegExp]> = [
 	["sensenova", /^sensenova(?![a-z])/],
 	["ling", /^ling(?![a-z0-9])/],
 	["longcat", /^longcat(?![a-z])/],
+	["innospark", /^innospark(?![a-z])/],
 ];
 
 /** The model-line mark for a model id, or undefined when the id matches no known model line. */

@@ -11,6 +11,8 @@ export interface ProviderPreset {
 	id: string;
 	/** Display name */
 	name: string;
+	/** Optional English display name used when the UI language is non-Chinese. */
+	nameEn?: string;
 	/** One-line description shown on the picker card */
 	description: string;
 	/** Brand color used for the icon tile */
@@ -19,6 +21,8 @@ export interface ProviderPreset {
 	iconSrc?: string;
 	/** Dark-theme twin of `iconSrc`, for marks that follow the text color. */
 	iconDarkSrc?: string;
+	/** Gateway presets show their own icon on the provider header/wizard card while letting models show their own brand mark. */
+	preferModelIcon?: boolean;
 	/** Short glyph rendered inside the icon tile (letter mark) */
 	glyph: string;
 	/** Pre-filled API base URL (OpenAI-compatible unless api says otherwise) */
@@ -62,7 +66,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "minimax",
 		name: "MiniMax",
-		description: "MiniMax-M3 系列",
+		description: "MiniMax-M4 / M3 系列",
 		brandColor: "#FF6B6B",
 		iconSrc: PROVIDER_ICONS.minimax.src,
 		iconDarkSrc: PROVIDER_ICONS.minimax.darkSrc,
@@ -204,6 +208,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 		docsUrl: "https://longcat.chat/platform/docs/",
 	},
 	{
+		id: "litellm.innospark.cn",
+		name: "上海智能教育研究院",
+		nameEn: "Shanghai Institute of AI for Education",
+		description: "iAIE · litellm.innospark.cn",
+		brandColor: "#294CA3",
+		iconSrc: PROVIDER_ICONS["litellm.innospark.cn"].src,
+		iconDarkSrc: PROVIDER_ICONS["litellm.innospark.cn"].darkSrc,
+		preferModelIcon: true,
+		glyph: "iA",
+		baseUrl: "https://litellm.innospark.cn/v1",
+		api: "openai-completions",
+		consoleUrl: "https://litellm.innospark.cn",
+		docsUrl: "",
+	},
+	{
 		id: "custom",
 		name: "自定义",
 		description: "任意 OpenAI / Anthropic 兼容端点",
@@ -216,8 +235,26 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	},
 ];
 
-/** Look up a preset by provider id (used to brand existing providers). */
-export function findPreset(providerId: string): ProviderPreset | undefined {
+/** Localized display name for a provider preset. */
+export function presetDisplayName(preset: ProviderPreset, language: string): string {
+	return !language.toLowerCase().startsWith("zh") && preset.nameEn ? preset.nameEn : preset.name;
+}
+
+function hostnameOf(url: string | undefined): string | undefined {
+	if (!url) return undefined;
+	try {
+		return new URL(url).hostname.toLowerCase();
+	} catch {
+		return undefined;
+	}
+}
+
+/** Look up a preset by provider id or baseUrl hostname (used to brand existing providers). */
+export function findPreset(providerId: string, baseUrl?: string): ProviderPreset | undefined {
 	const lower = providerId.toLowerCase();
-	return PROVIDER_PRESETS.find((p) => p.id !== "custom" && (p.id === lower || lower.includes(p.id)));
+	const byId = PROVIDER_PRESETS.find((p) => p.id !== "custom" && (p.id === lower || lower.includes(p.id)));
+	if (byId) return byId;
+	const host = hostnameOf(baseUrl);
+	if (!host) return undefined;
+	return PROVIDER_PRESETS.find((p) => p.id !== "custom" && hostnameOf(p.baseUrl) === host);
 }

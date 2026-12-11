@@ -38,8 +38,11 @@
 - 高频窗口/分栏几何尺寸(如 `--inno-workspace-width`、`--inno-chat-reserved-width`、`--sidebar-content-w`)通过 CSS 变量直接写入 DOM 节点,禁止接入 React `useStoreSnapshot` 或作为高频 props 触发全树重渲染;缩放过程使用防抖/非持久化写入(`persist = false`),避免逐像素同步写 `localStorage`。
 - 业务组件避免新增会同步读取布局属性(`getComputedStyle` / `getBoundingClientRect` / `scrollWidth` / `scrollHeight`)的 `window` `resize` 监听器;自适应测量应使用布局后 `ResizeObserver`,并在 `isLiveLayoutResizing()` 或 `[data-window-expanding]` 期间防抖或推迟状态更新。
 
-## 日志
+## 日志与留痕
 
-- 统一使用 `src/logger` 导出的 logger(`debug` / `info` / `warn` / `fatal`),不直接用 `console.log`。
-- `debug` 用于高频诊断(流式 chunk、逐条工具事件),生产不落盘;`info` 用于进程与会话生命周期、一次性初始化;`warn` 用于可恢复异常;`fatal` 仅用于进程无法继续的故障。
-- 日志不写入凭据、用户内容明文或含用户名的本机绝对路径。
+- 统一使用 `src/logger` 导出的 `logger` 或 `createLogger("<module>")`(`debug` / `info` / `warn` / `error` / `fatal`),不直接用 `console.log`。
+- `debug` 用于高频诊断(流式 chunk、逐条工具事件),生产不落盘;`info` 用于进程与会话生命周期、一次性初始化;`warn` 用于可恢复异常与降级;`fatal` 仅用于进程无法继续的故障。
+- 日志不写入凭据、用户内容明文或含用户名的本机绝对路径(记录本机路径时用 `sanitizeHomePath`,敏感字段由 `logger.ts` 的 `redact` 兜底脱敏)。
+- 主链路入口通过 `runWithLogContext` 绑定 `requestId` / `sessionId` / `channel` / `turnId` / `runId`,下游日志自动继承上下文,不在业务层重复拼接字符串前缀。
+- 改代码时的补日志准则:修 bug 定位根因后检查现有日志能否复原现场,不足则补 1~2 条带上下文的 `warn`/`debug`;新增关键状态流转、外部依赖或降级分支在边界打点;普通 UI/CRUD 小改不额外加日志,禁止残留临时调试日志。
+- 过程与取舍写进 commit message 与关键代码注释(说明 why / 根因),不在仓库内新建流水账式的修改日志文档;按天轮转的运行日志默认保留 30 天(可通过 `LOG_RETENTION_DAYS` 调整)。

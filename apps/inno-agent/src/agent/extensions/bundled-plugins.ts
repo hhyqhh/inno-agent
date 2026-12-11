@@ -1,0 +1,255 @@
+/**
+ * Bundled third-party TS-source PI extensions loader.
+ *
+ * Centralizes loading of `pi-subagents`, `rpiv-ask-user-question`, `rpiv-todo`,
+ * `pi-web-access`, `pi-permission-system`, `pi-computer-use`, and
+ * `pi-literature-review` via the shared `jiti` plugin loader (`plugin-loader.ts`)
+ * so multi-worker startups avoid redundant TS transpilation.
+ */
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isComputerUseEnabled } from "../../config.js";
+import type { ConfigHolder } from "../config-holder.js";
+import { loadLiteratureReviewExtension } from "../literature-review-extension.js";
+import {
+	permissionBridge as defaultPermissionBridge,
+	type PermissionAskDetails,
+	type PermissionBridge,
+} from "../permission-bridge.js";
+import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "../permission-system-config.js";
+import { getSharedPluginLoader, importTsPlugin } from "../plugin-loader.js";
+import { syncProvidersForSubagentsAsync } from "../provider-sync.js";
+import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "../question-bridge.js";
+import { ensureWebAccessConfigAsync } from "../web-access-config.js";
+import { logger } from "../../logger.js";
+import type { RuntimePaths } from "../../runtime.js";
+
+export interface BundledPluginsDeps {
+	questionBridge?: QuestionBridge;
+	permissionBridge?: PermissionBridge;
+}
+
+async function registerAskUserQuestionTool(pi: ExtensionAPI, qBridge: QuestionBridge): Promise<void> {
+	const jiti = await getSharedPluginLoader();
+	const rpivEntry = import.meta.resolve("@juicesharp/rpiv-ask-user-question");
+	const rpivDir = dirname(fileURLToPath(rpivEntry));
+
+	const [typesModule, envelopeModule, validateModule] = (await Promise.all([
+		jiti.import(`${rpivDir}/tool/types.ts`),
+		jiti.import(`${rpivDir}/tool/response-envelope.ts`),
+		jiti.import(`${rpivDir}/tool/validate-questionnaire.ts`),
+	])) as Array<Record<string, unknown>>;
+
+	const QuestionParamsSchema = typesModule.QuestionParamsSchema as Record<string, unknown>;
+	const buildQuestionnaireResponse = envelopeModule.buildQuestionnaireResponse as (
+		result: unknown,
+		params: unknown,
+	) => { content: Array<{ type: string; text: string }>; details: unknown };
+	const buildToolResult = envelopeModule.buildToolResult as (
+		text: string,
+		details: unknown,
+	) => { content: Array<{ type: string; text: string }>; details: unknown };
+	const validateQuestionnaire = validateModule.validateQuestionnaire as (
+		params: unknown,
+	) => { ok: boolean; error?: string; message?: string };
+
+	let tuiModulesLoaded = false;
+	let QuestionnaireSession: unknown;
+	let buildItemsForQuestion: unknown;
+
+	async function ensureTuiModules() {
+		if (tuiModulesLoaded) return;
+		const [sessionModule, askModule] = (await Promise.all([
+			jiti.import(`${rpivDir}/state/questionnaire-session.ts`),
+			jiti.import(`${rpivDir}/ask-user-question.ts`),
+		])) as Array<Record<string, unknown>>;
+		QuestionnaireSession = sessionModule.QuestionnaireSession;
+		buildItemsForQuestion = askModule.buildItemsForQuestion;
+		tuiModulesLoaded = true;
+	}
+
+	pi.registerTool({
+		name: "ask_user_question",
+		label: "Ask User Question",
+		description:
+			"Ask the user one or more questions with predefined options. Supports single-select, multi-select, free text input, and option previews.",
+		parameters: QuestionParamsSchema,
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const typed = params as {
+				questions: Array<{
+					question: string;
+					header: string;
+					options: Array<{ label: string; description: string; preview?: string }>;
+					multiSelect?: boolean;
+				}>;
+			};
+
+			const validation = validateQuestionnaire(typed);
+			if (!validation.ok) {
+				return buildToolResult(validation.message ?? "Invalid questionnaire", {
+					answers: [],
+					cancelled: true,
+					error: validation.error,
+				});
+			}
+
+			if (ctx.hasUI) {
+				await ensureTuiModules();
+				const buildItems = buildItemsForQuestion as (q: unknown) => unknown[];
+				const itemsByTab = typed.questions.map((q) => buildItems(q));
+				const ui = ctx.ui as {
+					custom: <T>(fn: (tui: unknown, theme: unknown, kb: unknown, done: (r: T) => void) => unknown) => Promise<T>;
+				};
+				const SessionClass = QuestionnaireSession as new (config: unknown) => { component: unknown };
+
+				const result = await ui.custom((tui: unknown, theme: unknown, _kb: unknown, done: (r: unknown) => void) => {
+					const session = new SessionClass({
+						tui,
+						theme,
+						params: typed,
+						itemsByTab,
+						done,
+					});
+					return session.component;
+				});
+				return buildQuestionnaireResponse(result, typed);
+			}
+
+			const bridgeResult = await qBridge.ask(typed, _toolCallId);
+			return buildQuestionnaireResponse(bridgeResult, typed);
+		},
+	} as Parameters<typeof pi.registerTool>[0]);
+}
+
+async function registerPermissionSystemPlugin(
+	pi: ExtensionAPI,
+	configHolder: ConfigHolder,
+	paths: RuntimePaths,
+	pBridge: PermissionBridge,
+): Promise<void> {
+	ensurePermissionSystemConfig(paths.configDir);
+	const permExtensionEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/index.ts");
+	const permServiceEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/service.ts");
+	const [mod, serviceMod] = await Promise.all([
+		importTsPlugin<unknown>(permExtensionEntry, { default: true }),
+		importTsPlugin<Record<string, unknown>>(permServiceEntry),
+	]);
+	if (typeof mod === "function") {
+		(mod as (pi: ExtensionAPI) => void)(pi);
+	}
+	const getPermissionsService = serviceMod.getPermissionsService as
+		| ((sessionId: string | null) =>
+				| {
+						registerAuthorizer: (
+							name: string,
+							authorize: (details: PermissionAskDetails) => Promise<{ kind: string; reason?: string }>,
+						) => () => void;
+				  }
+				| undefined)
+		| undefined;
+	if (typeof getPermissionsService !== "function") {
+		throw new Error("getPermissionsService export not found");
+	}
+	const wiredSessions = new Set<string | null>();
+	pi.events.on("permissions:ready", (data: unknown) => {
+		try {
+			const sessionId = (data as { sessionId?: string | null } | null)?.sessionId ?? null;
+			if (wiredSessions.has(sessionId)) return;
+			const service = getPermissionsService(sessionId);
+			if (!service) return;
+			service.registerAuthorizer(INNO_WEB_AUTHORIZER_NAME, (details: PermissionAskDetails) => {
+				if (configHolder.current.plugins?.permissionSystem?.mode === "yolo") {
+					return Promise.resolve({ kind: "allow" });
+				}
+				return pBridge.authorize(details);
+			});
+			wiredSessions.add(sessionId);
+		} catch (err) {
+			logger.warn({ err }, "Failed to register inno-web permission authorizer");
+		}
+	});
+	pi.events.on("permissions:decision", (data: unknown) => {
+		logger.child({ module: "observability" }).debug({ permissionDecision: data }, "permission decision");
+	});
+}
+
+/** Load and register all enabled bundled third-party PI extensions. */
+export async function registerBundledPlugins(
+	pi: ExtensionAPI,
+	configHolder: ConfigHolder,
+	paths: RuntimePaths,
+	deps?: BundledPluginsDeps,
+): Promise<void> {
+	const config = configHolder.current;
+	const qBridge = deps?.questionBridge ?? defaultQuestionBridge;
+	const pBridge = deps?.permissionBridge ?? defaultPermissionBridge;
+
+	if (config.subagents?.enabled) {
+		try {
+			await syncProvidersForSubagentsAsync(config);
+			const subagentModulePath = ["pi-subagents", "src", "extension", "index.ts"].join("/");
+			const mod = await importTsPlugin<unknown>(subagentModulePath, { default: true });
+			if (typeof mod === "function") {
+				(mod as (pi: ExtensionAPI) => void)(pi);
+			}
+		} catch (err) {
+			logger.warn({ err }, "Failed to load pi-subagents extension");
+		}
+	}
+
+	try {
+		await registerAskUserQuestionTool(pi, qBridge);
+	} catch (err) {
+		logger.warn({ err }, "Failed to register ask_user_question tool");
+	}
+
+	if (config.plugins?.todo?.enabled !== false) {
+		try {
+			const mod = await importTsPlugin<unknown>("@juicesharp/rpiv-todo/index.ts", { default: true });
+			if (typeof mod === "function") {
+				(mod as (pi: ExtensionAPI) => void)(pi);
+			}
+		} catch (err) {
+			logger.warn({ err }, "Failed to load rpiv-todo extension");
+		}
+	}
+
+	if (config.plugins?.webAccess?.enabled !== false) {
+		try {
+			await ensureWebAccessConfigAsync(paths.configDir);
+			const mod = await importTsPlugin<unknown>("pi-web-access/index.ts", { default: true });
+			if (typeof mod === "function") {
+				(mod as (pi: ExtensionAPI) => void)(pi);
+			}
+		} catch (err) {
+			logger.warn({ err }, "Failed to load pi-web-access extension");
+		}
+	}
+
+	if (config.plugins?.permissionSystem?.enabled !== false) {
+		try {
+			await registerPermissionSystemPlugin(pi, configHolder, paths, pBridge);
+		} catch (err) {
+			logger.warn({ err }, "Failed to load pi-permission-system extension");
+		}
+	}
+
+	if (isComputerUseEnabled(config)) {
+		try {
+			const mod = await importTsPlugin<unknown>("@injaneity/pi-computer-use/extensions/computer-use.ts", { default: true });
+			if (typeof mod === "function") {
+				(mod as (pi: ExtensionAPI) => void)(pi);
+				logger.info("pi-computer-use extension registered");
+			}
+		} catch (err) {
+			logger.warn({ err }, "Failed to load pi-computer-use extension");
+		}
+	}
+
+	try {
+		await loadLiteratureReviewExtension(pi, config, paths);
+	} catch (err) {
+		logger.warn({ err }, "Failed to load pi-literature-review extension");
+	}
+}

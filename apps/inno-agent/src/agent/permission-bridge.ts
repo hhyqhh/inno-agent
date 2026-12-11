@@ -44,11 +44,16 @@ export type AuthorizerVerdict =
 	| { kind: "deny"; reason?: string }
 	| { kind: "defer" };
 
-interface TurnBinding {
+export interface PermissionTurnBinding {
 	sessionId: string;
 	turnId: string;
 	emit: (event: Record<string, unknown> & { type: string }) => void;
 	timeoutMs: number;
+}
+
+export interface PermissionBridgeOptions {
+	/** When true, multiple sessions can bind turns and park approval cards concurrently. */
+	multiTurn?: boolean;
 }
 
 interface PendingAsk {
@@ -62,22 +67,47 @@ interface PendingAsk {
 
 export type PermissionResponseStatus = "accepted" | "not_found" | "scope_mismatch" | "already_resolved";
 
+const MAX_RESOLVED_HISTORY = 128;
+
 const NO_UI_REASON =
 	"Permission prompt unavailable (no active web session). The operation was denied; " +
 	"explain to the user what you wanted to do and let them retry or adjust permissions.";
 
 export class PermissionBridge {
-	private binding: TurnBinding | null = null;
-	private pending: PendingAsk | null = null;
-	private lastResolved: Pick<PendingAsk, "requestId" | "sessionId" | "turnId"> | null = null;
+	private readonly multiTurn: boolean;
+	private bindings = new Map<string, PermissionTurnBinding>();
+	private defaultTurnId: string | null = null;
+	private pendings = new Map<string, PendingAsk>();
+	private resolved = new Map<string, Pick<PendingAsk, "requestId" | "sessionId" | "turnId">>();
 	/** (surface, value) pairs the user approved for this process session. */
 	private sessionApprovals = new Set<string>();
 
-	bindTurn(binding: TurnBinding): void {
-		if (this.binding && (this.binding.sessionId !== binding.sessionId || this.binding.turnId !== binding.turnId)) {
-			this.unbindTurn({ ...this.binding, reason: "superseded" });
+	constructor(options: PermissionBridgeOptions = {}) {
+		this.multiTurn = options.multiTurn === true;
+	}
+
+	bindTurn(binding: PermissionTurnBinding, options?: { concurrent?: boolean }): void {
+		const allowConcurrent = options?.concurrent ?? this.multiTurn;
+		if (!allowConcurrent && this.defaultTurnId && this.defaultTurnId !== binding.turnId) {
+			const prev = this.bindings.get(this.defaultTurnId);
+			if (prev && (prev.sessionId !== binding.sessionId || prev.turnId !== binding.turnId)) {
+				this.unbindTurn({ sessionId: prev.sessionId, turnId: prev.turnId, reason: "superseded" });
+			}
+		} else {
+			// A newer turn for the same session still supersedes the previous one.
+			for (const prev of [...this.bindings.values()]) {
+				if (prev.sessionId === binding.sessionId && prev.turnId !== binding.turnId) {
+					this.unbindTurn({ sessionId: prev.sessionId, turnId: prev.turnId, reason: "superseded" });
+				}
+			}
 		}
-		this.binding = binding;
+		this.bindings.set(binding.turnId, binding);
+		this.defaultTurnId = binding.turnId;
+	}
+
+	hasSessionApproval(details: PermissionAskDetails): boolean {
+		const sessionKey = sessionApprovalKey(details);
+		return Boolean(sessionKey && this.sessionApprovals.has(sessionKey));
 	}
 
 	/** Called by the plugin's authorizer link. Never throws — every failure
@@ -87,20 +117,56 @@ export class PermissionBridge {
 		if (sessionKey && this.sessionApprovals.has(sessionKey)) {
 			return Promise.resolve({ kind: "allow" });
 		}
-		const binding = this.binding;
+		const binding = this.defaultTurnId ? this.bindings.get(this.defaultTurnId) ?? null : null;
 		if (!binding) return Promise.resolve({ kind: "deny", reason: NO_UI_REASON });
-		if (this.pending) this.resolvePending({ kind: "deny", reason: "Superseded by a newer permission request." }, false);
+		return this.authorizeWithBinding(binding, details, sessionKey);
+	}
+
+	/** Authorize a request explicitly scoped to a bound (sessionId, turnId) slot. */
+	authorizeForTurn(
+		scope: { sessionId: string; turnId: string },
+		details: PermissionAskDetails,
+	): Promise<AuthorizerVerdict> {
+		const sessionKey = sessionApprovalKey(details);
+		if (sessionKey && this.sessionApprovals.has(sessionKey)) {
+			return Promise.resolve({ kind: "allow" });
+		}
+		const binding = this.bindings.get(scope.turnId);
+		if (!binding || binding.sessionId !== scope.sessionId) {
+			return Promise.resolve({ kind: "deny", reason: NO_UI_REASON });
+		}
+		return this.authorizeWithBinding(binding, details, sessionKey);
+	}
+
+	private authorizeWithBinding(
+		binding: PermissionTurnBinding,
+		details: PermissionAskDetails,
+		sessionKey: string | null,
+	): Promise<AuthorizerVerdict> {
+		// Replace any earlier parked ask for the same turn without disturbing other turns.
+		for (const existing of [...this.pendings.values()]) {
+			if (existing.turnId === binding.turnId) {
+				this.resolvePending(existing.requestId, { kind: "deny", reason: "Superseded by a newer permission request." }, false);
+			}
+		}
 
 		const requestId = typeof details.requestId === "string" && details.requestId ? details.requestId : randomUUID();
 		return new Promise<AuthorizerVerdict>((resolve) => {
 			const timer = setTimeout(() => {
-				if (this.pending?.requestId !== requestId) return;
-				this.resolvePending({
+				if (!this.pendings.has(requestId)) return;
+				this.resolvePending(requestId, {
 					kind: "deny",
 					reason: "Permission prompt timed out waiting for the user. The operation was denied; do not retry it without asking the user first.",
 				}, true);
 			}, binding.timeoutMs);
-			this.pending = { requestId, sessionId: binding.sessionId, turnId: binding.turnId, sessionKey, resolve, timer };
+			this.pendings.set(requestId, {
+				requestId,
+				sessionId: binding.sessionId,
+				turnId: binding.turnId,
+				sessionKey,
+				resolve,
+				timer,
+			});
 			binding.emit({
 				type: "permission_request",
 				requestId,
@@ -117,12 +183,29 @@ export class PermissionBridge {
 		});
 	}
 
-	/** Info about the currently parked ask, if a turn is waiting on one. */
-	pendingInfo(): { sessionId: string; turnId: string; requestId: string } | null {
-		const pending = this.pending;
-		return pending
-			? { sessionId: pending.sessionId, turnId: pending.turnId, requestId: pending.requestId }
+	/** Info about a parked ask (for the given turnId, or any active turn when omitted). */
+	pendingInfo(turnId?: string): { sessionId: string; turnId: string; requestId: string } | null {
+		if (turnId) {
+			for (const pending of this.pendings.values()) {
+				if (pending.turnId === turnId) {
+					return { sessionId: pending.sessionId, turnId: pending.turnId, requestId: pending.requestId };
+				}
+			}
+			return null;
+		}
+		const first = this.pendings.values().next().value as PendingAsk | undefined;
+		return first
+			? { sessionId: first.sessionId, turnId: first.turnId, requestId: first.requestId }
 			: null;
+	}
+
+	/** List all currently parked approval requests across concurrent turns. */
+	listPending(): Array<{ sessionId: string; turnId: string; requestId: string }> {
+		return [...this.pendings.values()].map((p) => ({
+			sessionId: p.sessionId,
+			turnId: p.turnId,
+			requestId: p.requestId,
+		}));
 	}
 
 	respond(input: {
@@ -132,11 +215,12 @@ export class PermissionBridge {
 		decision: PermissionDecision;
 		reason?: string;
 	}): PermissionResponseStatus {
-		const pending = this.pending;
-		if (!pending || pending.requestId !== input.requestId) {
-			return this.lastResolved?.requestId === input.requestId
-				&& this.lastResolved.sessionId === input.sessionId
-				&& this.lastResolved.turnId === input.turnId
+		const pending = this.pendings.get(input.requestId);
+		if (!pending) {
+			const prior = this.resolved.get(input.requestId);
+			return prior
+				&& prior.sessionId === input.sessionId
+				&& prior.turnId === input.turnId
 				? "already_resolved"
 				: "not_found";
 		}
@@ -147,29 +231,42 @@ export class PermissionBridge {
 		const verdict: AuthorizerVerdict = input.decision === "deny"
 			? { kind: "deny", reason: input.reason?.trim() || "Denied by the user. Do not retry this operation." }
 			: { kind: "allow" };
-		this.resolvePending(verdict, true, input.decision);
+		this.resolvePending(input.requestId, verdict, true, input.decision);
 		return "accepted";
 	}
 
 	unbindTurn(input: { sessionId: string; turnId: string; reason: string }): void {
-		if (!this.binding || this.binding.sessionId !== input.sessionId || this.binding.turnId !== input.turnId) return;
-		if (this.pending?.sessionId === input.sessionId && this.pending.turnId === input.turnId) {
-			this.resolvePending({
-				kind: "deny",
-				reason: `Permission prompt closed (${input.reason}). The operation was denied.`,
-			}, true);
+		const binding = this.bindings.get(input.turnId);
+		if (!binding || binding.sessionId !== input.sessionId) return;
+		for (const pending of [...this.pendings.values()]) {
+			if (pending.sessionId === input.sessionId && pending.turnId === input.turnId) {
+				this.resolvePending(pending.requestId, {
+					kind: "deny",
+					reason: `Permission prompt closed (${input.reason}). The operation was denied.`,
+				}, true);
+			}
 		}
-		this.binding = null;
+		this.bindings.delete(input.turnId);
+		if (this.defaultTurnId === input.turnId) {
+			const next = this.bindings.keys().next().value as string | undefined;
+			this.defaultTurnId = next ?? null;
+		}
 	}
 
-	private resolvePending(verdict: AuthorizerVerdict, emitResolved: boolean, decision?: PermissionDecision): void {
-		const pending = this.pending;
+	private resolvePending(
+		requestId: string,
+		verdict: AuthorizerVerdict,
+		emitResolved: boolean,
+		decision?: PermissionDecision,
+	): void {
+		const pending = this.pendings.get(requestId);
 		if (!pending) return;
 		clearTimeout(pending.timer);
-		this.pending = null;
-		this.lastResolved = { requestId: pending.requestId, sessionId: pending.sessionId, turnId: pending.turnId };
-		if (emitResolved && this.binding?.sessionId === pending.sessionId && this.binding.turnId === pending.turnId) {
-			this.binding.emit({
+		this.pendings.delete(requestId);
+		this.recordResolved({ requestId: pending.requestId, sessionId: pending.sessionId, turnId: pending.turnId });
+		const binding = this.bindings.get(pending.turnId);
+		if (emitResolved && binding && binding.sessionId === pending.sessionId) {
+			binding.emit({
 				type: "permission_resolved",
 				requestId: pending.requestId,
 				decision: decision ?? "deny",
@@ -177,6 +274,14 @@ export class PermissionBridge {
 			});
 		}
 		pending.resolve(verdict);
+	}
+
+	private recordResolved(entry: Pick<PendingAsk, "requestId" | "sessionId" | "turnId">): void {
+		this.resolved.set(entry.requestId, entry);
+		if (this.resolved.size > MAX_RESOLVED_HISTORY) {
+			const oldest = this.resolved.keys().next().value as string | undefined;
+			if (oldest) this.resolved.delete(oldest);
+		}
 	}
 }
 

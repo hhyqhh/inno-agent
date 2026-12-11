@@ -152,6 +152,11 @@ export function createServerProcessManager({
         ELECTRON_RUN_AS_NODE: "1",
         INNO_DESKTOP: "1",
         INNO_EAGER_BOOT: "1",
+        // Enable multi-process worker-pool concurrency by default on desktop
+        // while keeping conservative memory bounds (overridable via env).
+        INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
+        INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS ?? "8",
+        INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
         ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],

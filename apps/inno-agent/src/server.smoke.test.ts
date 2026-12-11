@@ -870,17 +870,21 @@ describe("server smoke", () => {
 			await expect.poll(() => providerRequests, { timeout: 10_000 }).toBeGreaterThan(previousProviderRequests);
 			const state = await (await api(`/api/chat/status/${sessionId}`)).json() as { stream: { turnId: string } };
 			turnId = state.stream.turnId;
-			expect(requestLogs(requestId)).toHaveLength(0);
+			const accessLogs = () => requestLogs(requestId).filter((entry) => entry.msg === "HTTP request");
+			// Downstream agent/LLM logs inherit requestId via AsyncLocalStorage while
+			// the SSE access log itself is only emitted once the response closes.
+			expect(requestLogs(requestId).some((entry) => entry.msg !== "HTTP request")).toBe(true);
+			expect(accessLogs()).toHaveLength(0);
 			controller.abort();
-			await expect.poll(() => requestLogs(requestId), { timeout: 5_000 }).toHaveLength(1);
-			expect(requestLogs(requestId)[0]).toMatchObject({
+			await expect.poll(() => accessLogs(), { timeout: 5_000 }).toHaveLength(1);
+			expect(accessLogs()[0]).toMatchObject({
 				level: 30, method: "POST", path: "/api/chat/stream", statusCode: 200, requestId,
 				durationMs: expect.any(Number), outcome: "disconnected", msg: "HTTP request",
 			});
 			const stopped = await fetch(`http://127.0.0.1:${port}/api/chat/${sessionId}/${turnId}/abort`, { method: "POST" });
 			expect(stopped.status).toBe(202);
 			await stopped.arrayBuffer();
-			expect(requestLogs(requestId)).toHaveLength(1);
+			expect(accessLogs()).toHaveLength(1);
 		} finally {
 			controller.abort();
 			if (turnId) await fetch(`http://127.0.0.1:${port}/api/chat/${sessionId}/${turnId}/abort`, { method: "POST" });

@@ -15,7 +15,6 @@ import { installFetchLogger } from "./utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import {
-	abortJobPromptInSession,
 	completePromptOnce,
 	createNewSession,
 	getCurrentSessionId,
@@ -23,17 +22,17 @@ import {
 	getSession,
 	initSession,
 	refreshConfiguredProviders,
-	reloadResources,
-	runPromptInSession,
 	runPromptSerialized,
-	runPromptStreamingInSession,
 	setPromptEventObserver,
 	setWorkspaceCwdResolver,
 	switchModel,
 	syncConfig,
 } from "./agent/pi-runner.js";
+import { getAgentExecutor, resolveExecutionMode, setAgentExecutor } from "./agent/executor.js";
+import { WorkerPoolExecutor } from "./agent/worker-pool.js";
+import { piEventToChannelStreamEvent } from "./agent/turn-events.js";
 import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
-import { ChannelRegistry, type ChannelStreamEvent } from "./channels/channel.js";
+import { ChannelRegistry } from "./channels/channel.js";
 import { PersonalChannelDispatcher } from "./channels/personal-dispatcher.js";
 import { JobStore } from "./scheduler/job-store.js";
 import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
@@ -87,7 +86,7 @@ import {
 import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
 import { withoutPendingSessionQuestion, type SessionChannel } from "./shared/session-model.js";
-import { logger } from "./logger.js";
+import { logger, runWithLogContext } from "./logger.js";
 import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
 import { questionBridge } from "./agent/question-bridge.js";
@@ -120,7 +119,11 @@ const host = resolveServerHost(
 const loopbackOnly = isLoopbackHost(host);
 
 const configStore = createFileConfigStore(paths.configPath, {
-	onSync: (next) => syncConfig(next),
+	onSync: (next) => {
+		syncConfig(next);
+		const executor = getAgentExecutor();
+		if (executor.mode === "worker-pool") executor.syncConfig(next);
+	},
 });
 
 const { dataDir, l2DataDir, skillsDir, webDistDir } = paths;
@@ -197,36 +200,9 @@ let agentReadyPromise: Promise<void> | null = null;
 const eagerBoot = isEagerBootEnabled(parsed.options);
 
 function scheduleSkillsReload(): void {
-	void ensureAgentReady().then(() => reloadResources()).catch((err) => {
+	void ensureAgentReady().then(() => getAgentExecutor().reloadResources()).catch((err) => {
 		logger.warn({ err }, "[inno-server] skills reload failed");
 	});
-}
-
-function piEventToChannelStreamEvent(event: any): ChannelStreamEvent | null {
-	switch (event.type) {
-		case "message_update": {
-			const ev = event.assistantMessageEvent;
-			if (ev.type === "text_delta") return { type: "text_delta", delta: ev.delta };
-			if (ev.type === "thinking_delta") return { type: "thinking_delta", delta: ev.delta };
-			if (ev.type === "error") return { type: "error", message: ev.error?.errorMessage || "LLM API error" };
-			return null;
-		}
-		case "message_end": {
-			const msg = event.message;
-			if (msg && typeof msg === "object" && "stopReason" in msg && msg.stopReason === "error") {
-				return { type: "error", message: msg.errorMessage || "The model request failed." };
-			}
-			return null;
-		}
-		case "tool_execution_start":
-			return { type: "tool_start", toolCallId: event.toolCallId, toolName: event.toolName };
-		case "tool_execution_end": {
-			const summary = typeof event.result === "string" ? event.result.slice(0, 80) : undefined;
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, isError: event.isError, summary };
-		}
-		default:
-			return null;
-	}
 }
 
 /**
@@ -354,14 +330,48 @@ function ensureAgentReady(): Promise<void> {
 			}
 		}
 
+		if (resolveExecutionMode() === "worker-pool") {
+			const pool = new WorkerPoolExecutor({
+				getConfig: () => configStore.get(),
+				paths,
+				sandbox: parsed.options.sandbox,
+				resolveCwd: (sessionPath) => {
+					const sessionId = basename(sessionPath);
+					const wsId = workspaceRegistry.getSessionWorkspaceId(sessionId);
+					return workspaceRegistry.resolveWorkspaceDir(wsId) ?? null;
+				},
+				onTurnFinished: async (sessionId) => {
+					if (configStore.get().memory?.l3Enabled === false) return;
+					try {
+						const { openL3Store } = await import("./memory/l3/sqlite-store.js");
+						const { indexSession } = await import("./memory/l3/indexer.js");
+						const store = await openL3Store(paths.l3DataDir);
+						if (!store) return;
+						try {
+							const filePath = sessionFileFromId(paths.sessionDir, sessionId);
+							if (filePath) await indexSession(store, filePath);
+						} finally {
+							store.close();
+						}
+					} catch (err) {
+						logger.warn({ err, sessionId }, "[inno-server] Master L3 turn_done indexing failed (non-fatal)");
+					}
+				},
+			});
+			setAgentExecutor(pool);
+			pool.warmUp();
+			logger.info("[inno-server] multi-process WorkerPoolExecutor enabled");
+		}
+
 		const channelsDataDir = join(dataDir, "channels");
 		await mkdir(channelsDataDir, { recursive: true });
 		const dispatcher = new PersonalChannelDispatcher({
 			channelRegistry,
 			runPrompt: runPromptSerialized,
-			runPromptInSession,
+			runPromptInSession: (sessionPath, prompt, images) =>
+				getAgentExecutor().runPromptInSession(sessionPath, prompt, images),
 			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) =>
-				runPromptStreamingInSession(sessionPath, prompt, (piEvent: any) => {
+				getAgentExecutor().runPromptStreamingInSession(sessionPath, prompt, (piEvent: any) => {
 					const channelEvent = piEventToChannelStreamEvent(piEvent);
 					if (channelEvent) onEvent(channelEvent);
 				}, images),
@@ -446,7 +456,7 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 		abortJobRun: async (sessionId) => {
 			const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
 			if (!sessionPath || !existsSync(sessionPath)) return false;
-			return abortJobPromptInSession(sessionPath);
+			return getAgentExecutor().abortJobPromptInSession(sessionPath);
 		},
 	}),
 	channels: (req, res, method, url) => handleChannelsRoutes(req, res, method, url, {
@@ -566,9 +576,10 @@ const PPTIST_CSP = [
 	"frame-ancestors 'self'",
 ].join("; ");
 const requestIdSymbol = Symbol("requestId");
-const server = createServer(async (req, response) => {
+const server = createServer((req, response) => {
 	const startedAt = performance.now();
 	const requestId = randomUUID();
+	return runWithLogContext({ requestId }, async () => {
 	const res = Object.assign(response, { [requestIdSymbol]: requestId });
 	res.setHeader("x-request-id", requestId);
 	const url = req.url ?? "/";
@@ -644,6 +655,7 @@ const server = createServer(async (req, response) => {
 		}
 		json(res, 500, { error: "Internal server error" });
 	}
+	});
 });
 
 const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null), { loopbackOnly });
@@ -682,6 +694,7 @@ const gracefulShutdown = createGracefulShutdownHandler({
 		const deadline = setTimeout(() => process.exit(code), 1_500);
 		deadline.unref();
 		const asyncCleanups: Promise<unknown>[] = [
+			getAgentExecutor().shutdown(),
 			closeWordPreviews(),
 			flushAllJsonWrites(),
 			...channelLifecycle.stopRealtimeChannels(),

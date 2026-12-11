@@ -32,6 +32,11 @@ import { logger } from "../logger.js";
 import { getOfficeEngine, type OfficeEngine } from "../office/engine-locator.js";
 import { getUnoSidecar, type UnoCallResult } from "../office/uno-sidecar.js";
 
+/** Narrow RPC contract for LibreOffice UNO calls (local sidecar or Master HostRpc proxy). */
+export interface UnoCaller {
+	call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<UnoCallResult<T>>;
+}
+
 const OP_VOCABULARY = [
 	"doc（Word）: replace_text{find,replace,all?}、set_paragraph{index,text}、",
 	"  insert_paragraph{text,style?,index?}（index 表示插到该段落之前，缺省追加到文末）、",
@@ -72,7 +77,8 @@ function formatFailure(step: string, res: UnoCallResult): string {
 	return `Office 引擎调用失败（${step}）：${res.error ?? "未知错误"}`;
 }
 
-export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition[] {
+export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: UnoCaller): ToolDefinition[] {
+	const getUno = (): UnoCaller => unoCaller ?? getUnoSidecar();
 	async function resolveWorkspacePath(filePath: string): Promise<{ path: string } | { error: string }> {
 		const resolvedPath = filePath.trim() ? await resolveContainedPathAsync(getWorkspaceDir(), filePath) : null;
 		if (!resolvedPath) return { error: `路径不在当前工作区内，已拒绝：${filePath}。请使用当前工作区内的路径。` };
@@ -171,7 +177,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 			} else {
 				return textResult(`不支持的目标格式 .${ext}（支持 docx/pptx/xlsx/odt/odp/ods）。`, { error: "bad_ext" });
 			}
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const created = await sidecar.call<{ created: string; kind: string }>(
 				"create", { path: resolved.path, spec });
 			if (!created.ok) return textResult(formatFailure("create", created), { error: created.error });
@@ -198,7 +204,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 			const { path: rawPath, readOnly } = params as { path: string; readOnly?: boolean };
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const workspace = getWorkspaceDir();
 			const opened = await sidecar.call<{ docId: string; kind: string; path: string }>(
 				"open", { path: resolved.path, readOnly: readOnly === true });
@@ -253,7 +259,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 				if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 				target = resolved.path;
 			}
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const edited = await sidecar.call<{ results: { op: string; ok: boolean; error?: string }[] }>(
 				"exec", { docId, ops });
 			if (!edited.ok) return textResult(formatFailure("exec", edited), { error: edited.error });
@@ -327,7 +333,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 					if (!prefix) throw new Error("无法创建页面转换临时目录");
 					temporaryDir = await mkdtemp(prefix);
 				}
-				const converted = await getUnoSidecar().call<{ output: string }>(
+				const converted = await getUno().call<{ output: string }>(
 					"convert", { path: resolved.path, to: "pdf", outDir: temporaryDir ?? outputDir });
 				if (!converted.ok) return textResult(formatFailure("convert", converted), { error: converted.error });
 				const pdfPath = await resolveContainedPathAsync(temporaryDir ?? outputDir, converted.result!.output);
@@ -372,7 +378,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 			const { docId } = params as { docId: string };
 			if (!docId) return textResult("缺少 docId。", { error: "missing_doc_id" });
 			if (!(await checkHandle(docId))) return handleRejected();
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const closed = await sidecar.call("close", { docId });
 			if (!closed.ok) return textResult(formatFailure("close", closed), { error: closed.error });
 			owned.delete(docId);

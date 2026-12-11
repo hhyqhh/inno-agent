@@ -19,11 +19,16 @@ export interface QuestionBridgeResult {
 	error?: string;
 }
 
-interface TurnBinding {
+export interface QuestionTurnBinding {
 	sessionId: string;
 	turnId: string;
 	emit: (event: Record<string, unknown> & { type: string }) => void;
 	timeoutMs: number;
+}
+
+export interface QuestionBridgeOptions {
+	/** When true, multiple sessions can bind turns and park questions concurrently. */
+	multiTurn?: boolean;
 }
 
 interface PendingQuestion {
@@ -44,29 +49,77 @@ export interface QuestionBridgePersistence {
 
 export type QuestionResponseStatus = "accepted" | "not_found" | "scope_mismatch" | "already_resolved";
 
+const MAX_RESOLVED_HISTORY = 128;
+
 export class QuestionBridge {
-	private binding: TurnBinding | null = null;
-	private pending: PendingQuestion | null = null;
-	private lastResolved: Pick<PendingQuestion, "questionId" | "sessionId" | "turnId"> | null = null;
+	private readonly multiTurn: boolean;
+	private bindings = new Map<string, QuestionTurnBinding>();
+	private defaultTurnId: string | null = null;
+	private pendings = new Map<string, PendingQuestion>();
+	private resolved = new Map<string, Pick<PendingQuestion, "questionId" | "sessionId" | "turnId">>();
 	private persistence: QuestionBridgePersistence | null = null;
+
+	constructor(options: QuestionBridgeOptions = {}) {
+		this.multiTurn = options.multiTurn === true;
+	}
 
 	setPersistence(p: QuestionBridgePersistence | null): void {
 		this.persistence = p;
 	}
 
-	bindTurn(binding: TurnBinding): void {
-		if (this.binding && (this.binding.sessionId !== binding.sessionId || this.binding.turnId !== binding.turnId)) {
-			this.unbindTurn({ ...this.binding, reason: "superseded" });
+	bindTurn(binding: QuestionTurnBinding, options?: { concurrent?: boolean }): void {
+		const allowConcurrent = options?.concurrent ?? this.multiTurn;
+		if (!allowConcurrent && this.defaultTurnId && this.defaultTurnId !== binding.turnId) {
+			const prev = this.bindings.get(this.defaultTurnId);
+			if (prev && (prev.sessionId !== binding.sessionId || prev.turnId !== binding.turnId)) {
+				this.unbindTurn({ sessionId: prev.sessionId, turnId: prev.turnId, reason: "superseded" });
+			}
+		} else {
+			// Even in concurrent mode, a newer turn for the same session supersedes the previous one.
+			for (const prev of [...this.bindings.values()]) {
+				if (prev.sessionId === binding.sessionId && prev.turnId !== binding.turnId) {
+					this.unbindTurn({ sessionId: prev.sessionId, turnId: prev.turnId, reason: "superseded" });
+				}
+			}
 		}
-		this.binding = binding;
+		this.bindings.set(binding.turnId, binding);
+		this.defaultTurnId = binding.turnId;
 	}
 
 	ask(params: unknown, toolCallId?: string): Promise<QuestionBridgeResult> {
-		const binding = this.binding;
+		const binding = this.defaultTurnId ? this.bindings.get(this.defaultTurnId) ?? null : null;
 		if (!binding) return Promise.resolve({ answers: [], cancelled: true, error: "no_ui" });
-		if (this.pending) this.resolvePending({ answers: [], cancelled: true, error: "superseded" }, false);
+		return this.askWithBinding(binding, params, toolCallId);
+	}
 
-		const questionId = randomUUID();
+	/** Park a question explicitly scoped to a bound (sessionId, turnId) slot. */
+	askForTurn(
+		scope: { sessionId: string; turnId: string },
+		params: unknown,
+		toolCallId?: string,
+		explicitQuestionId?: string,
+	): Promise<QuestionBridgeResult> {
+		const binding = this.bindings.get(scope.turnId);
+		if (!binding || binding.sessionId !== scope.sessionId) {
+			return Promise.resolve({ answers: [], cancelled: true, error: "no_ui" });
+		}
+		return this.askWithBinding(binding, params, toolCallId, explicitQuestionId);
+	}
+
+	private askWithBinding(
+		binding: QuestionTurnBinding,
+		params: unknown,
+		toolCallId?: string,
+		explicitQuestionId?: string,
+	): Promise<QuestionBridgeResult> {
+		// Replace any earlier parked question for the same turn without disturbing other turns.
+		for (const existing of [...this.pendings.values()]) {
+			if (existing.turnId === binding.turnId) {
+				this.resolvePending(existing.questionId, { answers: [], cancelled: true, error: "superseded" }, false);
+			}
+		}
+
+		const questionId = explicitQuestionId && explicitQuestionId.trim() ? explicitQuestionId : randomUUID();
 		const saved = this.persistence?.save(binding.sessionId, {
 			questionId,
 			sessionId: binding.sessionId,
@@ -76,12 +129,19 @@ export class QuestionBridge {
 		});
 		return new Promise<QuestionBridgeResult>((resolve) => {
 			const timer = setTimeout(() => {
-				if (this.pending?.questionId !== questionId) return;
-				this.resolvePending({ answers: [], cancelled: true, error: "timeout" }, true);
+				if (!this.pendings.has(questionId)) return;
+				this.resolvePending(questionId, { answers: [], cancelled: true, error: "timeout" }, true);
 			}, binding.timeoutMs);
-			this.pending = { questionId, sessionId: binding.sessionId, turnId: binding.turnId, params, resolve, timer };
+			this.pendings.set(questionId, {
+				questionId,
+				sessionId: binding.sessionId,
+				turnId: binding.turnId,
+				params,
+				resolve,
+				timer,
+			});
 			const publish = () => {
-				if (this.pending?.questionId !== questionId) return;
+				if (!this.pendings.has(questionId)) return;
 				binding.emit({
 					type: "question",
 					questionId,
@@ -94,48 +154,83 @@ export class QuestionBridge {
 		});
 	}
 
-	/** Info about the currently parked question, if a turn is waiting on one. */
-	pendingInfo(): { sessionId: string; turnId: string; questionId: string } | null {
-		const pending = this.pending;
-		return pending
-			? { sessionId: pending.sessionId, turnId: pending.turnId, questionId: pending.questionId }
+	/** Info about a parked question (for the given turnId, or any active turn when omitted). */
+	pendingInfo(turnId?: string): { sessionId: string; turnId: string; questionId: string } | null {
+		if (turnId) {
+			for (const pending of this.pendings.values()) {
+				if (pending.turnId === turnId) {
+					return { sessionId: pending.sessionId, turnId: pending.turnId, questionId: pending.questionId };
+				}
+			}
+			return null;
+		}
+		const first = this.pendings.values().next().value as PendingQuestion | undefined;
+		return first
+			? { sessionId: first.sessionId, turnId: first.turnId, questionId: first.questionId }
 			: null;
 	}
 
-	respond(input: { sessionId: string; turnId: string; questionId: string; result: QuestionBridgeResult }): QuestionResponseStatus {		const pending = this.pending;
-		if (!pending || pending.questionId !== input.questionId) {
-			return this.lastResolved?.questionId === input.questionId
-				&& this.lastResolved.sessionId === input.sessionId
-				&& this.lastResolved.turnId === input.turnId
+	/** List all currently parked questions across concurrent turns. */
+	listPending(): Array<{ sessionId: string; turnId: string; questionId: string }> {
+		return [...this.pendings.values()].map((p) => ({
+			sessionId: p.sessionId,
+			turnId: p.turnId,
+			questionId: p.questionId,
+		}));
+	}
+
+	respond(input: { sessionId: string; turnId: string; questionId: string; result: QuestionBridgeResult }): QuestionResponseStatus {
+		const pending = this.pendings.get(input.questionId);
+		if (!pending) {
+			const prior = this.resolved.get(input.questionId);
+			return prior
+				&& prior.sessionId === input.sessionId
+				&& prior.turnId === input.turnId
 				? "already_resolved"
 				: "not_found";
 		}
 		if (pending.sessionId !== input.sessionId || pending.turnId !== input.turnId) return "scope_mismatch";
-		this.resolvePending(input.result, true);
+		this.resolvePending(input.questionId, input.result, true);
 		return "accepted";
 	}
 
 	unbindTurn(input: { sessionId: string; turnId: string; reason: string }): void {
-		if (!this.binding || this.binding.sessionId !== input.sessionId || this.binding.turnId !== input.turnId) return;
-		if (this.pending?.sessionId === input.sessionId && this.pending.turnId === input.turnId) {
-			this.resolvePending({ answers: [], cancelled: true, error: input.reason }, true);
+		const binding = this.bindings.get(input.turnId);
+		if (!binding || binding.sessionId !== input.sessionId) return;
+		for (const pending of [...this.pendings.values()]) {
+			if (pending.sessionId === input.sessionId && pending.turnId === input.turnId) {
+				this.resolvePending(pending.questionId, { answers: [], cancelled: true, error: input.reason }, true);
+			}
 		}
-		this.binding = null;
+		this.bindings.delete(input.turnId);
+		if (this.defaultTurnId === input.turnId) {
+			const next = this.bindings.keys().next().value as string | undefined;
+			this.defaultTurnId = next ?? null;
+		}
 	}
 
-	private resolvePending(result: QuestionBridgeResult, emitResolved: boolean): void {
-		const pending = this.pending;
+	private resolvePending(questionId: string, result: QuestionBridgeResult, emitResolved: boolean): void {
+		const pending = this.pendings.get(questionId);
 		if (!pending) return;
 		clearTimeout(pending.timer);
-		this.pending = null;
-		this.lastResolved = { questionId: pending.questionId, sessionId: pending.sessionId, turnId: pending.turnId };
+		this.pendings.delete(questionId);
+		this.recordResolved({ questionId: pending.questionId, sessionId: pending.sessionId, turnId: pending.turnId });
 		// Any resolution (answer, timeout, abort, turn end) ends the card's
 		// lifecycle — drop the restart-safe record with it.
 		this.persistence?.remove(pending.sessionId);
-		if (emitResolved && this.binding?.sessionId === pending.sessionId && this.binding.turnId === pending.turnId) {
-			this.binding.emit({ type: "question_resolved", questionId: pending.questionId, cancelled: result.cancelled, error: result.error });
+		const binding = this.bindings.get(pending.turnId);
+		if (emitResolved && binding && binding.sessionId === pending.sessionId) {
+			binding.emit({ type: "question_resolved", questionId: pending.questionId, cancelled: result.cancelled, error: result.error });
 		}
 		pending.resolve(result);
+	}
+
+	private recordResolved(entry: Pick<PendingQuestion, "questionId" | "sessionId" | "turnId">): void {
+		this.resolved.set(entry.questionId, entry);
+		if (this.resolved.size > MAX_RESOLVED_HISTORY) {
+			const oldest = this.resolved.keys().next().value as string | undefined;
+			if (oldest) this.resolved.delete(oldest);
+		}
 	}
 }
 

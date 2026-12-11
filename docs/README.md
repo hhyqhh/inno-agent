@@ -14,6 +14,7 @@
 - [memory-and-scheduler.md](./architecture/memory-and-scheduler.md) — 存储层（`file-store`）、L1/L2/L3 三层记忆、Cron 调度与 Channels
 - [server-and-web.md](./architecture/server-and-web.md) — HTTP 组合根、Workspace、Terminal、React/Store/Vite 插件与日志
 - [learner-state-v2-rfc.md](./architecture/learner-state-v2-rfc.md) — 学习状态引擎 v2 设计草案（`Draft`）
+- [multi-process-worker-rfc.md](./architecture/multi-process-worker-rfc.md) — 多进程并发内核与编排瘦身设计草案（`Draft`）
 
 ## 特性与 UI 规格（`docs/features/`）
 - [permissions-and-sandbox.md](./features/permissions-and-sandbox.md) — 三档权限模式与 OS 沙箱配置

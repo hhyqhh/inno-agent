@@ -73,4 +73,33 @@ describe("QuestionBridge", () => {
 		await expect(answerPromise).resolves.toMatchObject({ cancelled: true, error: "cancelled" });
 		expect(saved.has("s1")).toBe(false);
 	});
+
+	it("supports concurrent multi-session turns and routes responses independently", async () => {
+		const bridge = new QuestionBridge({ multiTurn: true });
+		const eventsA: Array<Record<string, unknown>> = [];
+		const eventsB: Array<Record<string, unknown>> = [];
+		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: (e) => eventsA.push(e), timeoutMs: 10_000 });
+		bridge.bindTurn({ sessionId: "s2", turnId: "t2", emit: (e) => eventsB.push(e), timeoutMs: 10_000 });
+
+		const askA = bridge.askForTurn({ sessionId: "s1", turnId: "t1" }, { q: "A" }, "tool-a", "q-a");
+		const askB = bridge.askForTurn({ sessionId: "s2", turnId: "t2" }, { q: "B" }, "tool-b", "q-b");
+
+		expect(bridge.listPending()).toHaveLength(2);
+		expect(bridge.pendingInfo("t1")).toEqual({ sessionId: "s1", turnId: "t1", questionId: "q-a" });
+		expect(bridge.pendingInfo("t2")).toEqual({ sessionId: "s2", turnId: "t2", questionId: "q-b" });
+
+		// Cross-session scope mismatch must be rejected without resolving either slot.
+		expect(bridge.respond({ sessionId: "s1", turnId: "t1", questionId: "q-b", result: { answers: [], cancelled: false } })).toBe("scope_mismatch");
+
+		// Resolve B first, then A; neither should interfere with the other.
+		expect(bridge.respond({ sessionId: "s2", turnId: "t2", questionId: "q-b", result: { answers: [], cancelled: false } })).toBe("accepted");
+		await expect(askB).resolves.toEqual({ answers: [], cancelled: false });
+		expect(bridge.listPending()).toHaveLength(1);
+
+		bridge.unbindTurn({ sessionId: "s1", turnId: "t1", reason: "aborted" });
+		await expect(askA).resolves.toMatchObject({ cancelled: true, error: "aborted" });
+		expect(bridge.respond({ sessionId: "s2", turnId: "t2", questionId: "q-b", result: { answers: [], cancelled: false } })).toBe("already_resolved");
+		expect(eventsA[0]).toMatchObject({ type: "question", questionId: "q-a" });
+		expect(eventsB[0]).toMatchObject({ type: "question", questionId: "q-b" });
+	});
 });

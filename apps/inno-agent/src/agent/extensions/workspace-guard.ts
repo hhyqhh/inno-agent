@@ -1,0 +1,96 @@
+/**
+ * Tool-call boundary guards & centralized tool-error logging.
+ *
+ * Extracted from `inno-extension.ts` so workspace containment checks,
+ * linked-workspace bash/subagent restrictions, and `open`/`xdg-open` launch
+ * guards stay isolated and testable.
+ */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { checkWorkspaceMutationPath } from "../workspace-path-guard.js";
+import { logger } from "../../logger.js";
+import type { RuntimePaths } from "../../runtime.js";
+import { resolveActiveWorkspaceDir, type WorkspaceContextDeps } from "./workspace-context.js";
+
+/**
+ * Detect whether a bash command tries to launch a file/URL via `open` (macOS)
+ * or `xdg-open` (Linux). In browser-accessible deployments these execute on
+ * the server host where the user can't see them; the web file panel already
+ * auto-opens a preview when files are written.
+ */
+const OPEN_LAUNCH_CMD_RE = /(?:^|[;&|]|\s&&\s)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:xdg-)?open\s+\S/;
+
+export function isOpenLaunchCommand(command: string): boolean {
+	return OPEN_LAUNCH_CMD_RE.test(command);
+}
+
+/** Register workspace mutation guards, `open` command guard, and tool-error logging. */
+export function registerWorkspaceGuards(
+	pi: ExtensionAPI,
+	paths: RuntimePaths,
+	deps?: WorkspaceContextDeps,
+): void {
+	pi.on("tool_call", async (event) => {
+		if (event.toolName === "bash" || event.toolName === "subagent") {
+			const sessionId = deps?.getCurrentSessionId?.();
+			if (!sessionId || !deps?.workspaceRegistry) return undefined;
+			try {
+				const configuration = await deps.workspaceRegistry.getWorkspaceConfigurationForSession(sessionId);
+				if (!configuration?.linkedWorkspaceIds?.length) return undefined;
+			} catch {
+				logger.warn("failed to check linked workspace permissions");
+				return { block: true, reason: "无法确认当前工作区的只读关联配置，已阻止执行。" };
+			}
+			return {
+				block: true,
+				reason: "当前工作区启用了只读关联，无法安全执行 Bash 或委派子代理。请用 read、grep、find、ls 查阅资料，用 write 或 edit 修改当前工作区文件。",
+			};
+		}
+
+		if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
+
+		const requestedPath = event.input.path;
+		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+		if (typeof requestedPath !== "string") {
+			return { block: true, reason: "文件路径无效，请使用当前工作区内的相对路径。" };
+		}
+
+		const check = checkWorkspaceMutationPath(workspaceDir, requestedPath);
+		if (check.allowed) return undefined;
+
+		logger.warn(
+			{ toolName: event.toolName, reason: check.reason },
+			"blocked file mutation outside active workspace",
+		);
+		return {
+			block: true,
+			reason: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
+		};
+	});
+
+	pi.on("tool_call", async (event) => {
+		if (event.toolName !== "bash") return undefined;
+		const command = event.input?.command;
+		if (typeof command !== "string" || !isOpenLaunchCommand(command)) return undefined;
+		logger.warn({ toolName: "bash" }, "blocked open/xdg-open command in bash tool");
+		return {
+			block: true,
+			reason: "不要使用 open/xdg-open 命令打开文件。文件生成后用户会在浏览器右侧的文件预览面板自动看到结果；如需引导用户查看，在回复里说明文件路径即可。",
+		};
+	});
+
+	pi.on("tool_result", async (event) => {
+		if (!event.isError) return;
+		const text = Array.isArray(event.content)
+			? event.content.map((c) => (c as { text?: string }).text ?? "").join(" ").slice(0, 500)
+			: String(event.content ?? "").slice(0, 500);
+		const inputKeys = event.input && typeof event.input === "object"
+			? Object.keys(event.input as Record<string, unknown>)
+			: undefined;
+		logger.warn(
+			{ toolName: event.toolName, toolCallId: event.toolCallId, inputKeys },
+			"Tool call failed: %s — %s",
+			event.toolName,
+			text || "(no error text)",
+		);
+	});
+}

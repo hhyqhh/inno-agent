@@ -16,15 +16,22 @@ import {
 	type ExtensionFactory,
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
-import { basename, dirname, resolve } from "node:path";
+import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
+import { basename, resolve } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
+import {
+	SessionEditError,
+	buildAssistantNotificationMessage,
+	buildInterruptedAssistantPlaceholder,
+	createEmptySessionFileAt,
+	type SessionEditErrorCode,
+} from "./session-file-ops.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { toSdkModel } from "./model-registration.js";
 import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
+import { importTsPlugin } from "./plugin-loader.js";
 import { loadSmartCompactExtension } from "./smart-compact-extension.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
@@ -85,7 +92,7 @@ import { isCodemodeEnabled } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { ensureDir } from "../storage/file-store.js";
 import type { ChannelRegistry } from "../channels/channel.js";
-import { logger } from "../logger.js";
+import { logger, runWithLogContext } from "../logger.js";
 
 let _runtime: AgentSessionRuntime | null = null;
 const _promptQueue = createPromptQueue();
@@ -177,14 +184,7 @@ async function switchToSession(sessionPath: string, opts?: { force?: boolean; cw
 	_currentCwd = desiredCwd;
 }
 
-export type SessionEditErrorCode = "entry_not_found" | "not_user_message" | "not_active_branch";
-
-export class SessionEditError extends Error {
-	constructor(public readonly code: SessionEditErrorCode, message: string) {
-		super(message);
-		this.name = "SessionEditError";
-	}
-}
+export { SessionEditError, type SessionEditErrorCode };
 
 export async function initSession(
 	config: InnoConfig,
@@ -222,16 +222,13 @@ export async function initSession(
 	}
 	if (options?.sandbox) {
 		try {
-			const { createJiti } = await import("jiti/static");
-			const jiti = createJiti(import.meta.url, {
-				moduleCache: false,
+			const sandboxExtension = await importTsPlugin<ExtensionFactory>("pi-sandbox", {
+				default: true,
 				alias: {
 					"@mariozechner/pi-coding-agent": "@earendil-works/pi-coding-agent",
 					"@mariozechner/pi-tui": "@earendil-works/pi-tui",
 				},
 			});
-			const mod = await jiti.import("pi-sandbox", { default: true });
-			const sandboxExtension = mod as ExtensionFactory;
 			if (typeof sandboxExtension === "function") {
 				extensionFactories.push(sandboxExtension);
 				logger.info("[inno-server] Sandbox extension loaded");
@@ -523,6 +520,22 @@ export async function abortPromptForTurnToken(token: string): Promise<boolean> {
 }
 
 /**
+ * Inject a live steering instruction into the currently running turn via PI
+ * SDK's native `session.steer()` so the agent redirects at the next checkpoint
+ * without aborting the whole turn.
+ */
+export async function steerPromptForTurnToken(
+	token: string,
+	prompt: string,
+	images?: ImageContent[],
+): Promise<boolean> {
+	if (!token || _activePromptToken !== token || !_runtime) return false;
+	const expanded = expandInnoSlashCommand(prompt) ?? prompt;
+	await _runtime.session.steer(expanded, images);
+	return true;
+}
+
+/**
  * Abort the active prompt only when it belongs to the given session and no
  * turn-token-owned prompt (a normal chat turn) is running. Manual job runs
  * execute without a lifecycle token, so _activePromptToken is null while a
@@ -626,30 +639,7 @@ export function getCurrentSessionChannelHint(): RuntimeChannelHint {
  */
 export function appendAssistantNotification(text: string, model = "scheduler"): void {
 	const session = getSession();
-	const message: AssistantMessage = {
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "inno-background",
-		provider: "inno",
-		model,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				total: 0,
-			},
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
-	};
-	session.sessionManager.appendMessage(message);
+	session.sessionManager.appendMessage(buildAssistantNotificationMessage(text, model));
 }
 
 /**
@@ -733,24 +723,7 @@ export function persistPendingUserTurn(expectedSessionId?: string): boolean {
 		}
 		if (lastMessageRole !== "user") return false;
 
-		const placeholder: AssistantMessage = {
-			role: "assistant",
-			content: [{ type: "text", text: "[已中断,未完成回复]" }],
-			api: "inno-background",
-			provider: "inno",
-			model: "interrupted",
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "aborted",
-			timestamp: Date.now(),
-		};
-		manager.appendMessage(placeholder);
+		manager.appendMessage(buildInterruptedAssistantPlaceholder());
 		return true;
 	} catch (err) {
 		logger.warn({ err }, "persistPendingUserTurn failed (best-effort)");
@@ -903,16 +876,10 @@ export async function detachActiveSession(opts?: { signal?: AbortSignal }): Prom
 export async function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
 	const targetSessionDir = opts?.sessionDir || _sessionDir;
 	if (!targetSessionDir) throw new Error("Session directory not initialized.");
-	const manager = SessionManager.create(opts?.cwd || _workspaceDir || process.cwd(), targetSessionDir);
-	const sessionFile = manager.getSessionFile();
-	if (!sessionFile) throw new Error("Failed to allocate session file.");
-	await mkdir(dirname(sessionFile), { recursive: true });
-	try {
-		await writeFile(sessionFile, "", { encoding: "utf-8", flag: "wx" });
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
-	}
-	return basename(sessionFile);
+	return createEmptySessionFileAt({
+		cwd: opts?.cwd || _workspaceDir || process.cwd(),
+		sessionDir: targetSessionDir,
+	});
 }
 
 /** Token (turnId) of the prompt currently occupying the shared queue, if any. */
@@ -955,6 +922,9 @@ async function executeSessionPrompt(params: {
 	logAutoRetry?: boolean;
 }): Promise<PromptExecutionResult> {
 	const { session, prompt, images, imageFallbackPrompt, attachmentContext, onEvent, logLabel, logMeta, logAutoRetry = true } = params;
+	const sessionId = session.sessionFile ? basename(session.sessionFile) : undefined;
+	const turnId = _activePromptToken ?? undefined;
+	return runWithLogContext({ sessionId, turnId }, async () => {
 	let output = "";
 	let streamError: string | undefined;
 	const promptStartTime = Date.now();
@@ -1031,6 +1001,7 @@ async function executeSessionPrompt(params: {
 	}
 
 	return { output, streamError };
+	});
 }
 
 /**

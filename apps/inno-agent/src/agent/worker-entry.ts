@@ -1,0 +1,308 @@
+/**
+ * Standalone Agent Worker subprocess entrypoint.
+ *
+ * Forked by `WorkerPoolExecutor` in the Master process. Each worker owns one
+ * isolated `pi-coding-agent` runtime (`pi-runner.ts`), forwards interactive
+ * question/permission prompts and heavy HostRpc calls (Office UNO, channels)
+ * back to Master over Node IPC, and self-terminates if the parent disconnects.
+ */
+import "source-map-support/register.js";
+import { randomUUID } from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { logger } from "../logger.js";
+import {
+	abortPromptForTurnToken,
+	appendAssistantNotificationInSession,
+	branchSessionBeforeUserMessage,
+	initSession,
+	persistCancelledQueuedTurn,
+	persistPendingUserTurn,
+	refreshConfiguredProviders,
+	reloadResources,
+	runManualCompactionInSession,
+	runPromptStreamingInSession,
+	steerPromptForTurnToken,
+	syncConfig,
+} from "./pi-runner.js";
+import {
+	PermissionBridge,
+	type AuthorizerVerdict,
+	type PermissionAskDetails,
+} from "./permission-bridge.js";
+import { QuestionBridge, type QuestionBridgeResult } from "./question-bridge.js";
+import { SessionEditError } from "./session-file-ops.js";
+import { createRemoteUnoCaller, createWorkerHostRpcClient } from "./worker-host-rpc.js";
+import type { MasterToWorkerMessage, WorkerToMasterMessage } from "./worker-protocol.js";
+
+function sendToMaster(msg: WorkerToMasterMessage): void {
+	if (typeof process.send === "function" && process.connected) {
+		process.send(msg);
+	}
+}
+
+let workerId = "worker-unknown";
+let activeTurn: { turnId: string; sessionId: string } | null = null;
+
+const pendingQuestions = new Map<string, (result: QuestionBridgeResult) => void>();
+const pendingPermissions = new Map<string, (verdict: AuthorizerVerdict) => void>();
+
+const rpcClient = createWorkerHostRpcClient(sendToMaster);
+
+/**
+ * Worker-local QuestionBridge subclass: forwards `ask()` to Master over IPC
+ * and awaits `bridge:question_response`.
+ */
+class WorkerQuestionBridgeProxy extends QuestionBridge {
+	override ask(params: unknown, toolCallId?: string): Promise<QuestionBridgeResult> {
+		const turn = activeTurn;
+		if (!turn) return Promise.resolve({ answers: [], cancelled: true, error: "no_ui" });
+		const questionId = randomUUID();
+		return new Promise<QuestionBridgeResult>((resolve) => {
+			pendingQuestions.set(questionId, resolve);
+			sendToMaster({
+				type: "bridge:question_ask",
+				turnId: turn.turnId,
+				sessionId: turn.sessionId,
+				questionId,
+				params,
+				toolCallId,
+			});
+		});
+	}
+}
+
+/**
+ * Worker-local PermissionBridge subclass: forwards `authorize()` to Master over
+ * IPC (so Master's shared `allow_session` cache & multi-turn UI router apply).
+ */
+class WorkerPermissionBridgeProxy extends PermissionBridge {
+	override authorize(details: PermissionAskDetails): Promise<AuthorizerVerdict> {
+		const turn = activeTurn;
+		if (!turn) {
+			return Promise.resolve({
+				kind: "deny",
+				reason: "Permission prompt unavailable (no active turn in worker).",
+			});
+		}
+		const requestId = typeof details.requestId === "string" && details.requestId ? details.requestId : randomUUID();
+		return new Promise<AuthorizerVerdict>((resolve) => {
+			pendingPermissions.set(requestId, resolve);
+			sendToMaster({
+				type: "bridge:permission_ask",
+				turnId: turn.turnId,
+				sessionId: turn.sessionId,
+				requestId,
+				details: { ...details, requestId },
+			});
+		});
+	}
+}
+
+const workerQuestionBridge = new WorkerQuestionBridgeProxy();
+const workerPermissionBridge = new WorkerPermissionBridgeProxy();
+
+function rejectAllPendingBridges(reason: string): void {
+	for (const [id, resolve] of pendingQuestions) {
+		pendingQuestions.delete(id);
+		resolve({ answers: [], cancelled: true, error: reason });
+	}
+	for (const [id, resolve] of pendingPermissions) {
+		pendingPermissions.delete(id);
+		resolve({ kind: "deny", reason });
+	}
+}
+
+async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
+	switch (msg.type) {
+		case "worker:init": {
+			const startedAt = Date.now();
+			workerId = msg.workerId;
+			try {
+				await initSession(msg.config, msg.paths, undefined, {
+					sandbox: msg.sandbox,
+					extensionDeps: {
+						unoCaller: createRemoteUnoCaller(rpcClient),
+						questionBridge: workerQuestionBridge,
+						permissionBridge: workerPermissionBridge,
+						// Master owns serialized L3 indexing on `turn:done` to prevent SQLITE_BUSY.
+						disableL3TurnIndexing: true,
+					},
+				});
+				sendToMaster({
+					type: "worker:ready",
+					workerId,
+					pid: process.pid,
+					startupMs: Date.now() - startedAt,
+				});
+			} catch (err) {
+				sendToMaster({
+					type: "worker:fatal",
+					workerId,
+					message: err instanceof Error ? err.message : String(err),
+					stack: err instanceof Error ? err.stack : undefined,
+				});
+				process.exit(1);
+			}
+			return;
+		}
+
+		case "turn:run": {
+			activeTurn = { turnId: msg.turnId, sessionId: msg.sessionId };
+			let cancelled = false;
+			try {
+				const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
+				const fullText = await runner(
+					msg.sessionPath,
+					msg.prompt,
+					(event) => {
+						sendToMaster({
+							type: "turn:event",
+							turnId: msg.turnId,
+							sessionId: msg.sessionId,
+							sessionPath: msg.sessionPath,
+							event,
+						});
+					},
+					msg.images,
+					{
+						token: msg.turnId,
+						isCancellationRequested: () => cancelled,
+						onFinish: (outcome) => {
+							if (outcome.type === "aborted") cancelled = true;
+						},
+						onFinalizeFailure: () => {},
+					},
+					msg.cwd,
+					msg.imageFallbackPrompt,
+					msg.attachmentContext,
+				);
+				sendToMaster({
+					type: "turn:done",
+					turnId: msg.turnId,
+					sessionId: msg.sessionId,
+					sessionPath: msg.sessionPath,
+					status: cancelled ? "aborted" : "completed",
+					fullText,
+					...(cancelled ? { reason: "cancelled" } : {}),
+				});
+			} catch (err) {
+				sendToMaster({
+					type: "turn:done",
+					turnId: msg.turnId,
+					sessionId: msg.sessionId,
+					sessionPath: msg.sessionPath,
+					status: cancelled ? "aborted" : "error",
+					fullText: "",
+					errorMessage: err instanceof Error ? err.message : String(err),
+					errorCode: cancelled ? "ABORTED" : "INTERNAL",
+				});
+			} finally {
+				activeTurn = null;
+				rejectAllPendingBridges("turn_finished");
+			}
+			return;
+		}
+
+		case "turn:abort": {
+			rejectAllPendingBridges(msg.reason || "aborted");
+			await abortPromptForTurnToken(msg.turnId);
+			return;
+		}
+
+		case "turn:steer": {
+			try {
+				await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images);
+			} catch (err) {
+				logger.warn({ err, turnId: msg.turnId, workerId }, "worker turn:steer failed");
+			}
+			return;
+		}
+
+		case "bridge:question_response": {
+			const resolve = pendingQuestions.get(msg.questionId);
+			if (resolve) {
+				pendingQuestions.delete(msg.questionId);
+				resolve(msg.result);
+			}
+			return;
+		}
+
+		case "bridge:permission_response": {
+			const resolve = pendingPermissions.get(msg.requestId);
+			if (resolve) {
+				pendingPermissions.delete(msg.requestId);
+				resolve(msg.verdict);
+			}
+			return;
+		}
+
+		case "host_rpc:result": {
+			rpcClient.handleResult(msg);
+			return;
+		}
+
+		case "config:sync": {
+			syncConfig(msg.config);
+			if (msg.refreshProviders) {
+				await refreshConfiguredProviders(msg.config);
+			}
+			return;
+		}
+
+		case "session:op": {
+			try {
+				let data: unknown = null;
+				if (msg.op === "branch") {
+					const entryId = String(msg.payload?.entryId ?? "");
+					data = await branchSessionBeforeUserMessage(msg.sessionPath ?? "", entryId);
+				} else if (msg.op === "append_notification") {
+					const text = String(msg.payload?.text ?? "");
+					const model = typeof msg.payload?.model === "string" ? msg.payload.model : undefined;
+					await appendAssistantNotificationInSession(msg.sessionPath ?? "", text, model);
+				} else if (msg.op === "persist_pending") {
+					const expectedSessionId = typeof msg.payload?.expectedSessionId === "string"
+						? msg.payload.expectedSessionId
+						: undefined;
+					data = persistPendingUserTurn(expectedSessionId);
+				} else if (msg.op === "persist_cancelled") {
+					const prompt = String(msg.payload?.prompt ?? "");
+					const expectedSessionId = String(msg.payload?.expectedSessionId ?? "");
+					const images = msg.payload?.images as ImageContent[] | undefined;
+					data = persistCancelledQueuedTurn(prompt, expectedSessionId, images);
+				} else if (msg.op === "reload") {
+					await reloadResources();
+				}
+				sendToMaster({ type: "session:op_result", reqId: msg.reqId, ok: true, data });
+			} catch (err) {
+				sendToMaster({
+					type: "session:op_result",
+					reqId: msg.reqId,
+					ok: false,
+					error: err instanceof Error ? err.message : String(err),
+					errorCode: err instanceof SessionEditError ? err.code : undefined,
+				});
+			}
+			return;
+		}
+
+		case "worker:shutdown": {
+			rejectAllPendingBridges(msg.reason || "shutdown");
+			rpcClient.failAll("worker_shutdown");
+			process.exit(0);
+		}
+	}
+}
+
+process.on("message", (raw: unknown) => {
+	if (!raw || typeof raw !== "object" || typeof (raw as { type?: unknown }).type !== "string") return;
+	void handleMasterMessage(raw as MasterToWorkerMessage).catch((err) => {
+		logger.error({ err, workerId }, "unhandled error in worker message handler");
+	});
+});
+
+// Self-terminate immediately if Master disconnects/crashes to prevent orphaned workers.
+process.on("disconnect", () => {
+	rejectAllPendingBridges("parent_disconnected");
+	rpcClient.failAll("parent_disconnected");
+	process.exit(0);
+});

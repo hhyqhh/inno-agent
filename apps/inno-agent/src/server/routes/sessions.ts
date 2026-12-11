@@ -2,8 +2,8 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
+import { getAgentExecutor } from "../../agent/executor.js";
 import {
-	branchSessionBeforeUserMessage,
 	createEmptySessionFile,
 	detachActiveSession,
 	getActivePromptToken,
@@ -677,7 +677,7 @@ export async function handleSessionsRoutes(
 			const branched = await runQueueOpWithTimeout(
 				req,
 				res,
-				(signal) => branchSessionBeforeUserMessage(sessionPath, entryId, { signal }),
+				(signal) => getAgentExecutor().branchSessionBeforeUserMessage(sessionPath, entryId, { signal }),
 			);
 			if (branched === null) return true;
 			await updateSessionQuestionMetadata((questions) => questions[sessionId]?.pending
@@ -845,13 +845,18 @@ export async function handleSessionsRoutes(
 			return true;
 		}
 		const sessionId = basename(sessionPath);
+		const executor = getAgentExecutor();
+		await executor.quiesceSession(sessionId);
 		// If deleting the currently active session, detach the runtime to a lazy
 		// unmaterialized session first so the agent doesn't keep referencing the
 		// deleted file, without creating an empty .jsonl on disk.
-		if (getCurrentSessionId() === sessionId) {
+		if (executor.mode === "in-process" && getCurrentSessionId() === sessionId) {
 			releaseQueueFromQuestionBlockedTurn("");
 			const detached = await runQueueOpWithTimeout(req, res, (signal) => detachActiveSession({ signal }));
-			if (detached === null) return true; // 409 session_busy already sent (or client gone)
+			if (detached === null) {
+				executor.resumeSession(sessionId);
+				return true; // 409 session_busy already sent (or client gone)
+			}
 		}
 
 		// If this session is the sole owner of a temp workspace, remove the
@@ -859,7 +864,13 @@ export async function handleSessionsRoutes(
 		const boundWorkspaceId = workspaceRegistry.getSessionWorkspaceId(sessionId);
 		const shouldDropTempWorkspace = workspaceRegistry.isOnlyTempSessionOwner(sessionId, boundWorkspaceId);
 
-		await rm(sessionPath, { force: true });
+		try {
+			await rm(sessionPath, { force: true });
+		} catch (err) {
+			executor.resumeSession(sessionId);
+			throw err;
+		}
+		executor.resumeSession(sessionId);
 		invalidateSessionSummaryCache(sessionPath);
 		// Clean sidecar metadata via serialized async updaters (no sync writeJson fallback).
 		try {

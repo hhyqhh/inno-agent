@@ -1,12 +1,10 @@
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
+import { getAgentExecutor } from "../agent/executor.js";
 import {
 	appendAssistantNotification,
-	appendAssistantNotificationInSession,
 	getCurrentSessionChannelHint,
-	runPromptInSession,
-	runPromptStreamingInSession,
 	runPromptSerialized,
 	type StreamEventCallback,
 } from "../agent/pi-runner.js";
@@ -125,7 +123,7 @@ export async function executeJob(
 				trigger,
 			});
 			if (options?.sessionPath) {
-				await appendAssistantNotificationInSession(options.sessionPath, output);
+				await getAgentExecutor().appendAssistantNotificationInSession(options.sessionPath, output);
 			}
 			await jobStore.mutate(job.id, (current) => ({
 				lastRunAt: finishedAt.toISOString(),
@@ -153,11 +151,11 @@ export async function executeJob(
 				? formatCheckInReminderOutput(job.prompt)
 			: options?.sessionPath
 				? options.onEvent
-					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
-					: await runPromptInSession(options.sessionPath, job.prompt)
+					? await getAgentExecutor().runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
+					: await getAgentExecutor().runPromptInSession(options.sessionPath, job.prompt)
 				: await runPromptSerialized(job.prompt);
 		if (isReminderJob) {
-			if (options?.sessionPath) await appendAssistantNotificationInSession(options.sessionPath, output);
+			if (options?.sessionPath) await getAgentExecutor().appendAssistantNotificationInSession(options.sessionPath, output);
 			else appendAssistantNotification(output);
 		}
 

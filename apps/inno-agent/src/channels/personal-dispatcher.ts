@@ -7,7 +7,7 @@ import { DedupeStore } from "./dedupe-store.js";
 import { ChannelRunLog, generateRunId } from "./run-log.js";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { logger } from "../logger.js";
+import { logger, runWithLogContext } from "../logger.js";
 import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
@@ -72,6 +72,7 @@ export class PersonalChannelDispatcher {
 	}
 
 	async handle(channel: ChatChannel, msg: IncomingMessage): Promise<void> {
+		return runWithLogContext({ channel: msg.channel }, async () => {
 		if (this.dedupeStore.isDuplicate(msg.channel, msg.messageId)) {
 			return;
 		}
@@ -154,7 +155,9 @@ export class PersonalChannelDispatcher {
 
 		const runId = generateRunId();
 		const startedAt = new Date();
+		const boundSessionId = targetSessionPath ? basename(targetSessionPath) : undefined;
 
+		return runWithLogContext({ runId, sessionId: boundSessionId }, async () => {
 		try {
 			let output: string;
 
@@ -219,6 +222,8 @@ export class PersonalChannelDispatcher {
 			logger.error({ err }, "dispatcher agent error");
 			await this.safeReply(channel, msg, "这次处理失败了，请稍后重试。");
 		}
+		});
+		});
 	}
 
 	getRunLog(): ChannelRunLog {

@@ -78,4 +78,30 @@ describe("PermissionBridge", () => {
 		await expect(first).resolves.toMatchObject({ kind: "deny", reason: expect.stringContaining("superseded") });
 		expect(bridge.respond({ sessionId: "s2", turnId: "t2", requestId: "r1", decision: "allow_once" })).toBe("not_found");
 	});
+
+	it("supports concurrent multi-session approval cards and shared allow_session cache", async () => {
+		const bridge = new PermissionBridge({ multiTurn: true });
+		const eventsA: Array<Record<string, unknown>> = [];
+		const eventsB: Array<Record<string, unknown>> = [];
+		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: (e) => eventsA.push(e), timeoutMs: 10_000 });
+		bridge.bindTurn({ sessionId: "s2", turnId: "t2", emit: (e) => eventsB.push(e), timeoutMs: 10_000 });
+
+		const askA = bridge.authorizeForTurn({ sessionId: "s1", turnId: "t1" }, { requestId: "req-a", toolName: "bash", command: "npm test" });
+		const askB = bridge.authorizeForTurn({ sessionId: "s2", turnId: "t2" }, { requestId: "req-b", toolName: "bash", command: "npm run lint" });
+
+		expect(bridge.listPending()).toHaveLength(2);
+		expect(bridge.pendingInfo("t1")).toEqual({ sessionId: "s1", turnId: "t1", requestId: "req-a" });
+		expect(bridge.pendingInfo("t2")).toEqual({ sessionId: "s2", turnId: "t2", requestId: "req-b" });
+
+		expect(bridge.respond({ sessionId: "s2", turnId: "t2", requestId: "req-a", decision: "allow_once" })).toBe("scope_mismatch");
+		expect(bridge.respond({ sessionId: "s1", turnId: "t1", requestId: "req-a", decision: "allow_session" })).toBe("accepted");
+		expect(bridge.respond({ sessionId: "s2", turnId: "t2", requestId: "req-b", decision: "deny", reason: "nope" })).toBe("accepted");
+
+		await expect(askA).resolves.toEqual({ kind: "allow" });
+		await expect(askB).resolves.toEqual({ kind: "deny", reason: "nope" });
+		expect(bridge.hasSessionApproval({ toolName: "bash", command: "npm test" })).toBe(true);
+		expect(bridge.respond({ sessionId: "s1", turnId: "t1", requestId: "req-a", decision: "allow_once" })).toBe("already_resolved");
+		expect(eventsA[0]).toMatchObject({ type: "permission_request", requestId: "req-a" });
+		expect(eventsB[0]).toMatchObject({ type: "permission_request", requestId: "req-b" });
+	});
 });

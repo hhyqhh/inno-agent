@@ -1,0 +1,395 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InnoConfig } from "../config.js";
+import type { RuntimePaths } from "../runtime.js";
+import { PermissionBridge } from "./permission-bridge.js";
+import { QuestionBridge } from "./question-bridge.js";
+import { WorkerPoolExecutor } from "./worker-pool.js";
+
+const FAKE_WORKER_SCRIPT = `
+let workerId = "fake";
+const pendingQuestions = new Map();
+const pendingRpcs = new Map();
+
+process.on("message", async (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    workerId = msg.workerId;
+    process.send({ type: "worker:ready", workerId, pid: process.pid, startupMs: 1 });
+    return;
+  }
+  if (msg.type === "bridge:question_response") {
+    const fn = pendingQuestions.get(msg.questionId);
+    if (fn) {
+      pendingQuestions.delete(msg.questionId);
+      fn(msg.result);
+    }
+    return;
+  }
+  if (msg.type === "host_rpc:result") {
+    const fn = pendingRpcs.get(msg.rpcId);
+    if (fn) {
+      pendingRpcs.delete(msg.rpcId);
+      fn(msg);
+    }
+    return;
+  }
+  if (msg.type === "turn:run") {
+    process.send({
+      type: "turn:event",
+      turnId: msg.turnId,
+      sessionId: msg.sessionId,
+      sessionPath: msg.sessionPath,
+      event: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "pid:" + process.pid } },
+    });
+
+    if (msg.prompt === "CRASH_NOW") {
+      process.exit(137);
+    }
+
+    if (msg.prompt === "ASK_QUESTION") {
+      const qId = "q-" + msg.turnId;
+      const result = await new Promise((resolve) => {
+        pendingQuestions.set(qId, resolve);
+        process.send({
+          type: "bridge:question_ask",
+          turnId: msg.turnId,
+          sessionId: msg.sessionId,
+          questionId: qId,
+          params: { questions: [{ question: "Proceed?" }] },
+        });
+      });
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: "answered:" + (result.answers?.[0]?.answer ?? "none") + ":pid=" + process.pid,
+      });
+      return;
+    }
+
+    if (msg.prompt === "CALL_UNO") {
+      const rpcId = "rpc-" + msg.turnId;
+      const res = await new Promise((resolve) => {
+        pendingRpcs.set(rpcId, resolve);
+        process.send({
+          type: "host_rpc:call",
+          rpcId,
+          service: "uno",
+          method: "inspect",
+          params: { docId: "doc-1" },
+        });
+      });
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: "uno:" + JSON.stringify(res.data),
+      });
+      return;
+    }
+
+    const delayMatch = /^SLEEP:(\\d+):(.*)$/.exec(msg.prompt);
+    if (delayMatch) {
+      await new Promise((r) => setTimeout(r, Number(delayMatch[1])));
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: delayMatch[2] + ":pid=" + process.pid,
+      });
+      return;
+    }
+
+    process.send({
+      type: "turn:done",
+      turnId: msg.turnId,
+      sessionId: msg.sessionId,
+      sessionPath: msg.sessionPath,
+      status: "completed",
+      fullText: "echo:" + msg.prompt + ":pid=" + process.pid,
+    });
+    return;
+  }
+  if (msg.type === "turn:steer") {
+    process.send({
+      type: "host_rpc:call",
+      rpcId: "steer-ack-" + msg.turnId,
+      service: "mcp_status",
+      method: "steered",
+      params: { turnId: msg.turnId, prompt: msg.prompt, pid: process.pid },
+    });
+    return;
+  }
+  if (msg.type === "config:sync") {
+    process.send({
+      type: "host_rpc:call",
+      rpcId: "sync-ack-" + process.pid,
+      service: "mcp_status",
+      method: "config_synced",
+      params: { pid: process.pid, defaultModel: msg.config?.defaultModel },
+    });
+    return;
+  }
+  if (msg.type === "worker:shutdown") {
+    process.exit(0);
+  }
+});
+`;
+
+const minimalConfig = {
+	defaultProvider: "test",
+	defaultModel: "test-model",
+	providers: {},
+} as unknown as InnoConfig;
+
+const minimalPaths = {
+	homeDir: "/tmp/inno-test",
+	configDir: "/tmp/inno-test/config",
+	configPath: "/tmp/inno-test/config/config.json",
+	dataDir: "/tmp/inno-test/data",
+	sessionDir: "/tmp/inno-test/data/sessions",
+	skillsDir: "/tmp/inno-test/skills",
+	workspaceDir: "/tmp/inno-test/workspace",
+	l1DataDir: "/tmp/inno-test/data/l1",
+	l2DataDir: "/tmp/inno-test/data/l2",
+	l3DataDir: "/tmp/inno-test/data/l3",
+} as unknown as RuntimePaths;
+
+describe("WorkerPoolExecutor (multi-process concurrency)", () => {
+	const cleanups: Array<() => Promise<void> | void> = [];
+
+	afterEach(async () => {
+		while (cleanups.length > 0) {
+			await cleanups.pop()!();
+		}
+	});
+
+	function createFakeWorkerPath(): string {
+		const dir = mkdtempSync(join(tmpdir(), "inno-worker-pool-test-"));
+		const scriptPath = join(dir, "fake-worker.mjs");
+		writeFileSync(scriptPath, FAKE_WORKER_SCRIPT, "utf-8");
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		return scriptPath;
+	}
+
+	it("runs session B concurrently in a second worker while session A is parked on ask_user_question", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const qBridge = new QuestionBridge({ multiTurn: true });
+		const pBridge = new PermissionBridge({ multiTurn: true });
+		const finishedSessions: string[] = [];
+
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 1,
+			workerEntryPath,
+			questionBridge: qBridge,
+			permissionBridge: pBridge,
+			onTurnFinished: (sessionId) => {
+				finishedSessions.push(sessionId);
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const eventsA: Array<Record<string, unknown>> = [];
+		qBridge.bindTurn({ sessionId: "session-a.jsonl", turnId: "turn-a", emit: (e) => eventsA.push(e), timeoutMs: 10_000 });
+		qBridge.bindTurn({ sessionId: "session-b.jsonl", turnId: "turn-b", emit: () => {}, timeoutMs: 10_000 });
+
+		const turnAPromise = pool.runPromptStreamingInSession(
+			"/tmp/session-a.jsonl",
+			"ASK_QUESTION",
+			() => {},
+			undefined,
+			{ token: "turn-a", onFinish: () => {}, onFinalizeFailure: () => {} },
+		);
+
+		// Wait until session A parks its question on Master's QuestionBridge.
+		await vi.waitFor(() => {
+			expect(qBridge.pendingInfo("turn-a")).not.toBeNull();
+		}, { timeout: 5_000 });
+
+		// While session A is blocked on user input, session B must complete immediately in another worker.
+		const resultB = await pool.runPromptStreamingInSession(
+			"/tmp/session-b.jsonl",
+			"hello-b",
+			() => {},
+			undefined,
+			{ token: "turn-b", onFinish: () => {}, onFinalizeFailure: () => {} },
+		);
+		expect(resultB).toContain("echo:hello-b:pid=");
+
+		// Now answer session A's question and confirm it finishes in a distinct worker PID.
+		const pendingA = qBridge.pendingInfo("turn-a")!;
+		expect(
+			qBridge.respond({
+				sessionId: "session-a.jsonl",
+				turnId: "turn-a",
+				questionId: pendingA.questionId,
+				result: {
+					answers: [{ questionIndex: 0, question: "Proceed?", kind: "option", answer: "yes" }],
+					cancelled: false,
+				},
+			}),
+		).toBe("accepted");
+
+		const resultA = await turnAPromise;
+		expect(resultA).toContain("answered:yes:pid=");
+
+		const pidA = resultA.split("pid=")[1];
+		const pidB = resultB.split("pid=")[1];
+		expect(pidA).not.toBe(pidB);
+		expect(finishedSessions).toEqual(["session-b.jsonl", "session-a.jsonl"]);
+	});
+
+	it("serializes multiple turns targeting the same session in FIFO order", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const order: string[] = [];
+		const t1 = pool.runPromptInSession("/tmp/same.jsonl", "SLEEP:80:first").then((r) => {
+			order.push("first");
+			return r;
+		});
+		const t2 = pool.runPromptInSession("/tmp/same.jsonl", "SLEEP:10:second").then((r) => {
+			order.push("second");
+			return r;
+		});
+
+		const [r1, r2] = await Promise.all([t1, t2]);
+		expect(r1).toContain("first:pid=");
+		expect(r2).toContain("second:pid=");
+		expect(order).toEqual(["first", "second"]);
+	});
+
+	it("proxies HostRpc uno calls back to Master and isolates single-worker crashes", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const unoCall = vi.fn(async (method: string, params?: Record<string, unknown>) => ({
+			ok: true,
+			result: { method, params, fromMaster: true } as any,
+		}));
+
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+			hostRpcDeps: { unoCaller: { call: unoCall } },
+		});
+		cleanups.push(() => pool.shutdown());
+
+		// 1. Verify HostRpc UNO proxy roundtrip.
+		const unoResult = await pool.runPromptInSession("/tmp/uno.jsonl", "CALL_UNO");
+		expect(unoCall).toHaveBeenCalledWith("inspect", { docId: "doc-1" });
+		expect(unoResult).toContain('"fromMaster":true');
+
+		// 2. Crash one worker while another session runs concurrently; the healthy session must succeed.
+		const healthyPromise = pool.runPromptInSession("/tmp/healthy.jsonl", "SLEEP:60:ok");
+		const crashPromise = pool.runPromptInSession("/tmp/crash.jsonl", "CRASH_NOW");
+
+		await expect(crashPromise).rejects.toThrow(/exited unexpectedly/i);
+		await expect(healthyPromise).resolves.toContain("ok:pid=");
+
+		// 3. Subsequent turns recover seamlessly with a fresh worker.
+		await expect(pool.runPromptInSession("/tmp/crash.jsonl", "after-crash")).resolves.toContain("echo:after-crash:pid=");
+	});
+
+	it("syncs config immediately to idle workers and recycles busy workers cleanly after turn end", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const syncedEvents: Array<Record<string, unknown>> = [];
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+			hostRpcDeps: {
+				onMcpStatusCall: async (_method, params) => {
+					if (params) syncedEvents.push(params);
+					return { ok: true };
+				},
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		// 1. Run a slow turn; trigger syncConfig while busy -> worker marked stale and recycled after turn finishes.
+		const busyTurn = pool.runPromptInSession("/tmp/busy.jsonl", "SLEEP:80:busy-done");
+		await vi.waitFor(() => expect(pool.stats().busy).toBe(1), { timeout: 3_000 });
+
+		const updatedConfig = { ...minimalConfig, defaultModel: "model-v2" } as InnoConfig;
+		pool.syncConfig(updatedConfig);
+
+		const firstResult = await busyTurn;
+		const firstPid = firstResult.split("pid=")[1];
+
+		// 2. Next turn should land on a fresh worker (different PID) because the stale worker was recycled.
+		const secondResult = await pool.runPromptInSession("/tmp/busy.jsonl", "after-recycle");
+		const secondPid = secondResult.split("pid=")[1];
+		expect(secondPid).not.toBe(firstPid);
+
+		// 3. Now worker is idle; syncConfig delivers directly over IPC without recycling.
+		pool.syncConfig({ ...minimalConfig, defaultModel: "model-v3" } as InnoConfig);
+		await vi.waitFor(() => {
+			expect(syncedEvents.some((e) => e.defaultModel === "model-v3" && String(e.pid) === secondPid)).toBe(true);
+		}, { timeout: 3_000 });
+	});
+
+	it("routes turn:steer over IPC to the exact worker owning the active turn", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const steeredEvents: Array<Record<string, unknown>> = [];
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+			hostRpcDeps: {
+				onMcpStatusCall: async (method, params) => {
+					if (method === "steered" && params) steeredEvents.push(params);
+					return { ok: true };
+				},
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		let started = false;
+		const activeTurn = pool.runPromptStreamingInSession(
+			"/tmp/steer.jsonl",
+			"SLEEP:150:done",
+			() => {
+				started = true;
+			},
+			undefined,
+			{ token: "turn-steer-1", onFinish: () => {}, onFinalizeFailure: () => {} },
+		);
+
+		await vi.waitFor(() => expect(started).toBe(true), { timeout: 3_000 });
+
+		const ok = await pool.steerPromptForTurnToken("turn-steer-1", "改用方案 B");
+		expect(ok).toBe(true);
+		expect(await pool.steerPromptForTurnToken("non-existent-turn", "nope")).toBe(false);
+
+		await vi.waitFor(() => {
+			expect(steeredEvents.some((e) => e.turnId === "turn-steer-1" && e.prompt === "改用方案 B")).toBe(true);
+		}, { timeout: 3_000 });
+
+		await expect(activeTurn).resolves.toContain("done:pid=");
+	});
+});

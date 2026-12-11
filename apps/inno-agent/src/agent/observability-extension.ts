@@ -11,12 +11,12 @@
  */
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { logger } from "../logger.js";
+import { createLogger, sanitizeHomePath } from "../logger.js";
 
 // ---------------------------------------------------------------------------
 // Child logger — also exported so pi-runner.ts can use it for auto_retry events
 // ---------------------------------------------------------------------------
-export const obsLogger = logger.child({ module: "observability" });
+export const obsLogger = createLogger("observability");
 
 // ---------------------------------------------------------------------------
 // Safe handler wrapper
@@ -65,17 +65,17 @@ function summarizeArgs(toolName: string, args: unknown): string {
       case "bash":
         return typeof a.command === "string" ? a.command : safeStringify(args);
       case "read":
-        return typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args);
+        return sanitizeHomePath(typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args));
       case "write":
-        return typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args);
+        return sanitizeHomePath(typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args));
       case "edit":
-        return typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args);
+        return sanitizeHomePath(typeof a.path === "string" ? a.path : typeof a.file_path === "string" ? a.file_path : safeStringify(args));
       case "grep":
         return typeof a.pattern === "string" ? `pattern="${a.pattern}"` : safeStringify(args);
       case "find":
         return typeof a.pattern === "string" ? `pattern="${a.pattern}"` : safeStringify(args);
       case "ls":
-        return typeof a.path === "string" ? a.path : safeStringify(args);
+        return sanitizeHomePath(typeof a.path === "string" ? a.path : safeStringify(args));
       default:
         return safeStringify(args);
     }

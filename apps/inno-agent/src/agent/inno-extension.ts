@@ -1,74 +1,65 @@
-import { existsSync, readFileSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
-import {
-	formatSkillsForPrompt,
-	loadSkillsFromDir,
-	type ExtensionAPI,
-	type ExtensionFactory,
-	type Skill,
-	type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import { isComputerUseEnabled, isSmartCompactEnabled, setDefaultModel, updateConfigAsync } from "../config.js";
+/**
+ * Inno Agent PI Extension composition root.
+ *
+ * Delegates cohesive responsibilities to `agent/extensions/*`:
+ * - `workspace-context.ts`: workspace path resolution, `agent.md`, linked skills, `before_agent_start`
+ * - `workspace-guard.ts`: mutation containment, linked-workspace restrictions, `open` guard, tool error logging
+ * - `domain-tools.ts`: L1/L2/L3 capabilities, slash commands, Document/OCR/Tavily/Office/Practice tools
+ * - `bundled-plugins.ts`: shared-jiti loading of bundled third-party TS PI plugins
+ */
+import type { ExtensionAPI, ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { setDefaultModel, updateConfigAsync } from "../config.js";
 import { createDefaultCapabilities } from "../bootstrap/default-capabilities.js";
 import type { AgentCapabilityFactory } from "./capabilities.js";
-import { createPracticeTools } from "./practice-tools.js";
-import { createDocumentTools } from "./document-tools.js";
-import { createOcrTools } from "./ocr-tools.js";
-import { createOfficeTools } from "./office-tools.js";
 import type { ConfigHolder } from "./config-holder.js";
+import type { UnoCaller } from "./office-tools.js";
+import type { PermissionBridge } from "./permission-bridge.js";
+import type { QuestionBridge } from "./question-bridge.js";
+import { toSdkModel } from "./model-registration.js";
 import {
 	COMPACT_NOW_COMMAND,
 	COMPACT_NOW_SLASH_COMMAND,
-	INNO_SLASH_COMMANDS,
 	INNO_SLASH_COMMAND_NAMES,
 	INNO_WEB_SAFE_COMMAND_NAMES,
 	collapseInnoSlashCommand,
 	expandInnoSlashCommand,
 	isCompactNowCommand,
 } from "../shared/inno-slash-commands.js";
-import { createTavilyTools } from "./tavily-tools.js";
-import { ensureWebAccessConfigAsync, resolvePiAiJitiAliases } from "./web-access-config.js";
-import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "./permission-system-config.js";
-import { isSmartCompactLoaded } from "./smart-compact-extension.js";
-import { loadLiteratureReviewExtension } from "./literature-review-extension.js";
-import { permissionBridge, type PermissionAskDetails } from "./permission-bridge.js";
-import { checkWorkspaceMutationPath } from "./workspace-path-guard.js";
-import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "./system-prompt.js";
-import { syncProvidersForSubagentsAsync } from "./provider-sync.js";
-import { toSdkModel } from "./model-registration.js";
-import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel, setThinkingLevelResolver, thinkingPreferenceFor } from "../shared/thinking-settings.js";
-import { questionBridge } from "./question-bridge.js";
+import {
+	DEFAULT_CHAT_THINKING_LEVEL,
+	resolveChatThinkingLevel,
+	setThinkingLevelResolver,
+	thinkingPreferenceFor,
+} from "../shared/thinking-settings.js";
 import { logger } from "../logger.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { ChannelName } from "../channels/types.js";
 import type { RuntimePaths } from "../runtime.js";
-import type { LinkedWorkspaceContext, WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
+import { registerBundledPlugins } from "./extensions/bundled-plugins.js";
+import { registerDomainTools } from "./extensions/domain-tools.js";
+import {
+	buildLinkedWorkspaceSkillsSection,
+	formatLinkedWorkspacesSection,
+	registerWorkspaceContextHook,
+	resolveActiveWorkspaceDir,
+	resolveAllowedReadDirs,
+} from "./extensions/workspace-context.js";
+import { registerWorkspaceGuards } from "./extensions/workspace-guard.js";
 
 const INNO_VERSION = "0.0.1";
 
-/**
- * Create the inno-agent extension factory.
- *
- * This extension:
- * 1. Registers the custom provider (InnoSpark OpenAI-compatible API)
- * 2. Registers L1 learner tools
- * 3. Registers scheduler tools (create/list/update/delete jobs)
- * 4. Registers L2 Wiki memory tools (archive/query)
- * 5. Injects L1 context into system prompt before each agent turn
- * 6. Customizes the startup header to show "inno" branding
- */
 export type { ConfigHolder };
 export {
 	COMPACT_NOW_COMMAND,
 	COMPACT_NOW_SLASH_COMMAND,
 	INNO_SLASH_COMMAND_NAMES,
 	INNO_WEB_SAFE_COMMAND_NAMES,
+	buildLinkedWorkspaceSkillsSection,
 	collapseInnoSlashCommand,
 	expandInnoSlashCommand,
+	formatLinkedWorkspacesSection,
 	isCompactNowCommand,
 };
 
@@ -89,258 +80,13 @@ export interface InnoExtensionDeps {
 	 * extension never bypasses the server's serialized config state.
 	 */
 	persistDefaultModel?: (provider: string, model: string) => Promise<void> | void;
-}
-
-/** File name for per-workspace agent context, loaded into the prompt each turn. */
-const WORKSPACE_AGENT_FILE = "agent.md";
-/** Directory holding per-workspace private skills (merged with global skills). */
-const WORKSPACE_SKILLS_DIR = ".skills";
-
-/**
- * Resolve the directory of the workspace bound to the active session.
- * Server: maps the current session id → workspace via the registry.
- * CLI / no registry: falls back to the runtime workspace root.
- */
-function resolveActiveWorkspaceDir(paths: RuntimePaths, deps?: InnoExtensionDeps): string {
-	if (deps?.workspaceRegistry && deps.getCurrentSessionId) {
-		try {
-			const sessionId = deps.getCurrentSessionId();
-			if (sessionId) {
-				const workspaceId = deps.workspaceRegistry.getSessionWorkspaceId(sessionId);
-				const dir = deps.workspaceRegistry.resolveWorkspaceDir(workspaceId);
-				if (dir) return dir;
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to resolve active workspace dir, falling back to root");
-			// Fall through to the workspace root.
-		}
-	}
-	return paths.workspaceDir;
-}
-
-async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: InnoExtensionDeps): Promise<string[]> {
-	const activeDir = resolveActiveWorkspaceDir(paths, deps);
-	const dirs = [
-		activeDir,
-		join(paths.dataDir, "downloads"),
-		join(paths.l2DataDir, "raw"),
-	];
-	const sessionId = deps?.getCurrentSessionId?.();
-	if (sessionId && deps?.workspaceRegistry) {
-		try {
-			const wsContext = await deps.workspaceRegistry.getSessionWorkspaceContext(sessionId);
-			for (const linked of wsContext?.linkedWorkspaces ?? []) {
-				if (linked.absDir) dirs.push(linked.absDir);
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to resolve linked workspace dirs for read allowlist");
-		}
-	}
-	return [...new Set(dirs)];
-}
-
-/**
- * Build extra system-prompt sections for the active workspace:
- * - the workspace's `agent.md` content (if present)
- * - a private-skills block discovered under `<workspace>/.skills`
- * Also returns the discovered active private skill names so linked workspaces
- * can skip colliding names (active workspace takes precedence).
- */
-function buildWorkspaceContextSections(workspaceDir: string): { sections: string[]; privateSkillNames: Set<string> } {
-	const sections: string[] = [];
-	const privateSkillNames = new Set<string>();
-
-	const agentFile = join(workspaceDir, WORKSPACE_AGENT_FILE);
-	if (existsSync(agentFile)) {
-		try {
-			const content = readFileSync(agentFile, "utf-8").trim();
-			if (content) {
-				sections.push(`# 工作区上下文 (${WORKSPACE_AGENT_FILE})\n\n${content}`);
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to read workspace agent.md");
-			// Ignore unreadable agent.md
-		}
-	}
-
-	const skillsDir = join(workspaceDir, WORKSPACE_SKILLS_DIR);
-	if (existsSync(skillsDir)) {
-		try {
-			const { skills } = loadSkillsFromDir({ dir: skillsDir, source: "path" });
-			if (skills.length > 0) {
-				for (const skill of skills) privateSkillNames.add(skill.name);
-				const block = formatSkillsForPrompt(skills);
-				if (block.trim()) {
-					sections.push(`# 本工作区私有技能\n${block}`);
-				}
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to discover workspace skills");
-			// Ignore skill discovery failures
-		}
-	}
-
-	return { sections, privateSkillNames };
-}
-
-/**
- * Format read-only reference instructions for linked workspaces.
- * The tool-call guards below enforce the linked workspace write boundary.
- */
-export function formatLinkedWorkspacesSection(linkedWorkspaces: LinkedWorkspaceContext[]): string {
-	if (linkedWorkspaces.length === 0) return "";
-	return [
-		"# 关联工作区（只读参考）",
-		"以下工作区与当前工作区关联。需要参考资料、模板或历史文档时，可使用只读工具（如 read / grep / find / ls）按需查阅这些目录。",
-		"写入边界不变：所有新增或修改的文件仍必须保存在当前工作区，禁止向关联工作区写入或修改文件。",
-		"此会话请使用内置文件工具。Bash 和子代理无法约束到当前工作区，因此不可用。",
-		JSON.stringify(
-			linkedWorkspaces.map((ws) => ({
-				name: ws.name,
-				...(ws.purpose ? { purpose: ws.purpose } : {}),
-				path: ws.absDir,
-			})),
-		),
-	].join("\n");
-}
-
-/**
- * Discover private skills under linked workspaces' `.skills/` directories.
- * Skills whose names collide with the active workspace (or an earlier linked
- * workspace) are skipped so the active workspace always takes precedence.
- */
-interface LinkedSkillsCacheEntry {
-	fingerprint: string;
-	skills: Skill[];
-}
-
-const LINKED_SKILLS_CACHE_MAX = 64;
-const linkedSkillsCache = new Map<string, LinkedSkillsCacheEntry>();
-
-async function fingerprintSkillDirs(dirs: string[]): Promise<string> {
-	const parts = await Promise.all(dirs.map(async (dir) => {
-		try {
-			const dirStat = await stat(dir);
-			const entries = await readdir(dir, { withFileTypes: true });
-			entries.sort((a, b) => a.name.localeCompare(b.name));
-			const childParts = await Promise.all(entries.map(async (entry) => {
-				const childPath = join(dir, entry.name);
-				try {
-					const s = await stat(childPath);
-					if (entry.isDirectory()) {
-						try {
-							const skillMdStat = await stat(join(childPath, "SKILL.md"));
-							return `${entry.name}:d:${s.mtimeMs}:${skillMdStat.size}:${skillMdStat.mtimeMs}`;
-						} catch {
-							return `${entry.name}:d:${s.mtimeMs}`;
-						}
-					}
-					return `${entry.name}:f:${s.size}:${s.mtimeMs}`;
-				} catch {
-					return `${entry.name}:missing`;
-				}
-			}));
-			return `${dir}@${dirStat.mtimeMs}[${childParts.join(",")}]`;
-		} catch {
-			return `${dir}@missing`;
-		}
-	}));
-	return parts.join("|");
-}
-
-export async function buildLinkedWorkspaceSkillsSection(
-	linkedWorkspaces: LinkedWorkspaceContext[],
-	existingSkillNames: ReadonlySet<string> = new Set(),
-): Promise<string> {
-	try {
-		const dirs = (await Promise.all(linkedWorkspaces.map(async (ws) => {
-			const dir = join(ws.absDir, WORKSPACE_SKILLS_DIR);
-			try {
-				return (await stat(dir)).isDirectory() ? dir : undefined;
-			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-					logger.warn({ workspaceId: ws.id }, "failed to inspect linked workspace skills directory");
-				}
-				return undefined;
-			}
-		}))).filter((dir) => dir !== undefined);
-		if (!dirs.length) return "";
-
-		// Cache worker discovery results by skill-directory fingerprint so every
-		// turn does not spawn a fresh Node worker and dynamically import the SDK.
-		const cacheKey = dirs.join("\0");
-		const fingerprint = await fingerprintSkillDirs(dirs);
-		const cached = linkedSkillsCache.get(cacheKey);
-		let skills: Skill[];
-		if (cached && cached.fingerprint === fingerprint) {
-			skills = cached.skills;
-		} else {
-			// The SDK walks skills synchronously. Run one worker for the linked set
-			// to preserve its discovery rules without blocking other server requests.
-			const sdk = pathToFileURL(resolvePluginFile(import.meta.url, "@earendil-works/pi-coding-agent", "dist/index.js")).href;
-			skills = await new Promise<Skill[]>((resolve, reject) => {
-				const worker = new Worker(`
-					const { parentPort, workerData } = require("node:worker_threads");
-					import(workerData.sdk).then(({ loadSkillsFromDir }) => {
-						parentPort.postMessage(workerData.dirs.flatMap(dir => loadSkillsFromDir({ dir, source: "path" }).skills));
-					}).catch(error => { throw error; });
-				`, { eval: true, execArgv: [], workerData: { dirs, sdk } });
-				let settled = false;
-				const finish = (fn: () => void) => {
-					if (settled) return;
-					settled = true;
-					clearTimeout(timer);
-					void worker.terminate().catch(() => {});
-					fn();
-				};
-				// Bound worker startup/walk time so a stuck worker can never deadlock the session queue.
-				const timer = setTimeout(() => {
-					finish(() => reject(new Error("Skill discovery worker timed out")));
-				}, 5_000);
-				timer.unref?.();
-				worker.once("message", (result: Skill[]) => finish(() => resolve(result)));
-				worker.once("error", (err) => finish(() => reject(err)));
-				worker.once("exit", (code) => finish(() => reject(new Error(`Skill discovery worker exited with code ${code}`))));
-			});
-			if (linkedSkillsCache.size >= LINKED_SKILLS_CACHE_MAX && !linkedSkillsCache.has(cacheKey)) {
-				const oldestKey = linkedSkillsCache.keys().next().value;
-				if (oldestKey !== undefined) linkedSkillsCache.delete(oldestKey);
-			}
-			linkedSkillsCache.set(cacheKey, { fingerprint, skills });
-		}
-		const seen = new Set(existingSkillNames);
-		const mergedSkills = skills.filter((skill) => {
-			if (seen.has(skill.name)) return false;
-			seen.add(skill.name);
-			return true;
-		});
-		const block = formatSkillsForPrompt(mergedSkills);
-		return block.trim() ? `# 关联工作区私有技能（只读参考）\n${block}` : "";
-	} catch (err) {
-		logger.warn({ err }, "failed to discover linked workspace skills");
-		return "";
-	}
-}
-
-function formatWorkspaceFileInstructions(workspaceDir: string): string {
-	return [
-		"# 当前会话文件工作区",
-		`文件浏览器只显示此目录中的文件：\`${workspaceDir}\``,
-		"调用 write 或 edit 时必须使用相对于该目录的路径，例如 `notes.md` 或 `src/main.py`。",
-		"不要使用该目录之外的绝对路径，也不要通过 `..` 或符号链接越过该目录；越界修改会被拒绝。",
-	].join("\n");
-}
-
-/**
- * Detect whether a bash command tries to launch a file/URL via `open` (macOS)
- * or `xdg-open` (Linux). In browser-accessible deployments these execute on
- * the server host where the user can't see them; the web file panel already
- * auto-opens a preview when files are written.
- */
-const OPEN_LAUNCH_CMD_RE = /(?:^|[;&|]|\s&&\s)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:xdg-)?open\s+\S/;
-
-function isOpenLaunchCommand(command: string): boolean {
-	return OPEN_LAUNCH_CMD_RE.test(command);
+	/** Optional UNO caller (HostRpc proxy in worker-pool mode; defaults to local UnoSidecar). */
+	unoCaller?: UnoCaller;
+	/** Optional scoped bridges (defaults to process singletons in single-process mode). */
+	questionBridge?: QuestionBridge;
+	permissionBridge?: PermissionBridge;
+	/** Disable in-worker L3 turn_end indexing when Master owns serialized L3 writes. */
+	disableL3TurnIndexing?: boolean;
 }
 
 export function createInnoExtension(
@@ -350,7 +96,8 @@ export function createInnoExtension(
 	deps?: InnoExtensionDeps,
 ): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
-		setThinkingLevelResolver(model => thinkingPreferenceFor(configHolder.current, model));
+		setThinkingLevelResolver((model) => thinkingPreferenceFor(configHolder.current, model));
+
 		// 1. Register configured backend model providers.
 		const config = configHolder.current;
 		for (const [providerId, providerConfig] of Object.entries(config.providers)) {
@@ -364,313 +111,13 @@ export function createInnoExtension(
 			});
 		}
 
+		// 2. Session lifecycle: thinking-level sync, TUI header, and default-model persistence.
 		pi.on("session_start", async (_event, ctx) => {
-			if (!ctx.model) return;
-			const chatLevel = resolveChatThinkingLevel(configHolder.current, ctx.model)
-				?? (ctx.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
-			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
-		});
-		pi.on("model_select", async (event) => {
-			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model)
-				?? (event.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
-			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
-			const cfg = configHolder.current;
-			if (!cfg.providers[event.model.provider]) return;
-			try {
-				if (deps?.persistDefaultModel) {
-					await deps.persistDefaultModel(event.model.provider, event.model.id);
-				} else {
-					// CLI mode (no server owner): use locked read-modify-write so a
-					// concurrently running server's config edits are never clobbered.
-					configHolder.current = await updateConfigAsync(
-						paths.configPath,
-						(latest) => setDefaultModel(latest, event.model.provider, event.model.id),
-						cfg,
-					);
-				}
-			} catch (err) {
-				// The selected model may be a runtime-only model; leave persisted config unchanged.
-				logger.warn({ err, provider: event.model.provider, modelId: event.model.id }, "model_select: failed to persist default model to config");
+			if (ctx.model) {
+				const chatLevel = resolveChatThinkingLevel(configHolder.current, ctx.model)
+					?? (ctx.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
+				if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 			}
-		});
-
-		// 2. Assemble domain capabilities (L1/L2/L3 memory, channels, skill-generator)
-		// via the injected factory so `inno-extension.ts` stays decoupled from concrete domains.
-		const getAllowedReadDirs = () => resolveAllowedReadDirs(paths, deps);
-		const capabilityFactory = deps?.capabilityFactory ?? createDefaultCapabilities;
-		const capabilities = capabilityFactory({
-			configHolder,
-			paths,
-			channelRegistry,
-			workspaceRegistry: deps?.workspaceRegistry,
-			getCurrentSessionId: deps?.getCurrentSessionId,
-			recordChannelInteraction: deps?.recordChannelInteraction,
-			onSkillsChanged: deps?.onSkillsChanged,
-			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
-			getAllowedReadDirs,
-		});
-		for (const tool of capabilities.tools) {
-			pi.registerTool(tool);
-		}
-		capabilities.onBoot?.();
-
-		// 2b. Inno slash commands (web + CLI). Unlike the bundled plugins' TUI
-		// overlay commands, these run headless: the handler expands into a normal
-		// user message that steers the agent to the right memory tool, so the
-		// result streams back as an ordinary turn. listSlashCommands() marks
-		// them webSafe via INNO_SLASH_COMMAND_NAMES (inline extension factories
-		// get a synthetic "<inline:N>" sourceInfo, so the path is not usable).
-		for (const command of INNO_SLASH_COMMANDS) {
-			pi.registerCommand(command.name, {
-				description: command.description,
-				handler: async (args) => {
-					pi.sendUserMessage(command.buildMessage(args.trim()));
-				},
-			});
-		}
-		pi.registerCommand(COMPACT_NOW_COMMAND, {
-			description: "立即压缩当前会话上下文；优先使用 Smart Compact Fast，未加载时使用 Pi 原生压缩",
-			handler: async (args, ctx) => {
-				if (args.trim()) {
-					if (ctx.hasUI) ctx.ui.notify(`用法: ${COMPACT_NOW_SLASH_COMMAND}`, "warning");
-					return;
-				}
-				if (isSmartCompactEnabled(configHolder.current) && isSmartCompactLoaded()) {
-					// Dispatch the plugin's own headless command so manual compaction is
-					// forced even below its automatic threshold. TUI subscriptions stay
-					// alive for the asynchronous compaction callbacks.
-					pi.sendUserMessage("/smart-compact fast", { expandPromptTemplates: true });
-					return;
-				}
-				ctx.compact();
-			},
-		});
-
-		// 3. Register host-injected extra tools (e.g. scheduler tools wired by server/CLI).
-		for (const tool of deps?.extraTools ?? []) {
-			pi.registerTool(tool);
-		}
-
-		// 4b. Register document parsing tools
-		const documentTools = createDocumentTools(getAllowedReadDirs);
-		for (const tool of documentTools) {
-			pi.registerTool(tool);
-		}
-
-		// 4c. Register OCR tool (Baidu PaddleOCR-VL). Used when the configured
-		// chat model cannot natively recognize images. Reads credentials live
-		// from configHolder so settings changes take effect without restart.
-		const ocrTools = createOcrTools(configHolder, getAllowedReadDirs);
-		for (const tool of ocrTools) {
-			pi.registerTool(tool);
-		}
-
-		// 4d. Register web search tool (Tavily). Default internet search
-		// capability; reads the API key live from configHolder.
-		const tavilyTools = createTavilyTools(configHolder);
-		for (const tool of tavilyTools) {
-			pi.registerTool(tool);
-		}
-
-		// 4d2. Register Office document tools (LibreOffice UNO headless engine).
-		// Default on (plugins.officeEngine.enabled !== false); each tool checks
-		// engine availability at call time, so machines without LibreOffice get
-		// a graceful error instead of a broken tool.
-		if (configHolder.current.plugins?.officeEngine?.enabled !== false) {
-			const officeTools = createOfficeTools(() => resolveActiveWorkspaceDir(paths, deps));
-			for (const tool of officeTools) {
-				pi.registerTool(tool);
-			}
-		}
-
-		// 4f. Register practice-lab tools (when workspace registry available)
-		if (deps?.workspaceRegistry && deps.getCurrentSessionId) {
-			const practiceTools = createPracticeTools({
-				registry: deps.workspaceRegistry,
-				getCurrentSessionId: deps.getCurrentSessionId,
-			});
-			for (const tool of practiceTools) {
-				pi.registerTool(tool);
-			}
-		}
-
-		// 5. Keep built-in file mutations inside the workspace bound to the
-		// active session. PI accepts absolute paths, so cwd alone is not a
-		// sufficient boundary when the model emits a stale parent path.
-		pi.on("tool_call", async (event) => {
-			if (event.toolName === "bash" || event.toolName === "subagent") {
-				// Child processes don't inherit the in-process file tool guard. A shell
-				// command can compute its write targets at runtime, so path matching can't enforce this.
-				const sessionId = deps?.getCurrentSessionId?.();
-				if (!sessionId || !deps?.workspaceRegistry) return undefined;
-				try {
-					const configuration = await deps.workspaceRegistry.getWorkspaceConfigurationForSession(sessionId);
-					if (!configuration?.linkedWorkspaceIds?.length) return undefined;
-				} catch {
-					logger.warn("failed to check linked workspace permissions");
-					return { block: true, reason: "无法确认当前工作区的只读关联配置，已阻止执行。" };
-				}
-				return { block: true, reason: "当前工作区启用了只读关联，无法安全执行 Bash 或委派子代理。请用 read、grep、find、ls 查阅资料，用 write 或 edit 修改当前工作区文件。" };
-			}
-			if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
-
-			const requestedPath = event.input.path;
-			const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
-			if (typeof requestedPath !== "string") {
-				return { block: true, reason: "文件路径无效，请使用当前工作区内的相对路径。" };
-			}
-
-			const check = checkWorkspaceMutationPath(workspaceDir, requestedPath);
-			if (check.allowed) return undefined;
-
-			logger.warn(
-				{
-					toolName: event.toolName,
-					reason: check.reason,
-				},
-				"blocked file mutation outside active workspace",
-			);
-			return {
-				block: true,
-				reason: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
-			};
-		});
-
-		// 5b. Block `open`/`xdg-open` shell commands. In server deployments
-		// these run on the host where the user can't see the result; the web
-		// file panel already auto-opens a preview when files are written.
-		pi.on("tool_call", async (event) => {
-			if (event.toolName !== "bash") return undefined;
-			const command = event.input?.command;
-			if (typeof command !== "string" || !isOpenLaunchCommand(command)) return undefined;
-			logger.warn({ toolName: "bash" }, "blocked open/xdg-open command in bash tool");
-			return {
-				block: true,
-				reason: "不要使用 open/xdg-open 命令打开文件。文件生成后用户会在浏览器右侧的文件预览面板自动看到结果；如需引导用户查看，在回复里说明文件路径即可。",
-			};
-		});
-
-		// 5a. Log all tool execution errors centrally. This covers every tool
-				// registered with the PI SDK — both Inno's custom tools and the
-				// built-in bash/read/edit/write/grep/find/ls tools — without needing
-			// per-tool try/catch blocks.
-			pi.on("tool_result", async (event) => {
-				if (event.isError) {
-					const text = Array.isArray(event.content)
-						? event.content.map((c) => (c as { text?: string }).text ?? "").join(" ").slice(0, 500)
-						: String(event.content ?? "").slice(0, 500);
-					const inputKeys = event.input && typeof event.input === "object"
-						? Object.keys(event.input as Record<string, unknown>)
-						: undefined;
-					logger.warn(
-						{ toolName: event.toolName, toolCallId: event.toolCallId, inputKeys },
-						"Tool call failed: %s — %s",
-						event.toolName,
-						text || "(no error text)",
-					);
-				}
-			});
-
-			// 6. Inject L1 context and custom system prompt before each agent turn
-			pi.on("before_agent_start", async (event, ctx) => {
-				const sections: string[] = [INNO_SYSTEM_PROMPT];
-
-				// Inject domain system context (e.g. L1 learner profile + onboarding guide).
-				if (capabilities.getSystemContextSections) {
-					sections.push(...(await capabilities.getSystemContextSections()));
-				}
-
-				// Inject per-workspace context: agent.md + private skills + linked workspaces.
-				const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
-				sections.push(formatWorkspaceFileInstructions(workspaceDir));
-				const activeWorkspaceContext = buildWorkspaceContextSections(workspaceDir);
-				sections.push(...activeWorkspaceContext.sections);
-				const sessionId = deps?.getCurrentSessionId?.();
-				const wsContext = sessionId
-					? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
-					: undefined;
-				const configuration = wsContext?.workspace;
-				if (configuration?.purpose || configuration?.skillNames?.length) {
-					sections.push([
-						"# Workspace preferences",
-						"Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.",
-						JSON.stringify({ purpose: configuration.purpose, preferredSkills: configuration.skillNames }),
-					].join("\n"));
-				}
-				if (wsContext?.linkedWorkspaces.length) {
-					const linkedSection = formatLinkedWorkspacesSection(wsContext.linkedWorkspaces);
-					if (linkedSection) sections.push(linkedSection);
-					const linkedSkillsSection = await buildLinkedWorkspaceSkillsSection(
-						wsContext.linkedWorkspaces,
-						activeWorkspaceContext.privateSkillNames,
-					);
-					if (linkedSkillsSection) sections.push(linkedSkillsSection);
-				}
-
-				// Mention the rpiv-todo task-list rules only when the plugin is
-				// actually loaded (mirrors the registration gate in section 10).
-				if (configHolder.current.plugins?.todo?.enabled !== false) {
-					sections.push(TODO_PROMPT_HINT);
-				}
-
-				// Mention the pi-web-access fetch tools only when the plugin is
-				// actually loaded (mirrors the registration gate in section 10).
-				if (configHolder.current.plugins?.webAccess?.enabled !== false) {
-					sections.push(WEB_ACCESS_PROMPT_HINT);
-				}
-
-				// Inject turn-specific recall sections (e.g. threshold-gated L3 recall).
-				if (capabilities.getTurnRecallSections && "prompt" in event && event.prompt) {
-					let currentSessionId = "";
-					const sessionFile = ctx.sessionManager.getSessionFile?.();
-					if (sessionFile) currentSessionId = sessionFile.split(/[\\/]/).pop() ?? "";
-					if (!currentSessionId && deps?.getCurrentSessionId) currentSessionId = deps.getCurrentSessionId();
-					const recallSections = await capabilities.getTurnRecallSections({
-						prompt: event.prompt,
-						sessionId: currentSessionId || undefined,
-						relatedSessionIds: wsContext?.relatedSessionIds,
-					});
-					sections.push(...recallSections);
-				}
-
-				// Inject the latest run record for this session, so the agent can
-				// answer "explain the last run" without separate tool calls.
-				if (deps?.runRecordStore && deps.getCurrentSessionId) {
-					try {
-						const sid = deps.getCurrentSessionId();
-						const last = deps.runRecordStore.getLatestForSession(sid);
-						if (last) {
-							const tail = deps.runRecordStore.getOutputTail(last, 80);
-							sections.push(
-								[
-									"[最近一次代码运行]",
-									`命令: ${last.command}`,
-									`目录: ${last.cwd}`,
-									`开始: ${last.startedAt}`,
-									last.endedAt ? `结束: ${last.endedAt}` : "结束: (运行中或异常退出)",
-									last.exitCode !== undefined ? `exit: ${last.exitCode}` : "exit: ?",
-									last.sourceFile ? `源文件: ${last.sourceFile}` : "",
-									"输出 (tail 80 行):",
-									"```",
-									tail || "(空)",
-									"```",
-								].filter(Boolean).join("\n"),
-							);
-						}
-					} catch (err) {
-						logger.warn({ err }, "Failed to fetch run record (non-fatal)");
-					}
-				}
-
-				sections.push(event.systemPrompt);
-
-				return {
-					systemPrompt: sections.join("\n\n"),
-				};
-		});
-
-		// 7. Custom startup header
-		pi.on("session_start", async (_event, ctx) => {
 			if (ctx.hasUI) {
 				ctx.ui.setHeader((_tui, theme) => ({
 					render(_width: number): string[] {
@@ -691,292 +138,46 @@ export function createInnoExtension(
 			}
 		});
 
-		// 7b. Incrementally index the active session into L3 after each turn, so
-		// the just-finished exchange becomes recallable in future conversations.
-		pi.on("turn_end", async (_event, ctx) => {
+		pi.on("model_select", async (event) => {
+			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model)
+				?? (event.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
+			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
+			const cfg = configHolder.current;
+			if (!cfg.providers[event.model.provider]) return;
 			try {
-				const sessionFile = ctx.sessionManager.getSessionFile?.();
-				const sessionId = sessionFile ? sessionFile.split(/[\\/]/).pop() ?? "" : "";
-				if (sessionId && capabilities.onAgentEnd) await capabilities.onAgentEnd(sessionId);
+				if (deps?.persistDefaultModel) {
+					await deps.persistDefaultModel(event.model.provider, event.model.id);
+				} else {
+					configHolder.current = await updateConfigAsync(
+						paths.configPath,
+						(latest) => setDefaultModel(latest, event.model.provider, event.model.id),
+						cfg,
+					);
+				}
 			} catch (err) {
-				// best-effort — indexing must not affect the turn
-				logger.warn({ err }, "L3 turn_end indexing failed (non-fatal)");
+				logger.warn({ err, provider: event.model.provider, modelId: event.model.id }, "model_select: failed to persist default model to config");
 			}
 		});
 
-		// 8. Register pi-subagents extension (when enabled)
-		if (config.subagents?.enabled) {
-			try {
-				await syncProvidersForSubagentsAsync(config);
-				const { createJiti } = await import("jiti/static");
-				const jiti = createJiti(import.meta.url, { moduleCache: false });
-				const subagentModulePath = ["pi-subagents", "src", "extension", "index.ts"].join("/");
-				const mod = await jiti.import(subagentModulePath, { default: true });
-				const registerSubagentExtension = mod as (pi: ExtensionAPI) => void;
-				if (typeof registerSubagentExtension === "function") {
-					registerSubagentExtension(pi);
-				}
-			} catch (err) {
-				logger.warn({ err }, "Failed to load pi-subagents extension");
-			}
-		}
+		// 3. Domain capabilities, tools, slash commands, and turn_end L3 hook.
+		const capabilityFactory = deps?.capabilityFactory ?? createDefaultCapabilities;
+		const capabilities = capabilityFactory({
+			configHolder,
+			paths,
+			channelRegistry,
+			workspaceRegistry: deps?.workspaceRegistry,
+			getCurrentSessionId: deps?.getCurrentSessionId,
+			recordChannelInteraction: deps?.recordChannelInteraction,
+			onSkillsChanged: deps?.onSkillsChanged,
+			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
+			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),
+		});
 
-		// 9. Register ask_user_question tool with TUI / Web dual path
-		try {
-			const { createJiti: createJiti2 } = await import("jiti/static");
-			const jiti2 = createJiti2(import.meta.url, { moduleCache: false });
+		registerDomainTools(pi, configHolder, paths, capabilities, deps);
+		registerWorkspaceGuards(pi, paths, deps);
+		registerWorkspaceContextHook(pi, configHolder, paths, capabilities, deps);
 
-			// Resolve the package's real filesystem path to bypass exports restrictions
-			const { fileURLToPath } = await import("node:url");
-			const { dirname } = await import("node:path");
-			const rpivEntry = import.meta.resolve("@juicesharp/rpiv-ask-user-question");
-			const rpivDir = dirname(fileURLToPath(rpivEntry));
-
-			const typesPath = `${rpivDir}/tool/types.ts`;
-			const envelopePath = `${rpivDir}/tool/response-envelope.ts`;
-			const validatePath = `${rpivDir}/tool/validate-questionnaire.ts`;
-			const typesModule = await jiti2.import(typesPath) as Record<string, unknown>;
-			const envelopeModule = await jiti2.import(envelopePath) as Record<string, unknown>;
-			const validateModule = await jiti2.import(validatePath) as Record<string, unknown>;
-
-			const QuestionParamsSchema = typesModule.QuestionParamsSchema as Record<string, unknown>;
-			const buildQuestionnaireResponse = envelopeModule.buildQuestionnaireResponse as (result: unknown, params: unknown) => { content: Array<{ type: string; text: string }>; details: unknown };
-			const buildToolResult = envelopeModule.buildToolResult as (text: string, details: unknown) => { content: Array<{ type: string; text: string }>; details: unknown };
-			const validateQuestionnaire = validateModule.validateQuestionnaire as (params: unknown) => { ok: boolean; error?: string; message?: string };
-
-			// Lazy-load TUI modules only when needed
-			let tuiModulesLoaded = false;
-			let QuestionnaireSession: unknown;
-			let buildItemsForQuestion: unknown;
-
-			async function ensureTuiModules() {
-				if (tuiModulesLoaded) return;
-				const sessionPath = `${rpivDir}/state/questionnaire-session.ts`;
-				const askPath = `${rpivDir}/ask-user-question.ts`;
-				const sessionModule = await jiti2.import(sessionPath) as Record<string, unknown>;
-				const askModule = await jiti2.import(askPath) as Record<string, unknown>;
-				QuestionnaireSession = sessionModule.QuestionnaireSession;
-				buildItemsForQuestion = askModule.buildItemsForQuestion;
-				tuiModulesLoaded = true;
-			}
-
-			pi.registerTool({
-				name: "ask_user_question",
-				label: "Ask User Question",
-				description: "Ask the user one or more questions with predefined options. Supports single-select, multi-select, free text input, and option previews.",
-				parameters: QuestionParamsSchema,
-				async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-					const typed = params as { questions: Array<{ question: string; header: string; options: Array<{ label: string; description: string; preview?: string }>; multiSelect?: boolean }> };
-
-					const validation = validateQuestionnaire(typed);
-					if (!validation.ok) {
-						return buildToolResult(validation.message ?? "Invalid questionnaire", {
-							answers: [],
-							cancelled: true,
-							error: validation.error,
-						});
-					}
-
-					// TUI mode: delegate to rpiv's QuestionnaireSession
-					if (ctx.hasUI) {
-						await ensureTuiModules();
-						const buildItems = buildItemsForQuestion as (q: unknown) => unknown[];
-						const itemsByTab = typed.questions.map((q) => buildItems(q));
-						const ui = ctx.ui as { custom: <T>(fn: (tui: unknown, theme: unknown, kb: unknown, done: (r: T) => void) => unknown) => Promise<T> };
-						const SessionClass = QuestionnaireSession as new (config: unknown) => { component: unknown };
-
-						const result = await ui.custom((tui: unknown, theme: unknown, _kb: unknown, done: (r: unknown) => void) => {
-							const session = new SessionClass({
-								tui,
-								theme,
-								params: typed,
-								itemsByTab,
-								done,
-							});
-							return session.component;
-						});
-						return buildQuestionnaireResponse(result, typed);
-					}
-
-					// Web mode: delegate to QuestionBridge
-					const bridgeResult = await questionBridge.ask(typed, _toolCallId);
-					return buildQuestionnaireResponse(bridgeResult, typed);
-				},
-			} as Parameters<typeof pi.registerTool>[0]);
-		} catch (err) {
-			logger.warn({ err }, "Failed to register ask_user_question tool");
-		}
-
-		// 10. Register bundled third-party PI extensions. Both ship TS-only
-		// sources, so they load through jiti like pi-subagents above. All UI
-		// surface (TUI overlays, shortcuts, slash commands, browser curator) is
-		// inert in server mode — the plugins guard on ctx.hasUI.
-		// Default ON; only an explicit `plugins.<name>.enabled: false` opts out.
-		if (configHolder.current.plugins?.todo?.enabled !== false) {
-			try {
-				const { createJiti: createJitiTodo } = await import("jiti/static");
-				const jitiTodo = createJitiTodo(import.meta.url, { moduleCache: false });
-				// Package has no exports map; import index.ts by subpath.
-				const mod = (await jitiTodo.import("@juicesharp/rpiv-todo/index.ts", { default: true })) as unknown;
-				if (typeof mod === "function") {
-					(mod as (pi: ExtensionAPI) => void)(pi);
-				}
-			} catch (err) {
-				logger.warn({ err }, "Failed to load rpiv-todo extension");
-			}
-		}
-
-		if (configHolder.current.plugins?.webAccess?.enabled !== false) {
-			try {
-				// Must run before the import: pi-web-access reads web-search.json
-				// (from $PI_CODING_AGENT_DIR = paths.configDir) at extension init to
-				// decide which tools to register. The managed default disables its
-				// web_search/source_check so they can't shadow inno's Tavily tool.
-				await ensureWebAccessConfigAsync(paths.configDir);
-				const { createJiti: createJitiWeb } = await import("jiti/static");
-				const jitiWeb = createJitiWeb(import.meta.url, {
-					moduleCache: false,
-					// Root node_modules hoists pi-ai 0.75.x (pi-web-ui's pin), which
-					// lacks the ./compat export pi-web-access imports. Pin pi-ai to
-					// the backend's own 0.84.x copy.
-					alias: resolvePiAiJitiAliases(import.meta.url),
-				});
-				const mod = (await jitiWeb.import("pi-web-access/index.ts", { default: true })) as unknown;
-				if (typeof mod === "function") {
-					(mod as (pi: ExtensionAPI) => void)(pi);
-				}
-			} catch (err) {
-				logger.warn({ err }, "Failed to load pi-web-access extension");
-			}
-		}
-
-		// 11. Permission system (@gotgenes/pi-permission-system). TS-only source,
-		// loaded through jiti like the other bundled plugins. Two-part wiring:
-		//
-		// a) The plugin itself: gates tool calls / bash / MCP / skills / paths
-		//    against the allow/ask/deny policy in
-		//    <configDir>/extensions/pi-permission-system/config.json (managed
-		//    default written on first run; user edits are never clobbered).
-		//    In TUI mode its own inline dialog answers `ask`; in server mode
-		//    the terminal authorizer is a headless deny — which is what (b) is for.
-		//
-		// b) The `inno-web` authorizer chain link: registered from a
-		//    `permissions:ready` handler (survives load order and /reload) and
-		//    activated by the managed default's `authorizerChain`. It delegates
-		//    each `ask` to permissionBridge, which parks the verdict until the
-		//    web UI answers. Fail-closed: no bound turn / timeout / abort → deny.
-		//
-		// The service registry lives behind globalThis[Symbol.for(...)], so the
-		// jiti-loaded plugin and this module share it despite separate module
-		// instances. Default ON; `plugins.permissionSystem.enabled: false` opts out.
-		if (configHolder.current.plugins?.permissionSystem?.enabled !== false) {
-			try {
-				// Must run before the import: the plugin reads its config at
-				// extension init from $PI_CODING_AGENT_DIR (= paths.configDir).
-				ensurePermissionSystemConfig(paths.configDir);
-				// The package's exports map only exposes "." (→ src/service.ts)
-				// and blocks every other subpath, so both entry points are
-				// imported by absolute file path — jiti enforces the exports
-				// map for package specifiers but not for file paths.
-				const permExtensionEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/index.ts");
-				const permServiceEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/service.ts");
-				const { createJiti: createJitiPerm } = await import("jiti/static");
-				const jitiPerm = createJitiPerm(import.meta.url, {
-					moduleCache: false,
-					alias: resolvePiAiJitiAliases(import.meta.url),
-				});
-				const mod = (await jitiPerm.import(permExtensionEntry, { default: true })) as unknown;
-				if (typeof mod === "function") {
-					(mod as (pi: ExtensionAPI) => void)(pi);
-				}
-				const serviceMod = (await jitiPerm.import(permServiceEntry)) as Record<string, unknown>;
-				const getPermissionsService = serviceMod.getPermissionsService as
-					| ((sessionId: string | null) =>
-							| {
-									registerAuthorizer: (
-										name: string,
-										authorize: (details: PermissionAskDetails) => Promise<{ kind: string; reason?: string }>,
-									) => () => void;
-							  }
-							| undefined)
-					| undefined;
-				if (typeof getPermissionsService !== "function") {
-					throw new Error("getPermissionsService export not found");
-				}
-				// permissions:ready fires at least once per session (and may
-				// repeat); duplicate registration for the same name throws, so
-				// track the sessions we already wired.
-				const wiredSessions = new Set<string | null>();
-				pi.events.on("permissions:ready", (data: unknown) => {
-					try {
-						const sessionId = (data as { sessionId?: string | null } | null)?.sessionId ?? null;
-						if (wiredSessions.has(sessionId)) return;
-						const service = getPermissionsService(sessionId);
-						if (!service) return;
-						service.registerAuthorizer(INNO_WEB_AUTHORIZER_NAME, (details: PermissionAskDetails) => {
-							// `@gotgenes/pi-permission-system` retired the config `yoloMode`
-							// key and can still raise synthetic asks (e.g. parser sentinels or
-							// wrapper floors) even when policy rules are set to allow. Short-
-							// circuit to allow in "yolo" (full access) mode — hard-deny rules
-							// are evaluated by the plugin before the authorizer chain runs.
-							if (configHolder.current.plugins?.permissionSystem?.mode === "yolo") {
-								return Promise.resolve({ kind: "allow" });
-							}
-							return permissionBridge.authorize(details);
-						});
-						wiredSessions.add(sessionId);
-					} catch (err) {
-						logger.warn({ err }, "Failed to register inno-web permission authorizer");
-					}
-				});
-				// Decision audit: forward gate resolutions to the observability log.
-				pi.events.on("permissions:decision", (data: unknown) => {
-					logger.child({ module: "observability" }).debug({ permissionDecision: data }, "permission decision");
-				});
-			} catch (err) {
-				logger.warn({ err }, "Failed to load pi-permission-system extension");
-			}
-		}
-
-		// 12. Computer use (@injaneity/pi-computer-use): desktop GUI control
-		// tools (find_roots / observe_ui / search_ui / expand_ui / inspect_ui /
-		// act_ui / read_text / wait_for + browser tools). These drive the
-		// machine's local screen, which only makes sense — and is only
-		// acceptable — on a local install. Registered when
-		// plugins.computerUse.enabled === true (explicit opt-in, e.g. a local
-		// CLI run) or when unset and INNO_DESKTOP=1 (set by electron/main.js);
-		// explicit `enabled: false` always wins, and online deployments (no
-		// INNO_DESKTOP) stay off unless explicitly enabled.
-		//
-		// TS-only source, loaded through jiti like the other bundled plugins.
-		// The package has no exports map, so the entry loads by subpath. It
-		// imports only pi-coding-agent + typebox (both resolve to the hoisted
-		// backend copies), so no jiti alias is needed. In headless sessions
-		// (server and desktop both run without a TUI) the plugin skips its
-		// interactive setup; each tool lazily runs ensureReady on first use,
-		// and a missing macOS permission grant surfaces as a tool error
-		// carrying grant instructions.
-		if (isComputerUseEnabled(configHolder.current)) {
-			try {
-				const { createJiti: createJitiCU } = await import("jiti/static");
-				const jitiCU = createJitiCU(import.meta.url, { moduleCache: false });
-				const mod = (await jitiCU.import("@injaneity/pi-computer-use/extensions/computer-use.ts", { default: true })) as unknown;
-				if (typeof mod === "function") {
-					(mod as (pi: ExtensionAPI) => void)(pi);
-					logger.info("pi-computer-use extension registered");
-				}
-			} catch (err) {
-				logger.warn({ err }, "Failed to load pi-computer-use extension");
-			}
-		}
-
-		// 13. Literature review (pi-literature-review): opt-in, Node 22.19+.
-		// Only the headless-capable search/citation/selection/synthesis tools are
-		// loaded; upstream TUI commands and its standalone browser are excluded.
-		try {
-			await loadLiteratureReviewExtension(pi, configHolder.current, paths);
-		} catch (err) {
-			logger.warn({ err }, "Failed to load pi-literature-review extension");
-		}
+		// 4. Bundled third-party TS PI extensions (via shared jiti loader).
+		await registerBundledPlugins(pi, configHolder, paths, deps);
 	};
 }

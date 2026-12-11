@@ -26,6 +26,7 @@ import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-a
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
+import { importTsPlugin } from "./plugin-loader.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -110,9 +111,7 @@ export async function loadMcpAdapterExtension(
 	if (config.mcp?.enabled !== true) return null;
 	const configPath = getManagedMcpConfigPath(paths);
 	try {
-		const { createJiti } = await import("jiti/static");
-		const jiti = createJiti(import.meta.url, { moduleCache: false });
-		const mod = (await jiti.import("pi-mcp-adapter")) as { createMcpAdapter?: CreateMcpAdapter };
+		const mod = await importTsPlugin<{ createMcpAdapter?: CreateMcpAdapter }>("pi-mcp-adapter");
 		if (typeof mod.createMcpAdapter !== "function") {
 			throw new Error("createMcpAdapter export not found in pi-mcp-adapter");
 		}

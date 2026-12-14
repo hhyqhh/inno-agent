@@ -28,8 +28,19 @@ import {
 
 export type ExecutionMode = "in-process" | "worker-pool";
 
+export interface AgentExecutorStats {
+	total: number;
+	busy: number;
+	idle: number;
+	queuedWaiters: number;
+	maxWorkers: number;
+	warmWorkers: number;
+	unexpectedExits: number;
+}
+
 export interface AgentExecutor {
 	readonly mode: ExecutionMode;
+	getStats?(): AgentExecutorStats;
 	runPromptInSession(
 		sessionPath: string,
 		prompt: string,

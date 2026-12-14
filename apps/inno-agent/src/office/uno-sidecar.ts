@@ -62,6 +62,16 @@ interface PendingCall {
 	timer: NodeJS.Timeout;
 }
 
+export interface UnoSidecarDiagnostics {
+	initialized: boolean;
+	running: boolean;
+	ready: boolean;
+	inFlight: boolean;
+	circuitOpen: boolean;
+	circuitRemainingMs: number;
+	consecutiveStartFailures: number;
+}
+
 export class UnoSidecar {
 	private proc: ChildProcess | null = null;
 	private reader: Interface | null = null;
@@ -351,6 +361,20 @@ export class UnoSidecar {
 		this.ready = false;
 	}
 
+	/** Read-only status snapshot for `/api/diagnostics` without starting soffice. */
+	getDiagnostics(now = Date.now()): UnoSidecarDiagnostics {
+		const circuitRemainingMs = Math.max(0, this.circuitOpenUntil - now);
+		return {
+			initialized: true,
+			running: Boolean(this.proc && !this.stopped),
+			ready: this.ready,
+			inFlight: this.pending.size > 0 || this.queued > 0,
+			circuitOpen: circuitRemainingMs > 0,
+			circuitRemainingMs,
+			consecutiveStartFailures: this.consecutiveStartFailures,
+		};
+	}
+
 	/**
 	 * Synchronous teardown for process-signal paths: SIGTERM the bridge (its
 	 * own signal handler shuts soffice down) without waiting for a reply.
@@ -380,6 +404,22 @@ export function getUnoSidecar(): UnoSidecar {
 export function killSharedUnoSidecar(): void {
 	shared?.killSync();
 	shared = null;
+}
+
+/** Read-only diagnostics for the shared sidecar without lazily creating it. */
+export function getSharedUnoSidecarDiagnostics(): UnoSidecarDiagnostics {
+	if (!shared) {
+		return {
+			initialized: false,
+			running: false,
+			ready: false,
+			inFlight: false,
+			circuitOpen: false,
+			circuitRemainingMs: 0,
+			consecutiveStartFailures: 0,
+		};
+	}
+	return shared.getDiagnostics();
 }
 
 /** For tests: reset the shared instance. */

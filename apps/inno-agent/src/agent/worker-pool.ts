@@ -19,7 +19,7 @@ import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
-import type { AgentExecutor, ExecutionMode } from "./executor.js";
+import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import {
 	permissionBridge as defaultPermissionBridge,
 	type PermissionBridge,
@@ -220,6 +220,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}> = [];
 	private shuttingDown = false;
 	private workerSeq = 0;
+	private unexpectedExits = 0;
 
 	constructor(options: WorkerPoolOptions) {
 		this.getConfig = options.getConfig;
@@ -253,7 +254,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	/** Introspection snapshot for diagnostics and tests. */
-	stats(): { total: number; busy: number; idle: number; queuedWaiters: number } {
+	stats(): AgentExecutorStats {
 		let busy = 0;
 		for (const w of this.workers.values()) {
 			if (w.busy) busy += 1;
@@ -263,7 +264,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			busy,
 			idle: this.workers.size - busy,
 			queuedWaiters: this.waiters.length,
+			maxWorkers: this.maxWorkers,
+			warmWorkers: this.warmWorkers,
+			unexpectedExits: this.unexpectedExits,
 		};
+	}
+
+	getStats(): AgentExecutorStats {
+		return this.stats();
 	}
 
 	private getSessionQueue(sessionId: string): SerialPromptQueue {
@@ -527,6 +535,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 
 		if (!this.shuttingDown) {
+			if (!worker.stale && (code !== 0 || signal !== null)) {
+				this.unexpectedExits += 1;
+			}
 			logger.warn({ workerId: worker.id, code, signal }, "agent worker exited; draining waiters");
 			this.dispatchWaiters();
 			this.ensureWarmPool();

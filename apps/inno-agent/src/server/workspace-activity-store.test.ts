@@ -13,6 +13,7 @@ import {
 } from "./workspace-activity-store.js";
 import { traceMetadataPath } from "./trace-store.js";
 import { flushAllJsonWrites } from "../storage/file-store.js";
+import { stateDbPath } from "../storage/state-db.js";
 
 let dir: string;
 let root: string;
@@ -54,8 +55,9 @@ describe("workspace activity sidecar", () => {
 			attachments: { bindings: [], loose: [{ path: "notes.md", kind: "file", source: "workspace" }] },
 		});
 		await flushAllJsonWrites();
-		const body = readFileSync(workspaceActivityMetadataPath(dir), "utf8");
-		expect(body).not.toContain("secret content");
+		const persistedPath = existsSync(stateDbPath(dir)) ? stateDbPath(dir) : workspaceActivityMetadataPath(dir);
+		const body = readFileSync(persistedPath);
+		expect(body.includes(Buffer.from("secret content"))).toBe(false);
 		expect(getWorkspaceFileActivities(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root })).toMatchObject({
 			trackingIncomplete: false,
 			files: [{ sessionId: "s1", workspaceId: "w1", path: "notes.md", access: "read_write" }],
@@ -71,7 +73,7 @@ describe("workspace activity sidecar", () => {
 		expect(activity.trackingIncomplete).toBe(true);
 		expect(activity.files.map((file) => file.path)).toEqual(["agent.md"]);
 		await flushAllJsonWrites();
-		expect(existsSync(workspaceActivityMetadataPath(dir))).toBe(true);
+		expect(existsSync(stateDbPath(dir)) || existsSync(workspaceActivityMetadataPath(dir))).toBe(true);
 	});
 
 	it("recovers explicit paths from legacy traces and marks the estimate incomplete", () => {

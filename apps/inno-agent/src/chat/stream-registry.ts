@@ -52,6 +52,37 @@ export interface StreamPersistence {
 	finalSessionRevision?: string;
 }
 
+export interface TurnLedgerRecord {
+	turnId: string;
+	sessionId: string;
+	clientRequestId: string;
+	workspaceId: string;
+	status: StreamStatus | "interrupted";
+	createdAt: string;
+	startedAt?: string;
+	finishedAt?: string;
+	promptPreview: string;
+	pendingQuestionId?: string;
+	pendingQuestion?: PendingQuestionSnapshot;
+	terminalReason?: string;
+	persisted: boolean;
+	finalMessageCount?: number;
+	finalSessionRevision?: string;
+}
+
+/**
+ * Optional durable turn-ledger hook plugged into `StreamRegistry` by the server
+ * bootstrap (backed by `state.db`). All callbacks are best-effort so persistence
+ * errors never disrupt live SSE streaming.
+ */
+export interface TurnLedgerAdapter {
+	recordCreated(state: SessionStreamState): void;
+	recordRunning(state: SessionStreamState): void;
+	recordPendingQuestion(state: SessionStreamState): void;
+	recordFinished(state: SessionStreamState): void;
+	getLatestInterruptedForSession(sessionId: string): TurnLedgerRecord | null;
+}
+
 export function hasCompleteTurnAfterBaseline(
 	messages: ReadonlyArray<{ role: string }>,
 	baselineMessageCount: number,
@@ -255,6 +286,46 @@ export class StreamRegistry {
 	private readonly latestTurnBySession = new Map<string, string>();
 	/** Non-chat streaming runs (e.g. manual job SSE runs) holding a session. */
 	private readonly externalSessionRuns = new Map<string, string>();
+	private ledger: TurnLedgerAdapter | null = null;
+
+	setLedger(ledger: TurnLedgerAdapter | null): void {
+		this.ledger = ledger;
+	}
+
+	clearLedgerIf(expected: TurnLedgerAdapter | null): void {
+		if (expected && this.ledger === expected) {
+			this.ledger = null;
+		}
+	}
+
+	private notifyLedger(op: string, state: SessionStreamState, fn: (ledger: TurnLedgerAdapter) => void): void {
+		const ledger = this.ledger;
+		if (!ledger) return;
+		try {
+			fn(ledger);
+		} catch (error) {
+			try {
+				logger.warn({ error, op, sessionId: state.sessionId, turnId: state.turnId }, "turn ledger persistence failed");
+			} catch {
+				// Persistence telemetry must never break stream delivery.
+			}
+		}
+	}
+
+	getLatestInterrupted(sessionId: string): TurnLedgerRecord | null {
+		const ledger = this.ledger;
+		if (!ledger) return null;
+		try {
+			return ledger.getLatestInterruptedForSession(sessionId);
+		} catch (error) {
+			try {
+				logger.warn({ error, sessionId }, "turn ledger lookup failed");
+			} catch {
+				// Best effort.
+			}
+			return null;
+		}
+	}
 
 	createTurn(input: CreateTurnInput): SessionStreamState {
 		if (this.hasActiveSessionWork(input.sessionId)) throw new Error("active_turn_exists");
@@ -275,6 +346,7 @@ export class StreamRegistry {
 		};
 		this.streamsByTurn.set(state.turnId, state);
 		this.latestTurnBySession.set(state.sessionId, state.turnId);
+		this.notifyLedger("create", state, (ledger) => ledger.recordCreated(state));
 		return state;
 	}
 
@@ -347,8 +419,16 @@ export class StreamRegistry {
 		} else if (state.status !== "running") {
 			throw new Error(`cannot publish ${event.type} while stream is ${state.status}`);
 		}
+		const prevStatus = state.status;
+		const prevQuestionId = state.pendingQuestion?.questionId;
 		const compacted = compactEvent(event);
 		reduceStreamState(state, compacted);
+		if (prevStatus !== "running" && state.status === "running") {
+			this.notifyLedger("running", state, (ledger) => ledger.recordRunning(state));
+		}
+		if (state.pendingQuestion?.questionId !== prevQuestionId) {
+			this.notifyLedger("pending_question", state, (ledger) => ledger.recordPendingQuestion(state));
+		}
 		const envelope: StreamEventEnvelope = {
 			eventId: ++state.lastEventId,
 			sessionId: state.sessionId,
@@ -396,6 +476,7 @@ export class StreamRegistry {
 			event: terminalEvent,
 		};
 		state.history.push(envelope);
+		this.notifyLedger("finish", state, (ledger) => ledger.recordFinished(state));
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		state.subscribers.clear();
 		this.scheduleExpiredTurnCleanup();

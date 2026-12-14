@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
+import { closeAllStateDbs, closeStateDb, getOpenStateDb, getOrOpenStateDbSync } from "../storage/state-db.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "../utils/file-helpers.js";
 import type { ChatAttachments } from "./attachments.js";
@@ -70,8 +71,13 @@ function mutateMetadata(
 	);
 }
 
-export function resetWorkspaceActivityStoreForTests(): void {
+export function resetWorkspaceActivityStoreForTests(dataDir?: string): void {
 	cache = null;
+	if (dataDir) {
+		closeStateDb(dataDir);
+	} else {
+		closeAllStateDbs();
+	}
 }
 
 /** Read-only projection of the existing activity owner, never a second registry.
@@ -81,6 +87,10 @@ export async function listWorkspaceWriteActivity(dataDir: string, workspaceId: s
 	files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>;
 	trackingIncomplete: boolean;
 }> {
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		return db.listWorkspaceWriteActivity(workspaceId, 40);
+	}
 	const metadataPath = await resolveContainedPathAsync(dataDir, "sessions/workspace-activity.json");
 	const diskRev = metadataPath ? await getFileRevisionAsync(metadataPath) : "missing";
 	const useCache = cache?.dataDir === dataDir && (!metadataPath || hasPendingJsonWrite(metadataPath) || cache.revision === diskRev);
@@ -113,6 +123,11 @@ export async function listWorkspaceWriteActivity(dataDir: string, workspaceId: s
 /** Remove metadata for a deleted session without touching any workspace file. */
 export function clearWorkspaceActivity(dataDir: string, sessionId: string): void {
 	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		db.clearWorkspaceActivity(sessionId);
+		return;
+	}
 	const metadata = readMetadata(dataDir);
 	if (!metadata[sessionId]) return;
 	mutateMetadata(dataDir, (current) => {
@@ -171,6 +186,17 @@ export function recordWorkspaceFileAccess(
 	}
 	if (normalizedPaths.length === 0) return;
 	const now = input.seenAt ?? new Date().toISOString();
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: true });
+	if (db) {
+		db.upsertWorkspaceFileAccess({
+			sessionId: input.sessionId,
+			workspaceId: input.workspaceId,
+			paths: normalizedPaths,
+			access: input.access,
+			seenAt: now,
+		});
+		return;
+	}
 	mutateMetadata(dataDir, (current) => {
 		const prevSession = current[input.sessionId];
 		const files = (prevSession?.files ?? []).map((item) => ({ ...item }));
@@ -203,6 +229,11 @@ export function recordWorkspaceFileAccess(
 /** Mark that one or more historical accesses could not be classified safely. */
 export function markWorkspaceTrackingIncomplete(dataDir: string, sessionId: string): void {
 	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: true });
+	if (db) {
+		db.markWorkspaceTrackingIncomplete(sessionId);
+		return;
+	}
 	const metadata = readMetadata(dataDir);
 	if (metadata[sessionId]?.trackingIncomplete) return;
 	mutateMetadata(dataDir, (current) => {
@@ -472,7 +503,10 @@ export function getWorkspaceFileActivities(
 	},
 ): { files: WorkspaceFileActivity[]; trackingIncomplete: boolean } {
 	const map = new Map<string, WorkspaceFileActivity>();
-	const current = readMetadata(dataDir)[input.sessionId];
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	const current = db
+		? db.getWorkspaceActivityForSession(input.sessionId) ?? undefined
+		: readMetadata(dataDir)[input.sessionId];
 	const currentFiles = current?.files.filter((entry) => entry.workspaceId === input.workspaceId) ?? [];
 	for (const entry of currentFiles) addEphemeralActivity(map, entry);
 	const legacyTrace = legacyTraceActivities(dataDir, input.sessionId, input.workspaceId, input.workspaceRoot);

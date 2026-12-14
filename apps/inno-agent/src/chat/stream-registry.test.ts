@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { hasCompleteTurnAfterBaseline, resolveTurnAssistantIndex, StreamRegistry } from "./stream-registry.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+	hasCompleteTurnAfterBaseline,
+	resolveTurnAssistantIndex,
+	StreamRegistry,
+	type TurnLedgerAdapter,
+} from "./stream-registry.js";
 
 function create(registry: StreamRegistry, sessionId = "session.jsonl") {
 	return registry.createTurn({
@@ -255,5 +260,37 @@ describe("StreamRegistry external session runs", () => {
 		registry.finishTurn(chatTurn, "completed", { type: "done", fullText: "ok" }, { persisted: true });
 		expect(registry.hasActiveSessionWork("job-sess.jsonl")).toBe(false);
 		expect(registry.acquireSessionRun("job-sess.jsonl", "run-3")).toBe(true);
+	});
+});
+
+describe("StreamRegistry TurnLedgerAdapter hooks", () => {
+	it("notifies ledger on lifecycle transitions and isolates ledger errors from live streaming", () => {
+		const registry = new StreamRegistry();
+		const ledger: TurnLedgerAdapter = {
+			recordCreated: vi.fn(),
+			recordRunning: vi.fn(),
+			recordPendingQuestion: vi.fn(),
+			recordFinished: vi.fn(() => { throw new Error("disk full"); }),
+			getLatestInterruptedForSession: vi.fn(() => null),
+		};
+		registry.setLedger(ledger);
+
+		const state = create(registry, "ledger.jsonl");
+		expect(ledger.recordCreated).toHaveBeenCalledTimes(1);
+
+		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
+		expect(ledger.recordRunning).toHaveBeenCalledTimes(1);
+
+		registry.publishStreamEvent(state, { type: "question", questionId: "q1", params: { title: "Pick" } });
+		registry.publishStreamEvent(state, { type: "question_resolved", questionId: "q1" });
+		expect(ledger.recordPendingQuestion).toHaveBeenCalledTimes(2);
+
+		// Throwing inside ledger.recordFinished must not disrupt terminal event delivery.
+		const received: string[] = [];
+		registry.subscribe(state, state.lastEventId, (env) => received.push(env.event.type));
+		const terminal = registry.finishTurn(state, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+		expect(terminal?.event.type).toBe("done");
+		expect(received).toEqual(["done"]);
+		expect(ledger.recordFinished).toHaveBeenCalledTimes(1);
 	});
 });

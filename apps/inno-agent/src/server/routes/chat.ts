@@ -574,8 +574,16 @@ export async function handleChatRoutes(
 	if (chatStatusMatch) {
 		streamRegistry.cleanupExpiredTurns();
 		const state = streamRegistry.getLatest(chatStatusMatch.sessionId);
-		json(res, 200, state
-			? { found: true, stream: streamRegistry.toPublicSnapshot(state) }
+		if (state) {
+			json(res, 200, { found: true, stream: streamRegistry.toPublicSnapshot(state) });
+			return true;
+		}
+		// Keep `found: false` so legacy clients do not attempt to reconnect to
+		// `/api/chat/events/:id` for a dead pre-restart turn, while surfacing the
+		// interrupted ledger record for recovery UI / diagnostics.
+		const lastInterruptedTurn = streamRegistry.getLatestInterrupted(chatStatusMatch.sessionId);
+		json(res, 200, lastInterruptedTurn
+			? { found: false, lastInterruptedTurn }
 			: { found: false });
 		return true;
 	}

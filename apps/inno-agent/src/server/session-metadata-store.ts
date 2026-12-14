@@ -21,6 +21,12 @@ import {
 	scheduleJsonUpdate,
 	updateJsonLockedAsync,
 } from "../storage/file-store.js";
+import {
+	getOpenStateDb,
+	getOrOpenStateDbSync,
+	openStateDb,
+	type StateDb,
+} from "../storage/state-db.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { stripUploadedImagesPrefix } from "./upload-prefix.js";
 
@@ -78,15 +84,31 @@ function normalizeQuestionMetadata(
 }
 
 /**
- * Single owner for all session sidecar metadata files under `<dataDir>/sessions/`:
- * - `meta.json` (manual & auto-generated session topics)
- * - `channels.json` (immutable origin & interaction channel badges)
- * - `questions.json` (pending/archived question cards under cross-process lock)
+ * Single owner for all session sidecar metadata under `<dataDir>/state.db`
+ * (with transparent fallback to legacy `<dataDir>/sessions/*.json` when
+ * `node:sqlite` is unavailable):
+ * - topics (`session_topics` / legacy `meta.json`)
+ * - channels (`session_channels` / legacy `channels.json`)
+ * - questions (`session_questions` / legacy `questions.json`)
+ * - archives (`session_archives` / legacy `archives.json`)
  */
 export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	const { dataDir, getActiveSessionFile, resolveSessionFile, completePromptOnce } = deps;
+	const warnStateDb = (message: string, err?: unknown) => logger.warn({ err }, message);
 
-	// --- Topic metadata (meta.json) ---
+	function resolveDbForReadSync(): StateDb | null {
+		return getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false, onWarn: warnStateDb });
+	}
+
+	function resolveDbForWriteSync(): StateDb | null {
+		return getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: true, onWarn: warnStateDb });
+	}
+
+	async function resolveDbForWriteAsync(): Promise<StateDb | null> {
+		return getOpenStateDb(dataDir) ?? await openStateDb(dataDir, { onWarn: warnStateDb });
+	}
+
+	// --- Topic metadata (session_topics / legacy meta.json) ---
 	let topicMetadataCache: SessionTopicMetadata | null = null;
 	let topicMetadataRevision = "";
 
@@ -95,6 +117,8 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	function readSessionTopicMetadata(): SessionTopicMetadata {
+		const db = resolveDbForReadSync();
+		if (db) return db.getAllSessionTopics();
 		const path = sessionTopicMetadataPath();
 		const diskRev = getFileRevision(path);
 		if (topicMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== topicMetadataRevision)) {
@@ -105,6 +129,8 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	async function readSessionTopicMetadataAsync(): Promise<SessionTopicMetadata> {
+		const db = resolveDbForReadSync();
+		if (db) return db.getAllSessionTopics();
 		const path = sessionTopicMetadataPath();
 		const diskRev = await getFileRevisionAsync(path);
 		if (topicMetadataCache !== null && (hasPendingJsonWrite(path) || diskRev === topicMetadataRevision)) {
@@ -119,8 +145,13 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	function writeSessionTopic(id: string, topic: string, generated = false, extra?: { upgraded?: boolean }): void {
-		const path = sessionTopicMetadataPath();
 		const entry = { topic, generated, updatedAt: new Date().toISOString(), ...(extra?.upgraded ? { upgraded: true } : {}) };
+		const db = resolveDbForWriteSync();
+		if (db) {
+			db.upsertSessionTopic(id, entry);
+			return;
+		}
+		const path = sessionTopicMetadataPath();
 		const metadata = { ...readSessionTopicMetadata(), [id]: entry };
 		topicMetadataCache = metadata;
 		// Merge onto latest on-disk meta.json before persisting so concurrent
@@ -137,6 +168,11 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	function deleteSessionTopic(id: string): void {
+		const db = resolveDbForReadSync();
+		if (db) {
+			db.deleteSessionTopic(id);
+			return;
+		}
 		const path = sessionTopicMetadataPath();
 		const metadata = readSessionTopicMetadata();
 		if (id in metadata) {
@@ -160,7 +196,7 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		);
 	}
 
-	// --- Pending question persistence (questions.json) ---
+	// --- Pending question persistence (session_questions / legacy questions.json) ---
 	let questionMetadataCache: SessionQuestionMetadata | null = null;
 	let questionMetadataRevision = "";
 	let questionMetadataWrites: Promise<void> = Promise.resolve();
@@ -172,6 +208,12 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	async function loadSessionQuestionMetadata(): Promise<SessionQuestionMetadata> {
+		const db = resolveDbForReadSync();
+		if (db) {
+			return normalizeQuestionMetadata(
+				db.getAllSessionQuestions() as Record<string, SessionQuestionMetadata[string] | PersistedQuestion>,
+			);
+		}
 		const path = await sessionQuestionMetadataPath();
 		const diskRev = await getFileRevisionAsync(path);
 		if (questionMetadataCache !== null && diskRev === questionMetadataRevision) {
@@ -194,6 +236,13 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		update: (metadata: SessionQuestionMetadata) => SessionQuestionMetadata,
 	): Promise<void> {
 		const write = questionMetadataWrites.then(async () => {
+			const db = await resolveDbForWriteAsync();
+			if (db) {
+				db.updateSessionQuestionsInTransaction<SessionQuestionMetadata>((current) =>
+					update(normalizeQuestionMetadata(current)),
+				);
+				return;
+			}
 			const path = await sessionQuestionMetadataPath();
 			const saved = await updateJsonLockedAsync<Record<string, SessionQuestionMetadata[string] | PersistedQuestion>>(
 				path,
@@ -210,7 +259,7 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		return write;
 	}
 
-	// --- Channel metadata (channels.json) ---
+	// --- Channel metadata (session_channels / legacy channels.json) ---
 	let channelMetadataCache: SessionChannelMetadata | null = null;
 	let channelMetadataRevision = "";
 
@@ -219,6 +268,8 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	function readSessionChannelMetadata(): SessionChannelMetadata {
+		const db = resolveDbForReadSync();
+		if (db) return db.getAllSessionChannels() as SessionChannelMetadata;
 		const path = sessionChannelMetadataPath();
 		const diskRev = getFileRevision(path);
 		if (channelMetadataCache === null || (!hasPendingJsonWrite(path) && diskRev !== channelMetadataRevision)) {
@@ -229,6 +280,8 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	async function readSessionChannelMetadataAsync(): Promise<SessionChannelMetadata> {
+		const db = resolveDbForReadSync();
+		if (db) return db.getAllSessionChannels() as SessionChannelMetadata;
 		const path = sessionChannelMetadataPath();
 		const diskRev = await getFileRevisionAsync(path);
 		if (channelMetadataCache !== null && (hasPendingJsonWrite(path) || diskRev === channelMetadataRevision)) {
@@ -243,6 +296,11 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	}
 
 	function deleteSessionChannel(id: string): void {
+		const db = resolveDbForReadSync();
+		if (db) {
+			db.deleteSessionChannel(id);
+			return;
+		}
 		const path = sessionChannelMetadataPath();
 		const metadata = readSessionChannelMetadata();
 		if (id in metadata) {
@@ -276,7 +334,6 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 			return sessionFile ? basename(sessionFile) : "";
 		})();
 		if (!id) return;
-		const path = sessionChannelMetadataPath();
 		const updatedAt = new Date().toISOString();
 		const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 			channels: mergeChannels(prev?.channels ?? [], [channel]),
@@ -285,6 +342,15 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 			origin: prev?.origin ?? (options?.setOriginIfEmpty ? channel : undefined),
 			updatedAt,
 		});
+		const db = resolveDbForWriteSync();
+		if (db) {
+			db.runInWriteTransaction(() => {
+				const prev = db.getSessionChannel(id) as SessionChannelMetadata[string] | null;
+				db.upsertSessionChannel(id, mergeEntry(prev ?? undefined));
+			});
+			return;
+		}
+		const path = sessionChannelMetadataPath();
 		const metadata = { ...readSessionChannelMetadata() };
 		metadata[id] = mergeEntry(metadata[id]);
 		channelMetadataCache = metadata;
@@ -306,13 +372,21 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 	 */
 	function recordJobRunSession(sessionId: string): void {
 		if (!sessionId) return;
-		const path = sessionChannelMetadataPath();
 		const updatedAt = new Date().toISOString();
 		const mergeEntry = (prev: SessionChannelMetadata[string] | undefined) => ({
 			channels: mergeChannels(prev?.channels ?? [], ["scheduler"]),
 			origin: "scheduler" as SessionChannel,
 			updatedAt,
 		});
+		const db = resolveDbForWriteSync();
+		if (db) {
+			db.runInWriteTransaction(() => {
+				const prev = db.getSessionChannel(sessionId) as SessionChannelMetadata[string] | null;
+				db.upsertSessionChannel(sessionId, mergeEntry(prev ?? undefined));
+			});
+			return;
+		}
+		const path = sessionChannelMetadataPath();
 		const metadata = { ...readSessionChannelMetadata() };
 		metadata[sessionId] = mergeEntry(metadata[sessionId]);
 		channelMetadataCache = metadata;
@@ -325,6 +399,70 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 				channelMetadataRevision = getFileRevision(path);
 			},
 		);
+	}
+
+	// --- Archive metadata (session_archives / legacy archives.json) ---
+	let archiveMetadataCache: Record<string, boolean> | null = null;
+	let archiveMetadataRevision = "";
+
+	function sessionArchiveMetadataPath(): string {
+		return join(dataDir, "sessions", "archives.json");
+	}
+
+	async function readSessionArchiveMetadataAsync(): Promise<Record<string, boolean>> {
+		const db = resolveDbForReadSync();
+		if (db) return db.getAllSessionArchives();
+		const path = sessionArchiveMetadataPath();
+		const diskRev = await getFileRevisionAsync(path);
+		if (archiveMetadataCache !== null && (hasPendingJsonWrite(path) || diskRev === archiveMetadataRevision)) {
+			return archiveMetadataCache;
+		}
+		const loaded = await readJsonAsync<Record<string, boolean>>(path, {});
+		if (!hasPendingJsonWrite(path)) {
+			archiveMetadataCache = loaded;
+			archiveMetadataRevision = diskRev;
+		}
+		return archiveMetadataCache ?? loaded;
+	}
+
+	async function setSessionArchivedAsync(id: string, archived: boolean): Promise<void> {
+		if (!id) return;
+		const db = archived ? await resolveDbForWriteAsync() : resolveDbForReadSync();
+		if (db) {
+			db.setSessionArchived(id, archived);
+			return;
+		}
+		const path = sessionArchiveMetadataPath();
+		const current = await readSessionArchiveMetadataAsync();
+		if (!archived && !(id in current)) return;
+		const next = { ...current };
+		if (archived) {
+			next[id] = true;
+		} else {
+			delete next[id];
+		}
+		archiveMetadataCache = next;
+		void scheduleJsonUpdate<Record<string, boolean>>(
+			path,
+			{},
+			(disk) => {
+				if (archived) return { ...disk, [id]: true };
+				if (!(id in disk)) return disk;
+				const updated = { ...disk };
+				delete updated[id];
+				return updated;
+			},
+			(merged) => {
+				archiveMetadataCache = merged;
+				void getFileRevisionAsync(path).then((rev) => {
+					archiveMetadataRevision = rev;
+				});
+			},
+		);
+	}
+
+	async function deleteSessionArchiveAsync(id: string): Promise<void> {
+		await setSessionArchivedAsync(id, false);
 	}
 
 	// --- Topic generation ---
@@ -407,6 +545,9 @@ ${excerpt}
 		deleteSessionChannel,
 		recordCurrentSessionChannel,
 		recordJobRunSession,
+		readSessionArchiveMetadataAsync,
+		setSessionArchivedAsync,
+		deleteSessionArchiveAsync,
 		generateSessionTopic,
 		maybeAutoGenerateTopic,
 	};

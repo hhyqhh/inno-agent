@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveRuntimePaths } from "./runtime.js";
 import { createServerApp, type ServerApp } from "./server-app.js";
+import { closeStateDb, openStateDb } from "./storage/state-db.js";
 
 describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming upload)", () => {
 	const tempDirs: string[] = [];
@@ -149,5 +150,70 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 		const { app } = await startTestApp();
 		await app.close();
 		await app.close();
+	});
+
+	it("marks stale running turns as interrupted on boot and exposes them via /api/diagnostics and /api/chat/status", async () => {
+		const root = await mkdtemp(join(tmpdir(), "inno-server-crash-"));
+		tempDirs.push(root);
+		const paths = resolveRuntimePaths({
+			home: root,
+			configDir: join(root, "config"),
+			dataDir: join(root, "data"),
+			skillsDir: join(root, "skills"),
+			workspaceDir: join(root, "workspace"),
+		});
+		await mkdir(paths.configDir, { recursive: true });
+		await writeFile(paths.configPath, JSON.stringify({ providers: {} }), "utf-8");
+
+		// Seed a stale `running` turn left behind by a simulated previous crash.
+		const preCrashDb = await openStateDb(paths.dataDir);
+		if (!preCrashDb) return;
+		preCrashDb.upsertTurnCreated({
+			turnId: "turn-before-crash",
+			sessionId: "crashed-session.jsonl",
+			clientRequestId: "req-crash",
+			workspaceId: "default",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			promptPreview: "unfinished prompt before crash",
+		});
+		preCrashDb.markTurnRunning("turn-before-crash", "2026-01-01T00:00:01.000Z");
+		closeStateDb(paths.dataDir);
+
+		// Boot a fresh server instance against the same dataDir.
+		const app = createServerApp({
+			paths,
+			host: "127.0.0.1",
+			port: 0,
+			disableBackgroundAgentInit: true,
+			disableCatalogWarm: true,
+			disableWordPreviewWarm: true,
+		});
+		openApps.push(app);
+		const bound = await app.listen();
+		const baseUrl = `http://127.0.0.1:${bound.port}`;
+		await app.ensureBootstrapped();
+
+		const diagRes = await fetch(`${baseUrl}/api/diagnostics`);
+		expect(diagRes.status).toBe(200);
+		const diag = await diagRes.json() as Record<string, any>;
+		expect(diag.stateDb).toMatchObject({ enabled: true, schemaVersion: 1 });
+		expect(diag.turnLedger.interruptedOnBootCount).toBe(1);
+		expect(diag.turnLedger.countsByStatus.interrupted).toBe(1);
+		expect(diag.turnLedger.recentInterrupted[0]).toMatchObject({
+			turnId: "turn-before-crash",
+			sessionId: "crashed-session.jsonl",
+		});
+
+		// /api/chat/status keeps `found: false` (no live SSE stream) and surfaces `lastInterruptedTurn`.
+		const statusRes = await fetch(`${baseUrl}/api/chat/status/${encodeURIComponent("crashed-session.jsonl")}`);
+		expect(statusRes.status).toBe(200);
+		const statusBody = await statusRes.json() as Record<string, any>;
+		expect(statusBody.found).toBe(false);
+		expect(statusBody.lastInterruptedTurn).toMatchObject({
+			turnId: "turn-before-crash",
+			sessionId: "crashed-session.jsonl",
+			status: "interrupted",
+			promptPreview: "unfinished prompt before crash",
+		});
 	});
 });

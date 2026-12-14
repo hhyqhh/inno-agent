@@ -1,0 +1,171 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	closeAllStateDbs,
+	closeStateDb,
+	openStateDb,
+	STATE_DB_SCHEMA_VERSION,
+	stateDbPath,
+} from "./state-db.js";
+
+describe("StateDb (node:sqlite)", () => {
+	let dataDir: string;
+
+	beforeEach(() => {
+		dataDir = mkdtempSync(join(tmpdir(), "inno-state-db-"));
+	});
+
+	afterEach(() => {
+		closeAllStateDbs();
+		rmSync(dataDir, { recursive: true, force: true });
+	});
+
+	it("initializes schema v1, rolls back failed write transactions, and persists across reopen", async () => {
+		const db = await openStateDb(dataDir);
+		if (!db) return;
+
+		expect(existsSync(stateDbPath(dataDir))).toBe(true);
+		expect(db.getSchemaVersion()).toBe(STATE_DB_SCHEMA_VERSION);
+
+		db.upsertSessionTopic("s1.jsonl", { topic: "First", generated: false, updatedAt: "2026-01-01T00:00:00Z" });
+		expect(() => {
+			db.runInWriteTransaction(() => {
+				db.upsertSessionTopic("s2.jsonl", { topic: "RolledBack", generated: false, updatedAt: "2026-01-01T00:00:01Z" });
+				throw new Error("boom");
+			});
+		}).toThrow("boom");
+
+		expect(db.getAllSessionTopics()["s1.jsonl"]?.topic).toBe("First");
+		expect(db.getAllSessionTopics()["s2.jsonl"]).toBeUndefined();
+
+		closeStateDb(dataDir);
+		const reopened = await openStateDb(dataDir);
+		expect(reopened?.getAllSessionTopics()["s1.jsonl"]?.topic).toBe("First");
+	});
+
+	it("tracks turn lifecycle, reconciles interrupted turns on restart, and prunes old terminal rows", async () => {
+		const db = await openStateDb(dataDir);
+		if (!db) return;
+
+		db.upsertTurnCreated({
+			turnId: "t-done",
+			sessionId: "s-done.jsonl",
+			clientRequestId: "req-1",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			promptPreview: "finished turn",
+		});
+		db.markTurnRunning("t-done", "2026-01-01T00:00:01.000Z");
+		db.markTurnFinished({
+			turnId: "t-done",
+			status: "completed",
+			finishedAt: "2026-01-01T00:00:05.000Z",
+			persisted: true,
+			finalMessageCount: 4,
+			finalSessionRevision: "40:1",
+		});
+
+		db.upsertTurnCreated({
+			turnId: "t-crash",
+			sessionId: "s-crash.jsonl",
+			clientRequestId: "req-2",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:01:00.000Z",
+			promptPreview: "crashed mid-stream",
+		});
+		db.markTurnRunning("t-crash", "2026-01-01T00:01:01.000Z");
+		db.updateTurnPendingQuestion("t-crash", "q-42", JSON.stringify({ questionId: "q-42", createdAt: "2026-01-01T00:01:02.000Z" }));
+
+		// Simulate ungraceful process death and fresh startup.
+		closeStateDb(dataDir);
+		const rebooted = await openStateDb(dataDir);
+		expect(rebooted).not.toBeNull();
+
+		const recovered = rebooted!.recoverInterruptedTurns();
+		expect(recovered.count).toBe(1);
+		expect(recovered.turns[0]).toMatchObject({
+			turnId: "t-crash",
+			sessionId: "s-crash.jsonl",
+			status: "interrupted",
+			pendingQuestionId: "q-42",
+		});
+		expect(rebooted!.getLatestInterruptedTurn("s-crash.jsonl")?.turnId).toBe("t-crash");
+		expect(rebooted!.getLatestInterruptedTurn("s-done.jsonl")).toBeNull();
+		expect(rebooted!.getTurnStatusCounts()).toEqual({ completed: 1, interrupted: 1 });
+
+		// Starting a newer turn on the same session supersedes the old interrupted state.
+		rebooted!.upsertTurnCreated({
+			turnId: "t-newer",
+			sessionId: "s-crash.jsonl",
+			clientRequestId: "req-3",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:02:00.000Z",
+			promptPreview: "retry prompt",
+		});
+		rebooted!.markTurnRunning("t-newer", "2026-01-01T00:02:01.000Z");
+		rebooted!.markTurnFinished({
+			turnId: "t-newer",
+			status: "completed",
+			finishedAt: "2026-01-01T00:02:05.000Z",
+			persisted: true,
+		});
+		expect(rebooted!.getLatestInterruptedTurn("s-crash.jsonl")).toBeNull();
+
+		// Pruning keeps only the newest N terminal rows.
+		expect(rebooted!.pruneOldTurns(2)).toBe(1);
+		expect(rebooted!.getTurn("t-done")).toBeNull();
+		expect(rebooted!.getTurn("t-newer")?.status).toBe("completed");
+	});
+
+	it("auto-imports legacy JSON sidecars once without deleting original files or overwriting newer SQLite edits", async () => {
+		const sessionsDir = join(dataDir, "sessions");
+		mkdirSync(sessionsDir, { recursive: true });
+		writeFileSync(join(sessionsDir, "meta.json"), JSON.stringify({
+			"legacy.jsonl": { topic: "旧标题", generated: true, updatedAt: "2026-01-01T00:00:00Z" },
+		}));
+		writeFileSync(join(sessionsDir, "channels.json"), JSON.stringify({
+			"legacy.jsonl": { origin: "feishu", channels: ["feishu", "web"], updatedAt: "2026-01-01T00:00:00Z" },
+		}));
+		writeFileSync(join(sessionsDir, "questions.json"), JSON.stringify({
+			"legacy.jsonl": { questionId: "q-legacy", title: "Legacy", questions: [], createdAt: "2026-01-01T00:00:00Z" },
+		}));
+		writeFileSync(join(sessionsDir, "archives.json"), JSON.stringify({
+			"legacy.jsonl": true,
+		}));
+		writeFileSync(join(sessionsDir, "workspace-activity.json"), JSON.stringify({
+			"legacy.jsonl": {
+				trackingIncomplete: true,
+				files: [{
+					sessionId: "legacy.jsonl",
+					workspaceId: "w1",
+					path: "notes/draft.md",
+					access: "write",
+					firstSeenAt: "2026-01-01T00:00:00Z",
+					lastSeenAt: "2026-01-02T00:00:00Z",
+				}],
+			},
+		}));
+
+		const db = await openStateDb(dataDir);
+		if (!db) return;
+
+		// All 5 legacy files are imported and preserved untouched on disk.
+		expect(existsSync(join(sessionsDir, "meta.json"))).toBe(true);
+		expect(db.getAllSessionTopics()["legacy.jsonl"]?.topic).toBe("旧标题");
+		expect(db.getAllSessionChannels()["legacy.jsonl"]).toMatchObject({ origin: "feishu", channels: ["feishu", "web"] });
+		expect((db.getAllSessionQuestions()["legacy.jsonl"]?.pending as { questionId?: string } | undefined)?.questionId).toBe("q-legacy");
+		expect(db.getAllSessionArchives()["legacy.jsonl"]).toBe(true);
+		expect(db.listWorkspaceWriteActivity("w1")).toEqual({
+			files: [{ path: "notes/draft.md", lastSeenAt: "2026-01-02T00:00:00Z", sessionId: "legacy.jsonl" }],
+			trackingIncomplete: true,
+		});
+
+		// Updating in SQLite and reopening must NOT re-import stale legacy JSON.
+		db.upsertSessionTopic("legacy.jsonl", { topic: "新标题", generated: false, updatedAt: "2026-02-01T00:00:00Z" });
+		closeStateDb(dataDir);
+		const reopened = await openStateDb(dataDir);
+		expect(reopened?.getAllSessionTopics()["legacy.jsonl"]?.topic).toBe("新标题");
+	});
+});

@@ -4,6 +4,7 @@ import type { PermissionBridge } from "../agent/permission-bridge.js";
 import type { QuestionBridge } from "../agent/question-bridge.js";
 import type { StreamRegistry } from "../chat/stream-registry.js";
 import type { UnoSidecarDiagnostics } from "../office/uno-sidecar.js";
+import type { StateDb } from "../storage/state-db.js";
 
 export interface EventLoopDelaySnapshot {
 	min: number;
@@ -53,6 +54,22 @@ export interface DiagnosticsSnapshot {
 	};
 	workerPool: AgentExecutorStats | null;
 	unoSidecar: UnoSidecarDiagnostics;
+	stateDb: {
+		enabled: boolean;
+		schemaVersion: number;
+	};
+	turnLedger: {
+		interruptedOnBootCount: number;
+		countsByStatus: Record<string, number>;
+		recentInterrupted: Array<{
+			turnId: string;
+			sessionId: string;
+			createdAt: string;
+			finishedAt?: string;
+			terminalReason?: string;
+			pendingQuestionId?: string;
+		}>;
+	};
 }
 
 function nsToMs(ns: number): number {
@@ -107,9 +124,31 @@ export function buildDiagnosticsSnapshot(input: {
 	permissionBridge: PermissionBridge;
 	workerPoolStats: AgentExecutorStats | null;
 	unoSidecar: UnoSidecarDiagnostics;
+	stateDb?: StateDb | null;
+	interruptedOnBootCount?: number;
 }): DiagnosticsSnapshot {
 	const mem = process.memoryUsage();
 	const activeStreams = input.streamRegistry.listActive();
+	const db = input.stateDb && !input.stateDb.isClosed() ? input.stateDb : null;
+	let countsByStatus: Record<string, number> = {};
+	let recentInterrupted: DiagnosticsSnapshot["turnLedger"]["recentInterrupted"] = [];
+	let schemaVersion = 0;
+	if (db) {
+		try {
+			schemaVersion = db.getSchemaVersion();
+			countsByStatus = db.getTurnStatusCounts();
+			recentInterrupted = db.listRecentInterruptedTurns(10).map((row) => ({
+				turnId: row.turnId,
+				sessionId: row.sessionId,
+				createdAt: row.createdAt,
+				...(row.finishedAt ? { finishedAt: row.finishedAt } : {}),
+				...(row.terminalReason ? { terminalReason: row.terminalReason } : {}),
+				...(row.pendingQuestionId ? { pendingQuestionId: row.pendingQuestionId } : {}),
+			}));
+		} catch {
+			// Diagnostics must never throw if DB is closing.
+		}
+	}
 	return {
 		timestamp: new Date().toISOString(),
 		pid: process.pid,
@@ -139,5 +178,14 @@ export function buildDiagnosticsSnapshot(input: {
 		},
 		workerPool: input.workerPoolStats,
 		unoSidecar: input.unoSidecar,
+		stateDb: {
+			enabled: Boolean(db),
+			schemaVersion,
+		},
+		turnLedger: {
+			interruptedOnBootCount: input.interruptedOnBootCount ?? 0,
+			countsByStatus,
+			recentInterrupted,
+		},
 	};
 }

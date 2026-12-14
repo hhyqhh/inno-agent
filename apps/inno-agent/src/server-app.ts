@@ -10,6 +10,7 @@ import { getSharedUnoSidecarDiagnostics, killSharedUnoSidecar } from "./office/u
 import { setDefaultModel } from "./config.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
+import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
 import {
 	completePromptOnce,
 	createNewSession,
@@ -31,7 +32,7 @@ import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "./agent/worker
 import { piEventToChannelStreamEvent } from "./agent/turn-events.js";
 import { permissionBridge } from "./agent/permission-bridge.js";
 import { questionBridge } from "./agent/question-bridge.js";
-import { streamRegistry } from "./chat/stream-registry.js";
+import { streamRegistry, type PendingQuestionSnapshot, type TurnLedgerAdapter, type TurnLedgerRecord } from "./chat/stream-registry.js";
 import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
 import { ChannelRegistry } from "./channels/channel.js";
 import { createChannelTools } from "./channels/channel-tools.js";
@@ -280,6 +281,79 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	let agentError: string | undefined;
 	let bootstrapPromise: Promise<void> | null = null;
 	let agentReadyPromise: Promise<void> | null = null;
+	let stateDb: StateDb | null = null;
+	let turnLedgerAdapter: TurnLedgerAdapter | null = null;
+	let interruptedOnBootCount = 0;
+
+	function createTurnLedgerAdapter(db: StateDb): TurnLedgerAdapter {
+		return {
+			recordCreated: (state) => {
+				db.upsertTurnCreated({
+					turnId: state.turnId,
+					sessionId: state.sessionId,
+					clientRequestId: state.clientRequestId,
+					workspaceId: state.workspaceId,
+					createdAt: state.createdAt,
+					promptPreview: state.inputSnapshot.prompt.trim().slice(0, 200),
+				});
+			},
+			recordRunning: (state) => {
+				db.markTurnRunning(state.turnId, state.startedAt ?? new Date().toISOString());
+			},
+			recordPendingQuestion: (state) => {
+				if (state.pendingQuestion) {
+					db.updateTurnPendingQuestion(
+						state.turnId,
+						state.pendingQuestion.questionId,
+						JSON.stringify(state.pendingQuestion),
+					);
+				} else {
+					db.updateTurnPendingQuestion(state.turnId, null, null);
+				}
+			},
+			recordFinished: (state) => {
+				if (state.status === "queued" || state.status === "running") return;
+				db.markTurnFinished({
+					turnId: state.turnId,
+					status: state.status,
+					finishedAt: state.finishedAt ?? new Date().toISOString(),
+					terminalReason: state.terminalReason,
+					persisted: state.persisted,
+					finalMessageCount: state.finalMessageCount,
+					finalSessionRevision: state.finalSessionRevision,
+				});
+			},
+			getLatestInterruptedForSession: (sessionId): TurnLedgerRecord | null => {
+				const row = db.getLatestInterruptedTurn(sessionId);
+				if (!row) return null;
+				let pendingQuestion: PendingQuestionSnapshot | undefined;
+				if (row.pendingQuestionJson) {
+					try {
+						pendingQuestion = JSON.parse(row.pendingQuestionJson) as PendingQuestionSnapshot;
+					} catch {
+						// Ignore malformed snapshot JSON.
+					}
+				}
+				return {
+					turnId: row.turnId,
+					sessionId: row.sessionId,
+					clientRequestId: row.clientRequestId,
+					workspaceId: row.workspaceId,
+					status: row.status,
+					createdAt: row.createdAt,
+					...(row.startedAt ? { startedAt: row.startedAt } : {}),
+					...(row.finishedAt ? { finishedAt: row.finishedAt } : {}),
+					promptPreview: row.promptPreview,
+					...(row.pendingQuestionId ? { pendingQuestionId: row.pendingQuestionId } : {}),
+					...(pendingQuestion ? { pendingQuestion } : {}),
+					...(row.terminalReason ? { terminalReason: row.terminalReason } : {}),
+					persisted: row.persisted,
+					...(row.finalMessageCount !== undefined ? { finalMessageCount: row.finalMessageCount } : {}),
+					...(row.finalSessionRevision ? { finalSessionRevision: row.finalSessionRevision } : {}),
+				};
+			},
+		};
+	}
 
 	function scheduleSkillsReload(): void {
 		void ensureAgentReady().then(() => getAgentExecutor().reloadResources()).catch((err) => {
@@ -313,6 +387,32 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				mkdir(paths.skillsDir, { recursive: true }),
 				mkdir(paths.workspaceDir, { recursive: true }),
 			]);
+
+			// Open unified local state.db before stores & routes run, auto-importing
+			// legacy JSON sidecars once and reconciling stale turns left by crashes.
+			stateDb = await openStateDb(dataDir, {
+				onWarn: (message, err) => logger.warn({ err }, message),
+			});
+			if (stateDb) {
+				try {
+					const recovered = stateDb.recoverInterruptedTurns();
+					interruptedOnBootCount = recovered.count;
+					if (recovered.count > 0) {
+						logger.warn(
+							{
+								count: recovered.count,
+								sessions: [...new Set(recovered.turns.map((t) => t.sessionId))],
+							},
+							"[inno-server] marked stale in-flight turns as interrupted after restart",
+						);
+					}
+					stateDb.pruneOldTurns(1_000);
+					turnLedgerAdapter = createTurnLedgerAdapter(stateDb);
+					streamRegistry.setLedger(turnLedgerAdapter);
+				} catch (err) {
+					logger.warn({ err }, "[inno-server] turn ledger startup recovery failed (non-fatal)");
+				}
+			}
 
 			jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
 			await jobStore.normalizePersistedJobsAsync();
@@ -662,6 +762,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			permissionBridge,
 			workerPoolStats: executor.getStats ? executor.getStats() : null,
 			unoSidecar: getSharedUnoSidecarDiagnostics(),
+			stateDb,
+			interruptedOnBootCount,
 		});
 	}
 
@@ -733,6 +835,9 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
 			readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
 			updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
+			readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
+			setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
+			deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
 			recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
 			generateSessionTopic: sessionMetaStore.generateSessionTopic,
 			sessionFileFromId,
@@ -936,6 +1041,14 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			...channelLifecycle.stopRealtimeChannels(),
 		];
 		await Promise.allSettled(asyncCleanups);
+		// Detach the turn ledger only after executor shutdown finishes so
+		// gracefully aborted turns can still record their terminal state.
+		streamRegistry.clearLedgerIf(turnLedgerAdapter);
+		turnLedgerAdapter = null;
+		// Always invoke closeStateDb(dataDir) so an in-flight openStateDb()
+		// racing with shutdown also observes the close generation and closes cleanly.
+		closeStateDb(dataDir);
+		stateDb = null;
 	}
 
 	function listen(): Promise<{ host: string; port: number }> {

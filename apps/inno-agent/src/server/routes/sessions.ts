@@ -30,7 +30,8 @@ import {
 	upsertShowcaseIndex,
 	type CaseSpec,
 } from "../../showcase/case-exporter.js";
-import { getFileRevisionAsync, hasPendingJsonWrite, readJsonAsync, scheduleJsonUpdate } from "../../storage/file-store.js";
+import { readJsonAsync, scheduleJsonUpdate } from "../../storage/file-store.js";
+import { getOpenStateDb, getOrOpenStateDbSync, openStateDb } from "../../storage/state-db.js";
 import {
 	invalidateSessionSummaryCache,
 	type CachedSessionSummary,
@@ -89,6 +90,9 @@ export interface SessionsRouteContext {
 	deleteSessionTopic?: (id: string) => void;
 	readSessionQuestionMetadata: () => Promise<SessionQuestionMetadata>;
 	updateSessionQuestionMetadata: UpdateSessionQuestionMetadata;
+	readSessionArchiveMetadataAsync?: () => Promise<Record<string, boolean>>;
+	setSessionArchivedAsync?: (id: string, archived: boolean) => Promise<void>;
+	deleteSessionArchiveAsync?: (id: string) => Promise<void>;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	generateSessionTopic: (summary: SessionSummary, messages: SessionMessageSummary[]) => Promise<string>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
@@ -110,51 +114,32 @@ function sessionArchiveMetadataPath(dataDir: string): string {
 	return join(dataDir, "sessions", "archives.json");
 }
 
-interface ArchiveMetadataCache {
-	dataDir: string;
-	revision: string;
-	metadata: Record<string, boolean>;
+async function readSessionArchiveMetadataFallbackAsync(dataDir: string): Promise<Record<string, boolean>> {
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) return db.getAllSessionArchives();
+	return readJsonAsync<Record<string, boolean>>(sessionArchiveMetadataPath(dataDir), {});
 }
 
-let archiveMetadataCache: ArchiveMetadataCache | null = null;
-
-async function readSessionArchiveMetadataAsync(dataDir: string): Promise<Record<string, boolean>> {
-	const path = sessionArchiveMetadataPath(dataDir);
-	const diskRev = await getFileRevisionAsync(path);
-	if (archiveMetadataCache && archiveMetadataCache.dataDir === dataDir && (hasPendingJsonWrite(path) || diskRev === archiveMetadataCache.revision)) {
-		return archiveMetadataCache.metadata;
+async function setSessionArchivedFallbackAsync(dataDir: string, id: string, archived: boolean): Promise<void> {
+	const db = archived
+		? (getOpenStateDb(dataDir) ?? await openStateDb(dataDir))
+		: (getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false }));
+	if (db) {
+		db.setSessionArchived(id, archived);
+		return;
 	}
-	const loaded = await readJsonAsync<Record<string, boolean>>(path, {});
-	if (!hasPendingJsonWrite(path)) {
-		archiveMetadataCache = { dataDir, revision: diskRev, metadata: loaded };
-	}
-	return archiveMetadataCache?.dataDir === dataDir ? archiveMetadataCache.metadata : loaded;
-}
-
-async function mutateSessionArchiveMetadataAsync(
-	dataDir: string,
-	updater: (current: Record<string, boolean>) => Record<string, boolean>,
-): Promise<void> {
 	const path = sessionArchiveMetadataPath(dataDir);
-	const current = await readSessionArchiveMetadataAsync(dataDir);
-	const next = updater(current);
-	archiveMetadataCache = {
-		dataDir,
-		revision: archiveMetadataCache?.revision ?? await getFileRevisionAsync(path),
-		metadata: next,
-	};
+	const current = await readJsonAsync<Record<string, boolean>>(path, {});
+	if (!archived && !(id in current)) return;
 	void scheduleJsonUpdate<Record<string, boolean>>(
 		path,
 		{},
-		(disk) => updater(disk),
-		(merged) => {
-			if (archiveMetadataCache?.dataDir === dataDir) {
-				void getFileRevisionAsync(path).then((rev) => {
-					if (archiveMetadataCache?.dataDir === dataDir) {
-						archiveMetadataCache = { dataDir, revision: rev, metadata: merged };
-					}
-				});
-			}
+		(disk) => {
+			if (archived) return { ...disk, [id]: true };
+			if (!(id in disk)) return disk;
+			const next = { ...disk };
+			delete next[id];
+			return next;
 		},
 	);
 }
@@ -392,6 +377,9 @@ export async function handleSessionsRoutes(
 		deleteSessionTopic,
 		readSessionQuestionMetadata,
 		updateSessionQuestionMetadata,
+		readSessionArchiveMetadataAsync: readSessionArchiveMetadataOverride,
+		setSessionArchivedAsync: setSessionArchivedOverride,
+		deleteSessionArchiveAsync: deleteSessionArchiveOverride,
 		recordCurrentSessionChannel,
 		generateSessionTopic,
 		sessionFileFromId,
@@ -407,6 +395,12 @@ export async function handleSessionsRoutes(
 		readSessionChannelMetadataAsync ? readSessionChannelMetadataAsync() : Promise.resolve(readSessionChannelMetadata());
 	const resolveTopicMetadata = () =>
 		readSessionTopicMetadataAsync ? readSessionTopicMetadataAsync() : Promise.resolve(readSessionTopicMetadata());
+	const resolveArchiveMetadata = () =>
+		readSessionArchiveMetadataOverride ? readSessionArchiveMetadataOverride() : readSessionArchiveMetadataFallbackAsync(dataDir);
+	const setArchived = (id: string, archived: boolean) =>
+		setSessionArchivedOverride ? setSessionArchivedOverride(id, archived) : setSessionArchivedFallbackAsync(dataDir, id, archived);
+	const deleteArchived = (id: string) =>
+		deleteSessionArchiveOverride ? deleteSessionArchiveOverride(id) : setSessionArchivedFallbackAsync(dataDir, id, false);
 
 	// Read-only: never switch the singleton runtime to inspect a different session.
 	const contextMatch = matchRoute("GET", method, url, "/api/sessions/:id/context-usage");
@@ -433,7 +427,7 @@ export async function handleSessionsRoutes(
 			resolveChannelMetadata(),
 			resolveTopicMetadata(),
 			readSessionQuestionMetadata(),
-			readSessionArchiveMetadataAsync(dataDir),
+			resolveArchiveMetadata(),
 		]);
 		const currentSessionId = getCurrentSessionId();
 		const now = Date.now();
@@ -897,15 +891,7 @@ export async function handleSessionsRoutes(
 					return next;
 				});
 			}
-			const archiveMeta = await readSessionArchiveMetadataAsync(dataDir);
-			if (archiveMeta[sessionId]) {
-				await mutateSessionArchiveMetadataAsync(dataDir, (current) => {
-					if (!(sessionId in current)) return current;
-					const next = { ...current };
-					delete next[sessionId];
-					return next;
-				});
-			}
+			await deleteArchived(sessionId);
 			await updateSessionQuestionMetadata((questionMeta) => {
 				if (!questionMeta[sessionId]) return questionMeta;
 				const next = { ...questionMeta };
@@ -934,7 +920,7 @@ export async function handleSessionsRoutes(
 	const archiveMatch = matchRoute("POST", method, url, "/api/sessions/:id/archive");
 	if (archiveMatch) {
 		const id = decodeURIComponent(archiveMatch.id);
-		await mutateSessionArchiveMetadataAsync(dataDir, (current) => ({ ...current, [id]: true }));
+		await setArchived(id, true);
 		json(res, 200, { id, archived: true });
 		return true;
 	}
@@ -942,12 +928,7 @@ export async function handleSessionsRoutes(
 	const unarchiveMatch = matchRoute("POST", method, url, "/api/sessions/:id/unarchive");
 	if (unarchiveMatch) {
 		const id = decodeURIComponent(unarchiveMatch.id);
-		await mutateSessionArchiveMetadataAsync(dataDir, (current) => {
-			if (!(id in current)) return current;
-			const next = { ...current };
-			delete next[id];
-			return next;
-		});
+		await setArchived(id, false);
 		json(res, 200, { id, archived: false });
 		return true;
 	}

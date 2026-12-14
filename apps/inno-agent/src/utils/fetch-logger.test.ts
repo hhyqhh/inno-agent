@@ -49,6 +49,12 @@ beforeAll(async () => {
 	server = createServer((req, res) => {
 		req.resume();
 		req.on("end", () => {
+			if (req.url === "/v1/responses/large") {
+				res.writeHead(200, { "Content-Type": "text/event-stream" });
+				const payload = `data: ${"x".repeat(6000)}\n\n`;
+				res.end(payload);
+				return;
+			}
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ ok: true, echo: SECRET_MARKER }));
 		});
@@ -93,6 +99,34 @@ describe("fetch logger privacy", () => {
 
 			const log = await waitForLog((l) => (l.match(/RESP ←/g) ?? []).length >= 2);
 			expect(log).toContain(SECRET_MARKER);
+		} finally {
+			delete process.env.LOG_LLM_BODY;
+		}
+	});
+
+	it("matches OpenAI Responses and Gemini endpoints while excluding Feishu /open-apis/ messages", async () => {
+		const { isLlmApiUrl } = await import("./fetch-logger.js");
+		expect(isLlmApiUrl("https://api.openai.com/v1/chat/completions")).toBe(true);
+		expect(isLlmApiUrl("https://api.openai.com/v1/responses")).toBe(true);
+		expect(isLlmApiUrl("https://api.anthropic.com/v1/messages")).toBe(true);
+		expect(isLlmApiUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse")).toBe(true);
+		expect(isLlmApiUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent")).toBe(true);
+		expect(isLlmApiUrl("https://open.feishu.cn/open-apis/im/v1/messages")).toBe(false);
+	});
+
+	it("truncates oversized streaming responses in logs without truncating the caller response", async () => {
+		process.env.LOG_LLM_BODY = "1";
+		try {
+			const res = await fetch(`${baseUrl}/v1/responses/large`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ input: "hello" }),
+			});
+			const callerBody = await res.text();
+			expect(callerBody.length).toBeGreaterThan(6000);
+
+			const log = await waitForLog((l) => l.includes("/v1/responses/large") && l.includes("...[truncated]"));
+			expect(log).toContain("...[truncated]");
 		} finally {
 			delete process.env.LOG_LLM_BODY;
 		}

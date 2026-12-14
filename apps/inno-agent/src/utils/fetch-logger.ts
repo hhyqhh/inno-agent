@@ -20,10 +20,24 @@ import { logger } from "../logger.js";
 
 /** URL path segments that identify an LLM API call. */
 const LLM_API_PATTERNS = [
-  "/chat/completions",   // OpenAI & OpenAI-compatible providers
-  "/messages",           // Anthropic Messages API
-  "/api/stream",         // PI proxy mode
+  "/chat/completions",       // OpenAI & OpenAI-compatible providers
+  "/responses",              // OpenAI Responses API
+  "/messages",               // Anthropic Messages API
+  ":generateContent",        // Google Gemini API
+  ":streamGenerateContent",  // Google Gemini streaming API
+  "/api/stream",             // PI proxy mode
 ];
+
+/** Non-LLM endpoints whose paths happen to share segments like `/messages`. */
+const NON_LLM_API_EXCLUSIONS = [
+  "/open-apis/", // Feishu/Lark IM APIs (e.g. /open-apis/im/v1/messages)
+];
+
+/** Return true when `url` matches a known LLM completion/streaming endpoint. */
+export function isLlmApiUrl(url: string): boolean {
+  if (NON_LLM_API_EXCLUSIONS.some((ex) => url.includes(ex))) return false;
+  return LLM_API_PATTERNS.some((p) => url.includes(p));
+}
 
 /** Maximum characters of the request body to log (avoid blowing up log files). */
 const MAX_BODY_LENGTH = 8000;
@@ -69,7 +83,7 @@ export function installFetchLogger(): void {
   ): ReturnType<FetchFn> {
     const url = resolveURL(input);
     const method = (init?.method ?? "GET").toString().toUpperCase();
-    const isLlmCall = method === "POST" && LLM_API_PATTERNS.some((p) => url.includes(p));
+    const isLlmCall = method === "POST" && isLlmApiUrl(url);
     const reqId = isLlmCall ? nextReqId() : "";
     const startTime = isLlmCall ? Date.now() : 0;
 
@@ -169,6 +183,43 @@ function extractBodyString(
   return "[non-text body]";
 }
 
+/**
+ * Read at most `maxChars` characters from a cloned response stream, cancelling
+ * the cloned reader immediately once the cap is reached so SSE streams are not
+ * buffered in full in memory when `LOG_LLM_BODY=1`.
+ */
+async function readBoundedResponseText(cloned: Response, maxChars: number): Promise<string> {
+  const reader = cloned.body?.getReader();
+  if (!reader) {
+    const text = await cloned.text();
+    return text.length > maxChars ? text.slice(0, maxChars) + "...[truncated]" : text;
+  }
+  const decoder = new TextDecoder();
+  let collected = "";
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        collected += decoder.decode(value, { stream: true });
+        if (collected.length > maxChars) {
+          collected = collected.slice(0, maxChars);
+          truncated = true;
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    }
+    if (!truncated) {
+      collected += decoder.decode();
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return truncated ? collected + "...[truncated]" : collected;
+}
+
 async function logResponse(
   reqId: string,
   url: string,
@@ -180,15 +231,11 @@ async function logResponse(
 
   if (shouldLogBodies()) {
     try {
-      // Clone so we can read the body without consuming it for the caller.
+      // Clone so we can sample a bounded prefix without consuming the caller's stream.
       const cloned = response.clone();
-      bodyStr = await cloned.text();
+      bodyStr = await readBoundedResponseText(cloned, MAX_RESPONSE_BODY_LENGTH);
     } catch {
       bodyStr = "[unable to read response body]";
-    }
-
-    if (bodyStr.length > MAX_RESPONSE_BODY_LENGTH) {
-      bodyStr = bodyStr.slice(0, MAX_RESPONSE_BODY_LENGTH) + "...[truncated]";
     }
   } else {
     // Content-Length keeps response-size observability without reading

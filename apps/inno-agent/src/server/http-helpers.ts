@@ -1,4 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import type { Static, TSchema } from "typebox";
+import { Value } from "typebox/value";
 
 /**
  * Shared HTTP helpers for the server route domains.
@@ -111,11 +113,33 @@ export function readBody(req: HttpReq, options?: { maxBytes?: number }): Promise
 	});
 }
 
+/**
+ * Parse a JSON request body and validate it against a TypeBox schema.
+ * Throws `HttpError(400)` with a readable field pointer when validation fails.
+ */
+export async function readValidatedBody<T extends TSchema>(
+	req: HttpReq,
+	schema: T,
+	options?: { maxBytes?: number },
+): Promise<Static<T>> {
+	const raw = await readBody(req, options);
+	if (!Value.Check(schema, raw)) {
+		const errors = [...Value.Errors(schema, raw)];
+		const first = errors[0];
+		const path = first?.instancePath ? ` (${first.instancePath})` : "";
+		const detail = first?.message ?? "Request body failed schema validation";
+		throw new HttpError(400, `Invalid request body${path}: ${detail}`);
+	}
+	return raw as Static<T>;
+}
+
 export function json(res: ServerResponse, status: number, data: unknown): void {
 	const body = data !== null ? JSON.stringify(data) : "";
 	res.writeHead(status, {
 		"Content-Type": "application/json; charset=utf-8",
 		"Content-Length": Buffer.byteLength(body),
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control": "no-store",
 	});
 	res.end(body);
 }

@@ -92,10 +92,16 @@ export function registerDomainTools(
 		}
 	}
 
-	if (deps?.workspaceRegistry && deps.getCurrentSessionId) {
+	if ((deps?.workspaceRegistry && deps.getCurrentSessionId) || deps?.getTurnWorkspaceSnapshot) {
 		const practiceTools = createPracticeTools({
-			registry: deps.workspaceRegistry,
-			getCurrentSessionId: deps.getCurrentSessionId,
+			registry: deps?.workspaceRegistry,
+			getCurrentSessionId: deps?.getCurrentSessionId,
+			resolveActiveWorkspace: deps?.getTurnWorkspaceSnapshot
+				? () => {
+					const snap = deps.getTurnWorkspaceSnapshot?.();
+					return snap ? { workspaceId: snap.workspaceId, workspaceRoot: snap.workspaceDir } : null;
+				}
+				: undefined,
 		});
 		for (const tool of practiceTools) {
 			pi.registerTool(tool);

@@ -1,7 +1,8 @@
 import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq } from "node:http";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAX_BODY_BYTES, HttpError, matchRoute, readBody } from "./http-helpers.js";
+import { Type } from "typebox";
+import { DEFAULT_MAX_BODY_BYTES, HttpError, matchRoute, readBody, readValidatedBody } from "./http-helpers.js";
 
 /**
  * Unit tests for the readBody size cap and HttpError plumbing
@@ -84,6 +85,23 @@ describe("readBody", () => {
 		req.write('{"partial":');
 		req.emit("aborted");
 		await expectHttpError(body, 400);
+	});
+
+	it("validates parsed JSON against a TypeBox schema via readValidatedBody", async () => {
+		const schema = Type.Object({
+			provider: Type.String({ minLength: 1 }),
+			model: Type.String({ minLength: 1 }),
+		});
+
+		const validReq = fakeReq();
+		const validPromise = readValidatedBody(validReq, schema);
+		validReq.end(JSON.stringify({ provider: "openai", model: "gpt-4o" }));
+		await expect(validPromise).resolves.toEqual({ provider: "openai", model: "gpt-4o" });
+
+		const invalidReq = fakeReq();
+		const invalidPromise = readValidatedBody(invalidReq, schema);
+		invalidReq.end(JSON.stringify({ provider: "openai", model: 123 }));
+		await expectHttpError(invalidPromise, 400);
 	});
 });
 

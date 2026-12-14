@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
 const IPV4_LOOPBACK_RE = /^127\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/;
@@ -13,7 +14,7 @@ export interface RequestSecurityOptions {
 
 export interface RequestSecurityResult {
 	ok: boolean;
-	statusCode?: 400 | 403;
+	statusCode?: 400 | 401 | 403;
 	error?: string;
 }
 
@@ -118,5 +119,41 @@ export function validateHttpRequestSecurity(
 		return { ok: false, statusCode: 403, error: "Cross-origin request rejected" };
 	}
 
+	return { ok: true };
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+	const hashA = createHash("sha256").update(a, "utf-8").digest();
+	const hashB = createHash("sha256").update(b, "utf-8").digest();
+	return timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Optional Bearer token authentication for non-loopback / containerized
+ * deployments (enabled when `INNO_API_TOKEN` is configured). Accepts
+ * `Authorization: Bearer <token>` or `?token=<token>` (for EventSource/WS).
+ */
+export function validateApiToken(
+	req: Pick<IncomingMessage, "headers" | "url">,
+	expectedToken: string | undefined,
+): RequestSecurityResult {
+	const expected = expectedToken?.trim();
+	if (!expected) return { ok: true };
+
+	const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+	let candidate = "";
+	if (/^bearer\s+/i.test(authHeader)) {
+		candidate = authHeader.replace(/^bearer\s+/i, "").trim();
+	} else if (typeof req.url === "string" && req.url.includes("token=")) {
+		try {
+			candidate = new URL(req.url, "http://localhost").searchParams.get("token")?.trim() ?? "";
+		} catch {
+			candidate = "";
+		}
+	}
+
+	if (!candidate || !constantTimeEquals(candidate, expected)) {
+		return { ok: false, statusCode: 401, error: "Unauthorized" };
+	}
 	return { ok: true };
 }

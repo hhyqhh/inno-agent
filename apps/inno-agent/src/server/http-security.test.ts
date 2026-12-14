@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLoopbackHost, parseHostHeader, validateHttpRequestSecurity } from "./http-security.js";
+import { isLoopbackHost, parseHostHeader, validateApiToken, validateHttpRequestSecurity } from "./http-security.js";
 
 describe("isLoopbackHost", () => {
 	it("recognizes standard IPv4, IPv6, and localhost bind targets", () => {
@@ -113,5 +113,23 @@ describe("validateHttpRequestSecurity", () => {
 			ok: false,
 			statusCode: 400,
 		});
+	});
+});
+
+describe("validateApiToken", () => {
+	it("allows all requests when no token is configured", () => {
+		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, undefined)).toEqual({ ok: true });
+		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, "   ")).toEqual({ ok: true });
+	});
+
+	it("accepts matching Bearer headers or query tokens and rejects missing/invalid tokens with 401", () => {
+		expect(validateApiToken({ headers: { authorization: "Bearer secret-123" }, url: "/api/sessions" }, "secret-123"))
+			.toEqual({ ok: true });
+		expect(validateApiToken({ headers: {}, url: "/api/chat/events/s1?token=secret-123" }, "secret-123"))
+			.toEqual({ ok: true });
+		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, "secret-123"))
+			.toMatchObject({ ok: false, statusCode: 401 });
+		expect(validateApiToken({ headers: { authorization: "Bearer wrong" }, url: "/api/sessions" }, "secret-123"))
+			.toMatchObject({ ok: false, statusCode: 401 });
 	});
 });

@@ -4,6 +4,7 @@ import { killSharedUnoSidecar } from "./office/uno-sidecar.js";
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -30,9 +31,11 @@ import {
 } from "./agent/pi-runner.js";
 import { getAgentExecutor, resolveExecutionMode, setAgentExecutor } from "./agent/executor.js";
 import { WorkerPoolExecutor } from "./agent/worker-pool.js";
+import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "./agent/worker-protocol.js";
 import { piEventToChannelStreamEvent } from "./agent/turn-events.js";
 import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
 import { ChannelRegistry } from "./channels/channel.js";
+import { createChannelTools } from "./channels/channel-tools.js";
 import { PersonalChannelDispatcher } from "./channels/personal-dispatcher.js";
 import { JobStore } from "./scheduler/job-store.js";
 import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
@@ -41,7 +44,7 @@ import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { CronScheduler } from "./scheduler/cron-scheduler.js";
 import { HttpError, json } from "./server/http-helpers.js";
-import { isLoopbackHost, validateHttpRequestSecurity } from "./server/http-security.js";
+import { isLoopbackHost, validateApiToken, validateHttpRequestSecurity } from "./server/http-security.js";
 import { serveStatic } from "./server/static-serve.js";
 import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
@@ -117,6 +120,7 @@ const host = resolveServerHost(
 	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
 );
 const loopbackOnly = isLoopbackHost(host);
+const apiToken = process.env.INNO_API_TOKEN?.trim() || undefined;
 
 const configStore = createFileConfigStore(paths.configPath, {
 	onSync: (next) => {
@@ -186,6 +190,29 @@ let channelRegistry!: ChannelRegistry;
 let workspaceRegistry!: WorkspaceRegistry;
 let runRecordStore!: RunRecordStore;
 let terminalManager!: TerminalSessionManager;
+// Long-lived Master L3 SQLite handle reused across worker turn_done indexing
+// instead of reopening/closing the database on every completed turn.
+let masterL3StorePromise: Promise<import("./memory/l3/sqlite-store.js").L3Store | null> | null = null;
+function getMasterL3Store(): Promise<import("./memory/l3/sqlite-store.js").L3Store | null> {
+	if (!masterL3StorePromise) {
+		masterL3StorePromise = import("./memory/l3/sqlite-store.js")
+			.then(({ openL3Store }) => openL3Store(paths.l3DataDir))
+			.catch((err) => {
+				masterL3StorePromise = null;
+				logger.warn({ err }, "[inno-server] failed to open Master L3 store");
+				return null;
+			});
+	}
+	return masterL3StorePromise;
+}
+async function closeMasterL3Store(): Promise<void> {
+	const pending = masterL3StorePromise;
+	masterL3StorePromise = null;
+	if (!pending) return;
+	const store = await pending.catch(() => null);
+	store?.close();
+}
+
 let scheduler: CronScheduler | null = null;
 
 const channelLifecycle = createChannelLifecycle({
@@ -331,28 +358,120 @@ function ensureAgentReady(): Promise<void> {
 		}
 
 		if (resolveExecutionMode() === "worker-pool") {
+			const isDesktop = process.env.INNO_DESKTOP === "1";
+			// Bind the calling Worker turn's sessionId per async HostRpc execution so
+			// concurrent sessions invoking `send_file_to_channel` never cross-contaminate.
+			const hostToolSessionStorage = new AsyncLocalStorage<string>();
+			const masterHostTools = [
+				...createSchedulerTools(jobStore, channelRegistry, checkInStore),
+				...createChannelTools({
+					channelRegistry,
+					workspaceRegistry,
+					getCurrentSessionId: () => hostToolSessionStorage.getStore() || getCurrentSessionId(),
+					workspaceDir: paths.workspaceDir,
+					recordChannelInteraction: (channel) => {
+						const sid = hostToolSessionStorage.getStore() || undefined;
+						sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel, sid);
+					},
+				}),
+			];
+			const masterHostToolByName = new Map(masterHostTools.map((tool) => [tool.name, tool]));
+			const remoteToolDescriptors: RemoteToolDescriptor[] = masterHostTools.map((tool) => ({
+				name: tool.name,
+				label: tool.label ?? tool.name,
+				description: tool.description,
+				parameters: tool.parameters as unknown as Record<string, unknown>,
+			}));
+
 			const pool = new WorkerPoolExecutor({
 				getConfig: () => configStore.get(),
 				paths,
 				sandbox: parsed.options.sandbox,
+				// Keep worker shutdown grace strictly shorter than the Master exit
+				// deadline below so Master can SIGKILL wedged workers and still
+				// flush pending JSON writes before exiting.
+				shutdownGraceMs: isDesktop ? 1_200 : 2_000,
+				remoteTools: remoteToolDescriptors,
 				resolveCwd: (sessionPath) => {
 					const sessionId = basename(sessionPath);
 					const wsId = workspaceRegistry.getSessionWorkspaceId(sessionId);
 					return workspaceRegistry.resolveWorkspaceDir(wsId) ?? null;
 				},
+				resolveWorkspaceSnapshot: async (sessionId, _sessionPath, cwdOverride): Promise<TurnWorkspaceSnapshot> => {
+					const wsContext = await workspaceRegistry.getSessionWorkspaceContext(sessionId);
+					const workspaceId = wsContext?.workspace.id ?? workspaceRegistry.getSessionWorkspaceId(sessionId);
+					const resolvedDir = cwdOverride
+						?? (wsContext ? await workspaceRegistry.resolveWorkspaceDirAsync(wsContext.workspace) : null)
+						?? workspaceRegistry.resolveWorkspaceDir(workspaceId)
+						?? paths.workspaceDir;
+					let latestRunSummary: string | undefined;
+					try {
+						const last = runRecordStore.getLatestForSession(sessionId);
+						if (last) {
+							const tail = runRecordStore.getOutputTail(last, 80);
+							latestRunSummary = [
+								"[最近一次代码运行]",
+								`命令: ${last.command}`,
+								`目录: ${last.cwd}`,
+								`开始: ${last.startedAt}`,
+								last.endedAt ? `结束: ${last.endedAt}` : "结束: (运行中或异常退出)",
+								last.exitCode !== undefined ? `exit: ${last.exitCode}` : "exit: ?",
+								last.sourceFile ? `源文件: ${last.sourceFile}` : "",
+								"输出 (tail 80 行):",
+								"```",
+								tail || "(空)",
+								"```",
+							].filter(Boolean).join("\n");
+						}
+					} catch (err) {
+						logger.warn({ err, sessionId }, "[inno-server] failed to snapshot latest run record (non-fatal)");
+					}
+					const linkedWorkspaces = wsContext?.linkedWorkspaces ?? [];
+					return {
+						workspaceId,
+						workspaceDir: resolvedDir,
+						purpose: wsContext?.workspace.purpose,
+						skillNames: wsContext?.workspace.skillNames,
+						linkedWorkspaces,
+						relatedSessionIds: wsContext?.relatedSessionIds ?? [],
+						hasLinkedWorkspaces: Boolean(wsContext?.workspace.linkedWorkspaceIds?.length || linkedWorkspaces.length),
+						...(latestRunSummary ? { latestRunSummary } : {}),
+					};
+				},
+				hostRpcDeps: {
+					onHostToolCall: async (toolName, params, meta) => {
+						const tool = masterHostToolByName.get(toolName);
+						if (!tool) throw new Error(`Unknown Master host tool: ${toolName}`);
+						return hostToolSessionStorage.run(meta?.sessionId ?? "", () =>
+							tool.execute(randomUUID(), (params ?? {}) as never, undefined, undefined, undefined as never),
+						);
+					},
+					onConfigCall: async (method, params) => {
+						if (method === "persistDefaultModel") {
+							const provider = typeof params?.provider === "string" ? params.provider : "";
+							const model = typeof params?.model === "string" ? params.model : "";
+							if (!provider || !model) throw new Error("Missing provider or model");
+							await configStore.mutate((current) => setDefaultModel(current, provider, model));
+							return { ok: true };
+						}
+						throw new Error(`Unknown config HostRpc method: ${method}`);
+					},
+					onSkillsCall: async (method) => {
+						if (method === "notifyChanged") {
+							scheduleSkillsReload();
+							return { ok: true };
+						}
+						throw new Error(`Unknown skills HostRpc method: ${method}`);
+					},
+				},
 				onTurnFinished: async (sessionId) => {
 					if (configStore.get().memory?.l3Enabled === false) return;
 					try {
-						const { openL3Store } = await import("./memory/l3/sqlite-store.js");
-						const { indexSession } = await import("./memory/l3/indexer.js");
-						const store = await openL3Store(paths.l3DataDir);
+						const store = await getMasterL3Store();
 						if (!store) return;
-						try {
-							const filePath = sessionFileFromId(paths.sessionDir, sessionId);
-							if (filePath) await indexSession(store, filePath);
-						} finally {
-							store.close();
-						}
+						const { indexSession } = await import("./memory/l3/indexer.js");
+						const filePath = sessionFileFromId(paths.sessionDir, sessionId);
+						if (filePath) await indexSession(store, filePath);
 					} catch (err) {
 						logger.warn({ err, sessionId }, "[inno-server] Master L3 turn_done indexing failed (non-fatal)");
 					}
@@ -622,6 +741,11 @@ const server = createServer((req, response) => {
 		}
 
 		if (url.startsWith("/api/")) {
+			const authCheck = validateApiToken(req, apiToken);
+			if (!authCheck.ok) {
+				json(res, authCheck.statusCode ?? 401, { error: authCheck.error ?? "Unauthorized" });
+				return;
+			}
 			await ensureBootstrapped();
 			if (requiresAgent(method, url)) await ensureAgentReady();
 			if (res.destroyed) return;
@@ -658,7 +782,10 @@ const server = createServer((req, response) => {
 	});
 });
 
-const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null), { loopbackOnly });
+server.headersTimeout = 30_000;
+server.keepAliveTimeout = 65_000;
+
+const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null), { loopbackOnly, apiToken });
 
 questionBridge.setPersistence({
 	save: (sessionId, question) => sessionMetaStore.updateSessionQuestionMetadata((meta) => ({
@@ -678,10 +805,18 @@ installProcessFallbacks({
 	},
 });
 
+// Layered shutdown time budgets (Desktop: 1.5s + 2.2s = 3.7s < Electron 4.5s;
+// Non-desktop/Docker: 4.0s + 3.5s = 7.5s < 10s). Inner worker shutdown grace
+// (1.2s / 2.0s) stays strictly below exitDeadlineMs so workers are reaped and
+// pending JSON writes finish before Master forces exit.
+const isDesktopShutdown = process.env.INNO_DESKTOP === "1";
+const serverCloseTimeoutMs = isDesktopShutdown ? 1_500 : 4_000;
+const exitDeadlineMs = isDesktopShutdown ? 2_200 : 3_500;
+
 const gracefulShutdown = createGracefulShutdownHandler({
 	server,
 	wss,
-	exitTimeoutMs: process.env.INNO_DESKTOP === "1" ? 2_500 : 8_000,
+	exitTimeoutMs: serverCloseTimeoutMs,
 	cleanup: () => {
 		try { scheduler?.stop(); } catch { /* best effort */ }
 		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
@@ -691,10 +826,11 @@ const gracefulShutdown = createGracefulShutdownHandler({
 		killSharedUnoSidecar();
 	},
 	exit: (code) => {
-		const deadline = setTimeout(() => process.exit(code), 1_500);
+		const deadline = setTimeout(() => process.exit(code), exitDeadlineMs);
 		deadline.unref();
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(),
+			closeMasterL3Store(),
 			closeWordPreviews(),
 			flushAllJsonWrites(),
 			...channelLifecycle.stopRealtimeChannels(),
@@ -714,10 +850,14 @@ server.listen(port, host, () => {
 	void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
 	logger.info({ host: boundHost, port: boundPort, eagerBoot }, `[inno-server] listening on http://${displayHost}:${boundPort}`);
 	if (!isLoopbackHost(boundHost)) {
-		logger.warn(
-			{ host: boundHost, port: boundPort },
-			"[inno-server] listening on a non-loopback address without authentication; ensure access is protected by a firewall, VPN, or authenticated reverse proxy",
-		);
+		if (apiToken) {
+			logger.info({ host: boundHost, port: boundPort }, "[inno-server] listening on a non-loopback address with INNO_API_TOKEN authentication enabled");
+		} else {
+			logger.warn(
+				{ host: boundHost, port: boundPort },
+				"[inno-server] listening on a non-loopback address without authentication; set INNO_API_TOKEN or protect access with a firewall, VPN, or authenticated reverse proxy",
+			);
+		}
 	}
 	if (eagerBoot) {
 		void ensureBootstrapped().catch((err) => {

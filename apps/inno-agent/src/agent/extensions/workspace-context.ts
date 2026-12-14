@@ -6,7 +6,7 @@
  * live in one focused module.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -24,6 +24,7 @@ import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { LinkedWorkspaceContext, WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
+import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
 
 /** File name for per-workspace agent context, loaded into the prompt each turn. */
 const WORKSPACE_AGENT_FILE = "agent.md";
@@ -34,14 +35,21 @@ export interface WorkspaceContextDeps {
 	workspaceRegistry?: WorkspaceRegistry;
 	runRecordStore?: RunRecordStore;
 	getCurrentSessionId?: () => string;
+	/** Per-turn immutable workspace snapshot supplied by Master in worker-pool mode. */
+	getTurnWorkspaceSnapshot?: () => TurnWorkspaceSnapshot | null;
+	/** Fail closed in workspace guards when active workspace context cannot be verified (worker-pool mode). */
+	requireWorkspaceGuard?: boolean;
 }
 
 /**
  * Resolve the directory of the workspace bound to the active session.
+ * Worker: uses the per-turn Master-supplied workspace snapshot.
  * Server: maps the current session id → workspace via the registry.
  * CLI / no registry: falls back to the runtime workspace root.
  */
 export function resolveActiveWorkspaceDir(paths: RuntimePaths, deps?: WorkspaceContextDeps): string {
+	const snapshotDir = deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir;
+	if (snapshotDir) return snapshotDir;
 	if (deps?.workspaceRegistry && deps.getCurrentSessionId) {
 		try {
 			const sessionId = deps.getCurrentSessionId();
@@ -64,6 +72,13 @@ export async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: Workspa
 		join(paths.dataDir, "downloads"),
 		join(paths.l2DataDir, "raw"),
 	];
+	const snapshot = deps?.getTurnWorkspaceSnapshot?.();
+	if (snapshot) {
+		for (const linked of snapshot.linkedWorkspaces) {
+			if (linked.absDir) dirs.push(linked.absDir);
+		}
+		return [...new Set(dirs)];
+	}
 	const sessionId = deps?.getCurrentSessionId?.();
 	if (sessionId && deps?.workspaceRegistry) {
 		try {
@@ -76,6 +91,108 @@ export async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: Workspa
 		}
 	}
 	return [...new Set(dirs)];
+}
+
+interface AgentMdCacheEntry {
+	stamp: string;
+	content: string;
+}
+
+const AGENT_MD_CACHE_MAX = 64;
+const agentMdCache = new Map<string, AgentMdCacheEntry>();
+
+async function readWorkspaceAgentMdAsync(workspaceDir: string): Promise<string | null> {
+	const agentFile = join(workspaceDir, WORKSPACE_AGENT_FILE);
+	try {
+		const info = await stat(agentFile);
+		if (!info.isFile()) return null;
+		const stamp = `${info.size}:${info.mtimeMs}`;
+		const cached = agentMdCache.get(agentFile);
+		if (cached && cached.stamp === stamp) {
+			return cached.content || null;
+		}
+		const content = (await readFile(agentFile, "utf-8")).trim();
+		if (agentMdCache.size >= AGENT_MD_CACHE_MAX && !agentMdCache.has(agentFile)) {
+			const oldestKey = agentMdCache.keys().next().value;
+			if (oldestKey !== undefined) agentMdCache.delete(oldestKey);
+		}
+		agentMdCache.set(agentFile, { stamp, content });
+		return content || null;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			agentMdCache.delete(agentFile);
+			return null;
+		}
+		logger.warn({ err }, "failed to read workspace agent.md");
+		return null;
+	}
+}
+
+interface WorkspaceSkillsCacheEntry {
+	fingerprint: string;
+	block: string;
+	skillNames: string[];
+}
+
+const WORKSPACE_SKILLS_CACHE_MAX = 64;
+const workspaceSkillsCache = new Map<string, WorkspaceSkillsCacheEntry>();
+
+async function loadWorkspacePrivateSkillsAsync(
+	workspaceDir: string,
+): Promise<{ block: string; privateSkillNames: Set<string> }> {
+	const skillsDir = join(workspaceDir, WORKSPACE_SKILLS_DIR);
+	try {
+		const info = await stat(skillsDir);
+		if (!info.isDirectory()) return { block: "", privateSkillNames: new Set() };
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			logger.warn({ err }, "failed to inspect workspace skills directory");
+		}
+		workspaceSkillsCache.delete(skillsDir);
+		return { block: "", privateSkillNames: new Set() };
+	}
+
+	try {
+		const fingerprint = await fingerprintSkillDirs([skillsDir]);
+		const cached = workspaceSkillsCache.get(skillsDir);
+		if (cached && cached.fingerprint === fingerprint) {
+			return { block: cached.block, privateSkillNames: new Set(cached.skillNames) };
+		}
+		const { skills } = loadSkillsFromDir({ dir: skillsDir, source: "path" });
+		const skillNames = skills.map((skill) => skill.name);
+		const formatted = skills.length > 0 ? formatSkillsForPrompt(skills) : "";
+		const block = formatted.trim() ? `# 本工作区私有技能\n${formatted}` : "";
+		if (workspaceSkillsCache.size >= WORKSPACE_SKILLS_CACHE_MAX && !workspaceSkillsCache.has(skillsDir)) {
+			const oldestKey = workspaceSkillsCache.keys().next().value;
+			if (oldestKey !== undefined) workspaceSkillsCache.delete(oldestKey);
+		}
+		workspaceSkillsCache.set(skillsDir, { fingerprint, block, skillNames });
+		return { block, privateSkillNames: new Set(skillNames) };
+	} catch (err) {
+		logger.warn({ err }, "failed to discover workspace skills");
+		return { block: "", privateSkillNames: new Set() };
+	}
+}
+
+/**
+ * Async, mtime-cached workspace context builder used on the `before_agent_start`
+ * hot path so turns do not synchronously read `agent.md` or rescan `.skills/`.
+ */
+export async function buildWorkspaceContextSectionsAsync(
+	workspaceDir: string,
+): Promise<{ sections: string[]; privateSkillNames: Set<string> }> {
+	const [agentMd, privateSkills] = await Promise.all([
+		readWorkspaceAgentMdAsync(workspaceDir),
+		loadWorkspacePrivateSkillsAsync(workspaceDir),
+	]);
+	const sections: string[] = [];
+	if (agentMd) {
+		sections.push(`# 工作区上下文 (${WORKSPACE_AGENT_FILE})\n\n${agentMd}`);
+	}
+	if (privateSkills.block) {
+		sections.push(privateSkills.block);
+	}
+	return { sections, privateSkillNames: privateSkills.privateSkillNames };
 }
 
 export function buildWorkspaceContextSections(workspaceDir: string): { sections: string[]; privateSkillNames: Set<string> } {
@@ -257,38 +374,16 @@ export function registerWorkspaceContextHook(
 	deps?: WorkspaceContextDeps,
 ): void {
 	pi.on("before_agent_start", async (event, ctx) => {
-		const sections: string[] = [INNO_SYSTEM_PROMPT];
-
-		if (capabilities.getSystemContextSections) {
-			sections.push(...(await capabilities.getSystemContextSections()));
+		// Prefix-cache-friendly ordering (see minimax-code harness engineering):
+		// Keep byte-stable static instructions first (PI SDK base prompt, Inno
+		// system prompt, plugin hints, workspace config/skills, L1 profile) and
+		// append per-turn volatile context (L3 recall, latest terminal run) at
+		// the tail so upstream LLM prompt prefix caches stay warm across turns.
+		const sections: string[] = [];
+		if (event.systemPrompt) {
+			sections.push(event.systemPrompt);
 		}
-
-		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
-		sections.push(formatWorkspaceFileInstructions(workspaceDir));
-		const activeWorkspaceContext = buildWorkspaceContextSections(workspaceDir);
-		sections.push(...activeWorkspaceContext.sections);
-
-		const sessionId = deps?.getCurrentSessionId?.();
-		const wsContext = sessionId
-			? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
-			: undefined;
-		const configuration = wsContext?.workspace;
-		if (configuration?.purpose || configuration?.skillNames?.length) {
-			sections.push([
-				"# Workspace preferences",
-				"Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.",
-				JSON.stringify({ purpose: configuration.purpose, preferredSkills: configuration.skillNames }),
-			].join("\n"));
-		}
-		if (wsContext?.linkedWorkspaces.length) {
-			const linkedSection = formatLinkedWorkspacesSection(wsContext.linkedWorkspaces);
-			if (linkedSection) sections.push(linkedSection);
-			const linkedSkillsSection = await buildLinkedWorkspaceSkillsSection(
-				wsContext.linkedWorkspaces,
-				activeWorkspaceContext.privateSkillNames,
-			);
-			if (linkedSkillsSection) sections.push(linkedSkillsSection);
-		}
+		sections.push(INNO_SYSTEM_PROMPT);
 
 		if (configHolder.current.plugins?.todo?.enabled !== false) {
 			sections.push(TODO_PROMPT_HINT);
@@ -297,6 +392,43 @@ export function registerWorkspaceContextHook(
 			sections.push(WEB_ACCESS_PROMPT_HINT);
 		}
 
+		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+		sections.push(formatWorkspaceFileInstructions(workspaceDir));
+		const activeWorkspaceContext = await buildWorkspaceContextSectionsAsync(workspaceDir);
+		sections.push(...activeWorkspaceContext.sections);
+
+		const snapshot = deps?.getTurnWorkspaceSnapshot?.() ?? null;
+		const sessionId = deps?.getCurrentSessionId?.();
+		const wsContext = !snapshot && sessionId
+			? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
+			: undefined;
+		const purpose = snapshot ? snapshot.purpose : wsContext?.workspace?.purpose;
+		const preferredSkills = snapshot ? snapshot.skillNames : wsContext?.workspace?.skillNames;
+		const linkedWorkspaces = snapshot ? snapshot.linkedWorkspaces : (wsContext?.linkedWorkspaces ?? []);
+		const relatedSessionIds = snapshot ? snapshot.relatedSessionIds : wsContext?.relatedSessionIds;
+
+		if (purpose || preferredSkills?.length) {
+			sections.push([
+				"# Workspace preferences",
+				"Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.",
+				JSON.stringify({ purpose, preferredSkills }),
+			].join("\n"));
+		}
+		if (linkedWorkspaces.length) {
+			const linkedSection = formatLinkedWorkspacesSection(linkedWorkspaces);
+			if (linkedSection) sections.push(linkedSection);
+			const linkedSkillsSection = await buildLinkedWorkspaceSkillsSection(
+				linkedWorkspaces,
+				activeWorkspaceContext.privateSkillNames,
+			);
+			if (linkedSkillsSection) sections.push(linkedSkillsSection);
+		}
+
+		if (capabilities.getSystemContextSections) {
+			sections.push(...(await capabilities.getSystemContextSections()));
+		}
+
+		// Per-turn volatile sections strictly at the end to preserve prefix cache hits.
 		if (capabilities.getTurnRecallSections && "prompt" in event && event.prompt) {
 			let currentSessionId = "";
 			const sessionFile = ctx.sessionManager.getSessionFile?.();
@@ -305,12 +437,14 @@ export function registerWorkspaceContextHook(
 			const recallSections = await capabilities.getTurnRecallSections({
 				prompt: event.prompt,
 				sessionId: currentSessionId || undefined,
-				relatedSessionIds: wsContext?.relatedSessionIds,
+				relatedSessionIds,
 			});
 			sections.push(...recallSections);
 		}
 
-		if (deps?.runRecordStore && deps.getCurrentSessionId) {
+		if (snapshot?.latestRunSummary) {
+			sections.push(snapshot.latestRunSummary);
+		} else if (deps?.runRecordStore && deps.getCurrentSessionId) {
 			try {
 				const sid = deps.getCurrentSessionId();
 				const last = deps.runRecordStore.getLatestForSession(sid);
@@ -337,7 +471,6 @@ export function registerWorkspaceContextHook(
 			}
 		}
 
-		sections.push(event.systemPrompt);
 		return { systemPrompt: sections.join("\n\n") };
 	});
 }

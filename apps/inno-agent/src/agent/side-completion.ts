@@ -6,11 +6,32 @@ import {
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { complete, completeSimple, stream, streamSimple } from "@earendil-works/pi-ai/compat";
-import type { InnoConfig } from "../config.js";
+import { resolveModelRoute, type InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
 
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
+
+function resolveSideModel(
+	sessionModel: Model<any> | undefined,
+	registry: ModelRegistry,
+	config: InnoConfig | null,
+	override?: { provider: string; id: string },
+): Model<any> | undefined {
+	if (override) {
+		return registry.find(override.provider, override.id) ?? sessionModel;
+	}
+	const fastSide = resolveModelRoute(config, "fastSide");
+	if (fastSide) {
+		const routed = registry.find(fastSide.provider, fastSide.model);
+		if (routed) return routed;
+		logger.debug(
+			{ provider: fastSide.provider, model: fastSide.model },
+			"modelRouting.fastSide model not found in registry; falling back to active session model",
+		);
+	}
+	return sessionModel;
+}
 
 /** Which thinking level a side-channel completion runs at. */
 export type SideThinking = "lowest" | "default";
@@ -132,13 +153,14 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 			return "";
 		}
 		const session = runtime.session;
-		const model = session.model;
+		const registry = registryOf(session);
+		const model = resolveSideModel(session.model, registry, deps.getConfig());
 		if (!model) {
 			logger.warn("completePromptOnce skipped: no active model");
 			return "";
 		}
 
-		const auth = await registryOf(session).getApiKeyAndHeaders(model);
+		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
 			logger.warn({ modelId: model.id, provider: model.provider, authOk: auth.ok }, "completePromptOnce skipped: missing auth");
 			return "";
@@ -224,9 +246,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		const session = runtime.session;
 		const registry = registryOf(session);
-		const model = input.modelOverride
-			? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-			: session.model;
+		const model = resolveSideModel(session.model, registry, deps.getConfig(), input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -287,9 +307,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		const session = runtime.session;
 		const registry = registryOf(session);
-		const model = input.modelOverride
-			? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-			: session.model;
+		const model = resolveSideModel(session.model, registry, deps.getConfig(), input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);

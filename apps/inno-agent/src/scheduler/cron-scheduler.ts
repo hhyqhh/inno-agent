@@ -6,6 +6,13 @@ import { deferScheduledRun } from "./deferred-runs.js";
 import { isLearningJob, occurrenceIdFor, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { logger } from "../logger.js";
 
+export interface CronSchedulerOptions {
+	/** Maximum number of scheduled jobs executing concurrently (default: 3). */
+	maxConcurrentJobs?: number;
+}
+
+const DEFAULT_MAX_CONCURRENT_JOBS = 3;
+
 /**
  * In-process cron scheduler.
  * Checks all enabled jobs every 5 seconds and executes any that are due —
@@ -15,13 +22,21 @@ export class CronScheduler {
 	private initialTimer: ReturnType<typeof setTimeout> | null = null;
 	private interval: ReturnType<typeof setInterval> | null = null;
 	private stopped = false;
+	private tickInFlight = false;
 	private running = new Set<string>(); // prevent overlapping runs
+	private readonly maxConcurrentJobs: number;
 
 	constructor(
-	private jobStore: JobStore,
-	private channelRegistry: ChannelRegistry,
-	private checkInStore?: CheckInStorePort,
-	) {}
+		private jobStore: JobStore,
+		private channelRegistry: ChannelRegistry,
+		private checkInStore?: CheckInStorePort,
+		options?: CronSchedulerOptions,
+	) {
+		const limit = options?.maxConcurrentJobs;
+		this.maxConcurrentJobs = typeof limit === "number" && Number.isFinite(limit) && limit >= 1
+			? Math.floor(limit)
+			: DEFAULT_MAX_CONCURRENT_JOBS;
+	}
 
 	/**
 	 * Start the scheduler. Checks every 5 seconds.
@@ -52,65 +67,78 @@ export class CronScheduler {
 	}
 
 	private async tick(): Promise<void> {
-		if (this.stopped) return;
-		const jobs = await this.jobStore.listAsync();
-		if (this.stopped) return;
-		const now = new Date();
+		// Prevent overlapping ticks if jobStore I/O exceeds the 5s poll interval.
+		if (this.stopped || this.tickInFlight) return;
+		this.tickInFlight = true;
+		try {
+			const jobs = await this.jobStore.listAsync();
+			if (this.stopped) return;
+			const now = new Date();
 
-		for (const job of jobs) {
-			if (!job.enabled) continue;
-			if (this.running.has(job.id)) continue; // already running
+			for (const job of jobs) {
+				if (!job.enabled) continue;
+				if (this.running.has(job.id)) continue; // already running
 
-			const scheduledAt = job.runAt
-				? (+new Date(job.runAt) <= +now ? job.runAt : undefined)
-				: getCronDueAt(job.cron, job.timezone, job.lastRunAt, now);
-			if (scheduledAt) {
-				// Interactive (learning) jobs never run headless: notify + arm the
-				// short grace period, then auto-execute in a fresh conversation.
-				// The defer bookkeeping also suppresses re-firing every tick.
-				if (this.checkInStore && isLearningJob(job)) {
-					const occurrenceId = occurrenceIdFor(job.id, scheduledAt);
-					// Slot already settled today (completed early or skipped)? Advance
-					// schedule bookkeeping silently without overwriting lastStatus or
-					// appending a duplicate "skipped" run record.
-					const slot = this.checkInStore.getOccurrence(job.id, occurrenceId, now);
-					if (slot && (slot.status === "success" || slot.status === "skipped")) {
-						const nextRunAt = computeNextRunAt(job.cron, job.timezone, new Date(scheduledAt));
-						await this.jobStore.mutate(job.id, (current) => {
-							const currentLast = current.lastRunAt ? +new Date(current.lastRunAt) : 0;
-							const slotTime = +new Date(scheduledAt);
-							return {
-								lastRunAt: currentLast >= slotTime ? current.lastRunAt : scheduledAt,
-								...(nextRunAt ? { nextRunAt } : {}),
-							};
-						});
+				const scheduledAt = job.runAt
+					? (+new Date(job.runAt) <= +now ? job.runAt : undefined)
+					: getCronDueAt(job.cron, job.timezone, job.lastRunAt, now);
+				if (scheduledAt) {
+					// Interactive (learning) jobs never run headless: notify + arm the
+					// short grace period, then auto-execute in a fresh conversation.
+					// The defer bookkeeping also suppresses re-firing every tick.
+					if (this.checkInStore && isLearningJob(job)) {
+						const occurrenceId = occurrenceIdFor(job.id, scheduledAt);
+						// Slot already settled today (completed early or skipped)? Advance
+						// schedule bookkeeping silently without overwriting lastStatus or
+						// appending a duplicate "skipped" run record.
+						const slot = this.checkInStore.getOccurrence(job.id, occurrenceId, now);
+						if (slot && (slot.status === "success" || slot.status === "skipped")) {
+							const nextRunAt = computeNextRunAt(job.cron, job.timezone, new Date(scheduledAt));
+							await this.jobStore.mutate(job.id, (current) => {
+								const currentLast = current.lastRunAt ? +new Date(current.lastRunAt) : 0;
+								const slotTime = +new Date(scheduledAt);
+								return {
+									lastRunAt: currentLast >= slotTime ? current.lastRunAt : scheduledAt,
+									...(nextRunAt ? { nextRunAt } : {}),
+								};
+							});
+							continue;
+						}
+						logger.info({ jobId: job.id, jobName: job.name }, "scheduler deferring learning job for user start");
+						deferScheduledRun(job, scheduledAt, occurrenceId);
 						continue;
 					}
-					logger.info({ jobId: job.id, jobName: job.name }, "scheduler deferring learning job for user start");
-					deferScheduledRun(job, scheduledAt, occurrenceId);
-					continue;
-				}
-				this.running.add(job.id);
-				logger.info({ jobId: job.id, jobName: job.name }, "scheduler executing job");
+					if (this.running.size >= this.maxConcurrentJobs) {
+						logger.debug(
+							{ jobId: job.id, running: this.running.size, maxConcurrentJobs: this.maxConcurrentJobs },
+							"scheduler concurrency cap reached; deferring due job to next tick",
+						);
+						continue;
+					}
+					this.running.add(job.id);
+					logger.info({ jobId: job.id, jobName: job.name }, "scheduler executing job");
 
-				executeJob(job, this.jobStore, this.channelRegistry, "scheduled", this.checkInStore, {
-					scheduledAt,
-					occurrenceId: this.checkInStore ? occurrenceIdFor(job.id, scheduledAt) : undefined,
-				})
-					.then((result) => {
-						if (result.success) {
-							logger.info({ jobId: job.id, pushedToChannel: result.pushedToChannel }, "scheduler job completed");
-						} else {
-							logger.error({ jobId: job.id, error: result.error }, "scheduler job failed");
-						}
+					executeJob(job, this.jobStore, this.channelRegistry, "scheduled", this.checkInStore, {
+						scheduledAt,
+						occurrenceId: this.checkInStore ? occurrenceIdFor(job.id, scheduledAt) : undefined,
 					})
-					.catch((err) => {
-						logger.error({ err, jobId: job.id }, "scheduler job error");
-					})
-					.finally(() => {
-						this.running.delete(job.id);
-					});
+						.then((result) => {
+							if (result.success) {
+								logger.info({ jobId: job.id, pushedToChannel: result.pushedToChannel }, "scheduler job completed");
+							} else {
+								logger.error({ jobId: job.id, error: result.error }, "scheduler job failed");
+							}
+						})
+						.catch((err) => {
+							logger.error({ err, jobId: job.id }, "scheduler job error");
+						})
+						.finally(() => {
+							this.running.delete(job.id);
+						});
+				}
 			}
+		} finally {
+			this.tickInFlight = false;
 		}
 	}
 }

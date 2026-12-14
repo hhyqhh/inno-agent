@@ -180,7 +180,7 @@ export class L3Store {
 		try {
 			await mkdir(l3DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l3DataDir, "memory.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L3Store(db);
 		} catch (err) {
 			logger.warn({ err }, `[L3] failed to open sqlite store: ${err instanceof Error ? err.message : String(err)}`);
@@ -216,7 +216,9 @@ export class L3Store {
 	/** Insert many chunks inside a single transaction. */
 	upsertChunks(chunks: L3Chunk[]): void {
 		if (chunks.length === 0) return;
-		this.db.exec("BEGIN");
+		// BEGIN IMMEDIATE acquires the write lock up front so busy_timeout waits
+		// cleanly instead of failing immediately on a DEFERRED read->write upgrade.
+		this.db.exec("BEGIN IMMEDIATE");
 		try {
 			for (const c of chunks) this.upsertChunk(c);
 			this.db.exec("COMMIT");
@@ -228,11 +230,11 @@ export class L3Store {
 
 	/** Remove all chunks (and FTS rows) for a session. */
 	deleteSession(sessionId: string): void {
-		const rows = this.db
-			.prepare("SELECT rowid FROM chunks WHERE session_id = ?")
-			.all(sessionId) as { rowid: number }[];
-		this.db.exec("BEGIN");
+		this.db.exec("BEGIN IMMEDIATE");
 		try {
+			const rows = this.db
+				.prepare("SELECT rowid FROM chunks WHERE session_id = ?")
+				.all(sessionId) as { rowid: number }[];
 			for (const r of rows) {
 				this.db.prepare("DELETE FROM chunks_fts WHERE rowid = ?").run(r.rowid);
 			}

@@ -143,4 +143,23 @@ describe("UnoSidecar", () => {
 		expect(res.ok).toBe(false);
 		expect(res.error).toContain("LibreOffice");
 	});
+
+	it("opens the startup circuit breaker after repeated consecutive start failures", async () => {
+		const sidecar = new UnoSidecar({ circuitThreshold: 2, circuitCooldownMs: 30_000 });
+		let attempts = 0;
+		// Stub private start() to fail deterministically without depending on local LibreOffice.
+		(sidecar as unknown as { start: () => Promise<void> }).start = async () => {
+			attempts += 1;
+			throw new Error("simulated soffice crash");
+		};
+
+		const r1 = await sidecar.call("ping");
+		const r2 = await sidecar.call("ping");
+		const r3 = await sidecar.call("ping");
+		expect(r1.ok).toBe(false);
+		expect(r2.ok).toBe(false);
+		expect(r3.ok).toBe(false);
+		expect(r3.error).toContain("熔断");
+		expect(attempts).toBe(2);
+	});
 });

@@ -10,6 +10,7 @@ import { WorkerPoolExecutor } from "./worker-pool.js";
 
 const FAKE_WORKER_SCRIPT = `
 let workerId = "fake";
+let initRemoteTools = [];
 const pendingQuestions = new Map();
 const pendingRpcs = new Map();
 
@@ -17,6 +18,7 @@ process.on("message", async (msg) => {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "worker:init") {
     workerId = msg.workerId;
+    initRemoteTools = Array.isArray(msg.remoteTools) ? msg.remoteTools : [];
     process.send({ type: "worker:ready", workerId, pid: process.pid, startupMs: 1 });
     return;
   }
@@ -95,6 +97,47 @@ process.on("message", async (msg) => {
       return;
     }
 
+    if (msg.prompt === "INSPECT_TURN") {
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: JSON.stringify({
+          workspaceSnapshot: msg.workspaceSnapshot ?? null,
+          targetModel: msg.targetModel ?? null,
+          remoteTools: initRemoteTools.map((t) => t.name),
+        }),
+      });
+      return;
+    }
+
+    if (msg.prompt === "CALL_HOST_TOOL") {
+      const rpcId = "host-tool-" + msg.turnId;
+      const res = await new Promise((resolve) => {
+        pendingRpcs.set(rpcId, resolve);
+        process.send({
+          type: "host_rpc:call",
+          rpcId,
+          service: "host_tool",
+          method: "send_file_to_channel",
+          params: { filePath: "report.pdf" },
+          sessionId: msg.sessionId,
+          turnId: msg.turnId,
+        });
+      });
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: JSON.stringify(res.data),
+      });
+      return;
+    }
+
     const delayMatch = /^SLEEP:(\\d+):(.*)$/.exec(msg.prompt);
     if (delayMatch) {
       await new Promise((r) => setTimeout(r, Number(delayMatch[1])));
@@ -120,13 +163,17 @@ process.on("message", async (msg) => {
     return;
   }
   if (msg.type === "turn:steer") {
+    const accepted = msg.prompt !== "REJECT_STEER";
     process.send({
       type: "host_rpc:call",
       rpcId: "steer-ack-" + msg.turnId,
       service: "mcp_status",
       method: "steered",
-      params: { turnId: msg.turnId, prompt: msg.prompt, pid: process.pid },
+      params: { turnId: msg.turnId, prompt: msg.prompt, pid: process.pid, accepted },
     });
+    if (msg.reqId) {
+      process.send({ type: "turn:steer_result", reqId: msg.reqId, ok: accepted });
+    }
     return;
   }
   if (msg.type === "config:sync") {
@@ -384,6 +431,8 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 
 		const ok = await pool.steerPromptForTurnToken("turn-steer-1", "改用方案 B");
 		expect(ok).toBe(true);
+		// Worker explicitly rejecting steer must propagate `false` (no false positive).
+		expect(await pool.steerPromptForTurnToken("turn-steer-1", "REJECT_STEER")).toBe(false);
 		expect(await pool.steerPromptForTurnToken("non-existent-turn", "nope")).toBe(false);
 
 		await vi.waitFor(() => {
@@ -391,5 +440,56 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		}, { timeout: 3_000 });
 
 		await expect(activeTurn).resolves.toContain("done:pid=");
+	});
+
+	it("propagates workspaceSnapshot, targetModel, remoteTools, and session-scoped host_tool RPC calls", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const hostToolSpy = vi.fn(async (toolName: string, params?: Record<string, unknown>, meta?: { sessionId?: string; turnId?: string }) => ({
+			content: [{ type: "text", text: `${toolName}:${params?.filePath}:${meta?.sessionId}` }],
+			details: { ok: true },
+		}));
+
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => ({
+				...minimalConfig,
+				defaultProvider: "anthropic",
+				defaultModel: "claude-sonnet",
+			} as InnoConfig),
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+			remoteTools: [
+				{ name: "send_file_to_channel", label: "Send File", description: "Send file", parameters: {} },
+				{ name: "create_scheduled_job", label: "Create Job", description: "Create job", parameters: {} },
+			],
+			resolveWorkspaceSnapshot: async (sessionId) => ({
+				workspaceId: `ws-${sessionId}`,
+				workspaceDir: `/tmp/ws/${sessionId}`,
+				linkedWorkspaces: [{ id: "ref", name: "Ref", absDir: "/tmp/ws/ref" }],
+				relatedSessionIds: ["other.jsonl"],
+				hasLinkedWorkspaces: true,
+			}),
+			hostRpcDeps: { onHostToolCall: hostToolSpy },
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const inspectRaw = await pool.runPromptInSession("/tmp/sess-ctx.jsonl", "INSPECT_TURN");
+		const inspected = JSON.parse(inspectRaw);
+		expect(inspected.workspaceSnapshot).toMatchObject({
+			workspaceId: "ws-sess-ctx.jsonl",
+			workspaceDir: "/tmp/ws/sess-ctx.jsonl",
+			hasLinkedWorkspaces: true,
+		});
+		expect(inspected.targetModel).toEqual({ provider: "anthropic", modelId: "claude-sonnet" });
+		expect(inspected.remoteTools).toEqual(["send_file_to_channel", "create_scheduled_job"]);
+
+		const toolRaw = await pool.runPromptInSession("/tmp/sess-rpc.jsonl", "CALL_HOST_TOOL");
+		expect(hostToolSpy).toHaveBeenCalledWith(
+			"send_file_to_channel",
+			{ filePath: "report.pdf" },
+			expect.objectContaining({ sessionId: "sess-rpc.jsonl" }),
+		);
+		expect(toolRaw).toContain("send_file_to_channel:report.pdf:sess-rpc.jsonl");
 	});
 });

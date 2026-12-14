@@ -5,14 +5,45 @@
  * control, streaming, interactive-bridge, and HostRpc message across the
  * `child_process.fork()` boundary is a serializable discriminated union.
  */
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridge.js";
 import type { QuestionBridgeResult } from "./question-bridge.js";
 import type { ProtocolErrorCode } from "./turn-events.js";
 
-export type HostRpcService = "uno" | "channel" | "l3" | "mcp_status";
+export type HostRpcService = "uno" | "channel" | "host_tool" | "config" | "skills" | "l3" | "mcp_status";
+
+export interface RemoteToolDescriptor {
+	name: string;
+	label: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface TurnWorkspaceSnapshot {
+	workspaceId: string;
+	workspaceDir: string;
+	purpose?: string;
+	skillNames?: string[];
+	linkedWorkspaces: Array<{
+		id: string;
+		name: string;
+		purpose?: string;
+		absDir: string;
+	}>;
+	relatedSessionIds: string[];
+	/** True when the active workspace has read-only linked workspaces (blocks bash/subagent). */
+	hasLinkedWorkspaces: boolean;
+	/** Optional formatted latest terminal run summary for prompt tail injection. */
+	latestRunSummary?: string;
+}
+
+export interface TurnTargetModel {
+	provider: string;
+	modelId: string;
+	thinkingLevel?: ModelThinkingLevel;
+}
 
 export type SessionOpKind =
 	| "branch"
@@ -28,6 +59,7 @@ export type MasterToWorkerMessage =
 			config: InnoConfig;
 			paths: RuntimePaths;
 			sandbox?: boolean;
+			remoteTools?: RemoteToolDescriptor[];
 	  }
 	| {
 			type: "turn:run";
@@ -40,6 +72,8 @@ export type MasterToWorkerMessage =
 			imageFallbackPrompt?: string;
 			attachmentContext?: string;
 			mode: "prompt" | "compact";
+			workspaceSnapshot?: TurnWorkspaceSnapshot;
+			targetModel?: TurnTargetModel;
 	  }
 	| {
 			type: "turn:abort";
@@ -48,6 +82,7 @@ export type MasterToWorkerMessage =
 	  }
 	| {
 			type: "turn:steer";
+			reqId?: string;
 			turnId: string;
 			sessionId: string;
 			prompt: string;
@@ -113,6 +148,12 @@ export type WorkerToMasterMessage =
 			reason?: string;
 	  }
 	| {
+			type: "turn:steer_result";
+			reqId: string;
+			ok: boolean;
+			error?: string;
+	  }
+	| {
 			type: "session:op_result";
 			reqId: string;
 			ok: boolean;
@@ -141,6 +182,8 @@ export type WorkerToMasterMessage =
 			service: HostRpcService;
 			method: string;
 			params?: Record<string, unknown>;
+			sessionId?: string;
+			turnId?: string;
 	  }
 	| {
 			type: "worker:fatal";

@@ -30,6 +30,18 @@ const BRIDGE_SCRIPT = join(
 const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
 const MAX_PENDING = 32;
+const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
+const DEFAULT_CIRCUIT_THRESHOLD = 3;
+const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000;
+
+export interface UnoSidecarOptions {
+	/** Idle timeout before recycling the soffice bridge process (0 disables; default 10 min). */
+	idleTtlMs?: number;
+	/** Consecutive startup failures before opening the circuit breaker (default 3). */
+	circuitThreshold?: number;
+	/** Circuit breaker cooldown window in ms (default 60s). */
+	circuitCooldownMs?: number;
+}
 
 export interface UnoCallResult<T = unknown> {
 	ok: boolean;
@@ -61,9 +73,40 @@ export class UnoSidecar {
 	private queue: Promise<unknown> = Promise.resolve();
 	private queued = 0;
 	private stopped = false;
+	private idleTimer: ReturnType<typeof setTimeout> | null = null;
+	private consecutiveStartFailures = 0;
+	private circuitOpenUntil = 0;
+	private readonly idleTtlMs: number;
+	private readonly circuitThreshold: number;
+	private readonly circuitCooldownMs: number;
 
 	/** Base port for the UNO socket; offset per restart to dodge TIME_WAIT. */
 	private port = 20073 + (process.pid % 100) * 10;
+
+	constructor(options: UnoSidecarOptions = {}) {
+		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+		this.circuitThreshold = Math.max(1, options.circuitThreshold ?? DEFAULT_CIRCUIT_THRESHOLD);
+		this.circuitCooldownMs = Math.max(1_000, options.circuitCooldownMs ?? DEFAULT_CIRCUIT_COOLDOWN_MS);
+	}
+
+	private clearIdleTimer(): void {
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	private scheduleIdleRecycle(): void {
+		this.clearIdleTimer();
+		if (this.idleTtlMs <= 0 || this.stopped || !this.ready || !this.proc) return;
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.stopped || this.queued > 0 || this.pending.size > 0 || !this.proc) return;
+			logger.info({ idleTtlMs: this.idleTtlMs }, "uno-sidecar: recycling idle soffice process");
+			void this.dispose();
+		}, this.idleTtlMs);
+		this.idleTimer.unref?.();
+	}
 
 	/** Resolve engine + python, throwing UnoEngineUnavailableError with
 	 * actionable guidance when the machine has no usable LibreOffice. The
@@ -175,6 +218,7 @@ export class UnoSidecar {
 	}
 
 	private handleExit(): void {
+		this.clearIdleTimer();
 		const wasReady = this.ready;
 		this.ready = false;
 		this.proc = null;
@@ -208,9 +252,31 @@ export class UnoSidecar {
 	private async ensureStarted(): Promise<void> {
 		if (this.stopped) throw new Error("UNO sidecar is closed");
 		if (this.ready && this.proc) return;
+		const now = Date.now();
+		if (now < this.circuitOpenUntil) {
+			const remainSec = Math.max(1, Math.ceil((this.circuitOpenUntil - now) / 1000));
+			throw new UnoEngineUnavailableError(
+				`LibreOffice 引擎连续启动失败，已进入熔断冷却（约 ${remainSec} 秒后自动重试）。`,
+			);
+		}
 		if (!this.starting) {
 			this.starting = this.start()
+				.then(() => {
+					this.consecutiveStartFailures = 0;
+					this.circuitOpenUntil = 0;
+				})
 				.catch((err) => {
+					this.consecutiveStartFailures += 1;
+					if (this.consecutiveStartFailures >= this.circuitThreshold) {
+						this.circuitOpenUntil = Date.now() + this.circuitCooldownMs;
+						logger.warn(
+							{
+								failures: this.consecutiveStartFailures,
+								cooldownMs: this.circuitCooldownMs,
+							},
+							"uno-sidecar: opening startup circuit breaker",
+						);
+					}
 					this.proc?.kill();
 					this.handleExit();
 					throw err;
@@ -231,6 +297,7 @@ export class UnoSidecar {
 		// Count queued requests too; serialized calls only ever put one item
 		// in `pending`, so checking that map did not bound the actual queue.
 		if (this.queued >= MAX_PENDING) return Promise.resolve({ ok: false, error: "UNO bridge 请求队列已满，请稍后再试。" });
+		this.clearIdleTimer();
 		this.queued++;
 		const run = async (): Promise<UnoCallResult<T>> => {
 			try {
@@ -261,12 +328,18 @@ export class UnoSidecar {
 				}
 			});
 		};
-		const result = this.queue.then(run, run).finally(() => { this.queued--; });
+		const result = this.queue.then(run, run).finally(() => {
+			this.queued--;
+			if (this.queued === 0 && cmd !== "shutdown") {
+				this.scheduleIdleRecycle();
+			}
+		});
 		this.queue = result.catch(() => undefined);
 		return result as Promise<UnoCallResult<T>>;
 	}
 
 	async dispose(): Promise<void> {
+		this.clearIdleTimer();
 		if (!this.proc) return;
 		try {
 			await this.call("shutdown");

@@ -57,6 +57,8 @@ export interface PtySession {
 	pty: IPty;
 	write(data: string): void;
 	resize(cols: number, rows: number): void;
+	pause?(): void;
+	resume?(): void;
 	onData(cb: (chunk: string) => void): () => void;
 	onExit(cb: (e: { exitCode: number; signal?: number }) => void): () => void;
 	kill(): void;
@@ -128,6 +130,20 @@ export class LocalPtyBackend {
 					pty.resize(cols, rows);
 				} catch {
 					// pty closed mid-resize; ignore
+				}
+			},
+			pause() {
+				try {
+					pty.pause();
+				} catch {
+					// pty closed or pause unsupported on backend; ignore
+				}
+			},
+			resume() {
+				try {
+					pty.resume();
+				} catch {
+					// pty closed or resume unsupported on backend; ignore
 				}
 			},
 			onData(cb) {

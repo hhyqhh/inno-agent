@@ -10,10 +10,14 @@ import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { logger } from "../logger.js";
+import { installFetchLogger } from "../utils/fetch-logger.js";
+import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
 import {
 	abortPromptForTurnToken,
 	appendAssistantNotificationInSession,
+	applyChatThinkingLevel,
 	branchSessionBeforeUserMessage,
+	getSessionIfInitialized,
 	initSession,
 	persistCancelledQueuedTurn,
 	persistPendingUserTurn,
@@ -22,6 +26,7 @@ import {
 	runManualCompactionInSession,
 	runPromptStreamingInSession,
 	steerPromptForTurnToken,
+	switchModel,
 	syncConfig,
 } from "./pi-runner.js";
 import {
@@ -31,8 +36,19 @@ import {
 } from "./permission-bridge.js";
 import { QuestionBridge, type QuestionBridgeResult } from "./question-bridge.js";
 import { SessionEditError } from "./session-file-ops.js";
-import { createRemoteUnoCaller, createWorkerHostRpcClient } from "./worker-host-rpc.js";
-import type { MasterToWorkerMessage, WorkerToMasterMessage } from "./worker-protocol.js";
+import {
+	createRemoteHostTools,
+	createRemoteUnoCaller,
+	createWorkerHostRpcClient,
+} from "./worker-host-rpc.js";
+import type {
+	MasterToWorkerMessage,
+	TurnTargetModel,
+	TurnWorkspaceSnapshot,
+	WorkerToMasterMessage,
+} from "./worker-protocol.js";
+
+installFetchLogger();
 
 function sendToMaster(msg: WorkerToMasterMessage): void {
 	if (typeof process.send === "function" && process.connected) {
@@ -41,12 +57,19 @@ function sendToMaster(msg: WorkerToMasterMessage): void {
 }
 
 let workerId = "worker-unknown";
-let activeTurn: { turnId: string; sessionId: string } | null = null;
+let activeTurn: {
+	turnId: string;
+	sessionId: string;
+	workspaceSnapshot: TurnWorkspaceSnapshot | null;
+} | null = null;
 
 const pendingQuestions = new Map<string, (result: QuestionBridgeResult) => void>();
 const pendingPermissions = new Map<string, (verdict: AuthorizerVerdict) => void>();
 
-const rpcClient = createWorkerHostRpcClient(sendToMaster);
+const rpcClient = createWorkerHostRpcClient(
+	sendToMaster,
+	() => (activeTurn ? { sessionId: activeTurn.sessionId, turnId: activeTurn.turnId } : undefined),
+);
 
 /**
  * Worker-local QuestionBridge subclass: forwards `ask()` to Master over IPC
@@ -112,18 +135,49 @@ function rejectAllPendingBridges(reason: string): void {
 	}
 }
 
+async function alignWorkerModel(target?: TurnTargetModel): Promise<void> {
+	if (!target?.provider || !target?.modelId) return;
+	const session = getSessionIfInitialized();
+	if (!session) return;
+	const current = session.model;
+	if (current?.provider !== target.provider || current?.id !== target.modelId) {
+		await switchModel(target.provider, target.modelId);
+	}
+	if (target.thinkingLevel !== undefined) {
+		session.setThinkingLevel(target.thinkingLevel);
+	} else {
+		applyChatThinkingLevel(target.provider, target.modelId);
+	}
+}
+
 async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 	switch (msg.type) {
 		case "worker:init": {
 			const startedAt = Date.now();
 			workerId = msg.workerId;
 			try {
+				applyProviderProxyBypass(msg.config);
+				const remoteTools = msg.remoteTools?.length
+					? createRemoteHostTools(msg.remoteTools, rpcClient)
+					: undefined;
 				await initSession(msg.config, msg.paths, undefined, {
 					sandbox: msg.sandbox,
 					extensionDeps: {
 						unoCaller: createRemoteUnoCaller(rpcClient),
 						questionBridge: workerQuestionBridge,
 						permissionBridge: workerPermissionBridge,
+						extraTools: remoteTools,
+						getCurrentSessionId: () => activeTurn?.sessionId ?? "",
+						getTurnWorkspaceSnapshot: () => activeTurn?.workspaceSnapshot ?? null,
+						requireWorkspaceGuard: true,
+						onSkillsChanged: () => {
+							void rpcClient.call("skills", "notifyChanged").catch((err) => {
+								logger.warn({ err, workerId }, "worker failed to notify Master of skills change");
+							});
+						},
+						persistDefaultModel: async (provider, model) => {
+							await rpcClient.call("config", "persistDefaultModel", { provider, model });
+						},
 						// Master owns serialized L3 indexing on `turn:done` to prevent SQLITE_BUSY.
 						disableL3TurnIndexing: true,
 					},
@@ -147,9 +201,16 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "turn:run": {
-			activeTurn = { turnId: msg.turnId, sessionId: msg.sessionId };
+			activeTurn = {
+				turnId: msg.turnId,
+				sessionId: msg.sessionId,
+				workspaceSnapshot: msg.workspaceSnapshot ?? null,
+			};
 			let cancelled = false;
 			try {
+				if (msg.targetModel) {
+					await alignWorkerModel(msg.targetModel);
+				}
 				const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
 				const fullText = await runner(
 					msg.sessionPath,
@@ -211,9 +272,20 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 
 		case "turn:steer": {
 			try {
-				await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images);
+				const ok = await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images);
+				if (msg.reqId) {
+					sendToMaster({ type: "turn:steer_result", reqId: msg.reqId, ok });
+				}
 			} catch (err) {
 				logger.warn({ err, turnId: msg.turnId, workerId }, "worker turn:steer failed");
+				if (msg.reqId) {
+					sendToMaster({
+						type: "turn:steer_result",
+						reqId: msg.reqId,
+						ok: false,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 			}
 			return;
 		}
@@ -242,9 +314,23 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "config:sync": {
+			applyProviderProxyBypass(msg.config);
 			syncConfig(msg.config);
 			if (msg.refreshProviders) {
 				await refreshConfiguredProviders(msg.config);
+			}
+			if (msg.config.defaultProvider && msg.config.defaultModel) {
+				try {
+					await alignWorkerModel({
+						provider: msg.config.defaultProvider,
+						modelId: msg.config.defaultModel,
+					});
+				} catch (err) {
+					logger.warn(
+						{ err, workerId, provider: msg.config.defaultProvider, model: msg.config.defaultModel },
+						"worker config:sync failed to align default model",
+					);
+				}
 			}
 			return;
 		}

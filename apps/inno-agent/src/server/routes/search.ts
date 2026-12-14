@@ -14,6 +14,16 @@ import { parseSessionFileAsync } from "../../shared/session-parser.js";
 
 const CATEGORY_ORDER = ["conversation", "workspace", "file", "knowledge"] as const;
 const RESULTS_PER_CATEGORY = 12;
+const DEFAULT_MAX_WALK_ENTRIES = 10_000;
+const DEFAULT_MAX_SEARCH_DURATION_MS = 2_000;
+
+export interface SearchExecutionOptions {
+	signal?: AbortSignal;
+	/** Hard cap on filesystem entries visited during a single file search. */
+	maxWalkEntries?: number;
+	/** Soft time budget (ms) before stopping further disk scans. */
+	maxDurationMs?: number;
+}
 
 export interface SearchRouteContext {
 	dataDir: string;
@@ -64,9 +74,21 @@ async function searchWorkspaces(ctx: SearchRouteContext, query: string): Promise
 		}));
 }
 
-export async function searchWorkspaceFiles(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchWorkspaceFiles(
+	ctx: SearchRouteContext,
+	query: string,
+	options?: SearchExecutionOptions,
+): Promise<SearchResult[]> {
+	const signal = options?.signal;
+	const maxEntries = options?.maxWalkEntries ?? DEFAULT_MAX_WALK_ENTRIES;
+	const deadline = Date.now() + (options?.maxDurationMs ?? DEFAULT_MAX_SEARCH_DURATION_MS);
+	let visitedEntries = 0;
+	const shouldStop = (): boolean =>
+		Boolean(signal?.aborted) || visitedEntries >= maxEntries || Date.now() >= deadline;
+
 	const matches: Array<SearchResult & { rank: number }> = [];
 	for (const workspace of await ctx.workspaceRegistry.listWorkspacesAsync()) {
+		if (shouldStop()) break;
 		const root = await ctx.workspaceRegistry.resolveWorkspaceDirAsync(workspace);
 		if (!root) continue;
 		let realRoot: string;
@@ -77,8 +99,10 @@ export async function searchWorkspaceFiles(ctx: SearchRouteContext, query: strin
 		}
 		const visited = new Set<string>([realRoot]);
 		// Search is not limited by the file tree's display depth; containment
-		// checks and the visited set still stop escapes and symlink cycles.
+		// checks, visited set, and entry/time budgets stop escapes, cycles, and
+		// unbounded I/O storms on large workspaces.
 		const walk = async (dir: string): Promise<void> => {
+			if (shouldStop()) return;
 			let entries;
 			try {
 				entries = await readdir(dir, { withFileTypes: true });
@@ -86,7 +110,9 @@ export async function searchWorkspaceFiles(ctx: SearchRouteContext, query: strin
 				return;
 			}
 			for (const entry of entries) {
+				if (shouldStop()) return;
 				if (WORKSPACE_IGNORES.has(entry.name)) continue;
+				visitedEntries += 1;
 				const fullPath = await resolveContainedPathAsync(root, `${relative(root, dir)}/${entry.name}`.replace(/^\//, ""));
 				if (!fullPath) continue;
 				let info: Awaited<ReturnType<typeof stat>>;
@@ -126,11 +152,18 @@ export async function searchWorkspaceFiles(ctx: SearchRouteContext, query: strin
 		.map(({ rank: _rank, ...result }) => result);
 }
 
-export async function searchKnowledge(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchKnowledge(
+	ctx: SearchRouteContext,
+	query: string,
+	options?: SearchExecutionOptions,
+): Promise<SearchResult[]> {
+	const signal = options?.signal;
+	const deadline = Date.now() + (options?.maxDurationMs ?? DEFAULT_MAX_SEARCH_DURATION_MS);
 	// Read the current pages so edits, short words and literal punctuation use
 	// the same matching rules as conversations, rather than recall tokenization.
 	const results: SearchResult[] = [];
 	for (const path of await listWikiPagePathsAsync(ctx.paths.l2DataDir)) {
+		if (signal?.aborted || Date.now() >= deadline) break;
 		try {
 			const filePath = await resolveContainedPathAsync(ctx.paths.l2DataDir, path);
 			if (!filePath) continue;
@@ -154,7 +187,13 @@ export async function searchKnowledge(ctx: SearchRouteContext, query: string): P
 	return results.sort((a, b) => rankText(b.title, query) - rankText(a.title, query) || a.id.localeCompare(b.id));
 }
 
-export async function searchConversations(ctx: SearchRouteContext, query: string): Promise<SearchResult[]> {
+export async function searchConversations(
+	ctx: SearchRouteContext,
+	query: string,
+	options?: SearchExecutionOptions,
+): Promise<SearchResult[]> {
+	const signal = options?.signal;
+	const deadline = Date.now() + (options?.maxDurationMs ?? DEFAULT_MAX_SEARCH_DURATION_MS);
 	// UI keyword search needs complete, current, literal matches. The recall
 	// index ranks token overlaps and refreshes at turn end; its candidate cap
 	// and stale chunks omitted visible messages (including the query "你好").
@@ -169,6 +208,7 @@ export async function searchConversations(ctx: SearchRouteContext, query: string
 	}
 	const results: Array<SearchResult & { rank: number }> = [];
 	for (const file of files) {
+		if (signal?.aborted || Date.now() >= deadline) break;
 		const path = await resolveContainedPathAsync(sessionDir, file);
 		const parsed = path ? await parseSessionFileAsync(ctx.dataDir, path) : null;
 		if (!parsed) continue;
@@ -194,17 +234,22 @@ export async function searchConversations(ctx: SearchRouteContext, query: string
 		.map(({ rank: _rank, ...result }) => result);
 }
 
-async function searchCategory(ctx: SearchRouteContext, query: string, category: SearchResultCategory): Promise<SearchResult[]> {
+async function searchCategory(
+	ctx: SearchRouteContext,
+	query: string,
+	category: SearchResultCategory,
+	options?: SearchExecutionOptions,
+): Promise<SearchResult[]> {
 	switch (category) {
-		case "conversation": return searchConversations(ctx, query);
+		case "conversation": return searchConversations(ctx, query, options);
 		case "workspace": return searchWorkspaces(ctx, query);
-		case "file": return searchWorkspaceFiles(ctx, query);
-		case "knowledge": return searchKnowledge(ctx, query);
+		case "file": return searchWorkspaceFiles(ctx, query, options);
+		case "knowledge": return searchKnowledge(ctx, query, options);
 	}
 }
 
 export async function handleSearchRoutes(
-	_req: HttpReq,
+	req: HttpReq,
 	res: ServerResponse,
 	method: string,
 	url: string,
@@ -223,9 +268,23 @@ export async function handleSearchRoutes(
 		json(res, 200, { results: [], total: 0, counts: {} } satisfies SearchResponse);
 		return true;
 	}
+	// Cancel in-flight disk scans as soon as the client aborts/disconnects
+	// (e.g. rapid typing in the search bar).
+	const abortController = new AbortController();
+	const onClientClose = () => {
+		if (!res.writableEnded) abortController.abort();
+	};
+	const canListenReq = typeof (req as { on?: unknown })?.on === "function";
+	if (canListenReq) {
+		req.once("close", onClientClose);
+	}
 	try {
 		const categories = category === "all" ? CATEGORY_ORDER : [category];
-		const groups = await Promise.all(categories.map(async (item) => ({ category: item, results: await searchCategory(ctx, query, item) })));
+		const execOptions: SearchExecutionOptions = { signal: abortController.signal };
+		const groups = await Promise.all(
+			categories.map(async (item) => ({ category: item, results: await searchCategory(ctx, query, item, execOptions) })),
+		);
+		if (abortController.signal.aborted || res.destroyed) return true;
 		const total = groups.reduce((sum, group) => sum + group.results.length, 0);
 		json(res, 200, {
 			results: groups.flatMap((group) => group.results.slice(offset, offset + RESULTS_PER_CATEGORY)),
@@ -234,7 +293,13 @@ export async function handleSearchRoutes(
 			nextOffset: category !== "all" && offset + RESULTS_PER_CATEGORY < total ? offset + RESULTS_PER_CATEGORY : undefined,
 		} satisfies SearchResponse);
 	} catch (err) {
-		json(res, 500, { error: err instanceof Error ? err.message : "Search failed" });
+		if (!abortController.signal.aborted && !res.destroyed) {
+			json(res, 500, { error: err instanceof Error ? err.message : "Search failed" });
+		}
+	} finally {
+		if (canListenReq && typeof req.off === "function") {
+			req.off("close", onClientClose);
+		}
 	}
 	return true;
 }

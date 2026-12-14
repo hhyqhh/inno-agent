@@ -144,7 +144,7 @@ export class L2IndexStore {
 		try {
 			await mkdir(l2DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l2DataDir, "index.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);
@@ -194,7 +194,8 @@ export class L2IndexStore {
 	/** Insert many pages inside a single transaction. */
 	upsertPages(docs: L2PageDoc[]): void {
 		if (docs.length === 0) return;
-		this.db.exec("BEGIN");
+		// Acquire write lock immediately under WAL so busy_timeout honors contention.
+		this.db.exec("BEGIN IMMEDIATE");
 		try {
 			for (const d of docs) this.upsertPage(d);
 			this.db.exec("COMMIT");
@@ -207,11 +208,11 @@ export class L2IndexStore {
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
 		this._revision += 1;
-		const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
-			| { rowid?: number }
-			| undefined;
-		this.db.exec("BEGIN");
+		this.db.exec("BEGIN IMMEDIATE");
 		try {
+			const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
+				| { rowid?: number }
+				| undefined;
 			if (row && typeof row.rowid === "number") {
 				this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(row.rowid);
 			}

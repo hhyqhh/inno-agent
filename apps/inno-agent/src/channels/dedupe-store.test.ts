@@ -109,4 +109,16 @@ describe("DedupeStore", () => {
 		expect(reloaded.isDuplicate("feishu", "msg-live")).toBe(true);
 		expect(reloaded.isDuplicate("feishu", "msg-live-2")).toBe(true);
 	});
+
+	it("marks in-memory immediately and persists asynchronously via markAsync()", async () => {
+		const store = new DedupeStore(file, 60_000, 200);
+		const p = store.markAsync("feishu", "async-1");
+		// Immediate synchronous duplicate detection before disk I/O finishes.
+		expect(store.isDuplicate("feishu", "async-1")).toBe(true);
+		await p;
+		await store.flush();
+
+		const reloaded = new DedupeStore(file);
+		expect(reloaded.isDuplicate("feishu", "async-1")).toBe(true);
+	});
 });

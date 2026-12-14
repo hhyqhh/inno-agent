@@ -1,10 +1,16 @@
 import type { Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import { writeRunFile } from "../terminal/run-file.js";
+import { writeRunFileAsync } from "../terminal/run-file.js";
 import type { TerminalSessionManager } from "../terminal/terminal-session-manager.js";
 import type { ClientTerminalEvent, ServerTerminalEvent } from "../shared/terminal-types.js";
-import { validateHttpRequestSecurity } from "./http-security.js";
+import { validateApiToken, validateHttpRequestSecurity } from "./http-security.js";
+
+const OUTPUT_COALESCE_MS = 16;
+const OUTPUT_FLUSH_BYTES = 32 * 1024;
+const WS_BACKPRESSURE_HIGH_WATER = 256 * 1024;
+const WS_BACKPRESSURE_LOW_WATER = 64 * 1024;
+const BACKPRESSURE_POLL_MS = 25;
 
 function rejectUpgrade(socket: Duplex, statusCode: number, statusText: string, message = statusText): void {
 	if (socket.destroyed) return;
@@ -43,18 +49,90 @@ export function bindTerminalWs(
 
 	sendTerminal(ws, { type: "ready", sessionId: ts.sessionId, cwd: ts.cwd, workspaceId: ts.workspaceId });
 
+	// Leading-edge + 16ms coalescing with WS high-watermark PTY backpressure:
+	// first keystroke echoes with 0ms delay, while output bursts coalesce into
+	// bounded frames and pause the PTY when ws.bufferedAmount exceeds 256 KiB.
+	let pendingOutput = "";
+	let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+	let ptyPaused = false;
+	let drainTimer: ReturnType<typeof setInterval> | null = null;
+
+	const checkBackpressure = () => {
+		const buffered = typeof ws.bufferedAmount === "number" ? ws.bufferedAmount : 0;
+		if (!ptyPaused && buffered >= WS_BACKPRESSURE_HIGH_WATER) {
+			ptyPaused = true;
+			ts.pty.pause?.();
+			if (!drainTimer) {
+				drainTimer = setInterval(() => {
+					const current = typeof ws.bufferedAmount === "number" ? ws.bufferedAmount : 0;
+					if (ws.readyState !== ws.OPEN || current <= WS_BACKPRESSURE_LOW_WATER) {
+						if (drainTimer) {
+							clearInterval(drainTimer);
+							drainTimer = null;
+						}
+						if (ptyPaused) {
+							ptyPaused = false;
+							ts.pty.resume?.();
+						}
+						flushPendingOutput();
+					}
+				}, BACKPRESSURE_POLL_MS);
+				drainTimer.unref?.();
+			}
+		}
+	};
+
+	const flushPendingOutput = () => {
+		if (coalesceTimer) {
+			clearTimeout(coalesceTimer);
+			coalesceTimer = null;
+		}
+		if (!pendingOutput) return;
+		const chunk = pendingOutput;
+		pendingOutput = "";
+		sendTerminal(ws, { type: "output", data: chunk });
+		checkBackpressure();
+	};
+
+	const emitOutput = (cleaned: string) => {
+		if (!coalesceTimer && !ptyPaused && !pendingOutput) {
+			sendTerminal(ws, { type: "output", data: cleaned });
+			checkBackpressure();
+			coalesceTimer = setTimeout(() => {
+				coalesceTimer = null;
+				if (pendingOutput && !ptyPaused) flushPendingOutput();
+			}, OUTPUT_COALESCE_MS);
+			coalesceTimer.unref?.();
+			return;
+		}
+		pendingOutput += cleaned;
+		if (!ptyPaused && pendingOutput.length >= OUTPUT_FLUSH_BYTES) {
+			flushPendingOutput();
+			return;
+		}
+		if (!coalesceTimer && !ptyPaused) {
+			coalesceTimer = setTimeout(() => {
+				coalesceTimer = null;
+				if (pendingOutput && !ptyPaused) flushPendingOutput();
+			}, OUTPUT_COALESCE_MS);
+			coalesceTimer.unref?.();
+		}
+	};
+
 	const offData = ts.pty.onData((chunk: string) => {
 		const { cleaned, finishedRun } = terminalManager.processOutput(ts, chunk);
 		if (cleaned) {
 			terminalManager.recordOutput(ts, cleaned);
-			sendTerminal(ws, { type: "output", data: cleaned });
+			emitOutput(cleaned);
 		}
 		if (finishedRun) {
+			flushPendingOutput();
 			const run = terminalManager.finishActiveRun(ts, finishedRun.exitCode);
 			sendTerminal(ws, { type: "exit", code: finishedRun.exitCode, runId: run?.id });
 		}
 	});
 	const offExit = ts.pty.onExit(({ exitCode, signal }) => {
+		flushPendingOutput();
 		const run = terminalManager.finishActiveRun(ts, exitCode, signal ? String(signal) : undefined);
 		sendTerminal(ws, { type: "exit", code: exitCode, signal: signal ? String(signal) : undefined, runId: run?.id });
 		ws.close();
@@ -87,18 +165,24 @@ export function bindTerminalWs(
 					sendTerminal(ws, { type: "error", message: "Command too long" });
 					break;
 				}
-				// Long sources travel as file content instead of an inlined command
-				// so they bypass the 4096-char limit and land in the terminal's cwd.
-				if (typeof event.content === "string" && event.content && event.sourceFile) {
-					try {
-						writeRunFile(ts.cwd, event.sourceFile, event.content);
-					} catch (err) {
-						sendTerminal(ws, { type: "error", message: err instanceof Error ? err.message : "Failed to write run file" });
-						break;
+				const runCommand = event.command;
+				const sourceFile = event.sourceFile;
+				const content = event.content;
+				void (async () => {
+					// Long sources travel as file content instead of an inlined command
+					// so they bypass the 4096-char limit and land in the terminal's cwd.
+					if (typeof content === "string" && content && sourceFile) {
+						try {
+							await writeRunFileAsync(ts.cwd, sourceFile, content);
+						} catch (err) {
+							sendTerminal(ws, { type: "error", message: err instanceof Error ? err.message : "Failed to write run file" });
+							return;
+						}
 					}
-				}
-				const record = terminalManager.startRun(ts, event.command, event.sourceFile);
-				sendTerminal(ws, { type: "run_started", runId: record.id, command: event.command });
+					if (cleanedUp || ws.readyState !== ws.OPEN) return;
+					const record = terminalManager.startRun(ts, runCommand, sourceFile);
+					sendTerminal(ws, { type: "run_started", runId: record.id, command: runCommand });
+				})();
 				break;
 			}
 			case "close":
@@ -139,6 +223,19 @@ export function bindTerminalWs(
 		if (cleanedUp) return;
 		cleanedUp = true;
 		clearInterval(heartbeat);
+		if (coalesceTimer) {
+			clearTimeout(coalesceTimer);
+			coalesceTimer = null;
+		}
+		if (drainTimer) {
+			clearInterval(drainTimer);
+			drainTimer = null;
+		}
+		if (ptyPaused) {
+			ptyPaused = false;
+			ts.pty.resume?.();
+		}
+		pendingOutput = "";
 		ws.removeListener?.("pong", onPong);
 		offData();
 		offExit();
@@ -151,6 +248,8 @@ export function bindTerminalWs(
 export interface AttachTerminalWebSocketOptions {
 	/** When true, reject upgrades whose Host header is not a loopback hostname. */
 	loopbackOnly?: boolean;
+	/** Optional shared API token enforced on WS upgrade when set. */
+	apiToken?: string;
 }
 
 const MAX_TERMINAL_WS_PAYLOAD_BYTES = 2 * 1024 * 1024;
@@ -167,12 +266,18 @@ export function attachTerminalWebSocket(
 ): { wss: WebSocketServer } {
 	const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_TERMINAL_WS_PAYLOAD_BYTES });
 	const loopbackOnly = options.loopbackOnly ?? false;
+	const apiToken = options.apiToken;
 	server.on("upgrade", (req, socket, head) => {
 		socket.on("error", () => {});
 		const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
 		if (!securityCheck.ok) {
 			const statusCode = securityCheck.statusCode ?? 403;
 			rejectUpgrade(socket, statusCode, statusCode === 400 ? "Bad Request" : "Forbidden", securityCheck.error);
+			return;
+		}
+		const authCheck = validateApiToken(req, apiToken);
+		if (!authCheck.ok) {
+			rejectUpgrade(socket, 401, "Unauthorized", authCheck.error);
 			return;
 		}
 		const terminalManager = getTerminalManager();

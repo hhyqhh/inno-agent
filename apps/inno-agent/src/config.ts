@@ -275,10 +275,31 @@ export interface InnoLiteratureReviewConfig {
 	mailto?: string;
 }
 
+export interface ModelRouteRef {
+	provider: string;
+	model: string;
+}
+
+/**
+ * Asymmetric model routing (inspired by minimax-code): optionally direct
+ * low-latency / background roles to cheaper Flash models while keeping the
+ * primary reasoning model on `defaultProvider` / `defaultModel`.
+ */
+export interface InnoModelRoutingConfig {
+	/** Model for stateless side completions: auto-titles, `/btw` default, learner drafts. */
+	fastSide?: ModelRouteRef;
+	/** Model for background context compaction summaries. */
+	compaction?: ModelRouteRef;
+	/** Model for L1/L2 memory extraction and wiki maintenance. */
+	memory?: ModelRouteRef;
+}
+
 export interface InnoConfig {
 	defaultProvider: string;
 	defaultModel: string;
 	providers: Record<string, InnoProviderConfig>;
+	/** Optional role-based model routing; unset roles fall back to defaultProvider/defaultModel. */
+	modelRouting?: InnoModelRoutingConfig;
 	server?: {
 		port: number;
 		host?: string;
@@ -701,6 +722,37 @@ export function normalizeContentHubConfig(
 	};
 }
 
+function normalizeModelRouteRef(raw: unknown): ModelRouteRef | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const obj = raw as Record<string, unknown>;
+	const provider = typeof obj.provider === "string" ? obj.provider.trim() : "";
+	const model = typeof obj.model === "string" ? obj.model.trim() : "";
+	if (!provider || !model) return undefined;
+	return { provider, model };
+}
+
+function normalizeModelRoutingConfig(raw: unknown): InnoModelRoutingConfig | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const obj = raw as Record<string, unknown>;
+	const fastSide = normalizeModelRouteRef(obj.fastSide);
+	const compaction = normalizeModelRouteRef(obj.compaction);
+	const memory = normalizeModelRouteRef(obj.memory);
+	if (!fastSide && !compaction && !memory) return undefined;
+	return {
+		...(fastSide ? { fastSide } : {}),
+		...(compaction ? { compaction } : {}),
+		...(memory ? { memory } : {}),
+	};
+}
+
+/** Resolve the configured model ref for a given role, or undefined to fall back to active/default model. */
+export function resolveModelRoute(
+	config: Pick<InnoConfig, "modelRouting"> | null | undefined,
+	role: keyof InnoModelRoutingConfig,
+): ModelRouteRef | undefined {
+	return normalizeModelRouteRef(config?.modelRouting?.[role]);
+}
+
 export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 	const providers: Record<string, InnoProviderConfig> = {};
 	for (const [providerId, providerConfig] of Object.entries(config.providers ?? {})) {
@@ -728,6 +780,7 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		defaultProvider: hasDefaultModel ? defaultProvider : "",
 		defaultModel: hasDefaultModel ? defaultModel : "",
 		providers,
+		modelRouting: normalizeModelRoutingConfig(config.modelRouting),
 		server: config.server,
 		feishu: config.feishu,
 		channels: config.channels,

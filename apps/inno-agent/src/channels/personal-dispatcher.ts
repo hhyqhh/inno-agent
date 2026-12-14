@@ -76,7 +76,8 @@ export class PersonalChannelDispatcher {
 		if (this.dedupeStore.isDuplicate(msg.channel, msg.messageId)) {
 			return;
 		}
-		this.dedupeStore.mark(msg.channel, msg.messageId);
+		// Mark synchronously in memory and persist asynchronously off the event loop.
+		void this.dedupeStore.markAsync(msg.channel, msg.messageId).catch(() => {});
 
 		if (!msg.text?.trim() && (!msg.attachments || msg.attachments.length === 0)) {
 			return;
@@ -198,7 +199,7 @@ export class PersonalChannelDispatcher {
 			this.opts.maybeAutoGenerateTopic?.(sessionId);
 
 			const finishedAt = new Date();
-			this.runLog.append({
+			await this.runLog.appendAsync({
 				runId,
 				channel: msg.channel,
 				messageId: msg.messageId,
@@ -206,10 +207,10 @@ export class PersonalChannelDispatcher {
 				startedAt: startedAt.toISOString(),
 				finishedAt: finishedAt.toISOString(),
 				durationMs: finishedAt.getTime() - startedAt.getTime(),
-			});
+			}).catch(() => {});
 		} catch (err) {
 			const finishedAt = new Date();
-			this.runLog.append({
+			await this.runLog.appendAsync({
 				runId,
 				channel: msg.channel,
 				messageId: msg.messageId,
@@ -218,7 +219,7 @@ export class PersonalChannelDispatcher {
 				finishedAt: finishedAt.toISOString(),
 				durationMs: finishedAt.getTime() - startedAt.getTime(),
 				error: err instanceof Error ? err.message : String(err),
-			});
+			}).catch(() => {});
 			logger.error({ err }, "dispatcher agent error");
 			await this.safeReply(channel, msg, "这次处理失败了，请稍后重试。");
 		}

@@ -31,6 +31,20 @@ export function registerWorkspaceGuards(
 ): void {
 	pi.on("tool_call", async (event) => {
 		if (event.toolName === "bash" || event.toolName === "subagent") {
+			const snapshot = deps?.getTurnWorkspaceSnapshot?.();
+			if (snapshot) {
+				if (!snapshot.hasLinkedWorkspaces) return undefined;
+				return {
+					block: true,
+					reason: "当前工作区启用了只读关联，无法安全执行 Bash 或委派子代理。请用 read、grep、find、ls 查阅资料，用 write 或 edit 修改当前工作区文件。",
+				};
+			}
+			// Fail closed in worker-pool mode when Master did not supply a workspace
+			// snapshot so missing IPC metadata can never bypass read-only linked guards.
+			if (deps?.requireWorkspaceGuard) {
+				logger.warn({ toolName: event.toolName }, "blocked tool call: missing worker workspace snapshot");
+				return { block: true, reason: "无法确认当前工作区的安全上下文，已阻止执行。" };
+			}
 			const sessionId = deps?.getCurrentSessionId?.();
 			if (!sessionId || !deps?.workspaceRegistry) return undefined;
 			try {
@@ -47,6 +61,11 @@ export function registerWorkspaceGuards(
 		}
 
 		if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
+
+		if (deps?.requireWorkspaceGuard && !deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir) {
+			logger.warn({ toolName: event.toolName }, "blocked file mutation: missing worker workspace snapshot");
+			return { block: true, reason: "无法确认当前工作区边界，已阻止写入。" };
+		}
 
 		const requestedPath = event.input.path;
 		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);

@@ -9,7 +9,7 @@
  * - Master-side multi-slot Question/Permission routing & HostRpc dispatch
  * - Electron-safe `ELECTRON_RUN_AS_NODE=1` propagation & bounded 2s shutdown reaping
  */
-import { fork, type ChildProcess } from "node:child_process";
+import { fork, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
+import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type { AgentExecutor, ExecutionMode } from "./executor.js";
 import {
 	permissionBridge as defaultPermissionBridge,
@@ -42,7 +43,10 @@ import {
 } from "./worker-host-rpc.js";
 import type {
 	MasterToWorkerMessage,
+	RemoteToolDescriptor,
 	SessionOpKind,
+	TurnTargetModel,
+	TurnWorkspaceSnapshot,
 	WorkerToMasterMessage,
 } from "./worker-protocol.js";
 import type { StreamEventCallback } from "./pi-runner.js";
@@ -56,10 +60,21 @@ export interface WorkerPoolOptions {
 	idleTtlMs?: number;
 	maxOldSpaceMb?: number;
 	shutdownGraceMs?: number;
+	steerTimeoutMs?: number;
 	/** Override worker script path (defaults to compiled `worker-entry.js` beside this module). */
 	workerEntryPath?: string;
 	/** Optional resolver mapping sessionPath -> workspace cwd when caller omits cwdOverride. */
 	resolveCwd?: (sessionPath: string) => string | null;
+	/** Optional Master-side resolver supplying an immutable per-turn workspace security snapshot. */
+	resolveWorkspaceSnapshot?: (
+		sessionId: string,
+		sessionPath: string,
+		cwdOverride?: string,
+	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
+	/** Optional resolver overriding the target model/thinking level per turn. */
+	resolveTargetModel?: (sessionId: string, config: InnoConfig) => TurnTargetModel | null | undefined;
+	/** Master-owned tool descriptors proxied to Workers via `host_rpc: host_tool`. */
+	remoteTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
 	/** Master-side observer notified for every raw AgentSessionEvent from any worker. */
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	/** Master-side callback invoked after a turn finishes (e.g. serialized L3 indexing). */
@@ -67,7 +82,7 @@ export interface WorkerPoolOptions {
 	/** Multi-slot interactive bridges (defaults to module singletons). */
 	questionBridge?: QuestionBridge;
 	permissionBridge?: PermissionBridge;
-	/** HostRpc services served by Master (UNO sidecar, channels, L3, MCP status). */
+	/** HostRpc services served by Master (UNO sidecar, channels, host tools, config, skills, L3, MCP status). */
 	hostRpcDeps?: MasterHostRpcDeps;
 	hostRpcDispatcher?: HostRpcDispatchFn;
 }
@@ -85,6 +100,11 @@ interface PendingOpHandle {
 	reject: (err: Error) => void;
 }
 
+interface PendingSteerHandle {
+	resolve: (ok: boolean) => void;
+	timer: ReturnType<typeof setTimeout>;
+}
+
 interface WorkerRecord {
 	id: string;
 	child: ChildProcess;
@@ -97,7 +117,54 @@ interface WorkerRecord {
 	idleTimer: ReturnType<typeof setTimeout> | null;
 	activeTurn: ActiveTurnHandle | null;
 	pendingOps: Map<string, PendingOpHandle>;
+	pendingSteers: Map<string, PendingSteerHandle>;
 	exited: boolean;
+}
+
+const DEFAULT_STEER_TIMEOUT_MS = 3_000;
+
+/**
+ * Force-kill a Worker along with any descendant processes (`bash`, `pi-sandbox`,
+ * `pi-subagents`). On Unix, workers are forked in their own process group
+ * (`detached: true`) so `process.kill(-pid, "SIGKILL")` reaps the entire tree.
+ */
+function killWorkerProcessTree(child: ChildProcess): void {
+	const pid = child.pid;
+	if (!pid) {
+		try { child.kill("SIGKILL"); } catch { /* already gone */ }
+		return;
+	}
+	if (process.platform === "win32") {
+		try {
+			const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+				stdio: "ignore",
+				windowsHide: true,
+			});
+			killer.unref();
+		} catch {
+			// Fall back to direct kill below.
+		}
+		try { child.kill("SIGKILL"); } catch { /* already gone */ }
+		return;
+	}
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch {
+		try { child.kill("SIGKILL"); } catch { /* already gone */ }
+	}
+}
+
+function defaultTargetModelFromConfig(config: InnoConfig): TurnTargetModel | undefined {
+	if (!config.defaultProvider || !config.defaultModel) return undefined;
+	const thinkingLevel = resolveChatThinkingLevel(config, {
+		provider: config.defaultProvider,
+		id: config.defaultModel,
+	});
+	return {
+		provider: config.defaultProvider,
+		modelId: config.defaultModel,
+		...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+	};
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, min = 0): number {
@@ -125,8 +192,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly idleTtlMs: number;
 	private readonly maxOldSpaceMb: number;
 	private readonly shutdownGraceMs: number;
+	private readonly steerTimeoutMs: number;
 	private readonly workerEntryPath: string;
 	private readonly resolveCwd?: (sessionPath: string) => string | null;
+	private readonly resolveWorkspaceSnapshot?: (
+		sessionId: string,
+		sessionPath: string,
+		cwdOverride?: string,
+	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
+	private readonly resolveTargetModel?: (sessionId: string, config: InnoConfig) => TurnTargetModel | null | undefined;
+	private readonly remoteTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
 	private readonly onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly qBridge: QuestionBridge;
@@ -158,8 +233,12 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.idleTtlMs = options.idleTtlMs ?? parsePositiveInt(process.env.INNO_WORKER_IDLE_TTL_MS, 300_000, 1_000);
 		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNO_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
 		this.shutdownGraceMs = options.shutdownGraceMs ?? 2_000;
+		this.steerTimeoutMs = options.steerTimeoutMs ?? DEFAULT_STEER_TIMEOUT_MS;
 		this.workerEntryPath = options.workerEntryPath ?? defaultWorkerEntryPath();
 		this.resolveCwd = options.resolveCwd;
+		this.resolveWorkspaceSnapshot = options.resolveWorkspaceSnapshot;
+		this.resolveTargetModel = options.resolveTargetModel;
+		this.remoteTools = options.remoteTools;
 		this.onPromptEvent = options.onPromptEvent;
 		this.onTurnFinished = options.onTurnFinished;
 		this.qBridge = options.questionBridge ?? defaultQuestionBridge;
@@ -205,7 +284,12 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		set.add(promise);
 		const cleanup = () => {
 			set?.delete(promise);
-			if (set && set.size === 0) this.inFlightBySession.delete(sessionId);
+			if (set && set.size === 0) {
+				this.inFlightBySession.delete(sessionId);
+				// Evict drained per-session queue entries so long-running servers do not
+				// accumulate unbounded Map entries across thousands of historical sessions.
+				this.sessionQueues.delete(sessionId);
+			}
 		};
 		promise.then(cleanup, cleanup);
 		return promise;
@@ -232,6 +316,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			env,
 			execArgv,
 			stdio: ["ignore", "pipe", "pipe", "ipc"],
+			// Place each Unix worker in its own process group so force-reaping via
+			// `-pid` terminates descendant bash/sandbox/subagent trees too.
+			detached: process.platform !== "win32",
 		});
 
 		let resolveReady!: () => void;
@@ -255,6 +342,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			idleTimer: null,
 			activeTurn: null,
 			pendingOps: new Map(),
+			pendingSteers: new Map(),
 			exited: false,
 		};
 		this.workers.set(id, record);
@@ -280,12 +368,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			rejectReady(err instanceof Error ? err : new Error(String(err)));
 		});
 
+		const remoteTools = typeof this.remoteTools === "function" ? this.remoteTools() : this.remoteTools;
 		this.send(record, {
 			type: "worker:init",
 			workerId: id,
 			config: this.getConfig(),
 			paths: this.paths,
 			sandbox: this.sandbox,
+			...(remoteTools && remoteTools.length > 0 ? { remoteTools } : {}),
 		});
 
 		return record;
@@ -338,6 +428,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				}
 				return;
 			}
+			case "turn:steer_result": {
+				const pending = worker.pendingSteers.get(msg.reqId);
+				if (!pending) return;
+				clearTimeout(pending.timer);
+				worker.pendingSteers.delete(msg.reqId);
+				pending.resolve(msg.ok === true);
+				return;
+			}
 			case "session:op_result": {
 				const op = worker.pendingOps.get(msg.reqId);
 				if (!op) return;
@@ -372,7 +470,10 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				return;
 			}
 			case "host_rpc:call": {
-				void this.hostRpc(msg.service, msg.method, msg.params).then(
+				void this.hostRpc(msg.service, msg.method, msg.params, {
+					sessionId: msg.sessionId,
+					turnId: msg.turnId,
+				}).then(
 					(data) => this.send(worker, { type: "host_rpc:result", rpcId: msg.rpcId, ok: true, data }),
 					(err) =>
 						this.send(worker, {
@@ -418,6 +519,11 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		for (const [reqId, op] of worker.pendingOps) {
 			worker.pendingOps.delete(reqId);
 			op.reject(exitErr);
+		}
+		for (const [reqId, steer] of worker.pendingSteers) {
+			clearTimeout(steer.timer);
+			worker.pendingSteers.delete(reqId);
+			steer.resolve(false);
 		}
 
 		if (!this.shuttingDown) {
@@ -494,24 +600,41 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	private dispatchWaiters(): boolean {
+		let dispatched = false;
 		while (this.waiters.length > 0 && !this.shuttingDown) {
-			let idleWorker: WorkerRecord | null = null;
+			// 1. Prefer pairing an idle non-stale worker with a waiter sharing its lastSessionId.
+			let matchedWorker: WorkerRecord | null = null;
+			let matchedWaiterIndex = -1;
 			for (const w of this.workers.values()) {
-				if (!w.busy && !w.exited && !w.stale) {
-					idleWorker = w;
+				if (w.busy || w.exited || w.stale || !w.lastSessionId) continue;
+				const idx = this.waiters.findIndex((waiter) => waiter.sessionId === w.lastSessionId);
+				if (idx !== -1) {
+					matchedWorker = w;
+					matchedWaiterIndex = idx;
 					break;
 				}
 			}
-			if (!idleWorker && this.workers.size < this.maxWorkers) {
-				idleWorker = this.spawnWorker();
+			// 2. Otherwise take any idle non-stale worker (or spawn if under capacity) for FIFO head.
+			if (!matchedWorker) {
+				for (const w of this.workers.values()) {
+					if (!w.busy && !w.exited && !w.stale) {
+						matchedWorker = w;
+						matchedWaiterIndex = 0;
+						break;
+					}
+				}
 			}
-			if (!idleWorker) return false;
-			const next = this.waiters.shift()!;
-			this.markBusy(idleWorker, next.sessionId);
-			next.resolve(idleWorker);
-			return true;
+			if (!matchedWorker && this.workers.size < this.maxWorkers) {
+				matchedWorker = this.spawnWorker();
+				matchedWaiterIndex = 0;
+			}
+			if (!matchedWorker || matchedWaiterIndex < 0) break;
+			const [next] = this.waiters.splice(matchedWaiterIndex, 1);
+			this.markBusy(matchedWorker, next.sessionId);
+			next.resolve(matchedWorker);
+			dispatched = true;
 		}
-		return false;
+		return dispatched;
 	}
 
 	private scheduleIdleEviction(worker: WorkerRecord): void {
@@ -548,11 +671,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.send(worker, { type: "worker:shutdown", reason });
 		const killTimer = setTimeout(() => {
 			if (!worker.exited) {
-				try {
-					worker.child.kill("SIGKILL");
-				} catch {
-					// Already exited.
-				}
+				killWorkerProcessTree(worker.child);
 			}
 		}, this.shutdownGraceMs);
 		killTimer.unref?.();
@@ -589,7 +708,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				const worker = await this.acquireWorker(sessionId);
 				try {
 					await lifecycle?.onStart?.();
-					const resolvedCwd = cwdOverride ?? this.resolveCwd?.(sessionPath) ?? undefined;
+					const workspaceSnapshot = this.resolveWorkspaceSnapshot
+						? await this.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
+						: null;
+					const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? this.resolveCwd?.(sessionPath) ?? undefined;
+					const currentConfig = this.getConfig();
+					const targetModel = this.resolveTargetModel
+						? (this.resolveTargetModel(sessionId, currentConfig) ?? undefined)
+						: defaultTargetModelFromConfig(currentConfig);
 					const result = await new Promise<{
 						status: "completed" | "aborted" | "error";
 						fullText: string;
@@ -610,6 +736,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 							imageFallbackPrompt,
 							attachmentContext,
 							mode,
+							...(workspaceSnapshot ? { workspaceSnapshot } : {}),
+							...(targetModel ? { targetModel } : {}),
 						});
 					});
 					if (result.status === "completed") {
@@ -707,14 +835,26 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[]): Promise<boolean> {
 		const worker = this.activeTurnToWorker.get(token);
 		if (!worker || worker.exited || !worker.activeTurn || worker.activeTurn.turnId !== token) return false;
-		this.send(worker, {
-			type: "turn:steer",
-			turnId: token,
-			sessionId: worker.activeTurn.sessionId,
-			prompt,
-			images,
+		const reqId = randomUUID();
+		const sessionId = worker.activeTurn.sessionId;
+		return new Promise<boolean>((resolve) => {
+			const timer = setTimeout(() => {
+				if (worker.pendingSteers.delete(reqId)) {
+					logger.warn({ workerId: worker.id, turnId: token, reqId }, "turn:steer timed out awaiting worker ACK");
+					resolve(false);
+				}
+			}, this.steerTimeoutMs);
+			timer.unref?.();
+			worker.pendingSteers.set(reqId, { resolve, timer });
+			this.send(worker, {
+				type: "turn:steer",
+				reqId,
+				turnId: token,
+				sessionId,
+				prompt,
+				images,
+			});
 		});
-		return true;
 	}
 
 	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {
@@ -736,7 +876,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	): Promise<T> {
 		const sessionId = sessionPath ? sessionIdFromPath(sessionPath) : "__global__";
 		const queue = this.getSessionQueue(sessionId);
-		return queue.enqueue(async () => {
+		const task = queue.enqueue(async () => {
 			const worker = await this.acquireWorker(sessionId);
 			const reqId = randomUUID();
 			try {
@@ -751,6 +891,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				this.releaseWorker(worker);
 			}
 		}, opts);
+		return this.trackSessionFlight(sessionId, task);
 	}
 
 	branchSessionBeforeUserMessage(
@@ -766,36 +907,83 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	persistPendingUserTurn(expectedSessionId?: string): boolean {
-		// In worker-pool mode, find the worker associated with the session (best-effort async fire-and-forget).
-		for (const worker of this.workers.values()) {
-			if (!expectedSessionId || worker.lastSessionId === expectedSessionId) {
-				if (!worker.exited) {
-					this.send(worker, {
-						type: "session:op",
-						reqId: randomUUID(),
-						op: "persist_pending",
-						payload: { expectedSessionId },
-					});
-					return true;
-				}
-			}
-		}
-		return false;
+		// Serialize persistence behind any in-flight turn for the same session so it
+		// cannot race with a subsequent turn targeting that session's JSONL file.
+		const target = [...this.workers.values()].find(
+			(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.exited && w.child.connected,
+		);
+		if (!target) return false;
+		const sessionId = expectedSessionId ?? target.lastSessionId ?? "__global__";
+		const queue = this.getSessionQueue(sessionId);
+		const task = queue.enqueue(async () => {
+			if (target.exited || !target.child.connected) return;
+			const reqId = randomUUID();
+			await new Promise<unknown>((resolve, reject) => {
+				// Bound wait so a best-effort persist op can never wedge the session queue.
+				const timer = setTimeout(() => {
+					if (target.pendingOps.delete(reqId)) resolve(false);
+				}, 5_000);
+				timer.unref?.();
+				target.pendingOps.set(reqId, {
+					resolve: (data) => {
+						clearTimeout(timer);
+						resolve(data);
+					},
+					reject: (err) => {
+						clearTimeout(timer);
+						reject(err);
+					},
+				});
+				this.send(target, {
+					type: "session:op",
+					reqId,
+					op: "persist_pending",
+					payload: { expectedSessionId },
+				});
+			});
+		}).catch((err) => {
+			logger.debug({ err, sessionId }, "worker persist_pending failed (best effort)");
+		});
+		this.trackSessionFlight(sessionId, task);
+		return true;
 	}
 
 	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean {
-		for (const worker of this.workers.values()) {
-			if (worker.lastSessionId === expectedSessionId && !worker.exited) {
-				this.send(worker, {
+		const target = [...this.workers.values()].find(
+			(w) => w.lastSessionId === expectedSessionId && !w.exited && w.child.connected,
+		);
+		if (!target) return false;
+		const queue = this.getSessionQueue(expectedSessionId);
+		const task = queue.enqueue(async () => {
+			if (target.exited || !target.child.connected) return;
+			const reqId = randomUUID();
+			await new Promise<unknown>((resolve, reject) => {
+				const timer = setTimeout(() => {
+					if (target.pendingOps.delete(reqId)) resolve(false);
+				}, 5_000);
+				timer.unref?.();
+				target.pendingOps.set(reqId, {
+					resolve: (data) => {
+						clearTimeout(timer);
+						resolve(data);
+					},
+					reject: (err) => {
+						clearTimeout(timer);
+						reject(err);
+					},
+				});
+				this.send(target, {
 					type: "session:op",
-					reqId: randomUUID(),
+					reqId,
 					op: "persist_cancelled",
 					payload: { prompt, expectedSessionId, images },
 				});
-				return true;
-			}
-		}
-		return false;
+			});
+		}).catch((err) => {
+			logger.debug({ err, sessionId: expectedSessionId }, "worker persist_cancelled failed (best effort)");
+		});
+		this.trackSessionFlight(expectedSessionId, task);
+		return true;
 	}
 
 	syncConfig(config: InnoConfig): void {
@@ -873,11 +1061,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 						worker.child.once("exit", done);
 						const timer = setTimeout(() => {
 							if (!worker.exited) {
-								try {
-									worker.child.kill("SIGKILL");
-								} catch {
-									// Already dead.
-								}
+								killWorkerProcessTree(worker.child);
 							}
 							resolve();
 						}, this.shutdownGraceMs);

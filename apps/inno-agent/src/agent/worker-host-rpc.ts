@@ -6,33 +6,44 @@
  * while exposing clean typed proxies to Worker subprocesses.
  */
 import { randomUUID } from "node:crypto";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { UnoCallResult } from "../office/uno-sidecar.js";
 import { getUnoSidecar } from "../office/uno-sidecar.js";
 import type { UnoCaller } from "./office-tools.js";
 import type {
 	HostRpcService,
 	MasterToWorkerMessage,
+	RemoteToolDescriptor,
 	WorkerToMasterMessage,
 } from "./worker-protocol.js";
 
 const DEFAULT_RPC_TIMEOUT_MS = 90_000;
 
+export interface HostRpcCallMeta {
+	sessionId?: string;
+	turnId?: string;
+}
+
 export type HostRpcDispatchFn = (
 	service: HostRpcService,
 	method: string,
 	params?: Record<string, unknown>,
+	meta?: HostRpcCallMeta,
 ) => Promise<unknown>;
 
 export interface MasterHostRpcDeps {
 	unoCaller?: UnoCaller;
-	onChannelCall?: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-	onL3Call?: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-	onMcpStatusCall?: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+	onChannelCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onHostToolCall?: (toolName: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onConfigCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onSkillsCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onL3Call?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onMcpStatusCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 }
 
 /** Master-side dispatcher handling `host_rpc:call` messages from any Worker. */
 export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): HostRpcDispatchFn {
-	return async (service, method, params) => {
+	return async (service, method, params, meta) => {
 		switch (service) {
 			case "uno": {
 				const uno = deps.unoCaller ?? getUnoSidecar();
@@ -40,15 +51,27 @@ export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): Hos
 			}
 			case "channel": {
 				if (!deps.onChannelCall) throw new Error("Channel HostRpc handler not configured");
-				return deps.onChannelCall(method, params);
+				return deps.onChannelCall(method, params, meta);
+			}
+			case "host_tool": {
+				if (!deps.onHostToolCall) throw new Error(`Host tool RPC handler not configured (${method})`);
+				return deps.onHostToolCall(method, params, meta);
+			}
+			case "config": {
+				if (!deps.onConfigCall) throw new Error(`Config HostRpc handler not configured (${method})`);
+				return deps.onConfigCall(method, params, meta);
+			}
+			case "skills": {
+				if (!deps.onSkillsCall) return { ok: true };
+				return deps.onSkillsCall(method, params, meta);
 			}
 			case "l3": {
 				if (!deps.onL3Call) throw new Error("L3 HostRpc handler not configured");
-				return deps.onL3Call(method, params);
+				return deps.onL3Call(method, params, meta);
 			}
 			case "mcp_status": {
 				if (!deps.onMcpStatusCall) return { ok: true };
-				return deps.onMcpStatusCall(method, params);
+				return deps.onMcpStatusCall(method, params, meta);
 			}
 			default:
 				throw new Error(`Unknown HostRpc service: ${String(service)}`);
@@ -65,6 +88,7 @@ export interface WorkerHostRpcClient {
 /** Worker-side RPC client that sends `host_rpc:call` over IPC and awaits `host_rpc:result`. */
 export function createWorkerHostRpcClient(
 	send: (msg: WorkerToMasterMessage) => void,
+	getCallMeta?: () => HostRpcCallMeta | undefined,
 ): WorkerHostRpcClient {
 	const pending = new Map<string, {
 		resolve: (value: unknown) => void;
@@ -80,6 +104,7 @@ export function createWorkerHostRpcClient(
 			timeoutMs = DEFAULT_RPC_TIMEOUT_MS,
 		): Promise<T> {
 			const rpcId = randomUUID();
+			const meta = getCallMeta?.();
 			return new Promise<T>((resolve, reject) => {
 				const timer = setTimeout(() => {
 					pending.delete(rpcId);
@@ -91,7 +116,15 @@ export function createWorkerHostRpcClient(
 					reject,
 					timer,
 				});
-				send({ type: "host_rpc:call", rpcId, service, method, params });
+				send({
+					type: "host_rpc:call",
+					rpcId,
+					service,
+					method,
+					params,
+					...(meta?.sessionId ? { sessionId: meta.sessionId } : {}),
+					...(meta?.turnId ? { turnId: meta.turnId } : {}),
+				});
 			});
 		},
 		handleResult(msg) {
@@ -123,4 +156,45 @@ export function createRemoteUnoCaller(client: WorkerHostRpcClient): UnoCaller {
 			}
 		},
 	};
+}
+
+/**
+ * Project Master-owned tool descriptors (scheduler, channel file send, etc.)
+ * into thin Worker-side PI tools backed by `host_rpc: host_tool`.
+ * Keeps `agent/` strictly decoupled from `scheduler/` and `channels/`.
+ */
+export function createRemoteHostTools(
+	descriptors: readonly RemoteToolDescriptor[],
+	client: WorkerHostRpcClient,
+): ToolDefinition[] {
+	return descriptors.map((desc) => ({
+		name: desc.name,
+		label: desc.label,
+		description: desc.description,
+		parameters: desc.parameters as ToolDefinition["parameters"],
+		async execute(_toolCallId, params) {
+			try {
+				const result = await client.call<{
+					content?: Array<{ type: "text"; text: string }>;
+					details?: Record<string, unknown>;
+				}>("host_tool", desc.name, (params ?? {}) as Record<string, unknown>);
+				if (result && Array.isArray(result.content)) {
+					return {
+						content: result.content,
+						details: result.details ?? {},
+					};
+				}
+				return {
+					content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result ?? null) }],
+					details: {},
+				};
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				return {
+					content: [{ type: "text" as const, text: `工具 ${desc.name} 调用失败：${message}` }],
+					details: { error: message },
+				};
+			}
+		},
+	}) as ToolDefinition);
 }

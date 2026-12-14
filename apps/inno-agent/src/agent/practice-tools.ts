@@ -5,9 +5,11 @@ import { dirname, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
-interface PracticeToolDeps {
-	registry: WorkspaceRegistry;
-	getCurrentSessionId(): string;
+export interface PracticeToolDeps {
+	registry?: WorkspaceRegistry;
+	getCurrentSessionId?: () => string;
+	/** Direct active workspace resolver (used in worker-pool mode via TurnWorkspaceSnapshot). */
+	resolveActiveWorkspace?: () => { workspaceId: string; workspaceRoot: string } | null;
 }
 
 const FileSchema = Type.Object({
@@ -39,9 +41,20 @@ export function createPracticeTools(deps: PracticeToolDeps): ToolDefinition[] {
 				mainFile?: string;
 				suggestedCommand?: string;
 			};
-			const sessionId = deps.getCurrentSessionId();
-			const workspaceId = deps.registry.getSessionWorkspaceId(sessionId);
-			const workspaceRoot = deps.registry.resolveWorkspaceDir(workspaceId);
+			const resolved = deps.resolveActiveWorkspace?.();
+			let workspaceId: string;
+			let workspaceRoot: string | null;
+			if (resolved) {
+				workspaceId = resolved.workspaceId;
+				workspaceRoot = resolved.workspaceRoot;
+			} else if (deps.registry && deps.getCurrentSessionId) {
+				const sessionId = deps.getCurrentSessionId();
+				workspaceId = deps.registry.getSessionWorkspaceId(sessionId);
+				workspaceRoot = deps.registry.resolveWorkspaceDir(workspaceId);
+			} else {
+				workspaceId = "unknown";
+				workspaceRoot = null;
+			}
 			if (!workspaceRoot) {
 				return {
 					content: [{ type: "text" as const, text: `Workspace not found: ${workspaceId}` }],

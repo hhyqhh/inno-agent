@@ -37,6 +37,7 @@ import type { ChannelName } from "../channels/types.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
+import type { TurnWorkspaceSnapshot } from "./worker-protocol.js";
 import { registerBundledPlugins } from "./extensions/bundled-plugins.js";
 import { registerDomainTools } from "./extensions/domain-tools.js";
 import {
@@ -87,6 +88,10 @@ export interface InnoExtensionDeps {
 	permissionBridge?: PermissionBridge;
 	/** Disable in-worker L3 turn_end indexing when Master owns serialized L3 writes. */
 	disableL3TurnIndexing?: boolean;
+	/** Per-turn immutable workspace snapshot supplied by Master in worker-pool mode. */
+	getTurnWorkspaceSnapshot?: () => TurnWorkspaceSnapshot | null;
+	/** Fail closed in workspace guards when active workspace context is unavailable (worker-pool mode). */
+	requireWorkspaceGuard?: boolean;
 }
 
 export function createInnoExtension(

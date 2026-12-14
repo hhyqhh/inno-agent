@@ -11,7 +11,7 @@ import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
-import { handleSearchRoutes, type SearchRouteContext } from "./search.js";
+import { handleSearchRoutes, searchWorkspaceFiles, type SearchRouteContext } from "./search.js";
 
 describe("global search", () => {
 	let dir: string;
@@ -180,5 +180,18 @@ describe("global search", () => {
 	it("returns empty results for blank queries and ignores unrelated routes", async () => {
 		expect((await search("   ")).results).toEqual([]);
 		expect(await handleSearchRoutes({} as IncomingMessage, {} as ServerResponse, "POST", "/api/search", ctx)).toBe(false);
+	});
+
+	it("stops walking files once maxWalkEntries or AbortSignal is triggered", async () => {
+		for (let i = 0; i < 10; i++) {
+			writeFileSync(join(workspace, `needle-${i}.txt`), "file");
+		}
+		const capped = await searchWorkspaceFiles(ctx, "needle", { maxWalkEntries: 3 });
+		expect(capped.length).toBeLessThanOrEqual(3);
+
+		const aborted = new AbortController();
+		aborted.abort();
+		const cancelled = await searchWorkspaceFiles(ctx, "needle", { signal: aborted.signal });
+		expect(cancelled).toEqual([]);
 	});
 });

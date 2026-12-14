@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { resolveContainedPath } from "../utils/path-safety.js";
+import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
 
 /** Upper bound for source content shipped with a `run` event (256 KiB). */
 export const MAX_RUN_FILE_CONTENT_LENGTH = 256 * 1024;
@@ -17,6 +18,30 @@ export function resolveRunFilePath(cwd: string, sourceFile: string): string | nu
 	const name = path.basename(trimmed);
 	if (!name || name === "." || name === ".." || name !== trimmed) return null;
 	return resolveContainedPath(cwd, name);
+}
+
+export async function resolveRunFilePathAsync(cwd: string, sourceFile: string): Promise<string | null> {
+	const trimmed = sourceFile.trim();
+	if (!trimmed || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("\0")) return null;
+	const name = path.basename(trimmed);
+	if (!name || name === "." || name === ".." || name !== trimmed) return null;
+	return resolveContainedPathAsync(cwd, name);
+}
+
+/**
+ * Async variant used by the WebSocket `run` handler so source writes do not
+ * block the event loop.
+ */
+export async function writeRunFileAsync(cwd: string, sourceFile: string, content: string): Promise<string> {
+	if (content.length > MAX_RUN_FILE_CONTENT_LENGTH) {
+		throw new Error("Run file content too large");
+	}
+	const target = await resolveRunFilePathAsync(cwd, sourceFile);
+	if (!target) {
+		throw new Error(`Invalid run file name: ${sourceFile}`);
+	}
+	await writeFile(target, content, "utf8");
+	return target;
 }
 
 /**

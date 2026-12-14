@@ -53,6 +53,63 @@ describe("bindTerminalWs", () => {
 		expect(offExit).toHaveBeenCalledOnce();
 		expect(manager.finishActiveRun).toHaveBeenCalledExactlyOnceWith(ts, null);
 	});
+
+	it("coalesces burst output frames and applies PTY pause/resume backpressure above high watermark", async () => {
+		vi.useFakeTimers();
+		try {
+			const sent: Array<{ type: string; data?: string }> = [];
+			const ws = Object.assign(new EventEmitter(), {
+				OPEN: 1,
+				readyState: 1,
+				bufferedAmount: 0,
+				send: vi.fn((payload: string) => { sent.push(JSON.parse(payload)); }),
+				close: vi.fn(),
+			});
+			let onDataCb: ((chunk: string) => void) | undefined;
+			const pty = {
+				write: vi.fn(),
+				resize: vi.fn(),
+				pause: vi.fn(),
+				resume: vi.fn(),
+				onData: vi.fn((cb: (chunk: string) => void) => { onDataCb = cb; return vi.fn(); }),
+				onExit: vi.fn(() => vi.fn()),
+			};
+			const ts = { sessionId: "t2", cwd: "/tmp", workspaceId: "w1", pty };
+			const manager = {
+				get: vi.fn(() => ts),
+				processOutput: vi.fn((_ts, chunk: string) => ({ cleaned: chunk, finishedRun: null })),
+				recordOutput: vi.fn(),
+				finishActiveRun: vi.fn(),
+				startRun: vi.fn(() => ({ id: "r1" })),
+			};
+
+			bindTerminalWs(ws as any, manager as any, "t2");
+			// Leading-edge sends first frame immediately; burst chunks coalesce into one frame after 16ms.
+			onDataCb?.("a");
+			onDataCb?.("b");
+			onDataCb?.("c");
+			expect(sent.filter((m) => m.type === "output")).toEqual([{ type: "output", data: "a" }]);
+
+			await vi.advanceTimersByTimeAsync(16);
+			expect(sent.filter((m) => m.type === "output")).toEqual([
+				{ type: "output", data: "a" },
+				{ type: "output", data: "bc" },
+			]);
+
+			// High bufferedAmount pauses PTY until drained below low watermark.
+			ws.bufferedAmount = 300 * 1024;
+			onDataCb?.("flood");
+			expect(pty.pause).toHaveBeenCalledOnce();
+
+			ws.bufferedAmount = 0;
+			await vi.advanceTimersByTimeAsync(25);
+			expect(pty.resume).toHaveBeenCalledOnce();
+
+			ws.emit("close");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("attachTerminalWebSocket", () => {
@@ -102,5 +159,16 @@ describe("attachTerminalWebSocket", () => {
 		expect(await upgradeRequest(port, { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` })).toBe(403);
 		// Same-origin passes security check and reaches terminal lookup -> 404.
 		expect(await upgradeRequest(port, { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` })).toBe(404);
+	});
+
+	it("enforces apiToken on WebSocket upgrades when configured", async () => {
+		const srv = createServer();
+		servers.push(srv);
+		attachTerminalWebSocket(srv, () => ({ get: () => null } as any), { loopbackOnly: true, apiToken: "tok-xyz" });
+		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+		const port = (srv.address() as AddressInfo).port;
+
+		expect(await upgradeRequest(port, { Host: `127.0.0.1:${port}` })).toBe(401);
+		expect(await upgradeRequest(port, { Host: `127.0.0.1:${port}`, Authorization: "Bearer tok-xyz" })).toBe(404);
 	});
 });

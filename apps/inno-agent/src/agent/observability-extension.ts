@@ -111,17 +111,24 @@ function summarizeResult(result: unknown): string {
 }
 
 /** Extract usage/cost from an AgentMessage (assistant role). */
-function extractUsage(m: unknown): Record<string, unknown> | null {
+export function extractUsage(m: unknown): Record<string, unknown> | null {
   const msg = m as Record<string, unknown> | null | undefined;
   if (!msg || msg.role !== "assistant") return null;
   const usage = msg.usage as Record<string, number | Record<string, number>> | undefined;
   if (!usage) return null;
   const cost = usage.cost as Record<string, number> | undefined;
+  const inputTokens = typeof usage.input === "number" ? usage.input : undefined;
+  const cacheReadTokens = typeof usage.cacheRead === "number" ? usage.cacheRead : undefined;
+  const promptBase = (inputTokens ?? 0) + (cacheReadTokens ?? 0);
+  const cacheHitRatio = promptBase > 0 && cacheReadTokens !== undefined
+    ? Math.round((cacheReadTokens / promptBase) * 10000) / 10000
+    : undefined;
   return {
     inputTokens: usage.input,
     outputTokens: usage.output,
     cacheReadTokens: usage.cacheRead,
     cacheWriteTokens: usage.cacheWrite,
+    ...(cacheHitRatio !== undefined ? { cacheHitRatio } : {}),
     totalTokens: usage.totalTokens,
     totalCost: cost?.total,
   };

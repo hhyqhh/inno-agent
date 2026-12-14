@@ -1,8 +1,18 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq } from "node:http";
 import { describe, expect, it } from "vitest";
 import { Type } from "typebox";
-import { DEFAULT_MAX_BODY_BYTES, HttpError, matchRoute, readBody, readValidatedBody } from "./http-helpers.js";
+import {
+	DEFAULT_MAX_BODY_BYTES,
+	HttpError,
+	isBinaryUploadRequest,
+	matchRoute,
+	readBody,
+	readValidatedBody,
+	streamBodyToTempFile,
+} from "./http-helpers.js";
 
 /**
  * Unit tests for the readBody size cap and HttpError plumbing
@@ -127,5 +137,55 @@ describe("matchRoute", () => {
 		expect(matchRoute("GET", "POST", "/api/sessions/%", "/api/sessions/:id")).toBeNull();
 		expect(matchRoute("GET", "GET", "/api/sessions/%/extra", "/api/sessions/:id")).toBeNull();
 		expect(matchRoute("GET", "GET", "/api/jobs/%", "/api/sessions/:id")).toBeNull();
+	});
+});
+
+describe("streamBodyToTempFile", () => {
+	it("detects binary upload requests by Content-Type", () => {
+		expect(isBinaryUploadRequest(fakeReq({ "content-type": "application/octet-stream" }))).toBe(true);
+		expect(isBinaryUploadRequest(fakeReq({ "content-type": "Application/Octet-Stream; charset=binary" }))).toBe(true);
+		expect(isBinaryUploadRequest(fakeReq({ "content-type": "application/json" }))).toBe(false);
+		expect(isBinaryUploadRequest(fakeReq({}))).toBe(false);
+	});
+
+	it("streams chunks directly to a temp file, computes sha256, and cleans up idempotently", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const uploadPromise = streamBodyToTempFile(req, { computeSha256: true });
+		req.write(Buffer.from("hello "));
+		req.end(Buffer.from("streaming world"));
+
+		const result = await uploadPromise;
+		try {
+			expect(result.size).toBe(21);
+			expect(result.sha256).toMatch(/^[a-f0-9]{64}$/);
+			expect(existsSync(result.tempPath)).toBe(true);
+			expect((await readFile(result.tempPath)).toString("utf-8")).toBe("hello streaming world");
+		} finally {
+			await result.cleanup();
+			await result.cleanup(); // idempotent
+		}
+		expect(existsSync(result.tempPath)).toBe(false);
+	});
+
+	it("rejects with 413 when declared Content-Length exceeds maxBytes", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream", "content-length": "100" });
+		await expectHttpError(streamBodyToTempFile(req, { maxBytes: 50 }), 413);
+	});
+
+	it("rejects with 413 mid-stream and removes the temp file", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const promise = streamBodyToTempFile(req, { maxBytes: 10 });
+		req.write(Buffer.alloc(8, "a"));
+		req.write(Buffer.alloc(8, "b"));
+		req.end();
+		await expectHttpError(promise, 413);
+	});
+
+	it("rejects with 400 and cleans up when the request aborts mid-stream", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const promise = streamBodyToTempFile(req, { maxBytes: 1024 });
+		req.write(Buffer.from("partial"));
+		req.emit("aborted");
+		await expectHttpError(promise, 400);
 	});
 });

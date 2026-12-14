@@ -1,5 +1,4 @@
 import { apiFetch } from "./client.js";
-import { arrayBufferToBase64 } from "./uploads.js";
 import type { SkillLibraryItem } from "../types/skills.js";
 
 export interface WorkspaceConfiguration {
@@ -83,10 +82,12 @@ export async function createWorkspace(input: CreateWorkspaceInput): Promise<Work
 
 /** Import a workspace from a .zip archive (e.g. an exported preset workspace bundle). */
 export async function importWorkspaceZip(file: File, name?: string): Promise<WorkspaceMeta> {
-	const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
-	return apiFetch<WorkspaceMeta>("/api/workspaces/import", {
+	const params = new URLSearchParams({ fileName: file.name });
+	if (name) params.set("name", name);
+	return apiFetch<WorkspaceMeta>(`/api/workspaces/import?${params.toString()}`, {
 		method: "POST",
-		body: JSON.stringify({ fileName: file.name, dataBase64, name }),
+		headers: { "Content-Type": "application/octet-stream" },
+		body: file,
 	});
 }
 

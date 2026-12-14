@@ -17,7 +17,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { fetchSlashCommands, type SlashCommandItem } from "../../api/commands.js";
 import { branchSessionBeforeMessage, type CreateSessionInput, type SessionMeta } from "../../api/sessions.js";
-import { arrayBufferToBase64 } from "../../api/uploads.js";
 import { uploadWorkspaceFileWithProgress } from "../../api/workspace.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
@@ -829,9 +828,8 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 							current.map((entry) => entry.path === key && entry.source === "local" ? { ...entry, ...patchItem } : entry));
 						patch({ status: "uploading", pct: 0 });
 						try {
-							const dataBase64 = arrayBufferToBase64(await item.file.arrayBuffer());
 							const node = await uploadWorkspaceFileWithProgress(
-								{ path: item.path, dataBase64 },
+								{ path: item.path, file: item.file },
 								targetWorkspaceId,
 								(loaded, total) => patch({ pct: total > 0 ? Math.min(100, (loaded / total) * 100) : 0 }),
 							);
@@ -851,9 +849,8 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 							const uid = pending.file.uid;
 							currentEngine()?.setUploadProgress(uid, 0);
 							try {
-								const dataBase64 = arrayBufferToBase64(await pending.file.file.arrayBuffer());
 								const node = await uploadWorkspaceFileWithProgress(
-									{ path: pending.file.path, dataBase64 },
+									{ path: pending.file.path, file: pending.file.file },
 									targetWorkspaceId,
 									(loaded, total) => currentEngine()?.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
 								);

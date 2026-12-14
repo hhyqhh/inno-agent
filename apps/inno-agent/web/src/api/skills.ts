@@ -32,23 +32,11 @@ export async function importSkillFromLibrary(name: string): Promise<SkillInfo> {
 
 export async function uploadSkill(file: File): Promise<SkillInfo> {
 	assertUploadSize(file);
-	const dataBase64 = await new Promise<string>((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => {
-			const result = String(reader.result ?? "");
-			resolve(result.includes(",") ? result.split(",")[1] : result);
-		};
-		reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
-		reader.readAsDataURL(file);
-	});
-
-	return apiFetch<SkillInfo>("/api/skills/upload", {
+	const params = new URLSearchParams({ fileName: file.name });
+	return apiFetch<SkillInfo>(`/api/skills/upload?${params.toString()}`, {
 		method: "POST",
-		body: JSON.stringify({
-			fileName: file.name,
-			mimeType: file.type || "text/markdown",
-			dataBase64,
-		}),
+		headers: { "Content-Type": "application/octet-stream" },
+		body: file,
 	});
 }
 

@@ -8,37 +8,103 @@ export type RouteHandlers = Record<
 	RouteHandler
 >;
 
+export interface AgentRouteRule {
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+	/** Exact query-stripped path or RegExp that requires the agent runtime. */
+	match: string | RegExp;
+}
+
+export interface RouteSpec {
+	prefix: string;
+	domain: keyof RouteHandlers;
+	/** Declarative routes within this prefix that must wait for `ensureAgentReady()`. */
+	agentRules?: readonly AgentRouteRule[];
+}
+
+/**
+ * Single source of truth for HTTP prefix dispatch and `requiresAgent` gating.
+ * Keeping dispatch order and agent-readiness rules co-located prevents drift
+ * when new routes are added. Data routes stay usable while extension/MCP
+ * startup runs in the background.
+ */
+export const ROUTE_SPECS: readonly RouteSpec[] = [
+	{ prefix: "/api/checkins", domain: "checkins" },
+	{
+		prefix: "/api/jobs",
+		domain: "jobs",
+		agentRules: [{ method: "POST", match: /^\/api\/jobs\/[^/]+\/run(?:\/stream)?$/ }],
+	},
+	{ prefix: "/api/channels", domain: "channels" },
+	{
+		prefix: "/api/bridge",
+		domain: "channels",
+		agentRules: [{ method: "POST", match: "/api/bridge/messages" }],
+	},
+	{ prefix: "/api/skills", domain: "skills" },
+	{ prefix: "/api/skill-library", domain: "skills" },
+	{ prefix: "/api/plugins", domain: "plugins" },
+	{
+		prefix: "/api/sessions",
+		domain: "sessions",
+		agentRules: [
+			{ method: "POST", match: "/api/sessions" },
+			{ method: "POST", match: /^\/api\/sessions\/[^/]+\/(activate|branch-before-message|generate-topic)$/ },
+		],
+	},
+	// Keep the WIP unified-search route reachable after the prefix-dispatch merge.
+	{ prefix: "/api/search", domain: "search" },
+	{ prefix: "/api/wiki", domain: "wiki" },
+	{ prefix: "/api/l2", domain: "wiki" },
+	{ prefix: "/api/learner", domain: "learner" },
+	{ prefix: "/api/workspace", domain: "workspaces" },
+	{ prefix: "/api/workspaces", domain: "workspaces" },
+	// Preserve the old chain's sessions -> workspaces order. Sessions must
+	// decline before workspaces handles /api/sessions/:id/workspace[/...].
+	{ prefix: "/api/sessions", domain: "workspaces" },
+	{ prefix: "/api/presets", domain: "presets" },
+	{ prefix: "/api/preset-library", domain: "presets" },
+	{ prefix: "/api/terminal", domain: "practice" },
+	{ prefix: "/api/runs", domain: "practice" },
+	{ prefix: "/api/settings", domain: "settings" },
+	{ prefix: "/api/version", domain: "settings" },
+	{ prefix: "/api/mcp", domain: "mcp" },
+	{
+		prefix: "/api/commands",
+		domain: "commands",
+		agentRules: [{ method: "GET", match: "/api/commands" }],
+	},
+	{
+		prefix: "/api/btw",
+		domain: "btw",
+		agentRules: [
+			{ method: "POST", match: "/api/btw/ask" },
+			{ method: "POST", match: "/api/btw/ask/stream" },
+			{ method: "POST", match: "/api/btw/bring-back" },
+		],
+	},
+	{
+		prefix: "/api/chat",
+		domain: "chat",
+		agentRules: [
+			{ method: "POST", match: "/api/chat" },
+			{ method: "POST", match: "/api/chat/stream" },
+		],
+	},
+];
+
+const AGENT_RULES_BY_PREFIX = new Map<string, AgentRouteRule[]>();
+for (const spec of ROUTE_SPECS) {
+	if (!spec.agentRules?.length) continue;
+	const existing = AGENT_RULES_BY_PREFIX.get(spec.prefix) ?? [];
+	existing.push(...spec.agentRules);
+	AGENT_RULES_BY_PREFIX.set(spec.prefix, existing);
+}
+
 export function createRouteDispatcher(handlers: RouteHandlers) {
-	const registry = [
-		{ prefix: "/api/checkins", handler: handlers.checkins },
-		{ prefix: "/api/jobs", handler: handlers.jobs },
-		{ prefix: "/api/channels", handler: handlers.channels },
-		{ prefix: "/api/bridge", handler: handlers.channels },
-		{ prefix: "/api/skills", handler: handlers.skills },
-		{ prefix: "/api/skill-library", handler: handlers.skills },
-		{ prefix: "/api/plugins", handler: handlers.plugins },
-		{ prefix: "/api/sessions", handler: handlers.sessions },
-		// Keep the WIP unified-search route reachable after the prefix-dispatch merge.
-		{ prefix: "/api/search", handler: handlers.search },
-		{ prefix: "/api/wiki", handler: handlers.wiki },
-		{ prefix: "/api/l2", handler: handlers.wiki },
-		{ prefix: "/api/learner", handler: handlers.learner },
-		{ prefix: "/api/workspace", handler: handlers.workspaces },
-		{ prefix: "/api/workspaces", handler: handlers.workspaces },
-		// Preserve the old chain's sessions -> workspaces order. Sessions must
-		// decline before workspaces handles /api/sessions/:id/workspace[/...].
-		{ prefix: "/api/sessions", handler: handlers.workspaces },
-		{ prefix: "/api/presets", handler: handlers.presets },
-		{ prefix: "/api/preset-library", handler: handlers.presets },
-		{ prefix: "/api/terminal", handler: handlers.practice },
-		{ prefix: "/api/runs", handler: handlers.practice },
-		{ prefix: "/api/settings", handler: handlers.settings },
-		{ prefix: "/api/version", handler: handlers.settings },
-		{ prefix: "/api/mcp", handler: handlers.mcp },
-		{ prefix: "/api/commands", handler: handlers.commands },
-		{ prefix: "/api/btw", handler: handlers.btw },
-		{ prefix: "/api/chat", handler: handlers.chat },
-	];
+	const registry = ROUTE_SPECS.map((spec) => ({
+		prefix: spec.prefix,
+		handler: handlers[spec.domain],
+	}));
 	const byPrefix = new Map<string, RouteHandler[]>();
 	for (const { prefix, handler } of registry) {
 		const candidates = byPrefix.get(prefix) ?? [];
@@ -61,9 +127,14 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 /** Data routes stay usable while extension/MCP startup runs in the background. */
 export function requiresAgent(method: string, url: string): boolean {
 	const path = url.split("?", 1)[0];
-	if (method === "GET") return path === "/api/commands";
-	if (method !== "POST") return false;
-	return ["/api/chat", "/api/chat/stream", "/api/sessions", "/api/btw/ask", "/api/btw/ask/stream", "/api/btw/bring-back", "/api/bridge/messages"].includes(path)
-		|| /^\/api\/sessions\/[^/]+\/(activate|branch-before-message|generate-topic)$/.test(path)
-		|| /^\/api\/jobs\/[^/]+\/run(?:\/stream)?$/.test(path);
+	const prefix = path.split("/", 3).join("/");
+	const rules = AGENT_RULES_BY_PREFIX.get(prefix);
+	if (!rules) return false;
+	for (const rule of rules) {
+		if (rule.method !== method) continue;
+		if (typeof rule.match === "string" ? path === rule.match : rule.match.test(path)) {
+			return true;
+		}
+	}
+	return false;
 }

@@ -1,5 +1,5 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { access, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
@@ -9,7 +9,15 @@ import { parseFrontmatter, rebuildIndex } from "../../memory/l2/wiki-maintainer.
 import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
 import { readJsonlAsync, readTextAsync, writeTextAsync } from "../../storage/file-store.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { json, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpers.js";
+import {
+	isBinaryUploadRequest,
+	json,
+	readBody,
+	rejectBinaryUpload,
+	streamBodyToTempFile,
+	UPLOAD_MAX_BINARY_BYTES,
+	UPLOAD_MAX_BODY_BYTES,
+} from "../http-helpers.js";
 import { listWikiPagePaths } from "../../memory/l2/wiki-page-files.js";
 
 export interface WikiRouteContext {
@@ -227,7 +235,44 @@ export async function handleWikiRoutes(
 	}
 
 	// --- L2 Raw Upload API ---
-	if (method === "POST" && url === "/api/l2/raw/upload") {
+	if (method === "POST" && url.split("?")[0] === "/api/l2/raw/upload") {
+		const dir = join(l2DataDir, "raw", "uploads");
+		await mkdir(dir, { recursive: true });
+		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+		if (isBinaryUploadRequest(req)) {
+			const params = new URL(url, "http://localhost").searchParams;
+			const fileName = (params.get("fileName") ?? "").trim();
+			const mimeType = (params.get("mimeType") ?? "").trim() || "application/octet-stream";
+			if (!fileName) {
+				rejectBinaryUpload(req, res, 400, { error: "Missing fileName" });
+				return true;
+			}
+			const safeName = sanitizeUploadName(fileName);
+			const ext = uploadExtension(safeName, mimeType);
+			const base = basename(safeName, ext).slice(0, 80) || "upload";
+			const outputName = `${timestamp}-${base}${ext}`;
+			const outputPath = join(dir, outputName);
+			const streamed = await streamBodyToTempFile(req, {
+				maxBytes: UPLOAD_MAX_BINARY_BYTES,
+				dir,
+				prefix: ".l2-upload-",
+			});
+			try {
+				await rename(streamed.tempPath, outputPath);
+			} catch (err) {
+				await streamed.cleanup();
+				throw err;
+			}
+			json(res, 201, {
+				fileName,
+				mimeType,
+				size: streamed.size,
+				rawPath: join("raw", "uploads", outputName),
+			});
+			return true;
+		}
+
 		const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 		const fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const mimeType = typeof body.mimeType === "string" ? body.mimeType : "application/octet-stream";
@@ -237,9 +282,6 @@ export async function handleWikiRoutes(
 			return true;
 		}
 
-		const dir = join(l2DataDir, "raw", "uploads");
-		await mkdir(dir, { recursive: true });
-		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 		const safeName = sanitizeUploadName(fileName);
 		const ext = uploadExtension(safeName, mimeType);
 		const base = basename(safeName, ext).slice(0, 80) || "upload";

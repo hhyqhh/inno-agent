@@ -45,7 +45,8 @@ import { clearSessionTracesAsync, mergeSessionTracesAsync } from "../trace-store
 import { clearSessionBtwAsync } from "../btw-store.js";
 import { contentDispositionAttachment } from "../../utils/file-helpers.js";
 import { clearWorkspaceActivity } from "../workspace-activity-store.js";
-import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
+import { HttpError, json, matchRoute, parseValidatedBody, readBody } from "../http-helpers.js";
+import { BranchBeforeMessageSchema, UpdateSessionTopicSchema } from "../route-schemas.js";
 import {
 	mergeChannels,
 	mergeCancelledSessionQuestions,
@@ -620,8 +621,9 @@ export async function handleSessionsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
-		const body = await readBody(req) as Record<string, unknown>;
-		const topic = typeof body.name === "string" ? body.name.trim() : "";
+		const body = await parseValidatedBody(req, res, UpdateSessionTopicSchema);
+		if (!body) return true;
+		const topic = (body.name ?? "").trim();
 		if (!topic) {
 			json(res, 400, { error: "Missing session topic" });
 			return true;
@@ -656,8 +658,9 @@ export async function handleSessionsRoutes(
 			json(res, 409, { error: "Cannot edit a message while the session is generating" });
 			return true;
 		}
-		const body = await readBody(req) as Record<string, unknown>;
-		const entryId = typeof body.entryId === "string" ? body.entryId.trim() : "";
+		const body = await parseValidatedBody(req, res, BranchBeforeMessageSchema);
+		if (!body) return true;
+		const entryId = (body.entryId ?? "").trim();
 		if (!entryId) {
 			json(res, 400, { error: "Missing message entryId" });
 			return true;

@@ -59,29 +59,56 @@ export async function saveWorkspaceFile(path: string, content: string, workspace
 	});
 }
 
-/** Save binary file bytes (WYSIWYG office editors) over the same PUT route. */
+/** Save binary file bytes (WYSIWYG office editors) over the same PUT route using raw binary streaming. */
 export async function saveWorkspaceFileBinary(path: string, bytes: Blob | ArrayBuffer | Uint8Array, workspaceId?: string, options?: { confirmOverwrite?: boolean; backupOriginal?: boolean; createOnly?: boolean; expectedUpdatedAt?: string; expectedContentHash?: string }): Promise<{ path: string; saved: boolean; size: number; updatedAt: string; backupPath?: string; contentHash?: string }> {
-	let buf: ArrayBuffer;
-	if (bytes instanceof Blob) buf = await bytes.arrayBuffer();
-	else if (bytes instanceof Uint8Array) buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-	else buf = bytes;
-	let binary = "";
-	const view = new Uint8Array(buf);
-	const CHUNK = 0x8000;
-	for (let i = 0; i < view.length; i += CHUNK) {
-		binary += String.fromCharCode(...view.subarray(i, i + CHUNK));
-	}
-	return apiFetch("/api/workspace/file", {
+	const params = new URLSearchParams({ path });
+	if (workspaceId) params.set("workspaceId", workspaceId);
+	if (options?.confirmOverwrite) params.set("confirmOverwrite", "1");
+	if (options?.backupOriginal === false) params.set("backupOriginal", "0");
+	if (options?.createOnly) params.set("createOnly", "1");
+	if (options?.expectedUpdatedAt) params.set("expectedUpdatedAt", options.expectedUpdatedAt);
+	if (options?.expectedContentHash) params.set("expectedContentHash", options.expectedContentHash);
+	const body = bytes instanceof Blob
+		? bytes
+		: bytes instanceof Uint8Array
+			? new Blob([bytes as Uint8Array<ArrayBuffer>])
+			: new Blob([bytes]);
+	return apiFetch(`/api/workspace/file?${params.toString()}`, {
 		method: "PUT",
-		body: JSON.stringify(withWorkspace({ path, contentBase64: btoa(binary), ...options }, workspaceId)),
+		headers: { "Content-Type": "application/octet-stream" },
+		body,
 	});
 }
 
-export async function uploadWorkspaceFiles(files: Array<{ path: string; dataBase64: string }>, workspaceId?: string): Promise<{ uploaded: WorkspaceTreeNode[] }> {
-	return apiFetch<{ uploaded: WorkspaceTreeNode[] }>("/api/workspace/upload", {
-		method: "POST",
-		body: JSON.stringify(withWorkspace({ files }, workspaceId)),
-	});
+export type WorkspaceUploadItem =
+	| { path: string; file: Blob }
+	| { path: string; dataBase64: string };
+
+export async function uploadWorkspaceFiles(files: WorkspaceUploadItem[], workspaceId?: string): Promise<{ uploaded: WorkspaceTreeNode[] }> {
+	const uploaded: WorkspaceTreeNode[] = [];
+	const legacyItems: Array<{ path: string; dataBase64: string }> = [];
+	for (const item of files) {
+		if ("file" in item) {
+			const params = new URLSearchParams({ path: item.path });
+			if (workspaceId) params.set("workspaceId", workspaceId);
+			const res = await apiFetch<{ uploaded: WorkspaceTreeNode[] }>(`/api/workspace/upload?${params.toString()}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/octet-stream" },
+				body: item.file,
+			});
+			uploaded.push(...res.uploaded);
+		} else {
+			legacyItems.push(item);
+		}
+	}
+	if (legacyItems.length > 0) {
+		const res = await apiFetch<{ uploaded: WorkspaceTreeNode[] }>("/api/workspace/upload", {
+			method: "POST",
+			body: JSON.stringify(withWorkspace({ files: legacyItems }, workspaceId)),
+		});
+		uploaded.push(...res.uploaded);
+	}
+	return { uploaded };
 }
 
 /**
@@ -90,15 +117,24 @@ export async function uploadWorkspaceFiles(files: Array<{ path: string; dataBase
  * attachment flow where each file renders its own progress ring.
  */
 export function uploadWorkspaceFileWithProgress(
-	file: { path: string; dataBase64: string },
+	file: WorkspaceUploadItem,
 	workspaceId: string | undefined,
 	onProgress?: (loaded: number, total: number) => void,
 ): Promise<WorkspaceTreeNode> {
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
-		xhr.open("POST", "/api/workspace/upload");
-		xhr.responseType = "json";
-		xhr.setRequestHeader("Content-Type", "application/json");
+		const isBinary = "file" in file;
+		if (isBinary) {
+			const params = new URLSearchParams({ path: file.path });
+			if (workspaceId) params.set("workspaceId", workspaceId);
+			xhr.open("POST", `/api/workspace/upload?${params.toString()}`);
+			xhr.responseType = "json";
+			xhr.setRequestHeader("Content-Type", "application/octet-stream");
+		} else {
+			xhr.open("POST", "/api/workspace/upload");
+			xhr.responseType = "json";
+			xhr.setRequestHeader("Content-Type", "application/json");
+		}
 		xhr.upload.addEventListener("progress", (event) => {
 			if (event.lengthComputable) onProgress?.(event.loaded, event.total);
 		});
@@ -113,15 +149,24 @@ export function uploadWorkspaceFileWithProgress(
 		});
 		xhr.addEventListener("error", () => reject(new Error("Upload failed: network error")));
 		xhr.addEventListener("abort", () => reject(new Error("Upload cancelled")));
-		xhr.send(JSON.stringify(withWorkspace({ files: [file] }, workspaceId)));
+		xhr.send(isBinary ? file.file : JSON.stringify(withWorkspace({ files: [file] }, workspaceId)));
 	});
 }
 
 /** Install a skill package (.zip / .md) into the workspace's private `.skills` dir. */
-export async function uploadWorkspaceSkill(fileName: string, dataBase64: string, workspaceId?: string): Promise<WorkspaceTreeNode> {
+export async function uploadWorkspaceSkill(fileName: string, payload: Blob | string, workspaceId?: string): Promise<WorkspaceTreeNode> {
+	if (payload instanceof Blob) {
+		const params = new URLSearchParams({ fileName });
+		if (workspaceId) params.set("workspaceId", workspaceId);
+		return apiFetch<WorkspaceTreeNode>(`/api/workspace/skills/upload?${params.toString()}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/octet-stream" },
+			body: payload,
+		});
+	}
 	return apiFetch<WorkspaceTreeNode>("/api/workspace/skills/upload", {
 		method: "POST",
-		body: JSON.stringify(withWorkspace({ fileName, dataBase64 }, workspaceId)),
+		body: JSON.stringify(withWorkspace({ fileName, dataBase64: payload }, workspaceId)),
 	});
 }
 

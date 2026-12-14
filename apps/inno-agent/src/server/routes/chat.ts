@@ -39,7 +39,14 @@ import {
 	recordWorkspaceAttachmentActivity,
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
-import { HttpError, json, matchRoute, readBody } from "../http-helpers.js";
+import { HttpError, json, matchRoute, parseValidatedBody } from "../http-helpers.js";
+import {
+	ChatRequestSchema,
+	ChatSteerRequestSchema,
+	ChatStreamRequestSchema,
+	PermissionResponseRequestSchema,
+	QuestionResponseRequestSchema,
+} from "../route-schemas.js";
 import { withoutPendingSessionQuestion } from "../../shared/session-model.js";
 import type {
 	SessionChannel,
@@ -359,16 +366,17 @@ export async function handleChatRoutes(
 
 	// --- Chat API ---
 	if (method === "POST" && url === "/api/chat") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const prompt = body.prompt as string | undefined;
+		const body = await parseValidatedBody(req, res, ChatRequestSchema);
+		if (!body) return true;
+		const prompt = body.prompt;
 		if (!prompt) {
 			json(res, 400, { error: "Missing prompt" });
 			return true;
 		}
-		const rawImages = Array.isArray(body.images) ? body.images : [];
+		const rawImages = body.images ?? [];
 		const images = rawImages
 			.filter((img): img is { data: string; mimeType: string } =>
-				img && typeof img.data === "string" && typeof img.mimeType === "string")
+				Boolean(img && typeof (img as { data?: unknown }).data === "string" && typeof (img as { mimeType?: unknown }).mimeType === "string"))
 			.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
 		const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId : null;
 		const imageSessionId = requestedSessionId || getCurrentSessionId();
@@ -434,10 +442,11 @@ export async function handleChatRoutes(
 
 	// --- Question response (from web UI) ---
 	if (method === "POST" && url === "/api/chat/question-response") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
-		const turnId = typeof body.turnId === "string" ? body.turnId : "";
-		const questionId = typeof body.questionId === "string" ? body.questionId : "";
+		const body = await parseValidatedBody(req, res, QuestionResponseRequestSchema);
+		if (!body) return true;
+		const sessionId = body.sessionId ?? "";
+		const turnId = body.turnId ?? "";
+		const questionId = body.questionId ?? "";
 		const result = body.result as QuestionBridgeResult | undefined;
 		if (!sessionId || !turnId || !questionId || !result) {
 			json(res, 400, { error: "Missing sessionId, turnId, questionId or result" });
@@ -478,12 +487,13 @@ export async function handleChatRoutes(
 	// Unlike question-response there is no resubmit-as-turn fallback: a denied
 	// ask simply returns a teaching reason to the agent.
 	if (method === "POST" && url === "/api/chat/permission-response") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
-		const turnId = typeof body.turnId === "string" ? body.turnId : "";
-		const requestId = typeof body.requestId === "string" ? body.requestId : "";
+		const body = await parseValidatedBody(req, res, PermissionResponseRequestSchema);
+		if (!body) return true;
+		const sessionId = body.sessionId ?? "";
+		const turnId = body.turnId ?? "";
+		const requestId = body.requestId ?? "";
 		const decision = body.decision;
-		const reason = typeof body.reason === "string" ? body.reason : undefined;
+		const reason = body.reason;
 		const validDecision: PermissionDecision | null =
 			decision === "allow_once" || decision === "allow_session" || decision === "deny" ? decision : null;
 		if (!sessionId || !turnId || !requestId || !validDecision) {
@@ -511,15 +521,11 @@ export async function handleChatRoutes(
 			json(res, 409, { error: "Chat turn is not actively running" });
 			return true;
 		}
-		const body = (await readBody(req)) as {
-			prompt?: string;
-			images?: Array<{ data: string; mimeType: string }>;
-		};
-		const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-		const images = Array.isArray(body.images)
-			? body.images.filter((img): img is { data: string; mimeType: string } =>
-				Boolean(img && typeof img.data === "string" && typeof img.mimeType === "string"))
-			: [];
+		const body = await parseValidatedBody(req, res, ChatSteerRequestSchema);
+		if (!body) return true;
+		const prompt = (body.prompt ?? "").trim();
+		const images = (body.images ?? []).filter((img): img is { data: string; mimeType: string } =>
+			Boolean(img && typeof (img as { data?: unknown }).data === "string" && typeof (img as { mimeType?: unknown }).mimeType === "string"));
 		if (!prompt && images.length === 0) {
 			json(res, 400, { error: "Missing prompt or images" });
 			return true;
@@ -650,10 +656,11 @@ export async function handleChatRoutes(
 
 	// --- Chat Streaming (SSE) ---
 	if (method === "POST" && url === "/api/chat/stream") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const prompt = body.prompt as string | undefined;
-		const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId : "";
-		const clientRequestId = typeof body.clientRequestId === "string" ? body.clientRequestId : "";
+		const body = await parseValidatedBody(req, res, ChatStreamRequestSchema);
+		if (!body) return true;
+		const prompt = body.prompt;
+		const requestedSessionId = body.sessionId ?? "";
+		const clientRequestId = body.clientRequestId ?? "";
 		const manualCompaction = isCompactNowCommand(prompt ?? "");
 		if (!prompt || !requestedSessionId || !clientRequestId) {
 			json(res, 400, { error: "Missing prompt, sessionId or clientRequestId" });
@@ -681,10 +688,10 @@ export async function handleChatRoutes(
 			json(res, 404, { error: "Session workspace not found" });
 			return true;
 		}
-		const rawImages = Array.isArray(body.images) ? body.images : [];
+		const rawImages = body.images ?? [];
 		const images = rawImages
 			.filter((img): img is { data: string; mimeType: string } =>
-				img && typeof img.data === "string" && typeof img.mimeType === "string")
+				Boolean(img && typeof (img as { data?: unknown }).data === "string" && typeof (img as { mimeType?: unknown }).mimeType === "string"))
 			.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
 		// Persist inline images to the workspace so file-path tools (ocr_image,
 		// parse_document) can read them when the chat model can't see images.

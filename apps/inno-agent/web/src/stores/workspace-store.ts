@@ -642,16 +642,10 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.isMutating = true;
 		this.emit("change", undefined);
 		try {
-			const items: Array<{ path: string; dataBase64: string }> = [];
-			for (const file of files) {
-				const buffer = await file.arrayBuffer();
-				const bytes = new Uint8Array(buffer);
-				let binary = "";
-				for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-				const base64 = btoa(binary);
-				const filePath = parentPath ? `${parentPath}/${file.name}` : file.name;
-				items.push({ path: filePath, dataBase64: base64 });
-			}
+			const items = files.map((file) => ({
+				path: parentPath ? `${parentPath}/${file.name}` : file.name,
+				file,
+			}));
 			await uploadWorkspaceFiles(items, this.wsId);
 			await this.loadTree();
 		} catch (err) {
@@ -674,16 +668,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.error = "";
 		this.emit("change", undefined);
 		try {
-			const dataBase64 = await new Promise<string>((resolve, reject) => {
-				const reader = new FileReader();
-				reader.onload = () => {
-					const result = String(reader.result ?? "");
-					resolve(result.includes(",") ? result.split(",")[1] : result);
-				};
-				reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
-				reader.readAsDataURL(file);
-			});
-			await uploadWorkspaceSkill(file.name, dataBase64, this.wsId);
+			await uploadWorkspaceSkill(file.name, file, this.wsId);
 			await this.loadTree();
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to install skill";

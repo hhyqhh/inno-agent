@@ -14,7 +14,16 @@ import {
 	WORKSPACE_TREE_MAX_DEPTH,
 	type WorkspaceTreeNode,
 } from "../../utils/file-helpers.js";
-import { json, matchRoute, readBody, UPLOAD_MAX_BODY_BYTES } from "../http-helpers.js";
+import {
+	isBinaryUploadRequest,
+	json,
+	matchRoute,
+	readBody,
+	rejectBinaryUpload,
+	streamBodyToTempFile,
+	UPLOAD_MAX_BINARY_BYTES,
+	UPLOAD_MAX_BODY_BYTES,
+} from "../http-helpers.js";
 import type { SkillDisplayCopies, SkillDisplayInput } from "../skill-display-copy.js";
 
 /**
@@ -101,15 +110,39 @@ export async function handleSkillsRoutes(
 		return true;
 	}
 
-	if (method === "POST" && url === "/api/skills/upload") {
-		const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
-		const fileName = typeof body.fileName === "string" ? body.fileName : "";
-		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
-		if (!fileName || !dataBase64) {
-			json(res, 400, { error: "Missing fileName or dataBase64" });
-			return true;
+	if (method === "POST" && url.split("?")[0] === "/api/skills/upload") {
+		let fileName: string;
+		let data: Buffer;
+		if (isBinaryUploadRequest(req)) {
+			const params = new URL(url, "http://localhost").searchParams;
+			fileName = (params.get("fileName") ?? "").trim();
+			if (!fileName) {
+				rejectBinaryUpload(req, res, 400, { error: "Missing fileName" });
+				return true;
+			}
+			const streamed = await streamBodyToTempFile(req, {
+				maxBytes: UPLOAD_MAX_BINARY_BYTES,
+				prefix: "inno-skill-",
+			});
+			try {
+				if (streamed.size === 0) {
+					json(res, 400, { error: "Empty skill upload" });
+					return true;
+				}
+				data = await readFile(streamed.tempPath);
+			} finally {
+				await streamed.cleanup();
+			}
+		} else {
+			const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+			fileName = typeof body.fileName === "string" ? body.fileName : "";
+			const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
+			if (!fileName || !dataBase64) {
+				json(res, 400, { error: "Missing fileName or dataBase64" });
+				return true;
+			}
+			data = Buffer.from(dataBase64, "base64");
 		}
-		const data = Buffer.from(dataBase64, "base64");
 		const ext = extname(fileName).toLowerCase();
 		const skill = ext === ".zip"
 			? await ctx.installSkillZip(fileName, data)

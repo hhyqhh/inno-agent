@@ -22,7 +22,12 @@ import { resolveThinkingSpec } from "../../shared/model-thinking-catalog.js";
 import { parseThinkingLevel } from "../../shared/thinking-settings.js";
 import { applyProviderProxyBypass } from "../../utils/proxy-bypass.js";
 import type { ConfigStore } from "../config-store.js";
-import { json, readBody } from "../http-helpers.js";
+import { json, parseValidatedBody, readBody } from "../http-helpers.js";
+import {
+	ProbeModelsRequestSchema,
+	SwitchModelRequestSchema,
+	ThinkingLevelRequestSchema,
+} from "../route-schemas.js";
 
 export interface SettingsProvidersDeps {
 	configStore: ConfigStore;
@@ -110,9 +115,10 @@ export async function handleSettingsProviderRoutes(
 	const { configStore, buildSafeSettings } = deps;
 
 	if (method === "POST" && url === "/api/settings/model") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const provider = typeof body.provider === "string" ? body.provider.trim() : "";
-		const model = typeof body.model === "string" ? body.model.trim() : "";
+		const body = await parseValidatedBody(req, res, SwitchModelRequestSchema);
+		if (!body) return true;
+		const provider = (body.provider ?? "").trim();
+		const model = (body.model ?? "").trim();
 		if (!provider || !model) {
 			json(res, 400, { error: "Missing provider or model" });
 			return true;
@@ -134,9 +140,10 @@ export async function handleSettingsProviderRoutes(
 	// back to the model's default. Shares the config write path with the model
 	// switch above; the runtime is updated after the save succeeds.
 	if (method === "POST" && url === "/api/settings/thinking-level") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const provider = typeof body.provider === "string" ? body.provider.trim() : "";
-		const model = typeof body.model === "string" ? body.model.trim() : "";
+		const body = await parseValidatedBody(req, res, ThinkingLevelRequestSchema);
+		if (!body) return true;
+		const provider = (body.provider ?? "").trim();
+		const model = (body.model ?? "").trim();
 		if (!provider || !model) {
 			json(res, 400, { error: "Missing provider or model" });
 			return true;
@@ -214,11 +221,12 @@ export async function handleSettingsProviderRoutes(
 	// provider APIs directly due to CORS + API key exposure). If apiKey is
 	// omitted, fall back to the stored key of an existing provider.
 	if (method === "POST" && url === "/api/settings/providers/probe-models") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
-		const api = typeof body.api === "string" ? body.api : undefined;
-		let apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-		const providerId = typeof body.providerId === "string" ? body.providerId.trim() : "";
+		const body = await parseValidatedBody(req, res, ProbeModelsRequestSchema);
+		if (!body) return true;
+		const baseUrl = (body.baseUrl ?? "").trim();
+		const api = body.api;
+		let apiKey = (body.apiKey ?? "").trim();
+		const providerId = (body.providerId ?? "").trim();
 		if ((!apiKey || apiKey.startsWith("****")) && providerId) {
 			const stored = configStore.get().providers?.[providerId];
 			// Only reuse the stored secret when probing the same origin, so editing

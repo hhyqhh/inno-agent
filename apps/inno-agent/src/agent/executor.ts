@@ -8,6 +8,7 @@
  */
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { PromptRunLifecycle } from "./prompt-queue.js";
 import {
 	abortJobPromptInSession,
@@ -41,6 +42,7 @@ export interface AgentExecutorStats {
 export interface AgentExecutor {
 	readonly mode: ExecutionMode;
 	getStats?(): AgentExecutorStats;
+	getSessionContextUsage?(sessionId: string): SessionContextUsage | null;
 	runPromptInSession(
 		sessionPath: string,
 		prompt: string,

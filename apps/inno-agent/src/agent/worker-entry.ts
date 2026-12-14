@@ -29,6 +29,7 @@ import {
 	switchModel,
 	syncConfig,
 } from "./pi-runner.js";
+import { buildContextUsage } from "./context-usage.js";
 import {
 	PermissionBridge,
 	type AuthorizerVerdict,
@@ -157,16 +158,21 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			workerId = msg.workerId;
 			try {
 				applyProviderProxyBypass(msg.config);
-				const remoteTools = msg.remoteTools?.length
-					? createRemoteHostTools(msg.remoteTools, rpcClient)
-					: undefined;
+				const hostTools = msg.remoteTools?.length
+					? createRemoteHostTools(msg.remoteTools, rpcClient, "host_tool")
+					: [];
+				const mcpTools = msg.mcpTools?.length
+					? createRemoteHostTools(msg.mcpTools, rpcClient, "mcp")
+					: [];
+				const combinedExtraTools = [...hostTools, ...mcpTools];
 				await initSession(msg.config, msg.paths, undefined, {
 					sandbox: msg.sandbox,
+					disableLocalMcp: msg.disableLocalMcp,
 					extensionDeps: {
 						unoCaller: createRemoteUnoCaller(rpcClient),
 						questionBridge: workerQuestionBridge,
 						permissionBridge: workerPermissionBridge,
-						extraTools: remoteTools,
+						...(combinedExtraTools.length > 0 ? { extraTools: combinedExtraTools } : {}),
 						getCurrentSessionId: () => activeTurn?.sessionId ?? "",
 						getTurnWorkspaceSnapshot: () => activeTurn?.workspaceSnapshot ?? null,
 						requireWorkspaceGuard: true,
@@ -237,6 +243,13 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					msg.imageFallbackPrompt,
 					msg.attachmentContext,
 				);
+				let contextUsage: ReturnType<typeof buildContextUsage> | undefined;
+				try {
+					const session = getSessionIfInitialized();
+					if (session) contextUsage = buildContextUsage(msg.sessionId, session);
+				} catch {
+					// Context usage snapshot is best-effort telemetry.
+				}
 				sendToMaster({
 					type: "turn:done",
 					turnId: msg.turnId,
@@ -245,6 +258,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					status: cancelled ? "aborted" : "completed",
 					fullText,
 					...(cancelled ? { reason: "cancelled" } : {}),
+					...(contextUsage ? { contextUsage } : {}),
 				});
 			} catch (err) {
 				sendToMaster({

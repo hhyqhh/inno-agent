@@ -70,9 +70,19 @@ export function getMcpStatusSnapshot(): McpStatusSnapshot | null {
 	return lastSnapshot;
 }
 
+/** Update the shared MCP status snapshot (used by Master `McpHub` in worker-pool mode). */
+export function setMcpStatusSnapshot(snapshot: McpStatusSnapshot | null): void {
+	lastSnapshot = snapshot;
+}
+
 /** Whether the adapter extension was successfully loaded at boot. */
 export function isMcpAdapterLoaded(): boolean {
 	return adapterLoaded;
+}
+
+/** Update the shared adapter-loaded flag (used by Master `McpHub` in worker-pool mode). */
+export function setMcpAdapterLoaded(loaded: boolean): void {
+	adapterLoaded = loaded;
 }
 
 /** Managed MCP config file the adapter is pointed at (`<configDir>/mcp-adapter.json`). */

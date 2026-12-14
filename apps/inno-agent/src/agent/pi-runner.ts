@@ -93,11 +93,15 @@ export function setPromptEventObserver(
 	defaultPiRuntime.setPromptEventObserver(observer);
 }
 
+export function initStandaloneRuntime(config: InnoConfig, paths: RuntimePaths): Promise<void> {
+	return defaultPiRuntime.initStandalone(config, paths);
+}
+
 export function initSession(
 	config: InnoConfig,
 	paths: RuntimePaths,
 	channelRegistry?: ChannelRegistry,
-	options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps },
+	options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps; disableLocalMcp?: boolean },
 ): Promise<AgentSession> {
 	return defaultPiRuntime.initSession(config, paths, channelRegistry, options);
 }

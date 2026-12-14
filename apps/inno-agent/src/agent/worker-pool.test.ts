@@ -11,6 +11,8 @@ import { WorkerPoolExecutor } from "./worker-pool.js";
 const FAKE_WORKER_SCRIPT = `
 let workerId = "fake";
 let initRemoteTools = [];
+let initMcpTools = [];
+let initDisableLocalMcp = false;
 const pendingQuestions = new Map();
 const pendingRpcs = new Map();
 
@@ -19,6 +21,8 @@ process.on("message", async (msg) => {
   if (msg.type === "worker:init") {
     workerId = msg.workerId;
     initRemoteTools = Array.isArray(msg.remoteTools) ? msg.remoteTools : [];
+    initMcpTools = Array.isArray(msg.mcpTools) ? msg.mcpTools : [];
+    initDisableLocalMcp = msg.disableLocalMcp === true;
     process.send({ type: "worker:ready", workerId, pid: process.pid, startupMs: 1 });
     return;
   }
@@ -134,6 +138,66 @@ process.on("message", async (msg) => {
         sessionPath: msg.sessionPath,
         status: "completed",
         fullText: JSON.stringify(res.data),
+      });
+      return;
+    }
+
+    if (msg.prompt === "MCP_CALL_WITH_USAGE") {
+      const rpcId = "mcp-" + msg.turnId;
+      const rpcResult = await new Promise((resolve) => {
+        pendingRpcs.set(rpcId, resolve);
+        process.send({
+          type: "host_rpc:call",
+          rpcId,
+          service: "mcp",
+          method: "mcp",
+          params: { tool: "weather_now", disableLocalMcp: initDisableLocalMcp, mcpTools: initMcpTools.map((t) => t.name) },
+          sessionId: msg.sessionId,
+          turnId: msg.turnId,
+        });
+      });
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: JSON.stringify(rpcResult),
+        contextUsage: {
+          sessionId: msg.sessionId,
+          status: "ready",
+          source: "sdk",
+          tokens: 1234,
+          contextWindow: 100000,
+          percent: 1.234,
+          breakdown: [{ id: "messages", tokens: 1234, percent: 1.234 }],
+        },
+      });
+      return;
+    }
+
+    if (msg.prompt === "MCP_SLOW_ABORT") {
+      const rpcId = "mcp-slow-" + msg.turnId;
+      const rpcResult = await new Promise((resolve) => {
+        pendingRpcs.set(rpcId, resolve);
+        process.send({
+          type: "host_rpc:call",
+          rpcId,
+          service: "mcp",
+          method: "mcp",
+          params: { slow: true },
+          sessionId: msg.sessionId,
+          turnId: msg.turnId,
+        });
+      });
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "aborted",
+        fullText: JSON.stringify(rpcResult),
+        reason: "cancelled",
       });
       return;
     }
@@ -491,5 +555,84 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 			expect.objectContaining({ sessionId: "sess-rpc.jsonl" }),
 		);
 		expect(toolRaw).toContain("send_file_to_channel:report.pdf:sess-rpc.jsonl");
+	});
+
+	it("forwards disableLocalMcp/mcpTools, caches worker contextUsage, and propagates turn:abort signal to Master mcp HostRpc", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		let mcpToolVersion = 1;
+		let slowCallAborted = false;
+		let notifySlowStarted!: () => void;
+		const slowStarted = new Promise<void>((resolve) => { notifySlowStarted = resolve; });
+
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+			disableLocalMcp: true,
+			mcpTools: () => mcpToolVersion === 1
+				? [{ name: "mcp", label: "MCP v1", description: "Shared MCP", parameters: {} }]
+				: [
+					{ name: "mcp", label: "MCP v2", description: "Shared MCP", parameters: {} },
+					{ name: "mcp_extra", label: "MCP Extra", description: "New direct tool", parameters: {} },
+				],
+			hostRpcDeps: {
+				onMcpCall: async (toolName, params, meta) => {
+					if (params?.slow) {
+						notifySlowStarted();
+						await new Promise<void>((resolve) => {
+							if (meta?.signal?.aborted) {
+								slowCallAborted = true;
+								resolve();
+								return;
+							}
+							meta?.signal?.addEventListener("abort", () => {
+								slowCallAborted = true;
+								resolve();
+							}, { once: true });
+						});
+						return { content: [{ type: "text", text: "mcp-aborted" }] };
+					}
+					return {
+						content: [{ type: "text", text: `${toolName}:${JSON.stringify(params)}` }],
+					};
+				},
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const raw = await pool.runPromptInSession("/tmp/sess-mcp.jsonl", "MCP_CALL_WITH_USAGE");
+		const parsed = JSON.parse(raw) as { ok: boolean; data: { content: Array<{ text: string }> } };
+		expect(parsed.ok).toBe(true);
+		expect(parsed.data.content[0].text).toContain('"disableLocalMcp":true');
+		expect(parsed.data.content[0].text).toContain('"mcpTools":["mcp"]');
+		expect(pool.getSessionContextUsage("sess-mcp.jsonl")).toMatchObject({
+			sessionId: "sess-mcp.jsonl",
+			status: "ready",
+			tokens: 1234,
+		});
+
+		// Marking workers stale retires the idle worker so the next turn spawns a
+		// fresh worker initialized with the updated MCP tool descriptors.
+		mcpToolVersion = 2;
+		pool.markWorkersStale();
+		const rawAfterReload = await pool.runPromptInSession("/tmp/sess-mcp.jsonl", "MCP_CALL_WITH_USAGE");
+		const parsedAfterReload = JSON.parse(rawAfterReload) as { ok: boolean; data: { content: Array<{ text: string }> } };
+		expect(parsedAfterReload.ok).toBe(true);
+		expect(parsedAfterReload.data.content[0].text).toContain('"mcpTools":["mcp","mcp_extra"]');
+
+		// Aborting a turn cancels the Master-side AbortSignal passed into onMcpCall.
+		const slowTurn = pool.runPromptStreamingInSession(
+			"/tmp/sess-mcp-abort.jsonl",
+			"MCP_SLOW_ABORT",
+			() => {},
+			undefined,
+			{ token: "turn-mcp-abort", onFinish: () => {}, onFinalizeFailure: () => {} },
+		);
+		await slowStarted;
+		expect(await pool.abortPromptForTurnToken("turn-mcp-abort")).toBe(true);
+		await slowTurn;
+		expect(slowCallAborted).toBe(true);
 	});
 });

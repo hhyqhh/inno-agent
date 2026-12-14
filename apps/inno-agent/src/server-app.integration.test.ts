@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { getAgentExecutor } from "./agent/executor.js";
+import { getSessionIfInitialized } from "./agent/pi-runner.js";
 import { resolveRuntimePaths } from "./runtime.js";
 import { createServerApp, type ServerApp } from "./server-app.js";
 import { closeStateDb, openStateDb } from "./storage/state-db.js";
@@ -215,5 +217,74 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			status: "interrupted",
 			promptPreview: "unfinished prompt before crash",
 		});
+	});
+
+	it("skips Master initSession in worker-pool mode while serving /api/commands, /api/skills, and /api/diagnostics", async () => {
+		const prevMode = process.env.INNO_EXECUTION_MODE;
+		const prevWarm = process.env.INNO_WARM_WORKERS;
+		process.env.INNO_EXECUTION_MODE = "worker-pool";
+		process.env.INNO_WARM_WORKERS = "0";
+		try {
+			const root = await mkdtemp(join(tmpdir(), "inno-server-wp-"));
+			tempDirs.push(root);
+			const paths = resolveRuntimePaths({
+				home: root,
+				configDir: join(root, "config"),
+				dataDir: join(root, "data"),
+				skillsDir: join(root, "skills"),
+				workspaceDir: join(root, "workspace"),
+			});
+			await mkdir(paths.configDir, { recursive: true });
+			await mkdir(join(paths.skillsDir, "wp-skill"), { recursive: true });
+			await writeFile(
+				join(paths.skillsDir, "wp-skill", "SKILL.md"),
+				"---\nname: wp-skill\ndescription: Worker-pool standalone skill\n---\nBody\n",
+				"utf-8",
+			);
+			await writeFile(paths.configPath, JSON.stringify({ providers: {}, mcp: { enabled: false } }), "utf-8");
+
+			const app = createServerApp({
+				paths,
+				host: "127.0.0.1",
+				port: 0,
+				disableBackgroundAgentInit: true,
+				disableCatalogWarm: true,
+				disableWordPreviewWarm: true,
+			});
+			openApps.push(app);
+			const bound = await app.listen();
+			const baseUrl = `http://127.0.0.1:${bound.port}`;
+			await app.ensureAgentReady();
+
+			// Master skipped full AgentSession creation and switched to WorkerPoolExecutor.
+			expect(getSessionIfInitialized()).toBeNull();
+			expect(getAgentExecutor().mode).toBe("worker-pool");
+
+			const cmdsRes = await fetch(`${baseUrl}/api/commands`);
+			expect(cmdsRes.status).toBe(200);
+			const cmdsBody = await cmdsRes.json() as { commands: Array<{ name: string; source: string }> };
+			expect(cmdsBody.commands.some((c) => c.name === "recall")).toBe(true);
+			expect(cmdsBody.commands.some((c) => c.name === "skill:wp-skill")).toBe(true);
+
+			const skillsRes = await fetch(`${baseUrl}/api/skills`);
+			expect(skillsRes.status).toBe(200);
+			const skillsBody = await skillsRes.json() as Array<{ name: string; loaded: boolean }>;
+			expect(skillsBody).toEqual([expect.objectContaining({ name: "wp-skill", loaded: true })]);
+
+			const diagRes = await fetch(`${baseUrl}/api/diagnostics`);
+			expect(diagRes.status).toBe(200);
+			const diag = await diagRes.json() as Record<string, any>;
+			expect(diag.readiness).toMatchObject({ ready: true, agentReady: true, executionMode: "worker-pool" });
+			expect(diag.workerPool).toMatchObject({ maxWorkers: expect.any(Number), warmWorkers: 0 });
+			expect(diag.mcpHub).toMatchObject({ enabled: false, started: false, toolCount: 0 });
+
+			await app.close();
+			expect(getAgentExecutor().mode).toBe("in-process");
+		} finally {
+			if (prevMode === undefined) delete process.env.INNO_EXECUTION_MODE;
+			else process.env.INNO_EXECUTION_MODE = prevMode;
+			if (prevWarm === undefined) delete process.env.INNO_WARM_WORKERS;
+			else process.env.INNO_WARM_WORKERS = prevWarm;
+		}
 	});
 });

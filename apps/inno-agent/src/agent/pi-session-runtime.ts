@@ -5,6 +5,7 @@ import {
 	createCodemodeExtension,
 	getAgentDir,
 	initTheme,
+	loadSkillsFromDir,
 	ModelRegistry,
 	type ModelRuntime,
 	SessionManager,
@@ -24,7 +25,12 @@ import type { InnoConfig } from "../config.js";
 import { isCodemodeEnabled } from "../config.js";
 import { logger, runWithLogContext } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
-import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
+import {
+	COMPACT_NOW_COMMAND,
+	expandInnoSlashCommand,
+	INNO_SLASH_COMMANDS,
+	INNO_WEB_SAFE_COMMAND_NAMES,
+} from "../shared/inno-slash-commands.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { ensureDir } from "../storage/file-store.js";
 import { runManualCompactionWithDeps } from "./compaction-runner.js";
@@ -112,7 +118,9 @@ export class PiSessionRuntime {
 	private readonly promptQueue = createPromptQueue();
 	private workspaceDir = "";
 	private sessionDir = "";
+	private skillsDir = "";
 	private currentCwd = "";
+	private standaloneSkills: ReturnType<typeof loadSkillsFromDir> = { skills: [], diagnostics: [] };
 	private configHolder: ConfigHolder | null = null;
 	private cwdResolver: ((sessionPath: string) => string | null) | null = null;
 	private activePromptToken: string | null = null;
@@ -190,11 +198,55 @@ export class PiSessionRuntime {
 		this.currentCwd = desiredCwd;
 	};
 
+	/**
+	 * Lightweight session-less bootstrap for Master in `worker-pool` mode.
+	 *
+	 * Skips full PI `AgentSession` / extension / local MCP startup while still
+	 * powering `completePromptOnce`, `/btw`, provider refreshes, skill listing,
+	 * slash command discovery, and empty session file creation.
+	 */
+	async initStandalone(config: InnoConfig, paths: RuntimePaths): Promise<void> {
+		ensureDir(paths.sessionDir);
+		ensureDir(paths.learnerDataDir);
+		ensureDir(paths.skillsDir);
+		ensureDir(paths.workspaceDir);
+
+		this.runtime = null;
+		this.sessionDir = paths.sessionDir;
+		this.workspaceDir = paths.workspaceDir;
+		this.skillsDir = paths.skillsDir;
+		this.currentCwd = paths.workspaceDir;
+		this.configHolder = { current: config };
+
+		await this.modelProvider.initStandalone(config, { agentDir: getAgentDir() });
+		this.refreshStandaloneSkills();
+
+		const providerCount = Object.keys(config.providers).length;
+		const modelCount = Object.values(config.providers).reduce((sum, p) => sum + p.models.length, 0);
+		logger.info(
+			{ providerCount, modelCount, defaultProvider: config.defaultProvider, defaultModel: config.defaultModel, mode: "standalone" },
+			"Standalone model runtime initialized (Master skipped AgentSession)",
+		);
+	}
+
+	refreshStandaloneSkills(): void {
+		if (!this.skillsDir || !existsSync(this.skillsDir)) {
+			this.standaloneSkills = { skills: [], diagnostics: [] };
+			return;
+		}
+		try {
+			this.standaloneSkills = loadSkillsFromDir({ dir: this.skillsDir, source: "user" });
+		} catch (err) {
+			logger.warn({ err }, "standalone skills discovery failed");
+			this.standaloneSkills = { skills: [], diagnostics: [] };
+		}
+	}
+
 	async initSession(
 		config: InnoConfig,
 		paths: RuntimePaths,
 		channelRegistry?: ChannelRegistry,
-		options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps },
+		options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps; disableLocalMcp?: boolean },
 	): Promise<AgentSession> {
 		ensureDir(paths.sessionDir);
 		ensureDir(paths.learnerDataDir);
@@ -203,6 +255,7 @@ export class PiSessionRuntime {
 
 		const cwd = paths.workspaceDir;
 		this.sessionDir = paths.sessionDir;
+		this.skillsDir = paths.skillsDir;
 		const agentDir = getAgentDir();
 		const configHolder: ConfigHolder = { current: config };
 		const innoExtension = createInnoExtension(configHolder, paths, channelRegistry, options?.extensionDeps);
@@ -211,9 +264,11 @@ export class PiSessionRuntime {
 		const extensionFactories: ExtensionFactory[] = [observabilityExtension, innoExtension];
 		const smartCompact = await loadSmartCompactExtension(config);
 		if (smartCompact) extensionFactories.push(smartCompact);
-		extensionFactories.push(createMcpStatusExtension());
-		const mcpAdapter = await loadMcpAdapterExtension(config, paths);
-		if (mcpAdapter) extensionFactories.push(mcpAdapter);
+		if (!options?.disableLocalMcp) {
+			extensionFactories.push(createMcpStatusExtension());
+			const mcpAdapter = await loadMcpAdapterExtension(config, paths);
+			if (mcpAdapter) extensionFactories.push(mcpAdapter);
+		}
 		if (isCodemodeEnabled(config)) {
 			extensionFactories.push(createCodemodeExtension());
 		}
@@ -341,7 +396,9 @@ export class PiSessionRuntime {
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
-		if (!this.runtime) throw new Error("Session not initialized. Call initSession() first.");
+		if (!this.runtime && !this.modelProvider.getModelRegistry()) {
+			throw new Error("Session not initialized. Call initSession() first.");
+		}
 		await this.modelProvider.refreshConfiguredProviders(config);
 	}
 
@@ -360,11 +417,29 @@ export class PiSessionRuntime {
 	};
 
 	listSlashCommands(): SlashCommandItem[] {
-		let session: AgentSession;
-		try {
-			session = this.getSession();
-		} catch {
-			return [];
+		const session = this.getSessionIfInitialized();
+		if (!session) {
+			// Standalone (worker-pool Master) mode: expose Inno's web-safe commands
+			// and locally discovered skills without requiring an AgentSession.
+			if (!this.skillsDir && !this.configHolder) return [];
+			const items: SlashCommandItem[] = [
+				...INNO_SLASH_COMMANDS.map((cmd): SlashCommandItem => ({
+					name: cmd.name,
+					description: cmd.description,
+					source: "extension",
+					webSafe: INNO_WEB_SAFE_COMMAND_NAMES.has(cmd.name),
+				})),
+				{
+					name: COMPACT_NOW_COMMAND,
+					description: "立即手动压缩当前对话上下文（保留最近轮次与摘要）",
+					source: "extension",
+					webSafe: true,
+				},
+			];
+			for (const skill of this.getLoadedSkills().skills) {
+				items.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill" });
+			}
+			return items;
 		}
 		const items: SlashCommandItem[] = [];
 		try {
@@ -563,14 +638,24 @@ export class PiSessionRuntime {
 	}
 
 	async reloadResources(): Promise<void> {
-		if (!this.runtime) throw new Error("Session not initialized. Call initSession() first.");
+		if (!this.runtime) {
+			if (this.skillsDir) {
+				this.refreshStandaloneSkills();
+				return;
+			}
+			throw new Error("Session not initialized. Call initSession() first.");
+		}
 		await this.enqueue(async () => {
 			await this.runtime!.session.reload();
 		});
 	}
 
 	async switchSessionFile(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
-		if (!this.runtime) throw new Error("Session not initialized. Call initSession() first.");
+		if (!this.runtime) {
+			// In worker-pool Master standalone mode there is no singleton session to switch.
+			if (this.sessionDir) return;
+			throw new Error("Session not initialized. Call initSession() first.");
+		}
 		await this.enqueue(async () => {
 			await this.switchToSession(sessionPath);
 		}, opts);
@@ -613,7 +698,12 @@ export class PiSessionRuntime {
 	}
 
 	async createNewSession(opts?: { signal?: AbortSignal }): Promise<string> {
-		if (!this.runtime) throw new Error("Session not initialized. Call initSession() first.");
+		if (!this.runtime) {
+			if (this.sessionDir) {
+				return this.createEmptySessionFile({ sessionDir: this.sessionDir, cwd: this.workspaceDir });
+			}
+			throw new Error("Session not initialized. Call initSession() first.");
+		}
 		return this.enqueue(async () => {
 			await this.runtime!.newSession();
 			const sessionId = this.getCurrentSessionId();
@@ -648,7 +738,7 @@ export class PiSessionRuntime {
 	}
 
 	getLoadedSkills() {
-		if (!this.runtime) return { skills: [], diagnostics: [] };
+		if (!this.runtime) return this.standaloneSkills;
 		return this.runtime.services.resourceLoader.getSkills();
 	}
 

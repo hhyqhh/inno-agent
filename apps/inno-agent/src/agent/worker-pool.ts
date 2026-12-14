@@ -18,6 +18,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
 import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import {
@@ -75,6 +76,12 @@ export interface WorkerPoolOptions {
 	resolveTargetModel?: (sessionId: string, config: InnoConfig) => TurnTargetModel | null | undefined;
 	/** Master-owned tool descriptors proxied to Workers via `host_rpc: host_tool`. */
 	remoteTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
+	/** Master-owned shared MCP tool descriptors proxied to Workers via `host_rpc: mcp`. */
+	mcpTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
+	/** When true, instruct Workers to skip loading local `pi-mcp-adapter` (Master owns `McpHub`). */
+	disableLocalMcp?: boolean;
+	/** Optional Master callback invoked alongside worker provider refresh (for standalone Master runtime). */
+	onRefreshMasterProviders?: (config: InnoConfig) => Promise<void> | void;
 	/** Master-side observer notified for every raw AgentSessionEvent from any worker. */
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	/** Master-side callback invoked after a turn finishes (e.g. serialized L3 indexing). */
@@ -92,6 +99,7 @@ interface ActiveTurnHandle {
 	sessionId: string;
 	sessionPath: string;
 	onEvent: StreamEventCallback;
+	abortController: AbortController;
 	resolve: (result: { status: "completed" | "aborted" | "error"; fullText: string; errorMessage?: string; reason?: string }) => void;
 }
 
@@ -202,6 +210,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
 	private readonly resolveTargetModel?: (sessionId: string, config: InnoConfig) => TurnTargetModel | null | undefined;
 	private readonly remoteTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
+	private readonly mcpTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
+	private readonly disableLocalMcp: boolean;
+	private readonly onRefreshMasterProviders?: (config: InnoConfig) => Promise<void> | void;
 	private readonly onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly qBridge: QuestionBridge;
@@ -213,6 +224,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
 	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
 	private readonly quiescedSessions = new Set<string>();
+	private readonly sessionContextUsage = new Map<string, SessionContextUsage>();
 	private readonly waiters: Array<{
 		sessionId: string;
 		resolve: (worker: WorkerRecord) => void;
@@ -240,6 +252,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.resolveWorkspaceSnapshot = options.resolveWorkspaceSnapshot;
 		this.resolveTargetModel = options.resolveTargetModel;
 		this.remoteTools = options.remoteTools;
+		this.mcpTools = options.mcpTools;
+		this.disableLocalMcp = options.disableLocalMcp === true;
+		this.onRefreshMasterProviders = options.onRefreshMasterProviders;
 		this.onPromptEvent = options.onPromptEvent;
 		this.onTurnFinished = options.onTurnFinished;
 		this.qBridge = options.questionBridge ?? defaultQuestionBridge;
@@ -272,6 +287,27 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	getStats(): AgentExecutorStats {
 		return this.stats();
+	}
+
+	getSessionContextUsage(sessionId: string): SessionContextUsage | null {
+		return this.sessionContextUsage.get(sessionId) ?? null;
+	}
+
+	/**
+	 * Recycle idle workers immediately and mark busy workers stale so freshly
+	 * spawned workers pick up updated remote/MCP tool descriptors.
+	 */
+	markWorkersStale(): void {
+		for (const worker of [...this.workers.values()]) {
+			if (worker.exited) continue;
+			worker.stale = true;
+			if (!worker.busy) {
+				this.terminateWorker(worker, "stale_tools");
+			}
+		}
+		if (!this.shuttingDown) {
+			this.ensureWarmPool();
+		}
 	}
 
 	private getSessionQueue(sessionId: string): SerialPromptQueue {
@@ -377,13 +413,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		});
 
 		const remoteTools = typeof this.remoteTools === "function" ? this.remoteTools() : this.remoteTools;
+		const mcpTools = typeof this.mcpTools === "function" ? this.mcpTools() : this.mcpTools;
 		this.send(record, {
 			type: "worker:init",
 			workerId: id,
 			config: this.getConfig(),
 			paths: this.paths,
 			sandbox: this.sandbox,
+			...(this.disableLocalMcp ? { disableLocalMcp: true } : {}),
 			...(remoteTools && remoteTools.length > 0 ? { remoteTools } : {}),
+			...(mcpTools && mcpTools.length > 0 ? { mcpTools } : {}),
 		});
 
 		return record;
@@ -423,6 +462,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				if (!handle || handle.turnId !== msg.turnId) return;
 				worker.activeTurn = null;
 				this.activeTurnToWorker.delete(msg.turnId);
+				if (msg.contextUsage) {
+					this.sessionContextUsage.set(msg.sessionId, msg.contextUsage);
+					if (this.sessionContextUsage.size > 500) {
+						const oldestKey = this.sessionContextUsage.keys().next().value;
+						if (oldestKey) this.sessionContextUsage.delete(oldestKey);
+					}
+				}
+				if (!handle.abortController.signal.aborted) {
+					handle.abortController.abort("turn_finished");
+				}
 				handle.resolve({
 					status: msg.status,
 					fullText: msg.fullText,
@@ -478,9 +527,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				return;
 			}
 			case "host_rpc:call": {
+				const turnSignal = worker.activeTurn && (!msg.turnId || worker.activeTurn.turnId === msg.turnId)
+					? worker.activeTurn.abortController.signal
+					: undefined;
 				void this.hostRpc(msg.service, msg.method, msg.params, {
 					sessionId: msg.sessionId,
 					turnId: msg.turnId,
+					...(turnSignal ? { signal: turnSignal } : {}),
 				}).then(
 					(data) => this.send(worker, { type: "host_rpc:result", rpcId: msg.rpcId, ok: true, data }),
 					(err) =>
@@ -517,6 +570,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			const turn = worker.activeTurn;
 			worker.activeTurn = null;
 			this.activeTurnToWorker.delete(turn.turnId);
+			if (!turn.abortController.signal.aborted) {
+				turn.abortController.abort("worker_exited");
+			}
 			turn.resolve({
 				status: "error",
 				fullText: "",
@@ -733,7 +789,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 						errorMessage?: string;
 						reason?: string;
 					}>((resolve) => {
-						const handle: ActiveTurnHandle = { turnId, sessionId, sessionPath, onEvent, resolve };
+						const handle: ActiveTurnHandle = {
+							turnId,
+							sessionId,
+							sessionPath,
+							onEvent,
+							abortController: new AbortController(),
+							resolve,
+						};
 						worker.activeTurn = handle;
 						this.activeTurnToWorker.set(turnId, worker);
 						this.send(worker, {
@@ -839,6 +902,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	async abortPromptForTurnToken(token: string): Promise<boolean> {
 		const worker = this.activeTurnToWorker.get(token);
 		if (!worker || worker.exited) return false;
+		if (worker.activeTurn?.turnId === token && !worker.activeTurn.abortController.signal.aborted) {
+			worker.activeTurn.abortController.abort("turn_aborted");
+		}
 		this.send(worker, { type: "turn:abort", turnId: token, reason: "cancelled" });
 		return true;
 	}
@@ -872,6 +938,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const sessionId = sessionIdFromPath(sessionPath);
 		for (const worker of this.workers.values()) {
 			if (worker.activeTurn?.sessionId === sessionId) {
+				if (!worker.activeTurn.abortController.signal.aborted) {
+					worker.activeTurn.abortController.abort("job_aborted");
+				}
 				this.send(worker, { type: "turn:abort", turnId: worker.activeTurn.turnId, reason: "job_aborted" });
 				return true;
 			}
@@ -1009,6 +1078,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
+		if (this.onRefreshMasterProviders) {
+			await this.onRefreshMasterProviders(config);
+		}
 		for (const worker of this.workers.values()) {
 			if (worker.exited) continue;
 			if (worker.busy) {
@@ -1052,6 +1124,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 		while (this.waiters.length > 0) {
 			this.waiters.shift()!.reject(new Error("WorkerPoolExecutor shut down"));
+		}
+
+		// Immediately cancel any Master-side in-flight HostRpc / MCP calls bound
+		// to active turns instead of waiting for worker subprocesses to exit.
+		for (const worker of this.workers.values()) {
+			if (worker.activeTurn && !worker.activeTurn.abortController.signal.aborted) {
+				worker.activeTurn.abortController.abort("pool_shutdown");
+			}
 		}
 
 		const live = [...this.workers.values()].filter((w) => !w.exited);

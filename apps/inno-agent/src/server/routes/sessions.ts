@@ -412,6 +412,11 @@ export async function handleSessionsRoutes(
 			json(res, 404, { error: "Session not found" });
 			return true;
 		}
+		const executor = getAgentExecutor();
+		if (executor.mode === "worker-pool") {
+			json(res, 200, executor.getSessionContextUsage?.(id) ?? unavailableContextUsage(id, "inactive"));
+			return true;
+		}
 		if (getCurrentSessionId() !== id) {
 			json(res, 200, unavailableContextUsage(id, "inactive"));
 			return true;

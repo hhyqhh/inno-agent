@@ -3,6 +3,7 @@ import type { AgentExecutorStats, ExecutionMode } from "../agent/executor.js";
 import type { PermissionBridge } from "../agent/permission-bridge.js";
 import type { QuestionBridge } from "../agent/question-bridge.js";
 import type { StreamRegistry } from "../chat/stream-registry.js";
+import type { McpHubDiagnostics } from "../mcp/mcp-hub.js";
 import type { UnoSidecarDiagnostics } from "../office/uno-sidecar.js";
 import type { StateDb } from "../storage/state-db.js";
 
@@ -53,6 +54,7 @@ export interface DiagnosticsSnapshot {
 		pendingPermissions: number;
 	};
 	workerPool: AgentExecutorStats | null;
+	mcpHub: McpHubDiagnostics | null;
 	unoSidecar: UnoSidecarDiagnostics;
 	stateDb: {
 		enabled: boolean;
@@ -123,6 +125,7 @@ export function buildDiagnosticsSnapshot(input: {
 	questionBridge: QuestionBridge;
 	permissionBridge: PermissionBridge;
 	workerPoolStats: AgentExecutorStats | null;
+	mcpHub?: McpHubDiagnostics | null;
 	unoSidecar: UnoSidecarDiagnostics;
 	stateDb?: StateDb | null;
 	interruptedOnBootCount?: number;
@@ -177,6 +180,7 @@ export function buildDiagnosticsSnapshot(input: {
 			pendingPermissions: input.permissionBridge.listPending().length,
 		},
 		workerPool: input.workerPoolStats,
+		mcpHub: input.mcpHub ?? null,
 		unoSidecar: input.unoSidecar,
 		stateDb: {
 			enabled: Boolean(db),

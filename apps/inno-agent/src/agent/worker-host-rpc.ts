@@ -22,6 +22,8 @@ const DEFAULT_RPC_TIMEOUT_MS = 90_000;
 export interface HostRpcCallMeta {
 	sessionId?: string;
 	turnId?: string;
+	/** Per-turn cancellation signal aborted when the calling turn aborts or exits. */
+	signal?: AbortSignal;
 }
 
 export type HostRpcDispatchFn = (
@@ -35,6 +37,7 @@ export interface MasterHostRpcDeps {
 	unoCaller?: UnoCaller;
 	onChannelCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onHostToolCall?: (toolName: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onMcpCall?: (toolName: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onConfigCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onSkillsCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onL3Call?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
@@ -56,6 +59,10 @@ export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): Hos
 			case "host_tool": {
 				if (!deps.onHostToolCall) throw new Error(`Host tool RPC handler not configured (${method})`);
 				return deps.onHostToolCall(method, params, meta);
+			}
+			case "mcp": {
+				if (!deps.onMcpCall) throw new Error(`MCP HostRpc handler not configured (${method})`);
+				return deps.onMcpCall(method, params, meta);
 			}
 			case "config": {
 				if (!deps.onConfigCall) throw new Error(`Config HostRpc handler not configured (${method})`);
@@ -159,13 +166,15 @@ export function createRemoteUnoCaller(client: WorkerHostRpcClient): UnoCaller {
 }
 
 /**
- * Project Master-owned tool descriptors (scheduler, channel file send, etc.)
- * into thin Worker-side PI tools backed by `host_rpc: host_tool`.
- * Keeps `agent/` strictly decoupled from `scheduler/` and `channels/`.
+ * Project Master-owned tool descriptors (scheduler, channel file send, or
+ * shared Master `McpHub` tools) into thin Worker-side PI tools backed by
+ * `host_rpc`. Keeps `agent/` strictly decoupled from `scheduler/`, `channels/`,
+ * and Master-only MCP transport lifecycles.
  */
 export function createRemoteHostTools(
 	descriptors: readonly RemoteToolDescriptor[],
 	client: WorkerHostRpcClient,
+	service: "host_tool" | "mcp" = "host_tool",
 ): ToolDefinition[] {
 	return descriptors.map((desc) => ({
 		name: desc.name,
@@ -177,7 +186,7 @@ export function createRemoteHostTools(
 				const result = await client.call<{
 					content?: Array<{ type: "text"; text: string }>;
 					details?: Record<string, unknown>;
-				}>("host_tool", desc.name, (params ?? {}) as Record<string, unknown>);
+				}>(service, desc.name, (params ?? {}) as Record<string, unknown>);
 				if (result && Array.isArray(result.content)) {
 					return {
 						content: result.content,

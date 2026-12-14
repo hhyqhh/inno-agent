@@ -17,15 +17,18 @@ import {
 	getCurrentSessionId,
 	getLoadedSkills,
 	getSession,
+	getSessionIfInitialized,
 	initSession,
+	initStandaloneRuntime,
 	refreshConfiguredProviders,
+	reloadResources,
 	runPromptSerialized,
 	setPromptEventObserver,
 	setWorkspaceCwdResolver,
 	switchModel,
 	syncConfig,
 } from "./agent/pi-runner.js";
-import { getAgentExecutor, resolveExecutionMode, setAgentExecutor } from "./agent/executor.js";
+import { getAgentExecutor, InProcessAgentExecutor, resolveExecutionMode, setAgentExecutor } from "./agent/executor.js";
 import { getTurnOrchestrator } from "./agent/turn-orchestrator.js";
 import { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "./agent/worker-protocol.js";
@@ -42,6 +45,7 @@ import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { CheckInStore } from "./checkins/check-in-store.js";
 import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
+import { PiMcpAdapterHub, type McpHub } from "./mcp/mcp-hub.js";
 import { CronScheduler } from "./scheduler/cron-scheduler.js";
 import { HttpError, json } from "./server/http-helpers.js";
 import { isLoopbackHost, validateApiToken, validateHttpRequestSecurity } from "./server/http-security.js";
@@ -177,11 +181,26 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const eventLoopMonitor = new EventLoopDelayMonitor(20);
 	eventLoopMonitor.start();
 
+	let mcpHub: McpHub | null = null;
+	let ownedWorkerPool: WorkerPoolExecutor | null = null;
+	let lastMcpEnabled: boolean | undefined;
+
 	const configStore = createFileConfigStore(paths.configPath, {
 		onSync: (next) => {
 			syncConfig(next);
 			const executor = getAgentExecutor();
 			if (executor.mode === "worker-pool") executor.syncConfig(next);
+			const nextMcpEnabled = next.mcp?.enabled === true;
+			if (mcpHub && ownedWorkerPool && lastMcpEnabled !== undefined && nextMcpEnabled !== lastMcpEnabled) {
+				lastMcpEnabled = nextMcpEnabled;
+				const hub = mcpHub;
+				const pool = ownedWorkerPool;
+				void hub.reload().then((changed) => {
+					if (changed && ownedWorkerPool === pool) pool.markWorkersStale();
+				}).catch((err) => {
+					logger.warn({ err }, "[inno-server] Master McpHub config-sync reload failed");
+				});
+			}
 		},
 	});
 
@@ -232,7 +251,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	});
 	const sessionMetaStore = createSessionMetadataStore({
 		dataDir,
-		getActiveSessionFile: () => getSession().sessionFile,
+		getActiveSessionFile: () => getSessionIfInitialized()?.sessionFile,
 		resolveSessionFile: sessionFileFromId,
 		completePromptOnce,
 	});
@@ -356,7 +375,23 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	}
 
 	function scheduleSkillsReload(): void {
-		void ensureAgentReady().then(() => getAgentExecutor().reloadResources()).catch((err) => {
+		void ensureAgentReady().then(async () => {
+			if (ownedWorkerPool) {
+				await reloadResources().catch((err) => {
+					logger.warn({ err }, "[inno-server] standalone skills reload failed");
+				});
+				if (mcpHub) {
+					const toolsChanged = await mcpHub.reload().catch((err) => {
+						logger.warn({ err }, "[inno-server] Master McpHub reload failed");
+						return false;
+					});
+					if (toolsChanged) {
+						ownedWorkerPool.markWorkersStale();
+					}
+				}
+			}
+			await getAgentExecutor().reloadResources();
+		}).catch((err) => {
 			logger.warn({ err }, "[inno-server] skills reload failed");
 		});
 	}
@@ -495,32 +530,25 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			await ensureBootstrapped();
 			logger.info("[inno-server] initializing agent session...");
 			const initialConfig = configStore.get();
-			await initSession(initialConfig, paths, channelRegistry, {
-				sandbox,
-				extensionDeps: {
-					workspaceRegistry,
-					runRecordStore,
-					extraTools: createSchedulerTools(jobStore, channelRegistry, checkInStore),
-					getCurrentSessionId,
-					recordChannelInteraction: (channel) => sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel),
-					onSkillsChanged: scheduleSkillsReload,
-					persistDefaultModel: async (provider, model) => {
-						await configStore.mutate((current) => setDefaultModel(current, provider, model));
-					},
-				},
-			});
+			const executionMode = resolveExecutionMode();
 
-			const latestConfig = configStore.get();
-			syncConfig(latestConfig);
-			if (latestConfig !== initialConfig) {
-				await refreshConfiguredProviders(latestConfig);
-				const activeModel = getSession().model;
-				if (activeModel?.provider !== latestConfig.defaultProvider || activeModel?.id !== latestConfig.defaultModel) {
-					await switchModel(latestConfig.defaultProvider, latestConfig.defaultModel);
+			if (executionMode === "worker-pool") {
+				// Worker-pool Master skips full PI AgentSession startup: initialize only
+				// the lightweight session-less ModelRuntimeProvider + shared Master McpHub.
+				await initStandaloneRuntime(initialConfig, paths);
+				const latestConfig = configStore.get();
+				syncConfig(latestConfig);
+				if (latestConfig !== initialConfig) {
+					await refreshConfiguredProviders(latestConfig);
 				}
-			}
 
-			if (resolveExecutionMode() === "worker-pool") {
+				mcpHub = new PiMcpAdapterHub({
+					getConfig: () => configStore.get(),
+					paths,
+				});
+				lastMcpEnabled = configStore.get().mcp?.enabled === true;
+				await mcpHub.start();
+
 				const isDesktop = process.env.INNO_DESKTOP === "1";
 				// Bind the calling Worker turn's sessionId per async HostRpc execution so
 				// concurrent sessions invoking `send_file_to_channel` never cross-contaminate.
@@ -551,7 +579,10 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					paths,
 					sandbox,
 					shutdownGraceMs: isDesktop ? 1_200 : 2_000,
+					disableLocalMcp: true,
 					remoteTools: remoteToolDescriptors,
+					mcpTools: () => mcpHub?.getRemoteToolDescriptors() ?? [],
+					onRefreshMasterProviders: (nextConfig) => refreshConfiguredProviders(nextConfig),
 					resolveCwd: (sessionPath) => {
 						const sessionId = basename(sessionPath);
 						const wsId = workspaceRegistry.getSessionWorkspaceId(sessionId);
@@ -603,8 +634,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 							const tool = masterHostToolByName.get(toolName);
 							if (!tool) throw new Error(`Unknown Master host tool: ${toolName}`);
 							return hostToolSessionStorage.run(meta?.sessionId ?? "", () =>
-								tool.execute(randomUUID(), (params ?? {}) as never, undefined, undefined, undefined as never),
+								tool.execute(randomUUID(), (params ?? {}) as never, meta?.signal, undefined, undefined as never),
 							);
+						},
+						onMcpCall: async (toolName, params, meta) => {
+							if (!mcpHub) throw new Error("Master McpHub is not initialized");
+							return mcpHub.executeTool(toolName, params, meta?.signal);
 						},
 						onConfigCall: async (method, params) => {
 							if (method === "persistDefaultModel") {
@@ -637,9 +672,35 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 						}
 					},
 				});
+				ownedWorkerPool = pool;
 				setAgentExecutor(pool);
 				pool.warmUp();
-				logger.info("[inno-server] multi-process WorkerPoolExecutor enabled");
+				logger.info("[inno-server] multi-process WorkerPoolExecutor enabled (Master standalone + shared McpHub)");
+			} else {
+				await initSession(initialConfig, paths, channelRegistry, {
+					sandbox,
+					extensionDeps: {
+						workspaceRegistry,
+						runRecordStore,
+						extraTools: createSchedulerTools(jobStore, channelRegistry, checkInStore),
+						getCurrentSessionId,
+						recordChannelInteraction: (channel) => sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel),
+						onSkillsChanged: scheduleSkillsReload,
+						persistDefaultModel: async (provider, model) => {
+							await configStore.mutate((current) => setDefaultModel(current, provider, model));
+						},
+					},
+				});
+
+				const latestConfig = configStore.get();
+				syncConfig(latestConfig);
+				if (latestConfig !== initialConfig) {
+					await refreshConfiguredProviders(latestConfig);
+					const activeModel = getSession().model;
+					if (activeModel?.provider !== latestConfig.defaultProvider || activeModel?.id !== latestConfig.defaultModel) {
+						await switchModel(latestConfig.defaultProvider, latestConfig.defaultModel);
+					}
+				}
 			}
 
 			const channelsDataDir = join(dataDir, "channels");
@@ -727,6 +788,19 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			logger.info({ jobCount: (await jobStore.listAsync()).length }, "[inno-server] jobs loaded");
 			logger.info("[inno-server] agent initialization complete");
 		})().catch((err) => {
+			// Roll back partially started worker-pool/McpHub resources on init failure
+			// so a subsequent retry never leaks orphaned workers or MCP subprocesses.
+			const failedHub = mcpHub;
+			const failedPool = ownedWorkerPool;
+			mcpHub = null;
+			ownedWorkerPool = null;
+			lastMcpEnabled = undefined;
+			if (failedPool && getAgentExecutor() === failedPool) {
+				setAgentExecutor(new InProcessAgentExecutor());
+			}
+			if (failedPool) void failedPool.shutdown().catch(() => {});
+			if (failedHub) void failedHub.shutdown().catch(() => {});
+
 			const rawMsg = err instanceof Error ? err.message : String(err);
 			agentError = sanitizeHomePath(rawMsg.split("\n", 1)[0]).slice(0, 200);
 			agentReadyPromise = null;
@@ -761,6 +835,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			questionBridge,
 			permissionBridge,
 			workerPoolStats: executor.getStats ? executor.getStats() : null,
+			mcpHub: mcpHub ? mcpHub.getDiagnostics() : null,
 			unoSidecar: getSharedUnoSidecarDiagnostics(),
 			stateDb,
 			interruptedOnBootCount,
@@ -1033,14 +1108,24 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	}
 
 	async function cleanupAsync(): Promise<void> {
+		const activeHub = mcpHub;
+		mcpHub = null;
+		lastMcpEnabled = undefined;
+		const poolToReset = ownedWorkerPool;
+		ownedWorkerPool = null;
+
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(),
+			...(activeHub ? [activeHub.shutdown()] : []),
 			closeMasterL3Store(),
 			closeWordPreviews(),
 			flushAllJsonWrites(),
 			...channelLifecycle.stopRealtimeChannels(),
 		];
 		await Promise.allSettled(asyncCleanups);
+		if (poolToReset && getAgentExecutor() === poolToReset) {
+			setAgentExecutor(new InProcessAgentExecutor());
+		}
 		// Detach the turn ledger only after executor shutdown finishes so
 		// gracefully aborted turns can still record their terminal state.
 		streamRegistry.clearLedgerIf(turnLedgerAdapter);

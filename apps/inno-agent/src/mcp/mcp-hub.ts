@@ -1,0 +1,458 @@
+/**
+ * Master-owned shared MCP Hub (`McpHub`).
+ *
+ * Keeps all MCP server connections and stdio child processes in a single
+ * Master-side pool so multi-process Worker Pools never spawn N duplicate MCP
+ * server trees or race on OAuth/file locks.
+ *
+ * Domain boundary (inspired by minimax-code's protocol/runtime separation):
+ * - Consumers (WorkerPoolExecutor, HostRpc, diagnostics, server-app) depend
+ *   only on the `McpHub` interface (`start`, `reload`, `shutdown`,
+ *   `getRemoteToolDescriptors`, `executeTool`, `getStatusSnapshot`,
+ *   `getDiagnostics`).
+ * - The default implementation (`PiMcpAdapterHub`) hosts a single headless
+ *   `pi-mcp-adapter` instance so `worker-pool` mode stays 100% consistent with
+ *   `in-process` mode (6-layer config merge, OAuth/Bearer, HTTP->SSE fallback,
+ *   metadata cache, compact `mcp` gateway tool, and `MCP_STATUS_EVENT`).
+ */
+import { randomUUID } from "node:crypto";
+import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import {
+	loadMcpAdapterExtension,
+	MCP_STATUS_EVENT,
+	setMcpAdapterLoaded,
+	setMcpStatusSnapshot,
+	type McpStatusSnapshot,
+} from "../agent/mcp-extension.js";
+import type { InnoConfig } from "../config.js";
+import { logger } from "../logger.js";
+import type { RuntimePaths } from "../runtime.js";
+
+const hubLogger = logger.child({ module: "mcp-hub" });
+
+const HUB_SHUTDOWN_TIMEOUT_MS = 5_000;
+
+export interface McpHubToolDescriptor {
+	name: string;
+	label: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface McpHubToolResult {
+	content: Array<{ type: string; text?: string; [key: string]: unknown }>;
+	details?: Record<string, unknown>;
+	isError?: boolean;
+}
+
+export interface McpHubDiagnostics {
+	enabled: boolean;
+	started: boolean;
+	toolCount: number;
+	connectedServers: number;
+	totalServers: number;
+	disabledServers: number;
+}
+
+export interface McpHub {
+	start(): Promise<void>;
+	/** Reload MCP configuration; resolves to `true` when the exposed tool surface changed. */
+	reload(): Promise<boolean>;
+	shutdown(): Promise<void>;
+	getRemoteToolDescriptors(): McpHubToolDescriptor[];
+	hasTool(name: string): boolean;
+	executeTool(
+		name: string,
+		params?: Record<string, unknown>,
+		signal?: AbortSignal,
+	): Promise<McpHubToolResult>;
+	getStatusSnapshot(): McpStatusSnapshot | null;
+	getDiagnostics(): McpHubDiagnostics;
+}
+
+interface RegisteredAdapterTool {
+	name: string;
+	label?: string;
+	description?: string;
+	parameters?: Record<string, unknown>;
+	exposure?: string;
+	execute: (
+		toolCallId: string,
+		params: Record<string, unknown>,
+		signal: AbortSignal | undefined,
+		onUpdate: ((update: unknown) => void) | undefined,
+		ctx: unknown,
+	) => Promise<McpHubToolResult>;
+}
+
+type EventHandler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
+
+export interface PiMcpAdapterHubOptions {
+	getConfig: () => InnoConfig;
+	paths: RuntimePaths;
+	/** Optional override for tests to inject a deterministic adapter factory. */
+	adapterFactoryLoader?: (config: InnoConfig, paths: RuntimePaths) => Promise<ExtensionFactory | null>;
+	/** Whether to mirror snapshots into module-level `mcp-extension.ts` state (default true). */
+	publishGlobalStatus?: boolean;
+	/** Optional timeout for `session_shutdown` cleanup (default 5s). */
+	shutdownTimeoutMs?: number;
+}
+
+function combineSignals(a: AbortSignal, b?: AbortSignal): AbortSignal {
+	if (!b) return a;
+	if (typeof AbortSignal.any === "function") {
+		return AbortSignal.any([a, b]);
+	}
+	const controller = new AbortController();
+	const onAbort = () => controller.abort();
+	if (a.aborted || b.aborted) {
+		controller.abort();
+		return controller.signal;
+	}
+	a.addEventListener("abort", onAbort, { once: true });
+	b.addEventListener("abort", onAbort, { once: true });
+	return controller.signal;
+}
+
+function toJsonSchemaObject(parameters: unknown): Record<string, unknown> {
+	if (!parameters || typeof parameters !== "object") {
+		return { type: "object", properties: {} };
+	}
+	try {
+		return JSON.parse(JSON.stringify(parameters)) as Record<string, unknown>;
+	} catch {
+		return { type: "object", properties: {} };
+	}
+}
+
+function normalizeToolResult(raw: unknown): McpHubToolResult {
+	if (raw && typeof raw === "object") {
+		const record = raw as Record<string, unknown>;
+		if (Array.isArray(record.content)) {
+			return {
+				content: record.content as McpHubToolResult["content"],
+				...(record.details && typeof record.details === "object"
+					? { details: record.details as Record<string, unknown> }
+					: {}),
+				...(typeof record.isError === "boolean" ? { isError: record.isError } : {}),
+			};
+		}
+	}
+	return {
+		content: [{ type: "text", text: typeof raw === "string" ? raw : JSON.stringify(raw ?? null) }],
+		details: {},
+	};
+}
+
+/**
+ * Default `McpHub` backed by a single headless `pi-mcp-adapter` instance in the
+ * Master process.
+ */
+export class PiMcpAdapterHub implements McpHub {
+	private readonly getConfig: () => InnoConfig;
+	private readonly paths: RuntimePaths;
+	private readonly adapterFactoryLoader: (config: InnoConfig, paths: RuntimePaths) => Promise<ExtensionFactory | null>;
+	private readonly publishGlobalStatus: boolean;
+	private readonly shutdownTimeoutMs: number;
+
+	private started = false;
+	private lifetimeController: AbortController | null = null;
+	private toolsByName = new Map<string, RegisteredAdapterTool>();
+	private activeTools = new Set<string>();
+	private eventHandlers = new Map<string, EventHandler[]>();
+	private busListeners = new Map<string, Set<(data: unknown) => void>>();
+	private ctxShim: Record<string, unknown> | null = null;
+	private lastSnapshot: McpStatusSnapshot | null = null;
+	private lifecycleChain: Promise<unknown> = Promise.resolve();
+
+	constructor(options: PiMcpAdapterHubOptions) {
+		this.getConfig = options.getConfig;
+		this.paths = options.paths;
+		this.adapterFactoryLoader = options.adapterFactoryLoader ?? loadMcpAdapterExtension;
+		this.publishGlobalStatus = options.publishGlobalStatus !== false;
+		this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? HUB_SHUTDOWN_TIMEOUT_MS;
+	}
+
+	private updateSnapshot(snapshot: McpStatusSnapshot | null): void {
+		this.lastSnapshot = snapshot;
+		if (this.publishGlobalStatus) {
+			setMcpStatusSnapshot(snapshot);
+		}
+	}
+
+	private updateAdapterLoaded(loaded: boolean): void {
+		if (this.publishGlobalStatus) {
+			setMcpAdapterLoaded(loaded);
+		}
+	}
+
+	private createHeadlessHost(): { pi: ExtensionAPI; ctx: Record<string, unknown> } {
+		const toolsByName = this.toolsByName;
+		const activeTools = this.activeTools;
+		const eventHandlers = this.eventHandlers;
+		const busListeners = this.busListeners;
+
+		const events = {
+			on: (channel: string, listener: (data: unknown) => void) => {
+				let set = busListeners.get(channel);
+				if (!set) {
+					set = new Set();
+					busListeners.set(channel, set);
+				}
+				set.add(listener);
+				return () => {
+					set?.delete(listener);
+				};
+			},
+			emit: (channel: string, data: unknown) => {
+				const set = busListeners.get(channel);
+				if (!set) return;
+				for (const listener of [...set]) {
+					try {
+						listener(data);
+					} catch (err) {
+						hubLogger.warn({ err, channel }, "MCP hub event listener failed");
+					}
+				}
+			},
+		};
+
+		// Listen to adapter status snapshots and mirror them to `/api/mcp`.
+		events.on(MCP_STATUS_EVENT, (data) => {
+			const snapshot = data as McpStatusSnapshot | null;
+			this.updateSnapshot(snapshot && Array.isArray(snapshot.servers) ? snapshot : null);
+		});
+
+		const piShim = {
+			events,
+			on: (eventName: string, handler: EventHandler) => {
+				const list = eventHandlers.get(eventName) ?? [];
+				list.push(handler);
+				eventHandlers.set(eventName, list);
+			},
+			registerTool: (tool: RegisteredAdapterTool) => {
+				if (!tool || typeof tool.name !== "string" || typeof tool.execute !== "function") return;
+				toolsByName.set(tool.name, tool);
+				if (tool.exposure !== "hidden") {
+					activeTools.add(tool.name);
+				}
+			},
+			registerCommand: (_name: string, _def: unknown) => {
+				// Master hub does not expose TUI commands.
+			},
+			registerFlag: (_name: string, _def: unknown) => {
+				// Master hub does not register CLI flags.
+			},
+			getFlag: (_name: string) => undefined,
+			registerShortcut: (_key: string, _def: unknown) => {
+				// Master hub is headless (no TUI shortcuts).
+			},
+			sendUserMessage: () => {},
+			sendMessage: () => {},
+			appendEntry: () => {},
+			getAllTools: () =>
+				Array.from(toolsByName.values()).map((tool) => ({
+					name: tool.name,
+					description: tool.description ?? "",
+					parameters: tool.parameters ?? {},
+					sourceInfo: { source: "pi-mcp-adapter", path: "pi-mcp-adapter" },
+				})),
+			getActiveTools: () => Array.from(activeTools),
+			setActiveTools: (names: string[]) => {
+				activeTools.clear();
+				for (const name of names) {
+					if (typeof name === "string") activeTools.add(name);
+				}
+			},
+		} as unknown as ExtensionAPI;
+
+		const signal = this.lifetimeController?.signal ?? new AbortController().signal;
+		const ctx = {
+			cwd: this.paths.workspaceDir,
+			hasUI: false,
+			mode: "print",
+			ui: undefined,
+			signal,
+			sessionManager: {
+				getBranch: () => [],
+				getEntries: () => [],
+				getSessionId: () => "master-mcp-hub",
+			},
+		};
+
+		return { pi: piShim, ctx };
+	}
+
+	private descriptorFingerprint(): string {
+		const descriptors = this.getRemoteToolDescriptors().sort((a, b) => a.name.localeCompare(b.name));
+		return JSON.stringify(descriptors);
+	}
+
+	private async startInternal(): Promise<void> {
+		if (this.started) return;
+		const config = this.getConfig();
+		if (config.mcp?.enabled !== true) {
+			this.updateAdapterLoaded(false);
+			this.updateSnapshot(null);
+			return;
+		}
+
+		try {
+			const factory = await this.adapterFactoryLoader(config, this.paths);
+			if (!factory) {
+				this.updateAdapterLoaded(false);
+				this.updateSnapshot(null);
+				return;
+			}
+
+			this.lifetimeController = new AbortController();
+			this.toolsByName = new Map();
+			this.activeTools = new Set();
+			this.eventHandlers = new Map();
+			this.busListeners = new Map();
+
+			const { pi, ctx } = this.createHeadlessHost();
+			this.ctxShim = ctx;
+			factory(pi);
+
+			const startHandlers = this.eventHandlers.get("session_start") ?? [];
+			for (const handler of startHandlers) {
+				await handler({ type: "session_start" }, ctx);
+			}
+
+			this.started = true;
+			this.updateAdapterLoaded(true);
+			hubLogger.info(
+				{ toolCount: this.getRemoteToolDescriptors().length },
+				"Master McpHub started",
+			);
+		} catch (err) {
+			hubLogger.warn({ err }, "Master McpHub failed to start — continuing without shared MCP");
+			await this.shutdownInternal();
+		}
+	}
+
+	private async shutdownInternal(): Promise<void> {
+		const hadState = this.started || this.lifetimeController !== null || this.toolsByName.size > 0;
+		const controller = this.lifetimeController;
+		const shutdownHandlers = this.eventHandlers.get("session_shutdown") ?? [];
+		const ctx = this.ctxShim;
+
+		this.started = false;
+		this.lifetimeController = null;
+		this.toolsByName = new Map();
+		this.activeTools = new Set();
+		this.eventHandlers = new Map();
+		this.busListeners = new Map();
+		this.ctxShim = null;
+
+		if (controller && !controller.signal.aborted) {
+			controller.abort("mcp_hub_shutdown");
+		}
+
+		if (shutdownHandlers.length > 0) {
+			const runHandlers = Promise.allSettled(
+				shutdownHandlers.map((handler) => Promise.resolve(handler({ type: "session_shutdown" }, ctx))),
+			);
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const timeout = new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, this.shutdownTimeoutMs);
+				timer.unref?.();
+			});
+			await Promise.race([runHandlers, timeout]);
+			if (timer) clearTimeout(timer);
+		}
+
+		if (hadState) {
+			this.updateAdapterLoaded(false);
+			this.updateSnapshot(null);
+		}
+	}
+
+	start(): Promise<void> {
+		const op = this.lifecycleChain.then(() => this.startInternal());
+		this.lifecycleChain = op.catch(() => {});
+		return op;
+	}
+
+	reload(): Promise<boolean> {
+		const op = this.lifecycleChain.then(async () => {
+			const before = this.descriptorFingerprint();
+			await this.shutdownInternal();
+			await this.startInternal();
+			const after = this.descriptorFingerprint();
+			return before !== after;
+		});
+		this.lifecycleChain = op.catch(() => false);
+		return op;
+	}
+
+	shutdown(): Promise<void> {
+		const op = this.lifecycleChain.then(() => this.shutdownInternal());
+		this.lifecycleChain = op.catch(() => {});
+		return op;
+	}
+
+	getRemoteToolDescriptors(): McpHubToolDescriptor[] {
+		if (!this.started) return [];
+		const descriptors: McpHubToolDescriptor[] = [];
+		for (const tool of this.toolsByName.values()) {
+			// Skip hidden/deferred tools; workers call them through the `mcp` gateway
+			// or active direct tools.
+			if (!this.activeTools.has(tool.name)) continue;
+			descriptors.push({
+				name: tool.name,
+				label: tool.label || tool.name,
+				description: tool.description || "",
+				parameters: toJsonSchemaObject(tool.parameters),
+			});
+		}
+		return descriptors;
+	}
+
+	hasTool(name: string): boolean {
+		return this.started && this.toolsByName.has(name);
+	}
+
+	async executeTool(
+		name: string,
+		params?: Record<string, unknown>,
+		signal?: AbortSignal,
+	): Promise<McpHubToolResult> {
+		if (!this.started) {
+			throw new Error(`Master McpHub is not running (tool: ${name})`);
+		}
+		const tool = this.toolsByName.get(name);
+		if (!tool) {
+			throw new Error(`Unknown Master McpHub tool: ${name}`);
+		}
+		const combinedSignal = this.lifetimeController
+			? combineSignals(this.lifetimeController.signal, signal)
+			: signal;
+		const raw = await tool.execute(
+			randomUUID(),
+			params ?? {},
+			combinedSignal,
+			undefined,
+			this.ctxShim,
+		);
+		return normalizeToolResult(raw);
+	}
+
+	getStatusSnapshot(): McpStatusSnapshot | null {
+		return this.lastSnapshot;
+	}
+
+	getDiagnostics(): McpHubDiagnostics {
+		const enabled = this.getConfig().mcp?.enabled === true;
+		const snapshot = this.lastSnapshot;
+		return {
+			enabled,
+			started: this.started,
+			toolCount: this.getRemoteToolDescriptors().length,
+			connectedServers: snapshot?.connectedCount ?? 0,
+			totalServers: snapshot?.servers.length ?? 0,
+			disabledServers: snapshot?.disabledCount ?? 0,
+		};
+	}
+}

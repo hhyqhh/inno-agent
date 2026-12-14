@@ -8,11 +8,12 @@
 import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridge.js";
 import type { QuestionBridgeResult } from "./question-bridge.js";
 import type { ProtocolErrorCode } from "./turn-events.js";
 
-export type HostRpcService = "uno" | "channel" | "host_tool" | "config" | "skills" | "l3" | "mcp_status";
+export type HostRpcService = "uno" | "channel" | "host_tool" | "mcp" | "config" | "skills" | "l3" | "mcp_status";
 
 export interface RemoteToolDescriptor {
 	name: string;
@@ -59,7 +60,12 @@ export type MasterToWorkerMessage =
 			config: InnoConfig;
 			paths: RuntimePaths;
 			sandbox?: boolean;
+			/** When true, skip loading local `pi-mcp-adapter` in the worker (Master owns `McpHub`). */
+			disableLocalMcp?: boolean;
+			/** Master-owned local host tool descriptors proxied via `host_rpc: host_tool`. */
 			remoteTools?: RemoteToolDescriptor[];
+			/** Master-owned shared MCP tool descriptors proxied via `host_rpc: mcp`. */
+			mcpTools?: RemoteToolDescriptor[];
 	  }
 	| {
 			type: "turn:run";
@@ -146,6 +152,8 @@ export type WorkerToMasterMessage =
 			errorMessage?: string;
 			errorCode?: ProtocolErrorCode;
 			reason?: string;
+			/** Latest context usage snapshot captured in the worker right after turn completion. */
+			contextUsage?: SessionContextUsage;
 	  }
 	| {
 			type: "turn:steer_result";

@@ -362,6 +362,7 @@ export async function handleJobsRoutes(
 					sessionPath,
 					occurrenceId: effectiveOccurrenceId || undefined,
 					turnToken: runTurnId,
+					externalSessionRun: true,
 					onStart: bindInteractiveBridges,
 					onFinish: () => unbindInteractiveBridges("finished"),
 					onEvent: (event) => {
@@ -446,7 +447,13 @@ export async function handleJobsRoutes(
 				channelRegistry,
 				"api",
 				ctx.checkInStore,
-				sessionPath || effectiveOccurrenceId ? { sessionPath: sessionPath || undefined, occurrenceId: effectiveOccurrenceId || undefined } : undefined,
+				sessionPath || effectiveOccurrenceId
+					? {
+						sessionPath: sessionPath || undefined,
+						occurrenceId: effectiveOccurrenceId || undefined,
+						externalSessionRun: Boolean(sessionId),
+					}
+					: undefined,
 			);
 			if (claimedOccurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
 			json(res, 200, result);

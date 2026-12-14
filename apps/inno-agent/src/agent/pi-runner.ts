@@ -1,71 +1,45 @@
+/**
+ * Default singleton facade over `PiSessionRuntime`.
+ *
+ * Preserves the module-level API consumed across routes, worker-entry, and
+ * tests while delegating all mutable runtime state to an instantiable
+ * `PiSessionRuntime` instance (and its attached `ModelRuntimeProvider`).
+ */
+import type { ImageContent, Model } from "@earendil-works/pi-ai";
+import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { ChannelRegistry } from "../channels/channel.js";
+import type { InnoConfig } from "../config.js";
+import type { RuntimePaths } from "../runtime.js";
+import { compactSessionManually } from "./compaction-runner.js";
+import type { InnoExtensionDeps } from "./inno-extension.js";
+import { ModelRuntimeProvider, type ModelRuntimeSource } from "./model-runtime-provider.js";
 import {
-	createAgentSessionFromServices,
-	createAgentSessionRuntime,
-	createAgentSessionServices,
-	createCodemodeExtension,
-	getAgentDir,
-	initTheme,
-	ModelRegistry,
-	type ModelRuntime,
-	SessionManager,
-	SettingsManager,
-	type AgentSession,
-	type AgentSessionEvent,
-	type AgentSessionRuntime,
-	type AgentSessionRuntimeDiagnostic,
-	type ExtensionFactory,
-	type SessionStartEvent,
-} from "@earendil-works/pi-coding-agent";
-import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
-import { basename, resolve } from "node:path";
-import { existsSync, writeFileSync } from "node:fs";
-import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
-import {
-	SessionEditError,
-	buildAssistantNotificationMessage,
-	buildInterruptedAssistantPlaceholder,
-	createEmptySessionFileAt,
-	type SessionEditErrorCode,
-} from "./session-file-ops.js";
-import type { ConfigHolder } from "./config-holder.js";
-import { toSdkModel } from "./model-registration.js";
-import { expandInnoSlashCommand, INNO_WEB_SAFE_COMMAND_NAMES } from "../shared/inno-slash-commands.js";
-import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
-import { importTsPlugin } from "./plugin-loader.js";
-import { loadSmartCompactExtension } from "./smart-compact-extension.js";
-import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
-import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
-import {
-	eventErrorMessage,
 	isNativeImageCapabilityError,
 	isNativeImagePayloadError,
 	isOversizedPayloadError,
 	nativeImageModelKey,
-	nativeImagesForSession,
-	promptWithNativeImageFallback,
-	withAttachmentContext,
 	type NativeImageRetryCallbacks,
 } from "./native-image-fallback.js";
 import {
-	createPromptQueue,
+	PiSessionRuntime,
+	type RuntimeChannelHint,
+	type SlashCommandItem,
+	type StreamEventCallback,
+} from "./pi-session-runtime.js";
+import { syncCodemodeDefaultTools, syncCodemodeDefaultToolsAsync } from "./pi-settings-sync.js";
+import {
 	finalizePromptRun,
 	isQueueTaskCancelled,
 	QueueTaskCancelledError,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
 } from "./prompt-queue.js";
-import {
-	applyDefaultProviderTimeoutAsync,
-	syncCodemodeDefaultTools,
-	syncCodemodeDefaultToolsAsync,
-} from "./pi-settings-sync.js";
-import { compactSessionManually, runManualCompactionWithDeps } from "./compaction-runner.js";
-import {
-	createSideCompletionRunner,
-	type SideQuestionInput,
-	type SideQuestionResult,
-	type SideQuestionStreamCallbacks,
-	type SideThinking,
+import { SessionEditError, type SessionEditErrorCode } from "./session-file-ops.js";
+import type {
+	SideQuestionInput,
+	SideQuestionResult,
+	SideQuestionStreamCallbacks,
+	SideThinking,
 } from "./side-completion.js";
 
 export {
@@ -75,977 +49,212 @@ export {
 	isNativeImagePayloadError,
 	isOversizedPayloadError,
 	isQueueTaskCancelled,
+	ModelRuntimeProvider,
 	nativeImageModelKey,
+	PiSessionRuntime,
 	QueueTaskCancelledError,
+	SessionEditError,
 	syncCodemodeDefaultTools,
 	syncCodemodeDefaultToolsAsync,
+	type ModelRuntimeSource,
 	type NativeImageRetryCallbacks,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
+	type RuntimeChannelHint,
+	type SessionEditErrorCode,
 	type SideQuestionInput,
 	type SideQuestionResult,
 	type SideQuestionStreamCallbacks,
 	type SideThinking,
+	type SlashCommandItem,
+	type StreamEventCallback,
 };
-import type { InnoConfig } from "../config.js";
-import { isCodemodeEnabled } from "../config.js";
-import type { RuntimePaths } from "../runtime.js";
-import { ensureDir } from "../storage/file-store.js";
-import type { ChannelRegistry } from "../channels/channel.js";
-import { logger, runWithLogContext } from "../logger.js";
 
-let _runtime: AgentSessionRuntime | null = null;
-const _promptQueue = createPromptQueue();
-const enqueue = _promptQueue.enqueue;
-let _workspaceDir = "";
-let _sessionDir = "";
-let _currentCwd = "";
-let _configHolder: ConfigHolder | null = null;
-let _cwdResolver: ((sessionPath: string) => string | null) | null = null;
-let _activePromptToken: string | null = null;
-/** Server-side observer for metadata that must cover every prompt entrypoint. */
-let _promptEventObserver: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null = null;
-/** Provider IDs registered into the active model registry by Inno's config. */
-const _registeredProviderIds = new Set<string>();
+/** Default singleton runtime instance backing the module-level facade exports. */
+export const defaultPiRuntime = new PiSessionRuntime();
 
-const _sideCompletion = createSideCompletionRunner({
-	getRuntime: () => _runtime,
-	getConfig: () => _configHolder?.current ?? null,
-});
-
-export const completePromptOnce = _sideCompletion.completePromptOnce;
-export const completeSideQuestion = _sideCompletion.completeSideQuestion;
-export const completeSideQuestionDetailed = _sideCompletion.completeSideQuestionDetailed;
-export const streamSideQuestion = _sideCompletion.streamSideQuestion;
-
-/**
- * pi >= 0.80.8 removed `modelRegistry` from AgentSession/AgentSessionServices
- * in favour of the async `modelRuntime`. `ModelRegistry` remains as the
- * synchronous facade the SDK itself exposes to extensions, so we wrap the
- * runtime on demand — it is a stateless delegate, cheap to construct.
- */
-function registryOf(source: { modelRuntime: ModelRuntime }): ModelRegistry {
-	return new ModelRegistry(source.modelRuntime);
+/** Access the default `ModelRuntimeProvider` (usable for lightweight model queries & side completions). */
+export function getDefaultModelRuntimeProvider(): ModelRuntimeProvider {
+	return defaultPiRuntime.modelProvider;
 }
 
-export type RuntimeChannelHint = "web" | "feishu" | "wechat" | "qq" | "scheduler" | "cli" | "unknown";
+export const completePromptOnce = defaultPiRuntime.completePromptOnce;
+export const completeSideQuestion = defaultPiRuntime.completeSideQuestion;
+export const completeSideQuestionDetailed = defaultPiRuntime.completeSideQuestionDetailed;
+export const streamSideQuestion = defaultPiRuntime.streamSideQuestion;
 
-/**
- * Register a callback that maps a session file path → the absolute cwd the
- * agent should use when that session is active. Returning null falls back to
- * the workspace root configured at boot.
- */
 export function setWorkspaceCwdResolver(fn: ((sessionPath: string) => string | null) | null): void {
-	_cwdResolver = fn;
+	defaultPiRuntime.setWorkspaceCwdResolver(fn);
 }
 
-/**
- * Observe raw agent events without changing prompt output or stream delivery.
- * The server uses this for workspace activity metadata so channel, scheduler,
- * and non-streaming prompts are tracked alongside web streams.
- */
 export function setPromptEventObserver(
 	observer: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null,
 ): void {
-	_promptEventObserver = observer;
+	defaultPiRuntime.setPromptEventObserver(observer);
 }
 
-function notifyPromptEvent(event: AgentSessionEvent): void {
-	if (!_promptEventObserver) return;
-	try {
-		_promptEventObserver(event, _runtime?.session.sessionFile ?? null);
-	} catch (err) {
-		logger.warn({ err, eventType: event.type }, "prompt event observer failed");
-	}
-}
-
-function resolveCwdFor(sessionPath: string | null | undefined): string {
-	if (!sessionPath) return _workspaceDir;
-	if (_cwdResolver) {
-		try {
-			const resolved = _cwdResolver(sessionPath);
-			if (resolved) return resolved;
-		} catch (err) {
-			logger.warn({ err }, "cwd resolver error");
-		}
-	}
-	return _workspaceDir;
-}
-
-async function switchToSession(sessionPath: string, opts?: { force?: boolean; cwdOverride?: string }): Promise<void> {
-	if (!_runtime) throw new Error("Session not initialized");
-	const target = resolve(sessionPath);
-	const current = _runtime.session.sessionFile ? resolve(_runtime.session.sessionFile) : null;
-	const desiredCwd = opts?.cwdOverride ? resolve(opts.cwdOverride) : resolveCwdFor(target);
-	const needsPathSwitch = current !== target;
-	const needsCwdSwitch = desiredCwd !== _currentCwd;
-	if (!needsPathSwitch && !needsCwdSwitch && !opts?.force) return;
-	await _runtime.switchSession(target, { cwdOverride: desiredCwd });
-	_currentCwd = desiredCwd;
-}
-
-export { SessionEditError, type SessionEditErrorCode };
-
-export async function initSession(
+export function initSession(
 	config: InnoConfig,
 	paths: RuntimePaths,
 	channelRegistry?: ChannelRegistry,
 	options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps },
 ): Promise<AgentSession> {
-	ensureDir(paths.sessionDir);
-	ensureDir(paths.learnerDataDir);
-	ensureDir(paths.skillsDir);
-	ensureDir(paths.workspaceDir);
-
-	const cwd = paths.workspaceDir;
-	_sessionDir = paths.sessionDir;
-	const agentDir = getAgentDir();
-	const configHolder: ConfigHolder = { current: config };
-	const innoExtension = createInnoExtension(configHolder, paths, channelRegistry, options?.extensionDeps);
-
-	// Build extension factories list
-	const observabilityExtension = createObservabilityExtension();
-	const extensionFactories: ExtensionFactory[] = [observabilityExtension, innoExtension];
-	const smartCompact = await loadSmartCompactExtension(config);
-	if (smartCompact) extensionFactories.push(smartCompact);
-	// MCP: the status bridge subscribes before the adapter so no snapshot is
-	// missed; the adapter itself only loads when `mcp.enabled` is set.
-	extensionFactories.push(createMcpStatusExtension());
-	const mcpAdapter = await loadMcpAdapterExtension(config, paths);
-	if (mcpAdapter) extensionFactories.push(mcpAdapter);
-	// Codemode (PI built-in, opt-in via plugins.codemode.enabled): in server
-	// mode the SDK loads no built-in extensions, so the factory is added
-	// here; CLI mode gets it from main()'s built-in list. Activation is
-	// handled by syncCodemodeDefaultTools via settings.json defaultTools.
-	if (isCodemodeEnabled(config)) {
-		extensionFactories.push(createCodemodeExtension());
-	}
-	if (options?.sandbox) {
-		try {
-			const sandboxExtension = await importTsPlugin<ExtensionFactory>("pi-sandbox", {
-				default: true,
-				alias: {
-					"@mariozechner/pi-coding-agent": "@earendil-works/pi-coding-agent",
-					"@mariozechner/pi-tui": "@earendil-works/pi-tui",
-				},
-			});
-			if (typeof sandboxExtension === "function") {
-				extensionFactories.push(sandboxExtension);
-				logger.info("[inno-server] Sandbox extension loaded");
-			}
-		} catch (err) {
-			// pi-sandbox ships TS source only and is loaded via jiti — a version
-			// bump can break loading; it is pinned in package.json for that reason.
-			logger.warn({ err }, "[inno-server] Failed to load pi-sandbox (TS-source package loaded via jiti; check that the pinned version in package.json was not changed)");
-		}
-	}
-
-	// Ensure provider requests have a reasonable timeout so that stalled
-	// LLM connections don't leak when the client disconnects (e.g. gateway
-	// timeout before the model finishes thinking). The value is only applied
-	// as a default — explicit user configuration in settings.json takes
-	// precedence.
-	const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
-	await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
-
-	// Sync the codemode activation entry before SettingsManager is created so
-	// the loadout picks it up for every session (boot + replacements).
-	await syncCodemodeDefaultToolsAsync(agentDir, isCodemodeEnabled(config));
-
-	// Re-create settingsManager so it picks up any defaults we just wrote.
-	const settingsManager = SettingsManager.create(cwd, agentDir);
-
-	const createRuntime = async ({
-		cwd,
-		agentDir,
-		sessionManager,
-		sessionStartEvent,
-	}: {
-		cwd: string;
-		agentDir: string;
-		sessionManager: SessionManager;
-		sessionStartEvent?: SessionStartEvent;
-	}) => {
-		const services = await createAgentSessionServices({
-			cwd,
-			agentDir,
-			settingsManager,
-			resourceLoaderOptions: {
-				extensionFactories,
-				additionalSkillPaths: [paths.skillsDir],
-				noSkills: true,
-				noPromptTemplates: true,
-				noThemes: true,
-			},
-		});
-		// Register Inno's configured providers into the fresh services registry so
-		// that find() below can locate the current default model — even if it was
-		// switched *after* initSession was called (the closure-captured `config`
-		// reference goes stale once server.ts reassigns its own `config` variable
-		// via saveConfig, which returns a new normalised object).
-		const currentConfig = configHolder.current;
-		const registry = registryOf(services);
-		for (const [providerId, providerConfig] of Object.entries(currentConfig.providers)) {
-			registry.registerProvider(providerId, {
-				baseUrl: providerConfig.baseUrl,
-				apiKey: providerConfig.apiKey || "local",
-				api: providerConfig.api ?? "openai-completions",
-				headers: providerConfig.headers,
-				authHeader: providerConfig.authHeader,
-				models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
-			});
-			_registeredProviderIds.add(providerId);
-		}
-		// refresh() became async in pi 0.80.8 — must await so find() below sees
-		// the freshly loaded models.json.
-		await registry.refresh();
-		const defaultModel = registry.find(currentConfig.defaultProvider, currentConfig.defaultModel);
-		const created = await createAgentSessionFromServices({
-			services,
-			sessionManager,
-			sessionStartEvent,
-			model: defaultModel,
-		});
-		const diagnostics: AgentSessionRuntimeDiagnostic[] = [...services.diagnostics];
-		return {
-			...created,
-			services,
-			diagnostics,
-		};
-	};
-
-	const sessionManager = SessionManager.create(cwd, paths.sessionDir);
-	const runtime = await createAgentSessionRuntime(createRuntime, {
-		cwd,
-		agentDir,
-		sessionManager,
-	});
-	const session = runtime.session;
-
-	// session_start is emitted only from bindExtensions. Bind the boot session
-	// AND every later replacement session (newSession/switchSession): the SDK
-	// recreates the session object on replacement, and without rebind no
-	// session_start is ever emitted for it — extensions that initialize on
-	// session_start then stay dead for the rest of the process. (This is what
-	// made pi-mcp-adapter's proxy tool return "MCP not initialized" after the
-	// first "new chat".)
-	const bindSessionExtensions = async (target: AgentSession): Promise<void> => {
-		const model = target.model;
-		const chatLevel = model ? resolveChatThinkingLevel(configHolder.current, model) : undefined;
-		if (chatLevel !== undefined) target.setThinkingLevel(chatLevel);
-		await target.bindExtensions({
-			commandContextActions: {
-				waitForIdle: () => target.agent.waitForIdle(),
-				newSession: async () => {
-					await runtime.newSession();
-					return { cancelled: false };
-				},
-				fork: async () => ({ cancelled: true }),
-				navigateTree: async () => ({ cancelled: true }),
-				switchSession: async (sessionPath) => {
-					await switchToSession(sessionPath);
-					return { cancelled: false };
-				},
-				reload: async () => {
-					await runtime.session.reload();
-				},
-			},
-			onError: (err) => {
-				logger.error({ err }, "agent extension error");
-			},
-		});
-	};
-	// pi-sandbox's session_start handler ends with an unguarded
-	// `ctx.ui.setStatus("sandbox", ctx.ui.theme.fg(...))`. In headless server
-	// mode the PI theme is never initialized, so the theme proxy getter throws
-	// ("Theme not initialized"), the handler's catch flips `sandboxEnabled`
-	// back to false, and every sandboxed bash call silently falls back to the
-	// plain local bash tool — the sandbox never enforces anything. Initializing
-	// a headless theme lets the handler complete; the theme lives on a
-	// globalThis Symbol.for key, so the jiti-loaded plugin sees it too.
-	if (options?.sandbox) {
-		try {
-			initTheme();
-		} catch {
-			// Cosmetic only — the theme exists so extension UI calls don't throw.
-		}
-	}
-	await bindSessionExtensions(session);
-	runtime.setRebindSession(bindSessionExtensions);
-
-	_runtime = runtime;
-	_configHolder = configHolder;
-	_workspaceDir = paths.workspaceDir;
-	_currentCwd = cwd;
-
-	const providerCount = Object.keys(config.providers).length;
-	const modelCount = Object.values(config.providers).reduce((sum, p) => sum + p.models.length, 0);
-	logger.info({ providerCount, modelCount, defaultProvider: config.defaultProvider, defaultModel: config.defaultModel, sandbox: Boolean(options?.sandbox) }, "Agent session initialized");
-
-	return runtime.session;
+	return defaultPiRuntime.initSession(config, paths, channelRegistry, options);
 }
 
-/**
- * Re-register configured providers for the active runtime after config changes.
- * Bypasses the enqueue queue — this is pure in-memory registry work and must
- * not block on a running prompt.
- */
-export async function refreshConfiguredProviders(config: InnoConfig): Promise<void> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	if (_configHolder) _configHolder.current = config;
-
-	// Drop providers that were registered before but are no longer in config.
-	// registerProvider replaces a provider's models, so a deleted model inside a
-	// surviving provider is handled by re-registering below — but a fully removed
-	// provider must be explicitly unregistered or its models linger in the
-	// registry (and keep showing up in getAvailableModels / the settings UI).
-	const registry = registryOf(_runtime.session);
-	for (const providerId of _registeredProviderIds) {
-		if (!config.providers[providerId]) {
-			registry.unregisterProvider(providerId);
-			_registeredProviderIds.delete(providerId);
-		}
-	}
-
-	const providerIds: string[] = [];
-	let modelCount = 0;
-	for (const [providerId, providerConfig] of Object.entries(config.providers)) {
-		registry.registerProvider(providerId, {
-			baseUrl: providerConfig.baseUrl,
-			apiKey: providerConfig.apiKey || "local",
-			api: providerConfig.api ?? "openai-completions",
-			headers: providerConfig.headers,
-			authHeader: providerConfig.authHeader,
-			models: providerConfig.models.map((model) => toSdkModel(model, providerConfig)),
-		});
-		_registeredProviderIds.add(providerId);
-		providerIds.push(providerId);
-		modelCount += providerConfig.models.length;
-	}
-	await registry.refresh();
-	logger.info({ providerIds, modelCount }, "Providers refreshed");
+export function refreshConfiguredProviders(config: InnoConfig): Promise<void> {
+	return defaultPiRuntime.refreshConfiguredProviders(config);
 }
 
 export function syncConfig(config: InnoConfig): void {
-	if (_configHolder) _configHolder.current = config;
+	defaultPiRuntime.syncConfig(config);
 }
 
-/**
- * Read runtime metadata without forcing Agent startup.
- */
 export function getSessionIfInitialized(): AgentSession | null {
-	return _runtime?.session ?? null;
+	return defaultPiRuntime.getSessionIfInitialized();
 }
 
-/** Get the singleton runtime session. Throws if not initialized. */
 export function getSession(): AgentSession {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	return _runtime.session;
+	return defaultPiRuntime.getSession();
 }
 
-export interface SlashCommandItem {
-	/** Command name without the leading slash. Skills use the `skill:<name>` form. */
-	name: string;
-	description?: string;
-	source: "extension" | "prompt" | "skill";
-	/**
-	 * Extension commands safe to offer in the web composer. Inno's prompt
-	 * commands expand into a normal turn; compact-now has a dedicated action
-	 * runner. Other plugins' commands are TUI overlays gated on ctx.hasUI and
-	 * would no-op server-side.
-	 */
-	webSafe?: boolean;
-}
-
-/**
- * List the slash commands the current runtime session would actually dispatch
- * or expand in `session.prompt()`: extension commands (pi.registerCommand),
- * prompt templates, and skills (invoked as `/skill:<name>`). PI's builtin
- * commands (/model, /new, ...) are TUI-only and intentionally excluded — the
- * web UI re-implements those as app-level actions. Returns [] before the
- * session is initialized. All reads are in-memory and safe during streaming.
- */
 export function listSlashCommands(): SlashCommandItem[] {
-	let session: AgentSession;
-	try {
-		session = getSession();
-	} catch {
-		return [];
-	}
-	const items: SlashCommandItem[] = [];
-	try {
-		for (const command of session.extensionRunner.getRegisteredCommands()) {
-			items.push({
-				name: command.invocationName,
-				description: command.description,
-				source: "extension",
-				webSafe: INNO_WEB_SAFE_COMMAND_NAMES.has(command.invocationName),
-			});
-		}
-	} catch {
-		// A mid-reload runner may throw; commands are best-effort listing.
-	}
-	for (const template of session.promptTemplates ?? []) {
-		items.push({ name: template.name, description: template.description, source: "prompt" });
-	}
-	try {
-		for (const skill of session.resourceLoader.getSkills().skills) {
-			items.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill" });
-		}
-	} catch {
-		// Skills listing should never break the endpoint.
-	}
-	return items;
+	return defaultPiRuntime.listSlashCommands();
 }
 
-/**
- * Abort the currently running agent prompt, releasing the enqueue queue.
- * Safe to call even when no prompt is running.
- */
-export async function abortCurrentPrompt(): Promise<void> {
-	if (!_runtime) return;
-	try {
-		await _runtime.session.abort();
-	} catch (err) {
-		logger.warn({ err }, "abort prompt failed (session may already be idle)");
-		// ignore — session may already be idle
-	}
+export function abortCurrentPrompt(): Promise<void> {
+	return defaultPiRuntime.abortCurrentPrompt();
 }
 
-/** Abort only when the caller owns the prompt currently executing in the PI runtime. */
-export async function abortPromptForTurnToken(token: string): Promise<boolean> {
-	if (!token || _activePromptToken !== token) return false;
-	await abortCurrentPrompt();
-	return true;
+export function abortPromptForTurnToken(token: string): Promise<boolean> {
+	return defaultPiRuntime.abortPromptForTurnToken(token);
 }
 
-/**
- * Inject a live steering instruction into the currently running turn via PI
- * SDK's native `session.steer()` so the agent redirects at the next checkpoint
- * without aborting the whole turn.
- */
-export async function steerPromptForTurnToken(
+export function steerPromptForTurnToken(
 	token: string,
 	prompt: string,
 	images?: ImageContent[],
 ): Promise<boolean> {
-	if (!token || _activePromptToken !== token || !_runtime) return false;
-	const expanded = expandInnoSlashCommand(prompt) ?? prompt;
-	await _runtime.session.steer(expanded, images);
-	return true;
+	return defaultPiRuntime.steerPromptForTurnToken(token, prompt, images);
 }
 
-/**
- * Abort the active prompt only when it belongs to the given session and no
- * turn-token-owned prompt (a normal chat turn) is running. Manual job runs
- * execute without a lifecycle token, so _activePromptToken is null while a
- * job streams; a queued/running chat turn owns a token and must not be hit.
- */
-export async function abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-	if (_activePromptToken !== null) return false;
-	const session = getSession();
-	const activeFile = session.sessionFile;
-	if (!activeFile || basename(activeFile) !== basename(sessionPath)) return false;
-	await abortCurrentPrompt();
-	return true;
+export function abortJobPromptInSession(sessionPath: string): Promise<boolean> {
+	return defaultPiRuntime.abortJobPromptInSession(sessionPath);
 }
 
-/**
- * Return current runtime session id.
- */
 export function getCurrentSessionId(): string {
-	// Read-only routes run before Agent initialization; no runtime means no active session.
-	const sessionFile = getSessionIfInitialized()?.sessionFile;
-	return sessionFile ? basename(sessionFile) : "";
+	return defaultPiRuntime.getCurrentSessionId();
 }
 
-/**
- * Return all configured models known to the active runtime.
- */
 export function getAvailableModels(): Model<any>[] {
-	if (!_runtime) return [];
-	const registry = registryOf(_runtime.session);
-	// Fire-and-forget: refresh() is async since pi 0.80.8; getAvailable()
-	// returns the current snapshot synchronously, refreshed list lands on the
-	// next read.
-	void registry.refresh();
-	return registry.getAvailable();
+	return defaultPiRuntime.getAvailableModels();
 }
 
-/**
- * Switch the active runtime model and persist it as the default PI model.
- * Intentionally bypasses the enqueue queue so it can execute immediately
- * even while a prompt is streaming, avoiding UI lockup.
- */
-export async function switchModel(provider: string, modelId: string): Promise<void> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	const registry = registryOf(_runtime.session);
-	await registry.refresh();
-	const model = registry.find(provider, modelId);
-	if (!model) {
-		logger.error({ provider, modelId }, "Model not found in registry");
-		throw new Error(`Model ${provider}/${modelId} not found`);
-	}
-	await _runtime.session.setModel(model);
-	// Reset to the SDK default when switching to a reasoning model without a configured level,
-	// so a previous model's explicit off/max level does not leak across model switches.
-	const chatLevel = resolveChatThinkingLevel(_configHolder?.current ?? { providers: {} }, model)
-		?? (model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
-	if (chatLevel !== undefined) _runtime.session.setThinkingLevel(chatLevel);
-	logger.info({ provider, modelId }, "Model switched");
+export function switchModel(provider: string, modelId: string): Promise<void> {
+	return defaultPiRuntime.switchModel(provider, modelId);
 }
 
-/**
- * Apply a model's configured chat thinking level to the active runtime.
- * No-op when the model is not the active one. With no configured level the
- * runtime returns to the SDK default; the SDK clamps whatever it gets to the
- * nearest level the model supports.
- */
 export function applyChatThinkingLevel(provider: string, modelId: string): void {
-	const session = getSessionIfInitialized();
-	if (!session?.model || session.model.provider !== provider || session.model.id !== modelId || !_configHolder) return;
-	const chatLevel = resolveChatThinkingLevel(_configHolder.current, session.model) ?? DEFAULT_CHAT_THINKING_LEVEL;
-	session.setThinkingLevel(chatLevel);
+	defaultPiRuntime.applyChatThinkingLevel(provider, modelId);
 }
 
-/**
- * Infer the likely channel for the current session by scanning recent user messages.
- * This is a best-effort hint used by background jobs when channel is omitted.
- */
 export function getCurrentSessionChannelHint(): RuntimeChannelHint {
-	const entries = getSession().sessionManager.getBranch();
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role !== "user") continue;
-		const asText = JSON.stringify(message).toLowerCase();
-		// Check dispatcher channel tag first (most reliable)
-		if (asText.includes("[消息来源渠道: feishu]")) return "feishu";
-		if (asText.includes("[消息来源渠道: wechat]")) return "wechat";
-		if (asText.includes("[消息来源渠道: qq]")) return "qq";
-		if (asText.includes("[消息来源渠道: web]")) return "web";
-		// Legacy heuristics
-		if (asText.includes("附件已下载到")) return "feishu";
-		if (asText.includes("\"source\":\"web\"") || asText.includes("\"channel\":\"web\"")) return "web";
-	}
-	return "unknown";
+	return defaultPiRuntime.getCurrentSessionChannelHint();
 }
 
-/**
- * Append a scheduler/background/compaction notification as an assistant message
- * without invoking the LLM. This keeps the notice authored by the assistant
- * side in visible session history instead of creating a fake user prompt.
- */
 export function appendAssistantNotification(text: string, model = "scheduler"): void {
-	const session = getSession();
-	session.sessionManager.appendMessage(buildAssistantNotificationMessage(text, model));
+	defaultPiRuntime.appendAssistantNotification(text, model);
 }
 
-/**
- * Append a background notification to a specific persisted session. The
- * session switch and append share one queue slot so a concurrent chat turn
- * cannot switch the singleton runtime between those two operations.
- */
-export function appendAssistantNotificationInSession(sessionPath: string, text: string, model = "scheduler"): Promise<void> {
-	return enqueue(async () => {
-		await switchToSession(sessionPath);
-		appendAssistantNotification(text, model);
-	});
+export function appendAssistantNotificationInSession(
+	sessionPath: string,
+	text: string,
+	model = "scheduler",
+): Promise<void> {
+	return defaultPiRuntime.appendAssistantNotificationInSession(sessionPath, text, model);
 }
 
 export function runManualCompactionInSession(
 	sessionPath: string,
-	_prompt: string,
+	prompt: string,
 	onEvent: StreamEventCallback,
-	_images?: ImageContent[],
+	images?: ImageContent[],
 	lifecycle?: PromptRunLifecycle,
 	cwdOverride?: string,
 ): Promise<string> {
-	return runManualCompactionWithDeps(
-		{
-			enqueue,
-			switchToSession,
-			getSession,
-			getConfig: () => _configHolder?.current ?? null,
-			notifyPromptEvent,
-			appendAssistantNotification,
-			setActivePromptToken: (token) => { _activePromptToken = token; },
-			clearActivePromptTokenIfMatches: (token) => {
-				if (_activePromptToken === token) _activePromptToken = null;
-			},
-		},
-		sessionPath,
-		onEvent,
-		lifecycle,
-		cwdOverride,
-	);
+	return defaultPiRuntime.runManualCompactionInSession(sessionPath, prompt, onEvent, images, lifecycle, cwdOverride);
 }
 
-/**
- * Persist an interrupted first turn so it isn't lost from the sidebar.
- *
- * The PI SDK persists lazily: `SessionManager` writes NOTHING to disk (not even
- * the session header + user message) until an assistant message exists in the
- * entries. So if the user sends the very first prompt in a brand-new session
- * and then aborts before any assistant content is committed, the file stays
- * header-only / 0-byte and the conversation effectively vanishes (no preview,
- * no recoverable history — and on a fresh workspace it can't be reopened).
- *
- * To make an interrupted first turn recoverable, append a minimal placeholder
- * assistant message when the latest in-memory entry is an unanswered user turn.
- * That forces the SDK to flush the header + user message + this placeholder to
- * disk, so the session shows up in the sidebar with its real first prompt as
- * the preview and can be reopened.
- *
- * Guarded by `expectedSessionId` so a late abort can't write into a session the
- * runtime has since switched away from. Best-effort and never throws.
- */
 export function persistPendingUserTurn(expectedSessionId?: string): boolean {
-	if (!_runtime) return false;
-	try {
-		const session = getSession();
-		const sessionFile = session.sessionFile;
-		const currentId = sessionFile ? basename(sessionFile) : "";
-		if (!currentId) return false;
-		if (expectedSessionId && expectedSessionId !== currentId) return false;
-
-		const manager = session.sessionManager;
-		const entries = manager.getEntries();
-		// Only act when the turn was never answered: the last message entry is a
-		// user message. If an assistant message already exists the SDK has (or
-		// will) flush normally, so there is nothing to rescue.
-		let lastMessageRole: string | undefined;
-		for (const entry of entries) {
-			if (entry.type !== "message") continue;
-			const role = (entry as { message?: { role?: string } }).message?.role;
-			lastMessageRole = role;
-		}
-		if (lastMessageRole !== "user") return false;
-
-		manager.appendMessage(buildInterruptedAssistantPlaceholder());
-		return true;
-	} catch (err) {
-		logger.warn({ err }, "persistPendingUserTurn failed (best-effort)");
-		// best-effort — never let a persistence hiccup break the abort path
-		return false;
-	}
+	return defaultPiRuntime.persistPendingUserTurn(expectedSessionId);
 }
 
-/** Persist a queued turn that was cancelled before Session.prompt() received it. */
-export function persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean {
-	try {
-		const session = getSession();
-		if (!session.sessionFile || basename(session.sessionFile) !== expectedSessionId) return false;
-		const user: UserMessage = {
-			role: "user",
-			content: [{ type: "text", text: prompt }, ...(images ?? [])],
-			timestamp: Date.now(),
-		};
-		session.sessionManager.appendMessage(user);
-		return persistPendingUserTurn(expectedSessionId);
-	} catch (err) {
-		logger.warn({ err, expectedSessionId }, "persistCancelledQueuedTurn failed");
-		return false;
-	}
+export function persistCancelledQueuedTurn(
+	prompt: string,
+	expectedSessionId: string,
+	images?: ImageContent[],
+): boolean {
+	return defaultPiRuntime.persistCancelledQueuedTurn(prompt, expectedSessionId, images);
 }
 
-/**
- * Reload skills/extensions/resources for the active server session.
- */
-export async function reloadResources(): Promise<void> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	await enqueue(async () => {
-		await _runtime!.session.reload();
-	});
+export function reloadResources(): Promise<void> {
+	return defaultPiRuntime.reloadResources();
 }
 
-/**
- * Switch active runtime to a persisted session file path.
- * NOTE: We intentionally do NOT abort the current prompt here — switching
- * sessions is a UI-level navigation action. The backend task continues
- * running and the client can reconnect to its event stream later.
- */
-export async function switchSessionFile(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	await enqueue(async () => {
-		await switchToSession(sessionPath);
-	}, opts);
+export function switchSessionFile(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
+	return defaultPiRuntime.switchSessionFile(sessionPath, opts);
 }
 
-/**
- * Move a persisted session to the entry immediately before a user message.
- * PI sessions are append-only trees, so the abandoned answer remains available
- * in the JSONL audit trail but leaves the active branch and model context. A
- * custom marker persists the new leaf before the replacement prompt arrives.
- */
-export async function branchSessionBeforeUserMessage(
+export function branchSessionBeforeUserMessage(
 	sessionPath: string,
 	entryId: string,
 	opts?: { signal?: AbortSignal },
 ): Promise<{ replacedEntryId: string; branchMarkerId: string }> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	return enqueue(async () => {
-		await switchToSession(sessionPath);
-		const session = getSession();
-		const manager = session.sessionManager;
-		const entry = manager.getEntry(entryId);
-		if (!entry) throw new SessionEditError("entry_not_found", "Message entry not found");
-		if (entry.type !== "message" || entry.message.role !== "user") {
-			throw new SessionEditError("not_user_message", "Only user messages can be edited");
-		}
-		if (!manager.getBranch().some((candidate) => candidate.id === entryId)) {
-			throw new SessionEditError("not_active_branch", "Message is not on the active conversation branch");
-		}
-
-		if (entry.parentId) manager.branch(entry.parentId);
-		else manager.resetLeaf();
-		const branchMarkerId = manager.appendCustomEntry("inno_edit_branch", {
-			replacedEntryId: entryId,
-			editedAt: new Date().toISOString(),
-		});
-		// pi ≥0.87: rebuild agent state from the session manager instead of
-		// assigning agent.state.messages (which is no longer observed).
-		session.refreshContext();
-		return { replacedEntryId: entryId, branchMarkerId };
-	}, opts);
+	return defaultPiRuntime.branchSessionBeforeUserMessage(sessionPath, entryId, opts);
 }
 
-/**
- * Force-reapply the workspace cwd for the given session.
- * Use after binding/rebinding a session to a different workspace, so the
- * agent's tools pick up the new cwd on the next prompt without a full
- * session-path change.
- */
-export async function applyWorkspaceCwd(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
-	if (!_runtime) return;
-	await enqueue(async () => {
-		await switchToSession(sessionPath, { force: true });
-	}, opts);
+export function applyWorkspaceCwd(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
+	return defaultPiRuntime.applyWorkspaceCwd(sessionPath, opts);
 }
 
-/**
- * Create and switch to a new session.
- * NOTE: We intentionally do NOT abort the current prompt here — the backend
- * task for the previous session continues running in the background.
- * The client can reconnect to its event stream when switching back.
- */
-export async function createNewSession(opts?: { signal?: AbortSignal }): Promise<string> {
-	if (!_runtime) throw new Error("Session not initialized. Call initSession() first.");
-	return enqueue(async () => {
-		await _runtime!.newSession();
-		const sessionId = getCurrentSessionId();
-		// PI SDK creates session files lazily (on first assistant message).
-		// Touch the file now so existsSync checks pass immediately.
-		const sessionFile = getSession().sessionFile;
-		if (sessionFile && !existsSync(sessionFile)) {
-			writeFileSync(sessionFile, "", "utf-8");
-		}
-		// New session inherits the runtime's default cwd. Workspace binding
-		// (if any) will be applied via applyWorkspaceCwd from the server once
-		// the registry mapping is in place.
-		_currentCwd = _workspaceDir;
-		return sessionId;
-	}, opts);
+export function createNewSession(opts?: { signal?: AbortSignal }): Promise<string> {
+	return defaultPiRuntime.createNewSession(opts);
 }
 
-/**
- * Detach the runtime from its current session file without materializing a new
- * `.jsonl` on disk. Used when deleting the currently active session so the
- * runtime stops referencing the deleted file while returning the UI to the
- * welcome page instead of leaving an empty ghost session behind.
- * Relies on PI SDK's lazy file creation in `newSession()` (the file is only
- * created on the first assistant message).
- */
-export async function detachActiveSession(opts?: { signal?: AbortSignal }): Promise<void> {
-	if (!_runtime) return;
-	await enqueue(async () => {
-		await _runtime!.newSession();
-		_currentCwd = _workspaceDir;
-	}, opts);
+export function detachActiveSession(opts?: { signal?: AbortSignal }): Promise<void> {
+	return defaultPiRuntime.detachActiveSession(opts);
 }
 
-/**
- * Create a new empty session JSONL file on disk without touching the singleton
- * `_runtime` or entering `_queue`. Used by the Web UI so creating a new
- * conversation never blocks on (or gets 409 from) an in-flight chat turn in
- * another session. When the user later sends a prompt in this session,
- * `runPromptStreamingInSession` atomically switches `_runtime` and applies its
- * bound workspace cwd.
- */
-export async function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
-	const targetSessionDir = opts?.sessionDir || _sessionDir;
-	if (!targetSessionDir) throw new Error("Session directory not initialized.");
-	return createEmptySessionFileAt({
-		cwd: opts?.cwd || _workspaceDir || process.cwd(),
-		sessionDir: targetSessionDir,
-	});
+export function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
+	return defaultPiRuntime.createEmptySessionFile(opts);
 }
 
-/** Token (turnId) of the prompt currently occupying the shared queue, if any. */
 export function getActivePromptToken(): string | null {
-	return _activePromptToken;
+	return defaultPiRuntime.getActivePromptToken();
 }
 
-/**
- * Return currently loaded PI skills and diagnostics.
- */
 export function getLoadedSkills() {
-	if (!_runtime) return { skills: [], diagnostics: [] };
-	return _runtime.services.resourceLoader.getSkills();
+	return defaultPiRuntime.getLoadedSkills();
 }
 
-/**
- * Callback type for streaming events from the AgentSession.
- */
-export type StreamEventCallback = (event: AgentSessionEvent) => void;
-
-interface PromptExecutionResult {
-	output: string;
-	streamError: string | undefined;
-}
-
-/**
- * Shared prompt executor used by runPrompt, runPromptStreaming, and
- * runPromptStreamingInSession: wires observability, native-image payload
- * fallback suppression, retry logging, and terminal stream error capture.
- */
-async function executeSessionPrompt(params: {
-	session: AgentSession;
-	prompt: string;
-	images?: ImageContent[];
-	imageFallbackPrompt?: string;
-	attachmentContext?: string;
-	onEvent?: StreamEventCallback;
-	logLabel: string;
-	logMeta?: Record<string, unknown>;
-	logAutoRetry?: boolean;
-}): Promise<PromptExecutionResult> {
-	const { session, prompt, images, imageFallbackPrompt, attachmentContext, onEvent, logLabel, logMeta, logAutoRetry = true } = params;
-	const sessionId = session.sessionFile ? basename(session.sessionFile) : undefined;
-	const turnId = _activePromptToken ?? undefined;
-	return runWithLogContext({ sessionId, turnId }, async () => {
-	let output = "";
-	let streamError: string | undefined;
-	const promptStartTime = Date.now();
-	const nativeImages = nativeImagesForSession(session, images);
-	let nativeAttemptRejected = false;
-	let retryingWithoutNativeImages = false;
-
-	const promptObserver = createPromptObserver({ promptStartTime });
-	const obsUnsub = session.subscribe(promptObserver);
-
-	const unsubscribe = session.subscribe((event) => {
-		notifyPromptEvent(event);
-		if (onEvent) {
-			if (!retryingWithoutNativeImages && isNativeImagePayloadError(eventErrorMessage(event))) {
-				nativeAttemptRejected = true;
-			}
-			if (!nativeAttemptRejected || retryingWithoutNativeImages) {
-				onEvent(event);
-			}
-		}
-		if (event.type === "message_end") {
-			const terminalError = eventErrorMessage(event);
-			if (terminalError) streamError = terminalError;
-		}
-		if (event.type === "message_update") {
-			const ev = event.assistantMessageEvent;
-			if (ev.type === "text_delta") {
-				output += ev.delta;
-			} else if (ev.type === "error") {
-				streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-				logger.error(
-					{ errorMessage: streamError, stopReason: ev.error.stopReason, ...logMeta, elapsedMs: Date.now() - promptStartTime },
-					`LLM API stream error in ${logLabel}`,
-				);
-			}
-		} else if (logAutoRetry && event.type === "auto_retry_start") {
-			obsLogger.warn({
-				event: "auto_retry_start",
-				attempt: event.attempt,
-				maxAttempts: event.maxAttempts,
-				delayMs: event.delayMs,
-				errorMessage: event.errorMessage,
-				elapsedMs: Date.now() - promptStartTime,
-			}, "LLM API call failed, auto-retrying...");
-		} else if (logAutoRetry && event.type === "auto_retry_end") {
-			if (event.success) {
-				obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
-			} else {
-				obsLogger.error(
-					{ event: "auto_retry_end", success: false, finalError: event.finalError, elapsedMs: Date.now() - promptStartTime },
-					"LLM API auto-retry failed",
-				);
-			}
-		}
-	});
-
-	try {
-		await withAttachmentContext(session, attachmentContext, () =>
-			promptWithNativeImageFallback(session, prompt, nativeImages, {
-				onRetry: () => {
-					nativeAttemptRejected = false;
-					output = "";
-					streamError = undefined;
-				},
-				onFallback: () => {
-					retryingWithoutNativeImages = true;
-					output = "";
-					streamError = undefined;
-				},
-			}, imageFallbackPrompt));
-	} finally {
-		unsubscribe();
-		obsUnsub();
-	}
-
-	return { output, streamError };
-	});
-}
-
-/**
- * Run a prompt through the session and collect the full text response.
- */
-export async function runPrompt(
+export function runPrompt(
 	prompt: string,
 	images?: ImageContent[],
 	imageFallbackPrompt?: string,
 	attachmentContext?: string,
 ): Promise<string> {
-	prompt = expandInnoSlashCommand(prompt) ?? prompt;
-	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
-	const { output, streamError } = await executeSessionPrompt({
-		session: getSession(),
-		prompt,
-		images,
-		imageFallbackPrompt,
-		attachmentContext,
-		logLabel: "runPrompt",
-	});
-
-	if (streamError) throw new Error(streamError);
-	if (!output.trim()) {
-		obsLogger.warn({ event: "empty_output", fn: "runPrompt" }, "runPrompt returned empty output — the model may have produced no text or an API error may have been swallowed");
-	}
-	return output.trim();
+	return defaultPiRuntime.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext);
 }
 
-/**
- * Run a prompt with serialized access (only one prompt at a time).
- */
 export function runPromptSerialized(
 	prompt: string,
 	images?: ImageContent[],
 	imageFallbackPrompt?: string,
 	attachmentContext?: string,
 ): Promise<string> {
-	return enqueue(() => runPrompt(prompt, images, imageFallbackPrompt, attachmentContext));
+	return defaultPiRuntime.runPromptSerialized(prompt, images, imageFallbackPrompt, attachmentContext);
 }
 
-/**
- * Atomically switch to a specific session file and run a prompt in one queue slot.
- */
 export function runPromptInSession(
 	sessionPath: string,
 	prompt: string,
@@ -1053,45 +262,18 @@ export function runPromptInSession(
 	imageFallbackPrompt?: string,
 	attachmentContext?: string,
 ): Promise<string> {
-	return enqueue(async () => {
-		await switchToSession(sessionPath);
-		return runPrompt(prompt, images, imageFallbackPrompt, attachmentContext);
-	});
+	return defaultPiRuntime.runPromptInSession(sessionPath, prompt, images, imageFallbackPrompt, attachmentContext);
 }
 
-/**
- * Run a prompt with streaming — forwards all AgentEvents via onEvent callback.
- * Serialized: only one prompt runs at a time.
- */
 export function runPromptStreaming(
 	prompt: string,
 	onEvent: StreamEventCallback,
 	images?: ImageContent[],
 	imageFallbackPrompt?: string,
 ): Promise<string> {
-	prompt = expandInnoSlashCommand(prompt) ?? prompt;
-	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
-	return enqueue(async () => {
-		const { output, streamError } = await executeSessionPrompt({
-			session: getSession(),
-			prompt,
-			images,
-			imageFallbackPrompt,
-			onEvent,
-			logLabel: "runPromptStreaming",
-		});
-
-		if (streamError) throw new Error(streamError);
-		if (!output.trim()) {
-			obsLogger.warn({ event: "empty_output", fn: "runPromptStreaming" }, "runPromptStreaming returned empty output — the model may have produced no text or an API error may have been swallowed");
-		}
-		return output.trim();
-	});
+	return defaultPiRuntime.runPromptStreaming(prompt, onEvent, images, imageFallbackPrompt);
 }
 
-/**
- * Atomically switch to a session and run a streaming prompt in one enqueue slot.
- */
 export function runPromptStreamingInSession(
 	sessionPath: string,
 	prompt: string,
@@ -1102,53 +284,14 @@ export function runPromptStreamingInSession(
 	imageFallbackPrompt?: string,
 	attachmentContext?: string,
 ): Promise<string> {
-	prompt = expandInnoSlashCommand(prompt) ?? prompt;
-	if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
-	return enqueue(async () => {
-		let output = "";
-		let outcome: PromptRunOutcome = { type: "error", error: new Error("Prompt did not start") };
-		try {
-			await switchToSession(sessionPath, { cwdOverride });
-			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
-				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
-			} else {
-				_activePromptToken = lifecycle?.token ?? null;
-				await lifecycle?.onStart?.();
-				const result = await executeSessionPrompt({
-					session: getSession(),
-					prompt,
-					images,
-					imageFallbackPrompt,
-					attachmentContext,
-					onEvent,
-					logLabel: "runPromptStreamingInSession",
-					logMeta: { sessionPath },
-					logAutoRetry: false,
-				});
-				output = result.output;
-				if (lifecycle?.isCancellationRequested?.()) {
-					outcome = { type: "aborted", reason: "cancelled", fullText: output.trim() };
-				} else if (result.streamError) {
-					outcome = { type: "error", error: new Error(result.streamError), fullText: output.trim() };
-				} else {
-					outcome = { type: "completed", fullText: output.trim() };
-				}
-			}
-		} catch (error) {
-			outcome = lifecycle?.isCancellationRequested?.()
-				? { type: "aborted", reason: "cancelled", error, fullText: output.trim() }
-				: { type: "error", error, fullText: output.trim() };
-		}
-
-		// Finalization is deliberately inside the enqueue slot. The active token
-		// remains bound until persistence confirmation, resource teardown and the
-		// unique terminal event have all completed.
-		try {
-			await finalizePromptRun(outcome, lifecycle, sessionPath);
-		} finally {
-			if (_activePromptToken === lifecycle?.token) _activePromptToken = null;
-		}
-		if (outcome.type === "error") throw outcome.error instanceof Error ? outcome.error : new Error("Prompt failed");
-		return outcome.fullText ?? "";
-	});
+	return defaultPiRuntime.runPromptStreamingInSession(
+		sessionPath,
+		prompt,
+		onEvent,
+		images,
+		lifecycle,
+		cwdOverride,
+		imageFallbackPrompt,
+		attachmentContext,
+	);
 }

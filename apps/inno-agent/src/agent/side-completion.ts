@@ -9,6 +9,7 @@ import { complete, completeSimple, stream, streamSimple } from "@earendil-works/
 import { resolveModelRoute, type InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
+import type { ModelRuntimeSource } from "./model-runtime-provider.js";
 
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
 
@@ -60,13 +61,43 @@ export interface SideQuestionStreamCallbacks {
 	onTextDelta?: (delta: string) => void;
 }
 
-export interface SideCompletionDeps {
-	getRuntime: () => AgentSessionRuntime | null;
-	getConfig: () => InnoConfig | null;
-}
+export type SideCompletionDeps =
+	| {
+		modelProvider: ModelRuntimeSource;
+		getRuntime?: () => AgentSessionRuntime | null;
+		getConfig?: () => InnoConfig | null;
+	}
+	| {
+		modelProvider?: undefined;
+		getRuntime: () => AgentSessionRuntime | null;
+		getConfig: () => InnoConfig | null;
+	};
 
 function registryOf(source: { modelRuntime: ModelRuntime }): ModelRegistry {
 	return new ModelRegistry(source.modelRuntime);
+}
+
+function resolveRuntimeHandles(deps: SideCompletionDeps): {
+	registry: ModelRegistry;
+	defaultModel: Model<any> | undefined;
+	config: InnoConfig | null;
+} | null {
+	if (deps.modelProvider) {
+		const registry = deps.modelProvider.getModelRegistry();
+		if (!registry) return null;
+		return {
+			registry,
+			defaultModel: deps.modelProvider.getDefaultModel(),
+			config: deps.getConfig ? deps.getConfig() : deps.modelProvider.getConfig(),
+		};
+	}
+	const runtime = deps.getRuntime?.();
+	if (!runtime) return null;
+	return {
+		registry: registryOf(runtime.session),
+		defaultModel: runtime.session.model,
+		config: deps.getConfig?.() ?? null,
+	};
 }
 
 export function buildSideQuestionPayload(
@@ -147,14 +178,13 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		timeoutMs = 20_000,
 		thinking: SideThinking = "default",
 	): Promise<string> {
-		const runtime = deps.getRuntime();
-		if (!runtime) {
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) {
 			logger.warn("completePromptOnce skipped: runtime not initialized");
 			return "";
 		}
-		const session = runtime.session;
-		const registry = registryOf(session);
-		const model = resolveSideModel(session.model, registry, deps.getConfig());
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config);
 		if (!model) {
 			logger.warn("completePromptOnce skipped: no active model");
 			return "";
@@ -171,7 +201,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		const promptStartTime = Date.now();
 		const level = thinking === "lowest"
 			? getSupportedThinkingLevels(model)[0]
-			: resolveDefaultThinkingLevel(deps.getConfig() ?? { providers: {} }, model);
+			: resolveDefaultThinkingLevel(config ?? { providers: {} }, model);
 		try {
 			const context = {
 				messages: [
@@ -241,12 +271,11 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 
 	async function completeSideQuestionDetailed(input: SideQuestionInput): Promise<SideQuestionResult> {
 		const startedAt = new Date().toISOString();
-		const runtime = deps.getRuntime();
-		if (!runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-		const session = runtime.session;
-		const registry = registryOf(session);
-		const model = resolveSideModel(session.model, registry, deps.getConfig(), input.modelOverride);
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config, input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -260,7 +289,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		if (input.signal?.aborted) controller.abort(input.signal.reason);
 		const promptStartTime = Date.now();
 		try {
-			const { chatLevel, context } = buildSideQuestionPayload(input, model, deps.getConfig());
+			const { chatLevel, context } = buildSideQuestionPayload(input, model, config);
 			const options = {
 				apiKey: auth.apiKey,
 				headers: auth.headers,
@@ -302,12 +331,11 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		input: SideQuestionInput & SideQuestionStreamCallbacks,
 	): Promise<SideQuestionResult> {
 		const startedAt = new Date().toISOString();
-		const runtime = deps.getRuntime();
-		if (!runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-		const session = runtime.session;
-		const registry = registryOf(session);
-		const model = resolveSideModel(session.model, registry, deps.getConfig(), input.modelOverride);
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config, input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -323,7 +351,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		let streamedAnswer = "";
 		let streamedThinking = "";
 		try {
-			const { chatLevel, context } = buildSideQuestionPayload(input, model, deps.getConfig());
+			const { chatLevel, context } = buildSideQuestionPayload(input, model, config);
 			const options = {
 				apiKey: auth.apiKey,
 				headers: auth.headers,

@@ -30,6 +30,7 @@ import {
 	syncConfig,
 } from "./agent/pi-runner.js";
 import { getAgentExecutor, resolveExecutionMode, setAgentExecutor } from "./agent/executor.js";
+import { getTurnOrchestrator } from "./agent/turn-orchestrator.js";
 import { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "./agent/worker-protocol.js";
 import { piEventToChannelStreamEvent } from "./agent/turn-events.js";
@@ -487,13 +488,36 @@ function ensureAgentReady(): Promise<void> {
 		const dispatcher = new PersonalChannelDispatcher({
 			channelRegistry,
 			runPrompt: runPromptSerialized,
-			runPromptInSession: (sessionPath, prompt, images) =>
-				getAgentExecutor().runPromptInSession(sessionPath, prompt, images),
-			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) =>
-				getAgentExecutor().runPromptStreamingInSession(sessionPath, prompt, (piEvent: any) => {
-					const channelEvent = piEventToChannelStreamEvent(piEvent);
-					if (channelEvent) onEvent(channelEvent);
-				}, images),
+			runPromptInSession: (sessionPath, prompt, images) => {
+				const sid = basename(sessionPath);
+				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
+				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				return getTurnOrchestrator().runManagedTurn({
+					source: "channel",
+					sessionPath,
+					prompt,
+					images,
+					workspaceId: wsId,
+					workspaceRoot: wsRoot,
+				});
+			},
+			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) => {
+				const sid = basename(sessionPath);
+				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
+				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				return getTurnOrchestrator().runManagedTurn({
+					source: "channel",
+					sessionPath,
+					prompt,
+					images,
+					workspaceId: wsId,
+					workspaceRoot: wsRoot,
+					onPiEvent: (piEvent) => {
+						const channelEvent = piEventToChannelStreamEvent(piEvent);
+						if (channelEvent) onEvent(channelEvent);
+					},
+				});
+			},
 			createNewSession,
 			getCurrentSessionId,
 			recordSessionChannel: (ch, sid?) => sessionMetaStore.recordCurrentSessionChannel(ch as SessionChannel, sid, { setOriginIfEmpty: true }),

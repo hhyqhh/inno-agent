@@ -2,6 +2,7 @@ import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
 import { getAgentExecutor } from "../agent/executor.js";
+import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
 import {
 	appendAssistantNotification,
 	getCurrentSessionChannelHint,
@@ -41,6 +42,8 @@ export interface JobExecutionOptions {
 	occurrenceId?: string;
 	/** Scheduled instant used to derive a daily plan slot. */
 	scheduledAt?: string;
+	/** Set when the caller already reserved the session via `streamRegistry.acquireSessionRun()`. */
+	externalSessionRun?: boolean;
 }
 
 /**
@@ -150,9 +153,15 @@ export async function executeJob(
 			: isCheckInReminder
 				? formatCheckInReminderOutput(job.prompt)
 			: options?.sessionPath
-				? options.onEvent
-					? await getAgentExecutor().runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
-					: await getAgentExecutor().runPromptInSession(options.sessionPath, job.prompt)
+				? await getTurnOrchestrator().runManagedTurn({
+					source: "scheduler",
+					sessionPath: options.sessionPath,
+					prompt: job.prompt,
+					workspaceId: job.workspaceId ?? undefined,
+					onPiEvent: options.onEvent,
+					externalSessionRun: options.externalSessionRun === true,
+					externalLifecycle: streamLifecycle,
+				})
 				: await runPromptSerialized(job.prompt);
 		if (isReminderJob) {
 			if (options?.sessionPath) await getAgentExecutor().appendAssistantNotificationInSession(options.sessionPath, output);

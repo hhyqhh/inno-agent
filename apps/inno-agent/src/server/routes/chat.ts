@@ -2,6 +2,7 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentExecutor } from "../../agent/executor.js";
+import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
 import {
 	getCurrentSessionId,
 	getLoadedSkills,
@@ -19,7 +20,6 @@ import {
 	type SessionStreamState,
 	type StreamPersistence,
 } from "../../chat/stream-registry.js";
-import { piEventToSseEvent } from "../../chat/pi-sse-mapper.js";
 import { createWorkspaceChangeMonitor } from "../../chat/workspace-change-monitor.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
@@ -502,12 +502,12 @@ export async function handleChatRoutes(
 
 	const chatSteerMatch = matchRoute("POST", method, url, "/api/chat/:sessionId/:turnId/steer");
 	if (chatSteerMatch) {
-		const state = streamRegistry.getByTurn(chatSteerMatch.turnId);
-		if (!state || state.sessionId !== chatSteerMatch.sessionId) {
+		const existing = streamRegistry.getByTurn(chatSteerMatch.turnId);
+		if (!existing || existing.sessionId !== chatSteerMatch.sessionId) {
 			json(res, 404, { error: "Chat turn not found" });
 			return true;
 		}
-		if (state.status !== "running") {
+		if (existing.status !== "running") {
 			json(res, 409, { error: "Chat turn is not actively running" });
 			return true;
 		}
@@ -527,42 +527,40 @@ export async function handleChatRoutes(
 		const imageArgs = images.length > 0
 			? images.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
 			: undefined;
-		const steered = await getAgentExecutor().steerPromptForTurnToken(state.turnId, prompt, imageArgs);
-		if (!steered) {
+		const steerResult = await getTurnOrchestrator().steerTurn(
+			chatSteerMatch.sessionId,
+			chatSteerMatch.turnId,
+			prompt,
+			imageArgs,
+		);
+		if (steerResult.kind === "not_found") {
+			json(res, 404, { error: "Chat turn not found" });
+			return true;
+		}
+		if (steerResult.kind === "not_running") {
+			json(res, 409, { error: "Chat turn is not actively running" });
+			return true;
+		}
+		if (steerResult.kind === "executor_rejected") {
 			json(res, 409, { error: "Turn is no longer active in executor" });
 			return true;
 		}
-		streamRegistry.publishStreamEvent(state, {
-			type: "turn_steered",
-			prompt,
-			imageCount: images.length,
-		});
 		json(res, 200, { ok: true, steered: true });
 		return true;
 	}
 
 	const chatAbortMatch = matchRoute("POST", method, url, "/api/chat/:sessionId/:turnId/abort");
 	if (chatAbortMatch) {
-		const state = streamRegistry.getByTurn(chatAbortMatch.turnId);
-		if (!state || state.sessionId !== chatAbortMatch.sessionId) {
+		const abortResult = await getTurnOrchestrator().abortTurn(chatAbortMatch.sessionId, chatAbortMatch.turnId);
+		if (abortResult.kind === "not_found") {
 			json(res, 404, { error: "Chat turn not found" });
 			return true;
 		}
-		if (state.status !== "queued" && state.status !== "running") {
-			json(res, 200, { status: state.status, cancelRequested: state.cancelRequested });
+		if (abortResult.kind === "already_terminal") {
+			json(res, 200, { status: abortResult.state.status, cancelRequested: abortResult.state.cancelRequested });
 			return true;
 		}
-		streamRegistry.requestCancel(state);
-		// Resolve a parked ask_user_question before aborting: session.abort()
-		// alone cannot wake the agent loop while it awaits the question
-		// promise, so the turn (and its queue slot) would stay stuck until
-		// the 30-minute question timeout. unbindTurn is idempotent — the
-		// onFinish unbind becomes a no-op once the binding is cleared here.
-		questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
-		// Same for a parked permission ask — it blocks the agent loop identically.
-		permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
-		if (state.status === "running") await getAgentExecutor().abortPromptForTurnToken(state.turnId);
-		json(res, 202, { status: state.status, cancelRequested: true });
+		json(res, 202, { status: abortResult.state.status, cancelRequested: true });
 		return true;
 	}
 
@@ -717,9 +715,10 @@ export async function handleChatRoutes(
 			sessionRevision,
 			sessionRevisionAsync,
 		}, targetSessionPath);
+		const orchestrator = getTurnOrchestrator();
 		let state: SessionStreamState;
 		try {
-			state = streamRegistry.createTurn({
+			state = orchestrator.prepareTurn({
 				sessionId: requestedSessionId,
 				clientRequestId,
 				workspaceId: streamWorkspaceId,
@@ -733,9 +732,12 @@ export async function handleChatRoutes(
 				baselineMessageCount: baseline.messageCount,
 				baselineSessionRevision: baseline.revision,
 			});
-		} catch {
-			json(res, 409, { error: "Session already has an active chat turn" });
-			return true;
+		} catch (err) {
+			if (err instanceof TurnConflictError) {
+				json(res, 409, { error: "Session already has an active chat turn" });
+				return true;
+			}
+			throw err;
 		}
 		if (typeof body.restoredQuestionId === "string") {
 			try {
@@ -752,7 +754,7 @@ export async function handleChatRoutes(
 				// Release the reserved stream slot if the cancellation wins the
 				// metadata transaction or the pending record cannot be cleared.
 				const message = error instanceof HttpError ? error.message : "Could not update the restored questionnaire";
-				streamRegistry.finishTurn(state, "aborted", { type: "aborted", message }, { persisted: false });
+				orchestrator.abortPreparedTurn(state, message);
 				if (!(error instanceof HttpError)) logger.warn("Failed to accept restored questionnaire");
 				json(res, error instanceof HttpError ? error.statusCode : 500, { error: message });
 				return true;
@@ -775,11 +777,10 @@ export async function handleChatRoutes(
 				attachments: streamAttachments,
 			});
 		}
-		streamRegistry.publishStreamEvent(state, {
-			type: "stream_state",
-			status: "queued",
-			...(isBlockedByOtherSession && blocker && !blocker.questionPending ? { blocking: blocker } : {}),
-		});
+		orchestrator.announceQueued(
+			state,
+			isBlockedByOtherSession && blocker && !blocker.questionPending ? { blocking: blocker } : undefined,
+		);
 
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
@@ -830,280 +831,148 @@ export async function handleChatRoutes(
 			} catch (err) {
 				logger.warn({ err }, "failed to close workspace change monitor");
 			}
+			workspaceChangeMonitor = null;
 		};
 
-		// Track whether the model API surfaced an error this turn. The PI SDK
-		// does NOT throw on model API errors (e.g. HTTP 413 from an over-long
-		// context) — it converts them into a terminal assistant message with
-		// stopReason "error" + errorMessage, delivered via message_end. If we
-		// don't forward that, runPromptStreaming resolves with empty text and
-		// the UI shows nothing. So we detect it here and emit an error event.
-		let promptStartTime = 0;
-		const onEvent = (event: import("@earendil-works/pi-coding-agent").AgentSessionEvent) => {
-			// Logging regardless of aborted state
-			switch (event.type) {
-				case "message_update": {
-					const ev = event.assistantMessageEvent;
-					if (ev.type === "error") {
-						const errorMsg = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
-						logger.error({ errorMessage: errorMsg, stopReason: ev.error.stopReason, elapsedMs: Date.now() - promptStartTime }, "LLM API stream error event");
-					}
-					break;
-				}
-				case "message_end": {
-					const msg = event.message;
-					if (
-						msg && typeof msg === "object" && "stopReason" in msg &&
-						(msg as { stopReason?: string }).stopReason === "error"
-					) {
-						const detail = (msg as { errorMessage?: string }).errorMessage;
-						const errorMsg = detail || "The model request failed.";
-						logger.error({ stopReason: "error", errorMessage: errorMsg, message: msg, elapsedMs: Date.now() - promptStartTime }, "Model request failed (message_end stopReason=error)");
-					}
-					break;
-				}
-				case "tool_execution_start":
-					workspaceChangeMonitor?.noteToolStart?.();
-					logger.info(
-						{ toolName: event.toolName, toolCallId: event.toolCallId },
-						"tool call started: %s", event.toolName,
-					);
-					break;
-				case "tool_execution_update":
-					// Partial tool output is forwarded to the stream registry below.
-					// Do not report these normal progress events as unhandled.
-					break;
-				case "tool_execution_end":
-					workspaceChangeMonitor?.noteToolEnd(event.toolCallId, event.toolName);
-					if (event.isError) {
-						const errText = Array.isArray(event.result?.content)
-							? event.result.content.map((c: { text?: string }) => c.text ?? "").join(" ").slice(0, 500)
-							: String(event.result?.content ?? "").slice(0, 500);
-						logger.warn(
-							{ toolName: event.toolName, toolCallId: event.toolCallId, result: event.result },
-							"tool call failed: %s — %s",
-							event.toolName,
-							errText || "(no error text)",
-						);
-					} else {
-						logger.info(
-							{ toolName: event.toolName, toolCallId: event.toolCallId },
-							"tool call completed: %s", event.toolName,
-						);
-					}
-					break;
-				case "auto_retry_start":
-					logger.warn({ attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs, errorMessage: event.errorMessage, elapsedMs: Date.now() - promptStartTime }, "LLM API call failed, auto-retrying...");
-					break;
-				case "auto_retry_end":
-					if (!event.success) {
-						logger.error({ finalError: event.finalError, elapsedMs: Date.now() - promptStartTime }, "LLM API auto-retry failed");
-					}
-					break;
-				default:
-					logger.info({ eventType: (event as { type?: string }).type }, "unhandled SSE event type: %s", (event as { type?: string }).type);
-					break;
-			}
-
-			// Convert to an SSE event and publish to broadcaster + live client.
-			const sseEvent = piEventToSseEvent(event);
-			if (sseEvent) {
-				const piEventType = event.type === "message_update" && event.assistantMessageEvent?.type
-					? event.assistantMessageEvent.type
-					: event.type;
-				const normalizedEvent = sseEvent as { type: string; [key: string]: unknown };
-				streamRegistry.publishStreamEvent(state, { ...normalizedEvent, piEventType });
-			}
-		};
-
-		promptStartTime = Date.now();
 		try {
-			const executor = getAgentExecutor();
-			const concurrentTurn = executor.mode === "worker-pool";
-			const runTurnFn = manualCompaction
-				? executor.runManualCompactionInSession.bind(executor)
-				: executor.runPromptStreamingInSession.bind(executor);
-			await runTurnFn(targetSessionPath, prompt, onEvent, imageArgs, {
-				token: state.turnId,
-				shouldStart: () => !state.cancelRequested,
-				isCancellationRequested: () => state.cancelRequested,
-				onStart: async () => {
-					// Refresh the baseline once this turn actually acquires the session slot,
-					// so messages written while queued (e.g. channel/scheduler/non-streaming)
-					// do not skew persistence checks or trace attribution.
-					try {
-						const freshBaseline = await readSessionBaselineAsync({
-							parseSessionFile,
-							parseSessionSummaryAsync,
-							sessionRevision,
-							sessionRevisionAsync,
-						}, targetSessionPath);
-						state.baselineMessageCount = freshBaseline.messageCount;
-						state.baselineSessionRevision = freshBaseline.revision;
-					} catch (err) {
-						logger.warn({ err, sessionId: state.sessionId, turnId: state.turnId }, "failed to refresh session baseline on turn start");
-					}
-					streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "running" });
-					const traceSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
-					streamRegistry.publishStreamEvent(state, {
-						type: "skill_loaded",
-						count: traceSkills.length,
-						skills: traceSkills,
-					});
-					const skillEvent = explicitSkillEvent(prompt, traceSkills);
-					if (skillEvent) streamRegistry.publishStreamEvent(state, skillEvent as { type: string });
-					questionBridge.bindTurn({
-						sessionId: state.sessionId,
-						turnId: state.turnId,
-						emit: (event) => streamRegistry.publishStreamEvent(state, event),
-						timeoutMs: 30 * 60_000,
-					}, { concurrent: concurrentTurn });
-					permissionBridge.bindTurn({
-						sessionId: state.sessionId,
-						turnId: state.turnId,
-						emit: (event) => streamRegistry.publishStreamEvent(state, event),
-						timeoutMs: 30 * 60_000,
-					}, { concurrent: concurrentTurn });
-					workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
-						const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
-						if ((event as { truncated?: unknown }).truncated === true) {
-							markWorkspaceTrackingIncomplete(dataDir, state.sessionId);
+			await orchestrator.executeTrackedTurn<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>(state, {
+				source: "web",
+				sessionPath: targetSessionPath,
+				prompt,
+				images: imageArgs,
+				cwdOverride: streamWorkspaceRoot,
+				imageFallbackPrompt,
+				attachmentContext: attachmentContext || undefined,
+				manualCompaction,
+				interactiveUi: true,
+				rethrowOnError: false,
+				rescueInterruptedTurn: true,
+				hooks: {
+					onPiEvent: (event) => {
+						if (event.type === "tool_execution_start") {
+							workspaceChangeMonitor?.noteToolStart?.();
+						} else if (event.type === "tool_execution_end") {
+							workspaceChangeMonitor?.noteToolEnd(event.toolCallId, event.toolName);
 						}
-						const paths = (changeEvent.changes ?? [])
-							.map((change) => typeof change.path === "string" ? change.path : "")
-							.filter(Boolean);
-						if (paths.length > 0) {
-							recordWorkspaceFileAccess(dataDir, {
-								sessionId: state.sessionId,
-								workspaceId: state.workspaceId,
-								workspaceRoot: state.workspaceRoot,
-								paths,
-								access: "write",
-							});
-						}
-						streamRegistry.publishStreamEvent(state, { ...event as { type: string }, workspaceId: state.workspaceId });
-					});
-				},
-				onFinish: async (outcome) => {
-					if (!manualCompaction && outcome.type === "aborted" && outcome.reason === "cancelled_before_start") {
-						executor.persistCancelledQueuedTurn(prompt, state.sessionId, imageArgs);
-					} else if (!manualCompaction && outcome.type !== "completed") {
-						executor.persistPendingUserTurn(state.sessionId);
-					}
-					// Parse the session file once and reuse the parsed messages for both
-					// persistence confirmation and trace sidecar attribution.
-					const needsParseAfterTurn = !manualCompaction || outcome.type === "completed";
-					const [parsedAfterTurn, revisionAfterTurn] = await Promise.all([
-						needsParseAfterTurn ? resolveParsedSession(targetSessionPath) : Promise.resolve(null),
-						resolveSessionRevision(targetSessionPath),
-					]);
-					const persistence = manualCompaction && outcome.type === "completed"
-						? evaluateCompactionPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome.fullText)
-						: manualCompaction
-							? { persisted: false, finalSessionRevision: revisionAfterTurn }
-							: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, state, outcome);
-					questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
-					permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: outcome.type });
-					closeWorkspaceChangeMonitor();
-					workspaceChangeMonitor = null;
-					recordCurrentSessionChannel("web", state.sessionId, { setOriginIfEmpty: true });
-					if (outcome.type === "completed" && persistence.persisted) {
-						streamRegistry.finishTurn(state, "completed", { type: "done", fullText: outcome.fullText }, persistence);
-						if (!manualCompaction) maybeAutoGenerateTopic(state.sessionId);
-					} else if (outcome.type === "completed") {
-						streamRegistry.finishTurn(state, "error", { type: "error", message: "Final chat history could not be confirmed.", code: "persistence_confirmation_failed" }, persistence);
-					} else if (outcome.type === "aborted") {
-						const message = outcome.reason === "cancelled"
-							? "Stopped by user"
-							: `Prompt aborted: ${outcome.reason}`;
-						streamRegistry.finishTurn(state, "aborted", { type: "aborted", message }, persistence);
-					} else {
-						const message = outcome.error instanceof Error ? outcome.error.message : "Unknown error";
-						if (state.status === "queued") {
-							streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: `Prompt failed before start: ${message}` }, persistence);
-						} else {
-							streamRegistry.finishTurn(state, "error", { type: "error", message }, persistence);
-						}
-					}
-					// Record the trace after the terminal event is published so historical
-					// messages can distinguish a normal completion from an abort or error.
-					if (persistence.persisted && state.history.length > 0) {
+					},
+					onBeforeRunning: async (runningState) => {
+						// Refresh the baseline once this turn actually acquires the session slot,
+						// so messages written while queued (e.g. channel/scheduler/non-streaming)
+						// do not skew persistence checks or trace attribution.
 						try {
-							const persistedMessages = parsedAfterTurn?.messages ?? [];
-							const assistantIndex = manualCompaction
-								? persistedMessages.length - 1
-								: resolveTurnAssistantIndex(persistedMessages, state.baselineMessageCount);
-							const assistantMessage = persistedMessages[assistantIndex];
-							const traceHistory = outcome.type === "completed"
-								&& !state.history.some((env) => env.event?.type === "done")
-								? [
-									...state.history,
-									{
-										eventId: state.lastEventId + 1,
-										sessionId: state.sessionId,
-										turnId: state.turnId,
-										clientRequestId: state.clientRequestId,
-										traceId: state.turnId,
-										occurredAt: state.finishedAt ?? new Date().toISOString(),
-										event: { type: "done", fullText: outcome.fullText ?? "" },
-									},
-								]
-								: state.history;
-							recordSessionTrace(dataDir, state.sessionId, {
-								assistantIndex,
-								turnBaselineIndex: state.baselineMessageCount,
-								assistantMessageId: assistantMessage?.role === "assistant" ? assistantMessage.entryId : undefined,
-								startedAt: state.startedAt,
-								finishedAt: state.finishedAt ?? new Date().toISOString(),
-								workspaceId: state.workspaceId,
-								events: traceHistory,
-							});
+							const freshBaseline = await readSessionBaselineAsync({
+								parseSessionFile,
+								parseSessionSummaryAsync,
+								sessionRevision,
+								sessionRevisionAsync,
+							}, targetSessionPath);
+							runningState.baselineMessageCount = freshBaseline.messageCount;
+							runningState.baselineSessionRevision = freshBaseline.revision;
 						} catch (err) {
-							// Trace is observability metadata. Never turn a successful PI
-							// response into a failed chat turn because the sidecar is unwritable.
-							logger.warn({ err, sessionId: state.sessionId, turnId: state.turnId }, "chat trace sidecar write failed");
+							logger.warn({ err, sessionId: runningState.sessionId, turnId: runningState.turnId }, "failed to refresh session baseline on turn start");
 						}
-					}
-				},
-				onFinalizeFailure: async (outcome, error) => {
-					try {
-						logger.error({ error, outcome: outcome.type, sessionId: state.sessionId, turnId: state.turnId }, "chat turn finalization failed");
-					} catch {
-						// Observability must not block the forced terminal path.
-					}
-					try {
-						questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
-					} catch {
-						// Continue to the unique terminal event even if question cleanup fails.
-					}
-					try {
-						permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "finalization_failed" });
-					} catch {
-						// Continue to the unique terminal event even if permission cleanup fails.
-					}
-					try {
+					},
+					onRunningStarted: async (runningState) => {
+						const traceSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
+						streamRegistry.publishStreamEvent(runningState, {
+							type: "skill_loaded",
+							count: traceSkills.length,
+							skills: traceSkills,
+						});
+						const skillEvent = explicitSkillEvent(prompt, traceSkills);
+						if (skillEvent) streamRegistry.publishStreamEvent(runningState, skillEvent as { type: string });
+						workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
+							const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
+							if ((event as { truncated?: unknown }).truncated === true) {
+								markWorkspaceTrackingIncomplete(dataDir, runningState.sessionId);
+							}
+							const paths = (changeEvent.changes ?? [])
+								.map((change) => typeof change.path === "string" ? change.path : "")
+								.filter(Boolean);
+							if (paths.length > 0) {
+								recordWorkspaceFileAccess(dataDir, {
+									sessionId: runningState.sessionId,
+									workspaceId: runningState.workspaceId,
+									workspaceRoot: runningState.workspaceRoot,
+									paths,
+									access: "write",
+								});
+							}
+							streamRegistry.publishStreamEvent(runningState, { ...event as { type: string }, workspaceId: runningState.workspaceId });
+						});
+					},
+					confirmPersistence: async (finishingState, outcome) => {
+						// Parse the session file once and reuse the parsed messages for both
+						// persistence confirmation and trace sidecar attribution.
+						const needsParseAfterTurn = !manualCompaction || outcome.type === "completed";
+						const [parsedAfterTurn, revisionAfterTurn] = await Promise.all([
+							needsParseAfterTurn ? resolveParsedSession(targetSessionPath) : Promise.resolve(null),
+							resolveSessionRevision(targetSessionPath),
+						]);
+						const persistence = manualCompaction && outcome.type === "completed"
+							? evaluateCompactionPersistence(parsedAfterTurn, revisionAfterTurn, finishingState, outcome.fullText)
+							: manualCompaction
+								? { persisted: false, finalSessionRevision: revisionAfterTurn }
+								: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, finishingState, outcome);
+						return { persistence, metadata: parsedAfterTurn };
+					},
+					onBeforeTerminalEvent: (finishingState) => {
 						closeWorkspaceChangeMonitor();
-					} catch {
-						// Continue to the unique terminal event even if monitor cleanup fails.
-					}
-					workspaceChangeMonitor = null;
-					if (!state.terminalEventPublished) {
-						const message = error instanceof Error ? error.message : "Finalization failed";
-						if (state.status === "queued") {
-							streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: `Prompt failed before start: ${message}` }, { persisted: false });
-						} else {
-							streamRegistry.finishTurn(state, "error", { type: "error", message, code: "finalization_failed" }, { persisted: false });
+						recordCurrentSessionChannel("web", finishingState.sessionId, { setOriginIfEmpty: true });
+					},
+					onAfterTerminalEvent: (finishingState, outcome, persistence, parsedAfterTurn) => {
+						if (outcome.type === "completed" && persistence.persisted && !manualCompaction) {
+							maybeAutoGenerateTopic(finishingState.sessionId);
 						}
-					}
+						// Record the trace after the terminal event is published so historical
+						// messages can distinguish a normal completion from an abort or error.
+						if (persistence.persisted && finishingState.history.length > 0) {
+							try {
+								const persistedMessages = parsedAfterTurn?.messages ?? [];
+								const assistantIndex = manualCompaction
+									? persistedMessages.length - 1
+									: resolveTurnAssistantIndex(persistedMessages, finishingState.baselineMessageCount);
+								const assistantMessage = persistedMessages[assistantIndex];
+								const traceHistory = outcome.type === "completed"
+									&& !finishingState.history.some((env) => env.event?.type === "done")
+									? [
+										...finishingState.history,
+										{
+											eventId: finishingState.lastEventId + 1,
+											sessionId: finishingState.sessionId,
+											turnId: finishingState.turnId,
+											clientRequestId: finishingState.clientRequestId,
+											traceId: finishingState.turnId,
+											occurredAt: finishingState.finishedAt ?? new Date().toISOString(),
+											event: { type: "done", fullText: outcome.fullText ?? "" },
+										},
+									]
+									: finishingState.history;
+								recordSessionTrace(dataDir, finishingState.sessionId, {
+									assistantIndex,
+									turnBaselineIndex: finishingState.baselineMessageCount,
+									assistantMessageId: assistantMessage?.role === "assistant" ? assistantMessage.entryId : undefined,
+									startedAt: finishingState.startedAt,
+									finishedAt: finishingState.finishedAt ?? new Date().toISOString(),
+									workspaceId: finishingState.workspaceId,
+									events: traceHistory,
+								});
+							} catch (err) {
+								// Trace is observability metadata. Never turn a successful PI
+								// response into a failed chat turn because the sidecar is unwritable.
+								logger.warn({ err, sessionId: finishingState.sessionId, turnId: finishingState.turnId }, "chat trace sidecar write failed");
+							}
+						}
+					},
+					onFinalizeFailureCleanup: () => {
+						closeWorkspaceChangeMonitor();
+					},
 				},
-			}, streamWorkspaceRoot, imageFallbackPrompt, attachmentContext || undefined);
-		} catch (err) {
-			logger.error({ err, sessionId: state.sessionId, turnId: state.turnId }, "SSE chat turn failed");
+			});
 		} finally {
 			clearInterval(heartbeatInterval);
 			closeWorkspaceChangeMonitor();
 			unsubscribeResponse();
-			streamRegistry.cleanupExpiredTurns();
 		}
 		finishResponse();
 		return true;

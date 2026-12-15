@@ -188,6 +188,23 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(duringDrag).toContain("pointer-events: none");
 	});
 
+	it("fades the chat smoothly beneath the sliding fullscreen preview instead of snapping clip-path", async () => {
+		const css = await readAppCss();
+		const baseChat = css.match(/^\.inno-desktop-chat-content\s*\{([^}]*)\}/m)?.[1] ?? "";
+		const fullChat = css.match(/^\.app-layout--workspace-full \.inno-desktop-chat-content\s*\{([^}]*)\}/m)?.[1] ?? "";
+		const activeChat = css.match(/^\.app-layout--workspace-full \.inno-desktop-workbench\.is-conversation-active > \.inno-desktop-chat-content\s*\{([^}]*)\}/m)?.[1] ?? "";
+
+		expect(baseChat).toContain("opacity: 1");
+		expect(baseChat).toContain("opacity var(--inno-dur-modal) ease-out");
+		expect(baseChat).not.toMatch(/\bclip-path\s+\d/);
+		expect(fullChat).toContain("opacity: 0");
+		expect(fullChat).toContain("visibility: hidden");
+		expect(fullChat).toContain("transition-delay: 0s, 0s, var(--inno-dur-modal)");
+		expect(fullChat).not.toContain("clip-path:");
+		expect(activeChat).toContain("opacity: 1");
+		expect(activeChat).toContain("visibility: visible");
+	});
+
 	it("keeps the document visible until its owner has slid closed", async () => {
 		const css = await readAppCss();
 		const content = css.match(/\.workspace-panel > \.inno-ui-tab-panel\s*\{([^}]*)\}/)?.[1] ?? "";

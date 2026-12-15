@@ -799,38 +799,42 @@ inno-app-shell {
 	min-height: 0;
 	overflow: hidden;
 	clip-path: none;
+	opacity: 1;
 	visibility: visible;
 	/* Its width follows the chat shell's collapsing grid track, which uses the
 	   sidebar grid's curve; interpolating on the modal curve let the two copies
 	   of the same edge drift apart mid-toggle. */
 	transition:
 		width var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1),
-		clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1),
+		opacity var(--inno-dur-modal) ease-out,
 		visibility 0s;
 }
 
 /* Keep the chat content free of a full-viewport clip-path RenderSurface in
-   collapsed and split modes; only .app-layout--workspace-full clips it. */
+   collapsed and split modes; fullscreen also relies on the opaque preview
+   panel sliding over it rather than clip-path. */
 .app-layout--desktop.app-layout--workspace-collapsed .inno-desktop-chat-content,
 :is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-full) .inno-desktop-chat-content {
 	clip-path: none;
 }
 
-/* Match the sidebar's fixed-content exit: clip, rather than shrink, the chat.
+/* Let the opaque preview panel slide across the fixed-width chat while gently
+   fading it out, then hide it once covered. Avoid clip-path: none -> inset(...)
+   because CSS treats that pair as discrete and blanks the chat on frame 0.
    Keep it mounted so returning from fullscreen preserves drafts and scroll. */
 .app-layout--workspace-full .inno-desktop-chat-content {
-	clip-path: inset(0 100% 0 0);
+	opacity: 0;
 	visibility: hidden;
 	pointer-events: none;
 	transition-delay: 0s, 0s, var(--inno-dur-modal);
 }
 
 .app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .inno-desktop-chat-content {
-	clip-path: inset(0 0 0 0);
+	opacity: 1;
 	visibility: visible;
 	pointer-events: auto;
 	/* Selecting a tab gives chat its final width before revealing it. */
-	transition: opacity var(--inno-dur-fast) ease;
+	transition: opacity var(--inno-dur-fast) ease, visibility 0s;
 }
 
 .app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .workspace-panel--merged {

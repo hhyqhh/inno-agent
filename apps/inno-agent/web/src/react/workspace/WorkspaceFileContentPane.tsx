@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
@@ -61,11 +61,11 @@ export const FileContentPane = memo(function FileContentPane({
 	}));
 
 	const canEdit = state.file != null && isEditable(state.file.kind);
+	// Leading slot ownership is managed by useWorkspaceFileBarLeading's mount/unmount
+	// effect. Do not clear it in a parent effect keyed on activePreviewPath: React runs
+	// child effects before parent effects, which would wipe a synchronously remounted
+	// DocxPreview/PptxPreview mode menu when returning from the start page or another tab.
 	const [previewLeading, setPreviewLeading] = useState<WorkspaceFileBarLeadingEntry>(null);
-
-	useEffect(() => {
-		setPreviewLeading(null);
-	}, [state.activePreviewPath]);
 
 	const handleSaveTextFile = useCallback(async () => {
 		const fileName = state.file?.name;

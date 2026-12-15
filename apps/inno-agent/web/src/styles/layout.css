@@ -1821,6 +1821,10 @@ inno-app-shell {
 
 .inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger {
 	position: relative;
+	/* Never let a single long-titled tab exceed the visible strip width in a
+	   narrow pane; otherwise inline:"center" scrollIntoView clips both the
+	   leading icon and the trailing close button behind the scroll fades. */
+	max-width: 100%;
 	height: 26px;
 	min-height: 26px;
 	margin: 0;
@@ -1857,6 +1861,7 @@ inno-app-shell {
 }
 
 .inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__label {
+	flex: 0 1 auto;
 	min-width: 0;
 	overflow: hidden;
 }

@@ -2,14 +2,78 @@ import { appStore } from "./app-store.js";
 import { btwStore, resolveBtwSessionId } from "./btw-store.js";
 import { sessionsStore } from "./sessions-store.js";
 import { terminalStore } from "./terminal-store.js";
-import { workspaceStore } from "./workspace-store.js";
+import {
+	btwTabIdFromKey,
+	btwTabKey,
+	isBtwTabKey,
+	isTerminalTabKey,
+	previewTabKey,
+	terminalTabIdFromKey,
+	terminalTabKey,
+	workspaceStore,
+} from "./workspace-store.js";
 
 function getWorkspaceSurfaceAvailability(sessionId: string | null = sessionsStore.currentSessionId) {
 	const hasFiles = workspaceStore.previewTabs.length > 0 || Boolean(workspaceStore.streamingPreview);
 	const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
 	const hasBtw = btwStore.docked && btwStore.dockedTabsFor(btwSessionId).length > 0;
 	const hasTerminal = terminalStore.dockedTabs.length > 0;
-	return { hasFiles, hasBtw, hasTerminal };
+	return { hasFiles, hasBtw, hasTerminal, btwSessionId };
+}
+
+/**
+ * Reconcile and return the unified browser-style tab order across files/start
+ * pages, docked btw tabs, and docked terminal tabs. Newly opened/docked tabs
+ * are appended to the right regardless of type.
+ */
+export function getOrderedWorkspaceTabKeys(sessionId: string | null = sessionsStore.currentSessionId): string[] {
+	const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+	const liveKeys: string[] = [
+		...workspaceStore.previewTabs.map((tab) => previewTabKey(tab)),
+		...(btwStore.docked ? btwStore.dockedTabsFor(btwSessionId).map((tab) => btwTabKey(tab.id)) : []),
+		...terminalStore.dockedTabs.map((tab) => terminalTabKey(tab.id)),
+	];
+	return workspaceStore.syncTabOrder(liveKeys);
+}
+
+// Keep tabOrder synchronized immediately when any participating store mutates
+// so cross-store creation sequences preserve exact creation order even before
+// React re-renders.
+const syncOrderFromCurrentSession = () => {
+	getOrderedWorkspaceTabKeys(sessionsStore.currentSessionId);
+};
+workspaceStore.on("change", syncOrderFromCurrentSession);
+btwStore.on("change", syncOrderFromCurrentSession);
+terminalStore.on("change", syncOrderFromCurrentSession);
+sessionsStore.on("change", syncOrderFromCurrentSession);
+
+/** Pick the visual neighbor (right first, else left) for a closing tab key. */
+export function pickNeighborWorkspaceTabKey(orderedKeys: readonly string[], closingKey: string): string | null {
+	const index = orderedKeys.indexOf(closingKey);
+	if (index < 0) return null;
+	return orderedKeys[index + 1] ?? orderedKeys[index - 1] ?? null;
+}
+
+/** Activate a closable workspace tab by its unified key if it is currently open. */
+export function activateWorkspaceTabKey(key: string, sessionId: string | null = sessionsStore.currentSessionId): boolean {
+	if (isBtwTabKey(key)) {
+		const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+		const tabId = btwTabIdFromKey(key);
+		if (!btwStore.docked || !btwStore.dockedTabsFor(btwSessionId).some((tab) => tab.id === tabId)) return false;
+		btwStore.selectTab(btwSessionId, tabId);
+		workspaceStore.setActiveSurface("btw");
+		return true;
+	}
+	if (isTerminalTabKey(key)) {
+		const tabId = terminalTabIdFromKey(key);
+		if (!terminalStore.dockedTabs.some((tab) => tab.id === tabId)) return false;
+		terminalStore.selectTab(tabId);
+		workspaceStore.setActiveSurface("terminal");
+		return true;
+	}
+	if (!workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === key)) return false;
+	workspaceStore.activatePreview(key);
+	return true;
 }
 
 /** Whether the right workspace currently holds any open file, stream, btw, or terminal tab. */
@@ -41,10 +105,18 @@ export function ensureWorkspaceOpenSurface(sessionId: string | null = sessionsSt
 
 /**
  * Reconcile the right workspace after any tab (file, start page, stream, docked
- * btw, or docked terminal) is closed or undocked. Falls back to another open
- * surface when one exists, or collapses the workspace once the last tab leaves.
+ * btw, or docked terminal) is closed or undocked. Prefers the visual neighbor
+ * when supplied, otherwise falls back to another open surface or collapses once
+ * the last tab leaves.
  */
-export function reconcileWorkspaceAfterTabRemoved(sessionId: string | null = sessionsStore.currentSessionId): void {
+export function reconcileWorkspaceAfterTabRemoved(
+	sessionId: string | null = sessionsStore.currentSessionId,
+	preferredNextKey?: string | null,
+): void {
+	getOrderedWorkspaceTabKeys(sessionId);
+	if (preferredNextKey && activateWorkspaceTabKey(preferredNextKey, sessionId)) {
+		return;
+	}
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
 	const current = workspaceStore.activeSurface;
 	if (current === "btw" && hasBtw) return;

@@ -6,9 +6,12 @@ import { terminalStore } from "./terminal-store.js";
 import { isStartTab, workspaceStore } from "./workspace-store.js";
 import {
 	ensureWorkspaceOpenSurface,
+	getOrderedWorkspaceTabKeys,
 	hasWorkspaceContent,
+	pickNeighborWorkspaceTabKey,
 	reconcileWorkspaceAfterTabRemoved,
 } from "./workspace-surface.js";
+import { btwTabKey, previewTabKey, terminalTabKey } from "./workspace-store.js";
 
 describe("workspace-surface", () => {
 	const clearBtw = (sessionId: string) => {
@@ -92,5 +95,43 @@ describe("workspace-surface", () => {
 		reconcileWorkspaceAfterTabRemoved("s1");
 		expect(appStore.workspaceMode).toBe("half");
 		expect(workspaceStore.activeSurface).toBe("terminal");
+	});
+
+	it("appends newly opened start, terminal, btw, and file tabs in creation order", () => {
+		workspaceStore.newStartPage();
+		const firstStart = previewTabKey(workspaceStore.previewTabs[0]);
+		const termId = terminalStore.createTab("docked")!;
+		workspaceStore.newStartPage();
+		const secondStart = previewTabKey(workspaceStore.previewTabs[1]);
+		const btwId = btwStore.createTab("s1")!;
+		btwStore.setDocked(true, "s1");
+
+		const order = getOrderedWorkspaceTabKeys("s1");
+		expect(order).toEqual([
+			firstStart,
+			terminalTabKey(termId),
+			secondStart,
+			btwTabKey(btwId),
+		]);
+		expect(pickNeighborWorkspaceTabKey(order, terminalTabKey(termId))).toBe(secondStart);
+		expect(pickNeighborWorkspaceTabKey(order, btwTabKey(btwId))).toBe(secondStart);
+	});
+
+	it("prefers the visual neighbor across surfaces when reconciling after tab close", () => {
+		workspaceStore.newStartPage();
+		const firstStart = previewTabKey(workspaceStore.previewTabs[0]);
+		const termId = terminalStore.createTab("docked")!;
+		workspaceStore.newStartPage();
+		const secondStart = previewTabKey(workspaceStore.previewTabs[1]);
+
+		const orderBefore = getOrderedWorkspaceTabKeys("s1");
+		const neighbor = pickNeighborWorkspaceTabKey(orderBefore, firstStart);
+		expect(neighbor).toBe(terminalTabKey(termId));
+
+		workspaceStore.closePreview(firstStart);
+		reconcileWorkspaceAfterTabRemoved("s1", neighbor);
+		expect(workspaceStore.activeSurface).toBe("terminal");
+		expect(terminalStore.activeDockedTab?.id).toBe(termId);
+		expect(getOrderedWorkspaceTabKeys("s1")).toEqual([terminalTabKey(termId), secondStart]);
 	});
 });

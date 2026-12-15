@@ -84,6 +84,8 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(divider).not.toMatch(/transition: (left|right)/);
 		expect(strip).toContain("flex: 0 1 auto");
 		expect(strip).toContain("overflow-x: auto");
+		const trigger = appCss.match(/\.inno-workspace-tabs-strip\.inno-ui-tabs--browser \.inno-ui-tabs__trigger\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(trigger).toContain("max-width: 100%");
 	});
 
 	it("tracks the split edge at pointer rate during a live drag", async () => {

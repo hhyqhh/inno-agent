@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceStore, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
+import { btwStore } from "../stores/btw-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { terminalStore } from "../stores/terminal-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
@@ -27,10 +29,13 @@ describe("Workspace preview tab activation", () => {
 		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		cleanup();
 		workspaceStore.previewTabs = [];
 		workspaceStore.activePreviewPath = null;
+		await terminalStore.disconnect();
+		for (const tab of [...btwStore.tabsFor("global")]) btwStore.closeTab("global", tab.id);
+		btwStore.setDocked(false, "global");
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -102,6 +107,34 @@ describe("Workspace preview tab activation", () => {
 		expect(workspaceStore.previewTabs[0].editBuffer).toBe("unsaved draft");
 		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+	});
+	it("mints a fresh start page per plus click at the far right, even after a docked terminal", () => {
+		workspaceStore.previewTabs = [];
+		workspaceStore.activePreviewPath = null;
+		workspaceStore.newStartPage();
+		terminalStore.createTab("docked");
+		workspaceStore.setActiveSurface("terminal");
+		render(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
+		const labels = screen.getAllByRole("tab").map((tab) => tab.textContent);
+		expect(labels).toEqual(["workspaceStart.tab", "terminal.tabLabel", "workspaceStart.tab"]);
+		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		expect(workspaceStore.activeSurface).toBe("preview");
+	});
+	it("closes tabs to the right across file and terminal tabs from the context menu", async () => {
+		workspaceStore.previewTabs = [];
+		workspaceStore.activePreviewPath = null;
+		workspaceStore.newStartPage();
+		terminalStore.createTab("docked");
+		workspaceStore.newStartPage();
+		render(<WorkspacePreviewTabs />);
+		const tabs = screen.getAllByRole("tab");
+		expect(tabs).toHaveLength(3);
+		fireEvent.contextMenu(tabs[0]);
+		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeTabsToRight" }));
+		await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+		expect(terminalStore.dockedTabs).toHaveLength(0);
+		expect(workspaceStore.previewTabs).toHaveLength(1);
 	});
 	it("preserves scroll, focus and file drafts when the tab row enters and leaves a sidebar drag", () => {
 		appStore.workspaceMode = "full";

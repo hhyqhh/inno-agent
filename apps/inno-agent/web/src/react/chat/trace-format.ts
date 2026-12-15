@@ -188,6 +188,11 @@ function failureStepFor(steps: ChatTraceStep[]): ChatTraceStep | undefined {
 		if (step.kind === "error") return true;
 		if (step.kind !== "system") return false;
 		if (step.eventType === "session_interrupted_resumed") return false;
+		// Transient auto-retries often carry the prior network error text in
+		// summary/text even after succeeding; only treat a failed auto-retry as
+		// a terminal failure when no explicit terminalState completed the turn.
+		if (step.eventType === "auto_retry_start") return false;
+		if (step.eventType === "auto_retry_end" && step.status !== "error") return false;
 		if (step.status === "error") return true;
 		const searchable = [step.title, step.summary, step.text, step.eventType]
 			.filter(Boolean)

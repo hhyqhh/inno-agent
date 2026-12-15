@@ -201,6 +201,9 @@ body {
 	font-family: var(--inno-font-family-body);
 	font-size: var(--inno-font-size-body-sm);
 	font-weight: var(--inno-font-weight-regular);
+	/* Default UI chrome to tabular figures so timestamps, badges, counters, and
+	   file sizes align without per-component repetition; prose resets below. */
+	font-variant-numeric: tabular-nums;
 	line-height: var(--inno-line-height-body-sm);
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
@@ -287,6 +290,9 @@ select:focus-visible {
 	max-width: 100%;
 	color: var(--inno-text);
 	font-size: inherit;
+	/* Restore proportional figures for flowing Markdown prose; tables opt back
+	   into tabular-nums in markdown.css. */
+	font-variant-numeric: normal;
 	line-height: 1.72;
 	overflow-wrap: anywhere;
 }

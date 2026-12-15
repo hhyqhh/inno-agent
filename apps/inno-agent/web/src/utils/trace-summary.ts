@@ -341,7 +341,7 @@ export function foldTraceFlow(flow: IndexedTraceStep[], isTurnRunning: boolean, 
 	return items;
 }
 
-/** Format compact duration (`5m44s` / `42s` in English; `5分44秒` / `42秒` in Chinese). */
+/** Format compact duration (`5m44s` / `42s` in English; `5 分 44 秒` / `42 秒` in Chinese). */
 export function formatCompactDuration(durationMs: number, locale?: string): string {
 	const totalSeconds = Math.max(1, Math.round(durationMs / 1_000));
 	const hours = Math.floor(totalSeconds / 3_600);
@@ -349,9 +349,9 @@ export function formatCompactDuration(durationMs: number, locale?: string): stri
 	const seconds = totalSeconds % 60;
 	const isZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
 	if (isZh) {
-		if (hours > 0) return minutes ? `${hours}小时${minutes}分` : `${hours}小时`;
-		if (minutes > 0) return seconds ? `${minutes}分${seconds}秒` : `${minutes}分`;
-		return `${seconds}秒`;
+		if (hours > 0) return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
+		if (minutes > 0) return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+		return `${seconds} 秒`;
 	}
 	if (hours > 0) return minutes ? `${hours}h${minutes}m` : `${hours}h`;
 	if (minutes > 0) return seconds ? `${minutes}m${seconds}s` : `${minutes}m`;

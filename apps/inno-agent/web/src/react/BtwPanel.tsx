@@ -572,7 +572,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					key="btw-window"
 					role="dialog"
 					aria-label={t("btw.title")}
-					className="inno-btw-window inno-btw-floating-card absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden will-change-[transform,opacity]"
+					className="inno-btw-window inno-btw-floating-card absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden"
 					style={{
 						left: renderGeometry.x,
 						top: renderGeometry.y,

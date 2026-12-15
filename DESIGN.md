@@ -60,6 +60,8 @@
 
 新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**。
 
+- **数字等宽**：`styles/base.css` 在 `body` 默认启用 `font-variant-numeric: tabular-nums`，保证时间、计数、角标、文件大小、token 用量与状态数值纵列对齐不抖动；`.inno-markdown` 正文回退 `font-variant-numeric: normal` 以保持长文阅读字距自然，`.inno-markdown :where(table)` 单独保持 `tabular-nums`。新写普通 UI 组件无需重复手写 `tabular-nums`（仅在 `.inno-markdown` 内部自定义数值控件时按需显式声明）。
+
 ### 间距、尺寸、圆角与阴影
 
 - **间距与尺寸**：以 4px 为基准（4 / 8 / 12 / 16 / 24px）。常用图标 14 / 16 / 18 / 20px；常规控件高度 28 / 32 / 36px（`Button` `compact` 固定 20px 仅用于高密度辅助区；主要/触控操作从 `xs` 28px 起）。

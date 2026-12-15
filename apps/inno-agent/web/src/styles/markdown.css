@@ -151,6 +151,7 @@
 
 .inno-markdown :where(table) {
 	font-size: 0.94em;
+	font-variant-numeric: tabular-nums;
 }
 
 .inno-markdown :where(th) {

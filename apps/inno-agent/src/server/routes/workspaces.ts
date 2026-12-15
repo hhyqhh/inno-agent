@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, constants as fsConstants, type Stats } from "node:fs";
-import { access, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { applyWorkspaceCwd, completePromptOnce, getCurrentSessionId, getLoadedSkills } from "../../agent/pi-runner.js";
@@ -21,7 +21,12 @@ import {
 	workspaceSkillNode,
 	zipDirectory,
 } from "../../workspace/workspace-fs.js";
-import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import {
+	ContainedFileEscapeError,
+	openContainedFileAsync,
+	readContainedFileAsync,
+	resolveContainedPathAsync,
+} from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	contentDispositionAttachment,
@@ -284,6 +289,8 @@ export async function handleWorkspacesRoutes(
 			json(res, 413, { error: "File is too large to preview as text" });
 			return true;
 		}
+		const normalized = normalizeWorkspaceRelativePath(requestedPath);
+		const textContent = await readContainedFileAsync(root, normalized, { encoding: "utf-8" });
 		json(res, 200, {
 			path: workspaceRelativePath(root, filePath),
 			name: basename(filePath),
@@ -291,7 +298,7 @@ export async function handleWorkspacesRoutes(
 			mimeType: forceText ? "text/plain; charset=utf-8" : contentType,
 			size: fileStat.size,
 			updatedAt: fileStat.mtime.toISOString(),
-			content: await readFile(filePath, "utf-8"),
+			content: textContent,
 		});
 		return true;
 	}
@@ -301,13 +308,16 @@ export async function handleWorkspacesRoutes(
 		const requestedPath = params.get("path") ?? "";
 		const wantsDownload = params.get("download") === "1";
 		const wsId = workspaceIdFromQuery(url);
+		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
 		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
-		if (!filePath || !fileStat || !fileStat.isFile()) {
+		if (!root || !filePath || !fileStat || !fileStat.isFile()) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
-		const content = method === "GET" ? await readFile(filePath) : undefined;
+		const content = method === "GET"
+			? await readContainedFileAsync(root, normalizeWorkspaceRelativePath(requestedPath))
+			: undefined;
 		const headers = rawFileHeaders(
 			filePath,
 			contentTypeForWorkspaceFile(filePath),
@@ -554,8 +564,11 @@ export async function handleWorkspacesRoutes(
 		try {
 			await serializeFileSave(fullPath, async () => {
 				let output;
-				try { output = await open(fullPath, createOnly ? "wx" : "r+"); }
-				catch (error) {
+				try {
+					const opened = await openContainedFileAsync(root!, normalized, createOnly ? "create" : "readwrite");
+					output = opened.handle;
+				} catch (error) {
+					if (error instanceof ContainedFileEscapeError) { json(res, 403, { error: "Path outside workspace" }); return; }
 					// Exclusive creation makes Save copy incapable of replacing an existing file,
 					// including concurrent saves choosing the same destination.
 					if (createOnly && (error as NodeJS.ErrnoException).code === "EEXIST") { json(res, 409, { error: "File already exists", code: "FILE_EXISTS" }); return; }
@@ -647,8 +660,14 @@ export async function handleWorkspacesRoutes(
 		if (itemType === "directory") {
 			await mkdir(fullPath, { recursive: true });
 		} else {
-			await mkdir(dirname(fullPath), { recursive: true });
-			await writeFile(fullPath, "");
+			try {
+				const opened = await openContainedFileAsync(root, normalizeWorkspaceRelativePath(itemPath), "create", { createParents: true });
+				await opened.handle.close();
+			} catch (err) {
+				if (err instanceof ContainedFileEscapeError) { json(res, 400, { error: "Invalid path" }); return true; }
+				if ((err as NodeJS.ErrnoException).code === "EEXIST") { json(res, 409, { error: "Already exists" }); return true; }
+				throw err;
+			}
 		}
 		const itemStat = await stat(fullPath);
 		json(res, 201, {

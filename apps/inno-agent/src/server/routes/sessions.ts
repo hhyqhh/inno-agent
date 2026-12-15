@@ -93,6 +93,7 @@ export interface SessionsRouteContext {
 	readSessionArchiveMetadataAsync?: () => Promise<Record<string, boolean>>;
 	setSessionArchivedAsync?: (id: string, archived: boolean) => Promise<void>;
 	deleteSessionArchiveAsync?: (id: string) => Promise<void>;
+	deleteSessionOperations?: (id: string) => void;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	generateSessionTopic: (summary: SessionSummary, messages: SessionMessageSummary[]) => Promise<string>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
@@ -380,6 +381,7 @@ export async function handleSessionsRoutes(
 		readSessionArchiveMetadataAsync: readSessionArchiveMetadataOverride,
 		setSessionArchivedAsync: setSessionArchivedOverride,
 		deleteSessionArchiveAsync: deleteSessionArchiveOverride,
+		deleteSessionOperations,
 		recordCurrentSessionChannel,
 		generateSessionTopic,
 		sessionFileFromId,
@@ -910,6 +912,7 @@ export async function handleSessionsRoutes(
 			]);
 			clearSessionAgentCommands(dataDir, sessionId);
 			clearWorkspaceActivity(dataDir, sessionId);
+			deleteSessionOperations?.(sessionId);
 			workspaceRegistry.unbindSession(sessionId);
 			if (shouldDropTempWorkspace) {
 				workspaceRegistry.deleteWorkspace(boundWorkspaceId, { removeFiles: true });

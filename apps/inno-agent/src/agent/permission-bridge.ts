@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { incCounter } from "../utils/metrics.js";
 
 export type PermissionDecision = "allow_once" | "allow_session" | "deny";
 
@@ -58,11 +59,35 @@ export interface PermissionBridgeOptions {
 
 interface PendingAsk {
 	requestId: string;
+	operationId: string;
 	sessionId: string;
 	turnId: string;
 	sessionKey: string | null;
 	resolve: (verdict: AuthorizerVerdict) => void;
 	timer: ReturnType<typeof setTimeout>;
+}
+
+/** Optional durable persistence hook (backed by `state.db`'s `operation_ledger`). */
+export interface PermissionBridgePersistence {
+	getDecision?: (
+		sessionId: string,
+		operationId: string,
+	) => { decision?: PermissionDecision; verdict: AuthorizerVerdict } | null;
+	recordPending?: (input: {
+		sessionId: string;
+		turnId: string;
+		requestId: string;
+		operationId: string;
+		details: PermissionAskDetails;
+	}) => void;
+	recordDecision?: (input: {
+		sessionId: string;
+		turnId: string;
+		requestId: string;
+		operationId: string;
+		decision?: PermissionDecision;
+		verdict: AuthorizerVerdict;
+	}) => void;
 }
 
 export type PermissionResponseStatus = "accepted" | "not_found" | "scope_mismatch" | "already_resolved";
@@ -81,9 +106,14 @@ export class PermissionBridge {
 	private resolved = new Map<string, Pick<PendingAsk, "requestId" | "sessionId" | "turnId">>();
 	/** (surface, value) pairs the user approved for this process session. */
 	private sessionApprovals = new Set<string>();
+	private persistence: PermissionBridgePersistence | null = null;
 
 	constructor(options: PermissionBridgeOptions = {}) {
 		this.multiTurn = options.multiTurn === true;
+	}
+
+	setPersistence(p: PermissionBridgePersistence | null): void {
+		this.persistence = p;
 	}
 
 	bindTurn(binding: PermissionTurnBinding, options?: { concurrent?: boolean }): void {
@@ -143,6 +173,24 @@ export class PermissionBridge {
 		details: PermissionAskDetails,
 		sessionKey: string | null,
 	): Promise<AuthorizerVerdict> {
+		const hasExplicitId = typeof details.requestId === "string" && details.requestId.trim().length > 0;
+		const requestId = hasExplicitId ? details.requestId!.trim() : randomUUID();
+		const operationId = `permission:${binding.sessionId}:${requestId}`;
+
+		// Replay-safe check: when a specific requestId already has a committed
+		// decision in state.db, return it immediately without showing a second card.
+		if (hasExplicitId) {
+			try {
+				const prior = this.persistence?.getDecision?.(binding.sessionId, operationId);
+				if (prior) {
+					incCounter("inno_permissions_replayed_total");
+					return Promise.resolve(prior.verdict);
+				}
+			} catch {
+				// Best-effort lookup; fall through to interactive prompt.
+			}
+		}
+
 		// Replace any earlier parked ask for the same turn without disturbing other turns.
 		for (const existing of [...this.pendings.values()]) {
 			if (existing.turnId === binding.turnId) {
@@ -150,7 +198,19 @@ export class PermissionBridge {
 			}
 		}
 
-		const requestId = typeof details.requestId === "string" && details.requestId ? details.requestId : randomUUID();
+		incCounter("inno_permissions_asked_total");
+		try {
+			this.persistence?.recordPending?.({
+				sessionId: binding.sessionId,
+				turnId: binding.turnId,
+				requestId,
+				operationId,
+				details,
+			});
+		} catch {
+			// Best effort.
+		}
+
 		return new Promise<AuthorizerVerdict>((resolve) => {
 			const timer = setTimeout(() => {
 				if (!this.pendings.has(requestId)) return;
@@ -161,6 +221,7 @@ export class PermissionBridge {
 			}, binding.timeoutMs);
 			this.pendings.set(requestId, {
 				requestId,
+				operationId,
 				sessionId: binding.sessionId,
 				turnId: binding.turnId,
 				sessionKey,
@@ -218,11 +279,17 @@ export class PermissionBridge {
 		const pending = this.pendings.get(input.requestId);
 		if (!pending) {
 			const prior = this.resolved.get(input.requestId);
-			return prior
-				&& prior.sessionId === input.sessionId
-				&& prior.turnId === input.turnId
-				? "already_resolved"
-				: "not_found";
+			if (prior && prior.sessionId === input.sessionId && prior.turnId === input.turnId) {
+				return "already_resolved";
+			}
+			try {
+				if (this.persistence?.getDecision?.(input.sessionId, `permission:${input.sessionId}:${input.requestId}`)) {
+					return "already_resolved";
+				}
+			} catch {
+				// Best effort.
+			}
+			return "not_found";
 		}
 		if (pending.sessionId !== input.sessionId || pending.turnId !== input.turnId) return "scope_mismatch";
 		if (input.decision === "allow_session" && pending.sessionKey) {
@@ -264,6 +331,21 @@ export class PermissionBridge {
 		clearTimeout(pending.timer);
 		this.pendings.delete(requestId);
 		this.recordResolved({ requestId: pending.requestId, sessionId: pending.sessionId, turnId: pending.turnId });
+		incCounter(verdict.kind === "allow" ? "inno_permissions_allowed_total" : "inno_permissions_denied_total");
+		// Commit the durable decision BEFORE releasing the waiter or emitting
+		// permission_resolved so an immediate crash never loses an approval/denial.
+		try {
+			this.persistence?.recordDecision?.({
+				sessionId: pending.sessionId,
+				turnId: pending.turnId,
+				requestId: pending.requestId,
+				operationId: pending.operationId,
+				...(decision ? { decision } : {}),
+				verdict,
+			});
+		} catch {
+			// Best effort.
+		}
 		const binding = this.bindings.get(pending.turnId);
 		if (emitResolved && binding && binding.sessionId === pending.sessionId) {
 			binding.emit({

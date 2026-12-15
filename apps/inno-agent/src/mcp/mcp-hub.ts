@@ -27,6 +27,7 @@ import {
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
+import { incCounter, timedAsync } from "../utils/metrics.js";
 
 const hubLogger = logger.child({ module: "mcp-hub" });
 
@@ -429,14 +430,20 @@ export class PiMcpAdapterHub implements McpHub {
 		const combinedSignal = this.lifetimeController
 			? combineSignals(this.lifetimeController.signal, signal)
 			: signal;
-		const raw = await tool.execute(
-			randomUUID(),
-			params ?? {},
-			combinedSignal,
-			undefined,
-			this.ctxShim,
-		);
-		return normalizeToolResult(raw);
+		incCounter("inno_mcp_tool_calls_total");
+		try {
+			const raw = await timedAsync("inno_mcp_tool_duration_ms", () => tool.execute(
+				randomUUID(),
+				params ?? {},
+				combinedSignal,
+				undefined,
+				this.ctxShim,
+			));
+			return normalizeToolResult(raw);
+		} catch (err) {
+			incCounter("inno_mcp_tool_errors_total");
+			throw err;
+		}
 	}
 
 	getStatusSnapshot(): McpStatusSnapshot | null {

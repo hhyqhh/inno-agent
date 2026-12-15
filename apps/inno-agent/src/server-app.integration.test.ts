@@ -6,7 +6,7 @@ import { getAgentExecutor } from "./agent/executor.js";
 import { getSessionIfInitialized } from "./agent/pi-runner.js";
 import { resolveRuntimePaths } from "./runtime.js";
 import { createServerApp, type ServerApp } from "./server-app.js";
-import { closeStateDb, openStateDb } from "./storage/state-db.js";
+import { closeStateDb, openStateDb, STATE_DB_SCHEMA_VERSION } from "./storage/state-db.js";
 
 describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming upload)", () => {
 	const tempDirs: string[] = [];
@@ -198,13 +198,19 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 		const diagRes = await fetch(`${baseUrl}/api/diagnostics`);
 		expect(diagRes.status).toBe(200);
 		const diag = await diagRes.json() as Record<string, any>;
-		expect(diag.stateDb).toMatchObject({ enabled: true, schemaVersion: 1 });
+		expect(diag.stateDb).toMatchObject({ enabled: true, schemaVersion: STATE_DB_SCHEMA_VERSION });
 		expect(diag.turnLedger.interruptedOnBootCount).toBe(1);
 		expect(diag.turnLedger.countsByStatus.interrupted).toBe(1);
+		expect(diag.metrics?.counters?.inno_turns_interrupted_on_boot_total).toBeGreaterThanOrEqual(1);
 		expect(diag.turnLedger.recentInterrupted[0]).toMatchObject({
 			turnId: "turn-before-crash",
 			sessionId: "crashed-session.jsonl",
 		});
+
+		const promRes = await fetch(`${baseUrl}/api/diagnostics?format=prometheus`);
+		expect(promRes.status).toBe(200);
+		expect(promRes.headers.get("content-type")).toContain("text/plain");
+		expect(await promRes.text()).toContain("inno_turns_interrupted_on_boot_total");
 
 		// /api/chat/status keeps `found: false` (no live SSE stream) and surfaces `lastInterruptedTurn`.
 		const statusRes = await fetch(`${baseUrl}/api/chat/status/${encodeURIComponent("crashed-session.jsonl")}`);

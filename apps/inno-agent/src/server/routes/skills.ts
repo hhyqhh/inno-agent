@@ -4,7 +4,12 @@ import { access, readdir, readFile, realpath, rm, stat, writeFile } from "node:f
 import { basename, extname, join, relative } from "node:path";
 import { logger } from "../../logger.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
-import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
+import {
+	isWithin,
+	readContainedFileAsync,
+	resolveContainedPathAsync,
+	writeContainedFileAsync,
+} from "../../utils/path-safety.js";
 import {
 	canonicalTreeRoot,
 	contentTypeForWorkspaceFile,
@@ -335,7 +340,8 @@ export async function handleSkillsRoutes(
 		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
-		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
+		const safeRel = relPath.replace(/^\/+/, "");
+		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
@@ -363,7 +369,7 @@ export async function handleSkillsRoutes(
 			mimeType: forceText ? "text/plain; charset=utf-8" : contentTypeForWorkspaceFile(fullPath),
 			size: st.size,
 			updatedAt: st.mtime.toISOString(),
-			content: await readFile(fullPath, "utf-8"),
+			content: await readContainedFileAsync(skillDir, safeRel, { encoding: "utf-8" }),
 		});
 		return true;
 	}
@@ -378,16 +384,16 @@ export async function handleSkillsRoutes(
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!relPath) { json(res, 400, { error: "Missing path" }); return true; }
-		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
+		const safeRel = relPath.replace(/^\/+/, "");
+		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const prevStat = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !prevStat || !prevStat.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
-		await writeFile(fullPath, content, "utf-8");
+		const saved = await writeContainedFileAsync(skillDir, safeRel, content, { encoding: "utf-8" });
 		if (basename(fullPath) === "SKILL.md") ctx.scheduleSkillsReload();
-		const st = await stat(fullPath);
-		json(res, 200, { path: relPath, saved: true, size: st.size, updatedAt: st.mtime.toISOString() });
+		json(res, 200, { path: relPath, saved: true, size: saved.size, updatedAt: saved.mtime.toISOString() });
 		return true;
 	}
 
@@ -399,14 +405,15 @@ export async function handleSkillsRoutes(
 		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
 		const params = new URL(url, "http://localhost").searchParams;
 		const relPath = params.get("path") ?? "";
-		const fullPath = await resolveContainedPathAsync(skillDir, relPath.replace(/^\/+/, ""));
+		const safeRel = relPath.replace(/^\/+/, "");
+		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
 		if (!fullPath || !st || !st.isFile()) {
 			json(res, 404, { error: "File not found" });
 			return true;
 		}
 		const ct = contentTypeForWorkspaceFile(fullPath);
-		const content = await readFile(fullPath);
+		const content = await readContainedFileAsync(skillDir, safeRel);
 		res.writeHead(200, rawFileHeaders(fullPath, ct, content.length, { cacheControl: "no-cache" }));
 		res.end(content);
 		return true;

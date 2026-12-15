@@ -8,8 +8,9 @@ import { isProfileEmpty, loadProfileAsync, loadRecentEventsAsync } from "../memo
 import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
 import { getL2Memory } from "../memory/l2/l2-memory.js";
 import { formatRecallForPrompt, getL3Memory } from "../memory/l3/l3-memory.js";
-import { createChannelTools } from "../channels/channel-tools.js";
+import { createChannelTools, createStateDbChannelOutbox } from "../channels/channel-tools.js";
 import { createSkillGeneratorTools } from "../skill-generator/tools.js";
+import { getOpenStateDb } from "../storage/state-db.js";
 import { logger } from "../logger.js";
 
 /**
@@ -51,6 +52,7 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 				getCurrentSessionId: ctx.getCurrentSessionId,
 				workspaceDir: paths.workspaceDir,
 				recordChannelInteraction: ctx.recordChannelInteraction,
+				outbox: createStateDbChannelOutbox(() => getOpenStateDb(paths.dataDir)),
 			}),
 		);
 	}

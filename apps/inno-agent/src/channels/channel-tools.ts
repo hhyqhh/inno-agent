@@ -5,9 +5,101 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { Type } from "typebox";
 import { ChannelRegistry, FileSendNotSupportedError } from "./channel.js";
 import type { ChannelName } from "./types.js";
+import type { StateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { incCounter } from "../utils/metrics.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
+
+export interface ChannelOutboxResult {
+	text: string;
+	details: Record<string, unknown>;
+}
+
+export interface ChannelOutboxRecord {
+	status: "pending" | "completed" | "failed";
+	result?: ChannelOutboxResult;
+}
+
+/**
+ * Lightweight outbox ledger for `send_file_to_channel` so replayed tool calls
+ * with the same `(sessionId, toolCallId)` return the cached delivery outcome
+ * instead of sending a duplicate file.
+ */
+export interface ChannelOutboxStore {
+	load(sessionId: string, operationId: string): ChannelOutboxRecord | null;
+	prepare(input: {
+		sessionId: string;
+		operationId: string;
+		channel: ChannelName;
+		chatId: string;
+		filePath: string;
+		fileName?: string;
+	}): void;
+	complete(sessionId: string, operationId: string, result: ChannelOutboxResult): void;
+	fail(sessionId: string, operationId: string, error: string): void;
+}
+
+export function createStateDbChannelOutbox(getDb: () => StateDb | null): ChannelOutboxStore {
+	return {
+		load(sessionId, operationId) {
+			const db = getDb();
+			if (!db || db.isClosed()) return null;
+			const row = db.getOperation("channel_outbox", sessionId, operationId);
+			if (!row) return null;
+			let result: ChannelOutboxResult | undefined;
+			if (row.resultJson) {
+				try {
+					const parsed = JSON.parse(row.resultJson) as Partial<ChannelOutboxResult>;
+					if (typeof parsed.text === "string" && parsed.details && typeof parsed.details === "object") {
+						result = { text: parsed.text, details: parsed.details };
+					}
+				} catch {
+					// Ignore malformed cached result.
+				}
+			}
+			const status = row.status === "completed" ? "completed" : row.status === "failed" ? "failed" : "pending";
+			return { status, ...(result ? { result } : {}) };
+		},
+		prepare(input) {
+			const db = getDb();
+			if (!db || db.isClosed()) return;
+			db.upsertOperationPending({
+				kind: "channel_outbox",
+				sessionId: input.sessionId,
+				operationId: input.operationId,
+				payloadJson: JSON.stringify({
+					channel: input.channel,
+					chatId: input.chatId,
+					filePath: input.filePath,
+					...(input.fileName ? { fileName: input.fileName } : {}),
+				}),
+			});
+		},
+		complete(sessionId, operationId, result) {
+			const db = getDb();
+			if (!db || db.isClosed()) return;
+			db.completeOperation({
+				kind: "channel_outbox",
+				sessionId,
+				operationId,
+				status: "completed",
+				resultJson: JSON.stringify(result),
+			});
+		},
+		fail(sessionId, operationId, error) {
+			const db = getDb();
+			if (!db || db.isClosed()) return;
+			db.completeOperation({
+				kind: "channel_outbox",
+				sessionId,
+				operationId,
+				status: "failed",
+				resultJson: JSON.stringify({ error }),
+			});
+		},
+	};
+}
 
 export interface ChannelToolsDeps {
 	channelRegistry: ChannelRegistry;
@@ -21,6 +113,8 @@ export interface ChannelToolsDeps {
 	 * successful file send so the session picks up the channel badge in the UI.
 	 */
 	recordChannelInteraction?: (channel: ChannelName) => void;
+	/** Optional durable outbox preventing duplicate sends for replayed toolCallIds. */
+	outbox?: ChannelOutboxStore;
 }
 
 /**
@@ -71,7 +165,29 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 				Type.String({ description: "发送时显示的文件名（可选），默认用文件本身的名字。" }),
 			),
 		}),
-		async execute(_toolCallId, params) {
+		async execute(toolCallId, params) {
+			const sessionId = deps.getCurrentSessionId?.() ?? "";
+			const operationId = sessionId && toolCallId
+				? `send_file_to_channel:${sessionId}:${toolCallId}`
+				: "";
+
+			// Replay-safe outbox check: return the cached delivery result without
+			// sending the file a second time when this tool call already completed.
+			if (operationId && deps.outbox) {
+				try {
+					const prior = deps.outbox.load(sessionId, operationId);
+					if (prior?.status === "completed" && prior.result) {
+						incCounter("inno_channel_file_send_deduped_total");
+						return {
+							content: [{ type: "text" as const, text: prior.result.text }],
+							details: prior.result.details,
+						};
+					}
+				} catch (err) {
+					logger.warn({ err, operationId }, "channel outbox lookup failed; proceeding with send");
+				}
+			}
+
 			const registered = deps.channelRegistry.all();
 			if (registered.length === 0) {
 				return {
@@ -164,9 +280,33 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 				};
 			}
 
+			if (operationId && deps.outbox) {
+				try {
+					deps.outbox.prepare({
+						sessionId,
+						operationId,
+						channel: channelName,
+						chatId,
+						filePath: params.filePath,
+						...(params.fileName ? { fileName: params.fileName } : {}),
+					});
+				} catch (err) {
+					logger.warn({ err, operationId }, "channel outbox prepare failed; proceeding with send");
+				}
+			}
+
+			incCounter("inno_channel_file_sends_total");
 			try {
 				await channel.sendFile({ channel: channelName, chatId }, resolved, params.fileName);
 			} catch (err) {
+				incCounter("inno_channel_file_send_errors_total");
+				if (operationId && deps.outbox) {
+					try {
+						deps.outbox.fail(sessionId, operationId, err instanceof Error ? err.message : String(err));
+					} catch {
+						// Best effort.
+					}
+				}
 				logger.warn({ err, channel: channelName, fileName: basename(resolved) }, "send_file_to_channel tool failed");
 				if (err instanceof FileSendNotSupportedError) {
 					return {
@@ -184,6 +324,18 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 				};
 			}
 
+			const completion: ChannelOutboxResult = {
+				text: `已把文件 ${params.fileName ?? params.filePath} 发送到「${channelName}」。`,
+				details: { channel: channelName, chatId, filePath: params.filePath },
+			};
+			if (operationId && deps.outbox) {
+				try {
+					deps.outbox.complete(sessionId, operationId, completion);
+				} catch (err) {
+					logger.warn({ err, operationId }, "channel outbox complete commit failed");
+				}
+			}
+
 			// Tag the active session as having interacted with this channel so the
 			// UI shows the channel badge (best-effort — never fail the send on this).
 			try {
@@ -196,9 +348,9 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 			return {
 				content: [{
 					type: "text" as const,
-					text: `已把文件 ${params.fileName ?? params.filePath} 发送到「${channelName}」。`,
+					text: completion.text,
 				}],
-				details: { channel: channelName, chatId, filePath: params.filePath } as Record<string, unknown>,
+				details: completion.details,
 			};
 		},
 	});

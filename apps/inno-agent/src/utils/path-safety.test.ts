@@ -1,8 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveContainedPathAsync } from "./path-safety.js";
+import {
+	ContainedFileEscapeError,
+	openContainedFileAsync,
+	readContainedFileAsync,
+	resolveContainedPathAsync,
+	writeContainedFileAsync,
+} from "./path-safety.js";
 
 describe("async path containment", () => {
 	let dir: string;
@@ -27,5 +33,42 @@ describe("async path containment", () => {
 		for (const path of ["../outside.txt", "outside/new.txt", "dangling/new.txt"]) {
 			expect(await resolveContainedPathAsync(root, path)).toBeNull();
 		}
+	});
+
+	it("opens, reads, creates and overwrites files safely inside root (including in-root symlinks)", async () => {
+		const created = await openContainedFileAsync(root, "nested/hello.txt", "create", { createParents: true });
+		try {
+			await created.handle.writeFile("hello world", "utf-8");
+		} finally {
+			await created.handle.close();
+		}
+
+		expect(await readContainedFileAsync(root, "nested/hello.txt", { encoding: "utf-8" })).toBe("hello world");
+
+		// A legitimate symlink whose target remains inside root is still readable.
+		symlinkSync(join(root, "nested/hello.txt"), join(root, "alias.txt"));
+		expect(await readContainedFileAsync(root, "alias.txt", { encoding: "utf-8" })).toBe("hello world");
+
+		// Exclusive create fails with EEXIST on existing file.
+		await expect(openContainedFileAsync(root, "nested/hello.txt", "create")).rejects.toMatchObject({ code: "EEXIST" });
+
+		// writeContainedFileAsync truncates cleanly after post-open verification.
+		const saved = await writeContainedFileAsync(root, "nested/hello.txt", "short");
+		expect(saved.size).toBe(5);
+		expect(await readContainedFileAsync(root, "nested/hello.txt", { encoding: "utf-8" })).toBe("short");
+	});
+
+	it("blocks symlink escapes without truncating external files", async () => {
+		const outsideFile = join(dir, "secret.txt");
+		writeFileSync(outsideFile, "do-not-touch");
+		symlinkSync(outsideFile, join(root, "escape.txt"));
+		symlinkSync(join(dir, "nonexistent.txt"), join(root, "dangling.txt"));
+
+		await expect(readContainedFileAsync(root, "escape.txt")).rejects.toBeInstanceOf(ContainedFileEscapeError);
+		await expect(writeContainedFileAsync(root, "escape.txt", "overwritten")).rejects.toBeInstanceOf(ContainedFileEscapeError);
+		await expect(writeContainedFileAsync(root, "dangling.txt", "created")).rejects.toBeInstanceOf(ContainedFileEscapeError);
+		await expect(openContainedFileAsync(root, "../secret.txt", "readwrite")).rejects.toBeInstanceOf(ContainedFileEscapeError);
+
+		expect(readFileSync(outsideFile, "utf-8")).toBe("do-not-touch");
 	});
 });

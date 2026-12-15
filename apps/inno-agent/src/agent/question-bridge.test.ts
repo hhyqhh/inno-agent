@@ -102,4 +102,39 @@ describe("QuestionBridge", () => {
 		expect(eventsA[0]).toMatchObject({ type: "question", questionId: "q-a" });
 		expect(eventsB[0]).toMatchObject({ type: "question", questionId: "q-b" });
 	});
+
+	it("persists decisions before resolving and replays settled toolCallId without a second card", async () => {
+		const decisions = new Map<string, { answers: Array<{ questionIndex: number; question: string; kind: "option"; answer: string | null }>; cancelled: boolean; error?: string }>();
+		const events: Array<Record<string, unknown>> = [];
+		let persistedBeforeResolve = false;
+
+		const bridge = new QuestionBridge();
+		bridge.setPersistence({
+			save: () => {},
+			remove: () => {},
+			getDecision: (sessionId, opId) => decisions.get(`${sessionId}:${opId}`) ?? null,
+			recordDecision: (entry) => {
+				decisions.set(`${entry.sessionId}:${entry.operationId}`, entry.result as never);
+			},
+		});
+		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: (e) => events.push(e), timeoutMs: 10_000 });
+
+		const first = bridge.ask({ questions: [{ question: "Pick one" }] }, "call-42").then((res) => {
+			persistedBeforeResolve = decisions.has("s1:ask_user_question:s1:call-42");
+			return res;
+		});
+		const questionId = events[0].questionId as string;
+		const answer = {
+			answers: [{ questionIndex: 0, question: "Pick one", kind: "option" as const, answer: "A" }],
+			cancelled: false,
+		};
+		expect(bridge.respond({ sessionId: "s1", turnId: "t1", questionId, result: answer })).toBe("accepted");
+		await expect(first).resolves.toEqual(answer);
+		expect(persistedBeforeResolve).toBe(true);
+
+		// Re-entering with the same toolCallId replays the persisted answer and emits no second card.
+		const replayed = await bridge.ask({ questions: [{ question: "Pick one" }] }, "call-42");
+		expect(replayed).toEqual(answer);
+		expect(events.filter((e) => e.type === "question")).toHaveLength(1);
+	});
 });

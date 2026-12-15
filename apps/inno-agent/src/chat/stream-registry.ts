@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
 import type { ChatAttachments } from "../shared/attachments.js";
+import { incCounter } from "../utils/metrics.js";
 
 export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 
@@ -346,6 +347,7 @@ export class StreamRegistry {
 		};
 		this.streamsByTurn.set(state.turnId, state);
 		this.latestTurnBySession.set(state.sessionId, state.turnId);
+		incCounter("inno_turns_started_total");
 		this.notifyLedger("create", state, (ledger) => ledger.recordCreated(state));
 		return state;
 	}
@@ -476,6 +478,7 @@ export class StreamRegistry {
 			event: terminalEvent,
 		};
 		state.history.push(envelope);
+		incCounter(`inno_turns_${status}_total`);
 		this.notifyLedger("finish", state, (ledger) => ledger.recordFinished(state));
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		state.subscribers.clear();
@@ -505,12 +508,17 @@ export class StreamRegistry {
 		// JS execution is single-threaded: replay and registration are atomic with
 		// respect to publishStreamEvent(), so no event can fall into a gap here.
 		let healthy = true;
+		let replayed = 0;
 		for (const event of state.history) {
-			if (event.eventId > after && !notifySubscriber(state, subscriber, event)) {
-				healthy = false;
-				break;
+			if (event.eventId > after) {
+				if (!notifySubscriber(state, subscriber, event)) {
+					healthy = false;
+					break;
+				}
+				replayed += 1;
 			}
 		}
+		if (replayed > 0) incCounter("inno_stream_replay_events_total", replayed);
 		if (healthy && !state.terminalEventPublished) state.subscribers.add(subscriber);
 		return () => state.subscribers.delete(subscriber);
 	}

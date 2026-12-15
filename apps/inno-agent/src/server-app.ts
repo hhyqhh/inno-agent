@@ -33,12 +33,12 @@ import { getTurnOrchestrator } from "./agent/turn-orchestrator.js";
 import { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "./agent/worker-protocol.js";
 import { piEventToChannelStreamEvent } from "./agent/turn-events.js";
-import { permissionBridge } from "./agent/permission-bridge.js";
-import { questionBridge } from "./agent/question-bridge.js";
+import { permissionBridge, type AuthorizerVerdict, type PermissionDecision } from "./agent/permission-bridge.js";
+import { questionBridge, type QuestionBridgeResult } from "./agent/question-bridge.js";
 import { streamRegistry, type PendingQuestionSnapshot, type TurnLedgerAdapter, type TurnLedgerRecord } from "./chat/stream-registry.js";
 import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
 import { ChannelRegistry } from "./channels/channel.js";
-import { createChannelTools } from "./channels/channel-tools.js";
+import { createChannelTools, createStateDbChannelOutbox } from "./channels/channel-tools.js";
 import { PersonalChannelDispatcher } from "./channels/personal-dispatcher.js";
 import { JobStore } from "./scheduler/job-store.js";
 import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
@@ -57,6 +57,8 @@ import {
 	type DiagnosticsSnapshot,
 	type ReadinessSnapshot,
 } from "./server/diagnostics.js";
+import { incCounter, observeMs, renderPrometheus } from "./utils/metrics.js";
+import { ContainedFileEscapeError } from "./utils/path-safety.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
 import {
 	importWorkspaceZip as importWorkspaceZipArchive,
@@ -433,6 +435,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					const recovered = stateDb.recoverInterruptedTurns();
 					interruptedOnBootCount = recovered.count;
 					if (recovered.count > 0) {
+						incCounter("inno_turns_interrupted_on_boot_total", recovered.count);
 						logger.warn(
 							{
 								count: recovered.count,
@@ -442,6 +445,9 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 						);
 					}
 					stateDb.pruneOldTurns(1_000);
+					// Retain completed operation ledger rows for 30 days; pending rows are never age-pruned.
+					const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+					stateDb.pruneCompletedOperations(thirtyDaysAgoIso);
 					turnLedgerAdapter = createTurnLedgerAdapter(stateDb);
 					streamRegistry.setLedger(turnLedgerAdapter);
 				} catch (err) {
@@ -564,6 +570,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 							const sid = hostToolSessionStorage.getStore() || undefined;
 							sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel, sid);
 						},
+						outbox: createStateDbChannelOutbox(() => stateDb),
 					}),
 				];
 				const masterHostToolByName = new Map(masterHostTools.map((tool) => [tool.name, tool]));
@@ -913,6 +920,15 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
 			setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
 			deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
+			deleteSessionOperations: (sessionId) => {
+				try {
+					if (stateDb && !stateDb.isClosed()) {
+						stateDb.deleteOperationsForSession(sessionId);
+					}
+				} catch (err) {
+					logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
+				}
+			},
 			recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
 			generateSessionTopic: sessionMetaStore.generateSessionTopic,
 			sessionFileFromId,
@@ -990,11 +1006,19 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			const logAccess = () => {
 				if (accessLogged) return;
 				accessLogged = true;
+				const durationMs = performance.now() - startedAt;
+				if (path.startsWith("/api/") && !isProbe) {
+					incCounter("inno_http_api_requests_total");
+					observeMs("inno_http_api_duration_ms", durationMs);
+					if (res.statusCode >= 500) {
+						incCounter("inno_http_api_errors_total");
+					}
+				}
 				logger[logLevel]({
 					method,
 					path,
 					statusCode: res.statusCode,
-					durationMs: Math.round(performance.now() - startedAt),
+					durationMs: Math.round(durationMs),
 					requestId,
 					outcome: res.writableFinished ? "finished" : "disconnected",
 				}, "HTTP request");
@@ -1039,6 +1063,13 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					// Diagnostics endpoint stays reachable even before bootstrap or when
 					// agent initialization fails, without triggering cold startup.
 					if (method === "GET" && path === "/api/diagnostics") {
+						const format = new URL(url, "http://localhost").searchParams.get("format");
+						if (format === "prometheus") {
+							const body = renderPrometheus();
+							res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+							res.end(body);
+							return;
+						}
 						json(res, 200, getDiagnostics());
 						return;
 					}
@@ -1063,6 +1094,13 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 				json(res, 404, { error: "Not found" });
 			} catch (err) {
+				if (err instanceof ContainedFileEscapeError) {
+					logger.warn({ err, requestId }, "blocked TOCTOU path containment escape");
+					if (!res.headersSent) {
+						json(res, 403, { error: "Path outside allowed directory" });
+					}
+					return;
+				}
 				logger.error({ err, requestId }, "unhandled error in HTTP handler");
 				if (res.headersSent) {
 					try { res.end(); } catch { /* best effort */ }
@@ -1092,6 +1130,76 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				? withoutPendingSessionQuestion(meta, sessionId)
 				: meta).catch(() => logger.warn("Failed to clear pending question"));
 		},
+		getDecision: (sessionId, operationId) => {
+			if (!stateDb || stateDb.isClosed()) return null;
+			const row = stateDb.getOperation("question", sessionId, operationId);
+			if (!row || row.status === "pending" || !row.resultJson) return null;
+			try {
+				return JSON.parse(row.resultJson) as QuestionBridgeResult;
+			} catch {
+				return null;
+			}
+		},
+		recordDecision: (entry) => {
+			if (!stateDb || stateDb.isClosed()) return;
+			stateDb.completeOperation({
+				kind: "question",
+				sessionId: entry.sessionId,
+				operationId: entry.operationId,
+				status: entry.result.cancelled ? "cancelled" : "completed",
+				payloadJson: JSON.stringify({
+					turnId: entry.turnId,
+					questionId: entry.questionId,
+					...(entry.toolCallId ? { toolCallId: entry.toolCallId } : {}),
+				}),
+				resultJson: JSON.stringify(entry.result),
+			});
+		},
+	});
+
+	permissionBridge.setPersistence({
+		getDecision: (sessionId, operationId) => {
+			if (!stateDb || stateDb.isClosed()) return null;
+			const row = stateDb.getOperation("permission", sessionId, operationId);
+			if (!row || row.status === "pending" || !row.resultJson) return null;
+			try {
+				const parsed = JSON.parse(row.resultJson) as { decision?: PermissionDecision; verdict?: AuthorizerVerdict };
+				return parsed.verdict ? { decision: parsed.decision, verdict: parsed.verdict } : null;
+			} catch {
+				return null;
+			}
+		},
+		recordPending: (entry) => {
+			if (!stateDb || stateDb.isClosed()) return;
+			stateDb.upsertOperationPending({
+				kind: "permission",
+				sessionId: entry.sessionId,
+				operationId: entry.operationId,
+				payloadJson: JSON.stringify({
+					turnId: entry.turnId,
+					requestId: entry.requestId,
+					toolName: entry.details.toolName ?? null,
+					surface: entry.details.surface ?? null,
+				}),
+			});
+		},
+		recordDecision: (entry) => {
+			if (!stateDb || stateDb.isClosed()) return;
+			stateDb.completeOperation({
+				kind: "permission",
+				sessionId: entry.sessionId,
+				operationId: entry.operationId,
+				status: entry.verdict.kind === "allow" ? "completed" : "cancelled",
+				payloadJson: JSON.stringify({
+					turnId: entry.turnId,
+					requestId: entry.requestId,
+				}),
+				resultJson: JSON.stringify({
+					...(entry.decision ? { decision: entry.decision } : {}),
+					verdict: entry.verdict,
+				}),
+			});
+		},
 	});
 
 	function cleanupSync(): void {
@@ -1099,6 +1207,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		setWorkspaceCwdResolver(null);
 		setPromptEventObserver(null);
 		questionBridge.setPersistence(null);
+		permissionBridge.setPersistence(null);
 		try { scheduler?.stop(); } catch { /* best effort */ }
 		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
 		channelLifecycle.stopDispatcher();

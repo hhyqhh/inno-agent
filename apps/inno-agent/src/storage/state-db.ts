@@ -15,6 +15,7 @@
  * remain plain files on disk.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -37,7 +38,7 @@ interface SqliteDatabase {
 type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
 export const STATE_DB_FILENAME = "state.db";
-export const STATE_DB_SCHEMA_VERSION = 1;
+export const STATE_DB_SCHEMA_VERSION = 2;
 
 export type StateDbWarnHandler = (message: string, err?: unknown) => void;
 
@@ -118,6 +119,40 @@ export interface WorkspaceActivitySessionRow {
 export interface StateDbDiagnostics {
 	enabled: boolean;
 	schemaVersion: number;
+}
+
+export type OperationKind = "question" | "permission" | "channel_outbox";
+export type OperationStatus = "pending" | "completed" | "cancelled" | "failed";
+
+export interface OperationLedgerRow {
+	kind: OperationKind;
+	sessionId: string;
+	opHash: string;
+	operationId: string;
+	status: OperationStatus;
+	payloadJson: string;
+	resultJson?: string;
+	createdAt: string;
+	updatedAt: string;
+	completedAt?: string;
+}
+
+export interface OperationLedgerUpsertInput {
+	kind: OperationKind;
+	sessionId: string;
+	operationId: string;
+	payloadJson: string;
+	createdAt?: string;
+}
+
+export interface OperationLedgerCompleteInput {
+	kind: OperationKind;
+	sessionId: string;
+	operationId: string;
+	status: Exclude<OperationStatus, "pending">;
+	resultJson: string;
+	payloadJson?: string;
+	completedAt?: string;
 }
 
 const SCHEMA_V1 = `
@@ -201,6 +236,45 @@ CREATE TABLE IF NOT EXISTS workspace_file_activities (
 CREATE INDEX IF NOT EXISTS idx_ws_activity_workspace_last_seen
 	ON workspace_file_activities(workspace_id, last_seen_at DESC);
 `;
+
+const SCHEMA_V2 = `
+CREATE TABLE IF NOT EXISTS operation_ledger (
+	kind TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	op_hash TEXT NOT NULL,
+	operation_id TEXT NOT NULL,
+	status TEXT NOT NULL,
+	payload_json TEXT NOT NULL,
+	result_json TEXT,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	completed_at TEXT,
+	PRIMARY KEY (kind, session_id, op_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_operation_ledger_session
+	ON operation_ledger(session_id, kind);
+CREATE INDEX IF NOT EXISTS idx_operation_ledger_completed
+	ON operation_ledger(status, completed_at);
+`;
+
+function hashOperationId(operationId: string): string {
+	return createHash("sha256").update(operationId).digest("hex");
+}
+
+function mapOperationLedgerRow(row: Record<string, unknown>): OperationLedgerRow {
+	return {
+		kind: String(row.kind) as OperationKind,
+		sessionId: String(row.session_id),
+		opHash: String(row.op_hash),
+		operationId: String(row.operation_id),
+		status: String(row.status) as OperationStatus,
+		payloadJson: typeof row.payload_json === "string" ? row.payload_json : "{}",
+		...(typeof row.result_json === "string" ? { resultJson: row.result_json } : {}),
+		createdAt: String(row.created_at),
+		updatedAt: String(row.updated_at),
+		...(typeof row.completed_at === "string" ? { completedAt: row.completed_at } : {}),
+	};
+}
 
 const DEFAULT_INTERRUPTED_REASON = "Server restarted before turn completed";
 
@@ -299,14 +373,19 @@ export class StateDb {
 			"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;",
 		);
 		this.db.exec(SCHEMA_V1);
+		this.db.exec(SCHEMA_V2);
 		const applied = this.db
 			.prepare("SELECT version FROM schema_migrations WHERE version = ?")
 			.get(STATE_DB_SCHEMA_VERSION);
 		if (!applied) {
 			this.runInWriteTransaction(() => {
+				const now = new Date().toISOString();
 				this.db
 					.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)")
-					.run(STATE_DB_SCHEMA_VERSION, new Date().toISOString());
+					.run(1, now);
+				this.db
+					.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)")
+					.run(STATE_DB_SCHEMA_VERSION, now);
 			});
 		}
 	}
@@ -1127,6 +1206,138 @@ export class StateDb {
 			.sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
 			.slice(0, Math.max(1, limit));
 		return { files: sorted, trackingIncomplete };
+	}
+	// =========================================================================
+	// Operation Ledger (durable question/permission decisions & channel outbox)
+	// =========================================================================
+
+	getOperation(kind: OperationKind, sessionId: string, operationId: string): OperationLedgerRow | null {
+		const row = this.db
+			.prepare(
+				`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
+					result_json, created_at, updated_at, completed_at
+				FROM operation_ledger
+				WHERE kind = ? AND session_id = ? AND op_hash = ?`,
+			)
+			.get(kind, sessionId, hashOperationId(operationId));
+		if (!row) return null;
+		const mapped = mapOperationLedgerRow(row);
+		return mapped.operationId === operationId ? mapped : null;
+	}
+
+	upsertOperationPending(input: OperationLedgerUpsertInput): void {
+		const now = input.createdAt ?? new Date().toISOString();
+		const opHash = hashOperationId(input.operationId);
+		this.runInWriteTransaction(() => {
+			this.db
+				.prepare(
+					`INSERT INTO operation_ledger (
+						kind, session_id, op_hash, operation_id, status, payload_json,
+						result_json, created_at, updated_at, completed_at
+					) VALUES (?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL)
+					ON CONFLICT(kind, session_id, op_hash) DO UPDATE SET
+						payload_json = excluded.payload_json,
+						updated_at = excluded.updated_at
+					WHERE operation_ledger.status = 'pending'`,
+				)
+				.run(input.kind, input.sessionId, opHash, input.operationId, input.payloadJson, now, now);
+		});
+	}
+
+	completeOperation(input: OperationLedgerCompleteInput): void {
+		const completedAt = input.completedAt ?? new Date().toISOString();
+		const opHash = hashOperationId(input.operationId);
+		this.runInWriteTransaction(() => {
+			this.db
+				.prepare(
+					`INSERT INTO operation_ledger (
+						kind, session_id, op_hash, operation_id, status, payload_json,
+						result_json, created_at, updated_at, completed_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT(kind, session_id, op_hash) DO UPDATE SET
+						status = excluded.status,
+						payload_json = CASE
+							WHEN ? IS NOT NULL THEN excluded.payload_json
+							ELSE operation_ledger.payload_json
+						END,
+						result_json = excluded.result_json,
+						updated_at = excluded.updated_at,
+						completed_at = excluded.completed_at`,
+				)
+				.run(
+					input.kind,
+					input.sessionId,
+					opHash,
+					input.operationId,
+					input.status,
+					input.payloadJson ?? "{}",
+					input.resultJson,
+					completedAt,
+					completedAt,
+					completedAt,
+					input.payloadJson ?? null,
+				);
+		});
+	}
+
+	listOperationsBySession(sessionId: string, kind?: OperationKind): OperationLedgerRow[] {
+		const rows = kind
+			? this.db
+				.prepare(
+					`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
+						result_json, created_at, updated_at, completed_at
+					FROM operation_ledger
+					WHERE session_id = ? AND kind = ?
+					ORDER BY created_at DESC`,
+				)
+				.all(sessionId, kind)
+			: this.db
+				.prepare(
+					`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
+						result_json, created_at, updated_at, completed_at
+					FROM operation_ledger
+					WHERE session_id = ?
+					ORDER BY created_at DESC`,
+				)
+				.all(sessionId);
+		return rows.map(mapOperationLedgerRow);
+	}
+
+	deleteOperationsForSession(sessionId: string): number {
+		return this.runInWriteTransaction(() => {
+			const res = this.db
+				.prepare("DELETE FROM operation_ledger WHERE session_id = ?")
+				.run(sessionId);
+			return res.changes;
+		});
+	}
+
+	/**
+	 * Prune terminal operation records completed before `completedBeforeIso`.
+	 * Pending rows are never age-pruned because they may still belong to active
+	 * or interrupted work.
+	 */
+	pruneCompletedOperations(completedBeforeIso: string): number {
+		return this.runInWriteTransaction(() => {
+			const res = this.db
+				.prepare(
+					`DELETE FROM operation_ledger
+					WHERE status != 'pending' AND completed_at IS NOT NULL AND completed_at <= ?`,
+				)
+				.run(completedBeforeIso);
+			return res.changes;
+		});
+	}
+
+	getOperationStatusCounts(): Record<string, number> {
+		const rows = this.db
+			.prepare("SELECT status, COUNT(*) AS cnt FROM operation_ledger GROUP BY status")
+			.all();
+		const counts: Record<string, number> = {};
+		for (const row of rows) {
+			counts[String(row.status)] = Number(row.cnt ?? 0);
+		}
+		return counts;
 	}
 }
 

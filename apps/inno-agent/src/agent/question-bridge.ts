@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PersistedQuestion } from "../shared/session-model.js";
+import { incCounter } from "../utils/metrics.js";
 
 export type { PersistedQuestion };
 
@@ -33,6 +34,8 @@ export interface QuestionBridgeOptions {
 
 interface PendingQuestion {
 	questionId: string;
+	operationId: string;
+	toolCallId?: string;
 	sessionId: string;
 	turnId: string;
 	params: unknown;
@@ -40,11 +43,23 @@ interface PendingQuestion {
 	timer: ReturnType<typeof setTimeout>;
 }
 
-/** Callbacks injected by the server to persist/restore pending questions
- *  across process restarts. */
+/** Callbacks injected by the server to persist/restore pending questions and
+ *  durable per-tool-call decisions across process restarts. */
 export interface QuestionBridgePersistence {
 	save: (sessionId: string, question: PersistedQuestion) => void | Promise<void>;
 	remove: (sessionId: string) => void;
+	/** Replay lookup for an already-settled `(sessionId, operationId)` decision. */
+	getDecision?: (sessionId: string, operationId: string) => QuestionBridgeResult | null;
+	/** Persist a terminal decision BEFORE releasing the waiter or emitting `question_resolved`. */
+	recordDecision?: (input: {
+		sessionId: string;
+		turnId: string;
+		questionId: string;
+		operationId: string;
+		toolCallId?: string;
+		params: unknown;
+		result: QuestionBridgeResult;
+	}) => void;
 }
 
 export type QuestionResponseStatus = "accepted" | "not_found" | "scope_mismatch" | "already_resolved";
@@ -112,6 +127,24 @@ export class QuestionBridge {
 		toolCallId?: string,
 		explicitQuestionId?: string,
 	): Promise<QuestionBridgeResult> {
+		const questionId = explicitQuestionId && explicitQuestionId.trim() ? explicitQuestionId : randomUUID();
+		const stableKey = toolCallId && toolCallId.trim() ? toolCallId.trim() : questionId;
+		const operationId = `ask_user_question:${binding.sessionId}:${stableKey}`;
+
+		// Replay-safe check: when the same toolCallId already has a persisted
+		// terminal decision in state.db, return it without showing a second card.
+		if (toolCallId && toolCallId.trim()) {
+			try {
+				const prior = this.persistence?.getDecision?.(binding.sessionId, operationId);
+				if (prior) {
+					incCounter("inno_questions_replayed_total");
+					return Promise.resolve(prior);
+				}
+			} catch {
+				// Best-effort lookup; fall through to interactive prompt.
+			}
+		}
+
 		// Replace any earlier parked question for the same turn without disturbing other turns.
 		for (const existing of [...this.pendings.values()]) {
 			if (existing.turnId === binding.turnId) {
@@ -119,7 +152,7 @@ export class QuestionBridge {
 			}
 		}
 
-		const questionId = explicitQuestionId && explicitQuestionId.trim() ? explicitQuestionId : randomUUID();
+		incCounter("inno_questions_asked_total");
 		const saved = this.persistence?.save(binding.sessionId, {
 			questionId,
 			sessionId: binding.sessionId,
@@ -130,10 +163,13 @@ export class QuestionBridge {
 		return new Promise<QuestionBridgeResult>((resolve) => {
 			const timer = setTimeout(() => {
 				if (!this.pendings.has(questionId)) return;
+				incCounter("inno_questions_timeout_total");
 				this.resolvePending(questionId, { answers: [], cancelled: true, error: "timeout" }, true);
 			}, binding.timeoutMs);
 			this.pendings.set(questionId, {
 				questionId,
+				operationId,
+				...(toolCallId ? { toolCallId } : {}),
 				sessionId: binding.sessionId,
 				turnId: binding.turnId,
 				params,
@@ -183,11 +219,17 @@ export class QuestionBridge {
 		const pending = this.pendings.get(input.questionId);
 		if (!pending) {
 			const prior = this.resolved.get(input.questionId);
-			return prior
-				&& prior.sessionId === input.sessionId
-				&& prior.turnId === input.turnId
-				? "already_resolved"
-				: "not_found";
+			if (prior && prior.sessionId === input.sessionId && prior.turnId === input.turnId) {
+				return "already_resolved";
+			}
+			try {
+				if (this.persistence?.getDecision?.(input.sessionId, `ask_user_question:${input.sessionId}:${input.questionId}`)) {
+					return "already_resolved";
+				}
+			} catch {
+				// Best effort.
+			}
+			return "not_found";
 		}
 		if (pending.sessionId !== input.sessionId || pending.turnId !== input.turnId) return "scope_mismatch";
 		this.resolvePending(input.questionId, input.result, true);
@@ -215,8 +257,24 @@ export class QuestionBridge {
 		clearTimeout(pending.timer);
 		this.pendings.delete(questionId);
 		this.recordResolved({ questionId: pending.questionId, sessionId: pending.sessionId, turnId: pending.turnId });
+		incCounter("inno_questions_resolved_total");
+		// Commit the durable decision BEFORE releasing the waiter or emitting
+		// question_resolved so an immediate crash never drops an accepted answer.
+		try {
+			this.persistence?.recordDecision?.({
+				sessionId: pending.sessionId,
+				turnId: pending.turnId,
+				questionId: pending.questionId,
+				operationId: pending.operationId,
+				...(pending.toolCallId ? { toolCallId: pending.toolCallId } : {}),
+				params: pending.params,
+				result,
+			});
+		} catch {
+			// Persistence failures must not wedge the in-flight turn.
+		}
 		// Any resolution (answer, timeout, abort, turn end) ends the card's
-		// lifecycle — drop the restart-safe record with it.
+		// lifecycle — drop the restart-safe pending record with it.
 		this.persistence?.remove(pending.sessionId);
 		const binding = this.bindings.get(pending.turnId);
 		if (emitResolved && binding && binding.sessionId === pending.sessionId) {

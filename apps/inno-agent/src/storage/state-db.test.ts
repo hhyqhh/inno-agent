@@ -168,4 +168,49 @@ describe("StateDb (node:sqlite)", () => {
 		const reopened = await openStateDb(dataDir);
 		expect(reopened?.getAllSessionTopics()["legacy.jsonl"]?.topic).toBe("新标题");
 	});
+
+	it("tracks operation_ledger pending/completed decisions, prunes only terminal rows, and cleans up by session", async () => {
+		const db = await openStateDb(dataDir);
+		if (!db) return;
+
+		db.upsertOperationPending({
+			kind: "channel_outbox",
+			sessionId: "s1.jsonl",
+			operationId: "send_file_to_channel:s1.jsonl:call-1",
+			payloadJson: JSON.stringify({ filePath: "report.pdf", channel: "feishu" }),
+			createdAt: "2026-01-01T00:00:00.000Z",
+		});
+		const pending = db.getOperation("channel_outbox", "s1.jsonl", "send_file_to_channel:s1.jsonl:call-1");
+		expect(pending?.status).toBe("pending");
+
+		db.completeOperation({
+			kind: "channel_outbox",
+			sessionId: "s1.jsonl",
+			operationId: "send_file_to_channel:s1.jsonl:call-1",
+			status: "completed",
+			resultJson: JSON.stringify({ text: "sent", details: { channel: "feishu" } }),
+			completedAt: "2026-01-01T00:00:02.000Z",
+		});
+		const completed = db.getOperation("channel_outbox", "s1.jsonl", "send_file_to_channel:s1.jsonl:call-1");
+		expect(completed?.status).toBe("completed");
+		expect(completed?.payloadJson).toContain("report.pdf");
+		expect(completed?.resultJson).toContain("sent");
+
+		// A still-pending row from the same timestamp must survive pruning.
+		db.upsertOperationPending({
+			kind: "question",
+			sessionId: "s1.jsonl",
+			operationId: "ask_user_question:s1.jsonl:call-2",
+			payloadJson: JSON.stringify({ questionId: "q-2" }),
+			createdAt: "2026-01-01T00:00:00.000Z",
+		});
+		const pruned = db.pruneCompletedOperations("2026-01-02T00:00:00.000Z");
+		expect(pruned).toBe(1);
+		expect(db.getOperation("channel_outbox", "s1.jsonl", "send_file_to_channel:s1.jsonl:call-1")).toBeNull();
+		expect(db.getOperation("question", "s1.jsonl", "ask_user_question:s1.jsonl:call-2")?.status).toBe("pending");
+
+		// Session delete removes all rows regardless of status.
+		expect(db.deleteOperationsForSession("s1.jsonl")).toBe(1);
+		expect(db.listOperationsBySession("s1.jsonl")).toEqual([]);
+	});
 });

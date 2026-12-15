@@ -6,6 +6,7 @@ import type { StreamRegistry } from "../chat/stream-registry.js";
 import type { McpHubDiagnostics } from "../mcp/mcp-hub.js";
 import type { UnoSidecarDiagnostics } from "../office/uno-sidecar.js";
 import type { StateDb } from "../storage/state-db.js";
+import { metricsSnapshot, type MetricsSnapshot } from "../utils/metrics.js";
 
 export interface EventLoopDelaySnapshot {
 	min: number;
@@ -72,6 +73,7 @@ export interface DiagnosticsSnapshot {
 			pendingQuestionId?: string;
 		}>;
 	};
+	metrics: MetricsSnapshot;
 }
 
 function nsToMs(ns: number): number {
@@ -191,5 +193,6 @@ export function buildDiagnosticsSnapshot(input: {
 			countsByStatus,
 			recentInterrupted,
 		},
+		metrics: metricsSnapshot(),
 	};
 }

@@ -104,4 +104,42 @@ describe("PermissionBridge", () => {
 		expect(eventsA[0]).toMatchObject({ type: "permission_request", requestId: "req-a" });
 		expect(eventsB[0]).toMatchObject({ type: "permission_request", requestId: "req-b" });
 	});
+
+	it("persists decisions before resolving and replays settled requestId without a second card", async () => {
+		const decisions = new Map<string, { decision?: "allow_once" | "allow_session" | "deny"; verdict: { kind: "allow" } | { kind: "deny"; reason?: string } }>();
+		const events: Array<Record<string, unknown>> = [];
+		let persistedBeforeResolve = false;
+
+		const bridge = new PermissionBridge();
+		bridge.setPersistence({
+			getDecision: (sessionId, opId) => decisions.get(`${sessionId}:${opId}`) ?? null,
+			recordDecision: (entry) => {
+				decisions.set(`${entry.sessionId}:${entry.operationId}`, {
+					decision: entry.decision,
+					verdict: entry.verdict as never,
+				});
+			},
+		});
+		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: (e) => events.push(e), timeoutMs: 10_000 });
+
+		const first = bridge.authorize({ requestId: "req-42", toolName: "bash", command: "npm publish" }).then((verdict) => {
+			persistedBeforeResolve = decisions.has("s1:permission:s1:req-42");
+			return verdict;
+		});
+		expect(bridge.respond({ sessionId: "s1", turnId: "t1", requestId: "req-42", decision: "allow_once" })).toBe("accepted");
+		await expect(first).resolves.toEqual({ kind: "allow" });
+		expect(persistedBeforeResolve).toBe(true);
+
+		// A fresh bridge backed by the same persistence replays the decision with no second prompt.
+		const restarted = new PermissionBridge();
+		restarted.setPersistence({
+			getDecision: (sessionId, opId) => decisions.get(`${sessionId}:${opId}`) ?? null,
+		});
+		restarted.bindTurn({ sessionId: "s1", turnId: "t2", emit: (e) => events.push(e), timeoutMs: 10_000 });
+		await expect(restarted.authorize({ requestId: "req-42", toolName: "bash", command: "npm publish" }))
+			.resolves.toEqual({ kind: "allow" });
+		expect(restarted.respond({ sessionId: "s1", turnId: "t2", requestId: "req-42", decision: "deny" }))
+			.toBe("already_resolved");
+		expect(events.filter((e) => e.type === "permission_request")).toHaveLength(1);
+	});
 });

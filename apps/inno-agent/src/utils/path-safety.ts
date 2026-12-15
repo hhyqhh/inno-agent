@@ -18,9 +18,9 @@
  * throws, which fails closed.
  */
 
-import { lstatSync, realpathSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { constants, lstatSync, realpathSync } from "node:fs";
+import { lstat, mkdir, open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export function isWithin(root: string, target: string): boolean {
 	const rel = relative(root, target);
@@ -158,4 +158,182 @@ export async function resolveAllowedReadPathAsync(
 		if (resolved) return resolved;
 	}
 	return null;
+}
+
+export class ContainedFileEscapeError extends Error {
+	readonly code = "EPERM";
+	constructor(message = "Path escapes the allowed root directory") {
+		super(message);
+		this.name = "ContainedFileEscapeError";
+	}
+}
+
+export type ContainedFileOpenMode = "read" | "write" | "create" | "readwrite";
+
+export interface OpenContainedFileOptions {
+	/** Create missing intermediate directories inside `baseDir` (only for `"write"` / `"create"`). */
+	createParents?: boolean;
+	signal?: AbortSignal;
+}
+
+export interface OpenedContainedFile {
+	handle: FileHandle;
+	/** Lexically resolved path inside `baseDir` (same semantics as `resolveContainedPathAsync`). */
+	resolvedPath: string;
+	/** Canonical symlink-resolved path verified after `open()`. */
+	realPath: string;
+}
+
+/**
+ * Open a file inside `baseDir` with TOCTOU protection against symlink swaps:
+ * 1. Canonical containment pre-check via `resolveContainedPathAsync`.
+ * 2. Resolve the target's canonical path (`realpath`) so legitimate in-root
+ *    symlinks resolve cleanly while outside escapes fail closed.
+ * 3. Open the resolved path with `O_NOFOLLOW` (and without `O_TRUNC`, so an
+ *    unverified target is never truncated).
+ * 4. Post-open verification comparing `handle.stat()` against a fresh
+ *    `realpath` + `stat` (`ino`/`dev` match and still inside canonical `baseDir`),
+ *    catching swapped parent directories during check/use races.
+ */
+export async function openContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	mode: ContainedFileOpenMode,
+	options: OpenContainedFileOptions = {},
+): Promise<OpenedContainedFile> {
+	options.signal?.throwIfAborted();
+	const contained = await resolveContainedPathAsync(baseDir, userPath);
+	if (!contained) {
+		throw new ContainedFileEscapeError();
+	}
+
+	const resolvedBase = resolve(baseDir);
+	let canonicalBase: string;
+	try {
+		canonicalBase = await realpath(resolvedBase);
+	} catch {
+		if (mode === "read" || mode === "readwrite" || !options.createParents) {
+			throw new ContainedFileEscapeError("Allowed root directory does not exist");
+		}
+		await mkdir(resolvedBase, { recursive: true });
+		canonicalBase = await realpath(resolvedBase);
+	}
+
+	const canCreate = mode === "write" || mode === "create";
+	let real: string;
+	try {
+		real = await realpath(contained);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (!canCreate || code !== "ENOENT") throw err;
+		const parentDir = dirname(contained);
+		if (options.createParents) {
+			await mkdir(parentDir, { recursive: true });
+		}
+		const realParent = await realpath(parentDir);
+		if (!isWithin(canonicalBase, realParent)) {
+			throw new ContainedFileEscapeError();
+		}
+		real = join(realParent, basename(contained));
+	}
+
+	if (!isWithin(canonicalBase, real)) {
+		throw new ContainedFileEscapeError();
+	}
+
+	const noFollow = constants.O_NOFOLLOW ?? 0;
+	let flags: number;
+	switch (mode) {
+		case "read":
+			flags = constants.O_RDONLY | noFollow;
+			break;
+		case "readwrite":
+			flags = constants.O_RDWR | noFollow;
+			break;
+		case "create":
+			flags = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | noFollow;
+			break;
+		case "write":
+			flags = constants.O_WRONLY | constants.O_CREAT | noFollow;
+			break;
+	}
+
+	let handle: FileHandle;
+	try {
+		handle = await open(real, flags);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ELOOP") {
+			throw new ContainedFileEscapeError("Refused to follow symlink during file open");
+		}
+		throw err;
+	}
+
+	try {
+		options.signal?.throwIfAborted();
+		const verifiedReal = await realpath(real);
+		if (!isWithin(canonicalBase, verifiedReal)) {
+			throw new ContainedFileEscapeError();
+		}
+		const [openedStat, resolvedStat] = await Promise.all([handle.stat(), stat(verifiedReal)]);
+		const hasInodeIdentity = openedStat.ino !== 0 || resolvedStat.ino !== 0;
+		if (hasInodeIdentity && (openedStat.ino !== resolvedStat.ino || openedStat.dev !== resolvedStat.dev)) {
+			throw new ContainedFileEscapeError("File identity changed during open verification");
+		}
+		return { handle, resolvedPath: contained, realPath: verifiedReal };
+	} catch (err) {
+		await handle.close().catch(() => {});
+		throw err;
+	}
+}
+
+/** Read a file inside `baseDir` using `openContainedFileAsync` TOCTOU protection. */
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options?: { signal?: AbortSignal },
+): Promise<Buffer>;
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options: { encoding: BufferEncoding; signal?: AbortSignal },
+): Promise<string>;
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options?: { encoding?: BufferEncoding; signal?: AbortSignal },
+): Promise<Buffer | string> {
+	const opened = await openContainedFileAsync(baseDir, userPath, "read", { signal: options?.signal });
+	try {
+		return options?.encoding
+			? await opened.handle.readFile({ encoding: options.encoding })
+			: await opened.handle.readFile();
+	} finally {
+		await opened.handle.close();
+	}
+}
+
+/**
+ * Write a file inside `baseDir` using `openContainedFileAsync` without
+ * truncating before symlink/inode verification completes.
+ */
+export async function writeContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	data: string | Uint8Array,
+	options: OpenContainedFileOptions & { encoding?: BufferEncoding } = {},
+): Promise<{ resolvedPath: string; size: number; mtime: Date }> {
+	const bytes = typeof data === "string" ? Buffer.from(data, options.encoding ?? "utf-8") : Buffer.from(data);
+	const opened = await openContainedFileAsync(baseDir, userPath, "write", options);
+	try {
+		let offset = 0;
+		while (offset < bytes.length) {
+			const res = await opened.handle.write(bytes, offset, bytes.length - offset, offset);
+			offset += res.bytesWritten;
+		}
+		await opened.handle.truncate(bytes.length);
+		const info = await opened.handle.stat();
+		return { resolvedPath: opened.resolvedPath, size: info.size, mtime: info.mtime };
+	} finally {
+		await opened.handle.close();
+	}
 }

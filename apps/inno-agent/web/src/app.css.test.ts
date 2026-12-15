@@ -239,3 +239,12 @@ describe("agent trace timeline row alignment and height stability", () => {
 		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-timeline\s*\{[^}]*--inno-trace-row-line-height:\s*18px/);
 	});
 });
+
+describe("hidden desktop sidebar drag-region guard", () => {
+	it("never registers -webkit-app-region: drag on .inno-sidebar-header or hidden sidebar panels", async () => {
+		const css = await readAppCss();
+		const sidebarHeaderRule = css.match(/\.app-layout--desktop\s+\.inno-sidebar-header\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(sidebarHeaderRule).not.toContain("-webkit-app-region: drag");
+		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\)\s*\{[^}]*-webkit-app-region:\s*no-drag/);
+	});
+});

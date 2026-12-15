@@ -709,6 +709,13 @@ inno-app-shell {
 	transition: none !important;
 }
 
+/* Hidden desktop sidebar panels must never register an Electron window drag
+   region over underlying page controls (Chromium evaluates -webkit-app-region
+   independently of pointer-events: none / opacity: 0). */
+.inno-desktop-sidebar-panel:not(.is-visible) {
+	-webkit-app-region: no-drag;
+}
+
 /* Fully hidden desktop sidebar panels skip subtree layout, paint and GPU
    compositor layer retention while preserving DOM and scrollTop state. */
 .inno-desktop-sidebar-panel:not(.is-visible):not(.is-collapsing):not(.is-expanding) {
@@ -2216,10 +2223,12 @@ inno-app-shell {
 
 /* Outside desktop chat, keep the sidebar brand row below the native traffic
    lights. Desktop chat resets this offset because its whole sidebar begins
-   under the shared app-level title row. Browsers need no such offset. */
+   under the shared app-level title row. Browsers need no such offset.
+   Do NOT mark this header as -webkit-app-region: drag: the top 40px window
+   chrome already owns window dragging, and a drag region inside the fixed
+   sidebar panel leaks over top-left page controls when the panel is hidden. */
 .app-layout--desktop .inno-sidebar-header {
 	padding-top: var(--inno-window-chrome-height);
-	-webkit-app-region: drag;
 }
 
 /* A floating preview starts below the window chrome, so its own header no

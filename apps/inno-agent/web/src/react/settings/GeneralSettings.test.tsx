@@ -65,12 +65,22 @@ describe("GeneralSettings", () => {
 		}
 	});
 
-	it("renders uiScale (default comfortable) and taskProcessDisplay (default summary) selects", () => {
+	it("renders uiScale (default comfortable), taskProcessDisplay (default summary), and maxConcurrentSessions (default 3) selects", () => {
 		settingsStore.settings = {
 			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
 		} as typeof settingsStore.settings;
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.uiScale.title" }).textContent).toContain("settings.uiScale.options.comfortable");
 		expect(screen.getByRole("combobox", { name: "settings.taskProcessDisplay.title" }).textContent).toContain("settings.taskProcessDisplay.options.summary");
+		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.3");
+	});
+
+	it("reflects configured maxConcurrentSessions value including unlimited", () => {
+		settingsStore.settings = {
+			maxConcurrentSessions: "unlimited",
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+		} as typeof settingsStore.settings;
+		render(<GeneralSettings />);
+		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.unlimited");
 	});
 });

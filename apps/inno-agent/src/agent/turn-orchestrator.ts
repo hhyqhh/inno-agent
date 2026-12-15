@@ -673,7 +673,7 @@ export class TurnOrchestrator {
 		// the agent loop cannot hang waiting on a human answer.
 		this.questionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
 		this.permissionBridge.unbindTurn({ sessionId: state.sessionId, turnId: state.turnId, reason: "cancelled" });
-		if (state.status === "running") {
+		if (state.status === "running" || state.status === "queued") {
 			await this.getExecutor().abortPromptForTurnToken(state.turnId);
 		}
 		return { kind: "aborted", state };

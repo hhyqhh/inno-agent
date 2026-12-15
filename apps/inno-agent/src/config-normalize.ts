@@ -2,6 +2,7 @@ import { DEFAULT_SCHEDULER_TIMEZONE } from "./shared/scheduler-defaults.js";
 import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import {
 	DEFAULT_CONTENT_HUB,
+	DEFAULT_MAX_CONCURRENT_SESSIONS,
 	DEFAULT_SMART_INPUT_RULES,
 	type InnoCloseBehavior,
 	type InnoConfig,
@@ -19,6 +20,7 @@ import {
 	type InnoSmartInputRule,
 	type InnoUiConfig,
 	type LegacyInnoConfig,
+	type MaxConcurrentSessions,
 	type ModelRouteRef,
 } from "./config-types.js";
 
@@ -197,6 +199,16 @@ export function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig>
 		? scheduler.timezone.trim()
 		: DEFAULT_SCHEDULER_TIMEZONE;
 	return { timezone };
+}
+
+export function normalizeMaxConcurrentSessions(raw: unknown): MaxConcurrentSessions {
+	if (raw === 1 || raw === 3 || raw === 5 || raw === "unlimited") return raw;
+	return DEFAULT_MAX_CONCURRENT_SESSIONS;
+}
+
+export function resolveMaxWorkersLimit(setting: MaxConcurrentSessions | undefined): number {
+	const normalized = normalizeMaxConcurrentSessions(setting);
+	return normalized === "unlimited" ? Number.POSITIVE_INFINITY : normalized;
 }
 
 export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
@@ -387,6 +399,7 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		smartInput: normalizeSmartInputConfig(config.smartInput),
 		mcp: normalizeMcpConfig(config.mcp),
 		ui: normalizeUiConfig(config.ui),
+		maxConcurrentSessions: normalizeMaxConcurrentSessions(config.maxConcurrentSessions),
 		scheduler: normalizeSchedulerConfig(config.scheduler),
 		ocrApi: config.ocrApi,
 		tavily: config.tavily,

@@ -1,5 +1,5 @@
 import { useId, useState, type RefObject } from "react";
-import { ChevronDown, ListOrdered } from "lucide-react";
+import { ChevronDown, ListOrdered, X } from "lucide-react";
 import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
@@ -104,8 +104,10 @@ export function QueuePanel({
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(!isWelcome);
 	const panelId = useId();
-	// Home has no active turn inline, so even one background turn needs an entry point.
-	if (!queueBlocker && chatQueue.length < (isWelcome ? 1 : 2)) return null;
+	const hasQueued = chatQueue.some((item) => item.status === "queued");
+	// Home has no active turn inline, so keep showing whenever any background turn is active.
+	// In an active conversation, only show the queue UI once concurrency is exceeded (a turn is queued) or a blocker exists.
+	if (!queueBlocker && (isWelcome ? chatQueue.length < 1 : !hasQueued)) return null;
 
 	const blockerName = queueBlocker ? sessionLabel(queueBlocker.sessionId, sessions) : "";
 	const headline = queueBlocker
@@ -115,7 +117,11 @@ export function QueuePanel({
 				? t("common.queueBusyQuestionNamed", { name: blockerName })
 				: t("common.queueBusyStreamingNamed", { name: blockerName })
 		: null;
-	const queueLabel = t("common.queueSummary", { count: chatQueue.length });
+	const runningCount = chatQueue.filter((item) => item.status === "running").length;
+	const queuedCount = chatQueue.filter((item) => item.status === "queued").length;
+	const queueLabel = queuedCount > 0
+		? t("common.queueSummaryQueued", { queued: queuedCount, running: runningCount })
+		: t("common.queueSummaryRunning", { count: chatQueue.length });
 	return (
 		<aside
 			className="inno-chat-queue absolute top-3 right-4 z-20 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] p-1 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-shadow-soft)]"
@@ -145,7 +151,7 @@ export function QueuePanel({
 			</IconButton>
 			<div id={panelId} inert={!expanded}>
 				<Collapsible open={expanded} duration="ui">
-					<div className="max-h-[min(10rem,30dvh)] overflow-y-auto overscroll-contain border-t border-[var(--inno-border)] p-1">
+					<div className="inno-stable-scroll max-h-[min(10rem,30dvh)] overflow-y-auto overscroll-contain border-t border-[var(--inno-border)] p-1">
 						{queueBlocker ? (
 							<div className="mb-1 px-1">
 								<p className="mb-1 truncate text-[var(--inno-text)]" title={headline ?? undefined}>{headline}</p>
@@ -189,44 +195,61 @@ export function QueuePanel({
 
 						{chatQueue.length > 0 ? (
 							<div className="flex flex-col">
-								{chatQueue.map((item, idx) => {
-									const isCurrent = item.sessionId === currentSessionId;
-									const name = sessionLabel(item.sessionId, sessions);
-									const statusLabel = item.questionPending
-										? t("common.queueItemWaitingAnswer")
-										: item.status === "running"
-											? t("common.queueItemRunning")
-											: t("common.queueItemQueued");
-									const itemDot = item.questionPending
-										? "bg-[var(--inno-warning)]"
-										: item.status === "running"
-											? "bg-[var(--inno-success)]"
-											: "bg-[var(--inno-text-subtle)]";
-									return (
-										<div
-											key={item.turnId}
-											className="flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--inno-surface-muted)]"
-										>
-											<span className="w-4 shrink-0 text-[var(--inno-text-subtle)]">#{idx + 1}</span>
-											<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${itemDot}`} aria-hidden="true" />
-											<Button
-												variant="ghost"
-												size="compact"
-												className="min-w-0 flex-1"
-												aria-current={isCurrent ? "true" : undefined}
-												onClick={() => {
-													if (!isCurrent) void sessionsStore.openSession(item.sessionId);
-												}}
+								{(() => {
+									let queuedRank = 0;
+									return chatQueue.map((item) => {
+										const isCurrent = item.sessionId === currentSessionId;
+										const isQueued = item.status === "queued";
+										const rank = isQueued ? ++queuedRank : null;
+										const name = sessionLabel(item.sessionId, sessions);
+										const statusLabel = item.questionPending
+											? t("common.queueItemWaitingAnswer")
+											: item.status === "running"
+												? t("common.queueItemRunning")
+												: rank && rank > 1
+													? `${t("common.queueItemQueued")} #${rank}`
+													: t("common.queueItemQueued");
+										const itemDot = item.questionPending
+											? "bg-[var(--inno-warning)]"
+											: item.status === "running"
+												? "bg-[var(--inno-success)]"
+												: "bg-[var(--inno-text-subtle)]";
+										return (
+											<div
+												key={item.turnId}
+												className="flex items-center gap-0.5"
 											>
-											<span className="min-w-0 flex-1 truncate text-left text-xs">
-													{name}
-													{isCurrent ? ` (${t("common.queueItemCurrent")})` : ""}
-												</span>
-											</Button>
-											<span className="shrink-0 text-[var(--inno-text-subtle)]">{statusLabel}</span>
-										</div>
-									);
-								})}
+												<Button
+													variant="ghost"
+													size="xs"
+													className="min-w-0 flex-1 justify-start gap-1.5 px-1.5 font-normal"
+													aria-label={isCurrent ? `${name} (${t("common.queueItemCurrent")})` : name}
+													aria-current={isCurrent ? "true" : undefined}
+													onClick={() => {
+														if (!isCurrent) void sessionsStore.openSession(item.sessionId);
+													}}
+												>
+													<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${itemDot}`} aria-hidden="true" />
+													<span className="min-w-0 flex-1 truncate text-left text-xs">
+														{name}
+														{isCurrent ? ` (${t("common.queueItemCurrent")})` : ""}
+													</span>
+													<span className="shrink-0 text-xs text-[var(--inno-text-subtle)]">{statusLabel}</span>
+												</Button>
+												{isQueued ? (
+													<IconButton
+														size="compact"
+														variant="ghost"
+														aria-label={t("common.queueItemCancel")}
+														onClick={() => void chatStore.cancelQueuedTurn(item.sessionId, item.turnId)}
+													>
+														<X size={12} aria-hidden="true" />
+													</IconButton>
+												) : null}
+											</div>
+										);
+									});
+								})()}
 							</div>
 						) : null}
 					</div>

@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { InnoConfig } from "../config.js";
+import { resolveMaxWorkersLimit, type InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
@@ -28,6 +28,8 @@ import {
 import {
 	createPromptQueue,
 	finalizePromptRun,
+	isQueueTaskCancelled,
+	QueueTaskCancelledError,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
 	type SerialPromptQueue,
@@ -181,6 +183,14 @@ function parsePositiveInt(raw: string | undefined, fallback: number, min = 0): n
 	return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
+function parseMaxWorkersEnv(raw: string | undefined): number | undefined {
+	if (!raw) return undefined;
+	const trimmed = raw.trim().toLowerCase();
+	if (trimmed === "unlimited") return Number.POSITIVE_INFINITY;
+	const parsed = Number.parseInt(trimmed, 10);
+	return Number.isFinite(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
 function defaultWorkerEntryPath(): string {
 	return join(dirname(fileURLToPath(import.meta.url)), "worker-entry.js");
 }
@@ -195,8 +205,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly getConfig: () => InnoConfig;
 	private readonly paths: RuntimePaths;
 	private readonly sandbox: boolean;
-	private readonly maxWorkers: number;
-	private readonly warmWorkers: number;
+	private maxWorkers: number;
+	private readonly configuredWarmWorkers: number;
+	private warmWorkers: number;
 	private readonly idleTtlMs: number;
 	private readonly maxOldSpaceMb: number;
 	private readonly shutdownGraceMs: number;
@@ -227,6 +238,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly sessionContextUsage = new Map<string, SessionContextUsage>();
 	private readonly waiters: Array<{
 		sessionId: string;
+		turnId?: string;
 		resolve: (worker: WorkerRecord) => void;
 		reject: (err: Error) => void;
 	}> = [];
@@ -238,11 +250,11 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.getConfig = options.getConfig;
 		this.paths = options.paths;
 		this.sandbox = options.sandbox === true;
-		this.maxWorkers = options.maxWorkers ?? parsePositiveInt(process.env.INNO_MAX_WORKERS, 3, 1);
-		this.warmWorkers = Math.min(
-			options.warmWorkers ?? parsePositiveInt(process.env.INNO_WARM_WORKERS, 1, 0),
-			this.maxWorkers,
-		);
+		this.maxWorkers = options.maxWorkers
+			?? parseMaxWorkersEnv(process.env.INNO_MAX_WORKERS)
+			?? resolveMaxWorkersLimit(options.getConfig().maxConcurrentSessions);
+		this.configuredWarmWorkers = options.warmWorkers ?? parsePositiveInt(process.env.INNO_WARM_WORKERS, 1, 0);
+		this.warmWorkers = Math.min(this.configuredWarmWorkers, this.maxWorkers);
 		this.idleTtlMs = options.idleTtlMs ?? parsePositiveInt(process.env.INNO_WORKER_IDLE_TTL_MS, 300_000, 1_000);
 		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNO_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
 		this.shutdownGraceMs = options.shutdownGraceMs ?? 2_000;
@@ -287,6 +299,50 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	getStats(): AgentExecutorStats {
 		return this.stats();
+	}
+
+	/** True only when the turn is actively waiting in the pool queue behind saturated workers. */
+	isTurnQueued(token: string): boolean {
+		return this.waiters.some((waiter) => waiter.turnId === token);
+	}
+
+	/** Dynamically update max concurrent workers at runtime without interrupting in-flight turns. */
+	setMaxWorkers(limit: number): void {
+		const nextMax = limit === Number.POSITIVE_INFINITY
+			? Number.POSITIVE_INFINITY
+			: Math.max(1, Math.floor(limit));
+		if (!Number.isFinite(nextMax) && nextMax !== Number.POSITIVE_INFINITY) return;
+		const prevMax = this.maxWorkers;
+		if (nextMax === prevMax) return;
+		this.maxWorkers = nextMax;
+		this.warmWorkers = Math.min(this.configuredWarmWorkers, nextMax);
+		logger.info({ prevMax, nextMax }, "worker pool maxWorkers updated");
+		if (nextMax > prevMax) {
+			this.dispatchWaiters();
+			this.ensureWarmPool();
+		} else {
+			let liveWorkers = 0;
+			for (const w of this.workers.values()) {
+				if (!w.exited) liveWorkers += 1;
+			}
+			if (liveWorkers > this.maxWorkers) {
+				for (const w of this.workers.values()) {
+					if (liveWorkers <= this.maxWorkers) break;
+					if (!w.busy && !w.exited) {
+						this.terminateWorker(w, "max_workers_reduced");
+						liveWorkers -= 1;
+					}
+				}
+			}
+		}
+	}
+
+	private busyWorkerCount(): number {
+		let count = 0;
+		for (const w of this.workers.values()) {
+			if (w.busy && !w.exited) count += 1;
+		}
+		return count;
 	}
 
 	getSessionContextUsage(sessionId: string): SessionContextUsage | null {
@@ -600,29 +656,32 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 	}
 
-	private async acquireWorker(sessionId: string): Promise<WorkerRecord> {
+	private async acquireWorker(sessionId: string, turnId?: string): Promise<WorkerRecord> {
 		if (this.shuttingDown) throw new Error("WorkerPoolExecutor is shutting down");
 
-		// 1. Prefer an idle non-stale worker that last served this session (affinity).
 		let chosen: WorkerRecord | null = null;
-		for (const w of this.workers.values()) {
-			if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) {
-				chosen = w;
-				break;
-			}
-		}
-		// 2. Otherwise pick any idle non-stale worker (warm pool).
-		if (!chosen) {
+		// Respect dynamic maxWorkers shrink: never assign another worker if busy already meets cap.
+		if (this.busyWorkerCount() < this.maxWorkers) {
+			// 1. Prefer an idle non-stale worker that last served this session (affinity).
 			for (const w of this.workers.values()) {
-				if (!w.busy && !w.exited && !w.stale) {
+				if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) {
 					chosen = w;
 					break;
 				}
 			}
-		}
-		// 3. Otherwise spawn a fresh worker if below capacity.
-		if (!chosen && this.workers.size < this.maxWorkers) {
-			chosen = this.spawnWorker();
+			// 2. Otherwise pick any idle non-stale worker (warm pool).
+			if (!chosen) {
+				for (const w of this.workers.values()) {
+					if (!w.busy && !w.exited && !w.stale) {
+						chosen = w;
+						break;
+					}
+				}
+			}
+			// 3. Otherwise spawn a fresh worker if below capacity.
+			if (!chosen && this.workers.size < this.maxWorkers) {
+				chosen = this.spawnWorker();
+			}
 		}
 
 		if (chosen) {
@@ -631,9 +690,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			return chosen;
 		}
 
-		// 4. Pool is at capacity — queue until a worker is released.
+		// 4. Pool is at capacity — queue until a worker is released or cancelled.
 		const waited = await new Promise<WorkerRecord>((resolve, reject) => {
-			this.waiters.push({ sessionId, resolve, reject });
+			this.waiters.push({ sessionId, turnId, resolve, reject });
 		});
 		await waited.readyPromise;
 		return waited;
@@ -662,6 +721,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			return;
 		}
 
+		// Reclaim excess workers after a dynamic maxWorkers shrink.
+		if (this.workers.size > this.maxWorkers) {
+			this.terminateWorker(worker, "max_workers_reduced");
+			this.dispatchWaiters();
+			return;
+		}
+
 		if (this.dispatchWaiters()) return;
 		this.scheduleIdleEviction(worker);
 	}
@@ -669,6 +735,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private dispatchWaiters(): boolean {
 		let dispatched = false;
 		while (this.waiters.length > 0 && !this.shuttingDown) {
+			if (this.busyWorkerCount() >= this.maxWorkers) break;
 			// 1. Prefer pairing an idle non-stale worker with a waiter sharing its lastSessionId.
 			let matchedWorker: WorkerRecord | null = null;
 			let matchedWaiterIndex = -1;
@@ -772,65 +839,80 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
 				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 			} else {
-				const worker = await this.acquireWorker(sessionId);
+				let worker: WorkerRecord | null = null;
 				try {
-					await lifecycle?.onStart?.();
-					const workspaceSnapshot = this.resolveWorkspaceSnapshot
-						? await this.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
-						: null;
-					const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? this.resolveCwd?.(sessionPath) ?? undefined;
-					const currentConfig = this.getConfig();
-					const targetModel = this.resolveTargetModel
-						? (this.resolveTargetModel(sessionId, currentConfig) ?? undefined)
-						: defaultTargetModelFromConfig(currentConfig);
-					const result = await new Promise<{
-						status: "completed" | "aborted" | "error";
-						fullText: string;
-						errorMessage?: string;
-						reason?: string;
-					}>((resolve) => {
-						const handle: ActiveTurnHandle = {
-							turnId,
-							sessionId,
-							sessionPath,
-							onEvent,
-							abortController: new AbortController(),
-							resolve,
-						};
-						worker.activeTurn = handle;
-						this.activeTurnToWorker.set(turnId, worker);
-						this.send(worker, {
-							type: "turn:run",
-							turnId,
-							sessionId,
-							sessionPath,
-							cwd: resolvedCwd,
-							prompt,
-							images,
-							imageFallbackPrompt,
-							attachmentContext,
-							mode,
-							...(workspaceSnapshot ? { workspaceSnapshot } : {}),
-							...(targetModel ? { targetModel } : {}),
-						});
-					});
-					if (result.status === "completed") {
-						outcome = { type: "completed", fullText: result.fullText };
-					} else if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
-						outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
-					} else {
-						outcome = {
-							type: "error",
-							error: new Error(result.errorMessage || "Worker turn failed"),
-							fullText: result.fullText,
-						};
-					}
+					worker = await this.acquireWorker(sessionId, turnId);
 				} catch (error) {
-					outcome = lifecycle?.isCancellationRequested?.()
-						? { type: "aborted", reason: "cancelled", error, fullText: "" }
-						: { type: "error", error, fullText: "" };
-				} finally {
-					this.releaseWorker(worker);
+					if (isQueueTaskCancelled(error) || lifecycle?.isCancellationRequested?.()) {
+						outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+					} else {
+						outcome = { type: "error", error, fullText: "" };
+					}
+				}
+				if (worker) {
+					try {
+						if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+							outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+						} else {
+							await lifecycle?.onStart?.();
+							const workspaceSnapshot = this.resolveWorkspaceSnapshot
+								? await this.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
+								: null;
+							const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? this.resolveCwd?.(sessionPath) ?? undefined;
+							const currentConfig = this.getConfig();
+							const targetModel = this.resolveTargetModel
+								? (this.resolveTargetModel(sessionId, currentConfig) ?? undefined)
+								: defaultTargetModelFromConfig(currentConfig);
+							const result = await new Promise<{
+								status: "completed" | "aborted" | "error";
+								fullText: string;
+								errorMessage?: string;
+								reason?: string;
+							}>((resolve) => {
+								const handle: ActiveTurnHandle = {
+									turnId,
+									sessionId,
+									sessionPath,
+									onEvent,
+									abortController: new AbortController(),
+									resolve,
+								};
+								worker!.activeTurn = handle;
+								this.activeTurnToWorker.set(turnId, worker!);
+								this.send(worker!, {
+									type: "turn:run",
+									turnId,
+									sessionId,
+									sessionPath,
+									cwd: resolvedCwd,
+									prompt,
+									images,
+									imageFallbackPrompt,
+									attachmentContext,
+									mode,
+									...(workspaceSnapshot ? { workspaceSnapshot } : {}),
+									...(targetModel ? { targetModel } : {}),
+								});
+							});
+							if (result.status === "completed") {
+								outcome = { type: "completed", fullText: result.fullText };
+							} else if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
+								outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
+							} else {
+								outcome = {
+									type: "error",
+									error: new Error(result.errorMessage || "Worker turn failed"),
+									fullText: result.fullText,
+								};
+							}
+						}
+					} catch (error) {
+						outcome = lifecycle?.isCancellationRequested?.()
+							? { type: "aborted", reason: "cancelled", error, fullText: "" }
+							: { type: "error", error, fullText: "" };
+					} finally {
+						this.releaseWorker(worker);
+					}
 				}
 			}
 
@@ -901,12 +983,21 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	async abortPromptForTurnToken(token: string): Promise<boolean> {
 		const worker = this.activeTurnToWorker.get(token);
-		if (!worker || worker.exited) return false;
-		if (worker.activeTurn?.turnId === token && !worker.activeTurn.abortController.signal.aborted) {
-			worker.activeTurn.abortController.abort("turn_aborted");
+		if (worker && !worker.exited) {
+			if (worker.activeTurn?.turnId === token && !worker.activeTurn.abortController.signal.aborted) {
+				worker.activeTurn.abortController.abort("turn_aborted");
+			}
+			this.send(worker, { type: "turn:abort", turnId: token, reason: "cancelled" });
+			return true;
 		}
-		this.send(worker, { type: "turn:abort", turnId: token, reason: "cancelled" });
-		return true;
+		// If the turn is still waiting in the pool queue, evict it immediately.
+		const waiterIdx = this.waiters.findIndex((waiter) => waiter.turnId === token);
+		if (waiterIdx !== -1) {
+			const [waiter] = this.waiters.splice(waiterIdx, 1);
+			waiter.reject(new QueueTaskCancelledError("Turn cancelled while queued"));
+			return true;
+		}
+		return false;
 	}
 
 	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean> {

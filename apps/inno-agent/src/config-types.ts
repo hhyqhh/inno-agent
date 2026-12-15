@@ -171,6 +171,8 @@ export interface InnoSidebarState {
 export type InnoNarrowWindowPanelMode = "expand" | "direct";
 export type InnoUiScale = "comfortable" | "compact";
 export type InnoTaskProcessDisplay = "summary" | "expanded";
+export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
+export const DEFAULT_MAX_CONCURRENT_SESSIONS: MaxConcurrentSessions = 3;
 
 export interface InnoUiConfig {
 	theme: string;
@@ -321,6 +323,8 @@ export interface InnoConfig {
 	smartInput?: InnoSmartInputConfig;
 	mcp?: InnoMcpConfig;
 	ui?: InnoUiConfig;
+	/** Max concurrent chat sessions in worker-pool mode (1, 3, 5, or "unlimited"; default 3). */
+	maxConcurrentSessions?: MaxConcurrentSessions;
 	scheduler?: InnoSchedulerConfig;
 	/**
 	 * Optional OCR API config (Baidu PaddleOCR-VL). When the configured model

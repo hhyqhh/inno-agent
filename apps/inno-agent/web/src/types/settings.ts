@@ -117,6 +117,7 @@ export type WindowCloseBehavior = "ask" | "hide" | "quit";
 export type NarrowWindowPanelMode = "expand" | "direct";
 export type UiScale = "comfortable" | "compact";
 export type TaskProcessDisplay = "summary" | "expanded";
+export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
 
@@ -227,6 +228,7 @@ export interface InnoSettings {
 	literatureReview?: LiteratureReviewSettings;
 	smartInput?: SmartInputSettings;
 	mcp?: { enabled: boolean };
+	maxConcurrentSessions?: MaxConcurrentSessions;
 	ui?: {
 		theme: string;
 		closeBehavior: WindowCloseBehavior;

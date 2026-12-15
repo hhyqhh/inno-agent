@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, it, vi } from "vitest";
+import { getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 import { createEmptySessionFile, runPromptStreamingInSession } from "../../agent/pi-runner.js";
 import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { readText } from "../../storage/file-store.js";
@@ -146,5 +147,44 @@ it("keeps separate queued sessions in the listing while an older session waits f
 			streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: "Test cleanup" }, { persisted: false });
 		}
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+it("reports turns within worker-pool concurrency cap as running while booting, and only marks overflow turns as queued", async () => {
+	const prevExecutor = getAgentExecutor();
+	const created: SessionStreamState[] = [];
+	const mockPoolExecutor = {
+		mode: "worker-pool" as const,
+		getStats: () => ({ total: 3, busy: 3, idle: 0, queuedWaiters: 1, maxWorkers: 3, warmWorkers: 1, unexpectedExits: 0 }),
+		isTurnQueued: (token: string) => created[3]?.turnId === token,
+	} as unknown as AgentExecutor;
+	setAgentExecutor(mockPoolExecutor);
+	try {
+		for (let i = 0; i < 4; i++) {
+			created.push(streamRegistry.createTurn({
+				sessionId: `boot-session-${i}.jsonl`,
+				clientRequestId: `req-${i}`,
+				workspaceId: TEMP_WORKSPACE_ID,
+				workspaceRoot: "/tmp",
+				inputSnapshot: { prompt: `msg ${i}`, submittedAt: new Date(Date.now() + i).toISOString(), images: [] },
+				baselineMessageCount: 0,
+				baselineSessionRevision: "initial",
+			}));
+		}
+		const response = new TestResponse();
+		await handleChatRoutes(request(), response as unknown as ServerResponse, "GET", "/api/chat/queue", {} as ChatRouteContext);
+		const payload = JSON.parse(response.body) as { active: Array<{ sessionId: string; status: string }>; maxConcurrentSessions: number };
+		expect(payload.maxConcurrentSessions).toBe(3);
+		expect(payload.active.map((item) => [item.sessionId, item.status])).toEqual([
+			["boot-session-0.jsonl", "running"],
+			["boot-session-1.jsonl", "running"],
+			["boot-session-2.jsonl", "running"],
+			["boot-session-3.jsonl", "queued"],
+		]);
+	} finally {
+		for (const state of created) {
+			streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: "Test cleanup" }, { persisted: false });
+		}
+		setAgentExecutor(prevExecutor);
 	}
 });

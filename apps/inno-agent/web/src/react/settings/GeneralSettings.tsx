@@ -3,7 +3,7 @@ import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
-import type { NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import type { MaxConcurrentSessions, NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
@@ -175,6 +175,45 @@ function TaskProcessDisplaySelect() {
 	);
 }
 
+function MaxConcurrentSessionsSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		limit: settingsStore.settings?.maxConcurrentSessions ?? 3,
+		isSaving: settingsStore.isSavingMaxConcurrentSessions,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		const parsed: MaxConcurrentSessions | null = value === "unlimited"
+			? "unlimited"
+			: value === "1"
+				? 1
+				: value === "3"
+					? 3
+					: value === "5"
+						? 5
+						: null;
+		if (parsed === null) return;
+		void settingsStore.saveMaxConcurrentSessions(parsed).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={String(state.limit)}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.maxConcurrentSessions.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="1" label={t("settings.maxConcurrentSessions.options.1")} />
+				<SelectOption value="3" label={t("settings.maxConcurrentSessions.options.3")} />
+				<SelectOption value="5" label={t("settings.maxConcurrentSessions.options.5")} />
+				<SelectOption value="unlimited" label={t("settings.maxConcurrentSessions.options.unlimited")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
 function MarkdownMathToggle() {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(settingsStore, () => ({
@@ -231,6 +270,11 @@ export function GeneralSettings() {
 						label={t("settings.taskProcessDisplay.title")}
 						description={t("settings.sections.general.taskProcessDisplayDesc", "选择对话中展示的任务执行信息")}
 						control={<TaskProcessDisplaySelect />}
+					/>
+					<SettingsRow
+						label={t("settings.maxConcurrentSessions.title")}
+						description={t("settings.sections.general.maxConcurrentSessionsDesc")}
+						control={<MaxConcurrentSessionsSelect />}
 					/>
 					<SettingsRow
 						label={t("settings.closeBehavior.title")}

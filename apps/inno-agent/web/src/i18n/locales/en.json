@@ -313,10 +313,13 @@
 		"queueBusyGoToSession": "Go to session",
 		"queueBusyCancel": "Cancel",
 		"queueSummary": "Chat queue ({{count}} active)",
+		"queueSummaryRunning": "Running sessions ({{count}})",
+		"queueSummaryQueued": "{{queued}} queued · {{running}} running",
 		"queueItemRunning": "Running",
 		"queueItemQueued": "Queued",
 		"queueItemWaitingAnswer": "Waiting for reply",
-		"queueItemCurrent": "Current"
+		"queueItemCurrent": "Current",
+		"queueItemCancel": "Cancel queued turn"
 	},
 	"desktop": {
 		"menu": {
@@ -1498,6 +1501,15 @@
 				"expanded": "Show full process"
 			}
 		},
+		"maxConcurrentSessions": {
+			"title": "Max concurrent sessions",
+			"options": {
+				"1": "1",
+				"3": "3 (Default)",
+				"5": "5",
+				"unlimited": "Unlimited"
+			}
+		},
 		"channels": {
 			"title": "Channels",
 			"feishu": {
@@ -1658,7 +1670,8 @@
 				"closeBehaviorDesc": "Choose what happens when you click the window close button. The dialog's “Remember my choice” option saves it here across platforms.",
 				"narrowWindowPanelModeDesc": "Choose how the left session sidebar and right workspace open in a narrow desktop window. In direct mode, the sidebar opens as an overlay and the workspace opens full width.",
 				"uiScaleDesc": "Adjust the base typography size and density used across the interface.",
-				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion."
+				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion.",
+				"maxConcurrentSessionsDesc": "Maximum number of sessions that can run concurrently before new turns wait in queue. Setting Unlimited may increase memory usage and API rate limits."
 			},
 			"lab": {
 				"desc": "Experimental agent capabilities and smart input settings"

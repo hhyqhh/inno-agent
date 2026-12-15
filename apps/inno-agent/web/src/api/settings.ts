@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -223,6 +223,13 @@ export async function saveTaskProcessDisplay(taskProcessDisplay: TaskProcessDisp
 	return apiFetch<InnoSettings>("/api/settings/task-process-display", {
 		method: "PUT",
 		body: JSON.stringify({ taskProcessDisplay }),
+	});
+}
+
+export async function saveMaxConcurrentSessions(maxConcurrentSessions: MaxConcurrentSessions): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/max-concurrent-sessions", {
+		method: "PUT",
+		body: JSON.stringify({ maxConcurrentSessions }),
 	});
 }
 

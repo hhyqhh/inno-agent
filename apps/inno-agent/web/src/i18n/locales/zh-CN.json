@@ -313,10 +313,13 @@
 		"queueBusyGoToSession": "前往回答",
 		"queueBusyCancel": "取消发送",
 		"queueSummary": "当前对话队列（{{count}} 项）",
+		"queueSummaryRunning": "运行中会话（{{count}}）",
+		"queueSummaryQueued": "排队中（{{queued}}）· 运行中 {{running}}",
 		"queueItemRunning": "输出中",
 		"queueItemQueued": "排队中",
 		"queueItemWaitingAnswer": "等待回复",
-		"queueItemCurrent": "当前"
+		"queueItemCurrent": "当前",
+		"queueItemCancel": "取消排队"
 	},
 	"desktop": {
 		"menu": {
@@ -1498,6 +1501,15 @@
 				"expanded": "展示全部过程"
 			}
 		},
+		"maxConcurrentSessions": {
+			"title": "最大并发会话数",
+			"options": {
+				"1": "1 个",
+				"3": "3 个（默认）",
+				"5": "5 个",
+				"unlimited": "无限"
+			}
+		},
 		"channels": {
 			"title": "消息渠道",
 			"feishu": {
@@ -1658,7 +1670,8 @@
 				"closeBehaviorDesc": "设置点击窗口关闭按钮时的处理方式；确认框中的“记住我的选择”会保存到这里，所有平台通用。",
 				"narrowWindowPanelModeDesc": "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。",
 				"uiScaleDesc": "调整页面使用的基础字号和元素尺寸",
-				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。"
+				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。",
+				"maxConcurrentSessionsDesc": "允许同时运行的对话数量；超出后新对话将自动进入队列等待。设为“无限”时请注意本机内存与模型速率限制。"
 			},
 			"lab": {
 				"desc": "实验性 Agent 能力与便捷输入设置"

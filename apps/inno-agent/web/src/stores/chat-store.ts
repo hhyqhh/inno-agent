@@ -231,6 +231,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	blockerResolved = false;
 	/** Snapshot of all active turns across sessions, for rendering the queue bar. */
 	chatQueue: ChatQueueItem[] = [];
+	maxConcurrentSessions: number | "unlimited" = 3;
 	backgroundCompletedSessionIds: ReadonlySet<string> = new Set();
 	private latestCompletedTurns = new Map<string, string>();
 	private seenCompletedTurns = new Map<string, string>();
@@ -649,6 +650,9 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					|| item.questionPending !== previous.questionPending || item.promptPreview !== previous.promptPreview || item.createdAt !== previous.createdAt;
 			});
 			if (queueChanged) this.chatQueue = active;
+			const nextMax = res?.maxConcurrentSessions;
+			const maxChanged = nextMax !== undefined && nextMax !== this.maxConcurrentSessions;
+			if (maxChanged) this.maxConcurrentSessions = nextMax;
 			const blockerResolved = Boolean(this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)
 				&& !active.some((item) => item.turnId === this.queueBlocker?.turnId));
 			const blockerChanged = blockerResolved !== this.blockerResolved;
@@ -667,9 +671,22 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			const completionChanged = completed.size !== this.backgroundCompletedSessionIds.size
 				|| [...completed].some((id) => !this.backgroundCompletedSessionIds.has(id));
 			if (completionChanged) this.backgroundCompletedSessionIds = completed;
-			if (queueChanged || blockerChanged || completionChanged) this.emit("change", undefined);
+			if (queueChanged || maxChanged || blockerChanged || completionChanged) this.emit("change", undefined);
 		} catch {
 			// Ignore transient queue polling failures.
+		}
+	}
+
+	/** Cancel a queued turn from the queue panel without disturbing other running turns. */
+	async cancelQueuedTurn(sessionId: string, turnId: string): Promise<void> {
+		this.chatQueue = this.chatQueue.filter((item) => item.turnId !== turnId);
+		this.emit("change", undefined);
+		try {
+			await abortChat(sessionId, turnId);
+		} catch {
+			// The queued turn may have already started or finished.
+		} finally {
+			void this.refreshQueue();
 		}
 	}
 

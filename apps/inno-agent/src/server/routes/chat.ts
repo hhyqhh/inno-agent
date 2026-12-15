@@ -370,17 +370,33 @@ export async function handleChatRoutes(
 	if (method === "GET" && url === "/api/chat/queue") {
 		streamRegistry.cleanupExpiredTurns();
 		const blocker = getQueueBlocker?.() ?? null;
-		const active = streamRegistry.listActive().map((state) => ({
-			sessionId: state.sessionId,
-			turnId: state.turnId,
-			status: state.status as "queued" | "running",
-			questionPending: blocker?.turnId === state.turnId
-				? blocker.questionPending
-				: Boolean(state.pendingQuestion),
-			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
-			createdAt: state.createdAt,
-		}));
-		json(res, 200, { active, completed: streamRegistry.listCompleted() });
+		const executor = getAgentExecutor();
+		const maxWorkers = executor.mode === "worker-pool"
+			? (executor.getStats?.().maxWorkers ?? 3)
+			: 1;
+		const activeStates = streamRegistry.listActive();
+		const active = activeStates.map((state, index) => {
+			// Turns start in streamRegistry with status="queued" while a worker
+			// subprocess boots (`readyPromise`). Only expose "queued" when the turn
+			// is genuinely waiting behind saturated concurrency slots, preventing
+			// the queue UI from flashing on sessions 1..maxWorkers.
+			const isActuallyQueued = state.status === "queued" && (
+				executor.isTurnQueued?.(state.turnId) === true
+				|| index >= maxWorkers
+			);
+			return {
+				sessionId: state.sessionId,
+				turnId: state.turnId,
+				status: (isActuallyQueued ? "queued" : "running") as "queued" | "running",
+				questionPending: blocker?.turnId === state.turnId
+					? blocker.questionPending
+					: Boolean(state.pendingQuestion),
+				promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
+				createdAt: state.createdAt,
+			};
+		});
+		const maxConcurrentSessions = maxWorkers === Number.POSITIVE_INFINITY ? "unlimited" : maxWorkers;
+		json(res, 200, { active, completed: streamRegistry.listCompleted(), maxConcurrentSessions });
 		return true;
 	}
 

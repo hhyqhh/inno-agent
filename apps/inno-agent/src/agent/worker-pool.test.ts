@@ -635,4 +635,53 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		await slowTurn;
 		expect(slowCallAborted).toBe(true);
 	});
+
+	it("supports dynamic setMaxWorkers expansion and immediate cancellation of queued waiters", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath,
+		});
+		cleanups.push(() => pool.shutdown());
+
+		// 1. Occupy the single worker with a slow turn.
+		const slow = pool.runPromptInSession("/tmp/dyn-1.jsonl", "SLEEP:250:first");
+		await vi.waitFor(() => expect(pool.stats().busy).toBe(1), { timeout: 3_000 });
+
+		// 2. Queue a second turn and cancel it before it ever acquires a worker.
+		const cancelledOnStart = vi.fn();
+		let cancelledOutcome: string | undefined;
+		const queuedToCancel = pool.runPromptStreamingInSession(
+			"/tmp/dyn-cancel.jsonl",
+			"should-never-run",
+			() => {},
+			undefined,
+			{
+				token: "queued-turn-cancel",
+				onStart: cancelledOnStart,
+				onFinish: (outcome) => { cancelledOutcome = outcome.type; },
+				onFinalizeFailure: () => {},
+			},
+		);
+		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
+		expect(await pool.abortPromptForTurnToken("queued-turn-cancel")).toBe(true);
+		await queuedToCancel;
+		expect(cancelledOnStart).not.toHaveBeenCalled();
+		expect(cancelledOutcome).toBe("aborted");
+		expect(pool.stats().queuedWaiters).toBe(0);
+
+		// 3. Queue a third turn, then expand maxWorkers to Infinity -> waiter dispatches immediately.
+		const queuedToRun = pool.runPromptInSession("/tmp/dyn-2.jsonl", "SLEEP:60:second");
+		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
+		pool.setMaxWorkers(Number.POSITIVE_INFINITY);
+		expect(pool.stats().maxWorkers).toBe(Number.POSITIVE_INFINITY);
+		await vi.waitFor(() => expect(pool.stats().busy).toBe(2), { timeout: 3_000 });
+
+		const [res1, res2] = await Promise.all([slow, queuedToRun]);
+		expect(res1).toContain("first:pid=");
+		expect(res2).toContain("second:pid=");
+	});
 });

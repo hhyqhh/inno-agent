@@ -155,7 +155,7 @@ export function createServerProcessManager({
         // Enable multi-process worker-pool concurrency by default on desktop
         // while keeping conservative memory bounds (overridable via env).
         INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
-        INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS ?? "8",
+        ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
         INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
         ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
       },

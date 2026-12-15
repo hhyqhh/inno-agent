@@ -1,10 +1,13 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { getAgentExecutor } from "../../agent/executor.js";
 import {
 	normalizeHomeShortcuts,
 	normalizeRecentFiles,
 	normalizeSidebarState,
 	normalizeUiConfig,
+	resolveMaxWorkersLimit,
 	type InnoConfig,
+	type MaxConcurrentSessions,
 } from "../../config.js";
 import type { ConfigStore } from "../config-store.js";
 import { json, readBody } from "../http-helpers.js";
@@ -198,6 +201,24 @@ export async function handleSettingsUiRoutes(
 				},
 			};
 		});
+		json(res, 200, await buildSafeSettings(updatedConfig));
+		return true;
+	}
+
+	// PUT /api/settings/max-concurrent-sessions — persist and hot-apply max concurrent chat sessions
+	if (method === "PUT" && url === "/api/settings/max-concurrent-sessions") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const value = body.maxConcurrentSessions;
+		if (value !== 1 && value !== 3 && value !== 5 && value !== "unlimited") {
+			json(res, 400, { error: "maxConcurrentSessions must be one of 1, 3, 5, unlimited" });
+			return true;
+		}
+		const maxConcurrentSessions = value as MaxConcurrentSessions;
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			maxConcurrentSessions,
+		}));
+		getAgentExecutor().setMaxWorkers?.(resolveMaxWorkersLimit(maxConcurrentSessions));
 		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}

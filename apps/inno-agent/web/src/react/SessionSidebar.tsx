@@ -555,8 +555,10 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	}, [groupState.pinnedWorkspaceIds, groupState.togglePinnedWorkspace, t]);
 
 	const renderSession = (session: SessionMeta, showWorkspaceBadge = false) => {
-		const queueIndex = chatLive.chatQueue.findIndex((item) => item.sessionId === session.id);
-		const queueItem = queueIndex >= 0 ? chatLive.chatQueue[queueIndex] : undefined;
+		const queueItem = chatLive.chatQueue.find((item) => item.sessionId === session.id);
+		const queuedRank = queueItem?.status === "queued"
+			? chatLive.chatQueue.filter((item) => item.status === "queued").findIndex((item) => item.sessionId === session.id) + 1
+			: 0;
 		const isCurrent = state.currentSessionId === session.id;
 		const isCompleted = !isCurrent && chatLive.completedSessions.has(session.id);
 		let liveStatus: SessionLiveStatus | undefined;
@@ -586,7 +588,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				opening={state.openingSessionId === session.id}
 				liveStatus={liveStatus}
 				highlightActiveSurface={isRuntimeActive}
-				queueIndex={queueIndex >= 0 ? queueIndex + 1 : undefined}
+				queueIndex={queuedRank > 0 ? queuedRank : undefined}
 				pinned={groupState.pinnedSessionIds.has(session.id)}
 				workspaceBadge={showWorkspaceBadge ? groupState.sessionWorkspaceBadges.get(session.id) : undefined}
 				editing={editingId === session.id}

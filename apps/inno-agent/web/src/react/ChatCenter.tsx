@@ -120,7 +120,7 @@ export const ChatCenter = memo(function ChatCenter({
 			|| chat.pendingPermission
 			|| sessions.busyBlocker
 			|| chat.queueBlocker
-			|| chat.chatQueue.length > 1,
+			|| chat.chatQueue.some((item) => item.status === "queued"),
 	);
 
 	const clearEditTarget = useCallback(() => {

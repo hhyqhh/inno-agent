@@ -42,6 +42,8 @@ export interface AgentExecutorStats {
 export interface AgentExecutor {
 	readonly mode: ExecutionMode;
 	getStats?(): AgentExecutorStats;
+	setMaxWorkers?(limit: number): void;
+	isTurnQueued?(token: string): boolean;
 	getSessionContextUsage?(sessionId: string): SessionContextUsage | null;
 	runPromptInSession(
 		sessionPath: string,

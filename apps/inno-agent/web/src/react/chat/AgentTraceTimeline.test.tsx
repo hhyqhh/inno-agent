@@ -324,6 +324,33 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("未完成 · 原因未知");
 	});
 
+	it("marks a turn with recovered auto_retry_end carrying error text as completed", () => {
+		const recoveredRetry: ChatTraceStep = {
+			id: "system:auto_retry:1",
+			kind: "system",
+			status: "completed",
+			title: "自动重试结束",
+			eventType: "auto_retry_end",
+			eventPhase: "end",
+			attempt: 1,
+			summary: "第 1 次自动重试成功（上次网络错误: fetch failed）",
+		};
+		const view = render(
+			<AgentTraceTimeline
+				steps={[recoveredRetry, { ...thinking, status: "completed" }]}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("已完成");
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).not.toContain("因其他原因中断");
+
+		view.rerender(
+			<AgentTraceTimeline
+				steps={[{ ...recoveredRetry, status: "error", summary: "自动重试失败: provider timeout" }]}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("因其他原因中断");
+	});
+
 	it("expands only the clicked thinking row when trace ids are duplicated", () => {
 		render(
 			<AgentTraceTimeline

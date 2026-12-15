@@ -844,14 +844,25 @@ export class PiSessionRuntime {
 						errorMessage: event.errorMessage,
 						elapsedMs: Date.now() - promptStartTime,
 					}, "LLM API call failed, auto-retrying...");
-				} else if (logAutoRetry && event.type === "auto_retry_end") {
+				} else if (event.type === "auto_retry_end") {
 					if (event.success) {
-						obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
+						// Clear transient streamError from the failed attempt that
+						// triggered auto-retry so a recovered turn finishes as "done"
+						// instead of failing with the stale pre-retry network error.
+						if (!loopTripped) streamError = undefined;
+						if (logAutoRetry) {
+							obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
+						}
 					} else {
-						obsLogger.error(
-							{ event: "auto_retry_end", success: false, finalError: event.finalError, elapsedMs: Date.now() - promptStartTime },
-							"LLM API auto-retry failed",
-						);
+						if (!loopTripped && event.finalError) {
+							streamError = event.finalError;
+						}
+						if (logAutoRetry) {
+							obsLogger.error(
+								{ event: "auto_retry_end", success: false, finalError: event.finalError, elapsedMs: Date.now() - promptStartTime },
+								"LLM API auto-retry failed",
+							);
+						}
 					}
 				}
 			});

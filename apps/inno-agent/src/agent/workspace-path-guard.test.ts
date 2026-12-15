@@ -1,7 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { PermissionBridge } from "./permission-bridge.js";
 import { checkWorkspaceMutationPath, classifyDangerousWorkspacePath } from "./workspace-path-guard.js";
@@ -62,10 +63,79 @@ describe("workspace-path-guard & sensitive workspace mutation approval", () => {
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: reqId1, decision: "deny", reason: "禁止修改 MCP 配置" });
 		await expect(denyPromise).resolves.toMatchObject({ block: true, reason: "禁止修改 MCP 配置" });
 
-		// Writing .git/hooks/pre-commit allows when explicitly approved.
-		const allowPromise = guard({ toolName: "write", input: { path: ".git/hooks/pre-commit" } });
-		const reqEvent = events.find((e) => e.type === "permission_request" && e.path === ".git/hooks/pre-commit")!;
+		// Writing Git metadata is blocked outright (no approval card): repository config can
+		// execute commands on `git status` / `git diff`, so an allow would never be safe.
+		await expect(guard({ toolName: "write", input: { path: ".git/hooks/pre-commit" } })).resolves.toMatchObject({ block: true });
+		// No new approval card (the earlier deny only added a permission_resolved event).
+		expect(events.filter((e) => e.type === "permission_request")).toHaveLength(1);
+
+		// Writing .vscode/tasks.json allows when explicitly approved.
+		const allowPromise = guard({ toolName: "write", input: { path: ".vscode/tasks.json" } });
+		const reqEvent = events.find((e) => e.type === "permission_request" && e.path === ".vscode/tasks.json")!;
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: String(reqEvent.requestId), decision: "allow_once" });
 		await expect(allowPromise).resolves.toBeUndefined();
 	});
+});
+
+describe("workspace-path-guard", () => {
+	let workspaceDir: string;
+
+	beforeEach(() => {
+		workspaceDir = mkdtempSync(join(tmpdir(), "inno-workspace-guard-"));
+	});
+
+	afterEach(() => {
+		rmSync(workspaceDir, { recursive: true, force: true });
+	});
+
+	it.each([
+		".git",
+		".git/config",
+		".git/HEAD",
+		".git/hooks/pre-commit",
+		"nested/.git/config",
+		".gitmodules",
+		".gitattributes",
+		"nested/.gitmodules",
+		"nested/.gitattributes",
+		".GIT/config",
+		"@.git/config",
+	])("blocks Git metadata mutation through %s", (requestedPath) => {
+		expect(checkWorkspaceMutationPath(workspaceDir, requestedPath)).toMatchObject({
+			allowed: false,
+			reason: "git_metadata",
+		});
+	});
+
+	it("blocks an absolute Git metadata path inside the workspace", () => {
+		expect(checkWorkspaceMutationPath(workspaceDir, join(workspaceDir, ".git", "config"))).toMatchObject({
+			allowed: false,
+			reason: "git_metadata",
+		});
+	});
+
+	it.skipIf(process.platform === "win32")("blocks a symlink alias that resolves into .git", () => {
+		mkdirSync(join(workspaceDir, ".git"));
+		symlinkSync(".git", join(workspaceDir, "metadata-alias"), "dir");
+		expect(checkWorkspaceMutationPath(workspaceDir, "metadata-alias/config")).toMatchObject({
+			allowed: false,
+			reason: "git_metadata",
+		});
+	});
+
+	it.skipIf(process.platform === "win32")("blocks .git even when it is a symlink to another directory", () => {
+		mkdirSync(join(workspaceDir, "metadata"));
+		symlinkSync("metadata", join(workspaceDir, ".git"), "dir");
+		expect(checkWorkspaceMutationPath(workspaceDir, ".git/config")).toMatchObject({
+			allowed: false,
+			reason: "git_metadata",
+		});
+	});
+
+	it.each(["notes.md", "nested/notes.md", ".gitignore", "git/config", "repository.git/config", ".gitmodules.backup"])(
+		"continues to allow ordinary workspace mutation through %s",
+		(requestedPath) => {
+			expect(checkWorkspaceMutationPath(workspaceDir, requestedPath)).toMatchObject({ allowed: true });
+		},
+	);
 });

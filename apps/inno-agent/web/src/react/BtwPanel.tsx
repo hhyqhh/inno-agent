@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowUp, Check, Copy, CornerUpLeft, FileText, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, Square, X } from "lucide-react";
+import { AlertTriangle, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { appStore } from "../stores/app-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
@@ -12,9 +12,6 @@ import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { MarkdownArtifact } from "./MarkdownArtifact.js";
-import { AgentTraceTimeline } from "./chat/AgentTraceTimeline.js";
-import { ModelPicker } from "./chat/ModelPicker.js";
 import {
 	Button,
 	ConfirmCard,
@@ -29,308 +26,13 @@ import {
 	PromptButton,
 	pushNotice,
 	TabPanel,
-	Tooltip,
 } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";
-import {
-	constrainBtwGeometry,
-	defaultBtwGeometry,
-	moveBtwGeometry,
-	resizeBtwGeometry,
-	type BtwResizeEdge,
-	type BtwViewportSize,
-} from "../utils/btw-window.js";
-import type { BtwExchange, BtwTabState, BtwWindowGeometry } from "../types/btw.js";
-import type { ChatTraceStep } from "../types/chat.js";
-
-interface BtwExchangeItemProps {
-	exchange: BtwExchange;
-	isDocked: boolean;
-	pending: boolean;
-	copiedQuestion: boolean;
-	copiedAnswer: boolean;
-	canBringBack: boolean;
-	bringingBackBusy: boolean;
-	isBringingBack: boolean;
-	savingNoteBusy: boolean;
-	isSavingNote: boolean;
-	onCopy: (key: string, text: string) => void;
-	onRetry: (exchangeId: string) => void;
-	onBringBack: (exchange: BtwExchange) => void;
-	onSaveAsNote: (exchange: BtwExchange) => void;
-}
-
-const BtwExchangeItem = memo(function BtwExchangeItem({
-	exchange,
-	isDocked,
-	pending,
-	copiedQuestion,
-	copiedAnswer,
-	canBringBack,
-	bringingBackBusy,
-	isBringingBack,
-	savingNoteBusy,
-	isSavingNote,
-	onCopy,
-	onRetry,
-	onBringBack,
-	onSaveAsNote,
-}: BtwExchangeItemProps) {
-	const { t } = useTranslation();
-	// Cache derived trace steps per exchange reference so completed turns do not
-	// allocate fresh step arrays and re-diff AgentTraceTimeline during streaming.
-	const traceSteps = useMemo(() => buildBtwTraceSteps(exchange), [exchange]);
-	const questionCopyKey = `${exchange.id}:question`;
-	const answerCopyKey = `${exchange.id}:answer`;
-	const questionTime = formatExchangeTime(exchange.startedAt);
-	const answerTime = formatExchangeTime(exchange.finishedAt ?? exchange.startedAt);
-	const useTraceShell = exchange.status === "pending" || Boolean(exchange.thinking || exchange.traceSteps?.length);
-	return (
-		<div className="flex flex-col gap-5">
-			<div className="flex justify-end">
-				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] max-md:max-w-[88%]" : "max-w-[85%]"}`}>
-					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.65]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
-						{exchange.question}
-					</div>
-					<div className="inno-message-actions">
-						{questionTime ? (
-							<time dateTime={exchange.startedAt}>{questionTime}</time>
-						) : null}
-						<IconButton
-							size="xs"
-							className="inno-message-action"
-							title={copiedQuestion ? t("common.copied") : t("common.copy")}
-							aria-label={copiedQuestion ? t("common.copied") : t("common.copy")}
-							onClick={() => onCopy(questionCopyKey, exchange.question)}
-						>
-							{copiedQuestion ? <Check size={14} /> : <Copy size={14} />}
-						</IconButton>
-					</div>
-				</div>
-			</div>
-			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[1.75]" : "text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
-				{exchange.status === "pending" ? (
-					<div className="inno-trace-shell">
-						<AgentTraceTimeline
-							steps={traceSteps}
-							isSending
-							startedAt={exchange.startedAt}
-							showText
-							animateStreamingText
-						/>
-					</div>
-				) : exchange.status === "error" ? (
-					<span className="flex items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 text-[var(--inno-danger)]">
-						<span className="min-w-0 flex-1 text-xs">{t("btw.error", { message: exchange.error ?? "" })}</span>
-						<Button
-							variant="secondary"
-							size="compact"
-							className="shrink-0"
-							onClick={() => onRetry(exchange.id)}
-						>
-							<RotateCcw size={12} aria-hidden="true" />
-							{t("btw.retry")}
-						</Button>
-					</span>
-				) : (
-					<>
-						{useTraceShell ? (
-							<div className="inno-trace-shell">
-								<AgentTraceTimeline
-									steps={traceSteps}
-									startedAt={exchange.startedAt}
-									finishedAt={exchange.finishedAt}
-									showText
-									fallbackText={exchange.answer}
-								/>
-							</div>
-						) : (
-							<MarkdownArtifact content={exchange.answer} />
-						)}
-						{exchange.refs?.length ? (
-							<div className="mt-2 flex flex-wrap items-center gap-1.5">
-								{exchange.refs.map((ref, idx) => (
-									<button
-										key={`${ref.type}-${ref.path ?? ref.sessionId ?? idx}`}
-										type="button"
-										className="inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-sidebar-active)] hover:text-[var(--inno-text)]"
-										onClick={() => {
-											if (ref.type === "file" && ref.path) {
-												void workspaceStore.selectFile(ref.path, undefined, ref.workspaceId ?? null);
-											} else if (ref.type === "session" && ref.sessionId) {
-												void sessionsStore.openSession(ref.sessionId);
-											}
-										}}
-									>
-										<span className="truncate">{ref.type === "session" ? `↗ ${ref.label}` : ref.label}</span>
-									</button>
-								))}
-							</div>
-						) : null}
-						<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-[var(--inno-text-muted)]">
-							{exchange.answer.trim() ? (
-								<IconButton
-									size="xs"
-									className="inno-message-action"
-									title={copiedAnswer ? t("common.copied") : t("common.copy")}
-									aria-label={copiedAnswer ? t("common.copied") : t("common.copy")}
-									onClick={() => onCopy(answerCopyKey, exchange.answer)}
-								>
-									{copiedAnswer ? <Check size={14} /> : <Copy size={14} />}
-								</IconButton>
-							) : null}
-							{!pending ? (
-								<IconButton
-									size="xs"
-									className="inno-message-action"
-									title={t("chat.retryLast", "重新生成")}
-									aria-label={t("chat.retryLast", "重新生成")}
-									onClick={() => onRetry(exchange.id)}
-								>
-									<RotateCcw size={14} />
-								</IconButton>
-							) : null}
-							{answerTime ? (
-								<time className="px-1 tabular-nums text-[var(--inno-text-subtle)]" dateTime={exchange.finishedAt ?? exchange.startedAt}>
-									{answerTime}
-								</time>
-							) : null}
-							{canBringBack ? (
-								exchange.broughtBack ? (
-									<span className="inline-flex items-center gap-1 px-1.5 text-xs text-[var(--inno-text-subtle)]">
-										<Check size={13} aria-hidden="true" />
-										{t("btw.broughtBack")}
-									</span>
-								) : (
-									<Button
-										variant="ghost"
-										size="xs"
-										disabled={bringingBackBusy}
-										title={t("btw.bringBackHint")}
-										onClick={() => onBringBack(exchange)}
-									>
-										{isBringingBack ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
-										{t("btw.bringBack")}
-									</Button>
-								)
-							) : null}
-							<Button
-								variant="ghost"
-								size="xs"
-								disabled={savingNoteBusy}
-								onClick={() => onSaveAsNote(exchange)}
-							>
-								{isSavingNote ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
-								<span>{t("btw.saveAsNote", "存为笔记")}</span>
-							</Button>
-						</div>
-					</>
-				)}
-			</div>
-		</div>
-	);
-});
-
-// Restored legacy native pointer-capture drag threshold (replaced dnd-kit drag
-// which had pointer/transform glitches in floating windows).
-const BTW_DRAG_MOVE_THRESHOLD = 5;
-
-function formatExchangeTime(iso?: string): string {
-	if (!iso) return "";
-	const timestamp = Date.parse(iso);
-	if (!Number.isFinite(timestamp)) return "";
-	const date = new Date(timestamp);
-	if (Number.isNaN(date.getTime())) return "";
-	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-function buildBtwTraceSteps(exchange: BtwExchange): ChatTraceStep[] {
-	const steps: ChatTraceStep[] = [];
-	const startedAtMs = exchange.startedAt ? Date.parse(exchange.startedAt) || Date.now() : Date.now();
-	if (exchange.traceSteps?.length) {
-		steps.push(...exchange.traceSteps);
-	}
-	if (exchange.status === "pending") {
-		if (exchange.thinking) {
-			steps.push({
-				id: `${exchange.id}-thinking`,
-				kind: "thinking",
-				title: "",
-				text: exchange.thinking,
-				status: exchange.answer ? "completed" : "running",
-				startedAt: startedAtMs,
-			});
-		}
-		if (exchange.answer) {
-			steps.push({
-				id: `${exchange.id}-answer`,
-				kind: "answer",
-				title: "",
-				text: exchange.answer,
-				status: "running",
-				startedAt: startedAtMs,
-			});
-		}
-		if (!exchange.thinking && !exchange.answer) {
-			steps.push({
-				id: `${exchange.id}-thinking`,
-				kind: "thinking",
-				title: "",
-				status: "running",
-				startedAt: startedAtMs,
-			});
-		}
-		return steps;
-	}
-	if (exchange.thinking) {
-		steps.push({
-			id: `${exchange.id}-thinking`,
-			kind: "thinking",
-			title: "",
-			text: exchange.thinking,
-			status: "completed",
-			startedAt: startedAtMs,
-		});
-	}
-	if (exchange.answer) {
-		steps.push({
-			id: `${exchange.id}-answer`,
-			kind: "answer",
-			title: "",
-			text: exchange.answer,
-			status: "completed",
-			startedAt: startedAtMs,
-		});
-	}
-	return steps;
-}
-
-interface GeometryInteractionState {
-	pointerId: number;
-	startX: number;
-	startY: number;
-	geometry: BtwWindowGeometry;
-	latestGeometry: BtwWindowGeometry;
-}
-
-interface DragState extends GeometryInteractionState {
-	active: boolean;
-}
-
-interface ResizeState extends GeometryInteractionState {
-	edge: BtwResizeEdge;
-}
-
-const RESIZE_HANDLES: Array<{ edge: BtwResizeEdge; className: string }> = [
-	{ edge: "n", className: "inno-btw-resize-handle-n" },
-	{ edge: "ne", className: "inno-btw-resize-handle-ne" },
-	{ edge: "e", className: "inno-btw-resize-handle-e" },
-	{ edge: "se", className: "inno-btw-resize-handle-se" },
-	{ edge: "s", className: "inno-btw-resize-handle-s" },
-	{ edge: "sw", className: "inno-btw-resize-handle-sw" },
-	{ edge: "w", className: "inno-btw-resize-handle-w" },
-	{ edge: "nw", className: "inno-btw-resize-handle-nw" },
-];
+import type { BtwExchange, BtwTabState } from "../types/btw.js";
+import { RESIZE_HANDLES } from "./btw/btw-helpers.js";
+import { BtwComposer } from "./btw/BtwComposer.js";
+import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
+import { useBtwWindowGeometry } from "./btw/useBtwWindowGeometry.js";
 
 /**
  * A floating side-question window. Its contents are deliberately rendered
@@ -405,7 +107,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const [dockedMenuOpen, setDockedMenuOpen] = useState(false);
 	const [modelPickerOpen, setModelPickerOpen] = useState(false);
 	const [exitIntent, setExitIntent] = useState<"minimize" | "dock">("minimize");
-	const windowRef = useRef<HTMLDivElement | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const tabStripRef = useRef<HTMLDivElement | null>(null);
@@ -413,22 +114,30 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
 	const confirmDeleteRef = useRef<HTMLButtonElement | null>(null);
 	const focusBeforeConfirmRef = useRef<HTMLElement | null>(null);
-	const dragRef = useRef<DragState | null>(null);
-	const resizeRef = useRef<ResizeState | null>(null);
-	const visualGeometryRef = useRef<BtwWindowGeometry | null>(null);
-	const geometryFrameRef = useRef<number | null>(null);
 	const nearBottomRef = useRef(true);
 
+	const {
+		windowRef,
+		renderGeometry,
+		beginDrag,
+		moveDrag,
+		endDrag,
+		beginResize,
+		moveResize,
+		endResize,
+		cancelInteractions,
+	} = useBtwWindowGeometry({
+		isDocked,
+		visible: btw.visible,
+		windowInitialized: btw.windowInitialized,
+		geometry: btw.geometry,
+		sessionId,
+	});
+
 	useEffect(() => () => {
-		dragRef.current = null;
-		resizeRef.current = null;
-		if (geometryFrameRef.current !== null && typeof window !== "undefined") {
-			window.cancelAnimationFrame(geometryFrameRef.current);
-		}
 		if (copyResetTimerRef.current !== null && typeof window !== "undefined") {
 			window.clearTimeout(copyResetTimerRef.current);
 		}
-		geometryFrameRef.current = null;
 	}, []);
 
 	const copyText = async (key: string, text: string) => {
@@ -449,98 +158,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	useEffect(() => {
 		if (sessionId) void btwStore.setMainSession(sessionId);
 	}, [sessionId]);
-
-	const getViewport = (): BtwViewportSize | null => {
-		const layer = windowRef.current?.parentElement;
-		if (!layer) return null;
-		return {
-			width: layer.clientWidth,
-			height: layer.clientHeight,
-			composerClearance: 88,
-		};
-	};
-
-	const getInteractionGeometry = (): BtwWindowGeometry | null => {
-		const source = visualGeometryRef.current ?? btwStore.windowGeometry;
-		const viewport = getViewport();
-		return viewport ? constrainBtwGeometry(source, viewport) : null;
-	};
-
-	// Pointer events can arrive much faster than React can reconcile a panel
-	// containing markdown. Keep drag/resize frames local to the DOM and commit
-	// one geometry update when the pointer is released.
-	const applyVisualGeometry = (geometry: BtwWindowGeometry) => {
-		const element = windowRef.current;
-		if (!element) return;
-		element.style.left = `${geometry.x}px`;
-		element.style.top = `${geometry.y}px`;
-		element.style.width = `${geometry.width}px`;
-		element.style.height = `${geometry.height}px`;
-	};
-
-	const cancelGeometryFrame = () => {
-		if (geometryFrameRef.current === null) return;
-		if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
-			window.cancelAnimationFrame(geometryFrameRef.current);
-		}
-		geometryFrameRef.current = null;
-	};
-
-	const scheduleVisualGeometry = (geometry: BtwWindowGeometry) => {
-		visualGeometryRef.current = { ...geometry };
-		if (geometryFrameRef.current !== null) return;
-		if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-			applyVisualGeometry(geometry);
-			return;
-		}
-		geometryFrameRef.current = window.requestAnimationFrame(() => {
-			geometryFrameRef.current = null;
-			if (visualGeometryRef.current) applyVisualGeometry(visualGeometryRef.current);
-		});
-	};
-
-	const commitVisualGeometry = (geometry: BtwWindowGeometry) => {
-		cancelGeometryFrame();
-		visualGeometryRef.current = { ...geometry };
-		applyVisualGeometry(geometry);
-		btwStore.setWindowGeometry(geometry);
-		visualGeometryRef.current = null;
-	};
-
-	useLayoutEffect(() => {
-		if (!btw.visible) return;
-		const layer = windowRef.current?.parentElement;
-		if (!layer) return;
-		let rafId = 0;
-		const updateGeometry = () => {
-			rafId = 0;
-			const viewport = getViewport();
-			if (!viewport) return;
-			const current = btwStore.windowGeometry;
-			const next = btwStore.windowInitialized
-				? constrainBtwGeometry(current, viewport)
-				: defaultBtwGeometry(viewport);
-			if (
-				current.x !== next.x || current.y !== next.y ||
-				current.width !== next.width || current.height !== next.height
-			) {
-				btwStore.setWindowGeometry(next);
-			}
-		};
-		updateGeometry();
-		if (typeof ResizeObserver === "undefined") return;
-		// Omit btw.geometry from dependencies so updating geometry does not tear
-		// down and recreate the ResizeObserver on every resize frame; coalesce
-		// observer callbacks into one rAF.
-		const observer = new ResizeObserver(() => {
-			if (rafId === 0) rafId = window.requestAnimationFrame(updateGeometry);
-		});
-		observer.observe(layer);
-		return () => {
-			if (rafId !== 0) window.cancelAnimationFrame(rafId);
-			observer.disconnect();
-		};
-	}, [btw.visible, btw.windowInitialized]);
 
 	useLayoutEffect(() => {
 		if (!btw.visible || !btw.activeTab) return;
@@ -629,97 +246,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!sessionId || !activeTab) return;
 		btwStore.floatTab(activeTab.id, sessionId);
 		reconcileWorkspaceAfterTabRemoved(sessionId);
-	};
-
-	const finishDrag = () => {
-		const drag = dragRef.current;
-		if (!drag) return;
-		dragRef.current = null;
-		if (!drag.active || !sessionId) return;
-		commitVisualGeometry(drag.latestGeometry);
-		btwStore.flushPersistence(sessionId);
-	};
-
-	const finishResize = () => {
-		const resize = resizeRef.current;
-		if (!resize) return;
-		const geometry = resize.latestGeometry;
-		resizeRef.current = null;
-		if (!sessionId) return;
-		commitVisualGeometry(geometry);
-		btwStore.flushPersistence(sessionId);
-	};
-
-	// Always terminate drag/resize if pointer is released outside the chat pane
-	// or window (prevents stale drag state from "re-attaching" on re-entry).
-	useEffect(() => {
-		if (isDocked) return;
-		const onGlobalEnd = () => {
-			if (dragRef.current) finishDrag();
-			if (resizeRef.current) finishResize();
-		};
-		window.addEventListener("pointerup", onGlobalEnd, true);
-		window.addEventListener("pointercancel", onGlobalEnd, true);
-		window.addEventListener("blur", onGlobalEnd);
-		return () => {
-			window.removeEventListener("pointerup", onGlobalEnd, true);
-			window.removeEventListener("pointercancel", onGlobalEnd, true);
-			window.removeEventListener("blur", onGlobalEnd);
-		};
-	});
-
-	const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		if (isDocked) return;
-		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry || resizeRef.current) return;
-		if ((event.target as HTMLElement).closest("button, input, textarea, a")) return;
-		dragRef.current = {
-			pointerId: event.pointerId,
-			startX: event.clientX,
-			startY: event.clientY,
-			geometry,
-			latestGeometry: { ...geometry },
-			active: false,
-		};
-		event.currentTarget.setPointerCapture(event.pointerId);
-		event.preventDefault();
-	};
-
-	const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (!drag || drag.pointerId !== event.pointerId) return;
-		if ((event.buttons & 1) === 0) {
-			if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-				event.currentTarget.releasePointerCapture(event.pointerId);
-			}
-			finishDrag();
-			return;
-		}
-		if (!drag.active) {
-			const movedX = event.clientX - drag.startX;
-			const movedY = event.clientY - drag.startY;
-			if (Math.hypot(movedX, movedY) <= BTW_DRAG_MOVE_THRESHOLD) return;
-			drag.active = true;
-		}
-		const viewport = getViewport();
-		if (!viewport) return;
-		const nextGeometry = moveBtwGeometry(
-			drag.geometry,
-			event.clientX - drag.startX,
-			event.clientY - drag.startY,
-			viewport,
-		);
-		drag.latestGeometry = nextGeometry;
-		scheduleVisualGeometry(nextGeometry);
-	};
-
-	const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (!drag || drag.pointerId !== event.pointerId) return;
-		if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-			event.currentTarget.releasePointerCapture(event.pointerId);
-		}
-		finishDrag();
 	};
 
 	const send = () => {
@@ -825,51 +351,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		}
 	};
 
-	const beginResize = (event: ReactPointerEvent<HTMLDivElement>, edge: BtwResizeEdge) => {
-		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry || dragRef.current) return;
-		resizeRef.current = {
-			pointerId: event.pointerId,
-			startX: event.clientX,
-			startY: event.clientY,
-			geometry,
-			latestGeometry: { ...geometry },
-			edge,
-		};
-		event.currentTarget.setPointerCapture(event.pointerId);
-		event.stopPropagation();
-		event.preventDefault();
-	};
-
-	const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const resize = resizeRef.current;
-		if (!resize || resize.pointerId !== event.pointerId) return;
-		if ((event.buttons & 1) === 0) {
-			if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-				event.currentTarget.releasePointerCapture(event.pointerId);
-			}
-			finishResize();
-			return;
-		}
-		const viewport = getViewport();
-		if (!viewport) return;
-		const nextGeometry = resizeBtwGeometry(
-			resize.geometry,
-			resize.edge,
-			event.clientX - resize.startX,
-			event.clientY - resize.startY,
-			viewport,
-		);
-		resize.latestGeometry = nextGeometry;
-		scheduleVisualGeometry(nextGeometry);
-	};
-
-	const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-		if (resizeRef.current?.pointerId !== event.pointerId) return;
-		if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-		finishResize();
-	};
-
 	const afterCloseDockedTab = (targetSessionId: string) => {
 		if (!isDocked) return;
 		if (btwStore.dockedTabsFor(targetSessionId).length === 0 && !btwStore.floatingTabId) {
@@ -910,8 +391,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const handleExchangeRetry = useCallback((exchangeId: string) => exchangeActionsRef.current.retry(exchangeId), []);
 	const handleExchangeBringBack = useCallback((exchange: BtwExchange) => exchangeActionsRef.current.bringBack(exchange), []);
 	const handleExchangeSaveAsNote = useCallback((exchange: BtwExchange) => exchangeActionsRef.current.saveAsNote(exchange), []);
-
-	const renderGeometry = visualGeometryRef.current ?? btw.geometry;
 
 	const bodyContent = (
 		<>
@@ -1015,119 +494,20 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				</div>
 			</TabPanel>
 
-			<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(12px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-3 pt-1.5"}`}>
-				{isDocked ? (
-					<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px]">
-						<textarea
-							ref={inputRef}
-							className="inno-btw-composer-input"
-							placeholder={t("btw.placeholder")}
-							rows={2}
-							value={activeTab.draft}
-							onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
-							onKeyDown={handleKeyDown}
-						/>
-						<div className="flex items-center justify-between gap-2 pt-0.5">
-							<Button
-								variant="ghost"
-								size="xs"
-								className="shrink-0"
-								title={t("btw.investigateHint", "开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件")}
-								onClick={() => btwStore.setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
-							>
-								{activeTab.investigate ? t("btw.investigateOn", "全局调查（只读）") : t("btw.investigateOff", "纯快问")}
-							</Button>
-							<div className="flex items-center gap-1">
-								{modelOptions.length > 0 ? (
-									<ModelPicker
-										models={modelOptions}
-										currentModel={localModel}
-										activeThinkingLevel={activeTab.thinkingLevelOverride ?? modelState.activeThinkingLevel}
-										open={modelPickerOpen}
-										onOpenChange={setModelPickerOpen}
-										onSelect={(model) => {
-											// Scoped strictly to this btw tab — never mutates the main conversation model.
-											btwStore.setTabModelOverride(sessionId, activeTab.id, { provider: model.provider, id: model.id });
-										}}
-										onThinkingLevelChange={(level) => {
-											btwStore.setTabThinkingLevelOverride(sessionId, activeTab.id, level);
-										}}
-										isSavingModel={false}
-										isSavingThinkingLevel={false}
-										locked={pending}
-										onOpenSettings={() => {
-											setModelPickerOpen(false);
-											appStore.openSettings("models");
-										}}
-									/>
-								) : null}
-								{pending ? (
-									<Tooltip label={t("btw.stop", "停止生成")}>
-										<button
-											type="button"
-											className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-colors"
-											aria-label={t("btw.stop", "停止生成")}
-											onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
-										>
-											<Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-										</button>
-									</Tooltip>
-								) : (
-									<Tooltip label={t("btw.send")}>
-										<button
-											type="button"
-											className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
-											aria-label={t("btw.send")}
-											disabled={!activeTab.draft.trim()}
-											title={!activeTab.draft.trim() ? t("btw.send") : undefined}
-											onClick={send}
-										>
-											<ArrowUp size={16} strokeWidth={2.2} />
-										</button>
-									</Tooltip>
-								)}
-							</div>
-						</div>
-					</div>
-				) : (
-					<div className="inno-btw-composer inno-btw-composer--floating">
-						<textarea
-							ref={inputRef}
-							className="inno-btw-composer-input"
-							placeholder={t("btw.placeholder")}
-							rows={1}
-							value={activeTab.draft}
-							onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
-							onKeyDown={handleKeyDown}
-						/>
-						{pending ? (
-							<Tooltip label={t("btw.stop", "停止生成")}>
-								<button
-									type="button"
-									className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white transition-colors"
-									aria-label={t("btw.stop", "停止生成")}
-									onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
-								>
-									<Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-								</button>
-							</Tooltip>
-						) : (
-							<Tooltip label={t("btw.send")}>
-								<button
-									type="button"
-									className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
-									aria-label={t("btw.send")}
-									disabled={!activeTab.draft.trim()}
-									title={!activeTab.draft.trim() ? t("btw.send") : undefined}
-									onClick={send}
-								>
-									<ArrowUp size={15} strokeWidth={2.2} />
-								</button>
-							</Tooltip>
-						)}
-					</div>
-				)}
-			</div>
+			<BtwComposer
+				isDocked={isDocked}
+				sessionId={sessionId}
+				activeTab={activeTab}
+				pending={pending}
+				inputRef={inputRef}
+				modelOptions={modelOptions}
+				localModel={localModel}
+				activeThinkingLevel={activeTab.thinkingLevelOverride ?? modelState.activeThinkingLevel}
+				modelPickerOpen={modelPickerOpen}
+				setModelPickerOpen={setModelPickerOpen}
+				onSend={send}
+				onKeyDown={handleKeyDown}
+			/>
 			</>
 			) : null}
 
@@ -1205,8 +585,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {
-							dragRef.current = null;
-							resizeRef.current = null;
+							cancelInteractions();
 						}
 					}}
 				>

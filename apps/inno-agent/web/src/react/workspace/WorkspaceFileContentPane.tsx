@@ -1,0 +1,265 @@
+import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ArrowLeft, Check, Pencil } from "lucide-react";
+import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
+import { settingsStore } from "../../stores/settings-store.js";
+import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
+import { RunButton } from "../terminal/RunButton.js";
+import type { WorkspaceFileDetail } from "../../types/workspace.js";
+import { useStoreSnapshot } from "../hooks.js";
+import { Button, pushNotice, Spinner } from "../ui/index.js";
+import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
+import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
+import type { WordEditorHandle } from "../office/WordEditor.js";
+import { OfficeEditorSession, type OfficeSessionHandle } from "../office/OfficeEditorSession.js";
+import { isEditable, langFromName } from "./workspace-file-utils.js";
+import { CodeEditorPane, MarkdownEditorPane, Preview, StreamingPreviewPane } from "./WorkspacePreviewPanes.js";
+
+const WordEditor = lazy(() => import("../office/WordEditor.js"));
+
+export interface WordEditingSession {
+	file: WorkspaceFileDetail;
+	workspaceId: string | null;
+}
+
+const updateEditBuffer = (value: string) => workspaceStore.updateEditBuffer(value);
+
+export const FileContentPane = memo(function FileContentPane({
+	onToggleSidebar,
+	sidebarOpen,
+	emptyWhenUnselected = false,
+	wordEditing,
+	onEditWord,
+	officeEditingActive,
+	onEditOffice,
+}: {
+	onToggleSidebar?: () => void;
+	sidebarOpen: boolean;
+	emptyWhenUnselected?: boolean;
+	wordEditing: WordEditingSession | null;
+	onEditWord(file: WorkspaceFileDetail, workspaceId: string | null): void;
+	officeEditingActive: boolean;
+	onEditOffice(file: WorkspaceFileDetail, workspaceId: string | null): void;
+}) {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(workspaceStore, () => ({
+		file: workspaceStore.currentFile,
+		isLoadingFile: workspaceStore.isLoadingFile,
+		isEditing: workspaceStore.isEditing,
+		editBuffer: workspaceStore.editBuffer,
+		isSaving: workspaceStore.isSaving,
+		error: workspaceStore.previewError || workspaceStore.error,
+		streamingPreview: workspaceStore.streamingPreview,
+		activePreviewPath: workspaceStore.activePreviewPath,
+		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
+		workspaceId: workspaceStore.activeWorkspaceId,
+	}));
+	const officeEditorPlugins = useStoreSnapshot(settingsStore, () => ({
+		wordEnabled: settingsStore.settings?.plugins?.wordEditor?.enabled !== false,
+		xlsxEnabled: settingsStore.settings?.plugins?.xlsxEditor?.enabled !== false,
+		pptxEnabled: settingsStore.settings?.plugins?.pptxEditor?.enabled !== false,
+	}));
+
+	const canEdit = state.file != null && isEditable(state.file.kind);
+	const [previewLeading, setPreviewLeading] = useState<WorkspaceFileBarLeadingEntry>(null);
+
+	useEffect(() => {
+		setPreviewLeading(null);
+	}, [state.activePreviewPath]);
+
+	const handleSaveTextFile = useCallback(async () => {
+		const fileName = state.file?.name;
+		await workspaceStore.saveFile();
+		if (fileName && !workspaceStore.previewError && !workspaceStore.error) {
+			pushNotice({
+				id: "workspace-file-saved",
+				scope: "workspace",
+				tone: "success",
+				title: t("wordEditor.savedToast", "已保存 {{name}}", { name: fileName }),
+			});
+		}
+	}, [state.file?.name, t]);
+
+	if (state.streamingPreview) {
+		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
+	}
+	if (isStartTabKey(state.activePreviewPath)) return <WorkspaceStartPage onToggleTree={onToggleSidebar} treeOpen={sidebarOpen} />;
+	if (emptyWhenUnselected && !state.activePreviewPath && !state.file) return null;
+	// While the inline DOCX editor owns this tab it also renders the shared file
+	// bar; a second bar underneath would duplicate the title and actions. Same
+	// for the pptx/xlsx edit layer, which lives in the parent alongside it.
+	if (wordEditing) return null;
+	if (officeEditingActive) return null;
+
+	if (state.isEditing && state.file) {
+		const isMd = state.file.kind === "markdown";
+		return (
+			<div className="flex h-full flex-col">
+				<WorkspaceFileBar
+					name={state.file.name}
+					path={state.file.path}
+					onToggleSidebar={onToggleSidebar}
+					sidebarOpen={sidebarOpen}
+					leading={
+						<Button
+							size="xs"
+							variant="ghost"
+							shape="pill"
+							aria-label={t("wordEditor.back", "返回预览")}
+							disabled={state.isSaving}
+							onClick={() => workspaceStore.cancelEditing()}
+						>
+							<ArrowLeft size={14} />
+							<span className="inno-filebar-action-label">{t("wordEditor.back", "返回预览")}</span>
+						</Button>
+					}
+				>
+					<Button
+						size="xs"
+						variant="primary"
+						shape="pill"
+						aria-label={t("common.save", "Save")}
+						disabled={state.isSaving}
+						onClick={() => void handleSaveTextFile()}
+					>
+						<Check size={13} />
+						<span className="inno-filebar-action-label">{t("common.save", "Save")}</span>
+					</Button>
+				</WorkspaceFileBar>
+				{/* Reusing CodeMirror across file tabs merges their undo histories.
+				    Remount both editor kinds per path; drafts remain owned by the store. */}
+				<div key={state.activePreviewPath} className="min-h-0 flex-1">
+					{isMd ? (
+						<MarkdownEditorPane value={state.editBuffer} onChange={updateEditBuffer} />
+					) : (
+						<CodeEditorPane value={state.editBuffer} onChange={updateEditBuffer} lang={langFromName(state.file.name)} />
+					)}
+				</div>
+			</div>
+		);
+	}
+
+	const defaultLeading = state.file?.kind === "pdf" ? (
+		<span className="text-xs text-[var(--inno-text-subtle)]">{t("preview.pdfDocMeta", "PDF 文档")}</span>
+	) : null;
+
+	// Read-only view
+	return (
+		<div className="flex h-full flex-col">
+			<WorkspaceFileBar
+				name={state.file?.name ?? t("preview.noFile", "No file selected")}
+				path={state.file?.path}
+				leading={previewLeading?.node ?? defaultLeading}
+				onToggleSidebar={onToggleSidebar}
+				sidebarOpen={sidebarOpen}
+			>
+				{state.file && state.fileWorkspaceId === state.workspaceId ? <RunButton filePath={state.file.path} /> : null}
+				{state.file ? <WorkspaceOpenWithMenu
+					key={previewTabKey({ path: state.file.path, workspaceId: state.fileWorkspaceId })}
+					path={state.file.path}
+					workspaceId={state.fileWorkspaceId}
+					disabled={state.isLoadingFile}
+					allowDownload={!window.innoDesktop?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
+					onOpenPreview={window.innoDesktop?.openWorkspaceFile ? undefined : () => {
+						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
+					}}
+				/> : null}
+				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
+					<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
+				</Button> : null}
+				{(state.file?.format === "pptx" && officeEditorPlugins.pptxEnabled) || (state.file?.format === "xlsx" && officeEditorPlugins.xlsxEnabled) ? (
+					<Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
+						<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
+					</Button>
+				) : null}
+				{canEdit && (
+					<Button
+						variant="primary"
+						size="xs"
+						shape="pill"
+						className="inno-filebar-edit-pill"
+						onClick={() => workspaceStore.startEditing()}
+					>
+						<Pencil size={12} />
+						<span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
+					</Button>
+				)}
+			</WorkspaceFileBar>
+			{/* Inner previews (PDF/OOXML/Markdown/code/image) manage their own scrollbars;
+			    keeping workspace-scroll here reserves an empty right-edge scrollbar gutter. */}
+			<div className="min-h-0 flex-1 overflow-hidden">
+				<WorkspaceFileBarLeadingContext.Provider value={setPreviewLeading}>
+					{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
+					{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}
+					{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <Spinner size={18} /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
+				</WorkspaceFileBarLeadingContext.Provider>
+			</div>
+		</div>
+	);
+});
+
+export const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
+	tabKey,
+	session,
+	active,
+	loadingLabel,
+	onRegisterRef,
+	onCloseKey,
+}: {
+	tabKey: string;
+	session: WordEditingSession;
+	active: boolean;
+	loadingLabel: string;
+	onRegisterRef: (key: string, handle: WordEditorHandle | null) => void;
+	onCloseKey: (key: string) => void;
+}) {
+	const handleRef = useCallback((handle: WordEditorHandle | null) => {
+		onRegisterRef(tabKey, handle);
+	}, [onRegisterRef, tabKey]);
+	const handleClose = useCallback(() => {
+		onCloseKey(tabKey);
+	}, [onCloseKey, tabKey]);
+	return (
+		<div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{loadingLabel}</div>}>
+				<WordEditor
+					ref={handleRef}
+					file={session.file}
+					workspaceId={session.workspaceId}
+					active={active}
+					onClose={handleClose}
+				/>
+			</Suspense>
+		</div>
+	);
+});
+
+export const MountedOfficeEditorLayer = memo(function MountedOfficeEditorLayer({
+	tabKey,
+	session,
+	active,
+	onRegisterRef,
+	onCloseKey,
+}: {
+	tabKey: string;
+	session: WordEditingSession;
+	active: boolean;
+	onRegisterRef: (key: string, handle: OfficeSessionHandle | null) => void;
+	onCloseKey: (key: string) => void;
+}) {
+	const handleRef = useCallback((handle: OfficeSessionHandle | null) => {
+		onRegisterRef(tabKey, handle);
+	}, [onRegisterRef, tabKey]);
+	const handleClose = useCallback(() => {
+		onCloseKey(tabKey);
+	}, [onCloseKey, tabKey]);
+	return (
+		<OfficeEditorSession
+			ref={handleRef}
+			file={session.file}
+			workspaceId={session.workspaceId}
+			active={active}
+			onClose={handleClose}
+		/>
+	);
+});

@@ -9,6 +9,7 @@ const routesDir = join(import.meta.dirname, "routes");
 const SUB_ROUTE_FILES: Record<string, readonly string[]> = {
 	settings: ["fonts.ts", "settings-providers.ts", "settings-ui.ts"],
 	workspaces: ["workspace-preview.ts", "workspace-files.ts"],
+	chat: ["chat-stream.ts"],
 };
 const ALL_SUB_ROUTE_FILES = new Set(Object.values(SUB_ROUTE_FILES).flat());
 const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !ALL_SUB_ROUTE_FILES.has(file));

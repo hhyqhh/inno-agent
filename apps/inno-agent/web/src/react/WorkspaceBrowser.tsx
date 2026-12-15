@@ -1,23 +1,15 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { AlertTriangle, AppWindow, ArrowLeft, RefreshCw, FileText, FileType, FilePlus, FolderPlus, Globe, File, FolderOpen, Folder, Pencil, Save, PanelLeftClose, Sparkles, Presentation, FileSpreadsheet, Check, Download, ListChecks, Trash2, Search, ChevronRight, X } from "lucide-react";
-import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
-import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
-import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api/workspace.js";
+import { Tree, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
+import { AlertTriangle, RefreshCw, FolderOpen, Folder, Save, PanelLeftClose, Sparkles, ListChecks, Trash2, Search, X } from "lucide-react";
+import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { appStore } from "../stores/app-store.js";
-import { settingsStore } from "../stores/settings-store.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
-import { RunButton } from "./terminal/RunButton.js";
-import type { WorkspaceFileDetail, WorkspaceFileKind } from "../types/workspace.js";
 import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, toArboristNodes } from "../types/workspace.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
-	ContextMenu,
-	type ContextMenuItem,
 	Button,
 	ConfirmCard,
 	Dialog,
@@ -25,17 +17,11 @@ import {
 	IconButton,
 	Input,
 	PromptButton,
-	pushNotice,
 	Tooltip,
 	Spinner,
 } from "./ui/index.js";
 import { getLongPressHandlers } from "./ui/long-press.js";
 import { FileName } from "./FileName.js";
-import { WorkspaceOpenWithMenu } from "./WorkspaceOpenWithMenu.js";
-import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "./WorkspaceFileBar.js";
-import type { WordEditorHandle } from "./office/WordEditor.js";
-import { OfficeEditorSession, type OfficeSessionHandle } from "./office/OfficeEditorSession.js";
-import { buildDragFilePanel, hiddenDragImage } from "./chat/smart-input/drag-utils.js";
 import { DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
 import {
 	artifactToneForName,
@@ -44,595 +30,25 @@ import {
 	FILTER_EXTS,
 	FILTER_ORDER,
 	formatSize,
-	isCsvName,
-	isEditable,
-	langFromName,
 	type ArtifactFilter,
 } from "./workspace/workspace-file-utils.js";
-import { CodeEditorPane, MarkdownEditorPane, Preview, StreamingPreviewPane } from "./workspace/WorkspacePreviewPanes.js";
+import { FileContentPane, MountedOfficeEditorLayer, MountedWordEditorLayer } from "./workspace/WorkspaceFileContentPane.js";
+import {
+	artifactIcon,
+	collectSelectedWorkspaceFiles,
+	CONTENT_REVEAL_WIDTH,
+	DEFAULT_PREVIEW_PANEL_WIDTH,
+	revealAndSelectTreeFile,
+	WorkspaceMultiSelectContext,
+	WorkspaceTreeNode,
+	WorkspaceTreeNodeContext,
+	type PreviewFileHandler,
+	type WorkspaceMultiSelectState,
+	type WorkspaceTreeNodeContextValue,
+} from "./workspace/WorkspaceTreeNode.js";
+import { DeleteConfirm, WorkspaceContextMenu, type CtxMenuState } from "./workspace/WorkspaceDialogs.js";
+import { useWorkspaceEditorSessions } from "./workspace/useWorkspaceEditorSessions.js";
 import "@earendil-works/pi-web-ui";
-
-const WordEditor = lazy(() => import("./office/WordEditor.js"));
-
-type PreviewFileHandler = (minimumWidth: number) => void | Promise<void>;
-const TREE_PANE_WIDTH = 260;
-const PREVIEW_MIN_WIDTH = 150;
-const WORKSPACE_BROWSER_GAP = 12;
-const WORKSPACE_BROWSER_PADDING = 12;
-// The browser uses `p-3` and `gap-3` in split mode. Include those tracks
-// when deciding whether the file tree can share space with the preview.
-const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
-	+ PREVIEW_MIN_WIDTH
-	+ WORKSPACE_BROWSER_GAP
-	+ WORKSPACE_BROWSER_PADDING * 2;
-const DEFAULT_PREVIEW_PANEL_WIDTH = 560;
-
-function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
-	if (isDir) return isOpen ? <FolderOpen size={14} /> : <Folder size={14} />;
-	const lower = name.toLowerCase();
-	if (lower.endsWith(".md")) return <FileText size={14} />;
-	if (lower.endsWith(".pdf")) return <FileType size={14} />;
-	if (lower.endsWith(".html") || lower.endsWith(".htm")) return <Globe size={14} />;
-	if (lower.endsWith(".pptx")) return <Presentation size={14} />;
-	if (lower.endsWith(".xlsx")) return <FileSpreadsheet size={14} />;
-	if (lower.endsWith(".doc") || lower.endsWith(".docx")) return <FileText size={14} />;
-	return <File size={14} />;
-}
-
-function artifactIcon(name: string, kind?: WorkspaceFileKind) {
-	const lower = name.toLowerCase();
-	if (kind === "image") return <FileType size={17} />;
-	if (lower.endsWith(".pptx")) return <Presentation size={17} />;
-	if (lower.endsWith(".xlsx") || isCsvName(lower)) return <FileSpreadsheet size={17} />;
-	if (lower.endsWith(".pdf")) return <FileType size={17} />;
-	if (lower.endsWith(".html") || lower.endsWith(".htm")) return <Globe size={17} />;
-	if (lower.endsWith(".docx") || lower.endsWith(".md") || lower.endsWith(".markdown")) return <FileText size={17} />;
-	return <File size={17} />;
-}
-
-/* ---------- File Content Pane (preview + edit) ---------- */
-
-interface WordEditingSession {
-	file: WorkspaceFileDetail;
-	workspaceId: string | null;
-}
-
-const updateEditBuffer = (value: string) => workspaceStore.updateEditBuffer(value);
-
-const FileContentPane = memo(function FileContentPane({ onToggleSidebar, sidebarOpen, emptyWhenUnselected = false, wordEditing, onEditWord, officeEditingActive, onEditOffice }: { onToggleSidebar?: () => void; sidebarOpen: boolean; emptyWhenUnselected?: boolean; wordEditing: WordEditingSession | null; onEditWord(file: WorkspaceFileDetail, workspaceId: string | null): void; officeEditingActive: boolean; onEditOffice(file: WorkspaceFileDetail, workspaceId: string | null): void }) {
-	const { t } = useTranslation();
-	const state = useStoreSnapshot(workspaceStore, () => ({
-		file: workspaceStore.currentFile,
-		isLoadingFile: workspaceStore.isLoadingFile,
-		isEditing: workspaceStore.isEditing,
-		editBuffer: workspaceStore.editBuffer,
-		isSaving: workspaceStore.isSaving,
-		error: workspaceStore.previewError || workspaceStore.error,
-		streamingPreview: workspaceStore.streamingPreview,
-		activePreviewPath: workspaceStore.activePreviewPath,
-		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
-		workspaceId: workspaceStore.activeWorkspaceId,
-	}));
-	const officeEditorPlugins = useStoreSnapshot(settingsStore, () => ({
-		wordEnabled: settingsStore.settings?.plugins?.wordEditor?.enabled !== false,
-		xlsxEnabled: settingsStore.settings?.plugins?.xlsxEditor?.enabled !== false,
-		pptxEnabled: settingsStore.settings?.plugins?.pptxEditor?.enabled !== false,
-	}));
-
-	const canEdit = state.file != null && isEditable(state.file.kind);
-	const [previewLeading, setPreviewLeading] = useState<WorkspaceFileBarLeadingEntry>(null);
-
-	useEffect(() => {
-		setPreviewLeading(null);
-	}, [state.activePreviewPath]);
-
-	const handleSaveTextFile = useCallback(async () => {
-		const fileName = state.file?.name;
-		await workspaceStore.saveFile();
-		if (fileName && !workspaceStore.previewError && !workspaceStore.error) {
-			pushNotice({
-				id: "workspace-file-saved",
-				scope: "workspace",
-				tone: "success",
-				title: t("wordEditor.savedToast", "已保存 {{name}}", { name: fileName }),
-			});
-		}
-	}, [state.file?.name, t]);
-
-	if (state.streamingPreview) {
-		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
-	}
-	if (isStartTabKey(state.activePreviewPath)) return <WorkspaceStartPage onToggleTree={onToggleSidebar} treeOpen={sidebarOpen} />;
-	if (emptyWhenUnselected && !state.activePreviewPath && !state.file) return null;
-	// While the inline DOCX editor owns this tab it also renders the shared file
-	// bar; a second bar underneath would duplicate the title and actions. Same
-	// for the pptx/xlsx edit layer, which lives in the parent alongside it.
-	if (wordEditing) return null;
-	if (officeEditingActive) return null;
-
-	if (state.isEditing && state.file) {
-		const isMd = state.file.kind === "markdown";
-		return (
-			<div className="flex h-full flex-col">
-				<WorkspaceFileBar
-					name={state.file.name}
-					path={state.file.path}
-					onToggleSidebar={onToggleSidebar}
-					sidebarOpen={sidebarOpen}
-					leading={
-						<Button
-							size="xs"
-							variant="ghost"
-							shape="pill"
-							aria-label={t("wordEditor.back", "返回预览")}
-							disabled={state.isSaving}
-							onClick={() => workspaceStore.cancelEditing()}
-						>
-							<ArrowLeft size={14} />
-							<span className="inno-filebar-action-label">{t("wordEditor.back", "返回预览")}</span>
-						</Button>
-					}
-				>
-					<Button
-						size="xs"
-						variant="primary"
-						shape="pill"
-						aria-label={t("common.save", "Save")}
-						disabled={state.isSaving}
-						onClick={() => void handleSaveTextFile()}
-					>
-						<Check size={13} />
-						<span className="inno-filebar-action-label">{t("common.save", "Save")}</span>
-					</Button>
-				</WorkspaceFileBar>
-				{/* Reusing CodeMirror across file tabs merges their undo histories.
-				    Remount both editor kinds per path; drafts remain owned by the store. */}
-				<div key={state.activePreviewPath} className="min-h-0 flex-1">
-					{isMd ? (
-						<MarkdownEditorPane value={state.editBuffer} onChange={updateEditBuffer} />
-					) : (
-						<CodeEditorPane value={state.editBuffer} onChange={updateEditBuffer} lang={langFromName(state.file.name)} />
-					)}
-				</div>
-			</div>
-		);
-	}
-
-	const defaultLeading = state.file?.kind === "pdf" ? (
-		<span className="text-xs text-[var(--inno-text-subtle)]">{t("preview.pdfDocMeta", "PDF 文档")}</span>
-	) : null;
-
-	// Read-only view
-	return (
-		<div className="flex h-full flex-col">
-			<WorkspaceFileBar
-				name={state.file?.name ?? t("preview.noFile", "No file selected")}
-				path={state.file?.path}
-				leading={previewLeading?.node ?? defaultLeading}
-				onToggleSidebar={onToggleSidebar}
-				sidebarOpen={sidebarOpen}
-			>
-				{state.file && state.fileWorkspaceId === state.workspaceId ? <RunButton filePath={state.file.path} /> : null}
-				{state.file ? <WorkspaceOpenWithMenu
-					key={previewTabKey({ path: state.file.path, workspaceId: state.fileWorkspaceId })}
-					path={state.file.path}
-					workspaceId={state.fileWorkspaceId}
-					disabled={state.isLoadingFile}
-					allowDownload={!window.innoDesktop?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
-					onOpenPreview={window.innoDesktop?.openWorkspaceFile ? undefined : () => {
-						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
-					}}
-				/> : null}
-				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
-					<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
-				</Button> : null}
-				{(state.file?.format === "pptx" && officeEditorPlugins.pptxEnabled) || (state.file?.format === "xlsx" && officeEditorPlugins.xlsxEnabled) ? (
-					<Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
-						<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
-					</Button>
-				) : null}
-				{canEdit && (
-					<Button
-						variant="primary"
-						size="xs"
-						shape="pill"
-						className="inno-filebar-edit-pill"
-						onClick={() => workspaceStore.startEditing()}
-					>
-						<Pencil size={12} />
-						<span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
-					</Button>
-				)}
-			</WorkspaceFileBar>
-			{/* Inner previews (PDF/OOXML/Markdown/code/image) manage their own scrollbars;
-			    keeping workspace-scroll here reserves an empty right-edge scrollbar gutter. */}
-			<div className="min-h-0 flex-1 overflow-hidden">
-				<WorkspaceFileBarLeadingContext.Provider value={setPreviewLeading}>
-					{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
-					{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}
-					{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <Spinner size={18} /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
-				</WorkspaceFileBarLeadingContext.Provider>
-			</div>
-		</div>
-	);
-});
-
-const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
-	tabKey,
-	session,
-	active,
-	loadingLabel,
-	onRegisterRef,
-	onCloseKey,
-}: {
-	tabKey: string;
-	session: WordEditingSession;
-	active: boolean;
-	loadingLabel: string;
-	onRegisterRef: (key: string, handle: WordEditorHandle | null) => void;
-	onCloseKey: (key: string) => void;
-}) {
-	const handleRef = useCallback((handle: WordEditorHandle | null) => {
-		onRegisterRef(tabKey, handle);
-	}, [onRegisterRef, tabKey]);
-	const handleClose = useCallback(() => {
-		onCloseKey(tabKey);
-	}, [onCloseKey, tabKey]);
-	return (
-		<div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
-			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{loadingLabel}</div>}>
-				<WordEditor
-					ref={handleRef}
-					file={session.file}
-					workspaceId={session.workspaceId}
-					active={active}
-					onClose={handleClose}
-				/>
-			</Suspense>
-		</div>
-	);
-});
-
-const MountedOfficeEditorLayer = memo(function MountedOfficeEditorLayer({
-	tabKey,
-	session,
-	active,
-	onRegisterRef,
-	onCloseKey,
-}: {
-	tabKey: string;
-	session: WordEditingSession;
-	active: boolean;
-	onRegisterRef: (key: string, handle: OfficeSessionHandle | null) => void;
-	onCloseKey: (key: string) => void;
-}) {
-	const handleRef = useCallback((handle: OfficeSessionHandle | null) => {
-		onRegisterRef(tabKey, handle);
-	}, [onRegisterRef, tabKey]);
-	const handleClose = useCallback(() => {
-		onCloseKey(tabKey);
-	}, [onCloseKey, tabKey]);
-	return (
-		<OfficeEditorSession
-			ref={handleRef}
-			file={session.file}
-			workspaceId={session.workspaceId}
-			active={active}
-			onClose={handleClose}
-		/>
-	);
-});
-
-/* ---------- Custom Node Renderer ---------- */
-
-interface WorkspaceDragItem {
-	name: string;
-	path: string;
-	source: "workspace";
-}
-
-interface WorkspaceMultiSelectState {
-	enabled: boolean;
-	selectedIds: ReadonlySet<string>;
-	selectedFiles: ReadonlyArray<WorkspaceDragItem>;
-	toggleFile: (path: string) => void;
-	addFile: (path: string) => void;
-	exit: () => void;
-}
-
-const WorkspaceMultiSelectContext = createContext<WorkspaceMultiSelectState>({
-	enabled: false,
-	selectedIds: new Set(),
-	selectedFiles: [],
-	toggleFile: () => undefined,
-	addFile: () => undefined,
-	exit: () => undefined,
-});
-
-interface WorkspaceTreeNodeContextValue {
-	isSidebar: boolean;
-	onPreviewFile?: PreviewFileHandler;
-}
-
-const WorkspaceTreeNodeContext = createContext<WorkspaceTreeNodeContextValue>({
-	isSidebar: false,
-});
-
-function collectSelectedWorkspaceFiles(nodes: ArboristNode[], selectedIds: ReadonlySet<string>, out: WorkspaceDragItem[] = []): WorkspaceDragItem[] {
-	for (const node of nodes) {
-		if (node.isLeaf && selectedIds.has(node.path)) {
-			out.push({ name: node.name, path: node.path, source: "workspace" });
-		}
-		if (node.children) collectSelectedWorkspaceFiles(node.children, selectedIds, out);
-	}
-	return out;
-}
-
-/** Reveal a file nested below closed folders before applying arborist selection. */
-function revealAndSelectTreeFile(tree: TreeApi<ArboristNode> | null, path: string): void {
-	if (!tree || !path) return;
-	tree.openParents(path);
-
-	const selectVisibleNode = () => {
-		const node = tree.get(path);
-		if (!node) return false;
-		if (!node.isSelected) node.select();
-		tree.scrollTo(path);
-		return true;
-	};
-
-	// openParents updates the visible virtualized rows on the next render. Try
-	// immediately for an already-visible file, then once more after that render.
-	if (!selectVisibleNode()) window.requestAnimationFrame(selectVisibleNode);
-}
-
-function createWorkspaceDragImage(items: ReadonlyArray<WorkspaceDragItem>): HTMLElement {
-	// Same shared panel the smart-input follower uses, so drags look identical
-	// whether or not smart input is enabled.
-	return buildDragFilePanel(items, true);
-}
-
-function Node({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
-	const { isSidebar, onPreviewFile } = useContext(WorkspaceTreeNodeContext);
-	const rowRef = useRef<HTMLDivElement>(null);
-	const isDir = !node.isLeaf;
-	const isFileDragSource = node.isLeaf && !node.isEditing;
-	const multiSelect = useContext(WorkspaceMultiSelectContext);
-	const selected = multiSelect.enabled ? multiSelect.selectedIds.has(node.data.path) : !isSidebar && node.isSelected;
-
-	const row = (
-		<div
-			// Files use the native file-binding drag source below. Keeping the
-			// arborist drag handle on the same element makes react-dnd treat the
-			// file drag as a tree move and prevents the composer from receiving it.
-			ref={(element) => {
-				rowRef.current = element;
-				if (!isFileDragSource) dragHandle?.(element);
-			}}
-			draggable={isFileDragSource}
-			style={style}
-			data-ws-path={node.data.path}
-			data-selected={selected}
-			className={isSidebar ? `inno-sidebar-file-row group text-sm${isFileDragSource ? " inno-smart-ws-drag-row" : ""}` : `group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs cursor-pointer select-none ${
-				selected
-					? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
-					: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-			} ${isFileDragSource ? "inno-smart-ws-drag-row" : ""}`}
-			onDragStart={(event) => {
-				if (!isFileDragSource) return;
-				event.stopPropagation();
-				const item = { name: node.data.name, path: node.data.path, source: "workspace" as const };
-				const items = multiSelect.enabled && multiSelect.selectedIds.has(node.data.path) && multiSelect.selectedFiles.length > 0
-					? [...multiSelect.selectedFiles]
-					: [item];
-				const payload = items.length === 1 ? items[0] : { source: "workspace" as const, items };
-				if (items.length > 1) event.currentTarget.dataset.multiDrag = "1";
-				event.dataTransfer.setData("application/x-inno-file", JSON.stringify(payload));
-				event.dataTransfer.setData("text/plain", `ws:${node.data.path}`);
-				event.dataTransfer.effectAllowed = "copy";
-				const dragImage = createWorkspaceDragImage(items);
-				window.dispatchEvent(new CustomEvent("inno-smart-dragstart", { detail: { items } }));
-				if (document.body.classList.contains("inno-smart-dragging")) {
-					// Smart input renders its own live follower; hide the native snapshot.
-					event.dataTransfer.setDragImage(hiddenDragImage(), 0, 0);
-				} else {
-					// Keep the drag preview above the pointer. The composer uses the area
-					// under the pointer for attachment chips and smart-input feedback; a
-					// centered preview would cover that target while dragging.
-					event.dataTransfer.setDragImage(dragImage, 6, dragImage.offsetHeight + 2);
-				}
-				window.setTimeout(() => dragImage.remove(), 0);
-			}}
-			onDragEnd={(event) => {
-				if (!isFileDragSource) return;
-				event.stopPropagation();
-				// A finished multi-file drag has served its purpose; leave
-				// multi-select so the browser returns to its normal state.
-				if (event.currentTarget.dataset.multiDrag === "1") {
-					delete event.currentTarget.dataset.multiDrag;
-					multiSelect.exit?.();
-				}
-				window.dispatchEvent(new CustomEvent("inno-smart-dragend"));
-			}}
-			onClick={(e) => {
-				e.stopPropagation();
-				if (isDir) node.toggle();
-				else {
-					if (multiSelect.enabled) {
-						multiSelect.toggleFile(node.data.path);
-						return;
-					}
-					if (!isSidebar && node.isSelected) {
-						node.deselect();
-						if (onPreviewFile) {
-							void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
-							return;
-						}
-						return;
-					}
-					if (isSidebar) node.deselect();
-					else node.select();
-					workspaceStore.clearStreamingPreview();
-					if (onPreviewFile) void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
-					else {
-						if (appStore.workspaceWidth < CONTENT_REVEAL_WIDTH) {
-							appStore.setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
-						}
-						if (appStore.workspaceMode === "quarter") {
-							appStore.setWorkspaceMode("half");
-						}
-					}
-					void workspaceStore.selectFile(node.data.path);
-				}
-			}}
-			onContextMenu={(e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				if (!isDir && !selected) {
-					if (multiSelect.enabled) multiSelect.addFile(node.data.path);
-					else node.select();
-				}
-				const ev = new CustomEvent("workspace-ctx", { detail: { x: e.clientX, y: e.clientY, node: node.data }, bubbles: true });
-				e.currentTarget.dispatchEvent(ev);
-			}}
-			{...getLongPressHandlers((x, y) => {
-				if (!isDir && !selected) {
-					if (multiSelect.enabled) multiSelect.addFile(node.data.path);
-					else node.select();
-				}
-				rowRef.current?.dispatchEvent(new CustomEvent("workspace-ctx", { detail: { x, y, node: node.data }, bubbles: true }));
-			})}
-		>
-			{isSidebar ? (
-				// Share one fixed 15px leading slot between folder chevrons and
-				// file checkboxes so toggling multi-select never shifts file icons
-				// or filenames horizontally relative to sibling folders.
-				<span className="inno-sidebar-file-leading" aria-hidden={isDir || !multiSelect.enabled ? "true" : undefined}>
-					{isDir ? (
-						<ChevronRight size={12} className={`inno-sidebar-file-chevron${node.isOpen ? " is-open" : ""}`} aria-hidden="true" />
-					) : multiSelect.enabled ? (
-						<span
-							className="inno-ui-checkbox pointer-events-none"
-							role="checkbox"
-							aria-checked={selected}
-							aria-label={node.data.name}
-						/>
-					) : null}
-				</span>
-			) : multiSelect.enabled && !isDir ? (
-				<span
-					className="inno-ui-checkbox pointer-events-none"
-					role="checkbox"
-					aria-checked={selected}
-					aria-label={node.data.name}
-				/>
-			) : null}
-			<span className="inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]">
-				{nodeIcon(node.data.name, isDir, node.isOpen)}
-			</span>
-			{node.isEditing ? (
-				<Input
-					size="sm"
-					autoFocus
-					className="min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-xs outline-none"
-					defaultValue={node.data.name}
-					onFocus={(e) => {
-						const val = e.currentTarget.value;
-						const dotIdx = node.isLeaf ? val.lastIndexOf(".") : -1;
-						e.currentTarget.setSelectionRange(0, dotIdx > 0 ? dotIdx : val.length);
-					}}
-					onBlur={() => node.reset()}
-					onKeyDown={(e) => {
-						if (e.key === "Escape") node.reset();
-						if (e.key === "Enter") node.submit(e.currentTarget.value);
-					}}
-				/>
-			) : (
-				<>
-					<FileName name={node.data.name} className="min-w-0 flex-1" />
-					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[length:var(--inno-font-size-2xs)] opacity-50"}>{formatSize(node.data.size)}</span>}
-				</>
-			)}
-		</div>
-	);
-	return row;
-}
-
-/* ---------- Context Menu ---------- */
-
-interface CtxMenuState {
-	x: number;
-	y: number;
-	nodePath: string;
-	workspaceId: string | null;
-	trigger?: HTMLElement;
-	isDir: boolean;
-	/** True when the menu was opened on empty tree space (create at root). */
-	isRoot?: boolean;
-}
-
-function WorkspaceContextMenu({ state, onClose, treeRef, onOpenFile }: { state: CtxMenuState; onClose: () => void; treeRef: React.RefObject<TreeApi<ArboristNode> | null>; onOpenFile: (path: string, workspaceId: string | null) => void }) {
-	const { t } = useTranslation();
-	const workspaceId = state.workspaceId ?? undefined;
-	const fileActions: ContextMenuItem[] = state.isDir ? [] : [
-		{ icon: <AppWindow size={14} />, label: t("preview.openInPreview", "在文件预览中打开"), onSelect: () => onOpenFile(state.nodePath, state.workspaceId) },
-		{ icon: <Download size={14} />, label: t("preview.downloadCopy", "下载副本"), onSelect: () => triggerDownload(workspaceFileUrl(state.nodePath, workspaceId, true)) },
-	];
-	const items: ContextMenuItem[] = state.isRoot
-		? [
-			{ icon: <FilePlus size={14} />, label: t("files.newFile", "New File"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "leaf" }); } },
-			{ icon: <FolderPlus size={14} />, label: t("files.newFolder", "New Folder"), onSelect: () => { treeRef.current?.create({ parentId: null, type: "internal" }); } },
-			{ icon: <Download size={14} />, separatorBefore: true, label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl("", workspaceId)); } },
-		]
-		: !treeRef.current ? fileActions : [
-			...fileActions,
-			...(state.isDir ? [
-				{ icon: <FilePlus size={14} />, label: t("files.newFileHere", "New File Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "leaf" }); } },
-				{ icon: <FolderPlus size={14} />, label: t("files.newFolderHere", "New Folder Here"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.open(); treeRef.current?.create({ parentId: state.nodePath, type: "internal" }); } },
-			] : []),
-			{ icon: <Pencil size={14} />, label: t("files.rename", "Rename"), onSelect: () => { const n = treeRef.current?.get(state.nodePath); n?.edit(); } },
-			...(state.isDir
-				? [{ icon: <Download size={14} />, label: t("files.downloadFolder", "Download as ZIP"), onSelect: () => { triggerDownload(workspaceFolderZipUrl(state.nodePath, workspaceId)); } }]
-				: []),
-			{ icon: <Trash2 size={14} />, separatorBefore: true, label: t("files.delete", "Delete"), danger: true, onSelect: () => { const n = treeRef.current?.get(state.nodePath); if (n) treeRef.current?.delete(n.id); } },
-		];
-
-	return <ContextMenu x={state.x} y={state.y} items={items} onClose={onClose} />;
-}
-
-/* ---------- Delete Confirmation ---------- */
-
-// This confirm must render in the body top layer (shared Dialog), not as a
-// fixed-position sibling in place: the desktop sidebar panel carries a
-// `clip-path` for its collapse animation (app.css .inno-desktop-sidebar-panel),
-// and Chromium clips the painting of fixed-position descendants while still
-// sizing them against the viewport — the old in-place overlay painted only
-// inside the sidebar box and the viewport-centered card outside it was cropped
-// away entirely, leaving a gray panel with no visible dialog.
-function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[]; onConfirm: () => void; onCancel: () => void }) {
-	const { t } = useTranslation();
-	const names = paths.map((p) => p.split("/").pop() || p);
-	return (
-		<Dialog label={t("files.confirmDelete", "Delete?")} className="inno-prompt-dialog" onClose={onCancel}>
-			<ConfirmCard
-				className="w-[min(400px,88vw)]"
-				icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
-				title={t("files.confirmDelete", "Delete?")}
-				description={names.length === 1 ? names[0] : t("files.selectedItemsCount", "{{count}} 个项目", { count: names.length })}
-				actions={
-					<>
-						<PromptButton variant="secondary" onClick={onCancel}>
-							{t("common.cancel", "Cancel")}
-						</PromptButton>
-						<PromptButton variant="danger" onClick={onConfirm}>
-							{t("common.delete", "Delete")}
-						</PromptButton>
-					</>
-				}
-			/>
-		</Dialog>
-	);
-}
 
 /* ---------- Main Component ---------- */
 
@@ -653,22 +69,6 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const [deleteConfirm, setDeleteConfirm] = useState<{ ids: string[] } | null>(null);
 	const [isDragOver, setIsDragOver] = useState(false);
 	const [uploadError, setUploadError] = useState("");
-	// Width changes unmount FileContentPane. Own the editor sessions here so
-	// resizing cannot discard an active document draft, and keep each file/
-	// workspace owner fixed. Every open document gets its own mounted editor
-	// instance keyed by tab key, so parallel drafts, undo histories and edit
-	// positions survive tab switches. Editors render inline in the preview pane.
-	const [wordSessions, setWordSessions] = useState<WordEditingSession[]>([]);
-	const wordSessionsRef = useRef<WordEditingSession[]>([]);
-	const wordEditorRefs = useRef(new Map<string, WordEditorHandle>());
-	// Closing a session's tab while it holds unsaved work routes through this
-	// confirmation instead of losing the draft. Switching tabs never closes a
-	// session, so tab activation alone never triggers it.
-	const [wordLeaveConfirm, setWordLeaveConfirm] = useState<null | { tabKey: string; name: string }>(null);
-	const [wordSaving, setWordSaving] = useState(false);
-	// One mounted session per tab retains independent Office drafts.
-	const [officeSessions, setOfficeSessions] = useState<WordEditingSession[]>([]);
-	const officeEditorRefs = useRef(new Map<string, OfficeSessionHandle>());
 	const uploadErrorTimerRef = useRef<number | null>(null);
 	const [multiSelectMode, setMultiSelectMode] = useState(false);
 	const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
@@ -708,17 +108,28 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		currentSessionId: sessionsStore.currentSessionId,
 	}), !isPreview);
 	const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
-	const registerWordEditorRef = useCallback((key: string, handle: WordEditorHandle | null) => {
-		if (handle) wordEditorRefs.current.set(key, handle);
-		else wordEditorRefs.current.delete(key);
-	}, []);
-	const registerOfficeEditorRef = useCallback((key: string, handle: OfficeSessionHandle | null) => {
-		if (handle) officeEditorRefs.current.set(key, handle);
-		else officeEditorRefs.current.delete(key);
-	}, []);
+
+	const {
+		wordSessions,
+		activeWordSession,
+		wordLeaveConfirm,
+		setWordLeaveConfirm,
+		wordSaving,
+		officeSessions,
+		registerWordEditorRef,
+		registerOfficeEditorRef,
+		openEditWord,
+		closeWordEditor,
+		finishWordLeave,
+		startOfficeEdit,
+		closeOfficeEditor,
+	} = useWorkspaceEditorSessions({
+		isSidebar,
+		activePreviewPath: state.activePreviewPath,
+	});
+
 	// A selected tab must keep its mounted preview when the browser splitter
 	// crosses the tree's minimum width. The tree overlays it in compact panels.
-	const hasWordSessions = wordSessions.length > 0;
 	const openTreePreview = useCallback<PreviewFileHandler>((minimumWidth) => {
 		if (!isSidebar && (compactTree || window.matchMedia("(max-width: 767px)").matches)) {
 			setSidebarOpen(false);
@@ -726,116 +137,6 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		}
 		return onPreviewFile?.(minimumWidth);
 	}, [compactTree, isSidebar, onPreviewFile]);
-
-	// Each editor is visible only while its own tab is active; switching tabs
-	// keeps every session mounted (hidden, inert) so drafts survive round trips.
-	const activeWordSession = wordSessions.find((session) => previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }) === state.activePreviewPath) ?? null;
-
-	// Every session mutation goes through these helpers so the ref mirror and
-	// the state stay in lockstep; the close guard reads the synchronous mirror.
-	const openWordSession = useCallback((session: WordEditingSession) => {
-		const key = previewTabKey({ path: session.file.path, workspaceId: session.workspaceId });
-		if (wordSessionsRef.current.some((current) => previewTabKey({ path: current.file.path, workspaceId: current.workspaceId }) === key)) return;
-		wordSessionsRef.current = [...wordSessionsRef.current, session];
-		setWordSessions(wordSessionsRef.current);
-	}, []);
-	const closeWordSession = useCallback((key: string) => {
-		const session = wordSessionsRef.current.find((current) => previewTabKey({ path: current.file.path, workspaceId: current.workspaceId }) === key);
-		if (!session) return;
-		wordSessionsRef.current = wordSessionsRef.current.filter((current) => current !== session);
-		setWordSessions(wordSessionsRef.current);
-		return session;
-	}, []);
-
-	const openEditWord = useCallback((file: WorkspaceFileDetail, workspaceId: string | null) => {
-		const key = previewTabKey({ path: file.path, workspaceId });
-		// Reopening a file reuses its running session and tab; a new document
-		// joins the existing sessions without touching their drafts.
-		openWordSession({ file, workspaceId });
-		if (workspaceStore.activePreviewPath !== key) workspaceStore.activatePreview(key);
-	}, [openWordSession]);
-
-	const closeWordEditor = useCallback((key: string) => {
-		const session = closeWordSession(key);
-		if (!session) return;
-		void workspaceStore.selectFile(session.file.path, () => true, session.workspaceId);
-	}, [closeWordSession]);
-
-	// A clean session's tab can close without the guard (dirty closes are
-	// vetoed). When a tab disappears, end its session so the hidden editor
-	// does not linger for a file the user already closed.
-	useEffect(() => {
-		if (!hasWordSessions) return;
-		const endOrphanedSessions = () => {
-			let changed = false;
-			wordSessionsRef.current = wordSessionsRef.current.filter((session) => {
-				const orphaned = !workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }));
-				changed = changed || orphaned;
-				return !orphaned;
-			});
-			if (changed) setWordSessions(wordSessionsRef.current);
-		};
-		endOrphanedSessions();
-		return workspaceStore.on("change", endOrphanedSessions);
-	}, [hasWordSessions]);
-
-	const finishWordLeave = useCallback(async (mode: "discard" | "save", tabKey: string) => {
-		if (mode === "save") {
-			setWordSaving(true);
-			let clean = false;
-			try { clean = (await wordEditorRefs.current.get(tabKey)?.save()) ?? false; } finally { setWordSaving(false); }
-			if (!clean) { setWordLeaveConfirm(null); return; }
-		}
-		// The session must leave the mirror before the close so the guard
-		// re-runs against a session that no longer exists and lets it through.
-		closeWordSession(tabKey);
-		setWordLeaveConfirm(null);
-		workspaceStore.closePreview(tabKey);
-		// Closing the last file tab collapses the workspace instead of opening a start page.
-		reconcileWorkspaceAfterTabRemoved();
-	}, [closeWordSession]);
-
-	const startOfficeEdit = useCallback((file: WorkspaceFileDetail, workspaceId: string | null) => {
-		const key = previewTabKey({ path: file.path, workspaceId });
-		setOfficeSessions((sessions) => sessions.some((session) => previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }) === key)
-			? sessions : [...sessions, { file, workspaceId }]);
-	}, []);
-	const closeOfficeEditor = useCallback((key: string) => {
-		setOfficeSessions((sessions) => sessions.filter((session) => previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }) !== key));
-	}, []);
-
-	// One guard for the whole close family (closePreview/closeOther/toRight/all/
-	// deleteItem). A dirty session vetoes its own tab and raises the shared
-	// confirmation; clean sessions may close, and the unmount watcher ends them.
-	// The office (pptx/xlsx) edit session joins the same veto path.
-	useEffect(() => {
-		// Only the preview pane owns Word/Office editor sessions; a mounted sidebar
-		// instance must never overwrite or clear the shared close guard.
-		if (isSidebar) return;
-		const guard = (tabKey: string) => {
-			const session = wordSessionsRef.current.find((current) => previewTabKey({ path: current.file.path, workspaceId: current.workspaceId }) === tabKey);
-			if (session && wordEditorRefs.current.get(tabKey)?.isDirty()) {
-				setWordLeaveConfirm({ tabKey, name: session.file.name });
-				return true;
-			}
-			if (officeEditorRefs.current.get(tabKey)?.requestCloseTab()) return true;
-			return false;
-		};
-		workspaceStore.wordEditCloseGuard = guard;
-		return () => {
-			if (workspaceStore.wordEditCloseGuard === guard) {
-				workspaceStore.wordEditCloseGuard = null;
-			}
-		};
-	}, [isSidebar]);
-
-	useEffect(() => {
-		const endOrphanedOffice = () => setOfficeSessions((sessions) => {
-			const retained = sessions.filter((session) => workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId })));
-			return retained.length === sessions.length ? sessions : retained;
-		});
-		return workspaceStore.on("change", endOrphanedOffice);
-	}, []);
 
 	useLayoutEffect(() => {
 		if (isSidebar || isPreview) return;
@@ -1140,7 +441,8 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		setMultiSelectMode(false);
 	}, []);
 
-	const toggleSelectedFile = useCallback((path: string) => {		setSelectedFileIds((current) => current.includes(path)
+	const toggleSelectedFile = useCallback((path: string) => {
+		setSelectedFileIds((current) => current.includes(path)
 			? current.filter((id) => id !== path)
 			: [...current, path]);
 	}, []);
@@ -1490,9 +792,9 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 						<>
 							{/* Always mount the Tree (even when empty) so treeRef is available
 							    for root-level create actions from the context menu. Pass the
-							    stable Node component reference directly instead of an inline
-							    arrow function so react-window does not unmount/remount every
-							    visible row on WorkspaceBrowser re-renders. */}
+							    stable WorkspaceTreeNode component reference directly instead of
+							    an inline arrow function so react-window does not unmount/remount
+							    every visible row on WorkspaceBrowser re-renders. */}
 							<WorkspaceTreeNodeContext.Provider value={treeNodeContext}>
 							<WorkspaceMultiSelectContext.Provider value={multiSelectState}>
 								<Tree<ArboristNode>
@@ -1513,7 +815,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 									onDelete={onDelete}
 									onMove={onMove}
 								>
-									{Node}
+									{WorkspaceTreeNode}
 								</Tree>
 							</WorkspaceMultiSelectContext.Provider>
 							</WorkspaceTreeNodeContext.Provider>

@@ -1,0 +1,158 @@
+import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
+import { ArrowUp, Square } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { appStore } from "../../stores/app-store.js";
+import { btwStore } from "../../stores/btw-store.js";
+import { ModelPicker } from "../chat/ModelPicker.js";
+import { Button, Tooltip } from "../ui/index.js";
+import type { BtwTabState } from "../../types/btw.js";
+
+type ModelPickerProps = ComponentProps<typeof ModelPicker>;
+
+export interface BtwComposerProps {
+	isDocked: boolean;
+	sessionId: string;
+	activeTab: BtwTabState;
+	pending: boolean;
+	inputRef: RefObject<HTMLTextAreaElement | null>;
+	modelOptions: ModelPickerProps["models"];
+	localModel: ModelPickerProps["currentModel"];
+	activeThinkingLevel: ModelPickerProps["activeThinkingLevel"];
+	modelPickerOpen: boolean;
+	setModelPickerOpen: (open: boolean) => void;
+	onSend: () => void;
+	onKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
+}
+
+export function BtwComposer({
+	isDocked,
+	sessionId,
+	activeTab,
+	pending,
+	inputRef,
+	modelOptions,
+	localModel,
+	activeThinkingLevel,
+	modelPickerOpen,
+	setModelPickerOpen,
+	onSend,
+	onKeyDown,
+}: BtwComposerProps) {
+	const { t } = useTranslation();
+
+	return (
+		<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(12px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-3 pt-1.5"}`}>
+			{isDocked ? (
+				<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px]">
+					<textarea
+						ref={inputRef}
+						className="inno-btw-composer-input"
+						placeholder={t("btw.placeholder")}
+						rows={2}
+						value={activeTab.draft}
+						onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
+						onKeyDown={onKeyDown}
+					/>
+					<div className="flex items-center justify-between gap-2 pt-0.5">
+						<Button
+							variant="ghost"
+							size="xs"
+							className="shrink-0"
+							title={t("btw.investigateHint", "开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件")}
+							onClick={() => btwStore.setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
+						>
+							{activeTab.investigate ? t("btw.investigateOn", "全局调查（只读）") : t("btw.investigateOff", "纯快问")}
+						</Button>
+						<div className="flex items-center gap-1">
+							{modelOptions.length > 0 ? (
+								<ModelPicker
+									models={modelOptions}
+									currentModel={localModel}
+									activeThinkingLevel={activeThinkingLevel}
+									open={modelPickerOpen}
+									onOpenChange={setModelPickerOpen}
+									onSelect={(model) => {
+										// Scoped strictly to this btw tab — never mutates the main conversation model.
+										btwStore.setTabModelOverride(sessionId, activeTab.id, { provider: model.provider, id: model.id });
+									}}
+									onThinkingLevelChange={(level) => {
+										btwStore.setTabThinkingLevelOverride(sessionId, activeTab.id, level);
+									}}
+									isSavingModel={false}
+									isSavingThinkingLevel={false}
+									locked={pending}
+									onOpenSettings={() => {
+										setModelPickerOpen(false);
+										appStore.openSettings("models");
+									}}
+								/>
+							) : null}
+							{pending ? (
+								<Tooltip label={t("btw.stop", "停止生成")}>
+									<button
+										type="button"
+										className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+										aria-label={t("btw.stop", "停止生成")}
+										onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+									>
+										<Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+									</button>
+								</Tooltip>
+							) : (
+								<Tooltip label={t("btw.send")}>
+									<button
+										type="button"
+										className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+										aria-label={t("btw.send")}
+										disabled={!activeTab.draft.trim()}
+										title={!activeTab.draft.trim() ? t("btw.send") : undefined}
+										onClick={onSend}
+									>
+										<ArrowUp size={16} strokeWidth={2.2} />
+									</button>
+								</Tooltip>
+							)}
+						</div>
+					</div>
+				</div>
+			) : (
+				<div className="inno-btw-composer inno-btw-composer--floating">
+					<textarea
+						ref={inputRef}
+						className="inno-btw-composer-input"
+						placeholder={t("btw.placeholder")}
+						rows={1}
+						value={activeTab.draft}
+						onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
+						onKeyDown={onKeyDown}
+					/>
+					{pending ? (
+						<Tooltip label={t("btw.stop", "停止生成")}>
+							<button
+								type="button"
+								className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+								aria-label={t("btw.stop", "停止生成")}
+								onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+							>
+								<Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+							</button>
+						</Tooltip>
+					) : (
+						<Tooltip label={t("btw.send")}>
+							<button
+								type="button"
+								className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+								aria-label={t("btw.send")}
+								disabled={!activeTab.draft.trim()}
+								title={!activeTab.draft.trim() ? t("btw.send") : undefined}
+								onClick={onSend}
+							>
+								<ArrowUp size={15} strokeWidth={2.2} />
+							</button>
+						</Tooltip>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}

@@ -1,0 +1,397 @@
+/**
+ * Agent runtime initialization helper extracted from `server-app.ts`:
+ * - `worker-pool` mode: standalone Master runtime + shared `PiMcpAdapterHub`
+ *   + HostRpc + `WorkerPoolExecutor`
+ * - `in-process` mode: legacy single-process `initSession`
+ * - Shared post-init wiring: `PersonalChannelDispatcher` + `CronScheduler`
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import {
+	getAgentExecutor,
+	InProcessAgentExecutor,
+	resolveExecutionMode,
+	setAgentExecutor,
+} from "../agent/executor.js";
+import {
+	createNewSession,
+	getCurrentSessionId,
+	getSession,
+	initSession,
+	initStandaloneRuntime,
+	refreshConfiguredProviders,
+	runPromptSerialized,
+	switchModel,
+	syncConfig,
+} from "../agent/pi-runner.js";
+import { piEventToChannelStreamEvent } from "../agent/turn-events.js";
+import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
+import { WorkerPoolExecutor } from "../agent/worker-pool.js";
+import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "../agent/worker-protocol.js";
+import type { ChannelRegistry } from "../channels/channel.js";
+import { createChannelTools, createStateDbChannelOutbox } from "../channels/channel-tools.js";
+import { PersonalChannelDispatcher } from "../channels/personal-dispatcher.js";
+import type { CheckInStore } from "../checkins/check-in-store.js";
+import { setDefaultModel } from "../config.js";
+import { logger } from "../logger.js";
+import { PiMcpAdapterHub, type McpHub } from "../mcp/mcp-hub.js";
+import type { L3Store } from "../memory/l3/sqlite-store.js";
+import type { RuntimePaths } from "../runtime.js";
+import { CronScheduler } from "../scheduler/cron-scheduler.js";
+import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
+import type { JobStore } from "../scheduler/job-store.js";
+import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
+import type { SessionChannel } from "../shared/session-model.js";
+import type { StateDb } from "../storage/state-db.js";
+import type { RunRecordStore } from "../terminal/run-record-store.js";
+import { DEFAULT_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import type { ConfigStore } from "./config-store.js";
+
+export interface AgentRuntimeBootstrapDeps {
+	paths: RuntimePaths;
+	dataDir: string;
+	sandbox: boolean;
+	configStore: ConfigStore;
+	getStateDb: () => StateDb | null;
+	jobStore: JobStore;
+	checkInStore: CheckInStore;
+	channelRegistry: ChannelRegistry;
+	workspaceRegistry: WorkspaceRegistry;
+	runRecordStore: RunRecordStore;
+	sessionMetaStore: {
+		recordCurrentSessionChannel: (
+			channel: SessionChannel,
+			explicitSessionId?: string,
+			options?: { setOriginIfEmpty?: boolean },
+		) => void;
+		maybeAutoGenerateTopic: (sessionPath: string) => void;
+	};
+	channelLifecycle: {
+		attachDispatcher: (dispatcher: PersonalChannelDispatcher) => void;
+	};
+	scheduleSkillsReload: () => void;
+	getMasterL3Store: () => Promise<L3Store | null>;
+	sessionFileFromId: (sessionDir: string, id: string) => string | null;
+	/** Publish partially created handles immediately so concurrent `app.close()` can clean them up. */
+	onHandlesChanged?: (handles: {
+		mcpHub?: McpHub | null;
+		lastMcpEnabled?: boolean | undefined;
+		ownedWorkerPool?: WorkerPoolExecutor | null;
+	}) => void;
+}
+
+export interface AgentRuntimeBootstrapResult {
+	mcpHub: McpHub | null;
+	lastMcpEnabled: boolean | undefined;
+	ownedWorkerPool: WorkerPoolExecutor | null;
+	scheduler: CronScheduler;
+}
+
+export async function initializeAgentRuntime(
+	deps: AgentRuntimeBootstrapDeps,
+): Promise<AgentRuntimeBootstrapResult> {
+	const {
+		paths,
+		dataDir,
+		sandbox,
+		configStore,
+		getStateDb,
+		jobStore,
+		checkInStore,
+		channelRegistry,
+		workspaceRegistry,
+		runRecordStore,
+		sessionMetaStore,
+		channelLifecycle,
+		scheduleSkillsReload,
+		getMasterL3Store,
+		sessionFileFromId,
+		onHandlesChanged,
+	} = deps;
+
+	let mcpHub: McpHub | null = null;
+	let lastMcpEnabled: boolean | undefined;
+	let ownedWorkerPool: WorkerPoolExecutor | null = null;
+
+	try {
+		logger.info("[inno-server] initializing agent session...");
+		const initialConfig = configStore.get();
+		const executionMode = resolveExecutionMode();
+
+		if (executionMode === "worker-pool") {
+			// Worker-pool Master skips full PI AgentSession startup: initialize only
+			// the lightweight session-less ModelRuntimeProvider + shared Master McpHub.
+			await initStandaloneRuntime(initialConfig, paths);
+			const latestConfig = configStore.get();
+			syncConfig(latestConfig);
+			if (latestConfig !== initialConfig) {
+				await refreshConfiguredProviders(latestConfig);
+			}
+
+			mcpHub = new PiMcpAdapterHub({
+				getConfig: () => configStore.get(),
+				paths,
+			});
+			lastMcpEnabled = configStore.get().mcp?.enabled === true;
+			onHandlesChanged?.({ mcpHub, lastMcpEnabled });
+			await mcpHub.start();
+
+			const isDesktop = process.env.INNO_DESKTOP === "1";
+			// Bind the calling Worker turn's sessionId per async HostRpc execution so
+			// concurrent sessions invoking `send_file_to_channel` never cross-contaminate.
+			const hostToolSessionStorage = new AsyncLocalStorage<string>();
+			const masterHostTools = [
+				...createSchedulerTools(jobStore, channelRegistry, checkInStore),
+				...createChannelTools({
+					channelRegistry,
+					workspaceRegistry,
+					getCurrentSessionId: () => hostToolSessionStorage.getStore() || getCurrentSessionId(),
+					workspaceDir: paths.workspaceDir,
+					recordChannelInteraction: (channel) => {
+						const sid = hostToolSessionStorage.getStore() || undefined;
+						sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel, sid);
+					},
+					outbox: createStateDbChannelOutbox(getStateDb),
+				}),
+			];
+			const masterHostToolByName = new Map(masterHostTools.map((tool) => [tool.name, tool]));
+			const remoteToolDescriptors: RemoteToolDescriptor[] = masterHostTools.map((tool) => ({
+				name: tool.name,
+				label: tool.label ?? tool.name,
+				description: tool.description,
+				parameters: tool.parameters as unknown as Record<string, unknown>,
+			}));
+
+			const pool = new WorkerPoolExecutor({
+				getConfig: () => configStore.get(),
+				paths,
+				sandbox,
+				shutdownGraceMs: isDesktop ? 1_200 : 2_000,
+				disableLocalMcp: true,
+				remoteTools: remoteToolDescriptors,
+				mcpTools: () => mcpHub?.getRemoteToolDescriptors() ?? [],
+				onRefreshMasterProviders: (nextConfig) => refreshConfiguredProviders(nextConfig),
+				resolveCwd: (sessionPath) => {
+					const sessionId = basename(sessionPath);
+					const wsId = workspaceRegistry.getSessionWorkspaceId(sessionId);
+					return workspaceRegistry.resolveWorkspaceDir(wsId) ?? null;
+				},
+				resolveWorkspaceSnapshot: async (sessionId, _sessionPath, cwdOverride): Promise<TurnWorkspaceSnapshot> => {
+					const wsContext = await workspaceRegistry.getSessionWorkspaceContext(sessionId);
+					const workspaceId = wsContext?.workspace.id ?? workspaceRegistry.getSessionWorkspaceId(sessionId);
+					const resolvedDir = cwdOverride
+						?? (wsContext ? await workspaceRegistry.resolveWorkspaceDirAsync(wsContext.workspace) : null)
+						?? workspaceRegistry.resolveWorkspaceDir(workspaceId)
+						?? paths.workspaceDir;
+					let latestRunSummary: string | undefined;
+					try {
+						const last = runRecordStore.getLatestForSession(sessionId);
+						if (last) {
+							const tail = runRecordStore.getOutputTail(last, 80);
+							latestRunSummary = [
+								"[最近一次代码运行]",
+								`命令: ${last.command}`,
+								`目录: ${last.cwd}`,
+								`开始: ${last.startedAt}`,
+								last.endedAt ? `结束: ${last.endedAt}` : "结束: (运行中或异常退出)",
+								last.exitCode !== undefined ? `exit: ${last.exitCode}` : "exit: ?",
+								last.sourceFile ? `源文件: ${last.sourceFile}` : "",
+								"输出 (tail 80 行):",
+								"```",
+								tail || "(空)",
+								"```",
+							].filter(Boolean).join("\n");
+						}
+					} catch (err) {
+						logger.warn({ err, sessionId }, "[inno-server] failed to snapshot latest run record (non-fatal)");
+					}
+					const linkedWorkspaces = wsContext?.linkedWorkspaces ?? [];
+					return {
+						workspaceId,
+						workspaceDir: resolvedDir,
+						purpose: wsContext?.workspace.purpose,
+						skillNames: wsContext?.workspace.skillNames,
+						linkedWorkspaces,
+						relatedSessionIds: wsContext?.relatedSessionIds ?? [],
+						hasLinkedWorkspaces: Boolean(wsContext?.workspace.linkedWorkspaceIds?.length || linkedWorkspaces.length),
+						...(latestRunSummary ? { latestRunSummary } : {}),
+					};
+				},
+				hostRpcDeps: {
+					onHostToolCall: async (toolName, params, meta) => {
+						const tool = masterHostToolByName.get(toolName);
+						if (!tool) throw new Error(`Unknown Master host tool: ${toolName}`);
+						return hostToolSessionStorage.run(meta?.sessionId ?? "", () =>
+							tool.execute(randomUUID(), (params ?? {}) as never, meta?.signal, undefined, undefined as never),
+						);
+					},
+					onMcpCall: async (toolName, params, meta) => {
+						if (!mcpHub) throw new Error("Master McpHub is not initialized");
+						return mcpHub.executeTool(toolName, params, meta?.signal);
+					},
+					onConfigCall: async (method, params) => {
+						if (method === "persistDefaultModel") {
+							const provider = typeof params?.provider === "string" ? params.provider : "";
+							const model = typeof params?.model === "string" ? params.model : "";
+							if (!provider || !model) throw new Error("Missing provider or model");
+							await configStore.mutate((current) => setDefaultModel(current, provider, model));
+							return { ok: true };
+						}
+						throw new Error(`Unknown config HostRpc method: ${method}`);
+					},
+					onSkillsCall: async (method) => {
+						if (method === "notifyChanged") {
+							scheduleSkillsReload();
+							return { ok: true };
+						}
+						throw new Error(`Unknown skills HostRpc method: ${method}`);
+					},
+				},
+				onTurnFinished: async (sessionId) => {
+					if (configStore.get().memory?.l3Enabled === false) return;
+					try {
+						const store = await getMasterL3Store();
+						if (!store) return;
+						const { indexSession } = await import("../memory/l3/indexer.js");
+						const filePath = sessionFileFromId(paths.sessionDir, sessionId);
+						if (filePath) await indexSession(store, filePath);
+					} catch (err) {
+						logger.warn({ err, sessionId }, "[inno-server] Master L3 turn_done indexing failed (non-fatal)");
+					}
+				},
+			});
+			ownedWorkerPool = pool;
+			onHandlesChanged?.({ ownedWorkerPool: pool });
+			setAgentExecutor(pool);
+			pool.warmUp();
+			logger.info("[inno-server] multi-process WorkerPoolExecutor enabled (Master standalone + shared McpHub)");
+		} else {
+			await initSession(initialConfig, paths, channelRegistry, {
+				sandbox,
+				extensionDeps: {
+					workspaceRegistry,
+					runRecordStore,
+					extraTools: createSchedulerTools(jobStore, channelRegistry, checkInStore),
+					getCurrentSessionId,
+					recordChannelInteraction: (channel) => sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel),
+					onSkillsChanged: scheduleSkillsReload,
+					persistDefaultModel: async (provider, model) => {
+						await configStore.mutate((current) => setDefaultModel(current, provider, model));
+					},
+				},
+			});
+
+			const latestConfig = configStore.get();
+			syncConfig(latestConfig);
+			if (latestConfig !== initialConfig) {
+				await refreshConfiguredProviders(latestConfig);
+				const activeModel = getSession().model;
+				if (activeModel?.provider !== latestConfig.defaultProvider || activeModel?.id !== latestConfig.defaultModel) {
+					await switchModel(latestConfig.defaultProvider, latestConfig.defaultModel);
+				}
+			}
+		}
+
+		const channelsDataDir = join(dataDir, "channels");
+		await mkdir(channelsDataDir, { recursive: true });
+		const dispatcher = new PersonalChannelDispatcher({
+			channelRegistry,
+			runPrompt: runPromptSerialized,
+			runPromptInSession: (sessionPath, prompt, images) => {
+				const sid = basename(sessionPath);
+				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
+				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				return getTurnOrchestrator().runManagedTurn({
+					source: "channel",
+					sessionPath,
+					prompt,
+					images,
+					workspaceId: wsId,
+					workspaceRoot: wsRoot,
+				});
+			},
+			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) => {
+				const sid = basename(sessionPath);
+				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
+				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				return getTurnOrchestrator().runManagedTurn({
+					source: "channel",
+					sessionPath,
+					prompt,
+					images,
+					workspaceId: wsId,
+					workspaceRoot: wsRoot,
+					onPiEvent: (piEvent) => {
+						const channelEvent = piEventToChannelStreamEvent(piEvent);
+						if (channelEvent) onEvent(channelEvent);
+					},
+				});
+			},
+			createNewSession,
+			getCurrentSessionId,
+			recordSessionChannel: (ch, sid?) => sessionMetaStore.recordCurrentSessionChannel(ch as SessionChannel, sid, { setOriginIfEmpty: true }),
+			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
+			onSessionCreated: (sessionId, channel) => {
+				try {
+					const ws = workspaceRegistry.ensureChannelWorkspace(channel);
+					workspaceRegistry.bindSession(sessionId, ws.id);
+				} catch (err) {
+					logger.warn({ err }, `[sessions] failed to bind channel session ${sessionId}`);
+				}
+			},
+			channelsDataDir,
+			sessionDir: join(dataDir, "sessions"),
+		});
+		channelLifecycle.attachDispatcher(dispatcher);
+
+		const scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
+		configureDeferredRuns({
+			jobStore,
+			channelRegistry,
+			checkInStore,
+			createSession: async (job) => {
+				const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
+				if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
+					throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
+				}
+				try {
+					const id = await createNewSession({});
+					const targetWorkspaceId = requestedWorkspaceId
+						|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : "");
+					if (targetWorkspaceId) {
+						workspaceRegistry.bindSession(id, targetWorkspaceId);
+					}
+					sessionMetaStore.recordCurrentSessionChannel("scheduler", id, { setOriginIfEmpty: true });
+					const sessionPath = sessionFileFromId(paths.sessionDir, id);
+					return sessionPath && existsSync(sessionPath) ? sessionPath : null;
+				} catch (err) {
+					logger.error({ err }, "deferred run session creation failed");
+					return null;
+				}
+			},
+		});
+		scheduler.start();
+
+		logger.info({ channels: channelRegistry.all().map((c) => c.name).join(", ") || "none" }, "[inno-server] channels");
+		logger.info({ jobCount: (await jobStore.listAsync()).length }, "[inno-server] jobs loaded");
+		logger.info("[inno-server] agent initialization complete");
+
+		return { mcpHub, lastMcpEnabled, ownedWorkerPool, scheduler };
+	} catch (err) {
+		// Roll back partially started worker-pool/McpHub resources on init failure
+		// so a subsequent retry never leaks orphaned workers or MCP subprocesses.
+		const failedHub = mcpHub;
+		const failedPool = ownedWorkerPool;
+		onHandlesChanged?.({ mcpHub: null, lastMcpEnabled: undefined, ownedWorkerPool: null });
+		if (failedPool && getAgentExecutor() === failedPool) {
+			setAgentExecutor(new InProcessAgentExecutor());
+		}
+		if (failedPool) void failedPool.shutdown().catch(() => {});
+		if (failedHub) void failedHub.shutdown().catch(() => {});
+		throw err;
+	}
+}

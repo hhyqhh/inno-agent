@@ -5,9 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import { createRouteDispatcher, requiresAgent, type RouteHandlers } from "./route-dispatch.js";
 
 const routesDir = join(import.meta.dirname, "routes");
-// Settings sub-handlers delegated by settings.ts; their URLs are verified under the settings domain.
-const SETTINGS_SUB_ROUTE_FILES = new Set(["fonts.ts", "settings-providers.ts", "settings-ui.ts"]);
-const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !SETTINGS_SUB_ROUTE_FILES.has(file));
+// Sub-handlers delegated by settings.ts / workspaces.ts; their URLs are verified under their owning domain.
+const SUB_ROUTE_FILES: Record<string, readonly string[]> = {
+	settings: ["fonts.ts", "settings-providers.ts", "settings-ui.ts"],
+	workspaces: ["workspace-preview.ts", "workspace-files.ts"],
+};
+const ALL_SUB_ROUTE_FILES = new Set(Object.values(SUB_ROUTE_FILES).flat());
+const routeFiles = readdirSync(routesDir).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !ALL_SUB_ROUTE_FILES.has(file));
 const req = {} as IncomingMessage;
 const res = {} as ServerResponse;
 
@@ -54,12 +58,11 @@ function routePatterns(file: string): string[] {
 }
 
 function domainRoutePatterns(domain: string): string[] {
-	if (domain === "settings") {
+	const subFiles = SUB_ROUTE_FILES[domain];
+	if (subFiles) {
 		return [...new Set([
-			...routePatterns("settings.ts"),
-			...routePatterns("settings-providers.ts"),
-			...routePatterns("settings-ui.ts"),
-			...routePatterns("fonts.ts"),
+			...routePatterns(`${domain}.ts`),
+			...subFiles.flatMap((file) => routePatterns(file)),
 		])];
 	}
 	return routePatterns(`${domain}.ts`);

@@ -134,6 +134,30 @@ describe("ChatStore stream ownership", () => {
 		expect(store.messages.at(-1)?.traceStartedAt).toBeUndefined();
 	});
 
+	it("preserves renderKey on resumed user turns through canonical history handoff", async () => {
+		const store = new ChatStoreImpl();
+		const snapshot = activeSnapshot().stream;
+		mocks.getSession.mockResolvedValueOnce({
+			messages: [
+				{ role: "user", content: snapshot.inputSnapshot.prompt, timestamp: 1700000001000, entryId: "entry-u1" },
+				{ role: "assistant", content: "继续聊", timestamp: 1700000002000, entryId: "entry-a1" },
+			],
+			messageCount: 2,
+			sessionRevision: "2:2",
+		});
+		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "done", fullText: "继续聊", persisted: true, finalMessageCount: 2, finalSessionRevision: "2:2" });
+		});
+
+		await store.resumeStream("session.jsonl", { ...snapshot, lastEventId: 0 }, []);
+		expect(store.messages[0]).toMatchObject({
+			role: "user",
+			entryId: "entry-u1",
+			renderKey: `client:${snapshot.clientRequestId}`,
+		});
+	});
+
 	it("keeps the owner while a scoped cancellation waits for its terminal event", async () => {
 		let releaseTerminal!: () => void;
 		const terminalReady = new Promise<void>((resolve) => { releaseTerminal = resolve; });

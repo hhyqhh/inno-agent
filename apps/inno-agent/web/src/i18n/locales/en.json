@@ -2103,6 +2103,7 @@
 				"userPaused": "User paused",
 				"interrupted": "Interrupted for another reason",
 				"incomplete": "Incomplete · reason unknown",
+				"incompleteShort": "Incomplete",
 				"continuationStopped": "Follow-up stopped",
 				"questionCancelled": "Question cancelled",
 				"awaitingResume": "Awaiting follow-up",

@@ -2103,6 +2103,7 @@
 				"userPaused": "用户主动暂停",
 				"interrupted": "因其他原因中断",
 				"incomplete": "未完成 · 原因未知",
+				"incompleteShort": "未完成",
 				"continuationStopped": "续答已停止",
 				"questionCancelled": "已取消提问",
 				"awaitingResume": "等待恢复续答",

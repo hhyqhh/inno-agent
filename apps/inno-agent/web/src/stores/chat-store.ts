@@ -830,6 +830,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					.map((image) => ({ previewUrl: image.previewUrl!, mimeType: image.mimeType })),
 				attachments: stream.inputSnapshot.attachments,
 				turnId: stream.turnId,
+				// Preserve a stable renderKey across the resumed-transient -> canonical
+				// history handoff so React keeps the existing user bubble mounted instead
+				// of remounting and replaying its entry animation on `done`.
+				renderKey: stream.clientRequestId ? `client:${stream.clientRequestId}` : `turn:${stream.turnId}`,
 				transient: true,
 				complete: false,
 			},

@@ -493,13 +493,28 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	// plain-text replies match live streaming and trace-backed replies without
 	// width reflow on completion.
 	const hasCancelledQuestions = Boolean(cancelledQuestions?.length);
+	// A non-streaming turn that stopped at `stopReason: "toolUse"` with no explicit
+	// `done` event, no prose reply, and no steer/question continuation was interrupted
+	// mid-tool-call (e.g. server restart) rather than completed.
+	const normalizedStop = message.stopReason?.trim().toLowerCase().replace(/[\s-]+/g, "_");
+	const hasExplicitDone = Boolean(message.traceEvents?.some((record) => record.event?.type === "done"));
+	const isUnfinishedToolUseTurn = !isStreaming
+		&& (normalizedStop === "tool_use" || normalizedStop === "tooluse")
+		&& !hasExplicitDone
+		&& !message.content.trim()
+		&& !renderSettledSteers
+		&& !restoredQuestionContext;
+	const isInterruptedToolTurn = isUnfinishedToolUseTurn && !hasCancelledQuestions;
+	const effectiveTerminalState = isUnfinishedToolUseTurn
+		? ({ status: "unknown" } as const)
+		: terminalState;
 	const effectiveInterruptedAt = interruptedAt
-		?? (pendingQuestion?.restored ? (message.traceFinishedAt ?? message.timestamp) : undefined);
-	const foldOriginalQuestionStatus = !isStreaming && (!terminalState || terminalState.status === "unknown")
+		?? (pendingQuestion?.restored || isInterruptedToolTurn ? (message.traceFinishedAt ?? message.timestamp) : undefined);
+	const foldOriginalQuestionStatus = !isStreaming && (!effectiveTerminalState || effectiveTerminalState.status === "unknown")
 		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
 	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
-		|| terminalState?.status === "aborted"
-		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
+		|| effectiveTerminalState?.status === "aborted"
+		|| Boolean(pendingQuestion || foldOriginalQuestionStatus || isInterruptedToolTurn);
 	// Live turns usually reserve room for the settled action row. A dismissed
 	// question leaves its trace step but no answer card, so keep the space
 	// collapsed while the reply continues, just as when the question was open.
@@ -604,7 +619,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}
-							terminalState={isStreaming ? undefined : terminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
+							terminalState={isStreaming ? undefined : effectiveTerminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
 							foldOriginalQuestionStatus={foldOriginalQuestionStatus}
 							resumedQuestionTurn={resumedQuestionTurn}
 							questionCancelled={hasCancelledQuestions}

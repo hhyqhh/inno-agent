@@ -252,8 +252,29 @@ async function extractMacDmg(
 				.map((entry) => rm(join(resourcesDir, entry.name), { recursive: true, force: true })),
 		);
 
+		// Mark LibreOffice.app and its nested Python.app as background agent
+		// bundles (LSUIElement=true) so headless soffice / uno-bridge never
+		// bounce or linger in the macOS Dock.
+		const setLsuielement = async (plistPath: string | null): Promise<void> => {
+			if (!plistPath) return;
+			try {
+				await runProcess("/usr/libexec/PlistBuddy", ["-c", "Set :LSUIElement true", plistPath], signal);
+			} catch {
+				await runProcess("/usr/libexec/PlistBuddy", ["-c", "Add :LSUIElement bool true", plistPath], signal).catch(() => undefined);
+			}
+		};
+		await setLsuielement(await resolveContainedPathAsync(stagingApp, "Contents/Info.plist"));
+		const pyApp = await resolveContainedPathAsync(
+			stagingApp,
+			"Contents/Frameworks/LibreOfficePython.framework/Versions/Current/Resources/Python.app",
+		);
+		if (pyApp) {
+			await setLsuielement(await resolveContainedPathAsync(pyApp, "Contents/Info.plist"));
+		}
+
 		// Re-sign the bundled LibreOfficePython launcher ad hoc to remove macOS
-		// launch constraints so the backend UNO bridge can spawn it directly.
+		// launch constraints so the backend UNO bridge can spawn it directly,
+		// and re-seal the outer bundles after updating Info.plist.
 		const pyBin = await resolveContainedPathAsync(
 			stagingApp,
 			"Contents/Frameworks/LibreOfficePython.framework/Versions/Current/Resources/Python.app/Contents/MacOS/LibreOfficePython",
@@ -262,6 +283,10 @@ async function extractMacDmg(
 			await runProcess("codesign", ["--remove-signature", pyBin], signal).catch(() => undefined);
 			await runProcess("codesign", ["--sign", "-", "--force", pyBin], signal);
 		}
+		if (pyApp) {
+			await runProcess("codesign", ["--sign", "-", "--force", pyApp], signal).catch(() => undefined);
+		}
+		await runProcess("codesign", ["--sign", "-", "--force", stagingApp], signal).catch(() => undefined);
 
 		await rm(finalApp, { recursive: true, force: true });
 		await rename(stagingApp, finalApp);

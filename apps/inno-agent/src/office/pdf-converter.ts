@@ -5,10 +5,17 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { logger } from "../logger.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { getOfficeEngine, type OfficeEngine } from "./engine-locator.js";
 
 const exec = promisify(execFile);
+const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
+
+export interface OfficePdfConverterOptions {
+	/** Idle timeout before recycling the resident soffice process (0 disables; default 10 min). */
+	idleTtlMs?: number;
+}
 
 export async function officePath(root: string, relative: string): Promise<string> {
 	const path = await resolveContainedPathAsync(root, relative);
@@ -48,9 +55,33 @@ export class OfficePdfConverter {
 	private ready = false;
 	private generation = 0;
 	private jobs = 0;
+	private activeConversions = 0;
+	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private engine: Promise<OfficeEngine> | null = null;
+	private readonly idleTtlMs: number;
 
-	constructor(private readonly cacheRoot: string) {}
+	constructor(private readonly cacheRoot: string, options: OfficePdfConverterOptions = {}) {
+		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+	}
+
+	private clearIdleTimer(): void {
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	private scheduleIdleRecycle(): void {
+		this.clearIdleTimer();
+		if (this.idleTtlMs <= 0 || this.disposed || !this.ready || this.activeConversions > 0) return;
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.disposed || !this.ready || this.activeConversions > 0) return;
+			logger.info({ idleTtlMs: this.idleTtlMs }, "office-pdf-converter: recycling idle soffice process");
+			this.stop();
+		}, this.idleTtlMs);
+		this.idleTimer.unref?.();
+	}
 
 	private resolveEngine(): Promise<OfficeEngine> {
 		if (!this.engine) this.engine = getOfficeEngine().catch((error) => { this.engine = null; throw error; });
@@ -61,10 +92,17 @@ export class OfficePdfConverter {
 	async warm(): Promise<void> {
 		if (this.disposed) throw new Error("Preview service stopped");
 		if (this.ready) {
-			try { process.kill(this.pid, 0); return; } catch { this.ready = false; }
+			try {
+				process.kill(this.pid, 0);
+				this.scheduleIdleRecycle();
+				return;
+			} catch {
+				this.ready = false;
+			}
 		}
 		if (!this.starting) this.starting = this.start().finally(() => { this.starting = null; });
-		return this.starting;
+		await this.starting;
+		this.scheduleIdleRecycle();
 	}
 
 	private async start(): Promise<void> {
@@ -126,9 +164,12 @@ export class OfficePdfConverter {
 
 	/** Called serially by WordPreviewService; jobs share the initialized font/layout engine. */
 	async convert(content: Buffer, extension: string, output: string): Promise<void> {
-		await this.warm();
-		const job = await mkdtemp(await officePath(this.cacheRoot, "job-"));
+		this.activeConversions += 1;
+		this.clearIdleTimer();
+		let job = "";
 		try {
+			await this.warm();
+			job = await mkdtemp(await officePath(this.cacheRoot, "job-"));
 			const source = await officePath(job, `document${extension}`);
 			await writeFile(source, content);
 			const filter = extension === ".ppt" || extension === ".pptx"
@@ -145,11 +186,14 @@ export class OfficePdfConverter {
 			this.stop();
 			throw error;
 		} finally {
-			await rm(job, { recursive: true, force: true });
+			this.activeConversions = Math.max(0, this.activeConversions - 1);
+			if (job) await rm(job, { recursive: true, force: true });
+			this.scheduleIdleRecycle();
 		}
 	}
 
 	stop(): void {
+		this.clearIdleTimer();
 		this.generation++;
 		this.ready = false;
 		if (this.pid) { try { process.kill(this.pid, "SIGTERM"); } catch { /* already exited */ } }

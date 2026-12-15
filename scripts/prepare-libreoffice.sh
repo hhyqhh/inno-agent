@@ -82,19 +82,39 @@ if [[ "$KEEP_LOCALES" -eq 0 ]]; then
     -exec rm -rf {} + 2>/dev/null || true
 fi
 
+# Mark LibreOffice.app and its nested Python.app as agent/background bundles
+# (LSUIElement=true) so headless soffice / uno-bridge launches never bounce or
+# linger in the macOS Dock.
+set_lsuielement() {
+  local plist="$1"
+  [[ -f "$plist" ]] || return 0
+  /usr/libexec/PlistBuddy -c "Set :LSUIElement true" "$plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$plist"
+}
+
+LO_APP="$DEST_DIR/LibreOffice.app"
+PY_APP="$LO_APP/Contents/Frameworks/LibreOfficePython.framework/Versions/Current/Resources/Python.app"
+set_lsuielement "$LO_APP/Contents/Info.plist"
+set_lsuielement "$PY_APP/Contents/Info.plist"
+
 # The Document Foundation signs the bundled LibreOfficePython launcher with a
 # macOS launch constraint: only LibreOffice's own processes may exec it, so a
 # direct spawn from our backend dies with SIGKILL ("Code Signature Invalid /
 # Launch Constraint Violation"). Re-signing the launcher ad hoc drops that
-# constraint. The signed CI build re-signs every bundled Mach-O with our own
-# Developer ID at packaging time, which has the same effect — this ad hoc
-# signature only matters for local/dev use of the staged tree.
-PYBIN="$DEST_DIR/LibreOffice.app/Contents/Frameworks/LibreOfficePython.framework/Versions/Current/Resources/Python.app/Contents/MacOS/LibreOfficePython"
+# constraint; re-signing the outer bundles keeps their Info.plist seal valid
+# after adding LSUIElement. The signed CI build re-signs every bundled Mach-O
+# with our own Developer ID at packaging time, which has the same effect —
+# this ad hoc signature only matters for local/dev use of the staged tree.
+PYBIN="$PY_APP/Contents/MacOS/LibreOfficePython"
 if [[ -f "$PYBIN" ]]; then
   codesign --remove-signature "$PYBIN" 2>/dev/null || true
   codesign --sign - --force "$PYBIN"
   echo "re-signed $(basename "$PYBIN") (ad hoc, drops launch constraint)"
 fi
+if [[ -d "$PY_APP" ]]; then
+  codesign --sign - --force "$PY_APP" 2>/dev/null || true
+fi
+codesign --sign - --force "$LO_APP" 2>/dev/null || true
 
 # Bundle both serif and sans CJK fallbacks; keep source font choices distinct.
 FONTS_DIR="$DEST_DIR/LibreOffice.app/Contents/Resources/fonts/truetype"

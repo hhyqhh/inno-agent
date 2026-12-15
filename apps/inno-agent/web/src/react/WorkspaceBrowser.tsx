@@ -48,7 +48,6 @@ import {
 } from "./workspace/WorkspaceTreeNode.js";
 import { DeleteConfirm, WorkspaceContextMenu, type CtxMenuState } from "./workspace/WorkspaceDialogs.js";
 import { useWorkspaceEditorSessions } from "./workspace/useWorkspaceEditorSessions.js";
-import "@earendil-works/pi-web-ui";
 
 /* ---------- Main Component ---------- */
 

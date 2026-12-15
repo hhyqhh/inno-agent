@@ -5,7 +5,6 @@ import "source-map-support/register.js";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { readConfiguredServerHost } from "./config.js";
 import { stopWordPreviews } from "./office/word-preview.js";
-import { prependLibreOfficeToPath } from "./office/engine-locator.js";
 import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createServerApp } from "./server-app.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
@@ -18,7 +17,9 @@ installFetchLogger();
 
 const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
-await applyRuntimeEnvironment(paths, { prepareEnvironment: prependLibreOfficeToPath });
+// Defer LibreOffice PATH scanning until after the HTTP server is listening so
+// cold startup is not blocked by walking every directory in PATH.
+await applyRuntimeEnvironment(paths);
 
 // Port and host are resolved before lazy bootstrap (`--host > INNO_HOST > server.host > 127.0.0.1`).
 const port = parsed.options.port

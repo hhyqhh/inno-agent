@@ -750,12 +750,25 @@ export const ChatConversation = memo(function ChatConversation({
 	const documentsByOwner = useMemo(() => {
 		const result = new Map<number, OfficeDeliverable[]>();
 		for (const turn of conversationTurns) {
-			const messages = chat.messages.slice(turn.startMessageIndex, turn.endMessageIndex + 1);
-			// The trace owner may hide other assistant fragments from this turn.
-			// Aggregate once so repeated saves produce a single final card.
-			const owner = [...traceTurnPresentation.actionOwnerIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex)
-				?? [...lastAssistantMessageIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex);
+			// Scan only this turn's message indices in O(turnLength) instead of
+			// copying actionOwnerIndexes / lastAssistantMessageIndexes sets per turn.
+			let owner: number | undefined;
+			for (let idx = turn.startMessageIndex; idx <= turn.endMessageIndex; idx++) {
+				if (traceTurnPresentation.actionOwnerIndexes.has(idx)) {
+					owner = idx;
+					break;
+				}
+			}
+			if (owner === undefined) {
+				for (let idx = turn.startMessageIndex; idx <= turn.endMessageIndex; idx++) {
+					if (lastAssistantMessageIndexes.has(idx)) {
+						owner = idx;
+						break;
+					}
+				}
+			}
 			if (owner !== undefined) {
+				const messages = chat.messages.slice(turn.startMessageIndex, turn.endMessageIndex + 1);
 				const files = officeDeliverables(messages, activeWorkspaceId);
 				// Omit empty arrays so rows fall back to the shared EMPTY_DOCUMENTS
 				// constant and keep React.memo intact when new turns are appended.

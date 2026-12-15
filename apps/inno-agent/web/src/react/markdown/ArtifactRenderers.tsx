@@ -16,7 +16,6 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
-import plantumlEncoder from "plantuml-encoder";
 import {
 	Fragment,
 	type CSSProperties,
@@ -672,6 +671,7 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 	const title = t("markdown.plantumlChart", "PlantUML 图表（公共服务渲染）");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
 	const renderer = useCallback(async (source: string, signal: AbortSignal) => {
+		const { default: plantumlEncoder } = await import("plantuml-encoder");
 		const response = await fetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
 		if (!response.ok) {
 			throw new Error(response.status === 400

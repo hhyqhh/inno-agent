@@ -793,6 +793,15 @@ function createTrayIcon() {
 
 // ── 应用生命周期 ──────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
+  ensureConfig();
+  syncThemeFromConfig();
+  // Start spawning the backend server immediately in parallel with tray/window creation.
+  void serverProcessManager.start(() => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
+    loadMainAppIntoWindow();
+  });
+
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = nativeImage.createFromPath(join(__dirname, "assets", "app-icon.png"));
     if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
@@ -811,14 +820,7 @@ app.whenReady().then(async () => {
   );
   tray.on("click", showMainWindow);
 
-  ensureConfig();
-  syncThemeFromConfig();
   openMainWindow({ showLoadingOverlay: true, deferShow: true });
-  void serverProcessManager.start(() => {
-    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
-    // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
-    loadMainAppIntoWindow();
-  });
 });
 
 app.on("window-all-closed", () => {

@@ -78,6 +78,7 @@ describe("serveStatic", () => {
 			"Content-Type": contentType,
 			"Content-Length": source.length,
 			"Cache-Control": cacheControl,
+			ETag: expect.stringMatching(/^W\/"/),
 		});
 		expect(res.body()).toEqual(source);
 	});
@@ -95,6 +96,7 @@ describe("serveStatic", () => {
 			"Content-Type": "application/javascript; charset=utf-8",
 			"Content-Length": content.length,
 			"Cache-Control": "public, max-age=31536000, immutable",
+			ETag: expect.stringMatching(/^W\/"/),
 			"Content-Encoding": encoding,
 			Vary: "Accept-Encoding",
 		});

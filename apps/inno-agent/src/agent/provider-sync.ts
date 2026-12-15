@@ -136,7 +136,10 @@ export async function syncProvidersForSubagentsAsync(config: InnoConfig): Promis
 		}
 		if (!existing) return;
 		const merged = buildSyncedModels(existing, config);
-		await writeTextAsync(modelsPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+		const serialized = `${JSON.stringify(merged, null, 2)}\n`;
+		if (serialized !== raw) {
+			await writeTextAsync(modelsPath, serialized, { mode: 0o600 });
+		}
 		providerCount = Object.keys(merged.providers).length;
 	});
 
@@ -156,7 +159,10 @@ export async function syncProvidersForSubagentsAsync(config: InnoConfig): Promis
 		if (!settings) return;
 		settings.defaultProvider = config.defaultProvider;
 		settings.defaultModel = config.defaultModel;
-		await writeTextAsync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+		const serialized = `${JSON.stringify(settings, null, 2)}\n`;
+		if (serialized !== raw) {
+			await writeTextAsync(settingsPath, serialized);
+		}
 	});
 
 	logger.info({ providerCount, agentDir }, "Subagent providers synced");

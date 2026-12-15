@@ -67,14 +67,14 @@ describe("electron/loading-overlay", () => {
 		expect(win.show).toHaveBeenCalledOnce();
 		expect(view.webContents.executeJavaScript).toHaveBeenCalledWith("window.__innoPlayStartup?.()");
 
-		vi.advanceTimersByTime(1399);
+		vi.advanceTimersByTime(199);
 		expect(view.webContents.executeJavaScript).toHaveBeenCalledTimes(1);
 
 		vi.advanceTimersByTime(1);
 		expect(view.webContents.executeJavaScript).toHaveBeenLastCalledWith("window.__innoStartExit?.()");
 		expect(overlay.hasView()).toBe(true);
 
-		vi.advanceTimersByTime(340);
+		vi.advanceTimersByTime(180);
 		expect(overlay.hasView()).toBe(false);
 		expect(win.contentView.children).toHaveLength(0);
 		expect(view.webContents.close).toHaveBeenCalledOnce();
@@ -99,8 +99,8 @@ describe("electron/loading-overlay", () => {
 		vi.advanceTimersByTime(850);
 		expect(win.show).toHaveBeenCalledOnce();
 
-		// App-ready fallback fires at 4500ms, then exit finishes 340ms later.
-		vi.advanceTimersByTime(4500 - 850 + 340);
+		// App-ready fallback fires at 4500ms, then exit finishes 180ms later.
+		vi.advanceTimersByTime(4500 - 850 + 180);
 		expect(overlay.hasView()).toBe(false);
 	});
 });

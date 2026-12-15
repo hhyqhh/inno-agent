@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { appStore } from "../stores/app-store.js";
@@ -14,10 +14,11 @@ import {
 	workbenchPageTabClass,
 	WorkbenchPageTabCount,
 } from "./ui/index.js";
-import { GraphView } from "./notebook/GraphView.js";
 import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
 import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
+
+const GraphView = lazy(() => import("./notebook/GraphView.js").then((mod) => ({ default: mod.GraphView })));
 
 export interface NotebookProps {
 	/**
@@ -170,7 +171,9 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 			>
 				{hasVisitedGraph ? (
 					<div className={state.view === "graph" ? "h-full w-full" : "hidden"}>
-						<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
+						<Suspense fallback={null}>
+							<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
+						</Suspense>
 					</div>
 				) : null}
 				{state.view === "reviews" ? (

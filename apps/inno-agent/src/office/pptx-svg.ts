@@ -49,12 +49,27 @@ export async function resolvePythonExecutable(): Promise<string | null> {
 	return null;
 }
 
+const MAX_PPTX_CACHE_ENTRIES = 16;
+const pptxSvgCache = new Map<string, { revision: string; result: PptxConvertResult }>();
+
 /**
  * Convert a .pptx to per-slide SVG strings via the vendored Python converter.
- * Runs asynchronously (never blocks the HTTP loop) and always cleans up its
- * temp directory. Throws on failure so the caller can return a 422 fallback.
+ * Caches converted slide SVGs by `(filePath, size, mtimeMs)` so repeat previews
+ * return immediately without re-spawning Python.
  */
 export async function convertPptxToSvg(codeDir: string, filePath: string): Promise<PptxConvertResult> {
+	let sourceRevision: string | null = null;
+	try {
+		const info = await stat(filePath);
+		sourceRevision = `${info.size}:${info.mtimeMs}`;
+		const cached = pptxSvgCache.get(filePath);
+		if (cached && cached.revision === sourceRevision) {
+			return cached.result;
+		}
+	} catch {
+		// Let the converter surface missing-file errors consistently.
+	}
+
 	const python = await resolvePythonExecutable();
 	if (!python) {
 		throw new Error("Python is not available; set INNO_PYTHON or install python3");
@@ -99,7 +114,15 @@ export async function convertPptxToSvg(codeDir: string, filePath: string): Promi
 		let canvasPx: [number, number] | undefined;
 		const match = /Canvas:\s*([\d.]+)\s*x\s*([\d.]+)\s*px/i.exec(stdout);
 		if (match) canvasPx = [Number(match[1]), Number(match[2])];
-		return { slides, canvasPx };
+		const result: PptxConvertResult = { slides, canvasPx };
+		if (sourceRevision) {
+			if (pptxSvgCache.size >= MAX_PPTX_CACHE_ENTRIES && !pptxSvgCache.has(filePath)) {
+				const oldest = pptxSvgCache.keys().next().value;
+				if (oldest !== undefined) pptxSvgCache.delete(oldest);
+			}
+			pptxSvgCache.set(filePath, { revision: sourceRevision, result });
+		}
+		return result;
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}

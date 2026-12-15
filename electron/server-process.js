@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const DEFAULT_SERVER_PORT = 3000;
-export const SERVER_READY_POLL_MS = 500;
+export const SERVER_READY_POLL_MS = 50;
 export const SERVER_READY_TIMEOUT_MS = 30_000;
 export const SERVER_QUIT_FORCE_KILL_MS = 4_500;
 

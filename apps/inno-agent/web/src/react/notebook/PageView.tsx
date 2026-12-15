@@ -5,9 +5,8 @@ import { AlertCircle, Network, Pencil, Save, X } from "lucide-react";
 import { notebookStore } from "../../stores/notebook-store.js";
 import type { WikiPageFrontmatter } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
-import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { useStoreSnapshot } from "../hooks.js";
-import "@earendil-works/pi-web-ui";
+import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, promptConfirm, Spinner } from "../ui/index.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { getTypeBadgeStyle, getTypeColor } from "./wiki-type-meta.js";
@@ -260,7 +259,7 @@ export function PageView({
 				) : null}
 
 				<div className="mt-5">
-					<markdown-artifact content={normalizeMarkdownMath(parsed.body)} />
+					<MarkdownArtifact content={parsed.body} />
 				</div>
 
 				{relatedPages.length > 0 ? (

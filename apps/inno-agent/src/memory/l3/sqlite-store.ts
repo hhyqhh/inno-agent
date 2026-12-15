@@ -145,12 +145,54 @@ CREATE TABLE IF NOT EXISTS index_state (
  */
 export class L3Store {
 	private db: SqliteDatabase;
+	private stmtSelectRowid: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtUpdateChunk: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtInsertChunk: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtDeleteFts: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtInsertFts: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtSelectSessionRowids: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtDeleteSessionChunks: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtDeleteIndexState: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtGetIndexState: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtSetIndexState: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtSearchLexical: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtCountChunks: ReturnType<SqliteDatabase["prepare"]>;
+
 	// Maps FTS rowid <-> chunk id. FTS5 with content='' needs an explicit
 	// rowid; we keep an integer mapping table-free by reusing chunks.rowid.
 	private constructor(db: SqliteDatabase) {
 		this.db = db;
 		this.db.exec(SCHEMA);
 		this.ensureSearchIndexColumns();
+		this.stmtSelectRowid = this.db.prepare("SELECT rowid FROM chunks WHERE id = ?");
+		this.stmtUpdateChunk = this.db.prepare("UPDATE chunks SET session_id = ?, role = ?, text = ?, ts = ?, entry_id = ? WHERE id = ?");
+		this.stmtInsertChunk = this.db.prepare("INSERT INTO chunks(id, session_id, role, text, ts, entry_id) VALUES (?, ?, ?, ?, ?, ?)");
+		this.stmtDeleteFts = this.db.prepare("DELETE FROM chunks_fts WHERE rowid = ?");
+		this.stmtInsertFts = this.db.prepare("INSERT INTO chunks_fts(rowid, tokens) VALUES (?, ?)");
+		this.stmtSelectSessionRowids = this.db.prepare("SELECT rowid FROM chunks WHERE session_id = ?");
+		this.stmtDeleteSessionChunks = this.db.prepare("DELETE FROM chunks WHERE session_id = ?");
+		this.stmtDeleteIndexState = this.db.prepare("DELETE FROM index_state WHERE session_id = ?");
+		this.stmtGetIndexState = this.db.prepare("SELECT last_offset, last_mtime_ms, chunk_count, index_version FROM index_state WHERE session_id = ?");
+		this.stmtSetIndexState = this.db.prepare(
+			`INSERT INTO index_state(session_id, last_offset, last_mtime_ms, chunk_count, index_version, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(session_id) DO UPDATE SET
+			   last_offset = excluded.last_offset,
+			   last_mtime_ms = excluded.last_mtime_ms,
+			   chunk_count = excluded.chunk_count,
+			   index_version = excluded.index_version,
+			   updated_at = excluded.updated_at`,
+		);
+		this.stmtSearchLexical = this.db.prepare(
+			`SELECT c.id AS id, c.session_id AS session_id, c.role AS role,
+			        c.text AS text, c.ts AS ts, c.entry_id AS entry_id, bm25(chunks_fts) AS bm25
+			 FROM chunks_fts
+			 JOIN chunks c ON c.rowid = chunks_fts.rowid
+			 WHERE chunks_fts MATCH ? AND length(c.text) >= ?
+			 ORDER BY bm25
+			 LIMIT ?`,
+		);
+		this.stmtCountChunks = this.db.prepare("SELECT COUNT(*) AS n FROM chunks");
 	}
 
 	private ensureSearchIndexColumns(): void {
@@ -180,7 +222,9 @@ export class L3Store {
 		try {
 			await mkdir(l3DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l3DataDir, "memory.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			// WAL + synchronous=NORMAL avoids full fsync stalls on every turn commit
+			// while preserving crash safety; MEMORY temp_store + 16MB cache speed up FTS5.
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 			return new L3Store(db);
 		} catch (err) {
 			logger.warn({ err }, `[L3] failed to open sqlite store: ${err instanceof Error ? err.message : String(err)}`);
@@ -192,25 +236,19 @@ export class L3Store {
 	upsertChunk(chunk: L3Chunk): void {
 		// chunks.rowid is the implicit integer key; we derive a stable integer
 		// from insertion order by letting sqlite assign it, then mirror to FTS.
-		const existing = this.db
-			.prepare("SELECT rowid FROM chunks WHERE id = ?")
-			.get(chunk.id) as { rowid?: number } | undefined;
+		const existing = this.stmtSelectRowid.get(chunk.id) as { rowid?: number } | undefined;
 
 		const segmented = segmentForFts(chunk.text);
 		if (existing && typeof existing.rowid === "number") {
-			this.db
-				.prepare("UPDATE chunks SET session_id = ?, role = ?, text = ?, ts = ?, entry_id = ? WHERE id = ?")
-				.run(chunk.sessionId, chunk.role, chunk.text, chunk.ts, chunk.entryId ?? null, chunk.id);
-			this.db.prepare("DELETE FROM chunks_fts WHERE rowid = ?").run(existing.rowid);
-			this.db.prepare("INSERT INTO chunks_fts(rowid, tokens) VALUES (?, ?)").run(existing.rowid, segmented);
+			this.stmtUpdateChunk.run(chunk.sessionId, chunk.role, chunk.text, chunk.ts, chunk.entryId ?? null, chunk.id);
+			this.stmtDeleteFts.run(existing.rowid);
+			this.stmtInsertFts.run(existing.rowid, segmented);
 			return;
 		}
 
-		const info = this.db
-			.prepare("INSERT INTO chunks(id, session_id, role, text, ts, entry_id) VALUES (?, ?, ?, ?, ?, ?)")
-			.run(chunk.id, chunk.sessionId, chunk.role, chunk.text, chunk.ts, chunk.entryId ?? null);
+		const info = this.stmtInsertChunk.run(chunk.id, chunk.sessionId, chunk.role, chunk.text, chunk.ts, chunk.entryId ?? null);
 		const rowid = Number(info.lastInsertRowid);
-		this.db.prepare("INSERT INTO chunks_fts(rowid, tokens) VALUES (?, ?)").run(rowid, segmented);
+		this.stmtInsertFts.run(rowid, segmented);
 	}
 
 	/** Insert many chunks inside a single transaction. */
@@ -232,14 +270,62 @@ export class L3Store {
 	deleteSession(sessionId: string): void {
 		this.db.exec("BEGIN IMMEDIATE");
 		try {
-			const rows = this.db
-				.prepare("SELECT rowid FROM chunks WHERE session_id = ?")
-				.all(sessionId) as { rowid: number }[];
+			const rows = this.stmtSelectSessionRowids.all(sessionId) as { rowid: number }[];
 			for (const r of rows) {
-				this.db.prepare("DELETE FROM chunks_fts WHERE rowid = ?").run(r.rowid);
+				this.stmtDeleteFts.run(r.rowid);
 			}
-			this.db.prepare("DELETE FROM chunks WHERE session_id = ?").run(sessionId);
-			this.db.prepare("DELETE FROM index_state WHERE session_id = ?").run(sessionId);
+			this.stmtDeleteSessionChunks.run(sessionId);
+			this.stmtDeleteIndexState.run(sessionId);
+			this.db.exec("COMMIT");
+		} catch (err) {
+			this.db.exec("ROLLBACK");
+			throw err;
+		}
+	}
+
+	/**
+	 * Atomically replace all chunks and update index_state for a session in a
+	 * single transaction (1 commit instead of 3 separate transactions).
+	 */
+	replaceSessionAtomic(
+		sessionId: string,
+		chunks: L3Chunk[],
+		lastOffset: number,
+		lastMtimeMs: number,
+		indexVersion: number,
+	): void {
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			const rows = this.stmtSelectSessionRowids.all(sessionId) as { rowid: number }[];
+			for (const r of rows) {
+				this.stmtDeleteFts.run(r.rowid);
+			}
+			this.stmtDeleteSessionChunks.run(sessionId);
+			for (const c of chunks) this.upsertChunk(c);
+			this.stmtSetIndexState.run(sessionId, lastOffset, lastMtimeMs, chunks.length, indexVersion, Date.now());
+			this.db.exec("COMMIT");
+		} catch (err) {
+			this.db.exec("ROLLBACK");
+			throw err;
+		}
+	}
+
+	/**
+	 * Atomically append newly added chunks and advance index_state in a single
+	 * transaction for incremental tail indexing.
+	 */
+	appendSessionChunksAtomic(
+		sessionId: string,
+		chunks: L3Chunk[],
+		lastOffset: number,
+		lastMtimeMs: number,
+		totalChunkCount: number,
+		indexVersion: number,
+	): void {
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			for (const c of chunks) this.upsertChunk(c);
+			this.stmtSetIndexState.run(sessionId, lastOffset, lastMtimeMs, totalChunkCount, indexVersion, Date.now());
 			this.db.exec("COMMIT");
 		} catch (err) {
 			this.db.exec("ROLLBACK");
@@ -258,17 +344,7 @@ export class L3Store {
 		if (!match) return [];
 		let rows: Record<string, unknown>[];
 		try {
-			rows = this.db
-				.prepare(
-					`SELECT c.id AS id, c.session_id AS session_id, c.role AS role,
-					        c.text AS text, c.ts AS ts, c.entry_id AS entry_id, bm25(chunks_fts) AS bm25
-					 FROM chunks_fts
-					 JOIN chunks c ON c.rowid = chunks_fts.rowid
-					 WHERE chunks_fts MATCH ? AND length(c.text) >= ?
-					 ORDER BY bm25
-					 LIMIT ?`,
-				)
-				.all(match, minTextLength, limit);
+			rows = this.stmtSearchLexical.all(match, minTextLength, limit);
 		} catch (err) {
 			logger.warn({ err }, `[L3] search failed: ${err instanceof Error ? err.message : String(err)}`);
 			return [];
@@ -286,9 +362,7 @@ export class L3Store {
 
 	/** Read incremental-index bookkeeping for a session file. */
 	getIndexState(sessionId: string): { lastOffset: number; lastMtimeMs: number; chunkCount: number; indexVersion: number } | null {
-		const row = this.db
-			.prepare("SELECT last_offset, last_mtime_ms, chunk_count, index_version FROM index_state WHERE session_id = ?")
-			.get(sessionId) as { last_offset?: number; last_mtime_ms?: number; chunk_count?: number; index_version?: number } | undefined;
+		const row = this.stmtGetIndexState.get(sessionId) as { last_offset?: number; last_mtime_ms?: number; chunk_count?: number; index_version?: number } | undefined;
 		if (!row) return null;
 		return {
 			lastOffset: Number(row.last_offset ?? 0),
@@ -300,23 +374,12 @@ export class L3Store {
 
 	/** Persist incremental-index bookkeeping for a session file. */
 	setIndexState(sessionId: string, lastOffset: number, lastMtimeMs: number, chunkCount: number, indexVersion = 0): void {
-		this.db
-			.prepare(
-				`INSERT INTO index_state(session_id, last_offset, last_mtime_ms, chunk_count, index_version, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?)
-				 ON CONFLICT(session_id) DO UPDATE SET
-				   last_offset = excluded.last_offset,
-				   last_mtime_ms = excluded.last_mtime_ms,
-				   chunk_count = excluded.chunk_count,
-				   index_version = excluded.index_version,
-				   updated_at = excluded.updated_at`,
-			)
-			.run(sessionId, lastOffset, lastMtimeMs, chunkCount, indexVersion, Date.now());
+		this.stmtSetIndexState.run(sessionId, lastOffset, lastMtimeMs, chunkCount, indexVersion, Date.now());
 	}
 
 	/** Total indexed chunk count (for diagnostics). */
 	chunkCount(): number {
-		const row = this.db.prepare("SELECT COUNT(*) AS n FROM chunks").get() as { n?: number } | undefined;
+		const row = this.stmtCountChunks.get() as { n?: number } | undefined;
 		return Number(row?.n ?? 0);
 	}
 

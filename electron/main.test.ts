@@ -305,14 +305,14 @@ describe("desktop search IPC", () => {
 
 		loadingView.webContents.emit("did-finish-load");
 		expect(loadingView.webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith("window.__innoPlayStartup?.()");
-		vi.advanceTimersByTime(1000);
+		vi.advanceTimersByTime(100);
 		expect(loadingView.webContents.executeJavaScript).toHaveBeenCalledTimes(1);
 
-		vi.advanceTimersByTime(400);
+		vi.advanceTimersByTime(100);
 		expect(loadingView.webContents.executeJavaScript).toHaveBeenLastCalledWith("window.__innoStartExit?.()");
 		expect(main.contentView.removeChildView).not.toHaveBeenCalled();
 
-		vi.advanceTimersByTime(340);
+		vi.advanceTimersByTime(180);
 		expect(main.contentView.removeChildView).toHaveBeenCalledExactlyOnceWith(loadingView);
 		expect(loadingView.webContents.close).toHaveBeenCalledOnce();
 	});

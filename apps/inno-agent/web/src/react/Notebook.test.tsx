@@ -72,7 +72,7 @@ describe("Notebook topbar layout", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("prevents tabs from wrapping or overlapping graph header controls", () => {
+	it("prevents tabs from wrapping or overlapping graph header controls", async () => {
 		renderWithTooltipProvider(<Notebook desktopManagedSidebar />);
 
 		const topbar = screen.getByTestId("notebook-topbar");
@@ -91,7 +91,7 @@ describe("Notebook topbar layout", () => {
 		expect(headerActions.className).toContain("flex-wrap");
 
 		// Graph stats portal into the topbar and scale via container query instead of viewport lg:flex
-		const statsText = screen.getByText(/17 个社区|17 communities/).closest("div");
+		const statsText = (await screen.findByText(/17 个社区|17 communities/)).closest("div");
 		expect(statsText).not.toBeNull();
 		expect(headerActions.contains(statsText)).toBe(true);
 		expect(statsText?.className).toContain("@[980px]:flex");

@@ -98,12 +98,23 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 		return chatStore.messages.length === 0 && !chatStore.isLoadingHistory && !chatStore.isSending;
 	}
 
+	private cachedFilteredSource: SessionMeta[] | null = null;
+	private cachedFilteredQuery = "";
+	private cachedFilteredResult: SessionMeta[] = [];
+
 	get filteredSessions(): SessionMeta[] {
 		if (!this.searchQuery) return this.sessions;
+		if (this.cachedFilteredSource === this.sessions && this.cachedFilteredQuery === this.searchQuery) {
+			return this.cachedFilteredResult;
+		}
 		const query = this.searchQuery.toLowerCase();
-		return this.sessions.filter(
+		const filtered = this.sessions.filter(
 			(session) => session.name.toLowerCase().includes(query) || session.preview.toLowerCase().includes(query),
 		);
+		this.cachedFilteredSource = this.sessions;
+		this.cachedFilteredQuery = this.searchQuery;
+		this.cachedFilteredResult = filtered;
+		return filtered;
 	}
 
 	setSearchQuery(query: string) {

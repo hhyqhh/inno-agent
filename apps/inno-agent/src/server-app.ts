@@ -5,6 +5,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { WebSocketServer } from "ws";
 import { warmWordPreviews, closeWordPreviews } from "./office/word-preview.js";
+import { prependLibreOfficeToPath } from "./office/engine-locator.js";
 import { getSharedUnoSidecarDiagnostics, killSharedUnoSidecar } from "./office/uno-sidecar.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
@@ -861,7 +862,14 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				const boundHost = addr && typeof addr === "object" ? addr.address : host;
 				const displayHost = boundHost.includes(":") ? `[${boundHost}]` : boundHost;
 				if (!disableWordPreviewWarm) {
-					void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
+					// Defer LibreOffice PATH discovery and headless prewarm until after initial
+					// renderer hydration so startup CPU/IO is not contested during cold boot.
+					const officeWarmTimer = setTimeout(() => {
+						void prependLibreOfficeToPath()
+							.then(() => warmWordPreviews(paths.dataDir))
+							.catch(() => logger.debug("Word preview engine not prewarmed"));
+					}, 2_500);
+					officeWarmTimer.unref?.();
 				}
 				logger.info({ host: boundHost, port: boundPort, eagerBoot }, `[inno-server] listening on http://${displayHost}:${boundPort}`);
 				if (!isLoopbackHost(boundHost)) {

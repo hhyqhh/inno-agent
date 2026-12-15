@@ -16,7 +16,7 @@
  */
 
 import { logger } from "../../logger.js";
-import { readdir, stat as statFile } from "node:fs/promises";
+import { open as openFile, readdir, stat as statFile } from "node:fs/promises";
 import { readJsonlAsync } from "../../storage/file-store.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { basename } from "node:path";
@@ -123,10 +123,10 @@ function splitLong(text: string): string[] {
 	return pieces.filter((p) => p.length > 0);
 }
 
-/** Build stable chunks for a single session file. */
-function buildChunks(sessionId: string, messages: ExtractedMessage[]): L3Chunk[] {
+/** Build stable chunks for a single session file starting at `startOrdinal`. */
+function buildChunks(sessionId: string, messages: ExtractedMessage[], startOrdinal = 0): L3Chunk[] {
 	const chunks: L3Chunk[] = [];
-	let ordinal = 0;
+	let ordinal = startOrdinal;
 	for (const m of messages) {
 		for (const piece of splitLong(m.text)) {
 			chunks.push({
@@ -144,15 +144,79 @@ function buildChunks(sessionId: string, messages: ExtractedMessage[]): L3Chunk[]
 }
 
 /**
+ * Attempt to read only newly appended JSONL lines starting at `offset`.
+ * Returns parsed entries when the tail is a clean linear append (starts with
+ * a user message boundary and contains no branch/compaction rewrite markers),
+ * or `null` to fall back to a full re-index.
+ */
+async function readLinearTailEntries(filePath: string, offset: number, fileSize: number): Promise<Record<string, unknown>[] | null> {
+	const byteLength = fileSize - offset;
+	if (byteLength <= 0) return [];
+	const handle = await openFile(filePath, "r");
+	try {
+		const buf = Buffer.allocUnsafe(byteLength);
+		let totalRead = 0;
+		while (totalRead < byteLength) {
+			const { bytesRead } = await handle.read(buf, totalRead, byteLength - totalRead, offset + totalRead);
+			if (bytesRead === 0) break;
+			totalRead += bytesRead;
+		}
+		const text = buf.subarray(0, totalRead).toString("utf-8");
+		const entries: Record<string, unknown>[] = [];
+		for (const rawLine of text.split("\n")) {
+			const trimmed = rawLine.trim();
+			if (!trimmed) continue;
+			const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+			if (!parsed || typeof parsed !== "object") return null;
+			// Fall back to full re-index on any tree branch / compaction / session header event.
+			if (parsed.type === "branch_summary" || parsed.type === "compaction" || parsed.type === "session") {
+				return null;
+			}
+			entries.push(parsed);
+		}
+		if (entries.length === 0) return [];
+		// Verify linear parent chain within the tail and that the first message
+		// starts on a clean user turn boundary so it cannot merge with a previous
+		// assistant message already committed to SQLite.
+		let firstMessageRole: unknown;
+		let prevId: string | undefined;
+		for (const entry of entries) {
+			const id = typeof entry.id === "string" ? entry.id : undefined;
+			const parentId = typeof entry.parentId === "string" ? entry.parentId : undefined;
+			if (prevId && parentId && parentId !== prevId) {
+				// Non-linear branch inside tail -> fall back to full tree walk.
+				return null;
+			}
+			if (id) {
+				prevId = id;
+			}
+			if (firstMessageRole === undefined && entry.type === "message" && entry.message && typeof entry.message === "object") {
+				firstMessageRole = (entry.message as Record<string, unknown>).role;
+			}
+		}
+		// Only incremental-append when the tail starts with a user message (or has no messages at all).
+		if (firstMessageRole !== undefined && firstMessageRole !== "user") {
+			return null;
+		}
+		return entries;
+	} catch {
+		return null;
+	} finally {
+		await handle.close();
+	}
+}
+
+/**
  * Index a single session file into the store. Skips work when the file's mtime
- * is unchanged since the last index. Returns the number of chunks written
- * (0 when skipped or empty).
+ * is unchanged since the last index. Uses incremental tail indexing when the
+ * session grew by a linear turn append, falling back to full atomic re-index
+ * on branch/truncation/version changes. Returns the number of chunks written.
  */
 export async function indexSession(store: L3Store, filePath: string): Promise<number> {
 	let stat;
 	try {
 		stat = await statFile(filePath);
-	} catch (err) {
+	} catch {
 		logger.warn("failed to stat session file for indexing");
 		return 0;
 	}
@@ -163,19 +227,40 @@ export async function indexSession(store: L3Store, filePath: string): Promise<nu
 	const prev = store.getIndexState(sessionId);
 	if (prev && prev.lastMtimeMs === mtimeMs && prev.indexVersion === SESSION_INDEX_VERSION) return 0; // unchanged
 
+	// Fast path: linear tail append on an already-indexed session.
+	if (
+		prev
+		&& prev.indexVersion === SESSION_INDEX_VERSION
+		&& prev.lastOffset > 0
+		&& stat.size > prev.lastOffset
+	) {
+		const tailEntries = await readLinearTailEntries(filePath, prev.lastOffset, stat.size);
+		if (tailEntries !== null) {
+			const tailMessages = extractMessages(tailEntries);
+			const newChunks = buildChunks(sessionId, tailMessages, prev.chunkCount);
+			store.appendSessionChunksAtomic(
+				sessionId,
+				newChunks,
+				stat.size,
+				mtimeMs,
+				prev.chunkCount + newChunks.length,
+				SESSION_INDEX_VERSION,
+			);
+			return newChunks.length;
+		}
+	}
+
 	let messages: ExtractedMessage[];
 	try {
 		messages = extractMessages(await readJsonlAsync<Record<string, unknown>>(filePath));
-	} catch (err) {
+	} catch {
 		logger.warn("[L3] failed to read session for indexing");
 		return 0;
 	}
 
 	const chunks = buildChunks(sessionId, messages);
-	// Re-index cleanly: drop old chunks for this session, then insert current.
-	store.deleteSession(sessionId);
-	if (chunks.length > 0) store.upsertChunks(chunks);
-	store.setIndexState(sessionId, stat.size, mtimeMs, chunks.length, SESSION_INDEX_VERSION);
+	// Full atomic re-index in a single transaction (delete + upsert + index_state).
+	store.replaceSessionAtomic(sessionId, chunks, stat.size, mtimeMs, SESSION_INDEX_VERSION);
 	return chunks.length;
 }
 

@@ -1,6 +1,6 @@
 export const DEFAULT_LOADING_TIMINGS = {
-  minAnimationMs: 1400,
-  exitDurationMs: 340,
+  minAnimationMs: 200,
+  exitDurationMs: 180,
   fallbackTimeoutMs: 4500,
   showFallbackMs: 850,
 };

@@ -207,14 +207,20 @@ export function buildWikiGraph(l2DataDir: string): WikiGraph {
 		}
 	}
 
-	const retrievalNeighbors = (path: string): Set<string> => new Set([
-		...(retrievalAdjacency.outgoing.get(path) ?? []),
-		...(retrievalAdjacency.incoming.get(path) ?? []),
-	]);
+	// Precompute undirected retrieval neighbor sets once per node instead of
+	// allocating two Sets per edge inside commonNeighborScore.
+	const retrievalNeighborSets = new Map<string, Set<string>>();
+	for (const p of allPages) {
+		const combined = new Set<string>(retrievalAdjacency.outgoing.get(p.path));
+		for (const inc of retrievalAdjacency.incoming.get(p.path) ?? []) combined.add(inc);
+		retrievalNeighborSets.set(p.path, combined);
+	}
 	const commonNeighborScore = (source: string, target: string): number => {
+		const sourceNeighbors = retrievalNeighborSets.get(source);
+		const targetNeighbors = retrievalNeighborSets.get(target);
+		if (!sourceNeighbors || !targetNeighbors) return 0;
 		let score = 0;
-		const targetNeighbors = retrievalNeighbors(target);
-		for (const candidate of retrievalNeighbors(source)) {
+		for (const candidate of sourceNeighbors) {
 			if (!targetNeighbors.has(candidate)) continue;
 			const degree = (retrievalAdjacency.outgoing.get(candidate)?.size ?? 0) + (retrievalAdjacency.incoming.get(candidate)?.size ?? 0);
 			score += 1 / Math.log(Math.max(degree, 2));

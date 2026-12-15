@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createServerProcessManager, selectServerPort } from "./server-process.js";
+import { createServerProcessManager, SERVER_READY_POLL_MS, selectServerPort } from "./server-process.js";
 
 function createFakeChildProcess() {
 	const proc = Object.assign(new EventEmitter(), {
@@ -69,10 +69,10 @@ describe("electron/server-process", () => {
 		expect(manager.getPort()).toBe(3123);
 		expect(manager.isReady()).toBe(false);
 
-		await vi.advanceTimersByTimeAsync(500);
+		await vi.advanceTimersByTimeAsync(SERVER_READY_POLL_MS);
 		expect(onReady).not.toHaveBeenCalled();
 
-		await vi.advanceTimersByTimeAsync(500);
+		await vi.advanceTimersByTimeAsync(SERVER_READY_POLL_MS);
 		expect(onReady).toHaveBeenCalledOnce();
 		expect(manager.isReady()).toBe(true);
 

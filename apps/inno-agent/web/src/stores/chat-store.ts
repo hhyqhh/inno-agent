@@ -1162,8 +1162,46 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 	}
 
+	private pendingTraceDelta: {
+		type: "text_delta" | "thinking_delta";
+		delta: string;
+		contentIndex?: number;
+		occurredAt?: string;
+	} | null = null;
+
+	private flushPendingTraceDelta(): void {
+		const pending = this.pendingTraceDelta;
+		if (!pending) return;
+		this.pendingTraceDelta = null;
+		this.streamingTrace = applyChatTraceEvent(
+			this.streamingTrace,
+			pending.type === "text_delta"
+				? { type: "text_delta", delta: pending.delta, ...(pending.contentIndex !== undefined ? { contentIndex: pending.contentIndex } : {}) }
+				: { type: "thinking_delta", delta: pending.delta, ...(pending.contentIndex !== undefined ? { contentIndex: pending.contentIndex } : {}) },
+			pending.occurredAt,
+		);
+	}
+
 	private _handleStreamEvent(event: ChatStreamEvent, owner: ActiveStreamOwner, occurredAt?: string) {
-		this.streamingTrace = applyChatTraceEvent(this.streamingTrace, event, occurredAt);
+		// Coalesce high-frequency text/thinking deltas before cloning/reclassifying
+		// streamingTrace; non-delta events and 40ms flushes drain the buffer first.
+		if (event.type === "text_delta" || event.type === "thinking_delta") {
+			const contentIndex = "contentIndex" in event ? event.contentIndex : undefined;
+			if (
+				this.pendingTraceDelta
+				&& this.pendingTraceDelta.type === event.type
+				&& this.pendingTraceDelta.contentIndex === contentIndex
+			) {
+				this.pendingTraceDelta.delta += event.delta;
+				if (occurredAt) this.pendingTraceDelta.occurredAt = occurredAt;
+			} else {
+				this.flushPendingTraceDelta();
+				this.pendingTraceDelta = { type: event.type, delta: event.delta, contentIndex, occurredAt };
+			}
+		} else {
+			this.flushPendingTraceDelta();
+			this.streamingTrace = applyChatTraceEvent(this.streamingTrace, event, occurredAt);
+		}
 		if (event.type === "stream_state" && event.status === "running") {
 			// The queue wait is outside the turn's elapsed processing time.
 			this.streamingStartedAt = occurredAt ?? this.streamingStartedAt ?? new Date().toISOString();
@@ -1376,6 +1414,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	}
 
 	private flushStreamChange(): void {
+		this.flushPendingTraceDelta();
 		if (this.suppressStreamEmits) return;
 		if (this.streamChangeTimer) {
 			clearTimeout(this.streamChangeTimer);
@@ -1391,6 +1430,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	private resetTransientStreamState(): void {
 		this.resetStreamTimers();
+		this.pendingTraceDelta = null;
 		this.streamingText = "";
 		this.streamingThinking = "";
 		this.streamingTrace = [];

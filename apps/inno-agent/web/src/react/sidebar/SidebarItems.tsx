@@ -503,46 +503,48 @@ export const SessionCard = memo(function SessionCard({
 	const titleChannel = session.origin ?? session.channels[0] ?? "unknown";
 	const showChannelBadge = titleChannel !== "web";
 	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered, hovered);
-	const menuItems: ContextMenuItem[] = [
-		{
-			label: menuLabel(
-				generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
-				t("sidebar.generateTopic"),
-			),
-			onSelect: () => onGenerate(session),
-		},
-		{
-			label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
-			onSelect: () => onStartEdit(session),
-		},
-		{
-			label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
-			onSelect: () => onExport(session),
-		},
-		{
-			label: menuLabel(<Clapperboard size={14} aria-hidden="true" />, t("sessions.exportShowcase", "导出为回放案例")),
-			onSelect: () => onExportShowcase(session),
-		},
-		{
-			label: menuLabel(
-				session.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
-				session.archived ? t("sidebar.unarchive") : t("sidebar.archive"),
-			),
-			onSelect: () => onArchive(session),
-		},
-		{
-			label: menuLabel(
-				pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
-				pinned ? t("sidebar.unpin") : t("sidebar.pin"),
-			),
-			onSelect: () => onTogglePin(session.id),
-		},
-		{
-			label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("common.delete")),
-			danger: true,
-			onSelect: () => onDelete(session),
-		},
-	];
+	const menuItems: ContextMenuItem[] = menu
+		? [
+			{
+				label: menuLabel(
+					generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
+					t("sidebar.generateTopic"),
+				),
+				onSelect: () => onGenerate(session),
+			},
+			{
+				label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
+				onSelect: () => onStartEdit(session),
+			},
+			{
+				label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
+				onSelect: () => onExport(session),
+			},
+			{
+				label: menuLabel(<Clapperboard size={14} aria-hidden="true" />, t("sessions.exportShowcase", "导出为回放案例")),
+				onSelect: () => onExportShowcase(session),
+			},
+			{
+				label: menuLabel(
+					session.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
+					session.archived ? t("sidebar.unarchive") : t("sidebar.archive"),
+				),
+				onSelect: () => onArchive(session),
+			},
+			{
+				label: menuLabel(
+					pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
+					pinned ? t("sidebar.unpin") : t("sidebar.pin"),
+				),
+				onSelect: () => onTogglePin(session.id),
+			},
+			{
+				label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("common.delete")),
+				danger: true,
+				onSelect: () => onDelete(session),
+			},
+		]
+		: [];
 	const cardBorderClass = active
 		? "border-transparent bg-[var(--inno-sidebar-active)] shadow-none"
 		: highlightActiveSurface

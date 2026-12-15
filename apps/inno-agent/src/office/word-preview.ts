@@ -94,7 +94,8 @@ export class WordPreviewService {
 				finally { await handle.close(); }
 				const path = await officePath(this.cacheRoot, `${key}.pdf`);
 				await rename(staging, path);
-				await this.prune(key).catch(() => logger.warn("Word preview cache cleanup failed"));
+				// Prune expired cache entries off the preview response critical path.
+				void this.prune(key).catch(() => logger.warn("Word preview cache cleanup failed"));
 				return { path, size: output.size, etag: `"${key}"` };
 			} catch (error) {
 				throw previewError(error);

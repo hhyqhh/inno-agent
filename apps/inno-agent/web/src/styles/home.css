@@ -627,7 +627,7 @@
 .inno-home-dialog-footer { border-top: 1px solid var(--inno-border); justify-content: flex-end; flex-wrap: wrap; }
 .inno-home-dialog-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .inno-home-dialog-body { display: grid; align-content: start; min-height: 0; gap: 16px; padding: 16px; overflow-y: auto; scrollbar-gutter: stable; }
-.inno-home-loading { min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
+.inno-home-loading { flex: 1; min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
 /* WorkspaceConfigurationDialog — fixed height prevents frame jump when toggling Describe / Manual */
@@ -704,6 +704,12 @@
 }
 .inno-ws-dialog-body > * {
 	min-width: 0;
+}
+/* Fill the dialog body height so short states (e.g. loading) center vertically without breaking scroll for tall forms. */
+.inno-ws-dialog-stage {
+	display: flex;
+	flex-direction: column;
+	flex: 1 0 auto;
 }
 
 .inno-ws-dialog-footer {

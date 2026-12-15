@@ -259,7 +259,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 				else if (editingForm) void save();
 			}}>
 				<div ref={scrollBodyRef} className="inno-ws-dialog-body inno-scroll-edge-fade">
-					<motion.div key={page} initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
+					<motion.div key={page} className="inno-ws-dialog-stage" initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
 						{page === "describe" ? (
 							<div className="inno-ws-describe">
 								<div className="inno-ws-describe-intro">

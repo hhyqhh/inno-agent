@@ -2,6 +2,7 @@
    surfaces, including Thinking & tool calls, keep their existing treatment. */
 :root {
 	--inno-smart-agent-bc: #8b5cf6;
+	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 }
 
 /* Keep sent file references centered on the text baseline while correcting
@@ -64,6 +65,44 @@
 	white-space: pre-wrap;
 }
 button.inno-smart-agent-ref-bubble {
+	cursor: pointer;
+	font-family: inherit;
+	text-align: left;
+}
+
+/* Referenced conversation bubble in sent user messages — matches the composer
+   `.inno-smart-chip.is-session` surface and adapts to light/dark themes via
+   color-mix with semantic tokens. */
+.inno-smart-session-surface {
+	box-sizing: border-box;
+	height: 20px;
+	gap: 3px;
+	padding: 0 7px 0 6px;
+	border-radius: 9999px;
+	border: 1px solid color-mix(in srgb, var(--inno-smart-session-bc) 60%, transparent);
+	background: color-mix(in srgb, var(--inno-smart-session-bc) 12%, var(--inno-surface));
+	font-size: var(--inno-font-size-micro);
+	font-weight: 600;
+	line-height: 18px;
+	white-space: nowrap;
+	color: color-mix(in srgb, var(--inno-smart-session-bc) 78%, var(--inno-text));
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 8%, transparent);
+	max-width: min(100%, 24rem);
+}
+.inno-smart-session-surface > svg {
+	flex: 0 0 auto;
+	width: 11px;
+	height: 11px;
+}
+.inno-smart-session-surface:hover {
+	background: color-mix(in srgb, var(--inno-smart-session-bc) 18%, var(--inno-surface));
+	border-color: var(--inno-smart-session-bc);
+}
+.inno-smart-session-ref-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+button.inno-smart-session-ref-bubble {
 	cursor: pointer;
 	font-family: inherit;
 	text-align: left;

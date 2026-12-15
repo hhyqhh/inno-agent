@@ -11,6 +11,7 @@ import {
 	type StreamRegistry,
 } from "../chat/stream-registry.js";
 import { logger } from "../logger.js";
+import type { ChatAttachments } from "../shared/attachments.js";
 import { getAgentExecutor, type AgentExecutor } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
 import type { PromptRunLifecycle, PromptRunOutcome } from "./prompt-queue.js";
@@ -684,6 +685,10 @@ export class TurnOrchestrator {
 		turnId: string,
 		prompt: string,
 		images?: ImageContent[],
+		options?: {
+			attachments?: ChatAttachments;
+			attachmentContext?: string;
+		},
 	): Promise<SteerTurnResult> {
 		const state = this.streamRegistry.getByTurn(turnId);
 		if (!state || state.sessionId !== sessionId) {
@@ -692,7 +697,9 @@ export class TurnOrchestrator {
 		if (state.status !== "running") {
 			return { kind: "not_running", state };
 		}
-		const steered = await this.getExecutor().steerPromptForTurnToken(state.turnId, prompt, images);
+		const steered = options?.attachmentContext
+			? await this.getExecutor().steerPromptForTurnToken(state.turnId, prompt, images, options.attachmentContext)
+			: await this.getExecutor().steerPromptForTurnToken(state.turnId, prompt, images);
 		if (!steered) {
 			return { kind: "executor_rejected", state };
 		}
@@ -700,6 +707,7 @@ export class TurnOrchestrator {
 			type: "turn_steered",
 			prompt,
 			imageCount: images?.length ?? 0,
+			...(options?.attachments ? { attachments: options.attachments } : {}),
 		});
 		return { kind: "steered", state };
 	}

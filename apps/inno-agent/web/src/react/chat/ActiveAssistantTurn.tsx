@@ -22,6 +22,7 @@ export interface ActiveAssistantTurnProps {
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
 	showRetry?: boolean;
 	showActions?: boolean;
 	resumedQuestionTurn?: boolean;
@@ -60,6 +61,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	resolveAttachmentUrl,
 	onOpenAttachment,
 	onOpenSkill,
+	onOpenSession,
 	showRetry = false,
 	showActions = false,
 	resumedQuestionTurn,
@@ -188,6 +190,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
+				onOpenSession={onOpenSession}
 				showRetry={!isLive && showRetry}
 				showActions={!isLive && showActions}
 				restoredQuestionContext={!isLive && Boolean(cancelledQuestions?.length)}

@@ -2,9 +2,9 @@ import { stat } from "node:fs/promises";
 import { logger } from "../logger.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
-import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments } from "../shared/attachments.js";
+import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, SessionReference } from "../shared/attachments.js";
 
-export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments };
+export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, SessionReference };
 
 /**
  * Structured chat attachments (便捷输入 / plain file attachments).
@@ -21,6 +21,22 @@ export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachme
 const MAX_BINDINGS = 32;
 const MAX_FILES_PER_BINDING = 16;
 const MAX_LOOSE = 64;
+const MAX_SESSION_REFS = 16;
+
+function parseSessionRef(raw: unknown): SessionReference | null {
+	if (!raw || typeof raw !== "object") return null;
+	const record = raw as Record<string, unknown>;
+	const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+	const name = typeof record.name === "string" ? record.name.trim() : "";
+	const word = typeof record.word === "string" ? record.word.trim() : "";
+	if (!sessionId || !name || !word) return null;
+	// Reject path separators / traversal tokens in session IDs.
+	if (sessionId.includes("/") || sessionId.includes("\\") || sessionId.includes("..")) return null;
+	const wordIndex = typeof record.wordIndex === "number" && Number.isInteger(record.wordIndex) && record.wordIndex >= 0
+		? record.wordIndex
+		: 0;
+	return { sessionId, name, word, wordIndex };
+}
 
 function parseRef(raw: unknown): AttachmentRef | null {
 	if (!raw || typeof raw !== "object") return null;
@@ -49,6 +65,7 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 	const record = raw as Record<string, unknown>;
 	const bindingsRaw = Array.isArray(record.bindings) ? record.bindings : [];
 	const looseRaw = Array.isArray(record.loose) ? record.loose : [];
+	const sessionRefsRaw = Array.isArray(record.sessionRefs) ? record.sessionRefs : [];
 
 	const bindings: AttachmentBinding[] = [];
 	for (const entry of bindingsRaw.slice(0, MAX_BINDINGS)) {
@@ -71,8 +88,13 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 		.map(parseRef)
 		.filter((file): file is AttachmentRef => file !== null);
 
-	if (bindings.length === 0 && loose.length === 0) return null;
-	return { bindings, loose };
+	const sessionRefs = sessionRefsRaw
+		.slice(0, MAX_SESSION_REFS)
+		.map(parseSessionRef)
+		.filter((ref): ref is SessionReference => ref !== null);
+
+	if (bindings.length === 0 && loose.length === 0 && sessionRefs.length === 0) return null;
+	return sessionRefs.length > 0 ? { bindings, loose, sessionRefs } : { bindings, loose };
 }
 
 /** Async variant for request hot paths to avoid blocking `statSync` loops. */
@@ -113,14 +135,16 @@ export async function validateChatAttachmentsAsync(
 		}),
 	)).filter((file): file is AttachmentRef => file !== null);
 
-	return { bindings, loose };
+	return attachments.sessionRefs?.length
+		? { bindings, loose, sessionRefs: attachments.sessionRefs }
+		: { bindings, loose };
 }
 
 /**
  * Build the context block appended to the model-visible copy of the user's
  * message. Paths are workspace-relative (the agent's cwd), so tools such as
- * `parse_document` / `ocr_image` can open them directly. Returns "" when
- * nothing survived validation.
+ * `parse_document` / `ocr_image` can open them directly. Also carries
+ * referenced historical session metadata so the model receives real session IDs.
  */
 export function buildAttachmentContext(attachments: ChatAttachments): string {
 	const bindingLines = attachments.bindings.map((binding) => {
@@ -128,14 +152,21 @@ export function buildAttachmentContext(attachments: ChatAttachments): string {
 		return `- 第${binding.wordIndex + 1}个「${binding.word}」→ ${files}`;
 	});
 	const looseLines = attachments.loose.map((file) => `- ${file.path}`);
-	if (bindingLines.length === 0 && looseLines.length === 0) return "";
+	const sessionRefLines = (attachments.sessionRefs ?? []).map((ref) => `- 「${ref.name}」（sessionId: ${ref.sessionId}）`);
 
-	const sections: string[] = [];
-	if (bindingLines.length > 0) {
-		sections.push(`绑定关系（按关键词在用户原文中的出现位置标记；关键词后列出的文件是用户明确指向的内容）：\n${bindingLines.join("\n")}`);
+	const blocks: string[] = [];
+	if (bindingLines.length > 0 || looseLines.length > 0) {
+		const sections: string[] = [];
+		if (bindingLines.length > 0) {
+			sections.push(`绑定关系（按关键词在用户原文中的出现位置标记；关键词后列出的文件是用户明确指向的内容）：\n${bindingLines.join("\n")}`);
+		}
+		if (looseLines.length > 0) {
+			sections.push(`普通附件：\n${looseLines.join("\n")}`);
+		}
+		blocks.push(`[用户本轮附带文件（路径均为当前工作区根目录下的相对路径；调用文件工具时请原样使用，不要添加工作区绝对路径、/ 或 ./ 前缀）：\n${sections.join("\n")}]`);
 	}
-	if (looseLines.length > 0) {
-		sections.push(`普通附件：\n${looseLines.join("\n")}`);
+	if (sessionRefLines.length > 0) {
+		blocks.push(`[用户本轮引用的历史对话（如需查阅原对话详情，请结合标题与 sessionId 使用回忆/会话检索工具定位）：\n${sessionRefLines.join("\n")}]`);
 	}
-	return `[用户本轮附带文件（路径均为当前工作区根目录下的相对路径；调用文件工具时请原样使用，不要添加工作区绝对路径、/ 或 ./ 前缀）：\n${sections.join("\n")}]`;
+	return blocks.join("\n\n");
 }

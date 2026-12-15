@@ -309,7 +309,7 @@ export function ChatComposer({
 			aria-label={t("chat.uploadFiles")}
 			aria-haspopup="listbox"
 			aria-expanded={attachMenuOpen}
-			disabled={chatIsSending || isUploading}
+			disabled={isUploading}
 			onClick={onToggleAttachMenu}
 		>
 			{isUploading ? <Spinner size={16} /> : <Plus size={18} />}

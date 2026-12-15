@@ -525,6 +525,7 @@ export function applyChatTraceEvent(
 					text: prompt,
 					startedAt: at,
 					eventType: "turn_steered",
+					...(event.attachments ? { attachments: event.attachments } : {}),
 				},
 			];
 		}

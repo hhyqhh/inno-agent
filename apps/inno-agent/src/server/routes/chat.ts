@@ -33,6 +33,8 @@ import {
 import type { CachedSessionSummary } from "../../shared/session-parser.js";
 import { recordSessionAttachments } from "../attachments-store.js";
 import { recordSessionAgentCommand } from "../../shared/agent-command-store.js";
+import { hasChatAttachments } from "../../shared/attachments.js";
+import { buildInlineSkillsContextAsync, extractSkillInvocations } from "../../shared/inline-skills.js";
 import { recordSessionTrace } from "../trace-store.js";
 import {
 	markWorkspaceTrackingIncomplete,
@@ -226,19 +228,21 @@ async function loadedSkillsForTraceAsync(workspaceRoot: string): Promise<TraceSk
 	return Array.from(byName.values());
 }
 
-function explicitSkillEvent(prompt: string, skills: TraceSkillInfo[]): unknown | null {
-	const match = prompt.trim().match(/^\/skill:([^\s]+)(?:\s+([\s\S]+))?$/);
-	if (!match) return null;
-	const skillName = match[1]!;
-	const loaded = skills.find((skill) => skill.name === skillName);
-	return {
-		type: "skill_invoked",
-		skillName,
-		args: match[2]?.trim() || undefined,
-		source: loaded?.source,
-		path: loaded?.path,
-		description: loaded?.description,
-	};
+function explicitSkillEvents(prompt: string, skills: TraceSkillInfo[]): Array<{ type: string; [key: string]: unknown }> {
+	const trimmed = prompt.trim();
+	const leadingMatch = trimmed.match(/^\/skill:([^\s]+)(?:\s+([\s\S]+))?$/);
+	const invocations = extractSkillInvocations(trimmed);
+	return invocations.map((invocation) => {
+		const loaded = skills.find((skill) => skill.name === invocation.name);
+		return {
+			type: "skill_invoked",
+			skillName: invocation.name,
+			args: invocation.atStart ? (leadingMatch?.[2]?.trim() || undefined) : undefined,
+			source: loaded?.source,
+			path: loaded?.path,
+			description: loaded?.description,
+		};
+	});
 }
 
 async function readSessionBaselineAsync(
@@ -401,11 +405,19 @@ export async function handleChatRoutes(
 		// via transformContext only).
 		const parsedAttachments = parseChatAttachments(body.attachments);
 		const attachments = parsedAttachments ? await validateChatAttachmentsAsync(parsedAttachments, imageWorkspaceRoot) : null;
-		const attachmentContext = attachments ? buildAttachmentContext(attachments) : "";
-		if (attachments) {
+		const effectiveAttachments = hasChatAttachments(attachments) ? attachments : null;
+		const nonStreamSkills = extractSkillInvocations(prompt).length > 0
+			? await loadedSkillsForTraceAsync(imageWorkspaceRoot)
+			: [];
+		const inlineSkillsContext = await buildInlineSkillsContextAsync(prompt, nonStreamSkills);
+		const attachmentContext = [
+			effectiveAttachments ? buildAttachmentContext(effectiveAttachments) : "",
+			inlineSkillsContext,
+		].filter(Boolean).join("\n\n");
+		if (effectiveAttachments) {
 			recordSessionAttachments(dataDir, imageSessionId, {
 				promptContent: prompt,
-				attachments,
+				attachments: effectiveAttachments,
 				timestamp: Date.now(),
 				workspaceId: imageWorkspaceId,
 			});
@@ -413,7 +425,7 @@ export async function handleChatRoutes(
 				sessionId: imageSessionId,
 				workspaceId: imageWorkspaceId,
 				workspaceRoot: imageWorkspaceRoot,
-				attachments,
+				attachments: effectiveAttachments,
 			});
 		}
 		// Use atomic switch+prompt when a specific session is requested.
@@ -526,18 +538,42 @@ export async function handleChatRoutes(
 		const prompt = (body.prompt ?? "").trim();
 		const images = (body.images ?? []).filter((img): img is { data: string; mimeType: string } =>
 			Boolean(img && typeof (img as { data?: unknown }).data === "string" && typeof (img as { mimeType?: unknown }).mimeType === "string"));
-		if (!prompt && images.length === 0) {
-			json(res, 400, { error: "Missing prompt or images" });
+		const parsedSteerAttachments = parseChatAttachments(body.attachments);
+		const steerWorkspaceId = existing.workspaceId ?? workspaceRegistry.getSessionWorkspaceId(chatSteerMatch.sessionId);
+		const steerWorkspaceRoot = existing.workspaceRoot ?? workspaceRegistry.resolveWorkspaceDir(steerWorkspaceId) ?? paths.workspaceDir;
+		const validatedSteerAttachments = parsedSteerAttachments
+			? await validateChatAttachmentsAsync(parsedSteerAttachments, steerWorkspaceRoot)
+			: null;
+		const steerAttachments = hasChatAttachments(validatedSteerAttachments) ? validatedSteerAttachments : null;
+		if (!prompt && images.length === 0 && !steerAttachments) {
+			json(res, 400, { error: "Missing prompt, images, or attachments" });
 			return true;
 		}
+		const effectivePrompt = prompt || (steerAttachments ? "请查看附带的文件或引用内容。" : "");
+		const steerSkills = extractSkillInvocations(effectivePrompt).length > 0
+			? await loadedSkillsForTraceAsync(steerWorkspaceRoot)
+			: [];
+		// PI SDK's session.steer() does not run leading slash-skill expansion, so
+		// inject both leading and mid-sentence `/skill:<name>` instructions.
+		const steerInlineSkillsContext = await buildInlineSkillsContextAsync(effectivePrompt, steerSkills, { includeLeading: true });
+		const steerContext = [
+			steerAttachments ? buildAttachmentContext(steerAttachments) : "",
+			steerInlineSkillsContext,
+		].filter(Boolean).join("\n\n");
 		const imageArgs = images.length > 0
 			? images.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
 			: undefined;
 		const steerResult = await getTurnOrchestrator().steerTurn(
 			chatSteerMatch.sessionId,
 			chatSteerMatch.turnId,
-			prompt,
+			effectivePrompt,
 			imageArgs,
+			steerAttachments || steerContext
+				? {
+					attachments: steerAttachments ?? undefined,
+					attachmentContext: steerContext || undefined,
+				}
+				: undefined,
 		);
 		if (steerResult.kind === "not_found") {
 			json(res, 404, { error: "Chat turn not found" });
@@ -550,6 +586,24 @@ export async function handleChatRoutes(
 		if (steerResult.kind === "executor_rejected") {
 			json(res, 409, { error: "Turn is no longer active in executor" });
 			return true;
+		}
+		recordAgentCommandIfPresent(dataDir, chatSteerMatch.sessionId, effectivePrompt);
+		if (steerAttachments) {
+			recordSessionAttachments(dataDir, chatSteerMatch.sessionId, {
+				promptContent: effectivePrompt,
+				attachments: steerAttachments,
+				timestamp: Date.now(),
+				workspaceId: steerWorkspaceId,
+			});
+			recordWorkspaceAttachmentActivity(dataDir, {
+				sessionId: chatSteerMatch.sessionId,
+				workspaceId: steerWorkspaceId,
+				workspaceRoot: steerWorkspaceRoot,
+				attachments: steerAttachments,
+			});
+		}
+		for (const skillEvent of explicitSkillEvents(effectivePrompt, steerSkills)) {
+			streamRegistry.publishStreamEvent(existing, skillEvent);
 		}
 		json(res, 200, { ok: true, steered: true });
 		return true;
@@ -720,10 +774,16 @@ export async function handleChatRoutes(
 		// against the session workspace; the model sees them as a context block
 		// appended via transformContext while the persisted prompt stays raw.
 		const parsedStreamAttachments = parseChatAttachments(body.attachments);
-		const streamAttachments = parsedStreamAttachments
+		const validatedStreamAttachments = parsedStreamAttachments
 			? await validateChatAttachmentsAsync(parsedStreamAttachments, streamWorkspaceRoot)
 			: null;
-		const attachmentContext = streamAttachments ? buildAttachmentContext(streamAttachments) : "";
+		const streamAttachments = hasChatAttachments(validatedStreamAttachments) ? validatedStreamAttachments : null;
+		const streamLoadedSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
+		const streamInlineSkillsContext = await buildInlineSkillsContextAsync(prompt, streamLoadedSkills);
+		const attachmentContext = [
+			streamAttachments ? buildAttachmentContext(streamAttachments) : "",
+			streamInlineSkillsContext,
+		].filter(Boolean).join("\n\n");
 		const baseline = await readSessionBaselineAsync({
 			parseSessionFile,
 			parseSessionSummaryAsync,
@@ -888,14 +948,17 @@ export async function handleChatRoutes(
 						}
 					},
 					onRunningStarted: async (runningState) => {
-						const traceSkills = await loadedSkillsForTraceAsync(streamWorkspaceRoot);
+						const traceSkills = streamLoadedSkills.length > 0
+							? streamLoadedSkills
+							: await loadedSkillsForTraceAsync(streamWorkspaceRoot);
 						streamRegistry.publishStreamEvent(runningState, {
 							type: "skill_loaded",
 							count: traceSkills.length,
 							skills: traceSkills,
 						});
-						const skillEvent = explicitSkillEvent(prompt, traceSkills);
-						if (skillEvent) streamRegistry.publishStreamEvent(runningState, skillEvent as { type: string });
+						for (const skillEvent of explicitSkillEvents(prompt, traceSkills)) {
+							streamRegistry.publishStreamEvent(runningState, skillEvent);
+						}
 						workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
 							const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
 							if ((event as { truncated?: unknown }).truncated === true) {

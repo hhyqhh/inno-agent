@@ -6,6 +6,7 @@ import {
 	readJsonAsync,
 	scheduleJsonUpdate,
 } from "../storage/file-store.js";
+import { collapseExpandedSkillMessage } from "../shared/inline-skills.js";
 import type { ChatAttachments } from "./attachments.js";
 import type { SessionMessageSummary } from "../shared/session-model.js";
 
@@ -137,6 +138,15 @@ export async function clearSessionAttachmentsAsync(dataDir: string, sessionId: s
 	);
 }
 
+function matchesRecordedPrompt(recordedPrompt: string, messageContent: string): boolean {
+	if (recordedPrompt === messageContent) return true;
+	const collapsed = collapseExpandedSkillMessage(messageContent);
+	// PI SDK expands a leading `/skill:<name>` into `<skill …>…</skill>` before
+	// persisting the user turn, while the sidecar recorded the original compact
+	// prompt. Fold the envelope back so attachments survive session reloads.
+	return collapsed !== null && collapsed === recordedPrompt.trim();
+}
+
 function applyAttachmentEntries(
 	entries: SessionAttachmentEntry[] | undefined,
 	messages: SessionMessageSummary[],
@@ -145,7 +155,7 @@ function applyAttachmentEntries(
 	const pending = [...entries];
 	return messages.map((message) => {
 		if (message.role !== "user" || pending.length === 0) return message;
-		const index = pending.findIndex((entry) => entry.promptContent === message.content);
+		const index = pending.findIndex((entry) => matchesRecordedPrompt(entry.promptContent, message.content));
 		if (index === -1) return message;
 		const [entry] = pending.splice(index, 1);
 		return { ...message, attachments: entry.attachments };

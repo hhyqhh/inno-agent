@@ -155,6 +155,7 @@ interface ChatConversationProps {
 	onOpenAttachment: (file: AttachmentRef) => void;
 	onOpenDocument?: (file: OfficeDeliverable) => void;
 	onOpenSkill: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
 	onEditMessage: (message: ChatMessage) => void;
 	canRetry: boolean;
 	onRetry: () => void;
@@ -218,6 +219,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	resolveAttachmentUrl,
 	onOpenAttachment,
 	onOpenSkill,
+	onOpenSession,
 	onEdit,
 	showRetry,
 	showActions,
@@ -242,6 +244,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	resolveAttachmentUrl: (file: AttachmentRef) => string | undefined;
 	onOpenAttachment: (file: AttachmentRef) => void;
 	onOpenSkill: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
 	onEdit?: (message: ChatMessage) => void;
 	showRetry: boolean;
 	showActions: boolean;
@@ -278,6 +281,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
+				onOpenSession={onOpenSession}
 				onEdit={onEdit}
 				showRetry={showRetry}
 				showActions={showActions}
@@ -316,6 +320,7 @@ export const ChatConversation = memo(function ChatConversation({
 	onOpenAttachment,
 	onOpenDocument,
 	onOpenSkill,
+	onOpenSession,
 	onEditMessage,
 	canRetry,
 	onRetry,
@@ -847,6 +852,7 @@ export const ChatConversation = memo(function ChatConversation({
 											resolveAttachmentUrl={resolveAttachmentUrl}
 											onOpenAttachment={onOpenAttachment}
 											onOpenSkill={onOpenSkill}
+											onOpenSession={onOpenSession}
 											showRetry={canRetry && index === retryOwnerIndex}
 											showActions={showActions}
 											resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
@@ -878,6 +884,7 @@ export const ChatConversation = memo(function ChatConversation({
 										resolveAttachmentUrl={resolveAttachmentUrl}
 										onOpenAttachment={onOpenAttachment}
 										onOpenSkill={onOpenSkill}
+										onOpenSession={onOpenSession}
 										onEdit={onEditMessage}
 										showRetry={canRetry && index === retryOwnerIndex}
 										showActions={showActions}
@@ -905,7 +912,10 @@ export const ChatConversation = memo(function ChatConversation({
 										liveInterruptedAt={lastTurnStart !== null ? traceTurnPresentation.interruptedAtByTurnStart.get(lastTurnStart) : undefined}
 										livePrependedTraceSteps={lastTurnStart !== null ? traceTurnPresentation.prependedStepsByTurnStart.get(lastTurnStart) : undefined}
 										liveAnsweredQuestionnaires={lastTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(lastTurnStart) : undefined}
+										resolveAttachmentUrl={resolveAttachmentUrl}
+										onOpenAttachment={onOpenAttachment}
 										onOpenSkill={onOpenSkill}
+										onOpenSession={onOpenSession}
 									/>,
 								);
 							}

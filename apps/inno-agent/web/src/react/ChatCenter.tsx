@@ -180,6 +180,10 @@ export const ChatCenter = memo(function ChatCenter({
 		appStore.setPage("skills");
 	}, []);
 
+	const openReferencedSession = useCallback((sessionId: string) => {
+		void sessionsStore.openSession(sessionId);
+	}, []);
+
 	const openSmartFilePreview = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
 		appStore.setRightPanelTab("preview");
 		workspaceStore.clearStreamingPreview();
@@ -406,6 +410,7 @@ export const ChatCenter = memo(function ChatCenter({
 				onOpenAttachment={openChatAttachmentPreview}
 				onOpenDocument={openDocumentPreview}
 				onOpenSkill={openSkillPanel}
+				onOpenSession={openReferencedSession}
 				onEditMessage={handleEditMessage}
 				canRetry={Boolean(chat.lastUserPrompt) && !chat.isSending && !chat.pendingQuestion && !chat.pendingPermission && !isUploading}
 				onRetry={handleRetry}

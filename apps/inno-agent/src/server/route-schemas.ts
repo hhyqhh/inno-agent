@@ -34,6 +34,7 @@ export const ChatStreamRequestSchema = Type.Object({
 export const ChatSteerRequestSchema = Type.Object({
 	prompt: Type.Optional(Type.String()),
 	images: Type.Optional(Type.Array(Type.Union([InlineImageSchema, Type.Unknown()]))),
+	attachments: Type.Optional(Type.Unknown()),
 });
 
 export const QuestionResponseRequestSchema = Type.Object({

@@ -724,11 +724,48 @@ describe("SmartInputEngine token editing", () => {
 		const chip = hitLayer.querySelector<HTMLElement>(".inno-smart-chip.is-session");
 		expect(chip).not.toBeNull();
 		expect(chip?.textContent).toContain("架构评审记录");
-		expect(engine.buildOutgoing().visibleText).toBe("请结合 参考对话「架构评审记录」 继续分析");
+		const outgoing = engine.buildOutgoing();
+		expect(outgoing.visibleText).toBe("请结合 参考对话「架构评审记录」 继续分析");
+		expect(outgoing.sessionRefs).toEqual([{
+			sessionId: "sess-42",
+			name: "架构评审记录",
+			word: "参考对话「架构评审记录」",
+			wordIndex: 0,
+		}]);
 
 		engine.removeSlot(inserted!);
 		expect(engine.slots).toHaveLength(0);
 		expect(textarea.value).toBe("请结合  继续分析");
+	});
+
+	it("restores file bindings, session references, and mid-sentence agent commands together for edit", () => {
+		const { engine } = makeEngine("/skill:ppt 请结合这份 pdf 和 参考对话「架构评审记录」 用 /skill:excel 输出");
+		engine.attach();
+
+		const unplaced = engine.restoreBindings(
+			[{ word: "pdf", wordIndex: 0, files: [{ path: "doc.pdf", kind: "pdf", source: "workspace" }] }],
+			{
+				sessionRefs: [{
+					sessionId: "sess-42",
+					name: "架构评审记录",
+					word: "参考对话「架构评审记录」",
+					wordIndex: 0,
+				}],
+				restoreAgentCommands: true,
+			},
+		);
+
+		expect(unplaced).toEqual([]);
+		expect(engine.slots.map((s) => s.bubbleType ?? "file")).toEqual(["agent", "file", "session", "agent"]);
+		const outgoing = engine.buildOutgoing();
+		expect(outgoing.visibleText).toBe("/skill:ppt 请结合这份 pdf 和 参考对话「架构评审记录」 用 /skill:excel 输出");
+		expect(outgoing.readyBindings).toHaveLength(1);
+		expect(outgoing.sessionRefs).toEqual([{
+			sessionId: "sess-42",
+			name: "架构评审记录",
+			word: "参考对话「架构评审记录」",
+			wordIndex: 0,
+		}]);
 	});
 
 	it("keeps keyword hit targets aligned when a selection splits an earlier keyword span", () => {

@@ -74,7 +74,13 @@ function mergeCanonicalMessages(previous: ChatMessage[], incoming: ChatMessage[]
 }
 
 function hasAttachmentFiles(attachments?: ChatAttachments): boolean {
-	return Boolean(attachments && (attachments.bindings.some((binding) => binding.files.length > 0) || attachments.loose.length > 0));
+	return Boolean(
+		attachments && (
+			attachments.bindings.some((binding) => binding.files.length > 0)
+			|| attachments.loose.length > 0
+			|| (attachments.sessionRefs?.length ?? 0) > 0
+		),
+	);
 }
 
 /**
@@ -386,13 +392,13 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	}
 
 	/** Inject a live steering instruction into the currently running turn. */
-	async steerCurrentTurn(prompt: string, images?: InlineImage[]): Promise<boolean> {
+	async steerCurrentTurn(prompt: string, images?: InlineImage[], attachments?: ChatAttachments): Promise<boolean> {
 		const owner = this.activeOwner;
 		if (!owner || !owner.turnId || !this.isSending) return false;
 		const trimmed = prompt.trim();
-		if (!trimmed && !images?.length) return false;
+		if (!trimmed && !images?.length && !hasAttachmentFiles(attachments)) return false;
 		try {
-			const res = await steerChat(owner.sessionId, owner.turnId, trimmed, images);
+			const res = await steerChat(owner.sessionId, owner.turnId, trimmed, images, attachments);
 			return res.steered === true;
 		} catch {
 			return false;
@@ -411,7 +417,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		else this.followUpQueues.set(sessionId, remaining);
 		this.emit("change", undefined);
 
-		const ok = await this.steerCurrentTurn(item.prompt, item.images);
+		const ok = await this.steerCurrentTurn(item.prompt, item.images, item.attachments);
 		if (!ok) {
 			// Restore the capsule at the front of the queue so user input is never lost.
 			const current = this.followUpQueues.get(sessionId) ?? [];

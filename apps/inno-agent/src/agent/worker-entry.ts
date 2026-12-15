@@ -286,7 +286,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 
 		case "turn:steer": {
 			try {
-				const ok = await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images);
+				const ok = await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images, msg.attachmentContext);
 				if (msg.reqId) {
 					sendToMaster({ type: "turn:steer_result", reqId: msg.reqId, ok });
 				}

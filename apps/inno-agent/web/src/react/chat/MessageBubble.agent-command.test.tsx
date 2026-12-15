@@ -95,4 +95,87 @@ describe("sent Agent command bubbles", () => {
 
 		expect(document.querySelector(".inno-message-actions")).toBeNull();
 	});
+
+	it("renders clickable session reference bubbles and coexisting skill + file bubbles", () => {
+		const onOpenSession = vi.fn();
+		const onOpenSkill = vi.fn();
+		render(
+			<MessageBubble
+				message={{
+					role: "user",
+					content: "请结合 参考对话「Python print常见误区练习」 和这份 pdf 再用 /skill:ppt 总结",
+					timestamp: Date.now(),
+					attachments: {
+						bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "notes.pdf", kind: "pdf", source: "workspace" }] }],
+						loose: [{ path: "extra.md", kind: "file", source: "workspace" }],
+						sessionRefs: [{
+							sessionId: "sess-python-1.jsonl",
+							name: "Python print常见误区练习",
+							word: "参考对话「Python print常见误区练习」",
+							wordIndex: 0,
+						}],
+					},
+				}}
+				onOpenSession={onOpenSession}
+				onOpenSkill={onOpenSkill}
+			/>,
+		);
+
+		const sessionBtn = document.querySelector<HTMLButtonElement>(".inno-smart-session-ref-bubble");
+		expect(sessionBtn).not.toBeNull();
+		expect(sessionBtn?.textContent).toContain("Python print常见误区练习");
+		fireEvent.click(sessionBtn!);
+		expect(onOpenSession).toHaveBeenCalledWith("sess-python-1.jsonl");
+
+		const fileBubble = document.querySelector<HTMLElement>(".inno-smart-file-ref-bubble");
+		expect(fileBubble?.textContent).toContain("pdf");
+
+		const skillBtn = document.querySelector<HTMLButtonElement>(".inno-smart-agent-ref-bubble");
+		expect(skillBtn?.textContent).toContain("ppt");
+		fireEvent.click(skillBtn!);
+		expect(onOpenSkill).toHaveBeenCalledWith("ppt");
+
+		expect(document.querySelector(".inno-smart-ref-chip")?.textContent).toContain("extra.md");
+	});
+
+	it("renders inline bubbles inside steered user messages in the assistant trace timeline", () => {
+		const onOpenSession = vi.fn();
+		render(
+			<MessageBubble
+				message={{
+					role: "assistant",
+					content: "已调整方向",
+					timestamp: Date.now(),
+					trace: [
+						{
+							id: "steer:0",
+							kind: "steer",
+							status: "completed",
+							title: "请改参考 参考对话「架构评审」",
+							text: "请改参考 参考对话「架构评审」",
+							attachments: {
+								bindings: [],
+								loose: [{ path: "spec.md", kind: "file", source: "workspace" }],
+								sessionRefs: [{
+									sessionId: "sess-arch.jsonl",
+									name: "架构评审",
+									word: "参考对话「架构评审」",
+									wordIndex: 0,
+								}],
+							},
+						},
+						{ id: "ans:1", kind: "answer", status: "completed", title: "回复", text: "已调整方向" },
+					],
+				}}
+				renderSettledSteers
+				onOpenSession={onOpenSession}
+			/>,
+		);
+
+		const steerSessionBtn = document.querySelector<HTMLButtonElement>('[data-trace-kind="steer"] .inno-smart-session-ref-bubble');
+		expect(steerSessionBtn).not.toBeNull();
+		fireEvent.click(steerSessionBtn!);
+		expect(onOpenSession).toHaveBeenCalledWith("sess-arch.jsonl");
+		expect(document.querySelector('[data-trace-kind="steer"] .inno-smart-ref-chip')?.textContent).toContain("spec.md");
+	});
 });

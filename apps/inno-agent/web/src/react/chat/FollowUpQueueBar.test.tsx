@@ -120,12 +120,50 @@ describe("ChatStoreImpl follow-up queue", () => {
 		expect(store.getFollowUps("s1")).toHaveLength(3);
 	});
 
-	it("records turn_steered in the trace timeline and marks it applied on the next step", () => {
-		let steps = applyChatTraceEvent([], { type: "turn_steered", prompt: "改成英文版" }, "2026-12-11T14:00:00.000Z");
+	it("records turn_steered with attachments in the trace timeline and marks it applied on the next step", () => {
+		const steerAttachments = {
+			bindings: [],
+			loose: [{ path: "notes.md", kind: "file" as const, source: "workspace" as const }],
+			sessionRefs: [{ sessionId: "s-ref", name: "参考记录", word: "参考对话「参考记录」", wordIndex: 0 }],
+		};
+		let steps = applyChatTraceEvent(
+			[],
+			{ type: "turn_steered", prompt: "改成英文版 参考对话「参考记录」", attachments: steerAttachments },
+			"2026-12-11T14:00:00.000Z",
+		);
 		expect(steps).toHaveLength(1);
-		expect(steps[0]).toMatchObject({ kind: "steer", status: "waiting", text: "改成英文版" });
+		expect(steps[0]).toMatchObject({ kind: "steer", status: "waiting", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
 
 		steps = applyChatTraceEvent(steps, { type: "thinking_start", contentIndex: 0 }, "2026-12-11T14:00:01.000Z");
-		expect(steps[0]).toMatchObject({ kind: "steer", status: "completed", text: "改成英文版" });
+		expect(steps[0]).toMatchObject({ kind: "steer", status: "completed", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
+	});
+
+	it("counts bound files and sessionRefs in FollowUpQueueBar attachment badge", () => {
+		const item: FollowUpItem = {
+			id: "fu-bound",
+			sessionId: "s1",
+			prompt: "请看这份 pdf 和 参考对话「架构评审」",
+			attachments: {
+				bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "a.pdf", kind: "pdf", source: "workspace" }] }],
+				loose: [{ path: "b.txt", kind: "file", source: "workspace" }],
+				sessionRefs: [{ sessionId: "s-arch", name: "架构评审", word: "参考对话「架构评审」", wordIndex: 0 }],
+			},
+			createdAt: Date.now(),
+		};
+		render(
+			<TooltipProvider>
+				<FollowUpQueueBar
+					items={[item]}
+					paused={false}
+					isSending={true}
+					onEdit={() => {}}
+					onRemove={() => {}}
+					onResume={() => {}}
+					onClearAll={() => {}}
+				/>
+			</TooltipProvider>,
+		);
+		// 1 bound file + 1 loose file + 1 sessionRef = 3
+		expect(screen.getByText("3")).toBeTruthy();
 	});
 });

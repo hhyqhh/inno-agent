@@ -1,5 +1,5 @@
 import type { SmartInputRule } from "../../../types/settings.js";
-import type { AttachmentBinding, AttachmentRef } from "../../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, SessionReference } from "../../../types/chat.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
 import { isLiveLayoutResizing } from "../../hooks.js";
 import { activeRules, nameMatchesRule, sameRuleFormat } from "./kinds.js";
@@ -1056,10 +1056,17 @@ export class SmartInputEngine {
 	}
 
 	/**
-	 * Rehydrate persisted file bindings after a user message enters edit mode.
+	 * Rehydrate persisted file bindings, session references, and optionally
+	 * agent commands after a user message enters edit mode.
 	 */
-	restoreBindings(bindings: AttachmentBinding[]): AttachmentRef[] {
-		return this.bindings.restoreBindings(bindings);
+	restoreBindings(
+		bindings: AttachmentBinding[],
+		options?: {
+			sessionRefs?: SessionReference[];
+			restoreAgentCommands?: boolean;
+		},
+	): AttachmentRef[] {
+		return this.bindings.restoreBindings(bindings, options);
 	}
 
 	removeSlotById(id: number): void {

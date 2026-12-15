@@ -44,6 +44,7 @@ import {
 	isNativeImagePayloadError,
 	nativeImagesForSession,
 	promptWithNativeImageFallback,
+	type SteerTurnContextEntry,
 	withAttachmentContext,
 } from "./native-image-fallback.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
@@ -125,6 +126,7 @@ export class PiSessionRuntime {
 	private configHolder: ConfigHolder | null = null;
 	private cwdResolver: ((sessionPath: string) => string | null) | null = null;
 	private activePromptToken: string | null = null;
+	private activeTurnSteerContexts: SteerTurnContextEntry[] = [];
 	private promptEventObserver: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null = null;
 
 	readonly modelProvider = new ModelRuntimeProvider();
@@ -488,9 +490,13 @@ export class PiSessionRuntime {
 		token: string,
 		prompt: string,
 		images?: ImageContent[],
+		attachmentContext?: string,
 	): Promise<boolean> {
 		if (!token || this.activePromptToken !== token || !this.runtime) return false;
 		const expanded = expandInnoSlashCommand(prompt) ?? prompt;
+		if (attachmentContext) {
+			this.activeTurnSteerContexts.push({ prompt: expanded, context: attachmentContext });
+		}
 		await this.runtime.session.steer(expanded, images);
 		return true;
 	}
@@ -815,6 +821,7 @@ export class PiSessionRuntime {
 				}
 			});
 
+			this.activeTurnSteerContexts = [];
 			try {
 				await withAttachmentContext(session, attachmentContext, () =>
 					promptWithNativeImageFallback(session, prompt, nativeImages, {
@@ -828,8 +835,9 @@ export class PiSessionRuntime {
 							output = "";
 							streamError = undefined;
 						},
-					}, imageFallbackPrompt));
+					}, imageFallbackPrompt), () => this.activeTurnSteerContexts);
 			} finally {
+				this.activeTurnSteerContexts = [];
 				unsubscribe();
 				obsUnsub();
 			}

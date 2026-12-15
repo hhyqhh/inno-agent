@@ -56,9 +56,21 @@ export interface AttachmentBinding {
 	files: AttachmentRef[];
 }
 
+export interface SessionReference {
+	/** Referenced historical session ID (e.g. `2026-07-12_abc.jsonl`). */
+	sessionId: string;
+	/** Session display title captured when the bubble was sent. */
+	name: string;
+	/** Exact visible text placed in the prompt (e.g. `参考对话「...」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
+	sessionRefs?: SessionReference[];
 }
 
 export interface ChatToolRecord {
@@ -113,6 +125,8 @@ export interface ChatTraceStep {
 	eventPhase?: "start" | "update" | "end";
 	eventDetail?: unknown;
 	workspaceChanges?: WorkspaceFileChange[];
+	/** Structured attachments/sessionRefs carried by a mid-turn steer message. */
+	attachments?: ChatAttachments;
 	attempt?: number;
 	contentIndex?: number;
 	preparationStartedAt?: number;
@@ -257,7 +271,7 @@ export type ChatStreamEvent = (
 	| { type: "skill_loaded"; count: number; skills?: Array<{ name: string; description?: string; path?: string; source?: string }> }
 	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string }
 	| { type: "system_event"; eventType: string; phase?: "start" | "update" | "end"; summary?: string; detail?: unknown; attempt?: number; success?: boolean }
-	| { type: "turn_steered"; prompt: string; imageCount?: number }
+	| { type: "turn_steered"; prompt: string; imageCount?: number; attachments?: ChatAttachments }
 	| { type: "done"; fullText: string; persisted: true; finalMessageCount: number; finalSessionRevision: string }
 	| { type: "error"; message: string; code?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }
 	| { type: "aborted"; message?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }

@@ -144,36 +144,110 @@ async function promptWithoutNativeImages(
 	}
 }
 
+export interface SteerTurnContextEntry {
+	prompt: string;
+	context: string;
+}
+
+function appendExtraToMessage(message: AgentMessages[number], extra: string): AgentMessages[number] | null {
+	const record = message as { role?: string; content?: unknown };
+	if (typeof record.content === "string") {
+		return { ...message, content: `${record.content}\n\n${extra}` } as AgentMessages[number];
+	}
+	if (Array.isArray(record.content)) {
+		return {
+			...message,
+			content: [...record.content, { type: "text" as const, text: extra }],
+		} as AgentMessages[number];
+	}
+	return null;
+}
+
+function userMessagePlainText(message: AgentMessages[number]): string {
+	const record = message as { content?: unknown };
+	if (typeof record.content === "string") return record.content;
+	if (Array.isArray(record.content)) {
+		return record.content
+			.filter((part): part is { type: "text"; text: string } =>
+				Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string"))
+			.map((part) => part.text)
+			.join("\n");
+	}
+	return "";
+}
+
 function appendToLastUserMessage(messages: AgentMessages, extra: string): AgentMessages {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i] as { role?: string; content?: unknown };
 		if (message.role !== "user") continue;
+		const updated = appendExtraToMessage(messages[i]!, extra);
+		if (!updated) continue;
 		const copy = [...messages];
-		if (typeof message.content === "string") {
-			copy[i] = { ...messages[i], content: `${message.content}\n\n${extra}` } as AgentMessages[number];
-		} else if (Array.isArray(message.content)) {
-			copy[i] = {
-				...messages[i],
-				content: [...message.content, { type: "text" as const, text: extra }],
-			} as AgentMessages[number];
-		} else {
-			continue;
-		}
+		copy[i] = updated;
 		return copy;
 	}
 	return messages;
 }
 
+function applyTurnAndSteerContexts(
+	messages: AgentMessages,
+	attachmentContext: string | undefined,
+	steerContexts: ReadonlyArray<SteerTurnContextEntry>,
+): AgentMessages {
+	if (!attachmentContext && steerContexts.length === 0) return messages;
+	if (steerContexts.length === 0) {
+		return attachmentContext ? appendToLastUserMessage(messages, attachmentContext) : messages;
+	}
+	const copy = [...messages];
+	const claimedIndexes = new Set<number>();
+	// Match steer contexts from newest to oldest against the user messages added
+	// during this turn so each steer carries its own attachment/skill context
+	// without leaking into the persisted session JSONL.
+	for (let s = steerContexts.length - 1; s >= 0; s--) {
+		const entry = steerContexts[s]!;
+		if (!entry.context) continue;
+		const needle = entry.prompt.trim();
+		for (let i = copy.length - 1; i >= 0; i--) {
+			if (claimedIndexes.has(i)) continue;
+			const msg = copy[i] as { role?: string };
+			if (msg.role !== "user") continue;
+			const text = userMessagePlainText(copy[i]!).trim();
+			if (needle && text !== needle) continue;
+			const updated = appendExtraToMessage(copy[i]!, entry.context);
+			if (updated) {
+				copy[i] = updated;
+				claimedIndexes.add(i);
+			}
+			break;
+		}
+	}
+	if (attachmentContext) {
+		for (let i = copy.length - 1; i >= 0; i--) {
+			if (claimedIndexes.has(i)) continue;
+			const msg = copy[i] as { role?: string };
+			if (msg.role !== "user") continue;
+			const updated = appendExtraToMessage(copy[i]!, attachmentContext);
+			if (updated) {
+				copy[i] = updated;
+				break;
+			}
+		}
+	}
+	return copy;
+}
+
 /**
  * Run `run` with a temporary transformContext that appends the attachment
- * context block to the last user message just before it reaches the model.
+ * context block (and any mid-turn steer attachment/skill contexts) to the
+ * corresponding user messages just before they reach the model.
  */
 export async function withAttachmentContext(
 	session: AgentSession,
 	attachmentContext: string | undefined,
 	run: () => Promise<void>,
+	getSteerContexts?: () => ReadonlyArray<SteerTurnContextEntry>,
 ): Promise<void> {
-	if (!attachmentContext) {
+	if (!attachmentContext && !getSteerContexts) {
 		await run();
 		return;
 	}
@@ -182,7 +256,8 @@ export async function withAttachmentContext(
 		const transformed = originalTransform
 			? await originalTransform(messages, signal)
 			: messages;
-		return appendToLastUserMessage(transformed, attachmentContext);
+		const steerContexts = getSteerContexts ? getSteerContexts() : [];
+		return applyTurnAndSteerContexts(transformed, attachmentContext, steerContexts);
 	};
 	try {
 		await run();

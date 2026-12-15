@@ -198,6 +198,15 @@ export interface OutgoingFile {
 export interface OutgoingSlot {
 	word: string;
 	files: OutgoingFile[];
+	bubbleType?: "file" | "agent" | "session";
+	sessionRef?: { id: string; name: string };
+}
+
+export interface OutgoingSessionRef {
+	sessionId: string;
+	name: string;
+	word: string;
+	wordIndex: number;
 }
 
 export interface BuildOutgoingResult {
@@ -207,6 +216,8 @@ export interface BuildOutgoingResult {
 	readyBindings: Array<{ word: string; wordIndex: number; files: Array<{ uid: number; name: string; path: string }> }>;
 	/** Local files still needing an upload, grouped per binding. */
 	pendingFiles: Array<{ word: string; wordIndex: number; file: { uid: number; name: string; path: string; file: File } }>;
+	/** Referenced conversations captured from session bubbles. */
+	sessionRefs: OutgoingSessionRef[];
 	/** Upload-in-progress or failed files that will not ship with the message. */
 	skippedCount: number;
 }
@@ -253,8 +264,18 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 
 	const readyBindings: BuildOutgoingResult["readyBindings"] = [];
 	const pendingFiles: BuildOutgoingResult["pendingFiles"] = [];
+	const sessionRefs: BuildOutgoingResult["sessionRefs"] = [];
 	let skippedCount = 0;
 	for (const { slot, wordIndex } of placed) {
+		if (slot.bubbleType === "session" && slot.sessionRef?.id && slot.sessionRef?.name) {
+			sessionRefs.push({
+				sessionId: slot.sessionRef.id,
+				name: slot.sessionRef.name,
+				word: slot.word,
+				wordIndex,
+			});
+			continue;
+		}
 		const ready = slot.files.filter((file) => file.state === "workspace");
 		if (ready.length > 0) {
 			readyBindings.push({
@@ -271,5 +292,5 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 			}
 		}
 	}
-	return { visibleText: visible, readyBindings, pendingFiles, skippedCount };
+	return { visibleText: visible, readyBindings, pendingFiles, sessionRefs, skippedCount };
 }

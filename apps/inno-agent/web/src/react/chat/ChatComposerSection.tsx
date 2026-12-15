@@ -26,12 +26,12 @@ import { sessionsStore } from "../../stores/sessions-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { skillsStore } from "../../stores/skills-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
-import type { AttachmentRef, ChatMessage } from "../../types/chat.js";
+import type { AttachmentRef, ChatAttachments, ChatMessage } from "../../types/chat.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../utils/upload-limits.js";
+import { hasAnyAttachments, normalizeUserMessageContent } from "../../utils/user-message-segments.js";
 import { isLiveLayoutResizing, useStoreSnapshot } from "../hooks.js";
 import { promptConfirm, pushNotice } from "../ui/index.js";
-import { parseAgentCommandMessage } from "./agent-command-message.js";
 import { ChatComposer } from "./ChatComposer.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
 import { ChatUploadChips } from "./ChatUploadChips.js";
@@ -61,7 +61,6 @@ import {
 } from "./composer-utils.js";
 import { ContextUsage } from "./ContextUsage.js";
 import { PermissionModeControl } from "./PermissionModeControl.js";
-import { skillMessageFromContent } from "./skill-message-collapse.js";
 import {
 	buildSlashPaletteEntries,
 	slashQueryFromDraft,
@@ -694,16 +693,39 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			if (!currentSessionId) return;
 			const item = chatStore.popFollowUpForEdit(currentSessionId, id);
 			if (!item) return;
-			runtime.draftRef.current = item.prompt;
+			const normalizedPrompt = normalizeUserMessageContent(item.prompt);
+			runtime.draftRef.current = normalizedPrompt;
 			runtime.draftResetEpoch += 1;
 			if (inputRef.current) {
-				inputRef.current.value = item.prompt;
+				inputRef.current.value = normalizedPrompt;
 				inputRef.current.focus({ preventScroll: true });
 			}
 			notifyRuntime(runtime);
+			setInlineImages(
+				(item.images ?? []).map((img, idx) => ({
+					name: `image-${idx + 1}`,
+					data: img.data,
+					mimeType: img.mimeType,
+					previewUrl: `data:${img.mimeType};base64,${img.data}`,
+				})),
+			);
+			const engine = smartInputEnabled ? engineRef.current : null;
+			const bindings = item.attachments?.bindings ?? [];
+			const sessionRefs = item.attachments?.sessionRefs ?? [];
+			const bindingFiles = bindings.flatMap((binding) => binding.files);
+			const unplacedBindings = engine
+				? engine.restoreBindings(bindings, {
+					sessionRefs,
+					restoreAgentCommands: smartSettings?.allowAgentCommands === true,
+				})
+				: bindingFiles;
+			const looseFiles = engine
+				? [...(item.attachments?.loose ?? []), ...unplacedBindings]
+				: [...bindingFiles, ...(item.attachments?.loose ?? [])];
+			setUploads(pendingUploadsFromRefs(looseFiles));
 			engineRef.current?.syncNow();
 			resizeInput();
-		}, [currentSessionId, engineRef, resizeInput, runtime]);
+		}, [currentSessionId, engineRef, resizeInput, runtime, setInlineImages, setUploads, smartInputEnabled, smartSettings?.allowAgentCommands]);
 
 		const handleRemoveFollowUp = useCallback((id: string) => {
 			if (!currentSessionId) return;
@@ -728,30 +750,165 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			});
 		}, [currentSessionId, showSmartToast, t]);
 
+		/**
+		 * Shared attachment & smart-bubble upload pipeline used by normal sends,
+		 * queued follow-ups, and live mid-turn steers so attachments/bindings/session
+		 * references are never dropped while a turn is streaming.
+		 */
+		const prepareOutgoingAttachments = useCallback(async (params: {
+			targetWorkspaceId: string | undefined;
+			pendingUploads: PendingUpload[];
+			outgoing: ReturnType<SmartInputEngine["buildOutgoing"]> | null;
+			fallbackEngine: SmartInputEngine | null;
+		}): Promise<{
+			attachments: ChatAttachments | undefined;
+			hasFileAttachments: boolean;
+			skippedTotal: number;
+		}> => {
+			const { targetWorkspaceId, pendingUploads, outgoing, fallbackEngine } = params;
+			const toUpload = pendingUploads.filter((item) => item.source === "local" && item.status !== "failed" && item.file);
+			const enginePending = outgoing?.pendingFiles ?? [];
+			if ((toUpload.length > 0 || enginePending.length > 0) && targetWorkspaceId === undefined) {
+				throw new Error(t("chat.uploadHint"));
+			}
+
+			const loose: AttachmentRef[] = [];
+			const failedNames: string[] = [];
+			for (const item of pendingUploads) {
+				if (item.source === "workspace") {
+					loose.push({ path: item.path, kind: kindFromName(item.path), source: "workspace" });
+					continue;
+				}
+				if (!item.file || item.status === "failed") {
+					if (item.status === "failed") failedNames.push(item.fileName);
+					continue;
+				}
+				const key = item.path;
+				const patch = (patchItem: Partial<PendingUpload>) => setUploads((current) =>
+					current.map((entry) => entry.path === key && entry.source === "local" ? { ...entry, ...patchItem } : entry));
+				patch({ status: "uploading", pct: 0 });
+				try {
+					const node = await uploadWorkspaceFileWithProgress(
+						{ path: item.path, file: item.file },
+						targetWorkspaceId,
+						(loaded, total) => patch({ pct: total > 0 ? Math.min(100, (loaded / total) * 100) : 0 }),
+					);
+					loose.push({ path: node.path, kind: kindFromName(node.path), source: "upload" });
+					patch({ status: "ready", pct: 100, path: node.path });
+				} catch {
+					patch({ status: "failed", pct: 0 });
+					failedNames.push(item.fileName);
+				}
+			}
+
+			const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
+			let engineSkipped = 0;
+			const currentEngine = () => runtime.engine ?? engineRef.current ?? fallbackEngine;
+			if (currentEngine() && outgoing) {
+				for (const pending of outgoing.pendingFiles) {
+					const uid = pending.file.uid;
+					currentEngine()?.setUploadProgress(uid, 0);
+					try {
+						const node = await uploadWorkspaceFileWithProgress(
+							{ path: pending.file.path, file: pending.file.file },
+							targetWorkspaceId,
+							(loaded, total) => currentEngine()?.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
+						);
+						currentEngine()?.completeUpload(uid, node.path);
+						uploadedForBindings.push({ word: pending.word, wordIndex: pending.wordIndex, uid, path: node.path });
+					} catch {
+						currentEngine()?.failUpload(uid);
+						engineSkipped++;
+					}
+				}
+			}
+
+			if (loose.length > 0 || pendingUploads.some((item) => item.source === "workspace") || uploadedForBindings.length > 0) {
+				appStore.setRightPanelTab("preview");
+				if (appStore.workspaceMode === "collapsed") appStore.setWorkspaceMode("quarter");
+				if (workspaceStore.activeWorkspaceId !== targetWorkspaceId) await workspaceStore.setActiveWorkspace(targetWorkspaceId ?? null);
+				else await workspaceStore.loadTree();
+			}
+
+			const activeEngine = currentEngine();
+			const bindings = activeEngine && outgoing
+				? activeEngine.finalizeBindings(outgoing.readyBindings, uploadedForBindings)
+				: [];
+			const sessionRefs = outgoing?.sessionRefs ?? [];
+			const attachments: ChatAttachments | undefined = (bindings.length > 0 || loose.length > 0 || sessionRefs.length > 0)
+				? { bindings, loose, ...(sessionRefs.length > 0 ? { sessionRefs } : {}) }
+				: undefined;
+			const hasFileAttachments = Boolean(
+				attachments && (
+					attachments.loose.length > 0
+					|| attachments.bindings.some((binding) => binding.files.length > 0)
+				),
+			);
+			const skippedTotal = failedNames.length + engineSkipped + (outgoing?.skippedCount ?? 0);
+			return { attachments, hasFileAttachments, skippedTotal };
+		}, [engineRef, runtime, setUploads, t]);
+
 		const handleSteerFromComposer = useCallback(() => {
 			if (!chatIsSending || isWelcome || !currentSessionId || isUploading) return;
 			const engine = engineRef.current;
 			const outgoing = engine ? engine.buildOutgoing() : null;
 			const rawValue = outgoing ? outgoing.visibleText : inputRef.current?.value ?? draftRef.current;
 			const input = [rawValue.trim(), ...pasteBlocks.map((block) => block.text.trim())].filter(Boolean).join("\n\n");
-			if (!input && inlineImages.length === 0) return;
-			const imagesForSteer = inlineImages.length > 0
-				? inlineImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
-				: undefined;
-			void chatStore.steerCurrentTurn(input, imagesForSteer).then((ok) => {
-				if (ok) {
-					clearComposerInput();
-					showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
-				} else {
-					// Fall back to queueing so user input is never dropped.
-					const queued = chatStore.enqueueFollowUp(currentSessionId, { prompt: input, images: imagesForSteer });
-					if (queued) {
+			if (!input && uploads.length === 0 && inlineImages.length === 0) return;
+
+			const pendingUploads = [...uploads];
+			const pendingImages = [...inlineImages];
+			const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
+
+			void (async () => {
+				setIsUploading(true);
+				try {
+					const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+						targetWorkspaceId,
+						pendingUploads,
+						outgoing,
+						fallbackEngine: engine,
+					});
+					const imagesForSteer = pendingImages.length > 0
+						? pendingImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
+						: undefined;
+					const messageContent = input || (
+						pendingImages.length > 0
+							? t("chat.describeImage")
+							: hasFileAttachments
+								? t("chat.describeAttachment")
+								: ""
+					);
+					if (!messageContent && !imagesForSteer?.length && !hasAnyAttachments(attachments)) return;
+					const ok = await chatStore.steerCurrentTurn(messageContent, imagesForSteer, attachments);
+					if (ok) {
 						clearComposerInput();
-						showSmartToast(t("chat.followUp.steerFallbackQueued", "当前暂不可直接插话，已自动加入追问队列"));
+						setUploads((current) => current.filter((entry) => entry.status === "failed"));
+						if (skippedTotal > 0) {
+							showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
+						} else {
+							showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
+						}
+					} else {
+						// Fall back to queueing so user input and prepared attachments are never dropped.
+						const queued = chatStore.enqueueFollowUp(currentSessionId, {
+							prompt: messageContent,
+							images: imagesForSteer,
+							attachments,
+						});
+						if (queued) {
+							clearComposerInput();
+							setUploads((current) => current.filter((entry) => entry.status === "failed"));
+							showSmartToast(t("chat.followUp.steerFallbackQueued", "当前暂不可直接插话，已自动加入追问队列"));
+						}
 					}
+				} catch (error) {
+					onWsError(error instanceof Error ? error.message : t("chat.errCreateSession"));
+				} finally {
+					setIsUploading(false);
 				}
-			});
-		}, [chatIsSending, isWelcome, currentSessionId, isUploading, pasteBlocks, inlineImages, clearComposerInput, showSmartToast, t]);
+			})();
+		}, [chatIsSending, isWelcome, currentSessionId, isUploading, pasteBlocks, uploads, inlineImages, uploadWorkspaceId, prepareOutgoingAttachments, clearComposerInput, setUploads, setIsUploading, showSmartToast, onWsError, t]);
 
 		const handleSend = useCallback(() => {
 			const engine = engineRef.current;
@@ -768,21 +925,52 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			};
 
 			// While the current session is actively streaming, Enter queues a local
-			// follow-up capsule instead of blocking the composer or mutating history.
+			// follow-up capsule (uploading any pending attachments first so nothing is lost).
 			if (chatIsSending) {
 				if (isWelcome || !currentSessionId) return;
-				const imagesForFollowUp = inlineImages.length > 0
-					? inlineImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
-					: undefined;
-				const queued = chatStore.enqueueFollowUp(currentSessionId, {
-					prompt: input,
-					images: imagesForFollowUp,
-				});
-				if (!queued) {
-					showSmartToast(t("chat.followUp.queueFull", "追问队列已满（最多 5 条）"), true);
-					return;
-				}
-				clearComposerInput();
+				const pendingUploads = [...uploads];
+				const pendingImages = [...inlineImages];
+				const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
+				void (async () => {
+					setIsUploading(true);
+					try {
+						const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+							targetWorkspaceId,
+							pendingUploads,
+							outgoing,
+							fallbackEngine: engine,
+						});
+						const imagesForFollowUp = pendingImages.length > 0
+							? pendingImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
+							: undefined;
+						const messageContent = input || (
+							pendingImages.length > 0
+								? t("chat.describeImage")
+								: hasFileAttachments
+									? t("chat.describeAttachment")
+									: ""
+						);
+						if (!messageContent && !imagesForFollowUp?.length && !hasAnyAttachments(attachments)) return;
+						const queued = chatStore.enqueueFollowUp(currentSessionId, {
+							prompt: messageContent,
+							images: imagesForFollowUp,
+							attachments,
+						});
+						if (!queued) {
+							showSmartToast(t("chat.followUp.queueFull", "追问队列已满（最多 5 条）"), true);
+							return;
+						}
+						clearComposerInput();
+						setUploads((current) => current.filter((entry) => entry.status === "failed"));
+						if (skippedTotal > 0) {
+							showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
+						}
+					} catch (error) {
+						onWsError(error instanceof Error ? error.message : t("chat.errCreateSession"));
+					} finally {
+						setIsUploading(false);
+					}
+				})();
 				return;
 			}
 
@@ -808,84 +996,18 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 					if (!targetSessionId) return;
 
 					const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
-					const toUpload = pendingUploads.filter((item) => item.source === "local" && item.status !== "failed" && item.file);
-					const enginePending = outgoing?.pendingFiles ?? [];
-					if ((toUpload.length > 0 || enginePending.length > 0) && targetWorkspaceId === undefined) throw new Error(t("chat.uploadHint"));
-
-					const loose: AttachmentRef[] = [];
-					const failedNames: string[] = [];
-					for (const item of pendingUploads) {
-						if (item.source === "workspace") {
-							loose.push({ path: item.path, kind: kindFromName(item.path), source: "workspace" });
-							continue;
-						}
-						if (!item.file || item.status === "failed") {
-							if (item.status === "failed") failedNames.push(item.fileName);
-							continue;
-						}
-						const key = item.path;
-						const patch = (patchItem: Partial<PendingUpload>) => setUploads((current) =>
-							current.map((entry) => entry.path === key && entry.source === "local" ? { ...entry, ...patchItem } : entry));
-						patch({ status: "uploading", pct: 0 });
-						try {
-							const node = await uploadWorkspaceFileWithProgress(
-								{ path: item.path, file: item.file },
-								targetWorkspaceId,
-								(loaded, total) => patch({ pct: total > 0 ? Math.min(100, (loaded / total) * 100) : 0 }),
-							);
-							loose.push({ path: node.path, kind: kindFromName(node.path), source: "upload" });
-							patch({ status: "ready", pct: 100, path: node.path });
-						} catch {
-							patch({ status: "failed", pct: 0 });
-							failedNames.push(item.fileName);
-						}
-					}
-
-					const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
-					let engineSkipped = 0;
-					const currentEngine = () => runtime.engine ?? engineRef.current ?? engine;
-					if (currentEngine() && outgoing) {
-						for (const pending of outgoing.pendingFiles) {
-							const uid = pending.file.uid;
-							currentEngine()?.setUploadProgress(uid, 0);
-							try {
-								const node = await uploadWorkspaceFileWithProgress(
-									{ path: pending.file.path, file: pending.file.file },
-									targetWorkspaceId,
-									(loaded, total) => currentEngine()?.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
-								);
-								currentEngine()?.completeUpload(uid, node.path);
-								uploadedForBindings.push({ word: pending.word, wordIndex: pending.wordIndex, uid, path: node.path });
-							} catch {
-								currentEngine()?.failUpload(uid);
-								engineSkipped++;
-							}
-						}
-					}
-
-					if (loose.length > 0 || pendingUploads.some((item) => item.source === "workspace") || uploadedForBindings.length > 0) {
-						appStore.setRightPanelTab("preview");
-						if (appStore.workspaceMode === "collapsed") appStore.setWorkspaceMode("quarter");
-						if (workspaceStore.activeWorkspaceId !== targetWorkspaceId) await workspaceStore.setActiveWorkspace(targetWorkspaceId ?? null);
-						else await workspaceStore.loadTree();
-					}
+					const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+						targetWorkspaceId,
+						pendingUploads,
+						outgoing,
+						fallbackEngine: engine,
+					});
 
 					const imagesToSend = pendingImages.length > 0 ? pendingImages.map(({ data, mimeType }) => ({ data, mimeType })) : undefined;
-					const activeEngine = currentEngine();
-					const bindings = activeEngine && outgoing
-						? activeEngine.finalizeBindings(outgoing.readyBindings, uploadedForBindings)
-						: [];
-					const attachments = bindings.length > 0 || loose.length > 0 ? { bindings, loose } : undefined;
-					const hasAttachments = Boolean(
-						attachments && (
-							attachments.loose.length > 0
-							|| attachments.bindings.some((binding) => binding.files.length > 0)
-						),
-					);
 					const messageContent = input || (
 						pendingImages.length > 0
 							? t("chat.describeImage")
-							: hasAttachments
+							: hasFileAttachments
 								? t("chat.describeAttachment")
 								: ""
 					);
@@ -903,11 +1025,10 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 					}
 
 					resetComposer();
-					currentEngine()?.postSendCleanup();
+					(runtime.engine ?? engineRef.current ?? engine)?.postSendCleanup();
 					setUploads((current) => current.filter((entry) => entry.status === "failed"));
 					setInlineImages([]);
 					onWsError("");
-					const skippedTotal = failedNames.length + engineSkipped + (outgoing?.skippedCount ?? 0);
 					if (skippedTotal > 0) {
 						showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 					}
@@ -922,6 +1043,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [
 			buildSessionInput,
 			chatIsSending,
+			clearComposerInput,
 			currentSessionId,
 			inlineImages,
 			isUploading,
@@ -929,7 +1051,11 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			onPinBottomForSend,
 			onWsError,
 			pasteBlocks,
+			prepareOutgoingAttachments,
 			resizeInput,
+			runtime,
+			setIsUploading,
+			setUploads,
 			showSmartToast,
 			t,
 			uploadWorkspaceId,
@@ -955,47 +1081,41 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			const sessionId = currentSessionId;
 			const entryId = message.entryId;
 			if (!sessionId || !entryId) return;
-			const content = message.content.trim();
+			const normalizedContent = normalizeUserMessageContent(message.content);
 			const attachments = message.attachments;
-			const bindingFiles = attachments?.bindings.flatMap((binding) => binding.files) ?? [];
-			const hasAttachments = bindingFiles.length > 0 || Boolean(attachments?.loose.length);
-			if (!content && !hasAttachments) return;
-			const collapsedSkill = skillMessageFromContent(content);
-			const command = collapsedSkill
-				? { command: `skill:${collapsedSkill.skillName}`, args: collapsedSkill.args }
-				: parseAgentCommandMessage(content);
-			const editableText = command ? (command.args ? ` ${command.args}` : "") : content;
+			const bindings = attachments?.bindings ?? [];
+			const sessionRefs = attachments?.sessionRefs ?? [];
+			const bindingFiles = bindings.flatMap((binding) => binding.files);
+			const hasAttachments = hasAnyAttachments(attachments);
+			if (!normalizedContent && !hasAttachments) return;
 			const currentDraft = inputRef.current?.value ?? draftRef.current;
 			const applyEdit = () => {
 				editTargetRef.current = { sessionId, entryId };
 				setInlineImages([]);
 				setPasteBlocks([]);
 
-				if (command) {
-					setComposerText(editableText);
-					const engine = engineRef.current;
-					const useAgentBubble = Boolean(engine && smartInputEnabled && smartSettings?.allowAgentCommands === true);
-					if (!useAgentBubble || !engine || !engine.insertAgentCommandAsBubble(command.command, 0, 0)) {
-						setComposerText(`/${command.command}${command.args ? ` ${command.args}` : ""}`);
-					}
-					setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
-				} else {
-					setComposerText(content);
-					const engine = smartInputEnabled ? engineRef.current : null;
-					const unplacedBindings = engine?.restoreBindings(attachments?.bindings ?? []) ?? bindingFiles;
-					const looseFiles = engine ? [...(attachments?.loose ?? []), ...unplacedBindings] : [...bindingFiles, ...(attachments?.loose ?? [])];
-					setUploads(pendingUploadsFromRefs(looseFiles));
-				}
+				setComposerText(normalizedContent);
+				const engine = smartInputEnabled ? engineRef.current : null;
+				const unplacedBindings = engine
+					? engine.restoreBindings(bindings, {
+						sessionRefs,
+						restoreAgentCommands: smartSettings?.allowAgentCommands === true,
+					})
+					: bindingFiles;
+				const looseFiles = engine
+					? [...(attachments?.loose ?? []), ...unplacedBindings]
+					: [...bindingFiles, ...(attachments?.loose ?? [])];
+				setUploads(pendingUploadsFromRefs(looseFiles));
 				showSmartToast(t("chat.editLoaded"));
 			};
-			if (currentDraft.trim() && currentDraft.trim() !== editableText.trim()) {
+			if (currentDraft.trim() && currentDraft.trim() !== normalizedContent.trim()) {
 				void promptConfirm({ message: t("chat.replaceDraftConfirm") }).then((confirmed) => {
 					if (confirmed) applyEdit();
 				});
 				return;
 			}
 			applyEdit();
-		}, [currentSessionId, engineRef, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
+		}, [currentSessionId, engineRef, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 		useImperativeHandle(ref, () => ({
 			focusInput: () => inputRef.current?.focus(),
@@ -1004,10 +1124,10 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}), [loadMessageForEdit]);
 
 		const slashQuery = slashQueryFromDraft(draftValue);
-		const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !chatIsSending;
+		const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !isUploading;
 		const inlineTriggerKey = inlineTrigger ? `${inlineTrigger.trigger}:${inlineTrigger.start}:${inlineTrigger.query}` : null;
-		const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !chatIsSending;
-		const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !chatIsSending;
+		const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !isUploading;
+		const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !isUploading;
 
 		useEffect(() => {
 			if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) {
@@ -1150,6 +1270,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [applyRangeEdit, engineRef, inlineMenuOpen, inlineTrigger, pickWorkspaceFiles, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 		const slashAppActions = useMemo(() => {
+			if (chatIsSending) return [];
 			const actions: Array<{ action: SlashPaletteAction; name: string; description: string }> = [];
 			if (!isWelcome) actions.push({ action: "new-chat", name: "new", description: t("chat.slashPalette.newChatDesc") });
 			actions.push({ action: "model", name: "model", description: t("chat.slashPalette.modelDesc") });
@@ -1158,7 +1279,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			actions.push({ action: "skills", name: "skills", description: t("chat.slashPalette.skillsDesc") });
 			actions.push({ action: "settings", name: "settings", description: t("chat.slashPalette.settingsDesc") });
 			return actions;
-		}, [isWelcome, t]);
+		}, [chatIsSending, isWelcome, t]);
 
 		const slashEntries = useMemo(() => {
 			if (slashQuery === null) return [];

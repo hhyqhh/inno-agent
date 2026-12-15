@@ -29,6 +29,7 @@ import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Tooltip, useUITransition } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
+import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
 import { WorkingLogo } from "../ui/index.js";
 import { TraceDetails } from "./TraceDetails.js";
 import {
@@ -78,7 +79,10 @@ export interface AgentTraceTimelineProps {
 	questionCancelled?: boolean;
 	interruptedAt?: string | number;
 	headerActions?: ReactNode;
+	resolveAttachmentUrl?: AttachmentUrlResolver;
+	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
 	/** Keep the streaming DOM shape (per-block wrappers, animation off) for
@@ -543,7 +547,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	questionCancelled = false,
 	interruptedAt,
 	headerActions,
+	resolveAttachmentUrl,
+	onOpenAttachment,
 	onOpenSkill,
+	onOpenSession,
 	showText = false,
 	liveBodies = false,
 	animateSettleOnMount = false,
@@ -775,7 +782,14 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			>
 				<div className="w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
 					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
-						{step.text || step.title}
+						<UserMessageContent
+							content={step.text || step.title}
+							attachments={step.attachments}
+							resolveUrl={resolveAttachmentUrl}
+							onOpenFile={onOpenAttachment}
+							onOpenSkill={onOpenSkill}
+							onOpenSession={onOpenSession}
+						/>
 					</div>
 				</div>
 				<TraceCollapsible open={isPending}>

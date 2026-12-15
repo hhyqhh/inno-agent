@@ -79,7 +79,9 @@ export function FollowUpQueueBar({
 
 			<ul className="flex flex-col gap-1" role="list">
 				{visibleItems.map((item, idx) => {
-					const attachmentCount = (item.images?.length ?? 0) + (item.attachments?.loose?.length ?? 0);
+					const boundFileCount = item.attachments?.bindings?.reduce((total, binding) => total + binding.files.length, 0) ?? 0;
+					const sessionRefCount = item.attachments?.sessionRefs?.length ?? 0;
+					const attachmentCount = (item.images?.length ?? 0) + (item.attachments?.loose?.length ?? 0) + boundFileCount + sessionRefCount;
 					const previewText = item.prompt || t("chat.followUp.attachmentsOnly", "仅包含附件");
 					return (
 						<li

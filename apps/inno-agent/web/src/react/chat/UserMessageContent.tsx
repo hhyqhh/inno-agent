@@ -1,0 +1,375 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+import { BookmarkPlus, BookOpen, History, MessageSquare, TerminalSquare } from "lucide-react";
+import type { AttachmentBinding, AttachmentRef, ChatAttachments, SessionReference } from "../../types/chat.js";
+import { parseUserMessageSegments } from "../../utils/user-message-segments.js";
+import { FileName } from "../FileName.js";
+import { FileTypeIcon } from "../FileTypeIcon.js";
+import { PopoverSurface } from "../ui/PopoverSurface.js";
+import { Tooltip } from "../ui/index.js";
+import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
+import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
+
+export type AttachmentUrlResolver = (file: AttachmentRef) => string | undefined;
+export type AttachmentOpenHandler = (file: AttachmentRef) => void;
+
+function AgentCommandIcon({ command }: { command: string }) {
+	if (command.startsWith("skill:")) {
+		return (
+			<svg className="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+				<path d="m13 2-10 12h9l-1 8 10-12h-9z" />
+			</svg>
+		);
+	}
+	if (command === "recall") return <History size={12} aria-hidden="true" />;
+	if (command === "remember") return <BookmarkPlus size={12} aria-hidden="true" />;
+	if (command === "wiki") return <BookOpen size={12} aria-hidden="true" />;
+	return <TerminalSquare size={12} aria-hidden="true" />;
+}
+
+function AgentCommandBubbleChip({ command, onOpenSkill }: { command: string; onOpenSkill?: (skillName: string) => void }) {
+	const { t } = useTranslation();
+	const displayName = command.startsWith("skill:")
+		? command.slice("skill:".length)
+		: command === "recall"
+			? t("chat.smartInput.agentCommandRecall", "回顾对话")
+			: command === "remember"
+				? t("chat.smartInput.agentCommandRemember", "记忆信息")
+				: command === "wiki"
+					? t("chat.smartInput.agentCommandWiki", "查阅知识库")
+					: command;
+	const hint = command === "recall"
+		? t("chat.smartInput.agentCommandRecallHint", "查找并回顾以前的对话")
+		: command === "remember"
+			? t("chat.smartInput.agentCommandRememberHint", "将关于你的信息保存到记忆中")
+			: command === "wiki"
+				? t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料")
+				: "";
+
+	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
+	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface";
+	const chipContent = (
+		<>
+			<AgentCommandIcon command={command} />
+			<span className="inno-smart-agent-ref-name">{displayName}</span>
+		</>
+	);
+
+	if (skillName && onOpenSkill) {
+		return (
+			<button type="button" className={bubbleClassName} onClick={() => onOpenSkill(skillName)}>
+				{chipContent}
+			</button>
+		);
+	}
+	if (skillName) {
+		return <span className={bubbleClassName}>{chipContent}</span>;
+	}
+	return (
+		<Tooltip label={hint || displayName} tier="passive">
+			<span className={bubbleClassName}>{chipContent}</span>
+		</Tooltip>
+	);
+}
+
+function truncateSessionBubbleLabel(name: string): string {
+	const chars = Array.from(name.trim());
+	return chars.length > 24 ? `${chars.slice(0, 24).join("")}…` : chars.join("");
+}
+
+function SessionRefBubble({
+	sessionRef,
+	onOpenSession,
+}: {
+	sessionRef: SessionReference;
+	onOpenSession?: (sessionId: string) => void;
+}) {
+	const fullName = sessionRef.name.trim() || sessionRef.word;
+	const displayName = truncateSessionBubbleLabel(fullName);
+	const bubbleClassName = "inno-smart-ref-word inno-smart-session-ref-bubble inno-smart-session-surface";
+	const inner = (
+		<>
+			<MessageSquare size={11} strokeWidth={1.85} aria-hidden="true" />
+			<span className="inno-smart-session-ref-name">{displayName}</span>
+		</>
+	);
+
+	if (onOpenSession) {
+		return (
+			<Tooltip label={fullName} tier="passive">
+				<button
+					type="button"
+					className={bubbleClassName}
+					aria-label={fullName}
+					onClick={() => onOpenSession(sessionRef.sessionId)}
+				>
+					{inner}
+				</button>
+			</Tooltip>
+		);
+	}
+	return (
+		<Tooltip label={fullName} tier="passive">
+			<span className={bubbleClassName} aria-label={fullName}>
+				{inner}
+			</span>
+		</Tooltip>
+	);
+}
+
+function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
+	file: AttachmentRef;
+	resolveUrl?: AttachmentUrlResolver;
+	onOpenFile?: AttachmentOpenHandler;
+}) {
+	const url = resolveUrl?.(file);
+	const inner = (
+		<>
+			<FileTypeIcon kind={file.kind} size={14} />
+			<FileName name={file.path} className="min-w-0 flex-1" />
+		</>
+	);
+	const className = "inno-smart-ref-chip";
+	if (onOpenFile) {
+		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
+	}
+	return url
+		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
+		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
+}
+
+/** Read-only hover panel for a sent file bubble: bound files with source + path. */
+function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: AttachmentBinding; anchor: HTMLElement | null; onOpenFile?: AttachmentOpenHandler }) {
+	const { t } = useTranslation();
+	const panelRef = useRef<HTMLDivElement | null>(null);
+
+	useLayoutEffect(() => {
+		if (!anchor) return;
+		const width = 260;
+		const position = () => {
+			const el = panelRef.current;
+			if (!el) return;
+			if (!anchor.isConnected) {
+				el.style.display = "none";
+				return;
+			}
+			const rect = anchor.getBoundingClientRect();
+			const pos = computeSmartPanelPosition(
+				rect,
+				{ width, height: el.offsetHeight },
+				{ width: window.innerWidth, height: window.innerHeight },
+				6,
+				8,
+			);
+			el.style.left = `${pos.left}px`;
+			el.style.top = `${pos.top}px`;
+		};
+		position();
+		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+		const observed = new Set<Element>();
+		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
+		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
+		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
+			if (!target || observed.has(target)) continue;
+			observed.add(target);
+			resizeObserver?.observe(target);
+		}
+		window.addEventListener("resize", position);
+		document.addEventListener("scroll", position, true);
+		return () => {
+			resizeObserver?.disconnect();
+			window.removeEventListener("resize", position);
+			document.removeEventListener("scroll", position, true);
+		};
+	}, [anchor]);
+
+	if (!anchor) return null;
+	const initialRect = anchor.getBoundingClientRect();
+	const width = 260;
+	const initialPos = computeSmartPanelPosition(
+		initialRect,
+		{ width, height: 180 },
+		{ width: window.innerWidth, height: window.innerHeight },
+		6,
+		8,
+	);
+
+	return createPortal(
+		<PopoverSurface
+			ref={panelRef}
+			className="inno-smart-panel inno-smart-panel--readonly"
+			style={{
+				left: initialPos.left,
+				top: initialPos.top,
+				width,
+			}}
+			role="tooltip"
+		>
+			<div className="inno-smart-panel-title">
+				{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: binding.word, count: binding.files.length })}
+			</div>
+			<div className="inno-smart-panel-list">
+				{binding.files.map((file) => {
+					const row = (
+						<>
+							<FileTypeIcon kind={file.kind} size={14} />
+							<FileName name={file.path} className="inno-smart-panel-name" title={file.path} />
+							<span className="inno-smart-src-tag">
+								{file.source === "workspace" ? t("chat.smartInput.sourceWorkspace", "工作区") : t("chat.smartInput.sourceUpload", "本地")}
+							</span>
+						</>
+					);
+					return onOpenFile
+						? <button key={file.path} type="button" className="inno-smart-panel-row w-full text-left" onClick={() => onOpenFile(file)}>{row}</button>
+						: <div key={file.path} className="inno-smart-panel-row">{row}</div>;
+				})}
+			</div>
+			<div className="inno-smart-panel-caption">
+				{t("chat.smartInput.kindLabel", "类型")}: {t(KIND_LABEL_KEYS[binding.files[0]?.kind ?? "file"])}
+				{" · "}
+				{t("chat.smartInput.sentReadonly", "已随消息发送 · 只读")}
+			</div>
+		</PopoverSurface>,
+		document.body,
+	);
+}
+
+/**
+ * Unified user-message renderer supporting file binding bubbles, conversation
+ * reference bubbles, leading/mid-sentence Agent/skill command bubbles, and
+ * loose attachment chips simultaneously without mutual exclusion.
+ */
+export function UserMessageContent({
+	content,
+	attachments,
+	resolveUrl,
+	onOpenFile,
+	onOpenSkill,
+	onOpenSession,
+	collapseToFirstLine = false,
+}: {
+	content: string;
+	attachments?: ChatAttachments;
+	resolveUrl?: AttachmentUrlResolver;
+	onOpenFile?: AttachmentOpenHandler;
+	onOpenSkill?: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
+	collapseToFirstLine?: boolean;
+}) {
+	const parsed = useMemo(
+		() => parseUserMessageSegments(content, attachments),
+		[content, attachments],
+	);
+	const [hovered, setHovered] = useState<{ binding: AttachmentBinding; anchor: HTMLElement } | null>(null);
+	const openTimer = useRef<number | null>(null);
+	const closeTimer = useRef<number | null>(null);
+
+	useEffect(() => () => {
+		if (openTimer.current) window.clearTimeout(openTimer.current);
+		if (closeTimer.current) window.clearTimeout(closeTimer.current);
+	}, []);
+
+	const showBinding = (binding: AttachmentBinding, event: React.MouseEvent) => {
+		if (closeTimer.current) window.clearTimeout(closeTimer.current);
+		const anchor = event.currentTarget as HTMLElement;
+		if (hovered?.binding === binding) return;
+		if (openTimer.current) window.clearTimeout(openTimer.current);
+		openTimer.current = window.setTimeout(() => setHovered({ binding, anchor }), 300);
+	};
+	const scheduleHide = () => {
+		if (openTimer.current) window.clearTimeout(openTimer.current);
+		if (closeTimer.current) window.clearTimeout(closeTimer.current);
+		closeTimer.current = window.setTimeout(() => setHovered(null), 260);
+	};
+
+	const looseFiles = attachments?.loose ?? [];
+	const hasStructured = parsed.hasInlineBubbles || looseFiles.length > 0;
+
+	if (!hasStructured) {
+		const fullContent = content.trim();
+		const displayContent = collapseToFirstLine
+			? (fullContent.split("\n", 1)[0] ?? fullContent)
+			: fullContent;
+		return <span title={displayContent !== fullContent ? content : undefined}>{displayContent}</span>;
+	}
+
+	// Preserve the legacy `.inno-smart-agent-ref-content` + `.inno-smart-agent-ref-args`
+	// layout when the message is a single leading Agent command with plain text args.
+	const isPureLeadingAgentCommand = looseFiles.length === 0
+		&& parsed.unplacedBindings.length === 0
+		&& parsed.unplacedSessionRefs.length === 0
+		&& parsed.segments.length >= 1
+		&& parsed.segments.length <= 2
+		&& parsed.segments[0]?.kind === "agent"
+		&& (parsed.segments.length === 1 || parsed.segments[1]?.kind === "text");
+
+	if (isPureLeadingAgentCommand && parsed.segments[0]?.kind === "agent") {
+		const args = parsed.segments[1]?.kind === "text" ? parsed.segments[1].text.trim() : "";
+		return (
+			<span className="inno-smart-ref-inline inno-smart-agent-ref-content">
+				<AgentCommandBubbleChip command={parsed.segments[0].command} onOpenSkill={onOpenSkill} />
+				{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
+			</span>
+		);
+	}
+
+	const renderBinding = (binding: AttachmentBinding) => (
+		<span
+			key={`binding-${binding.word}-${binding.wordIndex}`}
+			className="inno-smart-ref-inline"
+			onMouseEnter={(event) => showBinding(binding, event)}
+			onMouseLeave={scheduleHide}
+		>
+			<span className="inno-smart-ref-word inno-smart-file-ref-bubble">
+				<FileTypeIcon kind={binding.files[0]?.kind ?? "file"} size={13} />
+				{binding.word}
+			</span>
+		</span>
+	);
+
+	const looseRow = looseFiles.length > 0 ? (
+		<div className="mt-1.5 flex flex-wrap gap-1.5">
+			{looseFiles.map((file) => <AttachmentFileChip key={file.path} file={file} resolveUrl={resolveUrl} onOpenFile={onOpenFile} />)}
+		</div>
+	) : null;
+
+	const trailingBubbles = (parsed.unplacedBindings.length > 0 || parsed.unplacedSessionRefs.length > 0) ? (
+		<div className="mt-1.5 flex flex-wrap gap-1.5">
+			{parsed.unplacedBindings.map(renderBinding)}
+			{parsed.unplacedSessionRefs.map((sessionRef) => (
+				<span key={`session-${sessionRef.sessionId}-${sessionRef.wordIndex}`} className="inno-smart-ref-inline">
+					<SessionRefBubble sessionRef={sessionRef} onOpenSession={onOpenSession} />
+				</span>
+			))}
+		</div>
+	) : null;
+
+	return (
+		<>
+			{parsed.segments.map((segment, index) => {
+				if (segment.kind === "text") return <Fragment key={`text-${index}`}>{segment.text}</Fragment>;
+				if (segment.kind === "binding") return renderBinding(segment.binding);
+				if (segment.kind === "sessionRef") {
+					return (
+						<span key={`session-${segment.sessionRef.sessionId}-${index}`} className="inno-smart-ref-inline">
+							<SessionRefBubble sessionRef={segment.sessionRef} onOpenSession={onOpenSession} />
+						</span>
+					);
+				}
+				return (
+					<span key={`agent-${segment.command}-${index}`} className="inno-smart-ref-inline">
+						<AgentCommandBubbleChip command={segment.command} onOpenSkill={onOpenSkill} />
+					</span>
+				);
+			})}
+			{looseRow}
+			{trailingBubbles}
+			{hovered ? (
+				<span onMouseEnter={() => { if (closeTimer.current) window.clearTimeout(closeTimer.current); }} onMouseLeave={scheduleHide}>
+					<SentBindingPanel binding={hovered.binding} anchor={hovered.anchor} onOpenFile={onOpenFile} />
+				</span>
+			) : null}
+		</>
+	);
+}

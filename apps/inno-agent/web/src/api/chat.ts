@@ -16,12 +16,15 @@ export function streamChat(
 	attachments?: ChatAttachments,
 	options?: { takeover?: boolean },
 ): AsyncGenerator<StreamEventEnvelope> {
+	const hasAttachments = Boolean(
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length),
+	);
 	return streamSSE<StreamEventEnvelope>("/api/chat/stream", {
 		prompt,
 		sessionId,
 		clientRequestId,
 		images: images?.length ? images : undefined,
-		attachments: attachments && (attachments.bindings.length || attachments.loose.length) ? attachments : undefined,
+		attachments: hasAttachments ? attachments : undefined,
 		takeover: options?.takeover ? true : undefined,
 		restoredQuestionId: readRestoredQuestionPrompt(prompt)?.questionId,
 	}, signal);
@@ -45,7 +48,11 @@ export async function steerChat(
 	turnId: string,
 	prompt: string,
 	images?: InlineImage[],
+	attachments?: ChatAttachments,
 ): Promise<{ ok: boolean; steered: boolean }> {
+	const hasAttachments = Boolean(
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length),
+	);
 	return apiFetch<{ ok: boolean; steered: boolean }>(
 		`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer`,
 		{
@@ -53,6 +60,7 @@ export async function steerChat(
 			body: JSON.stringify({
 				prompt,
 				images: images?.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+				...(hasAttachments ? { attachments } : {}),
 			}),
 		},
 	);

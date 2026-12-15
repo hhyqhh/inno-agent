@@ -93,6 +93,7 @@ export type MasterToWorkerMessage =
 			sessionId: string;
 			prompt: string;
 			images?: ImageContent[];
+			attachmentContext?: string;
 	  }
 	| {
 			type: "session:op";

@@ -909,7 +909,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return true;
 	}
 
-	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[]): Promise<boolean> {
+	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean> {
 		const worker = this.activeTurnToWorker.get(token);
 		if (!worker || worker.exited || !worker.activeTurn || worker.activeTurn.turnId !== token) return false;
 		const reqId = randomUUID();
@@ -930,6 +930,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				sessionId,
 				prompt,
 				images,
+				...(attachmentContext ? { attachmentContext } : {}),
 			});
 		});
 	}

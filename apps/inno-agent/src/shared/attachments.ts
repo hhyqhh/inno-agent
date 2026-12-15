@@ -20,7 +20,26 @@ export interface AttachmentBinding {
 	files: AttachmentRef[];
 }
 
+export interface SessionReference {
+	/** Referenced historical session ID (e.g. `2026-07-12_abc.jsonl`). */
+	sessionId: string;
+	/** Session display title captured when the bubble was sent. */
+	name: string;
+	/** Exact visible text placed in the prompt (e.g. `参考对话「...」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
+	sessionRefs?: SessionReference[];
+}
+
+export function hasChatAttachments(attachments?: ChatAttachments | null): boolean {
+	if (!attachments) return false;
+	return attachments.bindings.length > 0
+		|| attachments.loose.length > 0
+		|| (attachments.sessionRefs?.length ?? 0) > 0;
 }

@@ -1,27 +1,22 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, BellRing, ChevronRight, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
-import { splitContentByBindings } from "../../utils/attachment-render.js";
+import { AlertTriangle, BellRing, ChevronRight, FileCode2, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw } from "lucide-react";
+import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
-import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
+import { hasAnyAttachments } from "../../utils/user-message-segments.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
-import { FileName } from "../FileName.js";
-import { FileTypeIcon } from "../FileTypeIcon.js";
-import { skillMessageFromContent } from "./skill-message-collapse.js";
-import { parseAgentCommandMessage, type AgentCommandMessage } from "./agent-command-message.js";
-import { PopoverSurface } from "../ui/PopoverSurface.js";
-import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
+import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
 import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
+
+export type { AttachmentOpenHandler, AttachmentUrlResolver };
 
 // Pure, props-driven chat rendering components. This module must NOT import
 // stores or the api/ layer — apps/showcase reuses it to replay recorded
@@ -162,63 +157,6 @@ export function ChannelBadge({ channel }: { channel: string }) {
 	);
 }
 
-function AgentCommandIcon({ command }: { command: string }) {	if (command.startsWith("skill:")) {
-		return (
-			<svg className="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-				<path d="m13 2-10 12h9l-1 8 10-12h-9z" />
-			</svg>
-		);
-	}
-	if (command === "recall") return <History size={12} aria-hidden="true" />;
-	if (command === "remember") return <BookmarkPlus size={12} aria-hidden="true" />;
-	if (command === "wiki") return <BookOpen size={12} aria-hidden="true" />;
-	return <TerminalSquare size={12} aria-hidden="true" />;
-}
-
-function AgentCommandMessageContent({ command, args, onOpenSkill }: AgentCommandMessage & { onOpenSkill?: (skillName: string) => void }) {
-	const { t } = useTranslation();
-	const displayName = command.startsWith("skill:")
-		? command.slice("skill:".length)
-		: command === "recall"
-			? t("chat.smartInput.agentCommandRecall", "回顾对话")
-				: command === "remember"
-					? t("chat.smartInput.agentCommandRemember", "记忆信息")
-					: command === "wiki"
-						? t("chat.smartInput.agentCommandWiki", "查阅知识库")
-						: command;
-	const hint = command === "recall"
-		? t("chat.smartInput.agentCommandRecallHint", "查找并回顾以前的对话")
-		: command === "remember"
-			? t("chat.smartInput.agentCommandRememberHint", "将关于你的信息保存到记忆中")
-			: command === "wiki"
-				? t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料")
-				: "";
-
-	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
-	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface";
-	const chipContent = (
-		<>
-			<AgentCommandIcon command={command} />
-			<span className="inno-smart-agent-ref-name">{displayName}</span>
-		</>
-	);
-
-	return (
-		<span className="inno-smart-ref-inline inno-smart-agent-ref-content">
-			{skillName && onOpenSkill ? (
-				<button type="button" className={bubbleClassName} onClick={() => onOpenSkill(skillName)}>
-					{chipContent}
-				</button>
-			) : skillName ? (
-				<span className={bubbleClassName}>{chipContent}</span>
-			) : (
-				<Tooltip label={hint || displayName} tier="passive"><span className={bubbleClassName}>{chipContent}</span></Tooltip>
-			)}
-			{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
-		</span>
-	);
-}
-
 function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 	const { t } = useTranslation();
 	// Use the same titlebar reservation as the other fullscreen viewers; the
@@ -233,216 +171,6 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 				/>
 			</div>
 		</MarkdownFullscreenDialog>
-	);
-}
-
-/**
- * Collapsible red-tinted block for surfacing backend / model API errors
- * (e.g. HTTP 413 when the context is too long). Shows a short headline by
- * default and reveals the full backend message when expanded, so users know
- * something failed instead of seeing a silent dead end.
- */
-export type AttachmentUrlResolver = (file: AttachmentRef) => string | undefined;
-export type AttachmentOpenHandler = (file: AttachmentRef) => void;
-
-function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
-	file: AttachmentRef;
-	resolveUrl?: AttachmentUrlResolver;
-	onOpenFile?: AttachmentOpenHandler;
-}) {
-	const url = resolveUrl?.(file);
-	const inner = (
-		<>
-			<FileTypeIcon kind={file.kind} size={14} />
-			<FileName name={file.path} className="min-w-0 flex-1" />
-		</>
-	);
-	const className = "inno-smart-ref-chip";
-	if (onOpenFile) {
-		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
-	}
-	return url
-		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
-		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
-}
-
-/** Read-only hover panel for a sent bubble: bound files with source + path.
- *  Mirrors the composer status panel's look, but every action is removed. */
-function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: AttachmentBinding; anchor: HTMLElement | null; onOpenFile?: AttachmentOpenHandler }) {
-	const { t } = useTranslation();
-	const panelRef = useRef<HTMLDivElement | null>(null);
-
-	// Reposition on layout/scroll/resize events instead of spinning an idle
-	// 60fps requestAnimationFrame loop while the panel is stationary.
-	useLayoutEffect(() => {
-		if (!anchor) return;
-		const width = 260;
-		const position = () => {
-			const el = panelRef.current;
-			if (!el) return;
-			if (!anchor.isConnected) {
-				el.style.display = "none";
-				return;
-			}
-			const rect = anchor.getBoundingClientRect();
-			const pos = computeSmartPanelPosition(
-				rect,
-				{ width, height: el.offsetHeight },
-				{ width: window.innerWidth, height: window.innerHeight },
-				6,
-				8,
-			);
-			el.style.left = `${pos.left}px`;
-			el.style.top = `${pos.top}px`;
-		};
-		position();
-		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
-		const observed = new Set<Element>();
-		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
-		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
-		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
-			if (!target || observed.has(target)) continue;
-			observed.add(target);
-			resizeObserver?.observe(target);
-		}
-		window.addEventListener("resize", position);
-		document.addEventListener("scroll", position, true);
-		return () => {
-			resizeObserver?.disconnect();
-			window.removeEventListener("resize", position);
-			document.removeEventListener("scroll", position, true);
-		};
-	}, [anchor]);
-
-	if (!anchor) return null;
-	const initialRect = anchor.getBoundingClientRect();
-	const width = 260;
-	const initialPos = computeSmartPanelPosition(
-		initialRect,
-		{ width, height: 180 },
-		{ width: window.innerWidth, height: window.innerHeight },
-		6,
-		8,
-	);
-
-	return createPortal(
-		<PopoverSurface
-			ref={panelRef}
-			className="inno-smart-panel inno-smart-panel--readonly"
-			style={{
-				left: initialPos.left,
-				top: initialPos.top,
-				width,
-			}}
-			role="tooltip"
-		>
-			<div className="inno-smart-panel-title">
-				{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: binding.word, count: binding.files.length })}
-			</div>
-			<div className="inno-smart-panel-list">
-				{binding.files.map((file) => {
-					const row = (
-						<>
-							<FileTypeIcon kind={file.kind} size={14} />
-							<FileName name={file.path} className="inno-smart-panel-name" title={file.path} />
-							<span className="inno-smart-src-tag">
-								{file.source === "workspace" ? t("chat.smartInput.sourceWorkspace", "工作区") : t("chat.smartInput.sourceUpload", "本地")}
-							</span>
-						</>
-					);
-					return onOpenFile
-						? <button key={file.path} type="button" className="inno-smart-panel-row w-full text-left" onClick={() => onOpenFile(file)}>{row}</button>
-						: <div key={file.path} className="inno-smart-panel-row">{row}</div>;
-				})}
-			</div>
-			<div className="inno-smart-panel-caption">
-				{t("chat.smartInput.kindLabel", "类型")}: {t(KIND_LABEL_KEYS[binding.files[0]?.kind ?? "file"])}
-				{" · "}
-				{t("chat.smartInput.sentReadonly", "已随消息发送 · 只读")}
-			</div>
-		</PopoverSurface>,
-		document.body,
-	);
-}
-
-/**
- * Renders a sent user message with inline binding bubbles: the recorded word
- * occurrence is replaced by a word pill, loose attachments render as a chip
- * row, and bound files remain available from the read-only hover panel.
- */
-function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }: {
-	content: string;
-	attachments: NonNullable<ChatMessage["attachments"]>;
-	resolveUrl?: AttachmentUrlResolver;
-	onOpenFile?: AttachmentOpenHandler;
-}) {
-	const { segments, unplaced } = useMemo(
-		() => splitContentByBindings(content, attachments.bindings),
-		[content, attachments.bindings],
-	);
-	const [hovered, setHovered] = useState<{ binding: AttachmentBinding; anchor: HTMLElement } | null>(null);
-	const openTimer = useRef<number | null>(null);
-	const closeTimer = useRef<number | null>(null);
-
-	useEffect(() => () => {
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-	}, []);
-
-	const showBinding = (binding: AttachmentBinding, event: React.MouseEvent) => {
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-		const anchor = event.currentTarget as HTMLElement;
-		if (hovered?.binding === binding) return;
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		openTimer.current = window.setTimeout(() => setHovered({ binding, anchor }), 300);
-	};
-	const scheduleHide = () => {
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-		closeTimer.current = window.setTimeout(() => setHovered(null), 260);
-	};
-
-	const renderBinding = (binding: AttachmentBinding) => (
-		<span
-			key={`${binding.word}-${binding.wordIndex}`}
-			className="inno-smart-ref-inline"
-			onMouseEnter={(event) => showBinding(binding, event)}
-			onMouseLeave={scheduleHide}
-		>
-			<span className="inno-smart-ref-word inno-smart-file-ref-bubble">
-					<FileTypeIcon kind={binding.files[0]?.kind ?? "file"} size={13} />
-				{binding.word}
-			</span>
-		</span>
-	);
-
-	const looseRow = attachments.loose.length > 0 ? (
-		<div className="mt-1.5 flex flex-wrap gap-1.5">
-			{attachments.loose.map((file) => <AttachmentFileChip key={file.path} file={file} resolveUrl={resolveUrl} onOpenFile={onOpenFile} />)}
-		</div>
-	) : null;
-
-	const trailingBindings = unplaced.length > 0 ? (
-		<div className="mt-1.5 flex flex-wrap gap-1.5">
-			{unplaced.map(renderBinding)}
-		</div>
-	) : null;
-
-	return (
-		<>
-			{segments.map((segment, index) =>
-				segment.kind === "text"
-					? <Fragment key={index}>{segment.text}</Fragment>
-					: renderBinding(segment.binding),
-			)}
-			{looseRow}
-			{trailingBindings}
-			{hovered ? (
-				<span onMouseEnter={() => { if (closeTimer.current) window.clearTimeout(closeTimer.current); }} onMouseLeave={scheduleHide}>
-					<SentBindingPanel binding={hovered.binding} anchor={hovered.anchor} onOpenFile={onOpenFile} />
-				</span>
-			) : null}
-		</>
 	);
 }
 
@@ -559,7 +287,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -572,6 +300,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	onOpenAttachment?: AttachmentOpenHandler;
 	/** Open the right-side skill detail panel for a sent skill bubble. */
 	onOpenSkill?: (skillName: string) => void;
+	/** Switch to a referenced historical conversation when its bubble is clicked. */
+	onOpenSession?: (sessionId: string) => void;
 	/** Restore a persisted Web user message and branch from that turn. */
 	onEdit?: (message: ChatMessage) => void;
 	/** Show the retry action in this message's action row. */
@@ -673,16 +403,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	if (message.role === "user") {
 		const restoredQuestion = readRestoredQuestionPrompt(message.content);
 		if (restoredQuestion) return <AnsweredQuestionCard questionnaire={restoredQuestion.questionnaire} restored createdAt={restoredQuestion.createdAt} collapsible />;
-		const skillMessage = skillMessageFromContent(message.content);
-		const agentCommandMessage = skillMessage
-			? { command: `skill:${skillMessage.skillName}`, args: skillMessage.args }
-			: parseAgentCommandMessage(message.content);
-		const hasAttachments = Boolean(message.attachments && (message.attachments.bindings.length > 0 || message.attachments.loose.length > 0));
-		const fullUserContent = message.content.trim();
-		const collapseContent = (collapseUserToFirstLine || message.channel === "scheduler") && !skillMessage && !agentCommandMessage && !hasAttachments;
-		const displayContent = collapseContent
-			? (fullUserContent.split("\n", 1)[0] ?? fullUserContent)
-			: fullUserContent;
+		const hasAttachments = hasAnyAttachments(message.attachments);
+		const collapseContent = collapseUserToFirstLine || message.channel === "scheduler";
 		const canEdit = Boolean(
 			onEdit
 			&& message.entryId
@@ -716,18 +438,15 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							</div>
 						) : null}
 						{lightboxSrc ? <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} /> : null}
-						{message.attachments && (message.attachments.bindings.length > 0 || message.attachments.loose.length > 0) ? (
-							<UserAttachmentContent
-								content={message.content.trim()}
-								attachments={message.attachments}
-								resolveUrl={resolveAttachmentUrl}
-								onOpenFile={onOpenAttachment}
-							/>
-						) : agentCommandMessage ? (
-							<AgentCommandMessageContent {...agentCommandMessage} onOpenSkill={onOpenSkill} />
-						) : (
-							<span title={displayContent !== fullUserContent ? message.content : undefined}>{displayContent}</span>
-						)}
+						<UserMessageContent
+							content={message.content}
+							attachments={message.attachments}
+							resolveUrl={resolveAttachmentUrl}
+							onOpenFile={onOpenAttachment}
+							onOpenSkill={onOpenSkill}
+							onOpenSession={onOpenSession}
+							collapseToFirstLine={collapseContent}
+						/>
 					</div>
 					<div className="inno-message-actions">
 						{messageTime ? (
@@ -899,7 +618,10 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							answeredQuestionnaires={answeredQuestionnaires}
 							pendingQuestion={pendingQuestion}
 							trailingCard={trailingCard}
+							resolveAttachmentUrl={resolveAttachmentUrl}
+							onOpenAttachment={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
+							onOpenSession={onOpenSession}
 						/>
 					</div>
 				) : (

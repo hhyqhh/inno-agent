@@ -70,7 +70,7 @@ export interface AgentExecutor {
 		cwdOverride?: string,
 	): Promise<string>;
 	abortPromptForTurnToken(token: string): Promise<boolean>;
-	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[]): Promise<boolean>;
+	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean>;
 	abortJobPromptInSession(sessionPath: string): Promise<boolean>;
 	branchSessionBeforeUserMessage(
 		sessionPath: string,
@@ -155,8 +155,8 @@ export class InProcessAgentExecutor implements AgentExecutor {
 		return abortPromptForTurnToken(token);
 	}
 
-	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[]): Promise<boolean> {
-		return steerPromptForTurnToken(token, prompt, images);
+	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean> {
+		return steerPromptForTurnToken(token, prompt, images, attachmentContext);
 	}
 
 	abortJobPromptInSession(sessionPath: string): Promise<boolean> {

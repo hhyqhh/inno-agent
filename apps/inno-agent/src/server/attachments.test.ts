@@ -259,4 +259,49 @@ describe("attachments sidecar store", () => {
 		const kept = mergeSessionAttachments(dataDir, "s2", [{ role: "user", content: "p", timestamp: 2 }]);
 		expect(kept[0].attachments).toEqual(attachments);
 	});
+
+	it("matches attachments after PI SDK expands a leading /skill:<name> prompt on reload", () => {
+		const skillWithAttachments: ChatAttachments = {
+			bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "report.pdf", kind: "pdf", source: "workspace" }] }],
+			loose: [],
+			sessionRefs: [{ sessionId: "sess-1.jsonl", name: "架构评审", word: "参考对话「架构评审」", wordIndex: 0 }],
+		};
+		recordSessionAttachments(dataDir, "s-skill", {
+			promptContent: "/skill:ppt 分析这份 pdf 和 参考对话「架构评审」",
+			attachments: skillWithAttachments,
+			timestamp: 10,
+		});
+
+		const merged = mergeSessionAttachments(dataDir, "s-skill", [{
+			role: "user",
+			content: '<skill name="ppt" location="/tmp/ppt/SKILL.md">\n# PPT body\n</skill>\n\n分析这份 pdf 和 参考对话「架构评审」',
+			timestamp: 10,
+		}]);
+
+		expect(merged[0].attachments).toEqual(skillWithAttachments);
+	});
+
+	it("parses, validates, and formats sessionRefs alongside file attachments", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			sessionRefs: [
+				{ sessionId: "2026-07-12_abc.jsonl", name: "Python print常见误区练习", word: "参考对话「Python print常见误区练习」", wordIndex: 0 },
+				{ sessionId: "../evil.jsonl", name: "Bad", word: "Bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			sessionRefs: [
+				{ sessionId: "2026-07-12_abc.jsonl", name: "Python print常见误区练习", word: "参考对话「Python print常见误区练习」", wordIndex: 0 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.sessionRefs).toEqual(parsed!.sessionRefs);
+		const context = buildAttachmentContext(validated);
+		expect(context).toContain("Python print常见误区练习");
+		expect(context).toContain("2026-07-12_abc.jsonl");
+	});
 });

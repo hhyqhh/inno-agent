@@ -1,8 +1,15 @@
-import type { AttachmentBinding, AttachmentRef } from "../../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, SessionReference } from "../../../types/chat.js";
 import type { SmartInputRule } from "../../../types/settings.js";
 import { getOversizedFiles } from "../../../utils/upload-limits.js";
+import { findAgentCommandRanges } from "../../../utils/user-message-segments.js";
 import { kindFromName, nameMatchesRule } from "./kinds.js";
-import { buildOutgoing as buildOutgoingPure, type OutgoingFile } from "./rules.js";
+import {
+	agentRule,
+	buildOutgoing as buildOutgoingPure,
+	normalizeAgentCommand,
+	sessionRule,
+	type OutgoingSlot,
+} from "./rules.js";
 import type { EngineAttachmentItem, Slot } from "./types.js";
 
 export interface SlotBindingsHost {
@@ -139,8 +146,16 @@ export class SlotBindingsController {
 		this.host.sync();
 	}
 
-	restoreBindings(bindings: AttachmentBinding[]): AttachmentRef[] {
-		if (bindings.length === 0) return [];
+	restoreBindings(
+		bindings: AttachmentBinding[],
+		options?: {
+			sessionRefs?: SessionReference[];
+			restoreAgentCommands?: boolean;
+		},
+	): AttachmentRef[] {
+		const sessionRefs = options?.sessionRefs ?? [];
+		const restoreAgentCommands = options?.restoreAgentCommands === true;
+		if (bindings.length === 0 && sessionRefs.length === 0 && !restoreAgentCommands) return [];
 		const currentSlots = this.host.getSlots();
 		if (currentSlots.length > 0) {
 			this.host.restoreAllTokens();
@@ -163,7 +178,12 @@ export class SlotBindingsController {
 			return -1;
 		};
 
-		const placements: Array<{ start: number; end: number; binding: AttachmentBinding }> = [];
+		type Placement =
+			| { start: number; end: number; priority: 0; kind: "binding"; binding: AttachmentBinding }
+			| { start: number; end: number; priority: 0; kind: "session"; sessionRef: SessionReference }
+			| { start: number; end: number; priority: 1; kind: "agent"; command: string };
+
+		const placements: Placement[] = [];
 		const unplaced: AttachmentRef[] = [];
 		for (const binding of bindings) {
 			const start = findOccurrence(binding.word, binding.wordIndex);
@@ -171,9 +191,20 @@ export class SlotBindingsController {
 				unplaced.push(...binding.files);
 				continue;
 			}
-			placements.push({ start, end: start + binding.word.length, binding });
+			placements.push({ start, end: start + binding.word.length, priority: 0, kind: "binding", binding });
 		}
-		placements.sort((a, b) => a.start - b.start || a.end - b.end);
+		for (const sessionRef of sessionRefs) {
+			const start = findOccurrence(sessionRef.word, sessionRef.wordIndex);
+			if (start === -1) continue;
+			placements.push({ start, end: start + sessionRef.word.length, priority: 0, kind: "session", sessionRef });
+		}
+		if (restoreAgentCommands) {
+			for (const range of findAgentCommandRanges(value)) {
+				placements.push({ start: range.start, end: range.end, priority: 1, kind: "agent", command: range.command });
+			}
+		}
+		if (placements.length === 0) return unplaced;
+		placements.sort((a, b) => a.start - b.start || a.priority - b.priority || a.end - b.end);
 
 		const rules = this.host.getRules();
 		const ruleFor = (word: string): SmartInputRule => rules.find((rule) => rule.keyword === word) ?? ({
@@ -192,25 +223,47 @@ export class SlotBindingsController {
 		let cursor = 0;
 		for (const placement of placements) {
 			if (placement.start < cursor) {
-				unplaced.push(...placement.binding.files);
+				if (placement.kind === "binding") unplaced.push(...placement.binding.files);
 				continue;
 			}
 			nextValue += value.slice(cursor, placement.start);
-			const slot: Slot = {
-				id: this.host.nextSlotId(),
-				word: placement.binding.word,
-				rule: ruleFor(placement.binding.word),
-				files: [],
-			};
-			for (const file of placement.binding.files) {
-				slot.files.push({
-					uid: this.host.nextFileId(),
-					name: fileName(file.path),
-					path: file.path,
-					source: "workspace",
-					state: "workspace",
-					pct: 100,
-				});
+			let slot: Slot;
+			if (placement.kind === "binding") {
+				slot = {
+					id: this.host.nextSlotId(),
+					word: placement.binding.word,
+					rule: ruleFor(placement.binding.word),
+					files: [],
+				};
+				for (const file of placement.binding.files) {
+					slot.files.push({
+						uid: this.host.nextFileId(),
+						name: fileName(file.path),
+						path: file.path,
+						source: "workspace",
+						state: "workspace",
+						pct: 100,
+					});
+				}
+			} else if (placement.kind === "session") {
+				slot = {
+					id: this.host.nextSlotId(),
+					word: placement.sessionRef.word,
+					rule: sessionRule(placement.sessionRef.sessionId, placement.sessionRef.word),
+					files: [],
+					bubbleType: "session",
+					sessionRef: { id: placement.sessionRef.sessionId, name: placement.sessionRef.name },
+				};
+			} else {
+				const agentCommand = normalizeAgentCommand(placement.command);
+				slot = {
+					id: this.host.nextSlotId(),
+					word: `/${agentCommand}`,
+					rule: agentRule(agentCommand),
+					files: [],
+					bubbleType: "agent",
+					agentCommand,
+				};
 			}
 			nextSlots.push(slot);
 			nextValue += this.host.buildToken(slot).token;
@@ -226,10 +279,12 @@ export class SlotBindingsController {
 	}
 
 	buildOutgoing() {
-		const map = new Map<number, { word: string; files: OutgoingFile[] }>();
+		const map = new Map<number, OutgoingSlot>();
 		for (const slot of this.host.getSlots()) {
 			map.set(slot.id, {
 				word: slot.word,
+				bubbleType: slot.bubbleType,
+				sessionRef: slot.sessionRef,
 				files: slot.files.map((file) => ({
 					uid: file.uid,
 					name: file.name,

@@ -125,7 +125,9 @@ export async function buildSafeSettings(config: InnoConfig) {
 		const configured = config.providers[model.provider]?.models.find((m) => m.id === model.id);
 		return {
 			id: model.id,
-			name: model.name,
+			// Prefer the configured display name from config.json so renamed models
+			// cannot appear stale in the composer if the runtime registry lags.
+			name: configured?.name || model.name,
 			provider: model.provider,
 			reasoning: model.reasoning,
 			thinkingLevel: configured?.thinkingLevel,

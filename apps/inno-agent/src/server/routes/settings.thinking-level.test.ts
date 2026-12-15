@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
-import { applyChatThinkingLevel, syncConfig } from "../../agent/pi-runner.js";
+import { getAgentExecutor, setAgentExecutor } from "../../agent/executor.js";
+import { applyChatThinkingLevel, refreshConfiguredProviders, syncConfig } from "../../agent/pi-runner.js";
 import { createMemoryConfigStore } from "../config-store.js";
 import { handleSettingsRoutes } from "./settings.js";
 
@@ -157,5 +158,35 @@ describe("thinking level settings route", () => {
 		expect(result.payload.providers["deepseek"]).toBeUndefined();
 		expect(result.payload.defaultProvider).toBe("my-deepseek");
 		expect(config.providers["my-deepseek"]?.apiKey).toBe("secret");
+	});
+
+	it("refreshes the host model registry in worker-pool mode and prefers configured model names", async () => {
+		const originalExecutor = getAgentExecutor();
+		const workerRefresh = vi.fn(async () => {});
+		setAgentExecutor({
+			...originalExecutor,
+			mode: "worker-pool",
+			refreshConfiguredProviders: workerRefresh,
+		});
+		try {
+			piRunner.getSessionIfInitialized.mockReturnValue({ model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "high" } as any);
+			piRunner.getAvailableModels.mockReturnValue([
+				{ id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", provider: "deepseek", reasoning: true, input: ["text"], contextWindow: 1048576, maxTokens: 131072 },
+			] as any);
+			const result = await request("PUT", "/api/settings/providers", {
+				providerId: "deepseek",
+				baseUrl: "https://api.deepseek.com/v1",
+				apiKey: "",
+				api: "openai-completions",
+				preserveApiKey: true,
+				models: [{ ...deepseek.models[0], name: "DeepSeek V4.1 Flash 1214" }],
+			});
+			expect(result.status).toBe(200);
+			expect(refreshConfiguredProviders).toHaveBeenCalledOnce();
+			expect(workerRefresh).toHaveBeenCalledOnce();
+			expect(result.payload.availableModels[0]?.name).toBe("DeepSeek V4.1 Flash 1214");
+		} finally {
+			setAgentExecutor(originalExecutor);
+		}
 	});
 });

@@ -5,6 +5,7 @@ import { getAgentExecutor } from "../../agent/executor.js";
 import {
 	applyChatThinkingLevel,
 	getSessionIfInitialized,
+	refreshConfiguredProviders,
 	switchModel,
 } from "../../agent/pi-runner.js";
 import {
@@ -32,6 +33,21 @@ import {
 export interface SettingsProvidersDeps {
 	configStore: ConfigStore;
 	buildSafeSettings: (config: InnoConfig) => Promise<unknown>;
+}
+
+async function syncProviderRuntime(updatedConfig: InnoConfig): Promise<void> {
+	const session = getSessionIfInitialized();
+	const executor = getAgentExecutor();
+	// In worker-pool mode, executor.refreshConfiguredProviders() only broadcasts
+	// to child workers. Also refresh the host ModelRegistry when the host session
+	// is initialized so GET /api/settings (availableModels) and switchModel stay
+	// in sync with config.json.
+	if (session && executor.mode === "worker-pool") {
+		await refreshConfiguredProviders(updatedConfig);
+	}
+	if (session || executor.mode === "worker-pool") {
+		await executor.refreshConfiguredProviders(updatedConfig);
+	}
 }
 
 function parseModelConfig(value: unknown): InnoModelConfig {
@@ -196,10 +212,7 @@ export async function handleSettingsProviderRoutes(
 		}
 		applyProviderProxyBypass(updatedConfig);
 		const session = getSessionIfInitialized();
-		const executor = getAgentExecutor();
-		if (session || executor.mode === "worker-pool") {
-			await executor.refreshConfiguredProviders(updatedConfig);
-		}
+		await syncProviderRuntime(updatedConfig);
 		const active = session?.model;
 		const matchedPrev = payload.previousProviderId && active?.provider === payload.previousProviderId;
 		const editingActive = (active?.provider === payload.providerId || matchedPrev) && payload.provider.models.some(m => m.id === active!.id);
@@ -264,10 +277,7 @@ export async function handleSettingsProviderRoutes(
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => deleteModel(current, providerId, modelId));
-			const executor = getAgentExecutor();
-			if (getSessionIfInitialized() || executor.mode === "worker-pool") {
-				await executor.refreshConfiguredProviders(updatedConfig);
-			}
+			await syncProviderRuntime(updatedConfig);
 		} catch (err) {
 			logger.error({ err, providerId, modelId }, "failed to delete model");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -286,10 +296,7 @@ export async function handleSettingsProviderRoutes(
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => deleteProvider(current, providerId));
-			const executor = getAgentExecutor();
-			if (getSessionIfInitialized() || executor.mode === "worker-pool") {
-				await executor.refreshConfiguredProviders(updatedConfig);
-			}
+			await syncProviderRuntime(updatedConfig);
 		} catch (err) {
 			logger.error({ err, providerId }, "failed to delete provider");
 			json(res, 400, { error: err instanceof Error ? err.message : String(err) });

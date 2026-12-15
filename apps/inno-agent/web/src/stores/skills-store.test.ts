@@ -120,6 +120,25 @@ describe("SkillsStore request ownership", () => {
 		expect(store.selectedSkill).toBeNull();
 		expect(store.skillTree).toBeNull();
 	});
+
+	it("clears stale file-tree selection when opening preview and clears preview when entering file tree", async () => {
+		mocks.getSkillTree.mockResolvedValue({ children: [node("SKILL.md")] });
+		const store = new SkillsStoreImpl();
+		store.skills = [skill("docx")];
+		store.selectedSkill = "docx";
+		store.skillTree = [node("SKILL.md")];
+		store.currentFile = file("SKILL.md");
+
+		store.openSkillPreview("docx");
+		expect(store.previewSkill).toBe("docx");
+		expect(store.selectedSkill).toBeNull();
+		expect(store.skillTree).toBeNull();
+		expect(store.currentFile).toBeNull();
+
+		await store.selectSkill("docx");
+		expect(store.selectedSkill).toBe("docx");
+		expect(store.previewSkill).toBeNull();
+	});
 });
 
 describe("SkillsStore AI display copy", () => {

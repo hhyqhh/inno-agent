@@ -175,8 +175,9 @@ export const ChatCenter = memo(function ChatCenter({
 	});
 
 	const openSkillPanel = useCallback((skillName: string) => {
-		void skillsStore.selectSkill(skillName);
-		// Skills graduated from a right-panel tab to a full workbench page.
+		// Land on the Skills Warehouse with the lightweight detail modal open
+		// instead of dropping straight into the file-tree source editor.
+		skillsStore.openSkillPreview(skillName);
 		appStore.setPage("skills");
 	}, []);
 

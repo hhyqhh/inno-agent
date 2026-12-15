@@ -4,12 +4,11 @@ import { FolderCode, MessageSquarePlus, Plus, X } from "lucide-react";
 import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
 import { getSkillContent, getSkillLibraryContent } from "../../api/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
-import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { Button, Dialog, IconButton, Switch } from "../ui/index.js";
 import { WorkingLogo } from "../ui/index.js";
+import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { SkillBadge } from "./SkillGlyph.js";
-import "@earendil-works/pi-web-ui";
 
 export function SkillDetailModal({
 	skill,
@@ -121,7 +120,7 @@ export function SkillDetailModal({
 								<Switch
 									checked={skill.enabled}
 									onChange={onToggleEnabled}
-									aria-label={t("skills.toggleEnable", "启用或禁用技能")}
+									aria-label={t("skills.toggleEnable", "启用或停用技能")}
 								/>
 							</label>
 						) : null}
@@ -175,7 +174,7 @@ export function SkillDetailModal({
 							</div>
 						) : cleanedMarkdown ? (
 							<div className="text-sm [&>*:first-child]:mt-0">
-								<markdown-artifact content={normalizeMarkdownMath(cleanedMarkdown)} />
+								<MarkdownArtifact content={cleanedMarkdown} compact />
 							</div>
 						) : (
 							<div className="py-4 text-xs text-[var(--inno-text-subtle)]">

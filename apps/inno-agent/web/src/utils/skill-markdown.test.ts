@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractSkillScenarios, extractSkillVersion, skillBadgeText, stripSkillFrontmatter } from "./skill-markdown.js";
+import { extractSkillScenarios, extractSkillVersion, resolveSkillRelativePath, skillBadgeText, stripSkillFrontmatter } from "./skill-markdown.js";
+import type { WorkspaceTreeNode } from "../types/workspace.js";
 
 describe("skill-markdown utilities", () => {
 	it("strips YAML frontmatter while keeping Markdown body intact", () => {
@@ -28,5 +29,32 @@ describe("skill-markdown utilities", () => {
 		const en = extractSkillScenarios("docx", "Word Doc", "Edit Word docs", false);
 		expect(en).toHaveLength(3);
 		expect(en[0].prompt).toContain("/docx");
+	});
+
+	it("resolves relative skill doc links and rejects external or escaping paths", () => {
+		const tree: WorkspaceTreeNode[] = [
+			{
+				name: "references",
+				path: "references",
+				type: "directory",
+				children: [
+					{ name: "input-schema.md", path: "references/input-schema.md", type: "file" },
+					{ name: "exam-structure.md", path: "references/exam-structure.md", type: "file" },
+					{ name: "说明文档.md", path: "references/说明文档.md", type: "file" },
+				],
+			},
+			{ name: "SKILL.md", path: "SKILL.md", type: "file" },
+		];
+
+		expect(resolveSkillRelativePath("SKILL.md", "references/input-schema.md", tree)).toBe("references/input-schema.md");
+		expect(resolveSkillRelativePath("SKILL.md", "./references/exam-structure.md#section", tree)).toBe("references/exam-structure.md");
+		expect(resolveSkillRelativePath("references/exam-structure.md", "../SKILL.md", tree)).toBe("SKILL.md");
+		expect(resolveSkillRelativePath("references/exam-structure.md", "../skill.md", tree)).toBe("SKILL.md");
+		expect(resolveSkillRelativePath("SKILL.md", "references/%E8%AF%B4%E6%98%8E%E6%96%87%E6%A1%A3.md", tree)).toBe("references/说明文档.md");
+		expect(resolveSkillRelativePath("SKILL.md", "references/missing.md", tree)).toBeNull();
+		expect(resolveSkillRelativePath("SKILL.md", "../outside.md", tree)).toBeNull();
+		expect(resolveSkillRelativePath("SKILL.md", "https://example.com/a.md", tree)).toBeNull();
+		expect(resolveSkillRelativePath("SKILL.md", "javascript:alert(1)", tree)).toBeNull();
+		expect(resolveSkillRelativePath("SKILL.md", "#heading", tree)).toBeNull();
 	});
 });

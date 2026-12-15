@@ -86,6 +86,43 @@ function createHeadingIds(prefix: string) {
 	};
 }
 
+function isSafeRelativeHref(href: string): boolean {
+	const trimmed = href.trim();
+	if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("\\")) return false;
+	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+	// Reject any URL scheme (http:, https:, javascript:, data:, file:, mailto:, etc.).
+	const head = trimmed.split(/[/?#]/, 1)[0] ?? "";
+	return !head.includes(":");
+}
+
+/**
+ * rehype-harden rejects bare relative paths like `references/input-schema.md`
+ * (appending `[blocked]`) because it only recognizes `/`, `./`, or `../` as
+ * path-relative URLs. Normalize safe relative hrefs before `harden` runs and
+ * keep the original path in `data-inno-relative-href` so EnhancedLink can
+ * either dispatch to a scoped handler (e.g. skill file tree) or render plain text.
+ */
+function preserveRelativeLinks() {
+	return (tree: HastNode) => {
+		const visit = (node: HastNode) => {
+			if (node.tagName === "a" && typeof node.properties?.href === "string") {
+				const rawHref = node.properties.href.trim();
+				if (isSafeRelativeHref(rawHref)) {
+					node.properties = {
+						...node.properties,
+						"data-inno-relative-href": rawHref,
+						href: rawHref.startsWith("/") || rawHref.startsWith("./") || rawHref.startsWith("../")
+							? rawHref
+							: `./${rawHref}`,
+					};
+				}
+			}
+			for (const child of node.children ?? []) visit(child);
+		};
+		visit(tree);
+	};
+}
+
 function createRehypePlugins(headingPrefix: string) {
 	const defaults = defaultRehypePlugins as Partial<Record<string, unknown>>;
 	const sanitize = defaults.sanitize;
@@ -116,7 +153,7 @@ function createRehypePlugins(headingPrefix: string) {
 		},
 	};
 
-	return [defaults.raw, [sanitizePlugin, schema], [hardenPlugin, hardenOptions], createHeadingIds(headingPrefix)] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
+	return [defaults.raw, [sanitizePlugin, schema], preserveRelativeLinks, [hardenPlugin, hardenOptions], createHeadingIds(headingPrefix)] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
 }
 
 const SPECIAL_LANGUAGES = new Set(SPECIAL_CODE_RENDERERS.flatMap((renderer) => Array.isArray(renderer.language) ? renderer.language : [renderer.language]));

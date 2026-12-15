@@ -27,6 +27,7 @@
 @import "./styles/context-usage.css";
 @import "./styles/home.css";
 @import "./styles/office-preview.css";
+@import "./styles/skill-detail.css";
 
 @source "../../../../node_modules/streamdown/dist/*.js";
 @source "../../../../node_modules/@streamdown/code/dist/*.js";

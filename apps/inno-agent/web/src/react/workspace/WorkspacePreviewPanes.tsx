@@ -5,10 +5,10 @@ import { triggerDownload } from "../../api/workspace.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
+import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, IconButton } from "../ui/index.js";
 import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimited } from "./workspace-file-utils.js";
 
@@ -77,10 +77,9 @@ function useStreamingPreviewSnapshot(content: string, enabled: boolean, isMarkdo
 }
 
 const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, showCursor }: { content: string; showCursor: boolean }) {
-	const normalizedContent = useMemo(() => normalizeMarkdownMath(content), [content]);
 	return (
 		<div className="px-4 py-3 text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
-			<markdown-artifact content={normalizedContent} />
+			<MarkdownArtifact content={content} streaming={showCursor} />
 			{showCursor ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
 		</div>
 	);
@@ -224,7 +223,13 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 export const Preview = memo(function Preview({ file, isLoading }: { file: WorkspaceFileDetail; isLoading: boolean }) {
 	const { t } = useTranslation();
 	if (isLoading) return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.loadingFile")}</div>;
-	if (file.kind === "markdown") return <div className="workspace-scroll h-full overflow-y-auto p-5"><markdown-artifact content={normalizeMarkdownMath(file.content ?? "")} /></div>;
+	if (file.kind === "markdown") {
+		return (
+			<div className="workspace-scroll h-full overflow-y-auto px-6 py-5">
+				<MarkdownArtifact content={file.content ?? ""} />
+			</div>
+		);
+	}
 	if (file.kind === "html") return <HtmlPreview file={file} />;
 	if (file.kind === "pdf") {
 		const pdfUrl = file.url ?? "";

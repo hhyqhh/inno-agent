@@ -1,10 +1,21 @@
 import { ExternalLink, ShieldCheck, X } from "lucide-react";
-import { Children, type ComponentProps, type MouseEvent, useMemo, useState } from "react";
+import { Children, createContext, type ComponentProps, type MouseEvent, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ExtraProps } from "streamdown";
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 
-type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps;
+export interface MarkdownRelativeLinkHandler {
+	/** Resolve a relative href to a display/canonical target path, or null if non-navigable. */
+	resolve: (href: string) => string | null;
+	/** Open the resolved target (e.g. switch the active skill file). */
+	onOpen: (resolvedPath: string, rawHref: string) => void;
+}
+
+export const MarkdownRelativeLinkContext = createContext<MarkdownRelativeLinkHandler | null>(null);
+
+type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps & {
+	"data-inno-relative-href"?: string;
+};
 
 function parseWebUrl(href: string | undefined): URL | null {
 	if (!href) return null;
@@ -36,8 +47,17 @@ function scrollToHeading(anchor: HTMLAnchorElement, href: string) {
 	}
 }
 
-export function EnhancedLink({ href, children, className, node: _node, onClick, ...props }: EnhancedLinkProps) {
+export function EnhancedLink({
+	href,
+	children,
+	className,
+	node: _node,
+	onClick,
+	"data-inno-relative-href": relativeHref,
+	...props
+}: EnhancedLinkProps) {
 	const { t } = useTranslation();
+	const relativeLinkHandler = useContext(MarkdownRelativeLinkContext);
 	const [confirming, setConfirming] = useState(false);
 	const url = useMemo(() => parseWebUrl(href), [href]);
 	const childText = Children.toArray(children).join("").trim();
@@ -52,7 +72,33 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 		}}>{children}</a>;
 	}
 
-	if (!url) return <span className={className}>{children}</span>;
+	if (!url) {
+		const rawRelative = typeof relativeHref === "string" && relativeHref ? relativeHref : undefined;
+		if (rawRelative && relativeLinkHandler) {
+			const resolved = relativeLinkHandler.resolve(rawRelative);
+			if (resolved) {
+				const { target: _target, rel: _rel, ...safeProps } = props;
+				return (
+					<Tooltip label={resolved} tier="passive">
+						<a
+							{...safeProps}
+							href={`#${encodeURIComponent(resolved)}`}
+							className={className}
+							onClick={(event) => {
+								onClick?.(event);
+								if (event.defaultPrevented) return;
+								event.preventDefault();
+								relativeLinkHandler.onOpen(resolved, rawRelative);
+							}}
+						>
+							{children}
+						</a>
+					</Tooltip>
+				);
+			}
+		}
+		return <span className={className}>{children}</span>;
+	}
 
 	const openExternal = () => {
 		setConfirming(false);

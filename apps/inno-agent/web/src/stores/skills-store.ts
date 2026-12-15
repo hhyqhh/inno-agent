@@ -20,6 +20,8 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	// Detail / file browsing state
 	selectedSkill: string | null = null;
+	/** Pending skill name to open in the lightweight detail modal (e.g. from chat). */
+	previewSkill: string | null = null;
 	skillTree: WorkspaceTreeNode[] | null = null;
 	isLoadingTree = false;
 	currentFile: WorkspaceFileDetail | null = null;
@@ -131,6 +133,9 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	async remove(name: string) {
 		await deleteSkill(name);
 		this.skills = this.skills.filter((item) => item.name !== name);
+		if (this.previewSkill === name) {
+			this.previewSkill = null;
+		}
 		if (this.selectedSkill === name) {
 			this.treeRequestId++;
 			this.fileRequestId++;
@@ -194,10 +199,33 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	/* --- File browsing --- */
 
+	/** Request the Skills Warehouse to open the lightweight detail modal for a skill. */
+	openSkillPreview(name: string) {
+		if (this.selectedSkill !== null) {
+			this.treeRequestId++;
+			this.fileRequestId++;
+			this.selectedSkill = null;
+			this.skillTree = null;
+			this.currentFile = null;
+			this.isLoadingTree = false;
+			this.isLoadingFile = false;
+			this.isEditing = false;
+		}
+		this.previewSkill = name;
+		this.emit("change", undefined);
+	}
+
+	clearSkillPreview() {
+		if (this.previewSkill === null) return;
+		this.previewSkill = null;
+		this.emit("change", undefined);
+	}
+
 	async selectSkill(name: string) {
 		const requestId = ++this.treeRequestId;
 		this.fileRequestId++;
 		this.selectedSkill = name;
+		this.previewSkill = null;
 		this.currentFile = null;
 		this.isLoadingFile = false;
 		this.isEditing = false;

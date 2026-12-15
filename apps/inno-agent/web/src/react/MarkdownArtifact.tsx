@@ -9,6 +9,7 @@ import {
 import { settingsStore } from "../stores/settings-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
+import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +23,8 @@ export interface MarkdownArtifactProps {
 	compact?: boolean;
 	/** Use native code elements for fences in compact trace details. */
 	plainCode?: boolean;
+	/** Optional handler for relative Markdown links (e.g. navigating between skill docs). */
+	relativeLinks?: MarkdownRelativeLinkHandler;
 	className?: string;
 }
 
@@ -198,7 +201,7 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 }
 
-export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, className }: MarkdownArtifactProps) {
+export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, relativeLinks, className }: MarkdownArtifactProps) {
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
 	const skipStreamingWholeDocTransforms = streaming && content.length > MAX_STREAMING_TRANSFORM_LENGTH;
 	const unwrappedContent = useMemo(
@@ -247,7 +250,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({ content, stream
 		hasMermaid ? (mermaidRuntime ? "mermaid-ready" : mermaidRuntimeFailed ? "mermaid-failed" : "mermaid-loading") : "plain",
 	].join("\u0000");
 
-	return (
+	const body = (
 		<MarkdownErrorBoundary key={resetKey} content={normalizedContent} className={className}>
 			{hasMermaid ? (
 				// Reserve the diagram height only in full mode; compact surfaces
@@ -266,4 +269,10 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({ content, stream
 			)}
 		</MarkdownErrorBoundary>
 	);
+
+	return relativeLinks ? (
+		<MarkdownRelativeLinkContext.Provider value={relativeLinks}>
+			{body}
+		</MarkdownRelativeLinkContext.Provider>
+	) : body;
 });

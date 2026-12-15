@@ -1,3 +1,5 @@
+import type { WorkspaceTreeNode } from "../types/workspace.js";
+
 export interface SkillScenarioOption {
 	title: string;
 	desc: string;
@@ -88,4 +90,65 @@ export function extractSkillScenarios(
 			prompt: `Use skill /${skillName} to review and improve the content I will share next.`,
 		},
 	];
+}
+
+function collectSkillFilePaths(nodes: WorkspaceTreeNode[], acc: string[]) {
+	for (const node of nodes) {
+		if (node.type === "file") acc.push(node.path);
+		if (node.children?.length) collectSkillFilePaths(node.children, acc);
+	}
+}
+
+/**
+ * Resolve a relative Markdown link (e.g. `references/input-schema.md` or
+ * `../SKILL.md`) against the current file path inside a skill's file tree.
+ * Returns the canonical tree path if the target exists inside the skill, or
+ * `null` for external/malformed/out-of-tree links.
+ */
+export function resolveSkillRelativePath(
+	currentFilePath: string,
+	href: string,
+	tree: WorkspaceTreeNode[] | null | undefined,
+): string | null {
+	if (!tree?.length) return null;
+	const trimmed = href.trim();
+	if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("\\")) return null;
+	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+	const pathWithoutFragment = trimmed.split(/[?#]/, 1)[0] ?? "";
+	if (!pathWithoutFragment) return null;
+	const firstSegment = pathWithoutFragment.split("/", 1)[0] ?? "";
+	if (firstSegment.includes(":")) return null;
+
+	let decoded = pathWithoutFragment;
+	try {
+		decoded = decodeURIComponent(pathWithoutFragment);
+	} catch {
+		// Keep raw path when percent-encoding is malformed.
+	}
+
+	const normalizedCurrent = currentFilePath.replace(/\\/g, "/").replace(/^\/+/, "");
+	const baseSegments = decoded.startsWith("/")
+		? []
+		: normalizedCurrent.split("/").slice(0, -1).filter(Boolean);
+	const resolvedSegments = [...baseSegments];
+
+	for (const rawSeg of decoded.replace(/\\/g, "/").split("/")) {
+		if (!rawSeg || rawSeg === ".") continue;
+		if (rawSeg === "..") {
+			if (resolvedSegments.length === 0) return null;
+			resolvedSegments.pop();
+			continue;
+		}
+		resolvedSegments.push(rawSeg);
+	}
+
+	if (resolvedSegments.length === 0) return null;
+	const candidate = resolvedSegments.join("/");
+
+	const allPaths: string[] = [];
+	collectSkillFilePaths(tree, allPaths);
+	const exact = allPaths.find((filePath) => filePath === candidate);
+	if (exact) return exact;
+	const lowerCandidate = candidate.toLowerCase();
+	return allPaths.find((filePath) => filePath.toLowerCase() === lowerCandidate) ?? null;
 }

@@ -370,7 +370,7 @@ export async function handleWorkspacesRoutes(
 		}
 		const params = new URL(url, "http://localhost").searchParams;
 		const removeFiles = params.get("removeFiles") === "1" || params.get("removeFiles") === "true";
-		const ok = workspaceRegistry.deleteWorkspace(id, { removeFiles });
+		const ok = await workspaceRegistry.deleteWorkspaceAsync(id, { removeFiles });
 		if (!ok) { json(res, 404, { error: "Workspace not found" }); return true; }
 		json(res, 200, { id, deleted: true, removedFiles: removeFiles });
 		return true;

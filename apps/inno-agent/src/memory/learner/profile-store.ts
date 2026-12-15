@@ -2,6 +2,8 @@ import { join } from "node:path";
 import {
 	appendJsonl,
 	appendJsonlAsync,
+	getFileRevision,
+	getFileRevisionAsync,
 	readJson,
 	readJsonAsync,
 	readJsonl,
@@ -73,17 +75,41 @@ export async function updateProfileLockedAsync(
 	return changed ? finalProfile : await loadProfileAsync(dataDir);
 }
 
+const dedupeKeyCache = new Map<string, { revision: string; keys: Set<string> }>();
+
+function setDedupeCache(eventsPath: string, revision: string, keys: Set<string>): void {
+	if (dedupeKeyCache.size >= 16 && !dedupeKeyCache.has(eventsPath)) {
+		const oldest = dedupeKeyCache.keys().next().value;
+		if (oldest !== undefined) dedupeKeyCache.delete(oldest);
+	}
+	dedupeKeyCache.set(eventsPath, { revision, keys });
+}
+
 /**
  * Record a learning event by appending to events.jsonl. The log is rotated at
  * EVENTS_MAX_BYTES; `loadEvents` (and therefore `rebuildProfileFromEvents`)
  * only replays the current segment — older segments stay on disk as archives.
  */
 export function recordEvent(dataDir: string, event: LearningEvent): boolean {
+	const eventsPath = join(dataDir, EVENTS_FILE);
 	if (event.dedupe_key) {
-		const existing = readJsonl<LearningEvent>(join(dataDir, EVENTS_FILE));
-		if (existing.some((item) => item.dedupe_key === event.dedupe_key)) return false;
+		const rev = getFileRevision(eventsPath);
+		let cached = dedupeKeyCache.get(eventsPath);
+		if (!cached || cached.revision !== rev) {
+			const keys = new Set<string>();
+			for (const item of readJsonl<LearningEvent>(eventsPath)) {
+				if (item.dedupe_key) keys.add(item.dedupe_key);
+			}
+			cached = { revision: rev, keys };
+			setDedupeCache(eventsPath, rev, keys);
+		}
+		if (cached.keys.has(event.dedupe_key)) return false;
+		appendJsonl(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
+		cached.keys.add(event.dedupe_key);
+		cached.revision = getFileRevision(eventsPath);
+		return true;
 	}
-	appendJsonl(join(dataDir, EVENTS_FILE), event, { maxBytes: EVENTS_MAX_BYTES });
+	appendJsonl(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
 	return true;
 }
 
@@ -92,8 +118,21 @@ export async function recordEventAsync(dataDir: string, event: LearningEvent): P
 	const eventsPath = join(dataDir, EVENTS_FILE);
 	return withFileLockAsync(eventsPath, async () => {
 		if (event.dedupe_key) {
-			const existing = await readJsonlAsync<LearningEvent>(eventsPath);
-			if (existing.some((item) => item.dedupe_key === event.dedupe_key)) return false;
+			const rev = await getFileRevisionAsync(eventsPath);
+			let cached = dedupeKeyCache.get(eventsPath);
+			if (!cached || cached.revision !== rev) {
+				const keys = new Set<string>();
+				for (const item of await readJsonlAsync<LearningEvent>(eventsPath)) {
+					if (item.dedupe_key) keys.add(item.dedupe_key);
+				}
+				cached = { revision: rev, keys };
+				setDedupeCache(eventsPath, rev, keys);
+			}
+			if (cached.keys.has(event.dedupe_key)) return false;
+			await appendJsonlAsync(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
+			cached.keys.add(event.dedupe_key);
+			cached.revision = await getFileRevisionAsync(eventsPath);
+			return true;
 		}
 		await appendJsonlAsync(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
 		return true;

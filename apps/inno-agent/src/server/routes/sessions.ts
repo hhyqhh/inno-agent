@@ -430,11 +430,14 @@ export async function handleSessionsRoutes(
 	// --- Sessions API ---
 	if (method === "GET" && url === "/api/sessions") {
 		const sessionDir = join(dataDir, "sessions");
-		const [channelMetadata, topicMetadata, questionMetadata, archiveMetadata] = await Promise.all([
+		const [channelMetadata, topicMetadata, questionMetadata, archiveMetadata, sessionWorkspaceMap] = await Promise.all([
 			resolveChannelMetadata(),
 			resolveTopicMetadata(),
 			readSessionQuestionMetadata(),
 			resolveArchiveMetadata(),
+			typeof workspaceRegistry.getSessionMapSnapshotAsync === "function"
+				? workspaceRegistry.getSessionMapSnapshotAsync()
+				: Promise.resolve(null),
 		]);
 		const currentSessionId = getCurrentSessionId();
 		const now = Date.now();
@@ -454,7 +457,11 @@ export async function handleSessionsRoutes(
 		});
 		const sessions = rawSummaries
 			.filter((summary): summary is SessionSummary => Boolean(summary))
-			.map((summary) => withRecordedChannels(summary, channelMetadata, boundWorkspaceIdFor(workspaceRegistry, summary.id)))
+			.map((summary) => withRecordedChannels(
+				summary,
+				channelMetadata,
+				sessionWorkspaceMap ? sessionWorkspaceMap[summary.id] : boundWorkspaceIdFor(workspaceRegistry, summary.id),
+			))
 			.map((summary) => bindCliSessionWorkspace(workspaceRegistry, summary))
 			.map((summary) => withRecordedTopic(summary, topicMetadata))
 			.map((summary) => {

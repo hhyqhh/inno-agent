@@ -81,9 +81,18 @@ export async function readWorkspaceTree(
 	depth = 0,
 	seen: ReadonlySet<string> = new Set(),
 	resolvedRoot?: string,
+	resolvedDir?: string,
 ): Promise<WorkspaceTreeNode[]> {
 	if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
-	const realRoot = resolvedRoot ?? canonicalTreeRoot(rootDir);
+	let realRoot = resolvedRoot;
+	if (!realRoot) {
+		try {
+			realRoot = await realpath(rootDir);
+		} catch {
+			realRoot = canonicalTreeRoot(rootDir);
+		}
+	}
+	const dirReal = resolvedDir ?? (dir === rootDir ? realRoot : await realpath(dir).catch(() => dir));
 	let entries: Dirent<string>[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
@@ -111,15 +120,21 @@ export async function readWorkspaceTree(
 			updatedAt: entryStat.mtime.toISOString(),
 		};
 		if (isDir) {
+			// Non-symlink subdirectories under an already-canonicalized parent
+			// cannot escape realRoot, avoiding an extra realpath() syscall per dir.
 			let real: string;
-			try {
-				real = await realpath(fullPath);
-			} catch {
-				real = fullPath;
+			if (entry.isSymbolicLink()) {
+				try {
+					real = await realpath(fullPath);
+				} catch {
+					real = fullPath;
+				}
+			} else {
+				real = join(dirReal, entry.name);
 			}
 			const withinRoot = isWithin(realRoot, real);
 			node.children = withinRoot && !seen.has(real)
-				? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]), realRoot)
+				? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]), realRoot, real)
 				: [];
 		}
 		return node;

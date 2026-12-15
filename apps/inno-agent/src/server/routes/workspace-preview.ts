@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { basename } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { logger } from "../../logger.js";
 import { convertPptxToSvg, MAX_PPTX_BYTES } from "../../office/pptx-svg.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
@@ -15,7 +16,7 @@ import {
 	rawFileHeaders,
 	workspaceFileKind,
 } from "../../utils/file-helpers.js";
-import { readContainedFileAsync } from "../../utils/path-safety.js";
+import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
 import { readWorkspaceTree, workspaceRelativePath, zipDirectory } from "../../workspace/workspace-fs.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json } from "../http-helpers.js";
@@ -129,24 +130,73 @@ export async function handleWorkspacePreviewRoutes(
 		const wantsDownload = params.get("download") === "1";
 		const wsId = workspaceIdFromQuery(url);
 		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		const filePath = await safeWorkspacePath(wsId, requestedPath);
-		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
-		if (!root || !filePath || !fileStat || !fileStat.isFile()) {
+		if (!root) {
 			json(res, 404, { error: "Workspace file not found" });
 			return true;
 		}
-		const content = method === "GET"
-			? await readContainedFileAsync(root, normalizeWorkspaceRelativePath(requestedPath))
-			: undefined;
-		const headers = rawFileHeaders(
-			filePath,
-			contentTypeForWorkspaceFile(filePath),
-			content ? content.length : fileStat.size,
-			{ wantsDownload, cacheControl: "no-store" },
-		);
-		res.writeHead(200, headers);
-		res.end(content);
-		return true;
+		let opened: Awaited<ReturnType<typeof openContainedFileAsync>>;
+		try {
+			opened = await openContainedFileAsync(root, normalizeWorkspaceRelativePath(requestedPath), "read");
+		} catch {
+			json(res, 404, { error: "Workspace file not found" });
+			return true;
+		}
+		try {
+			const fileStat = await opened.handle.stat();
+			if (!fileStat.isFile()) {
+				json(res, 404, { error: "Workspace file not found" });
+				return true;
+			}
+			const filePath = opened.resolvedPath;
+			const etag = `W/"${fileStat.size}-${Math.floor(fileStat.mtimeMs)}"`;
+			const ifNoneMatch = typeof req.headers?.["if-none-match"] === "string" ? req.headers["if-none-match"].trim() : "";
+			if (!wantsDownload && ifNoneMatch && ifNoneMatch === etag) {
+				res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache" });
+				res.end();
+				return true;
+			}
+			const baseHeaders = rawFileHeaders(
+				filePath,
+				contentTypeForWorkspaceFile(filePath),
+				fileStat.size,
+				{ wantsDownload, cacheControl: wantsDownload ? "no-store" : "no-cache" },
+			);
+			const headers: Record<string, string | number> = {
+				...baseHeaders,
+				ETag: etag,
+				"Accept-Ranges": "bytes",
+			};
+			const rangeHeader = typeof req.headers?.range === "string" ? req.headers.range.trim() : "";
+			if (rangeHeader && fileStat.size > 0) {
+				const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+				if (match) {
+					const start = match[1] ? Number.parseInt(match[1], 10) : Math.max(0, fileStat.size - Number.parseInt(match[2] || "0", 10));
+					const end = match[1]
+						? (match[2] ? Math.min(fileStat.size - 1, Number.parseInt(match[2], 10)) : fileStat.size - 1)
+						: fileStat.size - 1;
+					if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < fileStat.size) {
+						headers["Content-Length"] = end - start + 1;
+						headers["Content-Range"] = `bytes ${start}-${end}/${fileStat.size}`;
+						res.writeHead(206, headers);
+						if (method === "HEAD") {
+							res.end();
+							return true;
+						}
+						await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res).catch(() => {});
+						return true;
+					}
+				}
+			}
+			res.writeHead(200, headers);
+			if (method === "HEAD") {
+				res.end();
+				return true;
+			}
+			await pipeline(opened.handle.createReadStream({ start: 0, autoClose: false }), res).catch(() => {});
+			return true;
+		} finally {
+			await opened.handle.close().catch(() => {});
+		}
 	}
 
 	// Download a directory as a zip archive.

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { rm as rmAsync } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { randomUUID } from "node:crypto";
@@ -606,6 +607,44 @@ export class WorkspaceRegistry {
 		return true;
 	}
 
+	/** Non-blocking workspace deletion for HTTP routes (avoids blocking the event loop with rmSync). */
+	async deleteWorkspaceAsync(id: string, options: { removeFiles?: boolean } = {}): Promise<boolean> {
+		if (id === TEMP_WORKSPACE_ID) return false;
+		const reg = await this.loadRegistryAsync();
+		const index = reg.workspaces.findIndex((w) => w.id === id);
+		if (index < 0) return false;
+		const ws = reg.workspaces[index];
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces
+				.filter((w) => w.id !== id)
+				.map((other) => (
+					other.linkedWorkspaceIds?.includes(id)
+						? { ...other, linkedWorkspaceIds: other.linkedWorkspaceIds.filter((linkedId) => linkedId !== id) }
+						: other
+				)),
+		}));
+
+		const map = await this.loadSessionMapAsync();
+		if (Object.values(map).includes(id)) {
+			this.mutateSessionMap((disk) => {
+				const next = { ...disk };
+				for (const sessionId of Object.keys(next)) {
+					if (next[sessionId] === id) delete next[sessionId];
+				}
+				return next;
+			});
+		}
+
+		if (options.removeFiles && ws.relPath) {
+			const absDir = await resolveContainedPathAsync(this.workspaceDir, ws.relPath);
+			if (absDir) {
+				await rmAsync(absDir, { recursive: true, force: true });
+			}
+		}
+		return true;
+	}
+
 	/** Touch updatedAt for ordering. */
 	touchWorkspace(id: string): void {
 		const reg = this.loadRegistry();
@@ -618,6 +657,11 @@ export class WorkspaceRegistry {
 	}
 
 	// ---- Session ↔ Workspace mapping ----
+
+	/** Snapshot the session -> workspace map once asynchronously for batch HTTP list routes. */
+	async getSessionMapSnapshotAsync(): Promise<Record<string, string>> {
+		return this.loadSessionMapAsync();
+	}
 
 	getSessionWorkspaceId(sessionId: string): string {
 		const map = this.loadSessionMap();

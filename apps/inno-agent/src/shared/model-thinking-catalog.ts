@@ -206,8 +206,8 @@ const RULES: readonly CatalogRule[] = [
 	{ vendor: "anthropic", wire: "reasoning-effort", match: /^claude-haiku-4-5/, spec: spec(["off", "low", "medium", "high"]) },
 
 	// ---- OpenAI: reasoning_effort (Chat Completions) / reasoning.effort (Responses) ----
-	// GPT-6.2 and the Astra / Sol models reject "none".
-	{ vendor: "openai", wire: "reasoning-effort", match: /^gpt-6(\.2-(astra|sol)|-astra|\.1-sol)$/, spec: spec(["low", "medium", "high", "xhigh", "max"]) },
+	// GPT-6.3 / 6.2 and the Astra / Sol models reject "none".
+	{ vendor: "openai", wire: "reasoning-effort", match: /^gpt-6(\.3-astra|\.2-(astra|sol)|-astra|\.1-sol)$/, spec: spec(["low", "medium", "high", "xhigh", "max"]) },
 	{ vendor: "openai", wire: "reasoning-effort", match: /^gpt-(6(-luna|\.1-terra|-sol)|5\.6(-sol|-terra|-luna)?)$/, spec: spec(["off", "low", "medium", "high", "xhigh", "max"]) },
 	{ vendor: "openai", wire: "reasoning-effort", match: /^gpt-5\.5$/, spec: spec(["off", "low", "medium", "high", "xhigh"]) },
 	{ vendor: "openai", wire: "reasoning-effort", match: /^gpt-5\.(4|2)(-mini)?$/, spec: spec(["off", "low", "medium", "high", "xhigh"]) },

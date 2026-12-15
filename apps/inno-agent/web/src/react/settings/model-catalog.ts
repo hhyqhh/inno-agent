@@ -29,7 +29,7 @@ export interface CatalogModel {
 /** Keyed by provider preset id (see provider-presets.ts), plus the matched-only vendors at the end. */
 export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 	deepseek: [
-		{ id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1214", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
 		{ id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: false, recommended: true },
 	],
 	kimi: [
@@ -181,7 +181,8 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 		{ id: "claude-haiku-4-5", name: "Claude Haiku 4.5", contextWindow: 200000, maxTokens: 64000, reasoning: true, supportsImages: true },
 	],
 	openai: [
-		{ id: "gpt-6.2-astra", name: "GPT-6.2 Astra", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "gpt-6.2-astra", name: "GPT-6.2 Astra", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true },
 		{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true },
 		{ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true },
 		{ id: "gpt-6-luna", name: "GPT-6 Luna", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true },

@@ -94,6 +94,7 @@ describe("model thinking catalog: effective levels per vendor", () => {
 	});
 
 	it.each([
+		["gpt-6.3-astra", "low medium high xhigh max"],
 		["gpt-5.4", "off low medium high xhigh"],
 		["gpt-6.1-sol", "low medium high xhigh max"],
 		["gpt-5.5-pro", "medium high xhigh"],

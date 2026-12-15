@@ -51,6 +51,7 @@ describe("model catalog", () => {
 	});
 
 	it("prefills a matched-only model for a custom endpoint and outside any preset", () => {
+		expect(findCatalogModel("gpt-6.3-astra")).toMatchObject({ name: "GPT-6.3 Astra", contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true, recommended: true });
 		expect(findCatalogModel("gpt-5.5")).toMatchObject({ contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("claude-haiku-4-5")).toMatchObject({ contextWindow: 200000, maxTokens: 64000 });
 		expect(findCatalogModel("GEMINI-4-NEON")).toMatchObject({ contextWindow: 1000000, supportsImages: true });
@@ -66,7 +67,7 @@ describe("model catalog", () => {
 	});
 
 	it("prefers catalog data over regex fallbacks and still falls back for unknown ids", () => {
-		expect(inferModelMetadata("deepseek-flash", "deepseek")).toMatchObject({ contextWindow: 1048576, supportsImages: true, reasoning: true });
+		expect(inferModelMetadata("deepseek-flash", "deepseek")).toMatchObject({ recommendedName: "DeepSeek V4.1 Flash 1214", contextWindow: 1048576, supportsImages: true, reasoning: true });
 		expect(inferModelMetadata("deepseek-chat").contextWindow).toBe(128000);
 		expect(inferModelMetadata("totally-unknown")).toMatchObject({ contextWindow: 128000, maxTokens: 8192 });
 	});

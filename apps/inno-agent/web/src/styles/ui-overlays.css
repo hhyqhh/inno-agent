@@ -843,14 +843,18 @@
 	}
 }
 
+/* Translate + opacity only (no scale): Chromium quantizes text rasterization
+   while a scale() compositor layer is active, causing a visible 1–2px subpixel
+   snap on Markdown prose inside modals when fill-mode: backwards clears the
+   transform at animation end. */
 @keyframes inno-modal-panel-in {
 	from {
 		opacity: 0;
-		transform: translateY(6px) scale(0.97);
+		transform: translateY(6px);
 	}
 	to {
 		opacity: 1;
-		transform: translateY(0) scale(1);
+		transform: translateY(0);
 	}
 }
 

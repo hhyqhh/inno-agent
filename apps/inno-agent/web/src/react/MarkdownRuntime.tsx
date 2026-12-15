@@ -164,6 +164,7 @@ const ENHANCED_CODE_LANGUAGES = Array.from(new Set<string>([
 	...code.getSupportedLanguages(),
 	"",
 	"text",
+	"txt",
 	"plain",
 	"plaintext",
 	])).filter(isEnhancedCodeLanguage);

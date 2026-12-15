@@ -1060,8 +1060,98 @@ describe("AgentTraceTimeline", () => {
 		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
 		expect(container.querySelector('[data-steer-slot="collapsed-top"]')).toBeNull();
 		expect(container.querySelectorAll('[data-flip-id^="steer:"]')).toHaveLength(2);
-		expect(container.querySelector('.inno-trace-process-stage')).not.toBeNull();
+		expect(container.querySelector('[data-flip-stage="stage:0"]')).not.toBeNull();
 		expect(container.querySelector('[data-flip-id^="body:"]')).toBeNull();
 		expect(container.textContent).toContain("已完成文档。");
+	});
+
+	it("splits interleaved prose + steer timelines into per-segment stages without moving prose into stages", () => {
+		const { container } = render(
+			<AgentTraceTimeline
+				showText
+				renderSettledSteers
+				steps={[
+					{ id: "tool:0", kind: "tool", status: "completed", title: "第一步", toolName: "read" },
+					{ id: "prog:1", kind: "progress", status: "completed", title: "中间回复", text: "先给你一份初稿。" },
+					{ id: "steer:2", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: Date.now() },
+					{ id: "tool:3", kind: "tool", status: "completed", title: "第二步", toolName: "write" },
+					{ id: "ans:4", kind: "answer", status: "completed", title: "回复", text: "最终版本已完成。" },
+				]}
+			/>,
+		);
+
+		// Collapsed: two stage wrappers exist (stage:0 at top, empty 0px stage:1 between bodies)
+		// while both prose bodies remain mounted directly in the flow.
+		const stagesCollapsed = container.querySelectorAll('[data-flip-stage]');
+		expect(stagesCollapsed).toHaveLength(2);
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.children).toHaveLength(0);
+		expect(container.textContent).toContain("先给你一份初稿。");
+		expect(container.textContent).toContain("最终版本已完成。");
+		const firstBodyBefore = container.querySelector(".inno-trace-body");
+
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.textContent).toContain("请你继续");
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.textContent).toContain("write");
+		// Prose DOM node is preserved in place (zero unmount/remount on toggle).
+		expect(container.querySelector(".inno-trace-body")).toBe(firstBodyBefore);
+	});
+
+	it("preserves fractional stage heights and accounts for opening collapsibles in WAAPI height keyframes", () => {
+		const animateCalls: Array<{ el: HTMLElement; keyframes: Keyframe[] }> = [];
+		const originalAnimate = HTMLElement.prototype.animate;
+		HTMLElement.prototype.animate = function mockAnimate(keyframes) {
+			animateCalls.push({ el: this, keyframes: Array.isArray(keyframes) ? keyframes : [] });
+			return { cancel: () => undefined } as unknown as Animation;
+		};
+		try {
+			const { container } = render(
+				<AgentTraceTimeline
+					showText
+					renderSettledSteers
+					steps={[
+						{ id: "tool:0", kind: "tool", status: "completed", title: "第一步", toolName: "read" },
+						{ id: "steer:1", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: Date.now() },
+						{ id: "ans:2", kind: "answer", status: "completed", title: "回复", text: "已完成。" },
+					]}
+				/>,
+			);
+			const stage0 = container.querySelector<HTMLElement>('[data-flip-stage="stage:0"]')!;
+			const rectSpy = vi.spyOn(stage0, "getBoundingClientRect");
+			rectSpy
+				.mockReturnValueOnce({
+					top: 0, bottom: 68.25, left: 0, right: 400, width: 400, height: 68.25, x: 0, y: 0, toJSON: () => ({}),
+				})
+				.mockReturnValue({
+					top: 0, bottom: 113.094, left: 0, right: 400, width: 400, height: 113.094, x: 0, y: 0, toJSON: () => ({}),
+				});
+
+			fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+			const heightAnim = animateCalls.find((call) => call.el === stage0 && "height" in (call.keyframes[0] ?? {}));
+			expect(heightAnim?.keyframes).toEqual([{ height: "68.25px" }, { height: "113.094px" }]);
+
+			// Simulate an opening pre-mounted collapsible inside stage:0 whose
+			// rendered height is still 0fr during useLayoutEffect while its inner
+			// flow-root height is 36px.
+			const headerCollapsible = stage0.querySelector<HTMLElement>('.inno-ui-collapsible[data-state="open"]')!;
+			const headerInner = headerCollapsible.firstElementChild as HTMLElement;
+			vi.spyOn(headerCollapsible, "getBoundingClientRect").mockReturnValue({
+				top: 0, bottom: 0, left: 0, right: 400, width: 400, height: 0, x: 0, y: 0, toJSON: () => ({}),
+			});
+			Object.defineProperty(headerInner, "scrollHeight", { configurable: true, value: 36 });
+
+			animateCalls.length = 0;
+			rectSpy
+				.mockReturnValueOnce({
+					top: 0, bottom: 113.094, left: 0, right: 400, width: 400, height: 113.094, x: 0, y: 0, toJSON: () => ({}),
+				})
+				.mockReturnValue({
+					top: 0, bottom: 32.5, left: 0, right: 400, width: 400, height: 32.5, x: 0, y: 0, toJSON: () => ({}),
+				});
+			fireEvent.click(screen.getByRole("button", { name: /^收起工作过程/ }));
+			const collapseHeightAnim = animateCalls.find((call) => call.el === stage0 && "height" in (call.keyframes[0] ?? {}));
+			expect(collapseHeightAnim?.keyframes).toEqual([{ height: "113.094px" }, { height: "68.5px" }]);
+		} finally {
+			HTMLElement.prototype.animate = originalAnimate;
+		}
 	});
 });

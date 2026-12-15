@@ -70,6 +70,14 @@ describe("code block header actions", () => {
 		expect(block?.querySelector('[data-streamdown="code-block-copy-button"]')).not.toBeNull();
 	});
 
+	it("renders txt fences through the synchronous enhanced code block renderer", () => {
+		const content = ["```txt", "step 1: analyze", "step 2: draft", "```"].join("\n");
+		const { container } = render(<MarkdownArtifact content={content} />);
+
+		expect(container.querySelector('[data-inno-code-block]')).not.toBeNull();
+		expect(container.querySelector('[data-streamdown="code-block-header"]')?.textContent).toContain("txt");
+	});
+
 	it("defers syntax highlighting until a streaming code fence closes", async () => {
 		const { code: codeHighlighter } = await import("@streamdown/code");
 		const highlightSpy = vi.spyOn(codeHighlighter, "highlight");

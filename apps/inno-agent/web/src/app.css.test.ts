@@ -283,3 +283,21 @@ describe("hidden desktop sidebar drag-region guard", () => {
 		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\)\s*\{[^}]*-webkit-app-region:\s*no-drag/);
 	});
 });
+
+describe("markdown and modal animation layout-stability guards", () => {
+	it("avoids scale() on modal entry keyframes so Markdown prose never snaps at animation end", async () => {
+		const css = await readAppCss();
+		const modalKeyframes = css.match(/@keyframes\s+inno-modal-panel-in\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		expect(modalKeyframes).toContain("translateY(6px)");
+		expect(modalKeyframes).toContain("translateY(0)");
+		expect(modalKeyframes).not.toContain("scale(");
+	});
+
+	it("disables Streamdown's 200px content-visibility placeholder for all code blocks and preserves RTL block spacing", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*content-visibility:\s*visible\s*!important;[^}]*contain-intrinsic-size:\s*none\s*!important/);
+		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(:last-child\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+	});
+});

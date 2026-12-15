@@ -7,6 +7,24 @@
 	display: none;
 }
 
+/* When RTL auto-direction wraps each streaming block in a display:contents div,
+ * margin on the wrapper itself is ignored by CSS layout. Put the .space-y-4
+ * forwarding rule in @layer utilities at zero specificity so Tailwind utilities
+ * like heading `mb-2` keep winning just as they do in static mode. */
+@layer utilities {
+	:where(.inno-markdown > div[dir]:not(:last-child) > :last-child) {
+		margin-block-end: 1rem;
+	}
+}
+
+.inno-markdown > div[dir]:first-child > :first-child {
+	margin-top: 0;
+}
+
+.inno-markdown > div[dir]:last-child > :last-child {
+	margin-bottom: 0;
+}
+
 .inno-markdown :where(h1, h2, h3, h4, h5, h6) {
 	color: var(--inno-text);
 	font-weight: 650;
@@ -224,12 +242,12 @@
 
 /*
  * Streamdown reserves a 200px intrinsic size while content-visibility is
- * still auto. When a custom code block (especially a streamed Python block)
- * becomes visible, that placeholder is replaced after the first paint and
- * the block briefly changes size. The resulting layout shift makes the code
- * body render again for one frame, so use its real size from the first layout.
+ * still auto. When a code block becomes visible — including bare or
+ * unknown-language fences that fall back to Streamdown's stock renderer
+ * without [data-inno-code-block] — replacing that 200px placeholder after
+ * first paint shifts all prose below it. Use real layout size from frame 0.
  */
-.inno-markdown [data-inno-code-block] [data-streamdown="code-block"] {
+.inno-markdown [data-streamdown="code-block"] {
   content-visibility: visible !important;
   contain-intrinsic-size: none !important;
 }

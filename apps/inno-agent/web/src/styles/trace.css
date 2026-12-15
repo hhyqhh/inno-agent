@@ -85,6 +85,7 @@
 	position: relative;
 	display: flow-root;
 	min-width: 0;
+	contain: style;
 }
 
 :root[data-ui-scale="compact"] .inno-trace-timeline {

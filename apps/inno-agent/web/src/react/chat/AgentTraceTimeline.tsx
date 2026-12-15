@@ -538,7 +538,7 @@ const STEER_FLIP_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 const STEER_EXIT_FADE_MS = 65;
 
 interface SteerFlipSnapshot {
-	height: number;
+	stageHeights: Map<string, number>;
 	positions: Map<string, number>;
 }
 
@@ -664,10 +664,11 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	if (isSending) wasLiveRef.current = true;
 	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : animateSettleOnMount ? "breathing" : "header"));
 	const processListId = useId();
-	const stageRef = useRef<HTMLDivElement | null>(null);
+	const timelineRef = useRef<HTMLDivElement | null>(null);
 	const pendingFlipRef = useRef<SteerFlipSnapshot | null>(null);
 	const activeFlipAnimsRef = useRef<Animation[]>([]);
 	const [exitingProcessGroups, setExitingProcessGroups] = useState<ExitingProcessGroup[]>([]);
+	const hasExitingGroupsRef = useRef(false);
 	const exitCleanupTimerRef = useRef<number | null>(null);
 	const latestProcessGroupsRef = useRef<Array<{ key: string; nodes: ReactNode[] }>>([]);
 	const captureSteerFlipRef = useRef<(willCollapse: boolean) => void>(() => undefined);
@@ -968,32 +969,37 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		return rowNode;
 	};
 
+	// Split steer timelines into independent process stages separated by prose
+	// / questionnaire anchors (`stage:0` at top, `stage:1..n` between bodies).
+	// Each stage animates its own height smoothly while prose stays in normal
+	// document flow with zero translateY (razor sharp, zero remounts).
 	const hasCollapsibleSteers = steerSteps.length > 0 && hasCollapsibleProcess;
-	const firstTextFlowIndex = foldedFlow.findIndex((item) => item.type === "step" && isTextKind(item.step.kind));
-	const canIsolateProcessStage = hasCollapsibleSteers
-		&& (firstTextFlowIndex < 0
-			|| !foldedFlow.slice(firstTextFlowIndex + 1).some((item) => item.type === "run" || !isTextKind(item.step.kind)));
-	const stageFlowNodes: ReactNode[] = [];
+	const headStageNodes: ReactNode[] = [];
 	const renderedFlow: ReactNode[] = [];
 	const currentProcessGroups: Array<{ key: string; nodes: ReactNode[] }> = [];
 	let pendingCollapsibleNodes: ReactNode[] = [];
 	let pendingCollapsibleKey: string | null = null;
-	const targetFlowBucket = (toStage: boolean) => (toStage ? stageFlowNodes : renderedFlow);
-	const flushPendingCollapsible = (toStage = false) => {
+	let activeStageIndex = 0;
+	let activeStageNodes: ReactNode[] = [];
+	let activeStageHasContent = false;
+
+	const flushPendingCollapsible = () => {
 		if (!pendingCollapsibleNodes.length) return;
 		const groupKey = `group:${pendingCollapsibleKey}`;
-		const bucket = targetFlowBucket(toStage);
 		if (hasCollapsibleSteers) {
 			currentProcessGroups.push({ key: groupKey, nodes: pendingCollapsibleNodes });
+			activeStageHasContent = true;
 			if (processExpanded) {
-				bucket.push(
+				const groupNode = (
 					<div key={groupKey} data-flip-process-group={groupKey}>
 						{pendingCollapsibleNodes}
-					</div>,
+					</div>
 				);
+				if (activeStageIndex === 0) headStageNodes.push(groupNode);
+				else activeStageNodes.push(groupNode);
 			}
 		} else {
-			bucket.push(
+			renderedFlow.push(
 				<TraceCollapsible key={`collapsible-${groupKey}`} open={processExpanded}>
 					{pendingCollapsibleNodes}
 				</TraceCollapsible>,
@@ -1002,9 +1008,30 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		pendingCollapsibleNodes = [];
 		pendingCollapsibleKey = null;
 	};
-	const pushCollapsible = (key: string, node: ReactNode, toStage = false) => {
+
+	const closeCurrentStage = () => {
+		flushPendingCollapsible();
+		if (!hasCollapsibleSteers) return;
+		if (activeStageIndex > 0 && activeStageHasContent) {
+			const stageKey = `stage:${activeStageIndex}`;
+			renderedFlow.push(
+				<div key={stageKey} className="inno-trace-process-stage" data-flip-stage={stageKey}>
+					{activeStageNodes.length > 0 ? (
+						<div className="inno-trace-flow" role="list">
+							{activeStageNodes}
+						</div>
+					) : null}
+				</div>,
+			);
+		}
+		activeStageIndex += 1;
+		activeStageNodes = [];
+		activeStageHasContent = false;
+	};
+
+	const pushCollapsible = (key: string, node: ReactNode) => {
 		if (!canCollapseProcess) {
-			targetFlowBucket(toStage).push(node);
+			renderedFlow.push(node);
 			return;
 		}
 		if (pendingCollapsibleKey === null) pendingCollapsibleKey = key;
@@ -1013,7 +1040,6 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 
 	foldedFlow.forEach((item, itemIndex) => {
 		const itemKey = flowItemKeys[itemIndex]!;
-		const inIsolatedStage = canIsolateProcessStage && (firstTextFlowIndex < 0 || itemIndex < firstTextFlowIndex);
 		if (item.type === "run") {
 			const runNode = (
 				<TraceRunRow
@@ -1029,26 +1055,29 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
 				</TraceRunRow>
 			);
-			pushCollapsible(itemKey, runNode, inIsolatedStage);
+			pushCollapsible(itemKey, runNode);
 			return;
 		}
 
 		const { step, index } = item;
 		if (isTextKind(step.kind)) {
-			flushPendingCollapsible(canIsolateProcessStage && itemIndex === firstTextFlowIndex);
-			// Never apply WAAPI translateY to prose bodies: keeping prose in normal
-			// document flow below the process stage avoids compositor-vs-layout blur.
+			closeCurrentStage();
+			// Keep prose bodies directly in the normal flow outside process stages so
+			// Markdown/code/chart fibers stay mounted and razor sharp during toggles.
 			renderedFlow.push(renderStepRow(step, index));
 			return;
 		}
 		if (step.kind === "steer") {
 			if (hasCollapsibleSteers) {
-				flushPendingCollapsible(inIsolatedStage);
+				flushPendingCollapsible();
+				activeStageHasContent = true;
 				if (processExpanded) {
-					targetFlowBucket(inIsolatedStage).push(renderStepRow(step, index));
+					const steerNode = renderStepRow(step, index);
+					if (activeStageIndex === 0) headStageNodes.push(steerNode);
+					else activeStageNodes.push(steerNode);
 				}
 			} else {
-				pushCollapsible(`trace-steer:${index}:${step.id}`, renderStepRow(step, index), inIsolatedStage);
+				pushCollapsible(`trace-steer:${index}:${step.id}`, renderStepRow(step, index));
 			}
 			return;
 		}
@@ -1057,10 +1086,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
 			? questionnaireByToolCallId.get(step.toolCallId)
 			: undefined;
-		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>, inIsolatedStage);
+		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
 		if (pendingQuestionIndex === index) {
-			flushPendingCollapsible(inIsolatedStage);
-			targetFlowBucket(inIsolatedStage).push(
+			closeCurrentStage();
+			renderedFlow.push(
 				<div
 					key={`${rowId}:pending-q`}
 					className="inno-trace-questionnaire inno-trace-questionnaire--pending"
@@ -1070,8 +1099,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			);
 		}
 		if (questionnaire) {
-			flushPendingCollapsible(inIsolatedStage);
-			targetFlowBucket(inIsolatedStage).push(
+			closeCurrentStage();
+			renderedFlow.push(
 				<div
 					key={`${rowId}:q`}
 					className="inno-trace-questionnaire"
@@ -1087,60 +1116,68 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			);
 		}
 	});
-	flushPendingCollapsible(canIsolateProcessStage && firstTextFlowIndex < 0);
+	closeCurrentStage();
 	latestProcessGroupsRef.current = currentProcessGroups;
 
-	// Capture a single pre-commit layout snapshot of the process stage (header +
-	// steer bubbles + process rows; never prose bodies) so the post-commit WAAPI
-	// FLIP glides only the steer bubbles and header while prose stays razor sharp.
+	// Capture a single read-only pre-commit layout snapshot across all stages,
+	// header, and steer bubbles before expanding/collapsing.
 	captureSteerFlipRef.current = (willCollapse: boolean) => {
-		const el = stageRef.current;
-		if (!el || reducedMotion || steerSteps.length === 0 || !canCollapseProcess) return;
+		const timelineEl = timelineRef.current;
+		if (!timelineEl || reducedMotion || steerSteps.length === 0 || !canCollapseProcess) return;
 		if (willCollapse && !processExpanded) return;
 		if (!willCollapse && processExpanded) return;
 		if (willCollapse && processExpansionOverride === null && !autoCollapseProcess) return;
 
-		const stageRect = el.getBoundingClientRect();
-		const positions = new Map<string, number>();
-		el.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
-			const id = node.dataset.flipId;
-			if (id) positions.set(id, node.getBoundingClientRect().top - stageRect.top);
+		// Read phase (strictly batched before any state/DOM writes).
+		const timelineRect = timelineEl.getBoundingClientRect();
+		const stageHeights = new Map<string, number>();
+		timelineEl.querySelectorAll<HTMLElement>("[data-flip-stage]").forEach((stageEl) => {
+			const stageId = stageEl.dataset.flipStage;
+			if (stageId) stageHeights.set(stageId, stageEl.getBoundingClientRect().height);
 		});
-
-		if (exitCleanupTimerRef.current !== null) {
-			window.clearTimeout(exitCleanupTimerRef.current);
-			exitCleanupTimerRef.current = null;
-		}
-
+		const positions = new Map<string, number>();
+		timelineEl.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
+			const id = node.dataset.flipId;
+			if (id) positions.set(id, node.getBoundingClientRect().top - timelineRect.top);
+		});
+		const exiting: ExitingProcessGroup[] = [];
 		if (willCollapse) {
-			const exiting: ExitingProcessGroup[] = [];
 			const groupNodesByKey = new Map(latestProcessGroupsRef.current.map((group) => [group.key, group.nodes]));
-			el.querySelectorAll<HTMLElement>("[data-flip-process-group]").forEach((groupEl) => {
+			timelineEl.querySelectorAll<HTMLElement>("[data-flip-process-group]").forEach((groupEl) => {
 				const key = groupEl.dataset.flipProcessGroup;
 				const nodes = key ? groupNodesByKey.get(key) : undefined;
 				if (key && nodes?.length) {
 					exiting.push({
 						key,
-						top: groupEl.getBoundingClientRect().top - stageRect.top,
+						top: groupEl.getBoundingClientRect().top - timelineRect.top,
 						nodes,
 					});
 				}
 			});
+		}
+
+		// Write phase.
+		if (exitCleanupTimerRef.current !== null) {
+			window.clearTimeout(exitCleanupTimerRef.current);
+			exitCleanupTimerRef.current = null;
+		}
+		if (willCollapse && exiting.length) {
+			hasExitingGroupsRef.current = true;
 			setExitingProcessGroups(exiting);
-			if (exiting.length) {
-				// Unmount the invisible exiting overlay only AFTER the full FLIP
-				// animation settles so React never triggers a mid-flight re-render.
-				exitCleanupTimerRef.current = window.setTimeout(() => {
-					exitCleanupTimerRef.current = null;
-					setExitingProcessGroups([]);
-				}, STEER_FLIP_DURATION_MS + 30);
-			}
-		} else {
+			// Unmount the invisible exiting overlay only AFTER the full FLIP
+			// animation settles so React never triggers a mid-flight re-render.
+			exitCleanupTimerRef.current = window.setTimeout(() => {
+				exitCleanupTimerRef.current = null;
+				hasExitingGroupsRef.current = false;
+				setExitingProcessGroups([]);
+			}, STEER_FLIP_DURATION_MS + 30);
+		} else if (hasExitingGroupsRef.current) {
+			hasExitingGroupsRef.current = false;
 			setExitingProcessGroups([]);
 		}
 
 		pendingFlipRef.current = {
-			height: stageRect.height,
+			stageHeights,
 			positions,
 		};
 	};
@@ -1150,8 +1187,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		if (!snap) return;
 		pendingFlipRef.current = null;
 
-		const el = stageRef.current;
-		if (!el || !hasCollapsibleSteers || reducedMotion || typeof el.animate !== "function") {
+		const timelineEl = timelineRef.current;
+		if (!timelineEl || !hasCollapsibleSteers || reducedMotion || typeof timelineEl.animate !== "function") {
 			for (const anim of activeFlipAnimsRef.current) anim.cancel();
 			activeFlipAnimsRef.current = [];
 			return;
@@ -1162,71 +1199,120 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		for (const anim of activeFlipAnimsRef.current) anim.cancel();
 		activeFlipAnimsRef.current = [];
 
-		const targetRect = el.getBoundingClientRect();
-		const targetHeight = targetRect.height;
+		// Strict Read Phase: measure every stage height and element coordinate in
+		// one uninterrupted pass to prevent layout thrashing.
+		const targetTimelineRect = timelineEl.getBoundingClientRect();
+		const stageShiftById = new Map<string, number>();
+		const stageHeightTransitions: Array<{ el: HTMLElement; fromH: number; toH: number }> = [];
+		let cumulativeShift = 0;
+		timelineEl.querySelectorAll<HTMLElement>("[data-flip-stage]").forEach((stageEl) => {
+			const stageId = stageEl.dataset.flipStage;
+			if (!stageId) return;
+			stageShiftById.set(stageId, cumulativeShift);
+			const prevH = snap.stageHeights.get(stageId);
+			let nextH = stageEl.getBoundingClientRect().height;
+			// A pre-mounted collapsible inside stage:0 (e.g. settledHeaderNode on
+			// live-to-settled) is still at 0fr during useLayoutEffect while its
+			// 0fr -> 1fr CSS transition begins. Include its settled inner height
+			// (including child vertical margins trapped by flow-root) so stage:0
+			// animates to its true final height instead of snapping when WAAPI ends.
+			stageEl.querySelectorAll<HTMLElement>('.inno-ui-collapsible[data-state="open"]').forEach((collEl) => {
+				const innerEl = collEl.firstElementChild as HTMLElement | null;
+				if (!innerEl) return;
+				const currentCollH = collEl.getBoundingClientRect().height;
+				let targetCollH = innerEl.scrollHeight;
+				if (innerEl.children.length > 0 && typeof window.getComputedStyle === "function") {
+					let childrenHeight = 0;
+					for (const child of Array.from(innerEl.children)) {
+						if (!(child instanceof HTMLElement)) continue;
+						const cs = window.getComputedStyle(child);
+						const mt = Number.parseFloat(cs.marginTop) || 0;
+						const mb = Number.parseFloat(cs.marginBottom) || 0;
+						childrenHeight += child.getBoundingClientRect().height + mt + mb;
+					}
+					if (childrenHeight > targetCollH) targetCollH = childrenHeight;
+				}
+				if (targetCollH > currentCollH + 0.5) {
+					nextH += targetCollH - currentCollH;
+				}
+			});
+			if (prevH !== undefined) {
+				cumulativeShift += prevH - nextH;
+				if (Math.abs(prevH - nextH) > 0.5) {
+					stageHeightTransitions.push({
+						el: stageEl,
+						fromH: Number(prevH.toFixed(3)),
+						toH: Number(nextH.toFixed(3)),
+					});
+				}
+			}
+		});
+
 		const flips: Array<{ node: HTMLElement; dy: number }> = [];
-		el.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
+		timelineEl.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
 			const id = node.dataset.flipId;
 			if (!id) return;
 			const prevTop = snap.positions.get(id);
 			if (prevTop === undefined) return;
-			const nextTop = node.getBoundingClientRect().top - targetRect.top;
-			const dy = prevTop - nextTop;
-			if (Math.abs(dy) > 0.5) {
-				flips.push({ node, dy });
+			const nextTop = node.getBoundingClientRect().top - targetTimelineRect.top;
+			// Compensate for the t=0 offset caused by preceding stages animating
+			// their heights so cross-stage steer bubbles glide linearly from exact
+			// start to exact end with zero offset jump.
+			const owningStageId = node.closest<HTMLElement>("[data-flip-stage]")?.dataset.flipStage;
+			const stageShift = owningStageId ? (stageShiftById.get(owningStageId) ?? 0) : 0;
+			const roundedDy = Math.round((prevTop - nextTop) - stageShift);
+			if (roundedDy !== 0) {
+				flips.push({ node, dy: roundedDy });
 			}
 		});
 
+		const processGroupEls = processExpanded
+			? Array.from(timelineEl.querySelectorAll<HTMLElement>("[data-flip-process-group]"))
+			: [];
+		const exitingGroupEls = !processExpanded
+			? Array.from(timelineEl.querySelectorAll<HTMLElement>("[data-flip-exiting-group]"))
+			: [];
+
+		// Strict Write Phase: kick off all WAAPI animations on the same timeline frame.
 		const nextAnims: Animation[] = [];
 		const timing: KeyframeAnimationOptions = {
 			duration: STEER_FLIP_DURATION_MS,
 			easing: STEER_FLIP_EASING,
 		};
 
-		// Animate only the isolated process-stage height so prose, document cards,
-		// and message actions move together below it in normal flow without blur.
-		if (Math.abs(snap.height - targetHeight) > 0.5) {
-			nextAnims.push(
-				el.animate([{ height: `${Math.round(snap.height)}px` }, { height: `${Math.round(targetHeight)}px` }], timing),
-			);
+		for (const { el, fromH, toH } of stageHeightTransitions) {
+			nextAnims.push(el.animate([{ height: `${fromH}px` }, { height: `${toH}px` }], timing));
 		}
 
 		for (const { node, dy } of flips) {
-			const roundedDy = Math.round(dy);
-			if (roundedDy === 0) continue;
 			nextAnims.push(
-				node.animate(
-					[{ transform: `translateY(${roundedDy}px)` }, { transform: "translateY(0)" }],
+				node.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], timing),
+			);
+		}
+
+		for (const groupEl of processGroupEls) {
+			nextAnims.push(
+				groupEl.animate(
+					[
+						{ opacity: 0, transform: "translateY(-4px)" },
+						{ opacity: 0, transform: "translateY(-4px)", offset: 0.48 },
+						{ opacity: 1, transform: "translateY(0)" },
+					],
 					timing,
 				),
 			);
 		}
 
-		if (processExpanded) {
-			el.querySelectorAll<HTMLElement>("[data-flip-process-group]").forEach((groupEl) => {
-				nextAnims.push(
-					groupEl.animate(
-						[
-							{ opacity: 0, transform: "translateY(-4px)" },
-							{ opacity: 0, transform: "translateY(-4px)", offset: 0.48 },
-							{ opacity: 1, transform: "translateY(0)" },
-						],
-						timing,
-					),
-				);
-			});
-		} else {
-			el.querySelectorAll<HTMLElement>("[data-flip-exiting-group]").forEach((exitEl) => {
-				nextAnims.push(
-					exitEl.animate(
-						[
-							{ opacity: 1, transform: "translateY(0)" },
-							{ opacity: 0, transform: "translateY(-4px)" },
-						],
-						{ duration: STEER_EXIT_FADE_MS, easing: STEER_FLIP_EASING, fill: "forwards" },
-					),
-				);
-			});
+		for (const exitEl of exitingGroupEls) {
+			nextAnims.push(
+				exitEl.animate(
+					[
+						{ opacity: 1, transform: "translateY(0)" },
+						{ opacity: 0, transform: "translateY(-4px)" },
+					],
+					{ duration: STEER_EXIT_FADE_MS, easing: STEER_FLIP_EASING, fill: "forwards" },
+				),
+			);
 		}
 
 		activeFlipAnimsRef.current = nextAnims;
@@ -1265,14 +1351,27 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		</div>
 	);
 
-	const processStageHeaderAndExit = (
-		<>
-			{hasCollapsibleSteers && !processExpanded ? (
-				<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
-					{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
+	return (
+		<div
+			ref={timelineRef}
+			className={hasCollapsibleSteers ? "inno-trace-timeline inno-trace-timeline--has-steer" : "inno-trace-timeline"}
+			aria-label={t("chat.trace.timeline", "工作过程")}
+		>
+			{hasCollapsibleSteers ? (
+				<div className="inno-trace-process-stage" data-flip-stage="stage:0">
+					{!processExpanded ? (
+						<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
+							{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
+						</div>
+					) : null}
+					{settledHeaderNode}
+					{headStageNodes.length > 0 ? (
+						<div className="inno-trace-flow" role="list">
+							{headStageNodes}
+						</div>
+					) : null}
 				</div>
-			) : null}
-			{settledHeaderNode}
+			) : settledHeaderNode}
 			{exitingProcessGroups.map((group) => (
 				<div
 					key={`exiting:${group.key}`}
@@ -1284,25 +1383,6 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					{group.nodes}
 				</div>
 			))}
-		</>
-	);
-
-	return (
-		<div
-			ref={canIsolateProcessStage ? undefined : stageRef}
-			className={hasCollapsibleSteers ? "inno-trace-timeline inno-trace-timeline--has-steer" : "inno-trace-timeline"}
-			aria-label={t("chat.trace.timeline", "工作过程")}
-		>
-			{canIsolateProcessStage ? (
-				<div ref={stageRef} className="inno-trace-process-stage">
-					{processStageHeaderAndExit}
-					{stageFlowNodes.length > 0 ? (
-						<div className="inno-trace-flow" role="list">
-							{stageFlowNodes}
-						</div>
-					) : null}
-				</div>
-			) : processStageHeaderAndExit}
 			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (

@@ -22,7 +22,7 @@ import { basename, resolve } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
-import { isCodemodeEnabled } from "../config.js";
+import { isCodemodeEnabled, isCodemodeReadOnly } from "../config.js";
 import { logger, runWithLogContext } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import {
@@ -33,6 +33,7 @@ import {
 } from "../shared/inno-slash-commands.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { ensureDir } from "../storage/file-store.js";
+import { createCodemodeReadOnlyGuardExtension } from "./codemode-guard.js";
 import { runManualCompactionWithDeps } from "./compaction-runner.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
@@ -271,6 +272,7 @@ export class PiSessionRuntime {
 		}
 		if (isCodemodeEnabled(config)) {
 			extensionFactories.push(createCodemodeExtension());
+			extensionFactories.push(createCodemodeReadOnlyGuardExtension(() => isCodemodeReadOnly(configHolder.current)));
 		}
 		if (options?.sandbox) {
 			try {

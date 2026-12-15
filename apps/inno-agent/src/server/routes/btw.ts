@@ -2,7 +2,8 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { appendAssistantNotificationInSession, completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
+import { getAgentExecutor } from "../../agent/executor.js";
+import { completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
@@ -49,9 +50,27 @@ interface BtwThreadTurn {
 	answer: string;
 }
 
-/** Build the read-only digest of the conversation the side question refers to. */
-export function buildBtwContextDigest(messages: SessionMessageSummary[]): string {
-	const recent = messages
+/**
+ * Build the read-only digest of the conversation the side question refers to.
+ * When `anchorEntryId` matches a message in `messages`, sampling stops at that
+ * checkpoint so subsequent main-thread turns do not drift the side question's
+ * original context.
+ */
+export function buildBtwContextDigest(
+	messages: SessionMessageSummary[],
+	options?: { anchorEntryId?: string },
+): string {
+	let scoped = messages;
+	let anchored = false;
+	const anchorEntryId = options?.anchorEntryId?.trim();
+	if (anchorEntryId) {
+		const anchorIdx = messages.findIndex((m) => m.entryId === anchorEntryId);
+		if (anchorIdx >= 0) {
+			scoped = messages.slice(0, anchorIdx + 1);
+			anchored = true;
+		}
+	}
+	const recent = scoped
 		.filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())
 		.slice(-DIGEST_MESSAGE_COUNT);
 	if (!recent.length) return "";
@@ -62,8 +81,11 @@ export function buildBtwContextDigest(messages: SessionMessageSummary[]): string
 			: m.content;
 		return `${who}: ${text}`;
 	});
+	const header = anchored
+		? "以下是主线学习对话截至锚点检查点的最近片段(只读参考,不是本次对话的一部分):"
+		: "以下是主线学习对话的最近片段(只读参考,不是本次对话的一部分):";
 	return [
-		"以下是主线学习对话的最近片段(只读参考,不是本次对话的一部分):",
+		header,
 		"",
 		...lines,
 		"",
@@ -219,12 +241,44 @@ const GLOBAL_BTW_SYSTEM_PROMPT = [
 	"4. 用中文回答，除非用户用其他语言提问。",
 ].join("\n");
 
+const SESSION_INVESTIGATE_BTW_SYSTEM_PROMPT = [
+	"你是 InnoAgent 当前学习会话内的“顺便问问”只读旁注助手，帮助学生在不打断主线对话的前提下，结合主线上下文与工作区/知识库的只读调查证据解答疑问。",
+	"规则:",
+	"1. 优先结合主线对话摘录以及系统只读检索到的当前工作区文件、关联工作区材料、历史会话或 L2 知识库证据作答，并准确提及文件名或来源。",
+	"2. 严格只读：绝不编造不存在的文件内容，也不要声称你修改了文件或写入了主线对话。",
+	"3. 若问题与检索结果无关，直接结合主线对话简洁作答即可，不要强行提及检索。",
+	"4. 用中文回答，除非用户用其他语言提问。",
+].join("\n");
+
+async function resolveScopedWorkspaceIds(
+	workspaceRegistry: WorkspaceRegistry | undefined,
+	sessionId: string,
+	activeWorkspaceId: string | null,
+): Promise<string[]> {
+	const ids: string[] = [];
+	if (workspaceRegistry) {
+		try {
+			const wsCtx = await workspaceRegistry.getSessionWorkspaceContext(sessionId);
+			if (wsCtx?.workspace.id) ids.push(wsCtx.workspace.id);
+			for (const linked of wsCtx?.linkedWorkspaces ?? []) {
+				if (linked.id) ids.push(linked.id);
+			}
+		} catch {
+			// Best effort: fall back to activeWorkspaceId.
+		}
+	}
+	if (activeWorkspaceId) ids.push(activeWorkspaceId);
+	return Array.from(new Set(ids));
+}
+
 interface ParsedBtwAskRequest {
 	sessionId: string;
 	question: string;
 	thread: BtwThreadTurn[];
 	investigate: boolean;
+	anchorEntryId?: string;
 	activeWorkspaceId: string | null;
+	scopedWorkspaceIds: string[];
 	modelOverride?: { provider: string; id: string };
 	thinkingLevelOverride?: ModelThinkingLevel;
 	isGlobal: boolean;
@@ -240,6 +294,8 @@ async function parseBtwAskRequest(
 	const question = typeof body.question === "string" ? body.question.trim() : "";
 	const thread = readThread(body.thread);
 	const investigate = body.investigate === true;
+	const rawAnchor = typeof body.anchorEntryId === "string" ? body.anchorEntryId.trim() : "";
+	const anchorEntryId = rawAnchor ? rawAnchor.slice(0, 128) : undefined;
 	const activeWorkspaceId = typeof body.activeWorkspaceId === "string" ? body.activeWorkspaceId : null;
 	const rawModel = isRecord(body.modelOverride) ? body.modelOverride : null;
 	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
@@ -263,8 +319,15 @@ async function parseBtwAskRequest(
 	const parsed = sessionPath
 		? (ctx.parseSessionFileAsync ? await ctx.parseSessionFileAsync(sessionPath) : ctx.parseSessionFile(sessionPath))
 		: null;
-	const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages) : "";
-	const systemPromptOverride = isGlobal || investigate ? GLOBAL_BTW_SYSTEM_PROMPT : undefined;
+	const sessionDigest = parsed ? buildBtwContextDigest(parsed.messages, { anchorEntryId }) : "";
+	const scopedWorkspaceIds = !isGlobal && investigate
+		? await resolveScopedWorkspaceIds(ctx.workspaceRegistry, sessionId, activeWorkspaceId)
+		: (activeWorkspaceId ? [activeWorkspaceId] : []);
+	const systemPromptOverride = isGlobal
+		? GLOBAL_BTW_SYSTEM_PROMPT
+		: investigate
+			? SESSION_INVESTIGATE_BTW_SYSTEM_PROMPT
+			: undefined;
 	return {
 		ok: true,
 		value: {
@@ -272,7 +335,9 @@ async function parseBtwAskRequest(
 			question,
 			thread,
 			investigate,
+			...(anchorEntryId ? { anchorEntryId } : {}),
 			activeWorkspaceId,
+			scopedWorkspaceIds,
 			modelOverride,
 			thinkingLevelOverride,
 			isGlobal,
@@ -319,10 +384,13 @@ export async function handleBtwRoutes(
 			return true;
 		}
 		const {
+			sessionId,
 			question,
 			thread,
 			investigate,
+			isGlobal,
 			activeWorkspaceId,
+			scopedWorkspaceIds,
 			modelOverride,
 			thinkingLevelOverride,
 			sessionDigest,
@@ -336,7 +404,10 @@ export async function handleBtwRoutes(
 					paths: ctx.paths,
 					workspaceRegistry: ctx.workspaceRegistry,
 					question,
+					scope: isGlobal ? "global" : "session",
+					...(isGlobal ? {} : { sessionId }),
 					activeWorkspaceId,
+					scopedWorkspaceIds,
 					signal: requestAbort.signal,
 				})
 				: { contextDigest: "", traceSteps: [], refs: [] };
@@ -384,7 +455,9 @@ export async function handleBtwRoutes(
 			question,
 			thread,
 			investigate,
+			isGlobal,
 			activeWorkspaceId,
+			scopedWorkspaceIds,
 			modelOverride,
 			thinkingLevelOverride,
 			sessionDigest,
@@ -447,7 +520,10 @@ export async function handleBtwRoutes(
 					paths: ctx.paths,
 					workspaceRegistry: ctx.workspaceRegistry,
 					question,
+					scope: isGlobal ? "global" : "session",
+					...(isGlobal ? {} : { sessionId }),
 					activeWorkspaceId,
+					scopedWorkspaceIds,
 					signal: requestAbort.signal,
 					onStep: (step) => sendEvent({ type: "trace_step", step }),
 				})
@@ -514,7 +590,13 @@ export async function handleBtwRoutes(
 			return true;
 		}
 		try {
-			await appendAssistantNotificationInSession(sessionPath, formatBtwForSession(question, answer), "btw");
+			// Route via AgentExecutor so worker-pool mode (where Master skips initSession)
+			// appends the note through the worker IPC `append_notification` op.
+			await getAgentExecutor().appendAssistantNotificationInSession(
+				sessionPath,
+				formatBtwForSession(question, answer),
+				"btw",
+			);
 		} catch (err) {
 			logger.warn({ err, sessionId }, "btw bring-back failed");
 			json(res, 500, { error: "Failed to append the note to the session" });

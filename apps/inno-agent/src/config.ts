@@ -414,7 +414,7 @@ export interface InnoConfig {
 		webAccess?: { enabled?: boolean };
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
-		codemode?: { enabled?: boolean };
+		codemode?: { enabled?: boolean; readOnly?: boolean };
 		officeEngine?: { enabled?: boolean; path?: string };
 		wordEditor?: { enabled?: boolean };
 		xlsxEditor?: { enabled?: boolean };
@@ -1037,6 +1037,16 @@ export function isComputerUseEnabled(config: InnoConfig): boolean {
  */
 export function isCodemodeEnabled(config: InnoConfig): boolean {
 	return config.plugins?.codemode?.enabled === true;
+}
+
+/**
+ * Codemode read-only guardrail switch. Defaults to `true` whenever codemode is
+ * enabled so scripts can batch read-only inspections without silently mutating
+ * workspace files or invoking bash inside a collapsed trace step. Set
+ * `plugins.codemode.readOnly: false` explicitly to permit write/command calls.
+ */
+export function isCodemodeReadOnly(config: InnoConfig): boolean {
+	return config.plugins?.codemode?.readOnly !== false;
 }
 
 /** Smart Compact is bundled and enabled unless explicitly opted out. */

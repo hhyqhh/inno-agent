@@ -36,6 +36,13 @@
  *    navigation / in-page JS evaluation gets an approval card. Existing
  *    installs keep their current file (ensurePermissionSystemConfig never
  *    overwrites); the rules land on first run or the next mode switch.
+ * 5. `codemode` stays off by default (`plugins.codemode.enabled`). When opted
+ *    in, Inno's `codemode-guard.ts` enforces a fail-closed read-only allowlist
+ *    by default (`plugins.codemode.readOnly !== false`), so read-only scripts
+ *    need no extra `ask` prompt here. If a user explicitly opts into
+ *    `readOnly: false`, nested `bash`, `path`, and computer-use calls still run
+ *    through `ctx.executeTool()` and remain governed by this policy's ask/deny
+ *    rules.
  *
  * The file is only written when absent — user edits are never clobbered —
  * except by an explicit mode switch from the settings UI

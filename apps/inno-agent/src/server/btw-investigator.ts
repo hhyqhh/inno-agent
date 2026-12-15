@@ -1,6 +1,6 @@
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import type { RuntimePaths } from "../runtime.js";
-import { readTextAsync } from "../storage/file-store.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { searchConversations, searchKnowledge, searchWorkspaceFiles, type SearchRouteContext } from "./routes/search.js";
@@ -36,6 +36,31 @@ const READABLE_TEXT_EXTS = new Set([
 	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".sh", ".css", ".html", ".sql", ".xml",
 ]);
 
+const MAX_EXCERPT_READ_BYTES = 16_384;
+const MAX_EXCERPT_CHARS = 2_000;
+
+/**
+ * Read at most `maxBytes` from the head of a UTF-8 text file so inspecting a
+ * large `.json`/`.csv`/`.sql` workspace file during `/btw` never spikes RAM.
+ */
+export async function readBoundedTextHeadAsync(filePath: string, maxBytes = MAX_EXCERPT_READ_BYTES): Promise<{ text: string; truncated: boolean }> {
+	const handle = await open(filePath, "r");
+	try {
+		const buf = Buffer.allocUnsafe(maxBytes + 1);
+		const { bytesRead } = await handle.read(buf, 0, maxBytes + 1, 0);
+		const truncated = bytesRead > maxBytes;
+		const slice = buf.subarray(0, Math.min(bytesRead, maxBytes));
+		// Use streaming UTF-8 decode when truncated so a multi-byte character
+		// straddling `maxBytes` does not emit a trailing U+FFFD replacement char.
+		const text = truncated
+			? new TextDecoder("utf-8").decode(slice, { stream: true })
+			: slice.toString("utf-8");
+		return { text, truncated };
+	} finally {
+		await handle.close();
+	}
+}
+
 const CASUAL_RE = /^(你好|您好|hi|hello|hey|嗨|哈喽|在吗|谢谢|感谢|好的|ok|okay|收到)[!！。.~～\s]*$/i;
 const OVERVIEW_RE = /(最近|近期|一周|工作区|概览|梳理|盘点|汇总|总结|有哪些文件|缺什么|全部文件)/;
 
@@ -70,16 +95,20 @@ function extractSearchTerms(question: string): string[] {
 }
 
 /**
- * Perform bounded, strictly read-only global investigation across workspaces,
- * files, historical conversations, and L2 knowledge pages for the start-page
- * "随便问问" channel. Never writes any file or mutates session state.
+ * Perform bounded, strictly read-only investigation across workspaces, files,
+ * historical conversations, and L2 knowledge pages for `/btw` (both global
+ * start-page mode and in-session workspace-scoped mode). Never writes any file
+ * or mutates session state.
  */
 export async function investigateGlobalContext(input: {
 	dataDir: string;
 	paths: RuntimePaths;
 	workspaceRegistry: WorkspaceRegistry;
 	question: string;
+	scope?: "global" | "session";
+	sessionId?: string;
 	activeWorkspaceId?: string | null;
+	scopedWorkspaceIds?: string[];
 	signal?: AbortSignal;
 	onStep?: (step: BtwTraceStepState) => void;
 }): Promise<GlobalInvestigationResult> {
@@ -87,6 +116,18 @@ export async function investigateGlobalContext(input: {
 	if (!trimmed || CASUAL_RE.test(trimmed) || input.signal?.aborted) {
 		return { contextDigest: "", traceSteps: [], refs: [] };
 	}
+
+	const scope = input.scope ?? "global";
+	const primaryWorkspaceId = input.scopedWorkspaceIds?.[0] ?? input.activeWorkspaceId ?? null;
+	const preferredWorkspaceSet = new Set<string>(
+		[...(input.scopedWorkspaceIds ?? []), ...(input.activeWorkspaceId ? [input.activeWorkspaceId] : [])].filter(Boolean),
+	);
+	const workspaceRank = (workspaceId: string | null | undefined): number => {
+		if (!workspaceId) return 2;
+		if (primaryWorkspaceId && workspaceId === primaryWorkspaceId) return 0;
+		if (preferredWorkspaceSet.has(workspaceId)) return 1;
+		return 2;
+	};
 
 	const ctx: SearchRouteContext = {
 		dataDir: input.dataDir,
@@ -129,24 +170,36 @@ export async function investigateGlobalContext(input: {
 			if (!fileMap.has(item.id)) fileMap.set(item.id, item);
 		}
 	}
-	const matchedFiles = [...fileMap.values()].slice(0, 12);
+	// Sort matches so current session's bound workspace & linked workspaces come first.
+	const rankedFiles = [...fileMap.values()]
+		.map((item, idx) => ({ item, idx, rank: workspaceRank(item.workspaceId) }))
+		.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+		.map((entry) => entry.item);
+	const matchedFiles = rankedFiles.slice(0, 12);
 	const filesEnd = Date.now();
+	const scopeLabel = scope === "session" ? "当前会话关联工作区与全局" : "全局";
 	pushStep({
 		id: `btw-tool-files-${filesStart}`,
 		kind: "tool",
 		toolName: "workspace_search_files",
-		title: isOverview && terms.length === 0 ? "浏览全局工作区文件" : `检索工作区文件（${terms.slice(0, 2).join(" / ") || "全部"}）`,
+		title: isOverview && terms.length === 0 ? `浏览${scopeLabel}工作区文件` : `检索工作区文件（${terms.slice(0, 2).join(" / ") || "全部"}）`,
 		status: "completed",
 		startedAt: filesStart,
 		finishedAt: filesEnd,
-		args: JSON.stringify({ queries: searchQueries, workspaces: workspaces.length, readonly: true }, null, 2),
+		args: JSON.stringify({
+			queries: searchQueries,
+			scope,
+			...(preferredWorkspaceSet.size > 0 ? { preferredWorkspaces: [...preferredWorkspaceSet] } : {}),
+			workspaces: workspaces.length,
+			readonly: true,
+		}, null, 2),
 		text: matchedFiles.length > 0
 			? `在 ${workspaces.length} 个工作区中命中 ${matchedFiles.length} 个文件：\n${matchedFiles.slice(0, 6).map((f) => `- ${f.subtitle ?? f.path ?? f.title}`).join("\n")}`
 			: `在 ${workspaces.length} 个工作区中未匹配到相关文件名。`,
 	});
 	if (matchedFiles.length > 0) {
 		sections.push(
-			"【全局工作区文件（只读检索结果）】\n" +
+			`【${scope === "session" ? "会话关联及工作区文件" : "全局工作区文件"}（只读检索结果）】\n` +
 			matchedFiles.map((f) => `- [${f.subtitle ?? f.title}] (updatedAt: ${f.updatedAt ?? "unknown"})`).join("\n"),
 		);
 		for (const f of matchedFiles.slice(0, 4)) {
@@ -175,8 +228,9 @@ export async function investigateGlobalContext(input: {
 			const fullPath = root && f.path ? await resolveContainedPathAsync(root, f.path) : null;
 			if (!fullPath) continue;
 			try {
-				const raw = await readTextAsync(fullPath);
-				const trimmedContent = raw.length > 2000 ? `${raw.slice(0, 2000)}\n…（已截断）` : raw;
+				const { text: raw, truncated: byteTruncated } = await readBoundedTextHeadAsync(fullPath);
+				const isTruncated = byteTruncated || raw.length > MAX_EXCERPT_CHARS;
+				const trimmedContent = isTruncated ? `${raw.slice(0, MAX_EXCERPT_CHARS)}\n…（已截断）` : raw;
 				excerpts.push(`### ${f.subtitle ?? f.path}\n${trimmedContent}`);
 			} catch {
 				// Skip unreadable files.
@@ -207,7 +261,8 @@ export async function investigateGlobalContext(input: {
 		const convMap = new Map<string, Awaited<ReturnType<typeof searchConversations>>[number]>();
 		for (const term of terms.slice(0, 2)) {
 			for (const item of await searchConversations(ctx, term)) {
-				if (item.sessionId && !convMap.has(item.sessionId)) convMap.set(item.sessionId, item);
+				if (!item.sessionId || item.sessionId === input.sessionId) continue;
+				if (!convMap.has(item.sessionId)) convMap.set(item.sessionId, item);
 			}
 		}
 		const matchedConvs = [...convMap.values()].slice(0, 5);
@@ -263,9 +318,12 @@ export async function investigateGlobalContext(input: {
 		}
 	}
 
+	const digestHeader = scope === "session"
+		? "以下是系统为本次会话内“顺便问问”执行的只读调查结果（优先当前会话工作区、关联工作区与知识库；仅作参考，你没有写权限）："
+		: "以下是系统为本次全局“随便问问”执行的只读调查结果（仅作参考，你没有写权限）：";
 	const contextDigest = sections.length > 0
 		? [
-			"以下是系统为本次全局“随便问问”执行的只读调查结果（仅作参考，你没有写权限）：",
+			digestHeader,
 			"",
 			...sections,
 		].join("\n")
@@ -273,3 +331,6 @@ export async function investigateGlobalContext(input: {
 
 	return { contextDigest, traceSteps, refs };
 }
+
+/** Alias highlighting that the investigator supports both global and session-scoped `/btw`. */
+export const investigateBtwContext = investigateGlobalContext;

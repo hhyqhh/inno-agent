@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 import { buildBtwContextDigest, handleBtwRoutes, type BtwRouteContext } from "./btw.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { resetBtwStoreForTests } from "../btw-store.js";
@@ -106,6 +107,23 @@ describe("buildBtwContextDigest", () => {
 
 	it("returns an empty digest when there is nothing to sample", () => {
 		expect(buildBtwContextDigest([])).toBe("");
+	});
+
+	it("truncates digest at anchorEntryId checkpoint when found and falls back cleanly otherwise", () => {
+		const messages = [
+			{ role: "user", entryId: "e1", content: "第一题" },
+			{ role: "assistant", entryId: "e2", content: "第一题答案" },
+			{ role: "user", entryId: "e3", content: "后续无关的新话题" },
+			{ role: "assistant", entryId: "e4", content: "后续回答" },
+		] as never;
+
+		const anchored = buildBtwContextDigest(messages, { anchorEntryId: "e2" });
+		expect(anchored).toContain("锚点检查点");
+		expect(anchored).toContain("第一题答案");
+		expect(anchored).not.toContain("后续无关的新话题");
+
+		const fallback = buildBtwContextDigest(messages, { anchorEntryId: "missing-id" });
+		expect(fallback).toContain("后续回答");
 	});
 });
 
@@ -375,6 +393,60 @@ describe("handleBtwRoutes /api/btw/bring-back", () => {
 		const res = fakeRes();
 		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "q", answer: "a" }), res as ServerResponse, "POST", "/api/btw/bring-back", ctx);
 		expect(res.statusCode).toBe(500);
+	});
+
+	it("uses session-scoped investigation prompt and anchorEntryId on /api/btw/ask", async () => {
+		mockedComplete.mockResolvedValue("锚点处的回答。");
+		ctx.parseSessionFile = () => ({
+			messages: [
+				{ role: "user", entryId: "u1", content: "什么是先验概率？" } as never,
+				{ role: "assistant", entryId: "a1", content: "先验概率是观测前的信念。" } as never,
+				{ role: "user", entryId: "u2", content: "后面讨论的线性代数" } as never,
+			],
+		});
+		const res = fakeRes();
+		await handleBtwRoutes(fakeReq({
+			sessionId: "sess-1",
+			question: "为什么需要共轭先验？",
+			thread: [],
+			investigate: true,
+			anchorEntryId: "a1",
+		}), res as ServerResponse, "POST", "/api/btw/ask", ctx);
+
+		expect(res.statusCode).toBe(200);
+		const input = mockedComplete.mock.calls[0][0];
+		expect(input.contextDigest).toContain("先验概率是观测前的信念");
+		expect(input.contextDigest).not.toContain("线性代数");
+		expect(input.systemPromptOverride).toContain("当前学习会话内");
+		expect(input.systemPromptOverride).not.toContain("工作台起始页");
+	});
+
+	it("routes /api/btw/bring-back through active AgentExecutor (worker-pool safe)", async () => {
+		const appendViaExecutor = vi.fn(async () => {});
+		const prevExecutor = getAgentExecutor();
+		const fakeWorkerExecutor = {
+			...new InProcessAgentExecutor(),
+			mode: "worker-pool" as const,
+			appendAssistantNotificationInSession: appendViaExecutor,
+		} as unknown as AgentExecutor;
+		setAgentExecutor(fakeWorkerExecutor);
+		try {
+			const res = fakeRes();
+			await handleBtwRoutes(fakeReq({
+				sessionId: "sess-1",
+				question: "Worker 模式测试",
+				answer: "通过 Executor 写入",
+			}), res as ServerResponse, "POST", "/api/btw/bring-back", ctx);
+			expect(res.statusCode).toBe(200);
+			expect(appendViaExecutor).toHaveBeenCalledWith(
+				sessionFile,
+				expect.stringContaining("Worker 模式测试"),
+				"btw",
+			);
+			expect(mockedAppend).not.toHaveBeenCalled();
+		} finally {
+			setAgentExecutor(prevExecutor);
+		}
 	});
 
 	it("ignores unrelated routes", async () => {

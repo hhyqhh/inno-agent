@@ -75,7 +75,10 @@ export function useChatScroll({
 	}, []);
 
 	const pinBottomWithinDisclosureCeiling = useCallback((scroll: HTMLElement) => {
-		if (distanceFromScrollBottom(scroll) > 1) {
+		// Pin on any positive bottom gap (> 0) so small per-frame increments
+		// (<= 1px during Collapsible ease-in-out transitions) don't let prose
+		// drop 1px and snap back on the next frame.
+		if (distanceFromScrollBottom(scroll) > 0) {
 			scroll.scrollTop = scroll.scrollHeight;
 		}
 		const anchor = disclosureAnchorRef.current;
@@ -263,7 +266,7 @@ export function useChatScroll({
 	useLayoutEffect(() => {
 		if (isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const el = scrollRef.current;
-		if (el && distanceFromScrollBottom(el) > 1) el.scrollTop = el.scrollHeight;
+		if (el && distanceFromScrollBottom(el) > 0) el.scrollTop = el.scrollHeight;
 	}, [isLoadingHistory, messageCount, currentSessionId]);
 
 	useLayoutEffect(() => {

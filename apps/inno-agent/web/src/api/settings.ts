@@ -289,3 +289,24 @@ export async function wechatQrStatus(qrId: string): Promise<{ status: string; bo
 export async function wechatStatus(): Promise<{ configured: boolean; connected: boolean; botId?: string; loggedIn?: boolean }> {
 	return apiFetch<{ configured: boolean; connected: boolean; botId?: string; loggedIn?: boolean }>("/api/channels/wechat/status");
 }
+
+export async function fetchDiagnosticsBundle(
+	clientLogs?: Array<{ time: string; level: string; scope: string; message: string; detail?: string }>,
+	days = 3,
+): Promise<{ blob: Blob; fileName: string }> {
+	const res = await fetch(`/api/diagnostics/bundle?days=${encodeURIComponent(String(days))}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ clientLogs: clientLogs ?? [] }),
+	});
+	if (!res.ok) {
+		const raw = await res.text().catch(() => "");
+		throw new Error(raw.trim().slice(0, 200) || res.statusText || `HTTP ${res.status}`);
+	}
+	const disposition = res.headers.get("content-disposition") ?? "";
+	const match = /filename="([^"]+)"/i.exec(disposition);
+	const fallbackName = `inno-agent-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+	const fileName = match?.[1] || fallbackName;
+	const blob = await res.blob();
+	return { blob, fileName };
+}

@@ -290,7 +290,11 @@ export class MockBackend {
 		return jsonResponse(detail);
 	}
 
-	private handleWorkspaceRaw(doc: CaseDoc, params: URLSearchParams): Response {
+	private handleWorkspaceRaw(
+		doc: CaseDoc,
+		params: URLSearchParams,
+		passthroughFetch?: typeof window.fetch,
+	): Response | Promise<Response> {
 		const rawPath = params.get("path") ?? "";
 		const candidates = [
 			rawPath,
@@ -310,7 +314,11 @@ export class MockBackend {
 		}
 		if (!state) return jsonResponse({ error: "File not found" }, 404);
 		if (state.asset) {
-			return Response.redirect(`${window.location.origin}${import.meta.env.BASE_URL}${state.asset}`, 302);
+			const assetUrl = `${window.location.origin}${import.meta.env.BASE_URL}${state.asset}`;
+			// Fetch static asset directly instead of returning synthetic Response.redirect,
+			// because window.fetch shims do not auto-follow manually constructed 302 responses.
+			if (passthroughFetch) return passthroughFetch(assetUrl);
+			return Response.redirect(assetUrl, 302);
 		}
 		if (state.content !== undefined) {
 			return new Response(state.content, {
@@ -334,7 +342,13 @@ export class MockBackend {
 		};
 	}
 
-	handle(pathname: string, params: URLSearchParams, method: string, init?: RequestInit): Response {
+	handle(
+		pathname: string,
+		params: URLSearchParams,
+		method: string,
+		init?: RequestInit,
+		passthroughFetch?: typeof window.fetch,
+	): Response | Promise<Response> {
 		const doc = this.currentDoc();
 
 		// --- sessions ---
@@ -423,7 +437,7 @@ export class MockBackend {
 			return this.handleWorkspaceFile(doc, params);
 		}
 		if (pathname === "/api/workspace/raw" && doc) {
-			return this.handleWorkspaceRaw(doc, params);
+			return this.handleWorkspaceRaw(doc, params, passthroughFetch);
 		}
 
 		// --- wiki (L2) ---
@@ -485,7 +499,7 @@ export class MockBackend {
 				configuredModels: [{ provider: "demo", id: "demo-model", input: ["text"] }],
 				simpleMode: { enabled: false },
 				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
-				ui: { theme: "innospark" },
+				ui: { theme: "light" },
 				channels: {},
 			});
 		}
@@ -558,6 +572,6 @@ export function installMockFetch(): void {
 			return original(input, init);
 		}
 		const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET") ?? "GET").toUpperCase();
-		return mockBackend.handle(parsed.pathname, parsed.searchParams, method, init);
+		return mockBackend.handle(parsed.pathname, parsed.searchParams, method, init, original);
 	}) as typeof window.fetch;
 }

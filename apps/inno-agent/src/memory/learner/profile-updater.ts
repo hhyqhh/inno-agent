@@ -5,7 +5,7 @@ import type {
 	Misconception,
 	LearnerPreferences,
 } from "./types.js";
-import { loadProfile, saveProfile, updateProfileLockedAsync } from "./profile-store.js";
+import { updateProfileLockedAsync } from "./profile-store.js";
 
 /**
  * Describes a partial update to the learner profile.
@@ -110,12 +110,6 @@ function applyProfileUpdate(profile: LearnerProfile, update: ProfileUpdate): Lea
 	return profile;
 }
 
-export function updateProfile(dataDir: string, update: ProfileUpdate): LearnerProfile {
-	const profile = applyProfileUpdate(loadProfile(dataDir), update);
-	saveProfile(dataDir, profile);
-	return profile;
-}
-
 export async function updateProfileAsync(dataDir: string, update: ProfileUpdate): Promise<LearnerProfile> {
 	return updateProfileLockedAsync(dataDir, (profile) => applyProfileUpdate(profile, update));
 }
@@ -181,12 +175,6 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 		profile.profile_summary = lines.slice(Math.max(0, lines.length - 10)).join("\n");
 	}
 
-	return profile;
-}
-
-export function patchProfile(dataDir: string, patch: ProfilePatch): LearnerProfile {
-	const profile = applyProfilePatch(loadProfile(dataDir), patch);
-	saveProfile(dataDir, profile);
 	return profile;
 }
 

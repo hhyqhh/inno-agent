@@ -582,10 +582,10 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 						/>
 						{createDirError ? <p role="alert" className="text-xs text-[var(--inno-danger)]">{createDirError}</p> : null}
 						<div className="flex items-center justify-end gap-2 pt-1">
-							<Button type="button" size="sm" variant="secondary" disabled={creatingDir} onClick={() => setCreateDirOpen(false)}>
+							<Button type="button" size="sm" shape="pill" variant="secondary" disabled={creatingDir} onClick={() => setCreateDirOpen(false)}>
 								{t("common.cancel", "取消")}
 							</Button>
-							<Button type="submit" size="sm" variant="primary" disabled={creatingDir || !newDirName.trim()}>
+							<Button type="submit" size="sm" shape="pill" variant="primary" disabled={creatingDir || !newDirName.trim()}>
 								{creatingDir ? t("workspaceStart.creating", "创建中…") : t("workspaceStart.createAndOpen", "创建并打开")}
 							</Button>
 						</div>
@@ -871,6 +871,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										<Button
 											variant="secondary"
 											size="sm"
+											shape="pill"
 											aria-label="筛选"
 											className={activeFilterCount > 0 ? "bg-[var(--inno-surface-muted)] border-[var(--inno-border-strong)]" : ""}
 										>
@@ -953,6 +954,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										<Button
 											variant="ghost"
 											size="compact"
+											shape="pill"
 											onClick={() => setScope("current")}
 										>
 											<span>{t("workspaceStart.scopeAll")}</span>
@@ -963,6 +965,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										<Button
 											variant="ghost"
 											size="compact"
+											shape="pill"
 											onClick={() => setKind("all")}
 										>
 											<span>{t(`workspaceStart.types.${kind}`, kind === "code" ? "代码" : kind)}</span>
@@ -973,6 +976,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										<Button
 											variant="ghost"
 											size="compact"
+											shape="pill"
 											onClick={() => setFolderFilter(null)}
 										>
 											<span>{folderFilter}/</span>
@@ -999,7 +1003,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							</div>
 							{recent.length > COLLAPSED_COUNT ? (
 								<div className="mt-2 flex justify-center">
-									<Button variant="ghost" size="sm" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
+									<Button variant="ghost" size="sm" shape="pill" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
 										{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
 										{t(expanded ? "workspaceStart.showLess" : "workspaceStart.showMore", { count: recent.length - COLLAPSED_COUNT })}
 									</Button>

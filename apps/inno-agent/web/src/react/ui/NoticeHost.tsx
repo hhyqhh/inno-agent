@@ -420,6 +420,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 									{item.secondaryAction ? (
 										<Button
 											size="xs"
+											shape="pill"
 											variant={item.secondaryAction.variant ?? "ghost"}
 											disabled={item.secondaryAction.disabled}
 											onClick={() => {
@@ -433,6 +434,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 									{item.action ? (
 										<Button
 											size="xs"
+											shape="pill"
 											variant={item.action.variant ?? "primary"}
 											disabled={item.action.disabled}
 											onClick={() => {
@@ -453,6 +455,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 							{item.action ? (
 								<Button
 									size="compact"
+									shape="pill"
 									variant={item.action.variant ?? "secondary"}
 									disabled={item.action.disabled}
 									onClick={() => {

@@ -115,7 +115,7 @@ function parseJsonlLines<T>(raw: string): T[] {
 		if (!line.trim()) continue;
 		try {
 			records.push(JSON.parse(line) as T);
-		} catch (err) {
+		} catch {
 			warnLogger("skipping malformed JSONL line");
 		}
 	}

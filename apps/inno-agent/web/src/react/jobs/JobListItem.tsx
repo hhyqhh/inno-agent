@@ -101,6 +101,7 @@ export function JobListItem({
 				<Button
 					variant="secondary"
 					size="xs"
+					shape="pill"
 					disabled={isRunning}
 					title={t("jobs.actions.run")}
 					onClick={() => onRun(job)}

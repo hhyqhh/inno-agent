@@ -51,7 +51,7 @@ describe("PermissionBridge", () => {
 		await expect(verdictPromise).resolves.toMatchObject({ kind: "deny", reason: expect.stringContaining("cancelled") });
 	});
 
-	it("replays session approvals without a new prompt", async () => {
+	it("replays session approvals only within the same session", async () => {
 		const bridge = new PermissionBridge();
 		const events: Array<Record<string, unknown>> = [];
 		bridge.bindTurn({ sessionId: "s1", turnId: "t1", emit: (event) => events.push(event), timeoutMs: 10_000 });
@@ -60,14 +60,28 @@ describe("PermissionBridge", () => {
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: "r1", decision: "allow_session" });
 		await expect(first).resolves.toEqual({ kind: "allow" });
 
-		// Same (surface, value) → approved from cache even with no bound turn.
+		// Unbound calls must fail closed even if a prior session approved the command.
 		bridge.unbindTurn({ sessionId: "s1", turnId: "t1", reason: "completed" });
 		await expect(bridge.authorize({ requestId: "r2", toolName: "bash", command: "npm test" }))
+			.resolves.toMatchObject({ kind: "deny", reason: expect.stringContaining("no active web session") });
+
+		// Next turn in the SAME session replays the approval without prompting again.
+		bridge.bindTurn({ sessionId: "s1", turnId: "t2", emit: (event) => events.push(event), timeoutMs: 10_000 });
+		await expect(bridge.authorize({ requestId: "r3", toolName: "bash", command: "npm test" }))
 			.resolves.toEqual({ kind: "allow" });
-		// A different command still prompts/denies.
-		await expect(bridge.authorize({ requestId: "r3", toolName: "bash", command: "npm publish" }))
-			.resolves.toMatchObject({ kind: "deny" });
+
+		// A DIFFERENT session must NOT inherit s1's allow_session cache.
+		const eventsS2: Array<Record<string, unknown>> = [];
+		bridge.bindTurn({ sessionId: "s2", turnId: "t3", emit: (event) => eventsS2.push(event), timeoutMs: 10_000 });
+		const askS2 = bridge.authorize({ requestId: "r4", toolName: "bash", command: "npm test" });
+		expect(eventsS2).toHaveLength(1);
+		expect(eventsS2[0]).toMatchObject({ type: "permission_request", requestId: "r4" });
+		bridge.respond({ sessionId: "s2", turnId: "t3", requestId: "r4", decision: "deny", reason: "nope" });
+		await expect(askS2).resolves.toEqual({ kind: "deny", reason: "nope" });
+
 		expect(events.filter((event) => event.type === "permission_request")).toHaveLength(1);
+		bridge.clearSessionApprovals("s1");
+		expect(bridge.hasSessionApproval({ toolName: "bash", command: "npm test" }, "s1")).toBe(false);
 	});
 
 	it("does not carry a pending ask into a different turn", async () => {
@@ -79,7 +93,7 @@ describe("PermissionBridge", () => {
 		expect(bridge.respond({ sessionId: "s2", turnId: "t2", requestId: "r1", decision: "allow_once" })).toBe("not_found");
 	});
 
-	it("supports concurrent multi-session approval cards and shared allow_session cache", async () => {
+	it("supports concurrent multi-session approval cards with isolated allow_session caches", async () => {
 		const bridge = new PermissionBridge({ multiTurn: true });
 		const eventsA: Array<Record<string, unknown>> = [];
 		const eventsB: Array<Record<string, unknown>> = [];
@@ -99,7 +113,8 @@ describe("PermissionBridge", () => {
 
 		await expect(askA).resolves.toEqual({ kind: "allow" });
 		await expect(askB).resolves.toEqual({ kind: "deny", reason: "nope" });
-		expect(bridge.hasSessionApproval({ toolName: "bash", command: "npm test" })).toBe(true);
+		expect(bridge.hasSessionApproval({ toolName: "bash", command: "npm test" }, "s1")).toBe(true);
+		expect(bridge.hasSessionApproval({ toolName: "bash", command: "npm test" }, "s2")).toBe(false);
 		expect(bridge.respond({ sessionId: "s1", turnId: "t1", requestId: "req-a", decision: "allow_once" })).toBe("already_resolved");
 		expect(eventsA[0]).toMatchObject({ type: "permission_request", requestId: "req-a" });
 		expect(eventsB[0]).toMatchObject({ type: "permission_request", requestId: "req-b" });

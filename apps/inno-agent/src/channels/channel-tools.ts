@@ -9,7 +9,7 @@ import type { StateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { incCounter } from "../utils/metrics.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
-import { logger } from "../logger.js";
+import { channelsLogger as logger } from "../logger.js";
 
 export interface ChannelOutboxResult {
 	text: string;

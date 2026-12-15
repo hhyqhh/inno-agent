@@ -22,7 +22,7 @@
  * upgraded to the new coexistence default, since it was never user-edited.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,30 +82,7 @@ function writeWebAccessConfig(configDir: string, config: Record<string, unknown>
 	writeJson(configPath, config, { mode: 0o600 });
 }
 
-/**
- * Write the managed default config if the user has no web-search.json yet,
- * or upgrade a file that exactly matches the legacy managed default.
- */
-export function ensureWebAccessConfig(configDir: string): void {
-	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
-	try {
-		if (!existsSync(configPath)) {
-			writeWebAccessConfig(configDir, MANAGED_DEFAULT as unknown as Record<string, unknown>);
-			logger.info({ configPath }, "wrote managed pi-web-access default config");
-			return;
-		}
-		if (deepEqual(readWebAccessConfig(configDir), LEGACY_MANAGED_DEFAULT)) {
-			writeWebAccessConfig(configDir, MANAGED_DEFAULT as unknown as Record<string, unknown>);
-			logger.info({ configPath }, "upgraded legacy pi-web-access default config (search now enabled as web_research)");
-		}
-	} catch (err) {
-		// Non-fatal: pi-web-access still loads with its own defaults; without
-		// the rename its web_search would override inno's Tavily tool.
-		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
-	}
-}
-
-/** Cross-process locked atomic variant for server/extension initialization. */
+/** Cross-process locked atomic initialization. */
 export async function ensureWebAccessConfigAsync(configDir: string): Promise<void> {
 	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
 	try {

@@ -1367,6 +1367,15 @@
     },
 		"title": "Settings",
 		"aboutOverview": "Overview",
+		"diagnostics": {
+			"groupTitle": "Diagnostics & logs",
+			"exportTitle": "Export diagnostic logs",
+			"exportDesc": "Bundle the last 3 days of server, channel, and desktop logs with runtime health stats. Credentials and local paths are redacted automatically.",
+			"exportAction": "Export logs",
+			"exporting": "Exporting…",
+			"exportSuccess": "Exported diagnostic logs: {{fileName}}",
+			"exportFailed": "Failed to export diagnostic logs: {{error}}"
+		},
 		"refresh": "Refresh",
 		"loading": "Loading settings…",
 		"stats": {

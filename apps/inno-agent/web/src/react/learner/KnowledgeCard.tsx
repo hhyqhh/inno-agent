@@ -480,7 +480,7 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 								<span className="text-xs font-medium text-[var(--inno-text-subtle)]">
 									{t("profile.knowledge.diagnosis")}
 								</span>
-								<Button variant="ghost" size="xs" onClick={() => setEditingNotes(true)}>
+								<Button variant="ghost" size="xs" shape="pill" onClick={() => setEditingNotes(true)}>
 									<Pencil size={12} aria-hidden="true" />
 									<span>{t("profile.knowledge.editNotes")}</span>
 								</Button>
@@ -542,12 +542,13 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 							/>
 						</label>
 						<div className="flex justify-end gap-2">
-							<Button variant="secondary" size="xs" onClick={() => setEditingNotes(false)}>
+							<Button variant="secondary" size="xs" shape="pill" onClick={() => setEditingNotes(false)}>
 								{t("common.cancel")}
 							</Button>
 							<Button
 								variant="primary"
 								size="xs"
+								shape="pill"
 								disabled={saving}
 								onClick={() => void handleSaveNotes()}
 							>

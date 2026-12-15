@@ -6,10 +6,22 @@
  * guards stay isolated and testable.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { checkWorkspaceMutationPath } from "../workspace-path-guard.js";
+import type { ConfigHolder } from "../config-holder.js";
+import {
+	permissionBridge as defaultPermissionBridge,
+	type PermissionBridge,
+} from "../permission-bridge.js";
+import {
+	checkWorkspaceMutationPath,
+	classifyDangerousWorkspacePath,
+} from "../workspace-path-guard.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveActiveWorkspaceDir, type WorkspaceContextDeps } from "./workspace-context.js";
+
+export interface WorkspaceGuardDeps extends WorkspaceContextDeps {
+	permissionBridge?: PermissionBridge;
+}
 
 /**
  * Detect whether a bash command tries to launch a file/URL via `open` (macOS)
@@ -27,7 +39,8 @@ export function isOpenLaunchCommand(command: string): boolean {
 export function registerWorkspaceGuards(
 	pi: ExtensionAPI,
 	paths: RuntimePaths,
-	deps?: WorkspaceContextDeps,
+	deps?: WorkspaceGuardDeps,
+	configHolder?: ConfigHolder,
 ): void {
 	pi.on("tool_call", async (event) => {
 		if (event.toolName === "bash" || event.toolName === "subagent") {
@@ -74,16 +87,49 @@ export function registerWorkspaceGuards(
 		}
 
 		const check = checkWorkspaceMutationPath(workspaceDir, requestedPath);
-		if (check.allowed) return undefined;
+		if (!check.allowed) {
+			logger.warn(
+				{ toolName: event.toolName, reason: check.reason },
+				"blocked file mutation outside active workspace",
+			);
+			return {
+				block: true,
+				reason: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
+			};
+		}
 
-		logger.warn(
-			{ toolName: event.toolName, reason: check.reason },
-			"blocked file mutation outside active workspace",
-		);
-		return {
-			block: true,
-			reason: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,
-		};
+		// Sensitive workspace paths (e.g. .mcp.json, .pi/**, .git/**, .vscode/**,
+		// .skills/**, agent.md) require an explicit user approval card unless the
+		// user opted into YOLO mode (aligned with minimax-code fs-permission.ts).
+		const relativePath = check.relativePath ?? "";
+		const danger = classifyDangerousWorkspacePath(relativePath);
+		if (danger.dangerous) {
+			const mode = configHolder?.current.plugins?.permissionSystem?.mode;
+			if (mode !== "yolo") {
+				const pBridge = deps?.permissionBridge ?? defaultPermissionBridge;
+				const verdict = await pBridge.authorize({
+					source: "tool_call",
+					toolName: event.toolName,
+					surface: "path",
+					path: relativePath,
+					value: relativePath,
+					toolInputPreview: `${event.toolName} ${relativePath} (${danger.reason ?? "sensitive workspace path"})`,
+				});
+				if (verdict.kind !== "allow") {
+					logger.warn(
+						{ toolName: event.toolName, path: relativePath, dangerReason: danger.reason },
+						"blocked sensitive workspace file mutation pending approval",
+					);
+					return {
+						block: true,
+						reason: (verdict.kind === "deny" && verdict.reason)
+							|| `修改工作区敏感路径 "${relativePath}" 未获用户批准。`,
+					};
+				}
+			}
+		}
+
+		return undefined;
 	});
 
 	pi.on("tool_call", async (event) => {

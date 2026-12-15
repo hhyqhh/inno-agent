@@ -80,12 +80,12 @@ export function parseGeneratedFileBlocks(text: string): { blocks: ParsedFileBloc
 			content.push(line); index += 1;
 		}
 		if (!closed) {
-			warnings.push(`FILE block \"${path || "(unnamed)"}\" was not closed before end of stream \u2014 likely truncation (model hit max_tokens, timeout, or connection dropped). Block dropped.`);
+			warnings.push(`FILE block "${path || "(unnamed)"}" was not closed before end of stream \u2014 likely truncation (model hit max_tokens, timeout, or connection dropped). Block dropped.`);
 			if (path && isSafeIngestPath(path)) truncatedPaths.push(path);
 			continue;
 		}
 		if (!path || !isSafeIngestPath(path)) {
-			warnings.push(`FILE block with unsafe path \"${path || "(unnamed)"}\" rejected (must be under wiki/, no .., no absolute paths, and Windows-safe file names).`);
+			warnings.push(`FILE block with unsafe path "${path || "(unnamed)"}" rejected (must be under wiki/, no .., no absolute paths, and Windows-safe file names).`);
 			continue;
 		}
 		blocks.push({ path, content: content.join("\n") });
@@ -588,7 +588,7 @@ async function writeGeneratedFileBlocks(
 		throwIfAborted(signal);
 		const requestedRel = safeRelativePath(block.path, sourcePagePath);
 		if (!requestedRel) {
-			warnings.push(`FILE block \"${block.path}\" is outside Inno's supported wiki page directories and was dropped.`);
+			warnings.push(`FILE block "${block.path}" is outside Inno's supported wiki page directories and was dropped.`);
 			continue;
 		}
 		const rel = canonicalizeGeneratedPagePath(requestedRel, block.content, sourcePagePath);
@@ -602,7 +602,7 @@ async function writeGeneratedFileBlocks(
 				aggregateWrites.push(rel);
 				completedInputPaths.push(block.path);
 			} catch (err) {
-				const message = `Failed to write \"${rel}\": ${err instanceof Error ? err.message : String(err)}`;
+				const message = `Failed to write "${rel}": ${err instanceof Error ? err.message : String(err)}`;
 				logger.warn({ err, source: entry.rawPath, path: rel }, "rich wiki FILE block write failed");
 				warnings.push(message);
 				hardFailures.push(rel);
@@ -612,12 +612,12 @@ async function writeGeneratedFileBlocks(
 		const normalized = normalizeGeneratedPage(sanitizeGeneratedWikiPage(block.content), entry, sourceIdentity);
 		const routingIssue = validateWikiPageRouting(rel, normalized, routing);
 		if (routingIssue) {
-			warnings.push(`Dropped \"${rel}\" \u2014 ${routingIssue.message}`);
+			warnings.push(`Dropped "${rel}" \u2014 ${routingIssue.message}`);
 			continue;
 		}
 		const isEntityOrSource = rel.includes("/entities/") || rel.includes("/sources/");
 		if (!isEntityOrSource && !contentMatchesChineseTarget(normalized)) {
-			warnings.push(`Dropped \"${rel}\" \u2014 body language doesn't match target Chinese.`);
+			warnings.push(`Dropped "${rel}" \u2014 body language doesn't match target Chinese.`);
 			continue;
 		}
 
@@ -649,7 +649,7 @@ async function writeGeneratedFileBlocks(
 			pages.push(rel);
 			completedInputPaths.push(block.path);
 		} catch (err) {
-			const message = `Failed to write \"${rel}\": ${err instanceof Error ? err.message : String(err)}`;
+			const message = `Failed to write "${rel}": ${err instanceof Error ? err.message : String(err)}`;
 			logger.warn({ err, source: entry.rawPath, path: rel }, "rich wiki FILE block write failed");
 			warnings.push(message);
 			hardFailures.push(rel);
@@ -763,7 +763,7 @@ export async function generateRichWikiPages(
 				const completedRepairPaths = new Set(repairWrite.completedInputPaths.map(normalizedPathKey));
 				const recoveredPaths = filteredRepair.paths.filter((path) => completedRepairPaths.has(normalizedPathKey(path)));
 				for (const path of recoveredPaths) {
-					const warningPrefix = `FILE block \"${path}\" was not closed before end of stream`;
+					const warningPrefix = `FILE block "${path}" was not closed before end of stream`;
 					for (let index = warnings.length - 1; index >= 0; index -= 1) {
 						if (warnings[index].startsWith(warningPrefix)) warnings.splice(index, 1);
 					}
@@ -789,7 +789,7 @@ export async function generateRichWikiPages(
 				created.push(sourcePagePath);
 				pages.push(sourcePagePath);
 			} catch (err) {
-				const message = `Failed to write fallback source summary \"${sourcePagePath}\": ${err instanceof Error ? err.message : String(err)}`;
+				const message = `Failed to write fallback source summary "${sourcePagePath}": ${err instanceof Error ? err.message : String(err)}`;
 				warnings.push(message);
 			}
 		}

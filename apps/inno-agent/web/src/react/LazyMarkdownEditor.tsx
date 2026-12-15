@@ -8,13 +8,30 @@ interface LazyMarkdownEditorProps {
 	onChange(value: string): void;
 }
 
+/**
+ * `@uiw/react-markdown-preview` enables `rehypeRaw` by default with NO built-in
+ * sanitizer. Load `rehype-sanitize` alongside the editor and pass it through
+ * `previewOptions.rehypePlugins` so editing untrusted workspace/notebook `.md`
+ * files cannot execute scripts or event handlers in the main app origin.
+ */
 const MarkdownEditor = lazy(async () => {
-	const [, , mod] = await Promise.all([
+	const [, , mod, sanitizeMod] = await Promise.all([
 		import("@uiw/react-md-editor/markdown-editor.css"),
 		import("@uiw/react-markdown-preview/markdown.css"),
 		import("@uiw/react-md-editor"),
+		import("rehype-sanitize"),
 	]);
-	return { default: mod.default };
+	const Editor = mod.default;
+	const rehypeSanitize = sanitizeMod.default;
+	const defaultSchema = sanitizeMod.defaultSchema;
+	const previewOptions = {
+		rehypePlugins: [[rehypeSanitize, defaultSchema]] as never,
+	};
+	return {
+		default: function SanitizedMarkdownEditor(props: Omit<React.ComponentProps<typeof Editor>, "previewOptions">) {
+			return <Editor {...props} previewOptions={previewOptions} />;
+		},
+	};
 });
 
 function MarkdownEditorFallback() {

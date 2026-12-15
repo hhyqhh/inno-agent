@@ -2,7 +2,7 @@ import type { ChatChannel } from "../channel.js";
 import { FileSendNotSupportedError } from "../channel.js";
 import type { IncomingMessage, PushTarget, ChannelName } from "../types.js";
 import type { BridgeReplyBody, BridgePushBody, BridgeHealthStatus } from "./types.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 export class BridgeChannel implements ChatChannel {
 	readonly name: string;

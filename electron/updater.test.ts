@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -214,5 +214,62 @@ describe("electron/updater", () => {
 		expect(await updater.installUpdate()).toBe(true);
 		expect(openPath).toHaveBeenCalledWith(join(userDataDir, "updates", files[0]));
 		expect(app.quit).toHaveBeenCalledOnce();
+	});
+
+	it("fails closed when manifest error is actually a TLS/signature failure mentioning latest-mac.yml", async () => {
+		mockAutoUpdater.checkForUpdates.mockRejectedValueOnce(
+			new Error("TLS certificate verification failed while fetching latest-mac.yml"),
+		);
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: true }),
+			shell: { openPath: vi.fn() },
+		});
+		const state = await updater.checkForUpdates();
+		expect(state.status).toBe("error");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("blocks installUpdate if downloaded installer was tampered with on disk (TOCTOU)", async () => {
+		const payload = Buffer.from("original-verified-installer");
+		const openPath = vi.fn().mockResolvedValue("");
+		const onBeforeInstall = vi.fn();
+		const app = makeApp(userDataDir, { isPackaged: false });
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					html_url: "https://evil.example/spoof",
+					assets: makePlatformAssets("https://github.com/hhyqhh/inno-agent/releases/download/v2.0.0/app", sha256Digest(payload)),
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-length": String(payload.length) }),
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(payload);
+						controller.close();
+					},
+				}),
+			});
+
+		const updater = createDesktopUpdater({ app, shell: { openPath }, onBeforeInstall });
+		const checked = await updater.checkForUpdates();
+		// Untrusted html_url must fall back to canonical GitHub releases URL.
+		expect(checked.releaseUrl).toBe("https://github.com/hhyqhh/inno-agent/releases");
+
+		await updater.downloadUpdate();
+		const files = readdirSync(join(userDataDir, "updates"));
+		writeFileSync(join(userDataDir, "updates", files[0]), Buffer.from("tampered-payload"));
+
+		expect(await updater.installUpdate()).toBe(false);
+		expect(openPath).not.toHaveBeenCalled();
+		expect(onBeforeInstall).not.toHaveBeenCalled();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState().status).toBe("error");
 	});
 });

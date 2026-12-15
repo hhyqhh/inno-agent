@@ -5,6 +5,7 @@ import { ChevronRight } from "lucide-react";
 import type { PendingQuestion, QuestionAnswer, QuestionData, QuestionnaireResult } from "../types/chat.js";
 import { chatStore } from "../stores/chat-store.js";
 import { normalizeMarkdownMath } from "../utils/markdown-math.js";
+import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { AnsweredQuestionCard, OptionRow } from "./chat/AnsweredQuestionCard.js";
 import { Button, Textarea, useUITransition } from "./ui/index.js";
 import { QuestionCard } from "./chat/QuestionCard.js";
@@ -108,7 +109,7 @@ function QuestionTab({
 
 	return (
 		<div className="min-w-0 space-y-2.5">
-			<markdown-block className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
+			<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
 
 			<div className={hasPreview ? "grid min-w-0 gap-2.5 @min-[520px]:grid-cols-2" : "min-w-0"}>
 				<div className="min-w-0 space-y-1.5" role="group" aria-label={t(isMulti ? "question.multiSelect" : "question.singleSelect")}>

@@ -173,7 +173,8 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		if (this.autoOpenedTabs.has(tab)) return;
 		this.autoOpenedTabs.add(tab);
 		// Notebook and learner profile graduated from right-panel tabs to top-level pages.
-		appStore.setPage(tab === "profile" ? "learner" : "notebook");
+		// Pass "none" so replay page switches don't pollute browser history or overwrite #/case/<id>.
+		appStore.setPage(tab === "profile" ? "learner" : "notebook", "none");
 	}
 
 	play(): void {

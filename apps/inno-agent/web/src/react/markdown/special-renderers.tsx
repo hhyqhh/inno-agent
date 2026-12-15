@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRenderer, type CustomRendererProps } from "streamdown";
 import { EnhancedCodeRenderer } from "./EnhancedCodeRenderer.js";
 import { markdownMaxHeight } from "./shared.js";
+import { createWebLogger } from "../../utils/logger.js";
+
+const specialRendererLogger = createWebLogger("markdown-renderer");
 
 export { EnhancedCodeRenderer };
 
@@ -42,7 +45,7 @@ class RendererErrorBoundary extends Component<{
 	}
 
 	componentDidCatch(error: unknown) {
-		console.error("[inno] Markdown block renderer failed; showing source fallback", error);
+		specialRendererLogger.error("Markdown block renderer failed; showing source fallback", error);
 	}
 
 	componentDidUpdate(previous: { resetKey: string }) {

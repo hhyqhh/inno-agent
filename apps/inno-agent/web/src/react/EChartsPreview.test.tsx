@@ -182,4 +182,41 @@ describe("ECharts preview lifecycle", () => {
 		expect(host).not.toBeNull();
 		expect(resizeObserverMock.observe).toHaveBeenCalledWith(host);
 	});
+
+	it("hardens ECharts tooltips to richText, strips HTML formatter/extraCssText, and rejects deep or unsafe URL configs", async () => {
+		const xssFence = [
+			"```echarts",
+			JSON.stringify({
+				tooltip: {
+					show: true,
+					alwaysShowContent: true,
+					renderMode: "html",
+					extraCssText: "position:fixed;inset:0;",
+					formatter: '<img src=x onerror="alert(1)">{a}: {c}',
+				},
+				series: [{ type: "bar", data: [10], tooltip: { renderMode: "html", extraCssText: "color:red" } }],
+			}),
+			"```",
+		].join("\n");
+		render(<MarkdownArtifact content={xssFence} />);
+		await waitFor(() => expect(echartsMock.init).toHaveBeenCalledTimes(1));
+		const chart = echartsMock.init.mock.results[0]!.value;
+		const passedOption = chart.setOption.mock.calls[0]![0] as Record<string, any>;
+		expect(passedOption.tooltip.renderMode).toBe("richText");
+		expect(passedOption.tooltip.extraCssText).toBeUndefined();
+		expect(passedOption.tooltip.formatter).toBe("{a}: {c}");
+		expect(passedOption.series[0].tooltip.renderMode).toBe("richText");
+		expect(passedOption.series[0].tooltip.extraCssText).toBeUndefined();
+
+		cleanup();
+		vi.clearAllMocks();
+
+		// Deeply nested (>32) object must fail closed instead of bypassing URL checks.
+		let nested: Record<string, unknown> = { url: "javascript:alert(1)" };
+		for (let i = 0; i < 36; i++) nested = { a: nested };
+		const deepFence = ["```echarts", JSON.stringify({ series: [{ type: "bar", data: [1] }], extra: nested }), "```"].join("\n");
+		const { container } = render(<MarkdownArtifact content={deepFence} />);
+		await waitFor(() => expect(container.querySelector('[data-inno-artifact="echarts"]')).not.toBeNull());
+		expect(echartsMock.init).not.toHaveBeenCalled();
+	});
 });

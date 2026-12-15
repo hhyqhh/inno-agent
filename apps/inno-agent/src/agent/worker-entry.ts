@@ -9,6 +9,7 @@
 import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
 import { logger } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
@@ -62,6 +63,7 @@ let activeTurn: {
 	turnId: string;
 	sessionId: string;
 	workspaceSnapshot: TurnWorkspaceSnapshot | null;
+	cancelled: boolean;
 } | null = null;
 
 const pendingQuestions = new Map<string, (result: QuestionBridgeResult) => void>();
@@ -207,12 +209,13 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "turn:run": {
-			activeTurn = {
+			const turnState = {
 				turnId: msg.turnId,
 				sessionId: msg.sessionId,
 				workspaceSnapshot: msg.workspaceSnapshot ?? null,
+				cancelled: false,
 			};
-			let cancelled = false;
+			activeTurn = turnState;
 			try {
 				if (msg.targetModel) {
 					await alignWorkerModel(msg.targetModel);
@@ -227,15 +230,15 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 							turnId: msg.turnId,
 							sessionId: msg.sessionId,
 							sessionPath: msg.sessionPath,
-							event,
+							event: sanitizeDisplayPiEvent(event),
 						});
 					},
 					msg.images,
 					{
 						token: msg.turnId,
-						isCancellationRequested: () => cancelled,
+						isCancellationRequested: () => turnState.cancelled,
 						onFinish: (outcome) => {
-							if (outcome.type === "aborted") cancelled = true;
+							if (outcome.type === "aborted") turnState.cancelled = true;
 						},
 						onFinalizeFailure: () => {},
 					},
@@ -250,35 +253,49 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 				} catch {
 					// Context usage snapshot is best-effort telemetry.
 				}
+				if (turnState.cancelled && msg.mode !== "compact") {
+					// Flush any pending user turn directly inside the worker BEFORE
+					// emitting `turn:done` so Master's `confirmPersistence` sees it
+					// immediately without an unacquired-worker RPC race.
+					try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
+				}
 				sendToMaster({
 					type: "turn:done",
 					turnId: msg.turnId,
 					sessionId: msg.sessionId,
 					sessionPath: msg.sessionPath,
-					status: cancelled ? "aborted" : "completed",
+					status: turnState.cancelled ? "aborted" : "completed",
 					fullText,
-					...(cancelled ? { reason: "cancelled" } : {}),
+					...(turnState.cancelled ? { reason: "cancelled" } : {}),
 					...(contextUsage ? { contextUsage } : {}),
 				});
 			} catch (err) {
+				if (msg.mode !== "compact") {
+					try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
+				}
 				sendToMaster({
 					type: "turn:done",
 					turnId: msg.turnId,
 					sessionId: msg.sessionId,
 					sessionPath: msg.sessionPath,
-					status: cancelled ? "aborted" : "error",
+					status: turnState.cancelled ? "aborted" : "error",
 					fullText: "",
 					errorMessage: err instanceof Error ? err.message : String(err),
-					errorCode: cancelled ? "ABORTED" : "INTERNAL",
+					errorCode: turnState.cancelled ? "ABORTED" : "INTERNAL",
 				});
 			} finally {
-				activeTurn = null;
+				if (activeTurn === turnState) activeTurn = null;
 				rejectAllPendingBridges("turn_finished");
 			}
 			return;
 		}
 
 		case "turn:abort": {
+			// Mark the active turn cancelled BEFORE aborting PI so clean abort
+			// resolution reports `status: "aborted"` instead of `"completed"`.
+			if (activeTurn && activeTurn.turnId === msg.turnId) {
+				activeTurn.cancelled = true;
+			}
 			rejectAllPendingBridges(msg.reason || "aborted");
 			await abortPromptForTurnToken(msg.turnId);
 			return;

@@ -7,7 +7,8 @@
  * - `domain-tools.ts`: L1/L2/L3 capabilities, slash commands, Document/OCR/Tavily/Office/Practice tools
  * - `bundled-plugins.ts`: shared-jiti loading of bundled third-party TS PI plugins
  */
-import type { ExtensionAPI, ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createBashTool, type ExtensionAPI, type ExtensionFactory, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createBashEnvSpawnHook } from "../utils/subprocess-env.js";
 import { setDefaultModel, updateConfigAsync } from "../config.js";
 import { createDefaultCapabilities } from "../bootstrap/default-capabilities.js";
 import type { AgentCapabilityFactory } from "./capabilities.js";
@@ -178,8 +179,25 @@ export function createInnoExtension(
 			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),
 		});
 
+		// Strip Inno/PI runtime boundary env vars (Layer A) and parent-only
+		// provider/channel secrets (Layer B) from every agent bash subprocess
+		// (modeled on minimax-code's bash-subprocess-env.ts). When `--sandbox`
+		// is active, pi-sandbox loads afterwards and wraps bash in OS sandboxing.
+		const bashEnvHook = createBashEnvSpawnHook({ mode: "scrub" });
+		const baseBashTool = createBashTool(paths.workspaceDir, { spawnHook: bashEnvHook });
+		pi.registerTool({
+			...baseBashTool,
+			execute: async (id, params, signal, onUpdate, ctx) => {
+				const effectiveCwd = ctx?.cwd || resolveActiveWorkspaceDir(paths, deps);
+				const scopedBash = effectiveCwd === paths.workspaceDir
+					? baseBashTool
+					: createBashTool(effectiveCwd, { spawnHook: bashEnvHook });
+				return scopedBash.execute(id, params, signal, onUpdate);
+			},
+		});
+
 		registerDomainTools(pi, configHolder, paths, capabilities, deps);
-		registerWorkspaceGuards(pi, paths, deps);
+		registerWorkspaceGuards(pi, paths, deps, configHolder);
 		registerWorkspaceContextHook(pi, configHolder, paths, capabilities, deps);
 
 		// 4. Bundled third-party TS PI extensions (via shared jiti loader).

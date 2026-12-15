@@ -7,7 +7,7 @@ import { DedupeStore } from "./dedupe-store.js";
 import { ChannelRunLog, generateRunId } from "./run-log.js";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { logger, runWithLogContext } from "../logger.js";
+import { channelsLogger as logger, runWithLogContext } from "../logger.js";
 import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
@@ -308,7 +308,7 @@ export class PersonalChannelDispatcher {
 	private async safeReply(channel: ChatChannel, msg: IncomingMessage, text: string): Promise<void> {
 		try {
 			await channel.reply(msg, text);
-		} catch (err) {
+		} catch {
 			logger.error("dispatcher reply failed, retrying");
 			try {
 				await channel.reply(msg, text);

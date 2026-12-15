@@ -8,6 +8,7 @@ import { ChatCenter } from "@inno-web/react/ChatCenter.js";
 import { FeaturePage } from "@inno-web/react/FeaturePage.js";
 import { SessionSidebar } from "@inno-web/react/SessionSidebar.js";
 import { WorkspacePanel } from "@inno-web/react/WorkspacePanel.js";
+import { InnoDndProvider } from "@inno-web/react/ui/dnd-backend.js";
 import { fetchCaseIndex } from "./cases.js";
 import { mockBackend } from "./mock/runtime.js";
 import { ReplayTransport } from "./replay/Transport.js";
@@ -127,33 +128,35 @@ export function App() {
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 
 	return (
-		<div
-			className={`app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
-			style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
-		>
-			<SessionSidebar
-				collapsed={app.sidebarCollapsed}
-				isDesktopWindow={false}
-				onOpenSearch={noopSearch}
-				onPreviewFile={openPreviewFile}
-			/>
-			{chatVisible ? (
-				<>
-					<div className="relative h-full min-h-0 min-w-0">
-						<ChatCenter onPreviewFile={openPreviewFile} />
-						<ReplayTransport />
-					</div>
-					<WorkspacePanel
-						mode={app.workspaceMode}
-						width={app.workspaceWidth}
-						onModeChange={setWorkspaceMode}
-						onWidthChange={setWorkspaceWidth}
-						onPreviewFile={openPreviewFile}
-					/>
-				</>
-			) : (
-				<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
-			)}
-		</div>
+		<InnoDndProvider>
+			<div
+				className={`relative app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+				style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
+			>
+				<SessionSidebar
+					collapsed={app.sidebarCollapsed}
+					isDesktopWindow={false}
+					onOpenSearch={noopSearch}
+					onPreviewFile={openPreviewFile}
+				/>
+				{chatVisible ? (
+					<>
+						<div className="relative h-full min-h-0 min-w-0">
+							<ChatCenter onPreviewFile={openPreviewFile} />
+						</div>
+						<WorkspacePanel
+							mode={app.workspaceMode}
+							width={app.workspaceWidth}
+							onModeChange={setWorkspaceMode}
+							onWidthChange={setWorkspaceWidth}
+							onPreviewFile={openPreviewFile}
+						/>
+					</>
+				) : (
+					<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
+				)}
+				<ReplayTransport />
+			</div>
+		</InnoDndProvider>
 	);
 }

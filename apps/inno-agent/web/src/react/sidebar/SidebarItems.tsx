@@ -146,7 +146,6 @@ function SessionTitleRow({
 	const {
 		titleViewportRef,
 		titleMeasureRef,
-		titleOverflowing,
 		marqueeActive,
 		marqueeShift,
 		titleMarqueeDuration,

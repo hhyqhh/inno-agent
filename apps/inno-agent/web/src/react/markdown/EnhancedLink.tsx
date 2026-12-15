@@ -145,8 +145,8 @@ export function EnhancedLink({
 			>
 				<span className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--inno-accent)]" /><span className="min-w-0"><span className="block font-medium">{t("markdown.externalLinkTitle", "即将打开外部网站")}</span><span className="mt-0.5 block truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{url.hostname}</span></span></span>
 				<span className="mt-2 flex justify-end gap-1.5">
-					<Button variant="ghost" size="xs" onClick={() => setConfirming(false)}><X size={12} />{t("common.cancel", "取消")}</Button>
-					<Button variant="primary" size="xs" onClick={openExternal}>{t("markdown.continueOpen", "继续打开")}</Button>
+					<Button variant="ghost" size="xs" shape="pill" onClick={() => setConfirming(false)}><X size={12} />{t("common.cancel", "取消")}</Button>
+					<Button variant="primary" size="xs" shape="pill" onClick={openExternal}>{t("markdown.continueOpen", "继续打开")}</Button>
 				</span>
 			</PopoverContent>
 		</Popover>

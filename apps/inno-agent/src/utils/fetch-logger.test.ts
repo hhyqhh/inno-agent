@@ -16,7 +16,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * every fetch below goes through the wrapper.
  */
 
-const SECRET_MARKER = "sk-super-secret-prompt-content";
+const BODY_MARKER = "private-prompt-content-marker";
+const SECRET_TOKEN = "sk-super-secret-prompt-content";
 
 let dataDir: string;
 let server: Server;
@@ -56,7 +57,7 @@ beforeAll(async () => {
 				return;
 			}
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ ok: true, echo: SECRET_MARKER }));
+			res.end(JSON.stringify({ ok: true, echo: `${BODY_MARKER} ${SECRET_TOKEN}` }));
 		});
 	});
 	await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
@@ -76,13 +77,14 @@ describe("fetch logger privacy", () => {
 		await fetch(`${baseUrl}/v1/chat/completions`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ messages: [{ role: "user", content: SECRET_MARKER }] }),
+			body: JSON.stringify({ messages: [{ role: "user", content: `${BODY_MARKER} ${SECRET_TOKEN}` }] }),
 		});
 
 		const log = await waitForLog((l) => l.includes("RESP"));
 		expect(log).toContain("REQ →");
 		expect(log).toContain("RESP ← 200");
-		expect(log).not.toContain(SECRET_MARKER);
+		expect(log).not.toContain(BODY_MARKER);
+		expect(log).not.toContain(SECRET_TOKEN);
 		// Quoted field names — requestBodyBytes/responseBodyBytes are allowed.
 		expect(log).not.toContain('"requestBody"');
 		expect(log).not.toContain('"responseBody"');
@@ -94,11 +96,14 @@ describe("fetch logger privacy", () => {
 			await fetch(`${baseUrl}/v1/chat/completions`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ messages: [{ role: "user", content: SECRET_MARKER }] }),
+				body: JSON.stringify({ messages: [{ role: "user", content: `${BODY_MARKER} ${SECRET_TOKEN}` }] }),
 			});
 
 			const log = await waitForLog((l) => (l.match(/RESP ←/g) ?? []).length >= 2);
-			expect(log).toContain(SECRET_MARKER);
+			expect(log).toContain(BODY_MARKER);
+			// Even when LOG_LLM_BODY=1 is enabled, value-level secret redaction still scrubs API keys.
+			expect(log).not.toContain(SECRET_TOKEN);
+			expect(log).toContain("[REDACTED]");
 		} finally {
 			delete process.env.LOG_LLM_BODY;
 		}

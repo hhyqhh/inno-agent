@@ -14,6 +14,9 @@ import {
 } from "../api/sessions.js";
 import { getSessionWorkspace } from "../api/workspaces.js";
 import { abortChat, getChatStatus } from "../api/chat.js";
+import { createWebLogger } from "../utils/logger.js";
+
+const sessionsLogger = createWebLogger("sessions");
 import { ApiError, withTimeout } from "../api/client.js";
 import { chatStore } from "./chat-store.js";
 import type { ChatMessage, PendingQuestion } from "../types/chat.js";
@@ -247,7 +250,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 				}
 			})
 			.catch((err) => {
-				console.warn(`[sessions] failed to load workspace for ${id}:`, err instanceof Error ? err.message : err);
+				sessionsLogger.warn(`failed to load workspace for ${id}`, err instanceof Error ? err.message : err);
 			});
 
 			try {
@@ -260,7 +263,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			// on a later frame when the lazy chunk finishes loading.
 			const mermaidRuntimeReady = waitForMermaidRuntime(session.messages);
 			const chatStatus = await getChatStatus(id).catch((error) => {
-				console.warn(`[sessions] failed to load chat status for ${id}:`, error instanceof Error ? error.message : error);
+				sessionsLogger.warn(`failed to load chat status for ${id}`, error instanceof Error ? error.message : error);
 				return { found: false } as Awaited<ReturnType<typeof getChatStatus>>;
 			});
 			if (requestId !== this._openRequestId) return;
@@ -288,7 +291,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 				}
 			}).catch((err) => {
 				if (activation.signal.aborted) return;
-				console.warn(`[sessions] failed to activate ${id}: ${err instanceof Error ? err.message : String(err)}`);
+				sessionsLogger.warn(`failed to activate ${id}`, err instanceof Error ? err.message : String(err));
 			});
 
 			if (isLiveStream && chatStatus.stream) {

@@ -41,8 +41,9 @@ describe("MarkdownArtifact error recovery", () => {
 
 		expect(container.querySelector("pre")).toBeNull();
 		expect(error).toHaveBeenCalledWith(
-		"[inno] Markdown rendering failed; falling back to plain text",
-		expect.any(Error),
+			"[markdown]",
+			"Markdown rendering failed; falling back to plain text",
+			expect.any(Error),
 		);
 	});
 });

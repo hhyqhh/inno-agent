@@ -196,7 +196,8 @@ export async function handleChannelsRoutes(
 		try {
 			const qr = await wechatChannel.getClient().getQrCode();
 			const raw = qr.qrcode_img_content ?? "";
-			logger.info(`[wechat] QR response: qrcode=${qr.qrcode}, img_content length=${raw.length}, prefix=${raw.slice(0, 40)}`);
+			// Never log the live qr.qrcode auth token in plaintext.
+			logger.info({ imgContentLength: raw.length, hasQrCode: Boolean(qr.qrcode) }, "[wechat] QR login code issued");
 			let qrUrl = raw;
 			if (qrUrl && !qrUrl.startsWith("data:") && !qrUrl.startsWith("http")) {
 				qrUrl = `data:image/png;base64,${qrUrl}`;

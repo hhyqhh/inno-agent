@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const TITLE_MARQUEE_SPEED_PX_PER_SECOND = 28;
 // Keep minimal trailing padding (2px) so marquee end aligns naturally with the row's gap-1.5.
@@ -34,24 +34,69 @@ export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
 	enabled = true,
 ): TSnapshot {
 	const getSnapshotRef = useRef(getSnapshot);
-	const [snapshot, setSnapshot] = useState(getSnapshot);
 	getSnapshotRef.current = getSnapshot;
+	const versionRef = useRef(0);
+	const cachedRef = useRef<{
+		initialized: boolean;
+		store: TStore | null;
+		version: number;
+		selector: (() => TSnapshot) | null;
+		enabled: boolean;
+		value: TSnapshot;
+	}>({
+		initialized: false,
+		store: null,
+		version: -1,
+		selector: null,
+		enabled,
+		value: undefined as TSnapshot,
+	});
 
-	useEffect(() => {
-		if (!enabled) return;
-		setSnapshot((prev) => {
-			const next = getSnapshotRef.current();
-			return snapshotEqual(prev, next) ? prev : next;
-		});
-		return store.on("change", () => {
-			setSnapshot((prev) => {
-				const next = getSnapshotRef.current();
-				return snapshotEqual(prev, next) ? prev : next;
-			});
-		});
-	}, [store, enabled]);
+	const subscribe = useCallback(
+		(onStoreChange: () => void) =>
+			enabled
+				? store.on("change", () => {
+					versionRef.current += 1;
+					onStoreChange();
+				})
+				: () => {},
+		[store, enabled],
+	);
 
-	return snapshot;
+	// Cache per (store, version, selector) so repeated useSyncExternalStore
+	// reads within the same render/commit cycle always return an Object.is-equal
+	// reference even when a selector constructs derived arrays/objects, while
+	// still re-evaluating on store emits or fresh prop-closing selectors.
+	const getCachedSnapshot = (): TSnapshot => {
+		const cached = cachedRef.current;
+		if (!enabled && cached.initialized) {
+			return cached.value;
+		}
+		if (
+			cached.initialized
+			&& cached.store === store
+			&& cached.version === versionRef.current
+			&& cached.selector === getSnapshotRef.current
+			&& cached.enabled === enabled
+		) {
+			return cached.value;
+		}
+		const next = getSnapshotRef.current();
+		const value = cached.initialized && snapshotEqual(cached.value, next)
+			? cached.value
+			: next;
+		cachedRef.current = {
+			initialized: true,
+			store,
+			version: versionRef.current,
+			selector: getSnapshotRef.current,
+			enabled,
+			value,
+		};
+		return value;
+	};
+
+	return useSyncExternalStore(subscribe, getCachedSnapshot, getCachedSnapshot);
 }
 
 // Share a single ResizeObserver across all marquee titles and batch layout

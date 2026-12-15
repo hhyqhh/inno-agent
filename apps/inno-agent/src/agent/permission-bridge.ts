@@ -93,6 +93,7 @@ export interface PermissionBridgePersistence {
 export type PermissionResponseStatus = "accepted" | "not_found" | "scope_mismatch" | "already_resolved";
 
 const MAX_RESOLVED_HISTORY = 128;
+const MAX_SESSION_APPROVALS = 512;
 
 const NO_UI_REASON =
 	"Permission prompt unavailable (no active web session). The operation was denied; " +
@@ -104,7 +105,9 @@ export class PermissionBridge {
 	private defaultTurnId: string | null = null;
 	private pendings = new Map<string, PendingAsk>();
 	private resolved = new Map<string, Pick<PendingAsk, "requestId" | "sessionId" | "turnId">>();
-	/** (surface, value) pairs the user approved for this process session. */
+	/** (sessionId, surface, value) tuples the user approved via `allow_session`.
+	 *  Scoped strictly per sessionId so approving a command/path in one session
+	 *  never leaks across concurrent sessions, workspaces, channels, or jobs. */
 	private sessionApprovals = new Set<string>();
 	private persistence: PermissionBridgePersistence | null = null;
 
@@ -135,20 +138,31 @@ export class PermissionBridge {
 		this.defaultTurnId = binding.turnId;
 	}
 
-	hasSessionApproval(details: PermissionAskDetails): boolean {
-		const sessionKey = sessionApprovalKey(details);
+	hasSessionApproval(details: PermissionAskDetails, sessionId?: string): boolean {
+		const effectiveSessionId = sessionId ?? (this.defaultTurnId ? this.bindings.get(this.defaultTurnId)?.sessionId : undefined);
+		if (!effectiveSessionId) return false;
+		const sessionKey = sessionApprovalKey(effectiveSessionId, details);
 		return Boolean(sessionKey && this.sessionApprovals.has(sessionKey));
+	}
+
+	/** Remove all cached `allow_session` approvals for a closed/deleted session. */
+	clearSessionApprovals(sessionId: string): void {
+		if (!sessionId) return;
+		const prefix = `${sessionId}\0`;
+		for (const key of this.sessionApprovals) {
+			if (key.startsWith(prefix)) this.sessionApprovals.delete(key);
+		}
 	}
 
 	/** Called by the plugin's authorizer link. Never throws — every failure
 	 *  mode resolves to a deny verdict so the agent loop always continues. */
 	authorize(details: PermissionAskDetails): Promise<AuthorizerVerdict> {
-		const sessionKey = sessionApprovalKey(details);
+		const binding = this.defaultTurnId ? this.bindings.get(this.defaultTurnId) ?? null : null;
+		if (!binding) return Promise.resolve({ kind: "deny", reason: NO_UI_REASON });
+		const sessionKey = sessionApprovalKey(binding.sessionId, details);
 		if (sessionKey && this.sessionApprovals.has(sessionKey)) {
 			return Promise.resolve({ kind: "allow" });
 		}
-		const binding = this.defaultTurnId ? this.bindings.get(this.defaultTurnId) ?? null : null;
-		if (!binding) return Promise.resolve({ kind: "deny", reason: NO_UI_REASON });
 		return this.authorizeWithBinding(binding, details, sessionKey);
 	}
 
@@ -157,13 +171,13 @@ export class PermissionBridge {
 		scope: { sessionId: string; turnId: string },
 		details: PermissionAskDetails,
 	): Promise<AuthorizerVerdict> {
-		const sessionKey = sessionApprovalKey(details);
-		if (sessionKey && this.sessionApprovals.has(sessionKey)) {
-			return Promise.resolve({ kind: "allow" });
-		}
 		const binding = this.bindings.get(scope.turnId);
 		if (!binding || binding.sessionId !== scope.sessionId) {
 			return Promise.resolve({ kind: "deny", reason: NO_UI_REASON });
+		}
+		const sessionKey = sessionApprovalKey(scope.sessionId, details);
+		if (sessionKey && this.sessionApprovals.has(sessionKey)) {
+			return Promise.resolve({ kind: "allow" });
 		}
 		return this.authorizeWithBinding(binding, details, sessionKey);
 	}
@@ -293,7 +307,12 @@ export class PermissionBridge {
 		}
 		if (pending.sessionId !== input.sessionId || pending.turnId !== input.turnId) return "scope_mismatch";
 		if (input.decision === "allow_session" && pending.sessionKey) {
+			this.sessionApprovals.delete(pending.sessionKey);
 			this.sessionApprovals.add(pending.sessionKey);
+			if (this.sessionApprovals.size > MAX_SESSION_APPROVALS) {
+				const oldest = this.sessionApprovals.values().next().value as string | undefined;
+				if (oldest !== undefined) this.sessionApprovals.delete(oldest);
+			}
 		}
 		const verdict: AuthorizerVerdict = input.decision === "deny"
 			? { kind: "deny", reason: input.reason?.trim() || "Denied by the user. Do not retry this operation." }
@@ -367,14 +386,15 @@ export class PermissionBridge {
 	}
 }
 
-/** Stable cache key for session approvals: the display surface plus its
- *  normalized value (command for bash, path for file tools, …). Returns null
- *  when the ask carries no usable value — such asks never cache. */
-function sessionApprovalKey(details: PermissionAskDetails): string | null {
+/** Stable cache key for session approvals: sessionId + display surface + its
+ *  normalized value (command for bash, path for file tools, …), separated by NUL
+ *  to prevent boundary collisions. Returns null when the ask carries no usable
+ *  session/surface/value — such asks never cache. */
+function sessionApprovalKey(sessionId: string, details: PermissionAskDetails): string | null {
 	const surface = details.surface ?? details.toolName ?? null;
 	const value = details.value ?? details.command ?? details.path ?? details.target ?? details.skillName ?? null;
-	if (!surface || !value) return null;
-	return `${surface}${value}`;
+	if (!sessionId || !surface || !value) return null;
+	return `${sessionId}\0${surface}\0${value}`;
 }
 
 export const permissionBridge = new PermissionBridge();

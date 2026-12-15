@@ -713,7 +713,10 @@
 	border-left: 1px solid var(--inno-border);
 	color: var(--inno-text-muted);
 	font-size: var(--text-xs);
-	line-height: 1.7;
+	/* Keep detail line-heights on integer CSS pixels (20px comfortable / 19px compact)
+	   so wrapped lines inside a Collapsible share the same subpixel phase and never
+	   cross Chromium's .5 rounding boundary independently on the final animation frame. */
+	line-height: var(--inno-line-height-body-xs);
 	overflow-anchor: none;
 }
 
@@ -726,7 +729,10 @@
 	word-break: break-word;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 	font-size: var(--text-xs);
-	line-height: 1.6;
+	/* Fractional unitless line-height (e.g. 1.6 -> 19.2px) gives line 2 a different
+	   subpixel offset than line 1, causing a 1px downward snap on wrapped error text
+	   when an outer TraceCollapsible settles its tail subpixel height. */
+	line-height: var(--inno-line-height-body-xs);
 }
 
 .inno-trace-readable {
@@ -736,7 +742,7 @@
 }
 
 .inno-trace-readable.is-clipped {
-	max-height: 13.6em; /* Eight lines at the detail body's 1.7 line height. */
+	max-height: calc(var(--inno-line-height-body-xs) * 8); /* Eight lines at the detail body's integer line height. */
 	overflow: hidden;
 }
 

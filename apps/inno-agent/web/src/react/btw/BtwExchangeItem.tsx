@@ -91,6 +91,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 						<Button
 							variant="secondary"
 							size="compact"
+							shape="pill"
 							className="shrink-0"
 							onClick={() => onRetry(exchange.id)}
 						>
@@ -171,6 +172,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 									<Button
 										variant="ghost"
 										size="xs"
+										shape="pill"
 										disabled={bringingBackBusy}
 										title={t("btw.bringBackHint")}
 										onClick={() => onBringBack(exchange)}
@@ -183,6 +185,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 							<Button
 								variant="ghost"
 								size="xs"
+								shape="pill"
 								disabled={savingNoteBusy}
 								onClick={() => onSaveAsNote(exchange)}
 							>

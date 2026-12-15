@@ -12,18 +12,63 @@ export class ApiError extends Error {
 
 const BASE_URL = ""; // Same origin — Vite proxy in dev
 
+function normalizeHeadersRecord(initHeaders?: HeadersInit): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (!initHeaders) return out;
+	if (initHeaders instanceof Headers) {
+		initHeaders.forEach((value, key) => {
+			out[key] = value;
+		});
+		return out;
+	}
+	if (Array.isArray(initHeaders)) {
+		for (const [key, value] of initHeaders) {
+			out[key] = value;
+		}
+		return out;
+	}
+	for (const [key, value] of Object.entries(initHeaders)) {
+		if (value !== undefined) out[key] = value;
+	}
+	return out;
+}
+
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+	// Spread `options` BEFORE `headers` so caller-supplied headers merge with
+	// the JSON default instead of silently overwriting `Content-Type`. Keep a
+	// plain object record for callers/tests inspecting `init.headers["Content-Type"]`.
+	const isRawBinaryBody = typeof FormData !== "undefined" && options?.body instanceof FormData
+		|| typeof Blob !== "undefined" && options?.body instanceof Blob;
+	const headers = normalizeHeadersRecord(options?.headers);
+	const hasContentType = Object.keys(headers).some((key) => key.toLowerCase() === "content-type");
+	if (!isRawBinaryBody && !hasContentType) {
+		headers["Content-Type"] = "application/json";
+	}
 	const res = await fetch(`${BASE_URL}${path}`, {
-		headers: { "Content-Type": "application/json", ...options?.headers },
 		...options,
+		headers,
 	});
 	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new ApiError(res.status, (body as Record<string, string>).error || res.statusText, body as Record<string, unknown>);
+		const rawText = await res.text().catch(() => "");
+		let body: Record<string, unknown> = {};
+		if (rawText) {
+			try {
+				const parsed = JSON.parse(rawText);
+				if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+			} catch {
+				// Preserve plain-text / proxy HTML error snippets when response isn't JSON.
+			}
+		}
+		const message = (typeof body.error === "string" && body.error)
+			|| (rawText.trim() ? rawText.trim().slice(0, 200) : "")
+			|| res.statusText;
+		throw new ApiError(res.status, message, body);
 	}
-	// 204 No Content
-	if (res.status === 204) return undefined as T;
-	return res.json() as Promise<T>;
+	// 204 No Content or empty 200/202 body
+	if (res.status === 204 || res.headers.get("content-length") === "0") return undefined as T;
+	const text = await res.text();
+	if (!text.trim()) return undefined as T;
+	return JSON.parse(text) as T;
 }
 
 /** Reject with `message` if the promise doesn't settle within `ms`. */
@@ -46,16 +91,33 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
  * sessions can accumulate stale SSE connections that exhaust Chromium's
  * 6-connection-per-origin pool, causing all subsequent fetch() calls to hang.
  */
+function parseSseDataLine<T>(line: string): { done?: true; value?: T } | null {
+	const clean = line.endsWith("\r") ? line.slice(0, -1) : line;
+	if (!clean.startsWith("data:")) return null;
+	// Per SSE spec, strip at most one optional leading space after `data:`.
+	const raw = clean.startsWith("data: ") ? clean.slice(6) : clean.slice(5);
+	const json = raw.trim();
+	if (!json) return null;
+	if (json === "[DONE]") return { done: true };
+	try {
+		return { value: JSON.parse(json) as T };
+	} catch {
+		return null;
+	}
+}
+
 async function* readSSEStream<T>(res: Response, signal?: AbortSignal): AsyncGenerator<T> {
-	const reader = res.body!.getReader();
+	if (signal?.aborted || !res.body) return;
+	const reader = res.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
 
 	const onAbort = () => { void reader.cancel().catch(() => {}); };
-	signal?.addEventListener("abort", onAbort);
+	signal?.addEventListener("abort", onAbort, { once: true });
 
 	try {
 		while (true) {
+			if (signal?.aborted) return;
 			let chunk: ReadableStreamReadResult<Uint8Array>;
 			try {
 				chunk = await reader.read();
@@ -68,15 +130,20 @@ async function* readSSEStream<T>(res: Response, signal?: AbortSignal): AsyncGene
 			const lines = buffer.split("\n");
 			buffer = lines.pop()!;
 			for (const line of lines) {
-				if (line.startsWith("data: ")) {
-					const json = line.slice(6).trim();
-					if (json === "[DONE]") return;
-					try {
-						yield JSON.parse(json) as T;
-					} catch {
-						// skip malformed lines
-					}
-				}
+				const parsed = parseSseDataLine<T>(line);
+				if (!parsed) continue;
+				if (parsed.done) return;
+				yield parsed.value as T;
+			}
+		}
+		// Flush remaining multi-byte UTF-8 decoder bytes and any trailing line lacking `\n`.
+		buffer += decoder.decode();
+		if (buffer.trim()) {
+			for (const line of buffer.split("\n")) {
+				const parsed = parseSseDataLine<T>(line);
+				if (!parsed) continue;
+				if (parsed.done) return;
+				yield parsed.value as T;
 			}
 		}
 	} finally {

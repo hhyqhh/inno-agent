@@ -509,23 +509,23 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 								{error === "PPTX_FAILED" ? t("preview.pptxFailed", "Failed to render presentation") : error}
 							</div>
 							<div className="flex flex-wrap justify-center gap-2">
-								<Button size="xs" onClick={() => setAttempt((value) => value + 1)}>
+								<Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>
 									<RotateCcw size={14} />
 									{t("preview.wordRetry")}
 								</Button>
 								{file.pdfPreviewUrl ? (
-									<Button variant="secondary" size="xs" onClick={() => handleSelectMode("pdf")}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={() => handleSelectMode("pdf")}>
 										<FileText size={14} />
 										{t("preview.wordPdfView")}
 									</Button>
 								) : null}
 								{file.previewUrl ? (
-									<Button variant="secondary" size="xs" onClick={() => setUseLegacyFallback(true)}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={() => setUseLegacyFallback(true)}>
 										{t("preview.pptxUseLegacySvg")}
 									</Button>
 								) : null}
 								{file.url ? (
-									<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 										<Download size={14} />
 										{t("files.download", "Download")}
 									</Button>
@@ -698,8 +698,8 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 				<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 				<div className="text-xs text-[var(--inno-danger)]">{error}</div>
 				<div className="flex flex-wrap justify-center gap-2">
-					<Button size="xs" onClick={onExitFallback}>{t("preview.wordSwitchToFast")}</Button>
-					<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+					<Button size="xs" shape="pill" onClick={onExitFallback}>{t("preview.wordSwitchToFast")}</Button>
+					<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 						<Download size={14} />
 						{t("files.download", "Download")}
 					</Button>
@@ -715,10 +715,10 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 					{t("preview.pptxCount", "{{count}} slides", { count: slides.length })}
 				</div>
 				<div className="flex items-center gap-2">
-					<Button variant="ghost" size="xs" onClick={onExitFallback}>
+					<Button variant="ghost" size="xs" shape="pill" onClick={onExitFallback}>
 						{t("preview.wordSwitchToFast")}
 					</Button>
-					<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+					<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 						<Download size={14} />
 						{t("files.download", "Download")}
 					</Button>

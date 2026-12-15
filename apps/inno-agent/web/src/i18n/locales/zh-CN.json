@@ -1367,6 +1367,15 @@
     },
 		"title": "设置",
 		"aboutOverview": "运行概览",
+		"diagnostics": {
+			"groupTitle": "诊断与日志",
+			"exportTitle": "导出诊断日志",
+			"exportDesc": "打包最近 3 天的服务、渠道与桌面日志及运行状态摘要，自动脱敏凭据与本机路径。",
+			"exportAction": "导出日志",
+			"exporting": "导出中…",
+			"exportSuccess": "已导出诊断日志：{{fileName}}",
+			"exportFailed": "导出诊断日志失败：{{error}}"
+		},
 		"refresh": "刷新",
 		"loading": "正在加载设置…",
 		"stats": {

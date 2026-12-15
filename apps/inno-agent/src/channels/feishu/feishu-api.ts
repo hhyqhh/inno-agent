@@ -1,7 +1,7 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 export interface FeishuConfig {
 	appId: string;

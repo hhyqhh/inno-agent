@@ -168,8 +168,13 @@ async function readLinearTailEntries(filePath: string, offset: number, fileSize:
 			if (!trimmed) continue;
 			const parsed = JSON.parse(trimmed) as Record<string, unknown>;
 			if (!parsed || typeof parsed !== "object") return null;
-			// Fall back to full re-index on any tree branch / compaction / session header event.
-			if (parsed.type === "branch_summary" || parsed.type === "compaction" || parsed.type === "session") {
+			// Fall back to full re-index on any tree branch, edit branch, compaction, or session header event.
+			if (
+				parsed.type === "branch_summary"
+				|| parsed.type === "compaction"
+				|| parsed.type === "session"
+				|| (parsed.type === "custom" && parsed.customType === "inno_edit_branch")
+			) {
 				return null;
 			}
 			entries.push(parsed);
@@ -225,7 +230,12 @@ export async function indexSession(store: L3Store, filePath: string): Promise<nu
 	const sessionId = basename(filePath);
 	const mtimeMs = Math.floor(stat.mtimeMs);
 	const prev = store.getIndexState(sessionId);
-	if (prev && prev.lastMtimeMs === mtimeMs && prev.indexVersion === SESSION_INDEX_VERSION) return 0; // unchanged
+	if (
+		prev
+		&& prev.lastMtimeMs === mtimeMs
+		&& prev.lastOffset === stat.size
+		&& prev.indexVersion === SESSION_INDEX_VERSION
+	) return 0; // unchanged
 
 	// Fast path: linear tail append on an already-indexed session.
 	if (
@@ -272,7 +282,7 @@ export async function indexAllSessions(store: L3Store, sessionDir: string): Prom
 	let entries: string[];
 	try {
 		entries = await readdir(sessionDir);
-	} catch (err) {
+	} catch {
 		logger.warn("failed to read session directory for backfill");
 		return { sessions: 0, chunks: 0 };
 	}

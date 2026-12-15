@@ -1,10 +1,33 @@
 import { execFile } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
+
+const ALLOWED_SOFFICE_BASENAMES = new Set([
+	"soffice",
+	"soffice.exe",
+	"soffice.bin",
+	"libreoffice",
+	"libreoffice.exe",
+]);
+
+const LIBREOFFICE_BANNER_RE = /^LibreOffice\s+\d+\.\d+/i;
+
+/**
+ * Validate caller-supplied LibreOffice binary paths before executing `--version`.
+ * Prevents arbitrary local executable invocation via `/api/plugins/office-engine/*`.
+ */
+export function isAllowedSofficeCandidatePath(candidatePath: string): boolean {
+	const trimmed = candidatePath.trim();
+	if (!trimmed || trimmed.includes("\0")) return false;
+	const isWinAbs = /^[A-Za-z]:[\\/]/.test(trimmed);
+	if (!isAbsolute(trimmed) && !isWinAbs) return false;
+	const leaf = trimmed.split(/[\\/]/).pop() ?? "";
+	return ALLOWED_SOFFICE_BASENAMES.has(leaf.toLowerCase());
+}
 
 /** Same bundled/staged layouts as feat/doc-comments, with asynchronous request-time lookup. */
 const ENGINE_PATHS: Record<string, string[]> = {
@@ -107,10 +130,15 @@ async function probeSofficeVersion(path: string): Promise<{ version: string | nu
 	// Windows' GUI launcher does not provide console output for --version.
 	const consolePath = process.platform === "win32" ? await resolveContainedPathAsync(dirname(path), "soffice.com") : null;
 	const { stdout } = await exec(consolePath && await executable(consolePath) ? consolePath : path, ["--version"], { timeout: 10_000, maxBuffer: 16 * 1024, windowsHide: true });
+	const firstLine = stdout.split("\n", 1)[0]?.trim() || "";
+	// Reject non-LibreOffice binaries that happen to exit 0 on `--version`.
+	if (!LIBREOFFICE_BANNER_RE.test(firstLine)) {
+		throw new Error("NOT_LIBREOFFICE_BINARY");
+	}
 	// tdf#171275: 26.8.0 adds CJK extra leading even when Word's document
 	// grid already provides it. 26.8.1 fixes CalcAscent's SnapToGrid check.
 	const incompatible = /LibreOffice\s+26\.8\.0(?:\.|\s|$)/i.test(stdout);
-	const version = stdout.split("\n", 1)[0]?.trim() || null;
+	const version = firstLine || null;
 	return { version, stdout, incompatible };
 }
 
@@ -131,6 +159,18 @@ export async function inspectOfficeEngine(candidatePath?: string): Promise<Offic
 	const trimmedCandidate = typeof candidatePath === "string" ? candidatePath.trim() : "";
 	let location: OfficeEngineLocation | null = null;
 	if (trimmedCandidate) {
+		if (!isAllowedSofficeCandidatePath(trimmedCandidate)) {
+			return {
+				status: "missing",
+				source: null,
+				path: null,
+				configuredPath: configuredLibreOfficePath,
+				version: null,
+				pythonAvailable: false,
+				platform: process.platform,
+				reason: "invalid_binary_name",
+			};
+		}
 		if (await executable(trimmedCandidate)) {
 			location = { path: trimmedCandidate, source: "configured" };
 		} else {

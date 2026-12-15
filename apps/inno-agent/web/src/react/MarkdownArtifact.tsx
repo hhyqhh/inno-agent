@@ -11,7 +11,10 @@ import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
 import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
+import { createWebLogger } from "../utils/logger.js";
 import { useTranslation } from "react-i18next";
+
+const markdownLogger = createWebLogger("markdown");
 
 export interface MarkdownArtifactProps {
 	content: string;
@@ -148,7 +151,7 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 
 	componentDidCatch(error: unknown) {
-		console.error("[inno] Markdown rendering failed; falling back to plain text", error);
+		markdownLogger.error("Markdown rendering failed; falling back to plain text", error);
 		// A stale or unavailable Vite chunk needs a fresh module graph. Reuse the
 		// app-wide guarded recovery so this path does not leave the message in a
 		// permanent source-only state.

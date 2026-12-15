@@ -19,8 +19,8 @@ vi.mock("react-i18next", () => {
 });
 vi.mock("../MarkdownArtifact.js", () => ({
 	// **bold** becomes an element so a phrase can span several text nodes, as in rendered Markdown.
-	MarkdownArtifact: ({ content, streaming, animate }: { content: string; streaming?: boolean; animate?: boolean }) => (
-		<div data-testid="markdown-body" data-streaming={String(Boolean(streaming))} data-animate={String(animate)}>
+	MarkdownArtifact: ({ content, className, streaming, animate }: { content: string; className?: string; streaming?: boolean; animate?: boolean }) => (
+		<div className={className} data-testid="markdown-body" data-streaming={String(Boolean(streaming))} data-animate={String(animate)}>
 			{content.includes("**")
 				? content.split(/(\*\*[^*]+\*\*)/).map((part, index) => part.startsWith("**") ? <strong key={index}>{part.slice(2, -2)}</strong> : part)
 				: content}
@@ -403,7 +403,7 @@ it.each(["light", "dark"])("opens a waiting turn with its questionnaire on the f
 		rerender(<ChatConversation {...baseProps({ isSending: true, pendingQuestion: chatStore.pendingQuestion })} />);
 
 		expect(container.querySelectorAll(".inno-trace-questionnaire--pending")).toHaveLength(1);
-		expect(container.querySelector("markdown-block.inno-question-prompt")?.getAttribute("content")).toBe("Choose one");
+		expect(container.querySelector(".inno-question-prompt")?.textContent).toContain("Choose one");
 		expect(screen.getByRole("radio", { name: "Option A" })).toBeTruthy();
 	} finally {
 		if (previousTheme === null) document.documentElement.removeAttribute("data-theme");

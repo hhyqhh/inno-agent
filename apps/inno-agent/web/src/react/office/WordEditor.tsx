@@ -264,7 +264,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</WorkspaceFileBar>
-			{error ? <div role="alert" className="inno-word-notice"><span>{error}</span>{!documentBytes ? <Button size="xs" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
+			{error ? <div role="alert" className="inno-word-notice"><span>{error}</span>{!documentBytes ? <Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
 			{fontWarning ? <div role="status" className="inno-word-notice" data-font-error-code={fontFailureCode} data-font-error-detail={fontFailureDetail}>{t("wordEditor.fontWarning")}</div> : null}
 			<div className="inno-word-stage" aria-busy={loading}>
 			{/* Loading must overlay the engine: a flex sibling consumed half the

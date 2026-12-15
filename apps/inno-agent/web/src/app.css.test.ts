@@ -273,6 +273,17 @@ describe("agent trace timeline row alignment and height stability", () => {
 		expect(rowToggleRule).toContain("line-height: var(--inno-trace-row-line-height, 20px)");
 		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-timeline\s*\{[^}]*--inno-trace-row-line-height:\s*18px/);
 	});
+
+	it("keeps trace detail and error pre line-heights on integer pixel tokens so wrapped lines do not snap on collapsible settle", async () => {
+		const css = await readAppCss();
+		const rowDetailsRule = css.match(/(?<![\w -])\.inno-trace-row-details\s*\{([^}]*)\}/)?.[1] ?? "";
+		const errorDetailsRule = css.match(/\.inno-trace-error-details,\s*\.inno-trace-payload\s*\{([^}]*)\}/)?.[1] ?? "";
+		const clippedRule = css.match(/\.inno-trace-readable\.is-clipped\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		expect(rowDetailsRule).toContain("line-height: var(--inno-line-height-body-xs)");
+		expect(errorDetailsRule).toContain("line-height: var(--inno-line-height-body-xs)");
+		expect(clippedRule).toContain("max-height: calc(var(--inno-line-height-body-xs) * 8)");
+	});
 });
 
 describe("hidden desktop sidebar drag-region guard", () => {

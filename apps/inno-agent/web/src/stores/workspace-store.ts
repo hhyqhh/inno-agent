@@ -277,6 +277,14 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 
 	closePreview(path: string): void {
 		if (this.wordEditCloseGuard?.(path)) return;
+		if (
+			this.isTabTextDirty(path)
+			&& typeof window !== "undefined"
+			&& typeof window.confirm === "function"
+			&& !window.confirm("当前文件有未保存的修改，确定关闭该标签页吗？")
+		) {
+			return;
+		}
 		const index = this.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 		if (index < 0) return;
 		this.previewTabs = this.previewTabs.filter((tab) => previewTabKey(tab) !== path);
@@ -565,9 +573,23 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.notifyPreview();
 	}
 
-	async saveFile(): Promise<void> {
+	/** True when the given preview tab has unsaved text/code/Markdown edits. */
+	isTabTextDirty(path?: string): boolean {
+		const tab = path
+			? this.previewTabs.find((item) => previewTabKey(item) === path)
+			: this.previewState;
+		if (!tab || !tab.isEditing || !tab.file) return false;
+		return tab.editBuffer !== (tab.file.content ?? "");
+	}
+
+	/** True when any open preview tab has unsaved text/code/Markdown edits. */
+	get hasUnsavedTextEdits(): boolean {
+		return this.previewTabs.some((tab) => tab.isEditing && tab.file != null && tab.editBuffer !== (tab.file.content ?? ""));
+	}
+
+	async saveFile(): Promise<boolean> {
 		const target = this.previewState;
-		if (!target.file || target.isSaving) return;
+		if (!target.file || target.isSaving) return false;
 		const path = target.file.path;
 		const workspaceId = this.currentFileWorkspaceId ?? undefined;
 		const content = target.editBuffer;
@@ -583,13 +605,15 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 			// Capture the owning tab before awaiting: switching tabs during save
 			// must never write the response or clear the draft of another file.
 			await saveWorkspaceFile(path, content, workspaceId);
-			if (!valid()) return;
+			if (!valid()) return true;
 			const file = await getWorkspaceFile(path, workspaceId);
-			if (!valid()) return;
+			if (!valid()) return true;
 			target.file = file;
 			if (target.editBuffer === content) { target.isEditing = false; target.editBuffer = ""; }
+			return true;
 		} catch (err) {
 			if (valid()) target.error = err instanceof Error ? err.message : "Failed to save file";
+			return false;
 		} finally {
 			target.isSaving = false;
 			this.notifyPreview();

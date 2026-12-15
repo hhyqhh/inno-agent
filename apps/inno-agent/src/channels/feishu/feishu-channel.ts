@@ -8,7 +8,7 @@ import type { PersonalChannelConfig } from "../../config.js";
 import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const SUPPORTED_TYPES = new Set(["text", "image", "file", "post"]);
 
@@ -141,8 +141,10 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			const senderId = ((sender as Record<string, unknown>)?.sender_id as Record<string, unknown>)
 				?.open_id as string | undefined;
 
-			if (this.allowedUserIds && senderId && !this.allowedUserIds.has(senderId)) {
-				logger.debug({ senderId }, "[feishu] ignoring message from non-allowed user");
+			// Fail closed when an allowlist is configured: missing/empty senderId
+			// must never bypass allowedUserIds.
+			if (this.allowedUserIds && (!senderId || !this.allowedUserIds.has(senderId))) {
+				logger.debug({ senderId: senderId ?? null }, "[feishu] ignoring message from non-allowed user");
 				return null;
 			}
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { sanitizeSvgMarkup, sanitizeTableHtml } from "./sanitize-markup.js";
+import { injectRestrictedHead, RESTRICTED_PREVIEW_CSP, sanitizeSvgMarkup, sanitizeTableHtml } from "./sanitize-markup.js";
 
 describe("sanitizeSvgMarkup", () => {
 	it("strips script elements and event handler attributes", () => {
@@ -32,6 +32,26 @@ describe("sanitizeSvgMarkup", () => {
 		expect(mermaidSafe).not.toContain("onclick");
 		expect(mermaidSafe).not.toContain("onerror");
 		expect(mermaidSafe).not.toContain("javascript:");
+	});
+
+	it("blocks <style onload>, root <svg style=url(...)>, and CSS hex escape bypasses", () => {
+		const input = '<svg xmlns="http://www.w3.org/2000/svg" style="background:url(https://evil.test/root.png)"><style onload="alert(1)">.a { fill: red; }</style><style>.b { background: \\75 rl(https://evil.test/esc.png); }</style><rect width="10" height="10" /></svg>';
+		const sanitized = sanitizeSvgMarkup(input)!;
+		expect(sanitized).not.toContain("onload");
+		expect(sanitized).not.toContain("evil.test");
+		expect(sanitized).not.toContain("\\75");
+		expect(sanitized).toContain(".a { fill: red; }");
+	});
+});
+
+describe("injectRestrictedHead", () => {
+	it("cannot be bypassed by HTML comments containing <head> or meta refresh tags", () => {
+		const input = '<!-- <head> --><script>fetch("https://evil.test")</script><head><meta http-equiv="refresh" content="0;url=https://evil.test"></head><body>hi</body>';
+		const output = injectRestrictedHead(input, RESTRICTED_PREVIEW_CSP);
+		const doc = new DOMParser().parseFromString(output, "text/html");
+		const cspMeta = doc.head.querySelector('meta[http-equiv="Content-Security-Policy"]');
+		expect(cspMeta?.getAttribute("content")).toBe(RESTRICTED_PREVIEW_CSP);
+		expect(doc.querySelector('meta[http-equiv="refresh"]')).toBeNull();
 	});
 });
 

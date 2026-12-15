@@ -4,7 +4,7 @@ import { FileSendNotSupportedError } from "../channel.js";
 import type { IncomingMessage, PushTarget } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
 import { ILinkClient, AuthExpiredError, type ILinkMessage } from "./ilink-client.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 export class WeChatChannel implements RealtimeChatChannel {
 	readonly name = "wechat";
@@ -118,7 +118,9 @@ export class WeChatChannel implements RealtimeChatChannel {
 	private parseMessage(msg: ILinkMessage): IncomingMessage | null {
 		const userId = msg.from_user_id;
 
-		if (this.allowedUserIds && userId && !this.allowedUserIds.has(userId)) {
+		// Fail closed when an allowlist is configured: missing/empty userId
+		// must never bypass allowedUserIds.
+		if (this.allowedUserIds && (!userId || !this.allowedUserIds.has(userId))) {
 			return null;
 		}
 

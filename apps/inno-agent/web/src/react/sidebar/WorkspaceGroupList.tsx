@@ -242,10 +242,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const workspaceSortControl = isCustomSorting ? (
 		<div className="flex shrink-0 items-center gap-0.5">
-			<Button variant="ghost" size="xs" className="inno-sidebar-meta" onClick={onCancelCustomSort}>
+			<Button variant="ghost" size="xs" shape="pill" className="inno-sidebar-meta" onClick={onCancelCustomSort}>
 				{t("common.cancel")}
 			</Button>
-			<Button variant="primary" size="xs" className="inno-sidebar-meta" onClick={onFinishCustomSort}>
+			<Button variant="primary" size="xs" shape="pill" className="inno-sidebar-meta" onClick={onFinishCustomSort}>
 				{t("common.done")}
 			</Button>
 		</div>

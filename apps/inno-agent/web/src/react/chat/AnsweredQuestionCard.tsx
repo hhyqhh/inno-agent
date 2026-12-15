@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { readQuestions, type AnsweredQuestionnaire } from "../../utils/questionnaire.js";
 import type { CancelledQuestion } from "../../types/chat.js";
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
+import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Checkbox, Radio } from "../ui/index.js";
 import { QuestionCard } from "./QuestionCard.js";
 
@@ -57,8 +58,8 @@ export function OptionRow({
 				) : null}
 			</span>
 			<span className="min-w-0 flex-1">
-				<markdown-block className="inno-question-option-label font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(label)} />
-				{description ? <markdown-block className="inno-question-option-desc mt-0.5 text-xs text-[var(--inno-text-muted)]" content={normalizeMarkdownMath(description)} /> : null}
+				<MarkdownArtifact compact plainCode className="inno-question-option-label font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(label)} />
+				{description ? <MarkdownArtifact compact plainCode className="inno-question-option-desc mt-0.5 text-xs text-[var(--inno-text-muted)]" content={normalizeMarkdownMath(description)} /> : null}
 			</span>
 		</label>
 	);
@@ -105,7 +106,7 @@ export function AnsweredQuestionCard({ questionnaire, restored = false, createdA
 	const selectedLabels = new Set(answer?.selected ?? (answer?.kind === "option" && answer.answer ? [answer.answer] : []));
 	const cardBody = (
 		<div className="min-w-0 space-y-2">
-			<markdown-block className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(question.question)} />
+			<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(question.question)} />
 			<div className="space-y-1.5">
 				{question.options.map((option) => (
 					<OptionRow key={option.label} label={option.label} description={option.description}
@@ -222,7 +223,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 			collapsedSummary={collapsedSummary}
 		>
 			<div className="min-w-0 space-y-2">
-				<markdown-block className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(tabQuestion.question)} />
+				<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(tabQuestion.question)} />
 				<div className="space-y-1.5">
 					{tabQuestion.options.map((option) => (
 						<OptionRow key={option.label} label={option.label} description={option.description}

@@ -74,6 +74,15 @@ function nextReqId(): string {
  * LLM API pattern. The original `fetch` is called transparently so this
  * wrapper has no effect on request behaviour.
  */
+function sanitizeUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl.split("?", 1)[0] ?? rawUrl;
+  }
+}
+
 export function installFetchLogger(): void {
   const originalFetch = globalThis.fetch;
 
@@ -82,6 +91,7 @@ export function installFetchLogger(): void {
     init?: Parameters<FetchFn>[1],
   ): ReturnType<FetchFn> {
     const url = resolveURL(input);
+    const safeUrl = sanitizeUrlForLog(url);
     const method = (init?.method ?? "GET").toString().toUpperCase();
     const isLlmCall = method === "POST" && isLlmApiUrl(url);
     const reqId = isLlmCall ? nextReqId() : "";
@@ -89,15 +99,15 @@ export function installFetchLogger(): void {
 
     if (isLlmCall) {
       const bodyStr = extractBodyString(init?.body);
-      // Default: metadata only (see shouldLogBodies). bodyBytes keeps size
-      // observability without persisting the content itself.
-      const fields: Record<string, unknown> = { reqId, url, requestBodyBytes: bodyStr.length };
+      // Default: metadata only (see shouldLogBodies). Strip query params/userinfo
+      // from logged URLs so `?key=...` credentials are never persisted to logs.
+      const fields: Record<string, unknown> = { reqId, url: safeUrl, requestBodyBytes: bodyStr.length };
       if (shouldLogBodies()) {
         fields.requestBody = bodyStr.length > MAX_BODY_LENGTH
           ? bodyStr.slice(0, MAX_BODY_LENGTH) + "...[truncated]"
           : bodyStr;
       }
-      logger.info(fields, `[LLM ${reqId}] REQ → POST ${url}`);
+      logger.info(fields, `[LLM ${reqId}] REQ → POST ${safeUrl}`);
     }
 
     let response: Awaited<ReturnType<FetchFn>>;
@@ -119,7 +129,7 @@ export function installFetchLogger(): void {
             }
           : { name: "Error", message: String(err), stack: undefined };
         logger.warn(
-          { reqId, url, elapsedMs, error },
+          { reqId, url: safeUrl, elapsedMs, error },
           `[LLM ${reqId}] FETCH ERROR after ${elapsedMs}ms`,
         );
       }
@@ -129,7 +139,7 @@ export function installFetchLogger(): void {
     // Log response for LLM API calls
     if (isLlmCall) {
       const elapsedMs = Date.now() - startTime;
-      logResponse(reqId, url, response, elapsedMs).catch(() => {
+      logResponse(reqId, safeUrl, response, elapsedMs).catch(() => {
         // Silently ignore logging errors to avoid breaking the caller.
       });
     }

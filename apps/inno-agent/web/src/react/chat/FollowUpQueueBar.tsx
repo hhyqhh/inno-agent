@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CornerDownRight, Paperclip, Pencil, Play, X, Zap } from "lucide-react";
+import { ArrowUp, CornerDownRight, Paperclip, Pencil, Play, X } from "lucide-react";
 import type { FollowUpItem } from "../../stores/chat-store.js";
 import { Button, IconButton } from "../ui/index.js";
 
@@ -58,6 +58,7 @@ export function FollowUpQueueBar({
 							type="button"
 							variant="primary"
 							size="compact"
+							shape="pill"
 							onClick={onResume}
 						>
 							<Play size={11} aria-hidden="true" />
@@ -69,6 +70,7 @@ export function FollowUpQueueBar({
 							type="button"
 							variant="ghost"
 							size="compact"
+							shape="pill"
 							onClick={onClearAll}
 						>
 							{t("chat.followUp.clearAll", "清空")}
@@ -110,7 +112,7 @@ export function FollowUpQueueBar({
 										aria-label={t("chat.followUp.steerNow", "立即插话转向")}
 										onClick={() => onSteer(item.id)}
 									>
-										<Zap size={12} />
+										<ArrowUp size={13} strokeWidth={2} />
 									</IconButton>
 								) : null}
 								<IconButton

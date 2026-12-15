@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 import { writeJson, writeJsonAsync } from "../../storage/file-store.js";
 
 const ILINK_API = "https://ilinkai.weixin.qq.com";

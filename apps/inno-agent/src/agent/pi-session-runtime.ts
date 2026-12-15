@@ -38,6 +38,7 @@ import { runManualCompactionWithDeps } from "./compaction-runner.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
+import { LLMReplyLoopGuard, llmReplyLoopMessage } from "./llm-reply-loop-guard.js";
 import { ModelRuntimeProvider } from "./model-runtime-provider.js";
 import {
 	eventErrorMessage,
@@ -544,7 +545,11 @@ export class PiSessionRuntime {
 	}
 
 	getCurrentSessionChannelHint(): RuntimeChannelHint {
-		const entries = this.getSession().sessionManager.getBranch();
+		// In worker-pool standalone mode Master has no local AgentSession; return
+		// "unknown" instead of throwing `Session not initialized` during cron ticks.
+		const session = this.getSessionIfInitialized();
+		if (!session) return "unknown";
+		const entries = session.sessionManager.getBranch();
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i];
 			if (entry.type !== "message") continue;
@@ -771,6 +776,8 @@ export class PiSessionRuntime {
 			const nativeImages = nativeImagesForSession(session, images);
 			let nativeAttemptRejected = false;
 			let retryingWithoutNativeImages = false;
+			let loopGuard = new LLMReplyLoopGuard();
+			let loopTripped = false;
 
 			const promptObserver = createPromptObserver({ promptStartTime });
 			const obsUnsub = session.subscribe(promptObserver);
@@ -785,20 +792,48 @@ export class PiSessionRuntime {
 						onEvent(event);
 					}
 				}
+				if (event.type === "message_start") {
+					// Reset loop guard for each assistant message in multi-step tool turns.
+					if (!loopTripped) {
+						loopGuard = new LLMReplyLoopGuard();
+					}
+				}
 				if (event.type === "message_end") {
 					const terminalError = eventErrorMessage(event);
-					if (terminalError) streamError = terminalError;
+					if (terminalError && !loopTripped) streamError = terminalError;
 				}
 				if (event.type === "message_update") {
 					const ev = event.assistantMessageEvent;
 					if (ev.type === "text_delta") {
 						output += ev.delta;
 					} else if (ev.type === "error") {
-						streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
+						if (!loopTripped) {
+							streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
+						}
 						logger.error(
 							{ errorMessage: streamError, stopReason: ev.error.stopReason, ...logMeta, elapsedMs: Date.now() - promptStartTime },
 							`LLM API stream error in ${logLabel}`,
 						);
+					}
+					if (!loopTripped) {
+						const trip = loopGuard.feed(ev);
+						if (trip) {
+							loopTripped = true;
+							streamError = llmReplyLoopMessage(trip);
+							logger.warn(
+								{
+									reasoning: trip.reasoning,
+									runOn: trip.runOn,
+									window: trip.window,
+									unitCount: trip.units.length,
+									sampleUnits: trip.units.slice(0, 4),
+									...logMeta,
+									elapsedMs: Date.now() - promptStartTime,
+								},
+								`LLM reply loop detected in ${logLabel}; aborting generation`,
+							);
+							void session.abort().catch(() => {});
+						}
 					}
 				} else if (logAutoRetry && event.type === "auto_retry_start") {
 					obsLogger.warn({
@@ -829,11 +864,15 @@ export class PiSessionRuntime {
 							nativeAttemptRejected = false;
 							output = "";
 							streamError = undefined;
+							loopGuard = new LLMReplyLoopGuard();
+							loopTripped = false;
 						},
 						onFallback: () => {
 							retryingWithoutNativeImages = true;
 							output = "";
 							streamError = undefined;
+							loopGuard = new LLMReplyLoopGuard();
+							loopTripped = false;
 						},
 					}, imageFallbackPrompt), () => this.activeTurnSteerContexts);
 			} finally {

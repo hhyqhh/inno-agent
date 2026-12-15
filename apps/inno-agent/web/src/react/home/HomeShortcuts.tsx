@@ -577,7 +577,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 					<span>{t("home.shortcuts")}</span>
 					<span className="inno-home-shortcuts-count">{arranged.length}</span>
 				</span>
-				<Button variant="secondary" size="sm" onClick={() => setPicker(false)}>{t("common.done")}</Button>
+				<Button variant="secondary" size="sm" shape="pill" onClick={() => setPicker(false)}>{t("common.done")}</Button>
 			</footer>
 		</Dialog> : null}
 	</section>;

@@ -26,6 +26,7 @@ import {
 	buildPathRewrites,
 	deriveCaseId,
 	exportShowcaseCase,
+	isValidShowcaseCaseId,
 	readSessionCwd,
 	upsertShowcaseIndex,
 	type CaseSpec,
@@ -337,7 +338,7 @@ function bindCliSessionWorkspace(workspaceRegistry: WorkspaceRegistry, summary: 
 			const ws = workspaceRegistry.ensureChannelWorkspace("cli");
 			workspaceRegistry.bindSession(summary.id, ws.id);
 		}
-	} catch (err) {
+	} catch {
 		// best-effort — never fail the listing on a binding hiccup
 	}
 	return summary;
@@ -548,8 +549,13 @@ export async function handleSessionsRoutes(
 		const sessionInfo = readSessionCwd(sessionPath);
 		const parsed = await resolveParsedSession(sessionPath);
 		const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+		const requestedId = str(body.id) || deriveCaseId(sessionFile);
+		if (!isValidShowcaseCaseId(requestedId)) {
+			json(res, 400, { error: "Invalid showcase case id: use only letters, digits, '.', '_', or '-'" });
+			return true;
+		}
 		const spec: CaseSpec = {
-			id: str(body.id) || deriveCaseId(sessionFile),
+			id: requestedId,
 			sessionFile,
 			// Falls back to the session's custom/generated name, then to the
 			// first user message (inside exportShowcaseCase).

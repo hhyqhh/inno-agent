@@ -6,15 +6,12 @@ installMockFetch();
 // Full product stylesheet (pi-web-ui css + tailwind + themes + chat styles).
 import "@inno-web/app.css";
 import "./i18n.js";
-// Register <markdown-block> explicitly — QuestionDialog depends on it (same
-// reasoning as the product's main.tsx).
-import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
-import { themeStore } from "@inno-web/stores/theme-store.js";
 import "./showcase.css";
 
-// The showcase always wears the innospark theme, regardless of what theme a
-// visitor's localStorage carries over from the product on this origin.
-themeStore.apply("innospark");
+// Always render the showcase in the light theme without overwriting the
+// visitor's persisted `inno.theme` preference in localStorage.
+document.documentElement.setAttribute("data-theme", "light");
+document.documentElement.classList.remove("dark");
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

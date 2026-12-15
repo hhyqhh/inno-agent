@@ -88,13 +88,14 @@ export function BioCard({
 						<Button
 							variant="ghost"
 							size="xs"
+							shape="pill"
 							disabled={generating || isSaving}
 							onClick={() => void handleGenerate()}
 						>
 							{generating ? <Spinner size={12} /> : null}
 							<span>{generating ? t("profile.summary.generating") : t("profile.summary.regenerate")}</span>
 						</Button>
-						<Button variant="ghost" size="xs" onClick={() => setEditing(true)}>
+						<Button variant="ghost" size="xs" shape="pill" onClick={() => setEditing(true)}>
 							{t("common.edit")}
 						</Button>
 					</div>
@@ -140,6 +141,7 @@ export function BioCard({
 						<Button
 							variant="ghost"
 							size="xs"
+							shape="pill"
 							disabled={generating || isSaving}
 							onClick={() => void handleGenerate()}
 						>
@@ -150,6 +152,7 @@ export function BioCard({
 							<Button
 								variant="secondary"
 								size="xs"
+								shape="pill"
 								onClick={() => {
 									setDraft(bio);
 									setError(null);
@@ -158,7 +161,7 @@ export function BioCard({
 							>
 								{t("common.cancel")}
 							</Button>
-							<Button variant="primary" size="xs" disabled={isSaving} onClick={() => void save()}>
+							<Button variant="primary" size="xs" shape="pill" disabled={isSaving} onClick={() => void save()}>
 								{isSaving ? t("common.saving") : t("common.save")}
 							</Button>
 						</div>
@@ -413,7 +416,7 @@ export function PreferencesCard({
 					{t("profile.sections.preferences")}
 				</h2>
 				{dirty ? (
-					<Button variant="primary" size="xs" disabled={isSaving} onClick={() => void save()}>
+					<Button variant="primary" size="xs" shape="pill" disabled={isSaving} onClick={() => void save()}>
 						{isSaving ? t("common.saving") : t("common.save")}
 					</Button>
 				) : null}

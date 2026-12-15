@@ -3,7 +3,7 @@ import type { IncomingMessage, ChannelName } from "../types.js";
 import type { PersonalChannelDispatcher } from "../personal-dispatcher.js";
 import type { ChannelRegistry } from "../channel.js";
 import { timingSafeEqual } from "node:crypto";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const VALID_BRIDGE_CHANNELS = new Set<string>(["qq", "wechat"]);
 

@@ -261,7 +261,7 @@ export function OfficeEngineSetupSection({
 						<code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-[var(--inno-text)]">
 							{guide.installCommand}
 						</code>
-						<Button variant="ghost" size="xs" onClick={() => void handleCopyCommand()}>
+						<Button variant="ghost" size="xs" shape="pill" onClick={() => void handleCopyCommand()}>
 							{copied ? <Check size={12} /> : <Copy size={12} />}
 							{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 						</Button>
@@ -296,6 +296,7 @@ export function OfficeEngineSetupSection({
 						<Button
 							variant="primary"
 							size="sm"
+							shape="pill"
 							disabled={isSaving || isChecking}
 							onClick={() => void handleApplyPath()}
 						>
@@ -306,6 +307,7 @@ export function OfficeEngineSetupSection({
 							<Button
 								variant="secondary"
 								size="sm"
+								shape="pill"
 								disabled={isSaving || isChecking}
 								onClick={() => void handleResetPath()}
 							>

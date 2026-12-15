@@ -77,4 +77,26 @@ describe("AboutSettings", () => {
 		fireEvent.click(toggle);
 		expect(saveSpy).toHaveBeenCalledWith(true);
 	});
+
+	it("exports a redacted diagnostic log bundle from AboutSettings", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
+		const exportSpy = vi.spyOn(settingsApi, "fetchDiagnosticsBundle").mockResolvedValue({
+			blob: new Blob(['{"schemaVersion":1}'], { type: "application/json" }),
+			fileName: "inno-agent-diagnostics-2026-06-09.json",
+		});
+		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:diag-1");
+		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+		settingsStore.settings = makeSettings(false);
+
+		render(<AboutSettings />);
+		fireEvent.click(screen.getByRole("button", { name: "导出日志" }));
+
+		await waitFor(() => {
+			expect(exportSpy).toHaveBeenCalledOnce();
+		});
+		expect(createUrlSpy).toHaveBeenCalledOnce();
+		expect(clickSpy).toHaveBeenCalledOnce();
+		expect(revokeUrlSpy).toHaveBeenCalledWith("blob:diag-1");
+	});
 });

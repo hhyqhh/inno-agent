@@ -32,6 +32,40 @@ export interface SanitizeSvgOptions {
 	allowForeignObject?: boolean;
 }
 
+/** Reject CSS escapes (`\75rl`), `@import`, IE `expression()`, `javascript:`, and external `url(...)`. */
+const DANGEROUS_CSS_RE = /\\|@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i;
+
+function hasForeignObjectAncestor(element: Element): boolean {
+	let current = element.parentElement;
+	while (current) {
+		if (current.localName.toLowerCase() === "foreignobject") return true;
+		current = current.parentElement;
+	}
+	return false;
+}
+
+function sanitizeSvgElementAttributes(element: Element): void {
+	for (const attribute of Array.from(element.attributes)) {
+		const name = attribute.name.toLowerCase();
+		const value = attribute.value.trim();
+		if (!SVG_ALLOWED_ATTRIBUTES.has(name) || name.startsWith("on")) {
+			element.removeAttribute(attribute.name);
+			continue;
+		}
+		if ((name === "href" || name === "xlink:href") && !/^#[-\w:.]+$/.test(value) && !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(value)) {
+			element.removeAttribute(attribute.name);
+			continue;
+		}
+		if (/^(?:fill|stroke|filter|clip-path|mask|marker-start|marker-mid|marker-end)$/.test(name) && /url\s*\(/i.test(value) && !/^url\(\s*['"]?#[-\w:.]+['"]?\s*\)$/i.test(value)) {
+			element.removeAttribute(attribute.name);
+			continue;
+		}
+		if (name === "style" && DANGEROUS_CSS_RE.test(value)) {
+			element.removeAttribute(attribute.name);
+		}
+	}
+}
+
 /**
  * Sanitize untrusted SVG markup using an explicit element and attribute allowlist.
  * Returns null when the input is not valid SVG or DOMParser is unavailable.
@@ -48,7 +82,7 @@ export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = 
 	for (const element of Array.from(root.querySelectorAll("*"))) {
 		if (!root.contains(element)) continue;
 		const tag = element.localName.toLowerCase();
-		const insideForeignObject = allowForeignObject && Boolean(element.parentElement?.closest("foreignObject"));
+		const insideForeignObject = allowForeignObject && hasForeignObjectAncestor(element);
 		if (insideForeignObject) {
 			if (!FOREIGN_OBJECT_ALLOWED_ELEMENTS.has(tag)) {
 				element.remove();
@@ -61,7 +95,7 @@ export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = 
 					element.removeAttribute(attribute.name);
 					continue;
 				}
-				if (name === "style" && /@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(value)) {
+				if (name === "style" && DANGEROUS_CSS_RE.test(value)) {
 					element.removeAttribute(attribute.name);
 				}
 			}
@@ -77,32 +111,19 @@ export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = 
 			continue;
 		}
 		if (tag === "style") {
+			// Strip ALL attributes on <style> (blocks `<style onload=...>`) before
+			// validating CSS text against escapes and external fetches.
+			for (const attribute of Array.from(element.attributes)) {
+				element.removeAttribute(attribute.name);
+			}
 			const css = element.textContent ?? "";
-			if (/@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(css)) element.remove();
+			if (DANGEROUS_CSS_RE.test(css)) element.remove();
 			continue;
 		}
-		for (const attribute of Array.from(element.attributes)) {
-			const name = attribute.name.toLowerCase();
-			const value = attribute.value.trim();
-			if (!SVG_ALLOWED_ATTRIBUTES.has(name) || name.startsWith("on")) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if ((name === "href" || name === "xlink:href") && !/^#[-\w:.]+$/.test(value) && !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(value)) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if (/^(?:fill|stroke|filter|clip-path|mask|marker-start|marker-mid|marker-end)$/.test(name) && /url\s*\(/i.test(value) && !/^url\(\s*['"]?#[-\w:.]+['"]?\s*\)$/i.test(value)) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if (name === "style" && /@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(value)) element.removeAttribute(attribute.name);
-		}
+		sanitizeSvgElementAttributes(element);
 	}
-	for (const attribute of Array.from(root.attributes)) {
-		const name = attribute.name.toLowerCase();
-		if (!SVG_ALLOWED_ATTRIBUTES.has(name) || name.startsWith("on")) root.removeAttribute(attribute.name);
-	}
+	// Apply the exact same attribute + style/href/url sanitizer to the root <svg>.
+	sanitizeSvgElementAttributes(root);
 	return new XMLSerializer().serializeToString(root);
 }
 
@@ -171,15 +192,45 @@ export const INTERACTIVE_PREVIEW_CSP = [
 ].join("; ");
 
 export function stripMetaRefresh(html: string): string {
-	return html.replace(/<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']?refresh\b)[^>]*>/gi, "");
+	if (typeof DOMParser !== "undefined") {
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		let removed = false;
+		for (const meta of Array.from(doc.querySelectorAll("meta[http-equiv]"))) {
+			if ((meta.getAttribute("http-equiv") ?? "").trim().toLowerCase() === "refresh") {
+				meta.remove();
+				removed = true;
+			}
+		}
+		if (!removed) return html;
+		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "";
+		return `${doctype}${doc.documentElement.outerHTML}`;
+	}
+	return html.replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*\bhttp-equiv\s*=\s*(?:["']?\s*(?:refresh|&#(?:0*114|x0*72);?))/gi, "<!-- stripped-meta-refresh --><meta data-stripped ");
 }
 
 /**
  * Inject a strict CSP `<meta>` tag at the top of `<head>` (creating one if absent)
  * and strip `<meta http-equiv="refresh">` redirects for untrusted HTML srcDoc previews.
+ *
+ * Uses `DOMParser` so HTML comments like `<!-- <head> -->` or quoted `>` inside
+ * attributes can never trick regex injection into commenting out the CSP meta tag.
  */
 export function injectRestrictedHead(html: string, csp = RESTRICTED_PREVIEW_CSP): string {
-	const safeHtml = stripMetaRefresh(html);
+	if (typeof DOMParser !== "undefined") {
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		for (const meta of Array.from(doc.querySelectorAll("meta[http-equiv]"))) {
+			const equiv = (meta.getAttribute("http-equiv") ?? "").trim().toLowerCase();
+			if (equiv === "refresh") meta.remove();
+		}
+		const cspMeta = doc.createElement("meta");
+		cspMeta.setAttribute("http-equiv", "Content-Security-Policy");
+		cspMeta.setAttribute("content", csp);
+		const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
+		head.insertBefore(cspMeta, head.firstChild);
+		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "<!DOCTYPE html>";
+		return `${doctype}${doc.documentElement.outerHTML}`;
+	}
+	const safeHtml = stripMetaRefresh(html).replace(/<!--[\s\S]*?-->/g, "");
 	const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
 	if (/<head(?:\s[^>]*)?>/i.test(safeHtml)) {
 		return safeHtml.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${meta}`);

@@ -44,7 +44,6 @@ export class WordPreviewService {
 			return (await Promise.all(paths.map(async (path) => { const info = await stat(path).catch(() => null); return `${path}:${info?.mtimeMs ?? 0}`; }))).join("|");
 		})();
 	}
-	warm(): Promise<void> { return this.converter.warm(); }
 	stop(): void { this.closed = true; this.converter.stop(); }
 	async dispose(): Promise<void> { this.closed = true; await this.converter.dispose(); await this.queue; }
 
@@ -130,7 +129,6 @@ export async function wordPreviewService(dataDir: string): Promise<WordPreviewSe
 export async function getWordPdfPreview(dataDir: string, workspaceDir: string, relativePath: string): Promise<WordPdfPreview> {
 	return (await wordPreviewService(dataDir)).get(workspaceDir, relativePath);
 }
-export async function warmWordPreviews(dataDir: string): Promise<void> { await (await wordPreviewService(dataDir)).warm(); }
 export function stopWordPreviews(): void { active?.service.stop(); }
 
 export async function closeWordPreviews(): Promise<void> { await active?.service.dispose(); }

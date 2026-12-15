@@ -88,7 +88,7 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 		>
 			<div
 				ref={cardRef}
-				className={`w-full max-w-[36.5rem] overflow-hidden rounded-xl border bg-[var(--inno-surface)] shadow-[var(--inno-shadow-soft)] ${
+				className={`w-full max-w-[36.5rem] overflow-hidden rounded-xl border bg-[var(--inno-surface)] ${
 					highRisk
 						? "border-[color-mix(in_srgb,var(--inno-danger)_36%,var(--inno-border))]"
 						: "border-[color-mix(in_srgb,var(--inno-warning)_32%,var(--inno-border))]"
@@ -128,14 +128,15 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 					</div>
 				) : null}
 
-				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3.5 py-2">
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3.5 py-2.5">
 					<span className="text-xs text-[var(--inno-text-subtle)]">
 						{t("permission.shortcutHint", "Esc 拒绝 · Enter 允许一次")}
 					</span>
-					<div className="flex items-center gap-1.5">
+					<div className="flex items-center gap-2">
 						<Button
 							variant="ghost"
-							size="xs"
+							size="sm"
+							shape="pill"
 							disabled={submitting !== null}
 							onClick={() => decide("deny")}
 						>
@@ -143,7 +144,8 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 						</Button>
 						<Button
 							variant="secondary"
-							size="xs"
+							size="sm"
+							shape="pill"
 							disabled={submitting !== null}
 							onClick={() => decide("allow_session")}
 						>
@@ -151,7 +153,8 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 						</Button>
 						<Button
 							variant={highRisk ? "danger" : "primary"}
-							size="xs"
+							size="sm"
+							shape="pill"
 							disabled={submitting !== null}
 							onClick={() => decide("allow_once")}
 						>

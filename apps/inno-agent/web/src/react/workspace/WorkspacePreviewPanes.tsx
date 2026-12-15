@@ -5,7 +5,7 @@ import { triggerDownload } from "../../api/workspace.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
+import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
@@ -170,7 +170,7 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 			<div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[var(--inno-text-muted)]">
 				<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 				<div className="text-xs text-[var(--inno-danger)]">{error}</div>
-				<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+				<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 					<Download size={12} />
 					{t("files.download", "Download")}
 				</Button>
@@ -184,7 +184,7 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 				<div className="text-xs text-[var(--inno-text-muted)]">
 					{t("preview.officeNote", "Text extracted for preview · formatting may differ")} · {t("preview.pageCount", "{{count}} pages", { count: data?.pageCount ?? pages.length })}
 				</div>
-				<Button variant="secondary" size="xs" className="shrink-0" onClick={downloadOriginal}>
+				<Button variant="secondary" size="xs" shape="pill" className="shrink-0" onClick={downloadOriginal}>
 					<Download size={12} />
 					{t("files.download", "Download")}
 				</Button>
@@ -205,19 +205,69 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 	);
 }
 
+const HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
+
+function injectNavigationGuardScript(html: string): string {
+	const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  ev.preventDefault();\n},true);\ndocument.addEventListener("submit",function(ev){\n  if(ev.target) ev.preventDefault();\n},true);\n})();</` + `script>`;
+	if (typeof DOMParser !== "undefined") {
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		const script = doc.createElement("script");
+		script.textContent = guardScript.replace(/^<script>|<\/script>$/g, "");
+		const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
+		head.insertBefore(script, head.firstChild);
+		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "<!DOCTYPE html>";
+		return `${doctype}${doc.documentElement.outerHTML}`;
+	}
+	return html.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`);
+}
+
 export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
+	const { t } = useTranslation();
 	const raw = file.content ?? "";
+	const hasScripts = useMemo(() => HTML_SCRIPT_HINT_RE.test(raw), [raw]);
+	const [interactiveKey, setInteractiveKey] = useState<string | null>(null);
+	const currentKey = `${file.path}\0${raw.length}`;
+	const interactive = interactiveKey === currentKey;
 
-	const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  ev.preventDefault();\n},true);\ndocument.addEventListener("submit",function(ev){\n  if(ev.target) ev.preventDefault();\n},true);\n})();<\/script>`;
+	const html = useMemo(() => {
+		const body = interactive ? injectNavigationGuardScript(raw) : raw;
+		return injectRestrictedHead(body, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP);
+	}, [interactive, raw]);
 
-	const withGuard = /<head[^>]*>/i.test(raw)
-		? raw.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`)
-		: `<!doctype html><html><head>${guardScript}</head><body>${raw}</body></html>`;
-	const html = injectRestrictedHead(withGuard, INTERACTIVE_PREVIEW_CSP);
-
-	// Omit allow-same-origin and allow-popups: untrusted HTML cannot reach window.top
-	// or trigger external browser opens on load via shell.openExternal.
-	return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={html} title={file.name} />;
+	// Default to script-less `sandbox=""` + RESTRICTED_PREVIEW_CSP so untrusted
+	// workspace HTML never executes scripts automatically on preview open.
+	// Explicit user opt-in enables `allow-scripts` (still opaque origin, no
+	// `allow-same-origin` or `allow-popups`, `connect-src 'none'`).
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			{hasScripts ? (
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-1.5 text-xs text-[var(--inno-text-muted)]">
+					<span>
+						{interactive
+							? t("preview.htmlScriptsEnabled", "已在隔离沙盒中启用脚本（无网络/宿主访问权限）")
+							: t("preview.htmlScriptsBlocked", "安全预览已默认禁用脚本，如需交互请手动启用")}
+					</span>
+					<Button
+						variant="ghost"
+						size="sm"
+						shape="pill"
+						onClick={() => setInteractiveKey(interactive ? null : currentKey)}
+					>
+						{interactive
+							? t("preview.disableScripts", "停用脚本")
+							: t("preview.enableScripts", "启用脚本")}
+					</Button>
+				</div>
+			) : null}
+			<iframe
+				key={interactive ? "interactive" : "restricted"}
+				className="min-h-0 w-full flex-1 border-0 bg-[var(--inno-surface)]"
+				sandbox={interactive ? "allow-scripts" : ""}
+				srcDoc={html}
+				title={file.name}
+			/>
+		</div>
+	);
 }
 
 export const Preview = memo(function Preview({ file, isLoading }: { file: WorkspaceFileDetail; isLoading: boolean }) {
@@ -270,6 +320,7 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 				<Button
 					variant="secondary"
 					size="xs"
+					shape="pill"
 					className="mt-2"
 					onClick={() => workspaceStore.openAsText()}
 				>
@@ -368,6 +419,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					<Button
 						variant="secondary"
 						size="xs"
+						shape="pill"
 						disabled={!preview.content}
 						onClick={copyContent}
 					>

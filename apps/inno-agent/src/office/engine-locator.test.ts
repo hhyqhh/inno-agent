@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findOfficePython, findSoffice, getOfficeEngine, prependLibreOfficeToPath } from "./engine-locator.js";
+import { findOfficePython, findSoffice, getOfficeEngine, inspectOfficeEngine, isAllowedSofficeCandidatePath, prependLibreOfficeToPath } from "./engine-locator.js";
 
 vi.mock("node:child_process", () => {
 	const execFile = vi.fn();
@@ -64,6 +64,29 @@ describe("LibreOffice engine lookup", () => {
 			expect(engine.fingerprint).toContain(`LibreOffice ${version} build-id`);
 			expect(engine.version).toBe(`LibreOffice ${version} build-id`);
 		}
+	});
+
+	it("rejects arbitrary candidate binary names and non-LibreOffice --version banners", async () => {
+		expect(isAllowedSofficeCandidatePath("/bin/sh")).toBe(false);
+		expect(isAllowedSofficeCandidatePath("soffice")).toBe(false);
+		expect(isAllowedSofficeCandidatePath("/usr/bin/soffice")).toBe(true);
+		expect(isAllowedSofficeCandidatePath("C:\\Program Files\\LibreOffice\\program\\soffice.exe")).toBe(true);
+
+		const invalidName = await inspectOfficeEngine("/bin/sh");
+		expect(invalidName.status).toBe("missing");
+		expect(invalidName.reason).toBe("invalid_binary_name");
+		expect(execFile).not.toHaveBeenCalled();
+
+		root = await mkdtemp(join(tmpdir(), "office-locator-"));
+		const spoof = join(root, "soffice");
+		await writeFile(spoof, "#!/bin/sh\necho fake\n");
+		await chmod(spoof, 0o755);
+		vi.mocked(execFile).mockImplementation(((_path: string, _args: string[], _options: unknown, callback: (error: null, stdout: string, stderr: string) => void) => {
+			callback(null, "FakeTool 1.0.0\n", ""); return {};
+		}) as typeof execFile);
+		const spoofResult = await inspectOfficeEngine(spoof);
+		expect(spoofResult.status).toBe("missing");
+		expect(spoofResult.reason).toBe("probe_failed");
 	});
 });
 

@@ -19,6 +19,8 @@
 # See OPS below for the atomic edit vocabulary (doc / sheet / slide).
 
 import argparse
+from html import escape as html_escape
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -70,6 +72,108 @@ PDF_FILTERS = {
 
 def file_url(path):
     return uno.systemPathToFileUrl(os.path.abspath(path))
+
+
+_BLOCKED_HTML_TAGS = frozenset({
+    "script", "iframe", "object", "embed", "applet", "link", "meta", "base",
+    "form", "input", "button", "textarea", "select", "svg", "math", "frame",
+    "frameset", "noscript", "template",
+})
+_VOID_HTML_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_URL_ATTRS = frozenset({
+    "src", "href", "data", "action", "formaction", "xlink:href",
+    "poster", "background", "cite", "codebase", "longdesc",
+})
+_SAFE_INLINE_DATA_IMAGE_RE = re.compile(
+    r"^data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+_DANGEROUS_CSS_RE = re.compile(
+    r"\\|@import|expression\s*\(|javascript\s*:|url\s*\(",
+    re.IGNORECASE,
+)
+
+
+class _SafeHtmlSanitizer(HTMLParser):
+    """Strip active content, external/file URLs, and CSS fetches before StarWriter HTML import."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out = []
+        self.skip_depth = 0
+        self.in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS:
+            if lower not in _VOID_HTML_TAGS:
+                self.skip_depth += 1
+            return
+        if self.skip_depth > 0:
+            return
+        if lower == "style":
+            self.in_style = True
+            self.out.append("<style>")
+            return
+        cleaned = []
+        for name, value in attrs:
+            attr_name = name.lower()
+            if attr_name.startswith("on") or attr_name in ("srcdoc", "srcset", "xmlns"):
+                continue
+            attr_val = "" if value is None else value
+            trimmed = attr_val.strip()
+            if attr_name in _URL_ATTRS:
+                # Never allow file://, http(s)://, or javascript: fetches during
+                # headless StarWriter HTML import (prevents LFI and SSRF).
+                if not (trimmed.startswith("#") or _SAFE_INLINE_DATA_IMAGE_RE.match(trimmed)):
+                    continue
+            if attr_name == "style" and _DANGEROUS_CSS_RE.search(trimmed):
+                continue
+            cleaned.append(f' {attr_name}="{html_escape(attr_val, quote=True)}"')
+        self.out.append(f"<{lower}{''.join(cleaned)}>")
+
+    def handle_startendtag(self, tag, attrs):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS or self.skip_depth > 0:
+            return
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS:
+            if lower not in _VOID_HTML_TAGS and self.skip_depth > 0:
+                self.skip_depth -= 1
+            return
+        if self.skip_depth > 0:
+            return
+        if lower == "style":
+            self.in_style = False
+        self.out.append(f"</{lower}>")
+
+    def handle_data(self, data):
+        if self.skip_depth > 0:
+            return
+        if self.in_style and _DANGEROUS_CSS_RE.search(data):
+            return
+        self.out.append(data)
+
+    def handle_entityref(self, name):
+        if self.skip_depth == 0:
+            self.out.append(f"&{name};")
+
+    def handle_charref(self, name):
+        if self.skip_depth == 0:
+            self.out.append(f"&#{name};")
+
+
+def _sanitize_import_html(html):
+    parser = _SafeHtmlSanitizer()
+    parser.feed(html)
+    parser.close()
+    return "".join(parser.out)
 
 
 def parse_color(value, default):
@@ -170,7 +274,13 @@ class OfficeEngine:
             raise ValueError("document already open; close its existing handle first")
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
-        props = [prop("Hidden", True)]
+        # Disable macros (MacroExecutionMode=0 / NEVER_EXECUTE) and external
+        # link updates (UpdateDocMode=0 / NO_UPDATE) on every opened document.
+        props = [
+            prop("Hidden", True),
+            prop("MacroExecutionMode", 0),
+            prop("UpdateDocMode", 0),
+        ]
         if read_only:
             props.append(prop("ReadOnly", True))
         component = self.desktop.loadComponentFromURL(
@@ -271,13 +381,19 @@ class OfficeEngine:
     def _create_doc_from_html(self, html):
         if "<" not in html:
             raise ValueError("doc creation needs an HTML document in spec.html")
+        sanitized_html = _sanitize_import_html(html)
         fd, tmp_path = tempfile.mkstemp(suffix=".html", prefix="inno-create-")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(html)
+                fh.write(sanitized_html)
             component = self.desktop.loadComponentFromURL(
                 file_url(tmp_path), "_blank", 0,
-                (prop("Hidden", True), prop("FilterName", "HTML (StarWriter)")))
+                (
+                    prop("Hidden", True),
+                    prop("FilterName", "HTML (StarWriter)"),
+                    prop("MacroExecutionMode", 0),
+                    prop("UpdateDocMode", 0),
+                ))
             if component is None or not component.supportsService(
                     "com.sun.star.text.TextDocument"):
                 raise RuntimeError("HTML import did not produce a text document")

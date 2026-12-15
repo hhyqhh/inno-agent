@@ -3,7 +3,7 @@
  * Handles throttled updates, state accumulation, and graceful finalization.
  */
 import { FeishuAPI, type StreamingCardState } from "./feishu-api.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const UPDATE_INTERVAL_MS = 800; // throttle card patches to avoid rate limits (5 QPS)
 const MIN_DELTA_CHARS = 20; // don't update for trivial deltas

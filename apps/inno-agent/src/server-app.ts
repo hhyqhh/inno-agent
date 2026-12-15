@@ -33,7 +33,7 @@ import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import type { McpHub } from "./mcp/mcp-hub.js";
 import type { CronScheduler } from "./scheduler/cron-scheduler.js";
-import { HttpError, json } from "./server/http-helpers.js";
+import { HttpError, json, readBody } from "./server/http-helpers.js";
 import { isLoopbackHost, validateApiToken, validateHttpRequestSecurity } from "./server/http-security.js";
 import { serveStatic } from "./server/static-serve.js";
 import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
@@ -43,6 +43,7 @@ import {
 	type DiagnosticsSnapshot,
 	type ReadinessSnapshot,
 } from "./server/diagnostics.js";
+import { buildDiagnosticsBundle } from "./server/diagnostics-bundle.js";
 import { initializeAgentRuntime } from "./server/agent-runtime-bootstrap.js";
 import {
 	createPermissionBridgePersistence,
@@ -92,7 +93,7 @@ import {
 } from "./shared/session-parser.js";
 import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
-import { logger, runWithLogContext, sanitizeHomePath } from "./logger.js";
+import { flushAllLoggers, logger, runWithLogContext, sanitizeHomePath } from "./logger.js";
 import type { RuntimePaths } from "./runtime.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
 import { ContentHubCatalog } from "./content-source/catalog-service.js";
@@ -751,6 +752,30 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 						json(res, 200, getDiagnostics());
 						return;
 					}
+					if ((method === "GET" || method === "POST") && path === "/api/diagnostics/bundle") {
+						const params = new URL(url, "http://localhost").searchParams;
+						const rawDays = Number.parseInt(params.get("days") ?? "", 10);
+						let clientLogs: unknown[] | undefined;
+						if (method === "POST") {
+							const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
+							if (Array.isArray(body.clientLogs)) clientLogs = body.clientLogs;
+						}
+						await flushAllLoggers();
+						const { fileName, jsonText } = await buildDiagnosticsBundle({
+							logDir: join(dataDir, "log"),
+							diagnostics: getDiagnostics(),
+							config: configStore?.get?.() ?? null,
+							clientLogs,
+							days: Number.isFinite(rawDays) ? rawDays : undefined,
+						});
+						res.writeHead(200, {
+							"Content-Type": "application/json; charset=utf-8",
+							"Content-Disposition": `attachment; filename="${fileName}"`,
+							"Cache-Control": "no-store",
+						});
+						res.end(jsonText);
+						return;
+					}
 					await ensureBootstrapped();
 					if (requiresAgent(method, url)) await ensureAgentReady();
 					if (res.destroyed) return;
@@ -847,6 +872,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		// racing with shutdown also observes the close generation and closes cleanly.
 		closeStateDb(dataDir);
 		stateDb = null;
+		await flushAllLoggers();
 	}
 
 	function listen(): Promise<{ host: string; port: number }> {

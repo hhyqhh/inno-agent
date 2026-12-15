@@ -9,16 +9,27 @@ import {
 } from "./ipc-security.js";
 import { createLoadingOverlayController } from "./loading-overlay.js";
 import { createSearchWindowController } from "./search-window.js";
+import { createDesktopLogger, redactDesktopText } from "./logger.js";
 import { createServerProcessManager, DEFAULT_SERVER_PORT } from "./server-process.js";
-import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen } from "electron";
+import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen, session } from "electron";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-// macOS 上避免未签名 app 触发钥匙串权限弹窗
-app.commandLine.appendSwitch("use-mock-keychain");
+// 仅在开发模式启用 mock keychain，避免已签名正式包绕过系统钥匙串加密
+if (!app.isPackaged) {
+  app.commandLine.appendSwitch("use-mock-keychain");
+}
+
+// 单实例锁：防止多开桌面实例并发读写同一份 ~/.inno-agent 配置与 SQLite 数据库
+const hasSingleInstanceLock = typeof app.requestSingleInstanceLock === "function"
+  ? app.requestSingleInstanceLock()
+  : true;
+if (!hasSingleInstanceLock && typeof app.quit === "function") {
+  app.quit();
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +42,10 @@ const serverScript = isDev
 const innoHome = join(homedir(), ".inno-agent");
 const configDir = join(innoHome, "config");
 const configPath = join(configDir, "config.json");
+const desktopLogger = createDesktopLogger({
+  logDir: join(innoHome, "data", "log"),
+  mirrorToConsole: isDev,
+});
 const loadingHtmlPath = join(__dirname, "loading.html");
 const preloadPath = join(__dirname, "preload.cjs");
 const DEFAULT_PORT = DEFAULT_SERVER_PORT;
@@ -281,6 +296,7 @@ async function resolveWorkspaceFile(request) {
   const params = new URLSearchParams({ path: request.path });
   if (request.workspaceId) params.set("workspaceId", request.workspaceId);
   const response = await fetch(`http://127.0.0.1:${serverProcessManager.getPort()}/api/workspace/file-location?${params}`, {
+    headers: { Authorization: `Bearer ${serverProcessManager.getApiToken()}` },
     signal: AbortSignal.timeout(10_000), redirect: "error",
   });
   if (!response.ok) throw new Error("File unavailable");
@@ -527,7 +543,10 @@ async function rememberCloseBehavior(closeBehavior) {
   try {
     const response = await fetch(`http://127.0.0.1:${serverProcessManager.getPort()}/api/settings/close-behavior`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${serverProcessManager.getApiToken()}`,
+      },
       body: JSON.stringify({ closeBehavior }),
       signal: AbortSignal.timeout(2_000),
     });
@@ -551,7 +570,7 @@ async function rememberCloseBehavior(closeBehavior) {
         throw writeErr;
       }
     } catch (fallbackError) {
-      console.warn("[window] failed to remember close behavior", error, fallbackError);
+      desktopLogger.warn("failed to remember close behavior", { err: error, fallbackError });
     }
   }
 }
@@ -592,7 +611,7 @@ async function showNativeCloseDialog() {
       quitApplication();
     }
   } catch (error) {
-    console.warn("[window] close confirmation failed", error);
+    desktopLogger.warn("close confirmation failed", { err: error });
   } finally {
     isCloseDialogOpen = false;
   }
@@ -714,7 +733,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
   searchWindowController.bindShortcut(mainWindow);
 
   // 原生右键菜单：Electron 默认不弹出系统菜单，这里补上文本编辑的基础项。
-  mainWindow.webContents.on("context-menu", (event, params) => {
+  mainWindow.webContents.on("context-menu", (_event, params) => {
     const items = [];
     if (params.selectionText) {
       items.push({ role: "cut", label: "剪切", enabled: params.isEditable });
@@ -792,11 +811,51 @@ function createTrayIcon() {
 }
 
 // ── 应用生命周期 ──────────────────────────────────────────────────────────────
+app.on("second-instance", () => {
+  showMainWindow();
+});
+
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-attach-webview", (attachEvent) => {
+    attachEvent.preventDefault();
+  });
+});
+
 app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;
   ensureConfig();
   syncThemeFromConfig();
+
+  // Deny dangerous browser permissions by default (camera, mic, geolocation, etc.)
+  // while permitting clipboard access on our trusted local origin.
+  session?.defaultSession?.setPermissionRequestHandler?.((_wc, permission, callback) => {
+    callback(permission === "clipboard-read" || permission === "clipboard-sanitized-write");
+  });
+
   // Start spawning the backend server immediately in parallel with tray/window creation.
   void serverProcessManager.start(() => {
+    const port = serverProcessManager.getPort();
+    const token = serverProcessManager.getApiToken();
+    // Inject per-launch Bearer token exclusively on loopback requests to our
+    // own backend port so renderer JS never sees the plaintext secret.
+    session?.defaultSession?.webRequest?.onBeforeSendHeaders(
+      {
+        urls: [
+          `http://127.0.0.1:${port}/*`,
+          `http://localhost:${port}/*`,
+          `ws://127.0.0.1:${port}/*`,
+          `ws://localhost:${port}/*`,
+        ],
+      },
+      (details, callback) => {
+        callback({
+          requestHeaders: {
+            ...details.requestHeaders,
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      },
+    );
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
     // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
     loadMainAppIntoWindow();
@@ -837,5 +896,18 @@ app.on("before-quit", (event) => {
   isQuitting = true;
   clearCloseRequestAckTimer();
   loadingOverlay.destroy();
+  desktopLogger.info("desktop app shutting down");
+  void desktopLogger.flush();
   serverProcessManager.handleBeforeQuit(event);
 });
+
+if (!globalThis.__innoElectronErrorHandlersInstalled) {
+  globalThis.__innoElectronErrorHandlersInstalled = true;
+  process.on("uncaughtException", (error) => {
+    desktopLogger.error("electron main uncaughtException", { err: error, detail: redactDesktopText(error?.stack || error?.message || String(error)) });
+  });
+
+  process.on("unhandledRejection", (reason) => {
+    desktopLogger.error("electron main unhandledRejection", { err: reason instanceof Error ? reason : new Error(String(reason)) });
+  });
+}

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, mkdir, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -34,7 +34,18 @@ function parseSha256Digest(digest) {
 
 function isMissingUpdateManifestError(err) {
   const msg = err instanceof Error ? err.message : String(err || "");
-  return /(?:404|Cannot find latest|No published versions|ENOENT|latest(?:-[a-z0-9]+)?\.yml)/i.test(msg);
+  // Only fall back when the manifest is genuinely absent (404/ENOENT/no versions).
+  // Never match bare `latest*.yml` substrings — TLS, signature, or SHA-512 errors
+  // also mention the manifest filename and MUST fail closed.
+  return /(?:404|Cannot find latest|No published versions|ENOENT)/i.test(msg);
+}
+
+async function computeFileSha256(filePath) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest("hex").toLowerCase();
 }
 
 async function fetchWithVerifiedRedirects(initialUrl, init = {}, extraAllowedHosts = [], maxRedirects = 5) {
@@ -168,6 +179,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
   let installMode = isPackaged ? "auto-updater" : "installer";
   let fallbackAsset = null;
   let downloadedFilePath = null;
+  let downloadedFileSha256 = null;
   let downloadInFlight = null;
   let autoUpdaterPromise = null;
   let wired = false;
@@ -293,8 +305,9 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           ? data.version
           : "";
       const latestVersion = rawTag.trim().replace(/^v/i, "") || null;
-      const releaseUrl = typeof data.html_url === "string" && data.html_url.trim()
-        ? data.html_url.trim()
+      const rawReleaseUrl = typeof data.html_url === "string" ? data.html_url.trim() : "";
+      const releaseUrl = rawReleaseUrl && isTrustedUpdateUrl(rawReleaseUrl, extraHosts)
+        ? rawReleaseUrl
         : releasesUrl;
       const releaseNotes = typeof data.body === "string" && data.body.trim() ? data.body.trim() : null;
       if (!latestVersion || compareVersions(latestVersion, currentVersion) <= 0) {
@@ -401,6 +414,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           await chmod(destPath, 0o755).catch(() => undefined);
         }
         downloadedFilePath = destPath;
+        downloadedFileSha256 = expectedSha256;
         return setState({ status: "downloaded", progress: 100, error: null, canAutoInstall: true });
       } catch (err) {
         if (tmpPath) {
@@ -466,13 +480,29 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
     },
     async installUpdate() {
       if (state.status !== "downloaded") return false;
-      onBeforeInstall?.();
       if (installMode === "auto-updater" && isPackaged) {
+        onBeforeInstall?.();
         const updater = await getAutoUpdater();
         updater.quitAndInstall(false, true);
         return true;
       }
       if (downloadedFilePath && shell?.openPath) {
+        // Re-verify SHA-256 right before opening the installer to close TOCTOU tampering.
+        if (!downloadedFileSha256) {
+          setState({ status: "error", error: "Missing expected SHA-256 digest for downloaded installer" });
+          return false;
+        }
+        try {
+          const verifiedHash = await computeFileSha256(downloadedFilePath);
+          if (verifiedHash !== downloadedFileSha256) {
+            setState({ status: "error", error: "Update installer checksum verification failed before install" });
+            return false;
+          }
+        } catch (err) {
+          setState({ status: "error", error: err instanceof Error ? err.message : "Failed to verify downloaded installer" });
+          return false;
+        }
+        onBeforeInstall?.();
         const openErr = await shell.openPath(downloadedFilePath);
         if (openErr) {
           setState({ status: "error", error: openErr });

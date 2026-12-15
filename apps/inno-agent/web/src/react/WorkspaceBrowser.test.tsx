@@ -195,16 +195,22 @@ describe("Sidebar workspace browser", () => {
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Original content",
 		};
-		const save = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue();
-		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
-		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-		expect((screen.getByRole("textbox", { name: "File editor" }) as HTMLTextAreaElement).value).toBe("Original content");
-		fireEvent.change(screen.getByRole("textbox", { name: "File editor" }), { target: { value: "Edited content" } });
-		expect(workspaceStore.editBuffer).toBe("Edited content");
-		fireEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(save).toHaveBeenCalledOnce();
-		fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
-		expect(screen.getByText("Original content")).toBeTruthy();
+		const save = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(true);
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+		try {
+			render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+			expect((screen.getByRole("textbox", { name: "File editor" }) as HTMLTextAreaElement).value).toBe("Original content");
+			fireEvent.change(screen.getByRole("textbox", { name: "File editor" }), { target: { value: "Edited content" } });
+			expect(workspaceStore.editBuffer).toBe("Edited content");
+			fireEvent.click(screen.getByRole("button", { name: "Save" }));
+			expect(save).toHaveBeenCalledOnce();
+			fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
+			expect(confirmSpy).toHaveBeenCalledOnce();
+			expect(screen.getByText("Original content")).toBeTruthy();
+		} finally {
+			confirmSpy.mockRestore();
+		}
 	});
 
 	it("keeps generated content visible without a file tree or its toggle", () => {

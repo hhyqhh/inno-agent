@@ -64,6 +64,7 @@ export function BusyBlocker({
 				<Button
 					variant="primary"
 					size="xs"
+					shape="pill"
 					onClick={() => void sessionsStore.stopBusyBlockerAndRetry()}
 				>
 					{t("common.sessionBusyStop")}
@@ -71,6 +72,7 @@ export function BusyBlocker({
 				<Button
 					variant="ghost"
 					size="xs"
+					shape="pill"
 					onClick={() => sessionsStore.dismissBusyBlocker()}
 				>
 					{t("common.sessionBusyDismiss")}
@@ -160,6 +162,7 @@ export function QueuePanel({
 										<Button
 											variant="primary"
 											size="xs"
+											shape="pill"
 											onClick={() => void chatStore.takeoverQueueBlocker()}
 										>
 											{t("common.queueBusySendNow")}
@@ -169,6 +172,7 @@ export function QueuePanel({
 											<Button
 												variant="secondary"
 												size="xs"
+												shape="pill"
 												onClick={() => void sessionsStore.openSession(queueBlocker.sessionId)}
 											>
 												{t(queueBlocker.questionPending ? "common.queueBusyGoToSession" : "common.queueBusyViewSession")}
@@ -176,6 +180,7 @@ export function QueuePanel({
 											<Button
 												variant={queueBlocker.questionPending ? "primary" : "secondary"}
 												size="xs"
+												shape="pill"
 												onClick={() => void chatStore.takeoverQueueBlocker()}
 											>
 												{t(queueBlocker.questionPending ? "common.queueBusyTakeover" : "common.queueBusyStopAndRun")}
@@ -185,6 +190,7 @@ export function QueuePanel({
 									<Button
 										variant="ghost"
 										size="xs"
+										shape="pill"
 										onClick={() => chatStore.dismissQueueBlocker()}
 									>
 										{t(queueBlocker.questionPending ? "common.queueBusyCancel" : "common.sessionBusyDismiss")}

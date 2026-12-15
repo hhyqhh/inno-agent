@@ -20,6 +20,7 @@ import {
 	type LibreOfficeInstallProgress,
 } from "../../office/libreoffice-installer.js";
 import type { RuntimePaths } from "../../runtime.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 
 export type PluginCategory = "office" | "agent";
@@ -280,6 +281,10 @@ export async function handlePluginsRoutes(
 	if (method === "POST" && pathname === "/api/plugins/office-engine/check") {
 		const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
 		const candidatePath = typeof body.path === "string" ? body.path.trim() : undefined;
+		if (candidatePath && paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, candidatePath)) {
+			json(res, 400, { error: "Office engine path must not point inside the workspace directory" });
+			return true;
+		}
 		const inspection = await inspectOfficeEngine(candidatePath);
 		json(res, 200, { inspection });
 		return true;
@@ -386,6 +391,10 @@ export async function handlePluginsRoutes(
 				officePathUpdate = { kind: "clear" };
 			} else if (typeof body.path === "string") {
 				const trimmed = body.path.trim();
+				if (paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, trimmed)) {
+					json(res, 400, { error: "Office engine path must not point inside the workspace directory" });
+					return true;
+				}
 				const inspection = await inspectOfficeEngine(trimmed);
 				if (inspection.status !== "available") {
 					json(res, 400, {

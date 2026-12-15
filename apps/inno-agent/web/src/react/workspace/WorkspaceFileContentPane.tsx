@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
@@ -69,8 +69,8 @@ export const FileContentPane = memo(function FileContentPane({
 
 	const handleSaveTextFile = useCallback(async () => {
 		const fileName = state.file?.name;
-		await workspaceStore.saveFile();
-		if (fileName && !workspaceStore.previewError && !workspaceStore.error) {
+		const saved = await workspaceStore.saveFile();
+		if (saved && fileName) {
 			pushNotice({
 				id: "workspace-file-saved",
 				scope: "workspace",
@@ -79,6 +79,40 @@ export const FileContentPane = memo(function FileContentPane({
 			});
 		}
 	}, [state.file?.name, t]);
+
+	const isTextDirty = state.isEditing && state.file != null && state.editBuffer !== (state.file.content ?? "");
+
+	useEffect(() => {
+		if (!state.isEditing) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+				event.preventDefault();
+				void handleSaveTextFile();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [handleSaveTextFile, state.isEditing]);
+
+	useEffect(() => {
+		if (!isTextDirty) return;
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
+	}, [isTextDirty]);
+
+	const handleCancelEditing = useCallback(() => {
+		if (isTextDirty && typeof window !== "undefined" && typeof window.confirm === "function") {
+			const confirmed = window.confirm(
+				t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并返回预览吗？"),
+			);
+			if (!confirmed) return;
+		}
+		workspaceStore.cancelEditing();
+	}, [isTextDirty, t]);
 
 	if (state.streamingPreview) {
 		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
@@ -107,7 +141,7 @@ export const FileContentPane = memo(function FileContentPane({
 							shape="pill"
 							aria-label={t("wordEditor.back", "返回预览")}
 							disabled={state.isSaving}
-							onClick={() => workspaceStore.cancelEditing()}
+							onClick={handleCancelEditing}
 						>
 							<ArrowLeft size={14} />
 							<span className="inno-filebar-action-label">{t("wordEditor.back", "返回预览")}</span>

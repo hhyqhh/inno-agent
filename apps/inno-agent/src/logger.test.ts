@@ -8,6 +8,7 @@ import {
 	createAppLogger,
 	DailyRotateStream,
 	DEFAULT_LOG_RETENTION_DAYS,
+	enforceLogQuota,
 	getLogContext,
 	resolveLogRetentionDays,
 	runWithLogContext,
@@ -177,5 +178,43 @@ describe("logger", () => {
 			rotateStream.write("hello\n", () => resolve());
 		});
 		expect(errors.length).toBeGreaterThan(0);
+	});
+
+	it("scrubs secrets inside error messages and omits caller stacks by default", () => {
+		const { stream, entries } = createMemoryStream();
+		const log = createAppLogger({ stream, level: "info" });
+
+		log.error({ err: new Error("upstream rejected sk-proj-1234567890abcdef1234567890") }, "request failed");
+
+		const [entry] = entries();
+		expect(entry.caller).toBeUndefined();
+		expect(JSON.stringify(entry)).not.toContain("sk-proj-1234567890");
+		expect(JSON.stringify(entry)).toContain("[REDACTED]");
+	});
+
+	it("rotates same-day shards when maxBytesPerFile is exceeded and enforces maxTotalBytes per prefix", async () => {
+		const dir = makeTempDir();
+		// Unrelated prefix must never be touched by server quota enforcement.
+		writeFileSync(join(dir, "channels-2026-06-08.log"), "x".repeat(500));
+
+		const rotateStream = new DailyRotateStream({
+			prefix: "server",
+			resolveDir: () => dir,
+			resolveRetentionDays: () => 30,
+			resolveMaxBytesPerFile: () => 120,
+			resolveMaxTotalBytes: () => 260,
+			now: () => new Date("2026-06-09T10:00:00.000Z"),
+		});
+
+		const log = createAppLogger({ stream: rotateStream, level: "info", withCaller: false });
+		for (let i = 0; i < 6; i++) {
+			log.info({ seq: i, pad: "a".repeat(60) }, "size rotation check");
+		}
+		await rotateStream.flush();
+
+		await expect.poll(() => readdirSync(dir).some((name) => /^server-2026-06-09\.\d+\.log$/.test(name))).toBe(true);
+		const removed = await enforceLogQuota(dir, 200, "server", "server-2026-06-09.5.log");
+		expect(removed).toBeGreaterThan(0);
+		expect(readdirSync(dir)).toContain("channels-2026-06-08.log");
 	});
 });

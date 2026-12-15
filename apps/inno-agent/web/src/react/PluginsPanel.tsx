@@ -287,7 +287,7 @@ export function PluginsPanel() {
 				{state.error ? (
 					<div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-4 py-3 text-sm text-[var(--inno-danger)]">
 						<span>{state.error}</span>
-						<Button variant="secondary" size="xs" onClick={() => void pluginsStore.load(true)}>
+						<Button variant="secondary" size="xs" shape="pill" onClick={() => void pluginsStore.load(true)}>
 							{t("common.retry", "重试")}
 						</Button>
 					</div>

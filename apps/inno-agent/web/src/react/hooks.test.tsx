@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { isLiveLayoutResizing, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+import { isLiveLayoutResizing, useHorizontalOverflow, useStoreSnapshot, useTitleMarquee } from "./hooks.js";
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -139,5 +139,37 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 		expect(isLiveLayoutResizing()).toBe(true);
 		delete document.body.dataset.windowResizing;
 		expect(isLiveLayoutResizing()).toBe(false);
+	});
+
+	it("recomputes useStoreSnapshot synchronously when closed-over props change without a store emit", () => {
+		const listeners = new Set<() => void>();
+		const fakeStore = {
+			bySession: new Map([["s1", "Queue A"], ["s2", "Queue B"]]),
+			on(_event: "change", fn: () => void) {
+				listeners.add(fn);
+				return () => { listeners.delete(fn); };
+			},
+			emit() {
+				for (const fn of listeners) fn();
+			},
+		};
+
+		function SessionProbe({ sessionId }: { sessionId: string }) {
+			const snap = useStoreSnapshot(fakeStore, () => ({ label: fakeStore.bySession.get(sessionId) ?? "" }));
+			return <div data-testid="snap">{snap.label}</div>;
+		}
+
+		const { getByTestId, rerender } = render(<SessionProbe sessionId="s1" />);
+		expect(getByTestId("snap").textContent).toBe("Queue A");
+
+		// Switch prop without emitting a store change event — must immediately reflect s2.
+		rerender(<SessionProbe sessionId="s2" />);
+		expect(getByTestId("snap").textContent).toBe("Queue B");
+
+		act(() => {
+			fakeStore.bySession.set("s2", "Queue B2");
+			fakeStore.emit();
+		});
+		expect(getByTestId("snap").textContent).toBe("Queue B2");
 	});
 });

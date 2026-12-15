@@ -3,6 +3,7 @@
  * Extracted from `server/routes/chat.ts` so event normalization stays decoupled
  * from HTTP request handling.
  */
+import { sanitizeDisplayToolResult } from "../utils/display-sanitize.js";
 
 export function phaseForPiEvent(type: string): "start" | "update" | "end" | undefined {
 	if (type.endsWith("_start")) return "start";
@@ -106,10 +107,16 @@ export function piEventToSseEvent(event: any): unknown | null {
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
 				args: event.args,
-				partialResult: event.partialResult,
+				partialResult: sanitizeDisplayToolResult(event.partialResult),
 			};
 		case "tool_execution_end":
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, result: event.result, isError: event.isError };
+			return {
+				type: "tool_end",
+				toolCallId: event.toolCallId,
+				toolName: event.toolName,
+				result: sanitizeDisplayToolResult(event.result),
+				isError: event.isError,
+			};
 		default:
 			return systemEventFromPi(event);
 	}

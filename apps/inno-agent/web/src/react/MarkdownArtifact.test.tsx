@@ -351,6 +351,11 @@ describe("MarkdownArtifact", () => {
 			const source = ["```plantuml", "@startuml", "Alice -> Bob: hello", "@enduml", "```"].join("\n");
 			const { container, getByRole } = render(<MarkdownArtifact content={source} />);
 
+			// Must NOT transmit diagram source to public plantuml.com before explicit consent.
+			await waitFor(() => expect(getByRole("button", { name: "发送并渲染 PlantUML" })).toBeTruthy());
+			expect(fetchMock).not.toHaveBeenCalled();
+			fireEvent.click(getByRole("button", { name: "发送并渲染 PlantUML" }));
+
 			await waitFor(() => expect(container.querySelector('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')).not.toBeNull());
 			const preview = container.querySelector<HTMLElement>('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')!;
 			const frame = container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')!;

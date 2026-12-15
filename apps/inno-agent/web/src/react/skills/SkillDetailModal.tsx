@@ -153,7 +153,7 @@ export function SkillDetailModal({
 						<div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
 							<span>{t("skills.fromSkillMd", "以下内容来自技能 SKILL.md 原文")}</span>
 							{skill && onOpenFiles ? (
-								<Button variant="ghost" size="compact" onClick={onOpenFiles}>
+								<Button variant="ghost" size="compact" shape="pill" onClick={onOpenFiles}>
 									<FolderCode size={13} />
 									{t("skills.openFiles", "文件与源码")}
 								</Button>
@@ -168,7 +168,7 @@ export function SkillDetailModal({
 						) : loadError ? (
 							<div className="flex items-center justify-between gap-3 py-4 text-xs text-[var(--inno-danger)]">
 								<span className="truncate">{loadError}</span>
-								<Button variant="secondary" size="compact" onClick={() => setRetryToken((n) => n + 1)}>
+								<Button variant="secondary" size="compact" shape="pill" onClick={() => setRetryToken((n) => n + 1)}>
 									{t("common.retry", "重试")}
 								</Button>
 							</div>

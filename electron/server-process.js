@@ -1,7 +1,9 @@
 import { spawn as defaultSpawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { redactDesktopText } from "./logger.js";
 
 export const DEFAULT_SERVER_PORT = 3000;
 export const SERVER_READY_POLL_MS = 50;
@@ -76,6 +78,11 @@ export function createServerProcessManager({
   let serverProcess = null;
   let serverPort = defaultPort;
   let serverReady = false;
+  // Per-launch loopback API token: protects the local HTTP/WS server against
+  // cross-process / malicious-tab loopback requests on the same host.
+  const apiToken = typeof envTarget.INNO_API_TOKEN === "string" && envTarget.INNO_API_TOKEN.trim().length > 0
+    ? envTarget.INNO_API_TOKEN.trim()
+    : randomBytes(32).toString("hex");
   let poll = null;
   let pollInFlight = false;
   let activeHealthController = null;
@@ -106,6 +113,36 @@ export function createServerProcessManager({
     }
   }
 
+  function forceKillProcessTree(proc) {
+    if (!proc || proc.exitCode !== null) return;
+    if (typeof proc.pid === "number" && proc.pid > 0) {
+      if (process.platform === "win32") {
+        try {
+          const killer = spawnImpl("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          killer?.unref?.();
+          return;
+        } catch {
+          // Fall back to direct SIGKILL below.
+        }
+      } else {
+        try {
+          // Child is spawned as a process-group leader (`detached: true`), so
+          // negative PID kills the backend along with its worker-pool / PTY children.
+          process.kill(-proc.pid, "SIGKILL");
+          return;
+        } catch {
+          // Fall back to direct kill if the process group already exited or wasn't detached.
+        }
+      }
+    }
+    try {
+      proc.kill("SIGKILL");
+    } catch { /* process already exited */ }
+  }
+
   async function start(onReady) {
     let serverOutput = "";
     let failureReported = false;
@@ -119,7 +156,7 @@ export function createServerProcessManager({
       failureReported = true;
       clearPoll();
       onFailureBeforeDialog?.();
-      const output = serverOutput.trim();
+      const output = redactDesktopText(serverOutput.trim());
       const detail = output
         ? `${message}\n\n后端输出：\n${output}\n\n日志目录：${join(innoHome, "data", "log")}`
         : `${message}\n\n日志目录：${join(innoHome, "data", "log")}`;
@@ -134,55 +171,67 @@ export function createServerProcessManager({
     }
     if (isQuitting()) return;
 
-    envTarget.INNO_HOME = innoHome;
-    envTarget.INNO_CONFIG_DIR = configDir;
-    envTarget.INNO_CONFIG_FILE = configPath;
-    envTarget.INNO_DATA_DIR = join(innoHome, "data");
-    envTarget.INNO_SKILLS_DIR = join(innoHome, "skills");
-    envTarget.INNO_WORKSPACE_DIR = workspaceDir;
-    envTarget.INNO_PORT = String(serverPort);
+    // Build an isolated child env instead of mutating caller's envTarget in place.
+    const childEnv = {
+      ...envTarget,
+      INNO_HOME: innoHome,
+      INNO_CONFIG_DIR: configDir,
+      INNO_CONFIG_FILE: configPath,
+      INNO_DATA_DIR: join(innoHome, "data"),
+      INNO_SKILLS_DIR: join(innoHome, "skills"),
+      INNO_WORKSPACE_DIR: workspaceDir,
+      INNO_PORT: String(serverPort),
+      INNO_API_TOKEN: apiToken,
+      ELECTRON_RUN_AS_NODE: "1",
+      INNO_DESKTOP: "1",
+      INNO_EAGER_BOOT: "1",
+      // Enable multi-process worker-pool concurrency by default on desktop
+      // while keeping conservative memory bounds (overridable via env).
+      INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
+      ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
+      INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
+      ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
+    };
 
-    serverProcess = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
+    const proc = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
       // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
       // capabilities like computer-use (see plugins.computerUse in config.ts).
       // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and
       // Feishu/WeChat channels immediately without waiting for the first UI request.
-      env: {
-        ...envTarget,
-        ELECTRON_RUN_AS_NODE: "1",
-        INNO_DESKTOP: "1",
-        INNO_EAGER_BOOT: "1",
-        // Enable multi-process worker-pool concurrency by default on desktop
-        // while keeping conservative memory bounds (overridable via env).
-        INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
-        ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
-        INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
-        ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
-      },
+      env: childEnv,
+      // On POSIX, spawn in its own process group so force-kill can reap the
+      // entire worker-pool / PTY subtree via process.kill(-pid, "SIGKILL").
+      ...(process.platform !== "win32" ? { detached: true } : {}),
       stdio: ["ignore", "pipe", "pipe"],
     });
+    serverProcess = proc;
 
-    serverProcess.stdout?.on("data", (d) => {
+    proc.stdout?.on("data", (d) => {
       appendServerOutput(d);
       console.log("[server]", d.toString());
     });
-    serverProcess.stderr?.on("data", (d) => {
+    proc.stderr?.on("data", (d) => {
       appendServerOutput(d);
       console.error("[server]", d.toString());
     });
 
-    serverProcess.on("error", (error) => {
+    proc.on("error", (error) => {
       appendServerOutput(error.stack || error.message);
       reportFailure(`无法启动后端进程：${error.message}`);
     });
 
-    serverProcess.on("exit", (code, signal) => {
+    proc.on("exit", (code, signal) => {
+      const wasReady = serverReady;
+      serverReady = false;
+      if (serverProcess === proc) {
+        serverProcess = null;
+      }
       if (isQuitting()) return;
       if (code !== 0 && code !== null) {
         reportFailure(`服务器进程以代码 ${code} 退出。`);
       } else if (signal) {
         reportFailure(`服务器进程被信号 ${signal} 终止。`);
-      } else if (!serverReady) {
+      } else if (!wasReady) {
         reportFailure("服务器进程在就绪前意外退出。");
       }
     });
@@ -206,9 +255,7 @@ export function createServerProcessManager({
           clearStartupKillTimer();
           startupKillTimer = setTimeout(() => {
             startupKillTimer = null;
-            try {
-              if (proc.exitCode === null) proc.kill("SIGKILL");
-            } catch { /* already exited */ }
+            forceKillProcessTree(proc);
           }, forceKillTimeoutMs);
           startupKillTimer.unref?.();
         }
@@ -268,9 +315,7 @@ export function createServerProcessManager({
       else if (typeof app.exit === "function") app.exit(0);
     };
     const forceKillTimer = setTimeout(() => {
-      try {
-        if (proc.exitCode === null) proc.kill("SIGKILL");
-      } catch { /* process already exited */ }
+      forceKillProcessTree(proc);
       finishQuit();
     }, forceKillTimeoutMs);
     forceKillTimer.unref?.();
@@ -286,6 +331,7 @@ export function createServerProcessManager({
 
   return {
     getPort: () => serverPort,
+    getApiToken: () => apiToken,
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,

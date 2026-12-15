@@ -49,7 +49,7 @@ function stageFakeEngine(): void {
 	fakePythonDir = join(appDir, "Resources");
 	mkdirSync(join(appDir, "MacOS"), { recursive: true });
 	mkdirSync(fakePythonDir, { recursive: true });
-	writeFileSync(join(appDir, "MacOS", "soffice"), "#!/bin/sh\nexit 0\n");
+	writeFileSync(join(appDir, "MacOS", "soffice"), "#!/bin/sh\necho \"LibreOffice 26.8.1.0\"\nexit 0\n");
 	chmodSync(join(appDir, "MacOS", "soffice"), 0o755);
 	const bridgePath = join(workDir, "fake-bridge.mjs");
 	writeFileSync(bridgePath, FAKE_BRIDGE);

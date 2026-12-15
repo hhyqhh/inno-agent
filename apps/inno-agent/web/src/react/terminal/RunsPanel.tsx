@@ -154,6 +154,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 								<Button
 									size="xs"
 									variant="primary"
+									shape="pill"
 									onClick={() => void handleArchive()}
 									disabled={archiveBusy}
 								>

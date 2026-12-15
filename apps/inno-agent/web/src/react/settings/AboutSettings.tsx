@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Download, ExternalLink, RotateCw, CheckCircle2 } from "lucide-react";
+import { RefreshCw, Download, ExternalLink, RotateCw, CheckCircle2, FileDown } from "lucide-react";
 import { getWikiStats } from "../../api/wiki.js";
-import { checkAppVersion } from "../../api/settings.js";
+import { checkAppVersion, fetchDiagnosticsBundle } from "../../api/settings.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import type { WikiStats } from "../../types/wiki.js";
 import type { AppUpdateState } from "../../types/settings.js";
+import { getRecentClientLogs } from "../../utils/logger.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { Button, Switch } from "../ui/index.js";
+import { Button, pushNotice, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsStatusBadge } from "./primitives.js";
 import { formatBytes } from "./shared.js";
 import packageJson from "../../../package.json";
@@ -18,6 +19,7 @@ export function AboutSettings() {
 	const { t } = useTranslation();
 	const [healthOk, setHealthOk] = useState(false);
 	const [wikiStats, setWikiStats] = useState<WikiStats | null>(null);
+	const [isExportingDiagnostics, setIsExportingDiagnostics] = useState(false);
 	const [updateState, setUpdateState] = useState<AppUpdateState>({
 		status: "idle",
 		currentVersion: packageJson.version,
@@ -112,6 +114,38 @@ export function AboutSettings() {
 				setUpdateState((prev) => ({ ...prev, status: "idle", skipped: false, error: null }));
 			}
 		}).catch(() => undefined);
+	}
+
+	async function handleExportDiagnostics() {
+		if (isExportingDiagnostics) return;
+		setIsExportingDiagnostics(true);
+		try {
+			const { blob, fileName } = await fetchDiagnosticsBundle(getRecentClientLogs(), 3);
+			const objectUrl = URL.createObjectURL(blob);
+			try {
+				const link = document.createElement("a");
+				link.href = objectUrl;
+				link.download = fileName;
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+			} finally {
+				URL.revokeObjectURL(objectUrl);
+			}
+			pushNotice({
+				tone: "success",
+				title: t("settings.diagnostics.exportSuccess", "已导出诊断日志：{{fileName}}", { fileName }),
+			});
+		} catch (err) {
+			pushNotice({
+				tone: "danger",
+				title: t("settings.diagnostics.exportFailed", "导出诊断日志失败：{{error}}", {
+					error: err instanceof Error ? err.message : t("common.networkError", "网络错误"),
+				}),
+			});
+		} finally {
+			setIsExportingDiagnostics(false);
+		}
 	}
 
 	const updateDescription = (() => {
@@ -331,6 +365,36 @@ export function AboutSettings() {
 							</span>
 						</div>
 					</div>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.diagnostics.groupTitle", "诊断与日志")}>
+				<SettingsCard>
+					<SettingsRow
+						label={t("settings.diagnostics.exportTitle", "导出诊断日志")}
+						description={t(
+							"settings.diagnostics.exportDesc",
+							"打包最近 3 天的服务、渠道与桌面日志及运行状态摘要，自动脱敏凭据与本机路径。",
+						)}
+						control={
+							<Button
+								variant="secondary"
+								size="xs"
+								shape="pill"
+								disabled={isExportingDiagnostics}
+								onClick={() => void handleExportDiagnostics()}
+							>
+								{isExportingDiagnostics ? (
+									<RefreshCw size={13} className="animate-spin" />
+								) : (
+									<FileDown size={13} />
+								)}
+								{isExportingDiagnostics
+									? t("settings.diagnostics.exporting", "导出中…")
+									: t("settings.diagnostics.exportAction", "导出日志")}
+							</Button>
+						}
+					/>
 				</SettingsCard>
 			</SettingsGroup>
 		</SettingsSection>

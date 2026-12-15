@@ -18,8 +18,6 @@ export type ProtocolErrorCode =
 	| "RUNTIME_UNAVAILABLE"
 	| "INTERNAL";
 
-export type RuntimeActionType = "permission" | "user_question";
-
 export type NormalizedTurnEvent = Record<string, unknown> & { type: string };
 
 /**

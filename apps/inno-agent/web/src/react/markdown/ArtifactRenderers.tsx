@@ -670,6 +670,10 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 	const { zoom, pan, onPanChange, renderToolbarAction } = useSvgArtifactControls(props.code, props.isIncomplete);
 	const title = t("markdown.plantumlChart", "PlantUML 图表（公共服务渲染）");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
+	// Require explicit user opt-in before transmitting diagram source to the
+	// public plantuml.com server so private/prompt-injected content is never
+	// exfiltrated automatically on render.
+	const [approvedSource, setApprovedSource] = useState<string | null>(null);
 	const renderer = useCallback(async (source: string, signal: AbortSignal) => {
 		const { default: plantumlEncoder } = await import("plantuml-encoder");
 		const response = await fetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
@@ -685,7 +689,26 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 			{...props}
 			title={title}
 			extension="puml"
-			renderPreview={(source, isFullscreen) => <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />}
+			renderPreview={(source, isFullscreen) => {
+				if (approvedSource !== source) {
+					return (
+						<div className="inno-markdown-preview-status flex flex-col items-center gap-2 py-6 text-center" role="status">
+							<p className="text-xs text-[var(--inno-text-muted)]">
+								{t("markdown.plantumlConsentHint", "PlantUML 预览需要将图表源码发送至公共服务 plantuml.com 渲染。")}
+							</p>
+							<button
+								type="button"
+								className="inline-flex items-center gap-1.5 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5 text-xs font-medium text-[var(--inno-text)] hover:bg-[var(--inno-surface-hover)]"
+								onClick={() => setApprovedSource(source)}
+							>
+								<Play size={13} />
+								{t("markdown.plantumlRenderAction", "发送并渲染 PlantUML")}
+							</button>
+						</div>
+					);
+				}
+				return <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />;
+			}}
 			renderToolbarAction={renderToolbarAction}
 		/>
 	);
@@ -702,21 +725,75 @@ interface ParsedEChartsOption {
 	error: string;
 }
 
-const UNSAFE_ECHARTS_URL_RE = /\b(?:https?:|javascript:|data:text\/html)|^\/\//i;
+const UNSAFE_ECHARTS_URL_RE = /\b(?:https?:|javascript:|data:text\/html|data:image\/svg\+xml|blob:|file:)|^\/\/|^\/api\//i;
+const ECHARTS_MAX_DEPTH = 32;
 
 /**
  * Walks a parsed ECharts option and rejects any string that smuggles in an
- * external or script URL. Runs on the decoded values (not the raw JSON text)
- * so `\/` and ` ` escapes cannot bypass the check.
+ * external, script, or API URL. Runs on the decoded values (not raw JSON text)
+ * so escapes cannot bypass the check, and fails closed when nesting exceeds
+ * `ECHARTS_MAX_DEPTH`.
  */
 function containsUnsafeUrl(value: unknown, depth = 0): boolean {
-	if (depth > 32) return false;
-	if (typeof value === "string") return UNSAFE_ECHARTS_URL_RE.test(value);
+	if (depth > ECHARTS_MAX_DEPTH) return true;
+	if (typeof value === "string") return UNSAFE_ECHARTS_URL_RE.test(value.trim());
 	if (Array.isArray(value)) return value.some((item) => containsUnsafeUrl(item, depth + 1));
 	if (value && typeof value === "object") {
 		return Object.values(value as Record<string, unknown>).some((item) => containsUnsafeUrl(item, depth + 1));
 	}
 	return false;
+}
+
+function sanitizeEChartsTooltipObject(tooltip: Record<string, unknown>): Record<string, unknown> {
+	const next: Record<string, unknown> = { ...tooltip };
+	// Force Canvas/SVG richText tooltip rendering so ECharts never writes
+	// untrusted tooltip markup into `el.innerHTML` in the main app origin.
+	next.renderMode = "richText";
+	delete next.extraCssText;
+	if (typeof next.formatter === "string" && /[<>]/.test(next.formatter)) {
+		// Strip HTML tags from string formatters while preserving ECharts
+		// template placeholders like `{a}`, `{b}`, `{c}`, `{d}`.
+		next.formatter = next.formatter.replace(/<[^>]*>/g, "");
+	}
+	return next;
+}
+
+function sanitizeEChartsNode(value: unknown, depth = 0): unknown {
+	if (depth > ECHARTS_MAX_DEPTH || value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map((item) => sanitizeEChartsNode(item, depth + 1));
+	const record = value as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
+	for (const [key, entry] of Object.entries(record)) {
+		if (key === "extraCssText") continue;
+		if (key === "tooltip" && entry && typeof entry === "object") {
+			if (Array.isArray(entry)) {
+				out[key] = entry.map((item) => (
+					item && typeof item === "object" && !Array.isArray(item)
+						? sanitizeEChartsTooltipObject(sanitizeEChartsNode(item, depth + 1) as Record<string, unknown>)
+						: sanitizeEChartsNode(item, depth + 1)
+				));
+			} else {
+				out[key] = sanitizeEChartsTooltipObject(sanitizeEChartsNode(entry, depth + 1) as Record<string, unknown>);
+			}
+			continue;
+		}
+		out[key] = sanitizeEChartsNode(entry, depth + 1);
+	}
+	return out;
+}
+
+function sanitizeEChartsOption(option: Record<string, unknown>): Record<string, unknown> {
+	const sanitized = sanitizeEChartsNode(option) as Record<string, unknown>;
+	// Ensure root tooltip never defaults to ECharts' `renderMode: "auto"` (-> "html").
+	if (!("tooltip" in sanitized)) {
+		sanitized.tooltip = { renderMode: "richText" };
+	} else if (sanitized.tooltip && typeof sanitized.tooltip === "object" && !Array.isArray(sanitized.tooltip)) {
+		sanitized.tooltip = sanitizeEChartsTooltipObject(sanitized.tooltip as Record<string, unknown>);
+	}
+	if (sanitized.baseOption && typeof sanitized.baseOption === "object" && !Array.isArray(sanitized.baseOption)) {
+		sanitized.baseOption = sanitizeEChartsOption(sanitized.baseOption as Record<string, unknown>);
+	}
+	return sanitized;
 }
 
 function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>["t"]): ParsedEChartsOption {
@@ -729,7 +806,7 @@ function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>
 		if (containsUnsafeUrl(option)) {
 			throw new Error(t("markdown.unsafeEchartsConfig", "图表配置包含不安全的外部资源地址。"));
 		}
-		return { option, error: "" };
+		return { option: sanitizeEChartsOption(option as Record<string, unknown>), error: "" };
 	} catch (reason) {
 		return {
 			option: null,

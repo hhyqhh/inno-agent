@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { logger } from "../logger.js";
+import { channelsLogger as logger } from "../logger.js";
 import { readJsonl, appendJsonl, appendJsonlAsync, writeJsonl, writeTextAsync } from "../storage/file-store.js";
 
 interface DedupeEntry {

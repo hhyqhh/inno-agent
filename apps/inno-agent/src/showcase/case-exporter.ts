@@ -15,7 +15,18 @@
 
 import { existsSync, mkdirSync, copyFileSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { isWithin } from "../utils/path-safety.js";
+
+const SHOWCASE_CASE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,95}$/i;
+
+/**
+ * Validate a showcase case id so it cannot traverse outside `outDir`
+ * (blocks path separators, `..`, leading dots, NUL bytes, and empty strings).
+ */
+export function isValidShowcaseCaseId(id: string): boolean {
+	return typeof id === "string" && SHOWCASE_CASE_ID_RE.test(id) && !id.includes("..");
+}
 
 // --- Case spec ---------------------------------------------------------------
 
@@ -756,9 +767,18 @@ export function exportShowcaseCase(
 	paths: ShowcaseExportPaths,
 	baseRewrites: Array<[RegExp, string]>,
 ): ShowcaseCaseIndexEntry | null {
+	if (!isValidShowcaseCaseId(spec.id)) {
+		throw new Error(`Invalid showcase case id: "${spec.id}"`);
+	}
+	const resolvedOutDir = resolve(paths.outDir);
+	const outputJsonPath = resolve(resolvedOutDir, `${spec.id}.json`);
+	const assetsDir = resolve(resolvedOutDir, spec.id, "assets");
+	if (!isWithin(resolvedOutDir, outputJsonPath) || !isWithin(resolvedOutDir, assetsDir)) {
+		throw new Error(`Showcase case id escapes output directory: "${spec.id}"`);
+	}
 	const sessionPath = join(paths.sessionsDir, spec.sessionFile);
 	if (!existsSync(sessionPath)) return null;
-	mkdirSync(paths.outDir, { recursive: true });
+	mkdirSync(resolvedOutDir, { recursive: true });
 
 	const sessionInfo = readSessionCwd(sessionPath);
 	const rewrites = sessionInfo ? [workspaceCwdRewrite(sessionInfo.cwd), ...baseRewrites] : baseRewrites;
@@ -835,7 +855,7 @@ export function exportShowcaseCase(
 			profile: profilePanel,
 		},
 	};
-	writeFileSync(join(paths.outDir, `${spec.id}.json`), JSON.stringify(caseDoc));
+	writeFileSync(outputJsonPath, JSON.stringify(caseDoc));
 	return {
 		id: spec.id,
 		title,

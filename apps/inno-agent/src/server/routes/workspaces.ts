@@ -87,7 +87,7 @@ function workspaceIdFromQuery(url: string): string {
 		const params = new URL(url, "http://localhost").searchParams;
 		const id = params.get("workspaceId");
 		return id && id.trim() ? id.trim() : TEMP_WORKSPACE_ID;
-	} catch (err) {
+	} catch {
 		return TEMP_WORKSPACE_ID;
 	}
 }

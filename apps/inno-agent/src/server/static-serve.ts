@@ -138,7 +138,7 @@ export async function serveStatic(
 		res.writeHead(200, headers);
 		res.end(sendBody ? content : undefined);
 		return true;
-	} catch (err) {
+	} catch {
 		return false;
 	}
 }

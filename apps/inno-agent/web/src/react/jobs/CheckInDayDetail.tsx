@@ -117,6 +117,7 @@ export function CheckInDayDetail({
 																<Button
 																	variant="ghost"
 																	size="compact"
+																	shape="pill"
 																	disabled={isBusy}
 																	onClick={() => onSkipOccurrence(occ)}
 																	className="h-6 whitespace-nowrap px-2 text-xs"
@@ -128,6 +129,7 @@ export function CheckInDayDetail({
 															<Button
 																variant="secondary"
 																size="compact"
+																shape="pill"
 																disabled={isBusy}
 																onClick={() => onRunOccurrence(occ)}
 																className="h-6 whitespace-nowrap px-2 text-xs"

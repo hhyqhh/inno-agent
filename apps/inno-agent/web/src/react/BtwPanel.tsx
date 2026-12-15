@@ -402,6 +402,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 						<Button
 							variant="secondary"
 							size="xs"
+							shape="pill"
 							onClick={() => void btwStore.openOrRestore(sessionId)}
 						>
 							<RotateCcw size={12} aria-hidden="true" />
@@ -410,6 +411,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 						<Button
 							variant="ghost"
 							size="xs"
+							shape="pill"
 							onClick={() => btwStore.togglePanel(false)}
 						>
 							{t("btw.cancel")}

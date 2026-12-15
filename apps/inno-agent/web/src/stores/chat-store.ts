@@ -693,6 +693,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	async takeoverQueueBlocker(): Promise<void> {
 		const blocker = this.queueBlocker;
 		const sessionId = this.currentSessionContext;
+		const generationAtStart = this.ownerGeneration;
 		const pending = sessionId ? this.pendingSendBySession.get(sessionId) : undefined;
 		if (!blocker && !pending) return;
 		const shouldAbortBlocker = Boolean(blocker) && !this.blockerResolved;
@@ -711,6 +712,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			try {
 				await abortChat(blocker.sessionId, blocker.turnId);
 				for (let attempt = 0; attempt < 12; attempt++) {
+					if (this.currentSessionContext !== sessionId || this.ownerGeneration !== generationAtStart) return;
 					const status = await getChatStatus(blocker.sessionId).catch(() => null);
 					const state = status?.stream?.status;
 					if (!state || !["queued", "running"].includes(state)) break;
@@ -720,6 +722,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				// The blocking turn may have already ended.
 			}
 		}
+		if (this.currentSessionContext !== sessionId || this.ownerGeneration !== generationAtStart) return;
 		if (pending) {
 			await this.send(pending.prompt, pending.images, pending.sessionId, pending.attachments, { takeover: true });
 		} else {
@@ -791,7 +794,12 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	 */
 	async resumeStream(sessionId: string, snapshot?: StreamSnapshot, historyMessages?: ChatMessage[]): Promise<void> {
 		if (this.isSending) return;
+		const generationAtStart = this.ownerGeneration;
+		const sessionAtStart = this.currentSessionContext;
 		const stream = snapshot ?? (await getChatStatus(sessionId)).stream;
+		if (!snapshot && (this.isSending || this.ownerGeneration !== generationAtStart || (sessionAtStart !== null && this.currentSessionContext !== sessionAtStart && this.currentSessionContext !== sessionId))) {
+			return;
+		}
 		if (!stream || !["queued", "running"].includes(stream.status)) return;
 		if (!Number.isInteger(stream.baselineMessageCount) || stream.baselineMessageCount < 0) {
 			this.streamingError = "该任务缺少恢复基线，无法安全恢复实时内容";
@@ -1172,7 +1180,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		if (pendingFollowUps && pendingFollowUps.length > 0) {
 			if (owner.terminalEvent?.type === "done" && !this.followUpPausedSessions.has(owner.sessionId)) {
 				queueMicrotask(() => {
-					if (!this.isSending && !this.activeOwner) {
+					if (!this.isSending && !this.activeOwner && this.currentSessionContext === owner.sessionId) {
 						this.dispatchNextFollowUp(owner.sessionId);
 					}
 				});
@@ -1508,6 +1516,13 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				},
 			];
 		}
+		// Capture owner & session context before awaiting so a failed submit
+		// after switching to another session never rolls back into the new session.
+		const ownerAtSubmit = this.activeOwner;
+		const sessionAtSubmit = this.currentSessionContext;
+		const stillOwnsSubmitScope = () =>
+			this.currentSessionContext === sessionAtSubmit
+			&& (!this.activeOwner || (ownerAtSubmit !== null && this.owns(ownerAtSubmit)));
 		this.emit("change", undefined);
 		try {
 			// Persist the cancelled card beside the original history entry. Its
@@ -1547,7 +1562,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				this.answeredQuestionIds.delete(questionId);
 				return;
 			}
-			if (!this.activeOwner || this.owns(this.activeOwner)) {
+			if (stillOwnsSubmitScope()) {
 				// If the server reports 404, the question turn already ended or
 				// was aborted — do not resurrect the dead card on screen.
 				const isExpiredOnServer = err instanceof ApiError && err.status === 404;
@@ -1590,13 +1605,18 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const sessionId = this.activeOwner?.sessionId ?? pending.sessionId;
 		const turnId = this.activeOwner?.turnId ?? pending.turnId;
 		if (!sessionId || !turnId) return;
+		const ownerAtSubmit = this.activeOwner;
+		const sessionAtSubmit = this.currentSessionContext;
+		const stillOwnsSubmitScope = () =>
+			this.currentSessionContext === sessionAtSubmit
+			&& (!this.activeOwner || (ownerAtSubmit !== null && this.owns(ownerAtSubmit)));
 		this.answeredPermissionIds.add(requestId);
 		this.pendingPermission = null;
 		this.emit("change", undefined);
 		try {
 			await submitChatPermission(sessionId, turnId, requestId, decision, reason);
 		} catch (err) {
-			if (!this.activeOwner || this.owns(this.activeOwner)) {
+			if (stillOwnsSubmitScope()) {
 				this.pendingPermission = pending;
 				this.answeredPermissionIds.delete(requestId);
 				this.streamingError = err instanceof Error ? err.message : "提交审批失败";

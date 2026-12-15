@@ -73,11 +73,6 @@ export {
 /** Default singleton runtime instance backing the module-level facade exports. */
 export const defaultPiRuntime = new PiSessionRuntime();
 
-/** Access the default `ModelRuntimeProvider` (usable for lightweight model queries & side completions). */
-export function getDefaultModelRuntimeProvider(): ModelRuntimeProvider {
-	return defaultPiRuntime.modelProvider;
-}
-
 export const completePromptOnce = defaultPiRuntime.completePromptOnce;
 export const completeSideQuestion = defaultPiRuntime.completeSideQuestion;
 export const completeSideQuestionDetailed = defaultPiRuntime.completeSideQuestionDetailed;

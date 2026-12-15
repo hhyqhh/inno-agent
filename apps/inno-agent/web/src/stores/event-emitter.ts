@@ -5,7 +5,6 @@
 
 export type Listener<T> = (data: T) => void;
 
-// biome-ignore lint: generic constraint for event map
 export class EventEmitter<Events> {
 	private _listeners = new Map<keyof Events, Set<Listener<any>>>();
 

@@ -14,9 +14,13 @@ import {
 } from "streamdown";
 import { ResilientCodeRenderer, SPECIAL_CODE_RENDERERS } from "./markdown/special-renderers.js";
 import { EnhancedTable } from "./markdown/EnhancedTable.js";
+import { createWebLogger } from "../utils/logger.js";
+
+const runtimeLogger = createWebLogger("markdown-runtime");
 import { EnhancedLink } from "./markdown/EnhancedLink.js";
 import { STREAMDOWN_ICON_OVERRIDES } from "./markdown/shared.js";
 import { settingsStore } from "../stores/settings-store.js";
+import { themeStore } from "../stores/theme-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 
 export interface MarkdownRuntimeProps {
@@ -34,12 +38,11 @@ export interface MarkdownRuntimeProps {
 
 const BLOCKED_RAW_ELEMENTS = ["script", "iframe", "object", "embed", "form", "input", "button"];
 const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkAlert];
-// Streamdown switches token colors with Tailwind `dark:` classes, which follow
-// the OS prefers-color-scheme — but every inno theme is a light palette, so an
-// OS in dark mode ends up painting dark-theme (light) token colors on the
-// light code-block background and the code is unreadable. Pin both slots to
-// the light theme so highlight colors always match the app's light surfaces.
-const SHIKI_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-light", "github-light"];
+// Match Streamdown's Shiki palette to Inno's active theme (light or dark)
+// rather than OS prefers-color-scheme, avoiding unreadable dark-on-dark tokens
+// when `:root[data-theme="dark"]` is active.
+const SHIKI_LIGHT_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-light", "github-light"];
+const SHIKI_DARK_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-dark", "github-dark"];
 
 type SanitizeAttribute = string | [string, ...unknown[]];
 interface SanitizeSchema {
@@ -132,7 +135,7 @@ function createRehypePlugins(headingPrefix: string) {
 		// A streamdown upgrade restructured the default pipeline. Degrade to the
 		// stock plugins (losing only the alert/svg schema extensions) instead of
 		// throwing during render and blanking every markdown surface.
-		console.warn("[inno] Unexpected Streamdown rehype plugin configuration; falling back to defaults");
+		runtimeLogger.warn("Unexpected Streamdown rehype plugin configuration; falling back to defaults");
 		return [...Object.values(defaults), headingIds] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
 	}
 
@@ -218,6 +221,8 @@ function prefersReducedMotion(): boolean {
 export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
 	const { t } = useTranslation();
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
+	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
+	const shikiTheme = colorMode === "dark" ? SHIKI_DARK_THEMES : SHIKI_LIGHT_THEMES;
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
 	const math = useMemo(() => createMathPlugin({
 		singleDollarTextMath: mathSingleDollar,
@@ -285,7 +290,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 			plugins={plugins}
 			remarkPlugins={REMARK_PLUGINS}
 			rehypePlugins={rehypePlugins}
-			shikiTheme={SHIKI_THEMES}
+			shikiTheme={shikiTheme}
 			disallowedElements={BLOCKED_RAW_ELEMENTS}
 			unwrapDisallowed
 			controls={compact ? false : FULL_CONTROLS}

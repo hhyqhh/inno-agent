@@ -5,7 +5,9 @@ import { getAgentExecutor } from "../agent/executor.js";
 import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
 import {
 	appendAssistantNotification,
+	createEmptySessionFile,
 	getCurrentSessionChannelHint,
+	getSessionIfInitialized,
 	runPromptSerialized,
 	type StreamEventCallback,
 } from "../agent/pi-runner.js";
@@ -148,24 +150,35 @@ export async function executeJob(
 			}
 			: undefined;
 
+	// Resolve target session for scheduled runs in worker-pool standalone mode
+	// (where Master has no in-process AgentSession, so falling back to
+	// runPromptSerialized/appendAssistantNotification would throw).
+	const resolveScheduledSessionPath = async (): Promise<string | undefined> => {
+		if (options?.sessionPath) return options.sessionPath;
+		if (getSessionIfInitialized()) return undefined;
+		return createEmptySessionFile();
+	};
+
+	const targetSessionPath = await resolveScheduledSessionPath();
+
 	const output = job.taskType === "push_reminder"
 			? formatReminderOutput(job.prompt)
 			: isCheckInReminder
 				? formatCheckInReminderOutput(job.prompt)
-			: options?.sessionPath
+			: targetSessionPath
 				? await getTurnOrchestrator().runManagedTurn({
 					source: "scheduler",
-					sessionPath: options.sessionPath,
+					sessionPath: targetSessionPath,
 					prompt: job.prompt,
 					workspaceId: job.workspaceId ?? undefined,
-					onPiEvent: options.onEvent,
-					externalSessionRun: options.externalSessionRun === true,
+					onPiEvent: options?.onEvent,
+					externalSessionRun: options?.externalSessionRun === true,
 					externalLifecycle: streamLifecycle,
 				})
 				: await runPromptSerialized(job.prompt);
 		if (isReminderJob) {
-			if (options?.sessionPath) await getAgentExecutor().appendAssistantNotificationInSession(options.sessionPath, output);
-			else appendAssistantNotification(output);
+			if (targetSessionPath) await getAgentExecutor().appendAssistantNotificationInSession(targetSessionPath, output);
+			else if (getSessionIfInitialized()) appendAssistantNotification(output);
 		}
 
 		let pushedToChannel: string | undefined;

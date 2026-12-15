@@ -1,4 +1,4 @@
-import { logger } from "../logger.js";
+import { channelsLogger as logger } from "../logger.js";
 import { appendJsonl, appendJsonlAsync, readJsonlTail, readJsonlTailAsync } from "../storage/file-store.js";
 
 export interface ChannelRun {

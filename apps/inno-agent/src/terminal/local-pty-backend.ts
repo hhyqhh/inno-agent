@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn, type IPty } from "node-pty";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 
 /**
  * node-pty ships its macOS/Linux `spawn-helper` binary without the executable
@@ -75,23 +76,13 @@ function defaultShell(): string {
 }
 
 /**
- * Sanitize the env handed to the child shell. Strips obvious API-key style
- * variables so they aren't leaked into user-run processes.
+ * Sanitize the env handed to the child shell. Applies Layer A (runtime
+ * boundary keys like INNO_API_TOKEN / INNO_CONFIG_DIR / ELECTRON_RUN_AS_NODE)
+ * plus Layer B (`strict` secret scrub) so user-run terminal processes cannot
+ * steal parent runtime tokens or API credentials.
  */
 function sanitizeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const out: NodeJS.ProcessEnv = { ...base };
-	for (const key of Object.keys(out)) {
-		const upper = key.toUpperCase();
-		if (
-			upper.includes("API_KEY") ||
-			upper.includes("APIKEY") ||
-			upper.includes("SECRET") ||
-			upper.includes("TOKEN") ||
-			upper.includes("PASSWORD")
-		) {
-			delete out[key];
-		}
-	}
+	const { env: out } = sanitizeSubprocessEnv(base, { mode: "strict" });
 	// Make sure the child shell is not interactive in a way that breaks parsing.
 	out.TERM = base.TERM || "xterm-256color";
 	out.LANG = base.LANG || "en_US.UTF-8";

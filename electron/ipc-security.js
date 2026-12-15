@@ -51,6 +51,11 @@ export function isSafeOpenPath(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0 || filePath.includes("\0") || !isAbsolute(filePath)) {
     return false;
   }
+  // Reject Windows UNC/device paths (e.g. \\attacker\share\doc.pdf leaks NTLM hashes)
+  // and NTFS Alternate Data Streams (`evil.exe:safe.txt`).
+  if (/^(?:\\\\|\/\/)/.test(filePath)) return false;
+  const colonIdx = filePath.indexOf(":", /^[A-Za-z]:/.test(filePath) ? 2 : 0);
+  if (colonIdx !== -1) return false;
   const normalized = filePath.replace(/[/\\.\s]+$/, "");
   if (!normalized || normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return false;
   const finalName = basename(normalized).replace(/[.\s]+$/, "");
@@ -59,12 +64,12 @@ export function isSafeOpenPath(filePath) {
 }
 
 /**
- * Prevent a BrowserWindow or WebContentsView from navigating away to untrusted
- * origins. Optionally allows the bundled loading.html file URL.
+ * Prevent a BrowserWindow or WebContentsView from navigating or redirecting away
+ * to untrusted origins. Optionally allows the bundled loading.html file URL.
  */
 export function blockUntrustedNavigation(webContents, { getServerPort, loadingHtmlPath = null }) {
   const loadingUrl = loadingHtmlPath ? pathToFileURL(loadingHtmlPath).href : null;
-  webContents.on("will-navigate", (event, targetUrl) => {
+  const guard = (event, targetUrl) => {
     if (isTrustedLocalOrigin(targetUrl, getServerPort())) return;
     if (loadingUrl) {
       try {
@@ -74,5 +79,7 @@ export function blockUntrustedNavigation(webContents, { getServerPort, loadingHt
       } catch { /* reject invalid URL */ }
     }
     event.preventDefault();
-  });
+  };
+  webContents.on("will-navigate", guard);
+  webContents.on("will-redirect", guard);
 }

@@ -1,4 +1,7 @@
 import { EventEmitter } from "./event-emitter.js";
+import { createWebLogger } from "../utils/logger.js";
+
+const notebookLogger = createWebLogger("notebook");
 import {
 	listWikiPages,
 	getWikiPage,
@@ -307,7 +310,7 @@ class NotebookStoreImpl extends EventEmitter<NotebookStoreEvents> {
 			await Promise.all([this.loadPages(), this.loadGraph()]);
 			return true;
 		} catch (err) {
-			console.error("Failed to save wiki page:", err);
+			notebookLogger.error("Failed to save wiki page", err);
 			this.pageError = err instanceof Error ? err.message : String(err);
 			return false;
 		} finally {
@@ -331,7 +334,7 @@ class NotebookStoreImpl extends EventEmitter<NotebookStoreEvents> {
 			}
 			await Promise.all([this.loadPages(), this.loadGraph()]);
 		} catch (err) {
-			console.error("Failed to delete wiki page:", err);
+			notebookLogger.error("Failed to delete wiki page", err);
 			throw err;
 		} finally {
 			this.isDeletingPage = false;

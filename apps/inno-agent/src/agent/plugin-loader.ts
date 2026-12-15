@@ -73,8 +73,3 @@ export async function importTsPlugin<T = unknown>(specifier: string, options: Pl
 		: await loader.import(specifier);
 	return mod as T;
 }
-
-/** Reset cached loaders (primarily for tests). */
-export function resetPluginLoaderCache(): void {
-	sharedLoaders.clear();
-}

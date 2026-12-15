@@ -232,4 +232,45 @@ describe("electron/server-process", () => {
 		expect(showErrorBox).toHaveBeenCalledOnce();
 		expect(showErrorBox.mock.calls[0][1]).toContain("boom");
 	});
+
+	it("generates a per-launch INNO_API_TOKEN without mutating envTarget and resets ready on exit", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const envTarget: Record<string, string | undefined> = { PATH: "/usr/bin" };
+		const spawnImpl = vi.fn(() => child) as any;
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, exit: vi.fn() },
+			dialog: { showErrorBox: vi.fn() },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => false,
+			spawnImpl,
+			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
+			selectPortImpl: async () => 3456,
+			envTarget,
+		});
+
+		const token = manager.getApiToken();
+		expect(token).toMatch(/^[a-f0-9]{64}$/);
+
+		await manager.start(vi.fn());
+		await vi.advanceTimersByTimeAsync(SERVER_READY_POLL_MS);
+		expect(manager.isReady()).toBe(true);
+
+		// Child receives INNO_API_TOKEN & INNO_PORT without mutating caller envTarget.
+		const spawnOpts = spawnImpl.mock.calls[0]?.[2];
+		expect(spawnOpts?.env?.INNO_API_TOKEN).toBe(token);
+		expect(spawnOpts?.env?.INNO_PORT).toBe("3456");
+		expect(envTarget.INNO_API_TOKEN).toBeUndefined();
+		expect(envTarget.INNO_PORT).toBeUndefined();
+
+		// Exiting resets readiness and process handle.
+		child.exitCode = 1;
+		child.emit("exit", 1, null);
+		expect(manager.isReady()).toBe(false);
+		expect(manager.getProcess()).toBeNull();
+	});
 });

@@ -31,7 +31,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("uses a labelled multiline answer and keyboard-accessible question tabs", () => {
 	render(<QuestionDialog pending={pending} />);
-	expect(document.querySelector('markdown-block[content="希望如何处理页数？"]')?.classList.contains("text-xs")).toBe(true);
+	expect(document.querySelector(".inno-question-prompt")?.classList.contains("text-xs")).toBe(true);
 	expect(screen.getByRole("radio", { name: "缩减题量" }).closest("label")?.classList.contains("text-xs")).toBe(true);
 	const input = screen.getByRole("textbox", { name: "question.customAnswer" });
 	expect(input.tagName).toBe("TEXTAREA");
@@ -125,7 +125,7 @@ it("keeps historical answers visible and read-only", () => {
 	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[28rem]")).toBe(true);
 	expect(screen.getByText("页数取舍").classList.contains("text-xs")).toBe(true);
 	expect(screen.queryByText("1 / 1")).toBeNull();
-	expect(document.querySelector('markdown-block[content="希望如何处理页数？"]')?.classList.contains("text-xs")).toBe(true);
+	expect(document.querySelector(".inno-question-prompt")?.classList.contains("text-xs")).toBe(true);
 	const option = screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement;
 	const row = option.closest("label");
 	expect(row?.classList.contains("text-xs")).toBe(true);

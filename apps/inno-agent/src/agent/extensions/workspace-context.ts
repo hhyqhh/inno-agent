@@ -5,7 +5,6 @@
  * loading, linked-workspace skill fingerprinting, and per-turn prompt assembly
  * live in one focused module.
  */
-import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +18,7 @@ import {
 import type { ConfigHolder } from "../config-holder.js";
 import type { AgentCapabilityBundle } from "../capabilities.js";
 import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "../system-prompt.js";
+import { fingerprintAssembly } from "../assembly-fingerprint.js";
 import { resolvePluginFile } from "../permission-system-config.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
@@ -195,41 +195,6 @@ export async function buildWorkspaceContextSectionsAsync(
 	return { sections, privateSkillNames: privateSkills.privateSkillNames };
 }
 
-export function buildWorkspaceContextSections(workspaceDir: string): { sections: string[]; privateSkillNames: Set<string> } {
-	const sections: string[] = [];
-	const privateSkillNames = new Set<string>();
-
-	const agentFile = join(workspaceDir, WORKSPACE_AGENT_FILE);
-	if (existsSync(agentFile)) {
-		try {
-			const content = readFileSync(agentFile, "utf-8").trim();
-			if (content) {
-				sections.push(`# 工作区上下文 (${WORKSPACE_AGENT_FILE})\n\n${content}`);
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to read workspace agent.md");
-		}
-	}
-
-	const skillsDir = join(workspaceDir, WORKSPACE_SKILLS_DIR);
-	if (existsSync(skillsDir)) {
-		try {
-			const { skills } = loadSkillsFromDir({ dir: skillsDir, source: "path" });
-			if (skills.length > 0) {
-				for (const skill of skills) privateSkillNames.add(skill.name);
-				const block = formatSkillsForPrompt(skills);
-				if (block.trim()) {
-					sections.push(`# 本工作区私有技能\n${block}`);
-				}
-			}
-		} catch (err) {
-			logger.warn({ err }, "failed to discover workspace skills");
-		}
-	}
-
-	return { sections, privateSkillNames };
-}
-
 /** Format read-only reference instructions for linked workspaces. */
 export function formatLinkedWorkspacesSection(linkedWorkspaces: LinkedWorkspaceContext[]): string {
 	if (linkedWorkspaces.length === 0) return "";
@@ -365,6 +330,10 @@ export function formatWorkspaceFileInstructions(workspaceDir: string): string {
 	].join("\n");
 }
 
+/** Track last static-prefix fingerprint per session to detect prompt-cache drift. */
+const PREFIX_FINGERPRINT_CACHE_MAX = 128;
+const lastPrefixFingerprints = new Map<string, string>();
+
 /** Register the `before_agent_start` system-prompt assembly hook. */
 export function registerWorkspaceContextHook(
 	pi: ExtensionAPI,
@@ -426,6 +395,25 @@ export function registerWorkspaceContextHook(
 
 		if (capabilities.getSystemContextSections) {
 			sections.push(...(await capabilities.getSystemContextSections()));
+		}
+
+		// Record byte-exact fingerprint of the static prompt prefix before appending
+		// per-turn volatile sections so unintended prompt-cache churn is observable.
+		const staticPrefixFp = fingerprintAssembly({ systemPrompt: sections.join("\n\n") }).systemPrompt;
+		const fpSessionKey = sessionId || ctx.sessionManager.getSessionFile?.() || "";
+		if (fpSessionKey) {
+			const prevFp = lastPrefixFingerprints.get(fpSessionKey);
+			if (prevFp && prevFp !== staticPrefixFp) {
+				logger.debug(
+					{ prevPrefixFp: prevFp, nextPrefixFp: staticPrefixFp },
+					"System prompt static prefix fingerprint changed between turns (prefix cache miss expected)",
+				);
+			}
+			if (lastPrefixFingerprints.size >= PREFIX_FINGERPRINT_CACHE_MAX && !lastPrefixFingerprints.has(fpSessionKey)) {
+				const oldestKey = lastPrefixFingerprints.keys().next().value;
+				if (oldestKey !== undefined) lastPrefixFingerprints.delete(oldestKey);
+			}
+			lastPrefixFingerprints.set(fpSessionKey, staticPrefixFp);
 		}
 
 		// Per-turn volatile sections strictly at the end to preserve prefix cache hits.

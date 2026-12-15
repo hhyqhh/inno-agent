@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
 import { SegmentedControl } from "../ui/index.js";
+import { themeStore } from "../../stores/theme-store.js";
+import { useStoreSnapshot } from "../hooks.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import {
 	downloadBlob,
@@ -18,12 +20,93 @@ import {
 	markdownToolbarEnabled,
 } from "./shared.js";
 
-const MERMAID_CONFIG = {
-	securityLevel: "strict",
-	startOnLoad: false,
-	suppressErrorRendering: true,
-	fontFamily: "inherit",
-} satisfies MermaidConfig;
+// Serialize Mermaid renders globally (modeled on zai-org/ZCode mermaid-block.tsx):
+// Mermaid mutates global initialize/DOM state during render(), so concurrent
+// renders in the same message otherwise race on theme/diagram configuration.
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
+	const run = mermaidRenderQueue.then(task, task);
+	mermaidRenderQueue = run.then(() => undefined, () => undefined);
+	return run;
+}
+
+const MERMAID_COLOR_SENTINEL = "#010203";
+
+/**
+ * Normalize CSS theme tokens (including Tailwind v4 `oklab`/`color-mix`) to
+ * classic `rgb()`/`rgba()` strings via a 1x1 canvas because Mermaid's internal
+ * `khroma` color parser rejects modern CSS color functions.
+ */
+function resolveThemeCssColor(variableName: string, fallback: string): string {
+	if (typeof document === "undefined" || !document.body) return fallback;
+	const probe = document.createElement("span");
+	probe.style.color = `var(${variableName})`;
+	probe.style.position = "absolute";
+	probe.style.visibility = "hidden";
+	probe.style.pointerEvents = "none";
+	document.body.appendChild(probe);
+	try {
+		const computed = getComputedStyle(probe).color;
+		if (!computed) return fallback;
+		const canvas = document.createElement("canvas");
+		canvas.width = 1;
+		canvas.height = 1;
+		const ctx = canvas.getContext("2d", { willReadFrequently: true });
+		if (!ctx) return fallback;
+		ctx.globalCompositeOperation = "copy";
+		ctx.clearRect(0, 0, 1, 1);
+		ctx.fillStyle = MERMAID_COLOR_SENTINEL;
+		const sentinel = ctx.fillStyle;
+		ctx.fillStyle = computed;
+		if (ctx.fillStyle === sentinel) return fallback;
+		ctx.fillRect(0, 0, 1, 1);
+		const [r = 0, g = 0, b = 0, a = 255] = ctx.getImageData(0, 0, 1, 1).data;
+		const alpha = +(a / 255).toFixed(3);
+		return alpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+	} catch {
+		return fallback;
+	} finally {
+		probe.remove();
+	}
+}
+
+function buildMermaidConfig(colorMode: "light" | "dark"): MermaidConfig {
+	const dark = colorMode === "dark";
+	const background = resolveThemeCssColor("--inno-surface", dark ? "#303030" : "#ffffff");
+	const surface = resolveThemeCssColor("--inno-surface-muted", dark ? "#27272a" : "#f4f4f5");
+	const text = resolveThemeCssColor("--inno-text", dark ? "#f4f4f5" : "#18181b");
+	const border = resolveThemeCssColor("--inno-border-strong", dark ? "#52525b" : "#d4d4d8");
+	const subtle = resolveThemeCssColor("--inno-text-muted", dark ? "#a1a1aa" : "#52525b");
+	return {
+		// htmlLabels: false avoids `<foreignObject>` HTML labels, reducing SVG XSS
+		// surface and keeping downloaded `.svg` diagrams portable across viewers.
+		htmlLabels: false,
+		securityLevel: "strict",
+		startOnLoad: false,
+		suppressErrorRendering: true,
+		fontFamily: "inherit",
+		theme: "base",
+		themeVariables: {
+			darkMode: dark,
+			background: "transparent",
+			primaryColor: surface,
+			primaryTextColor: text,
+			primaryBorderColor: border,
+			lineColor: subtle,
+			secondaryColor: background,
+			tertiaryColor: surface,
+			textColor: text,
+			mainBkg: surface,
+			nodeBorder: border,
+			clusterBkg: background,
+			clusterBorder: border,
+			edgeLabelBackground: background,
+			actorBkg: background,
+			actorBorder: border,
+			actorTextColor: text,
+		},
+	};
+}
 
 type MermaidView = "chart" | "code";
 type MermaidPan = { x: number; y: number };
@@ -266,6 +349,7 @@ function MermaidSurface({
 
 export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererProps) {
 	const { t } = useTranslation();
+	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
 	const streamdownContext = useContext(StreamdownContext);
 	const toolbarEnabled = markdownToolbarEnabled(streamdownContext.controls, "mermaid");
 	const copyEnabled = markdownControlEnabled(streamdownContext.controls, "mermaid", "copy");
@@ -311,10 +395,10 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 		setLoading(true);
 		setError(false);
 		if (!viewPinnedRef.current) setViewState("chart");
-		void mermaid.getMermaid(MERMAID_CONFIG).render(renderId, code)
+		void enqueueMermaidRender(() => mermaid.getMermaid(buildMermaidConfig(colorMode)).render(renderId, code))
 			.then((result) => {
 				if (!active) return;
-				const safeSvg = sanitizeSvgMarkup(result.svg, { allowForeignObject: true });
+				const safeSvg = sanitizeSvgMarkup(result.svg);
 				if (!safeSvg) {
 					setSvg(null);
 					setLoading(false);
@@ -334,7 +418,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 			});
 
 		return () => { active = false; };
-	}, [code, isIncomplete, renderId]);
+	}, [code, colorMode, isIncomplete, renderId]);
 
 	const handleDownload = useCallback(() => {
 		if (svg) {

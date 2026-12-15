@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Extension } from "@codemirror/state";
+import { themeStore } from "../stores/theme-store.js";
+import { useStoreSnapshot } from "./hooks.js";
 import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyCodeEditorProps {
@@ -67,6 +69,7 @@ function CodeEditorFallback() {
 }
 
 export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: LazyCodeEditorProps) {
+	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
 	const [extensions, setExtensions] = useState<Extension[]>([]);
 	const basicSetup = useMemo(() => ({
 		foldGutter: true,
@@ -93,6 +96,7 @@ export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: Lazy
 				<CodeMirror
 					value={value}
 					height="100%"
+					theme={colorMode}
 					readOnly={readOnly}
 					editable={!readOnly}
 					extensions={extensions}

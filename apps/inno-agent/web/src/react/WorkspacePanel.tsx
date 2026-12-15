@@ -12,7 +12,10 @@ import { sessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
+import { createWebLogger } from "../utils/logger.js";
 import { useStoreSnapshot } from "./hooks.js";
+
+const workspacePanelLogger = createWebLogger("workspace-panel");
 import {
 	Button,
 	IconButton,
@@ -94,7 +97,7 @@ class WorkspaceContentErrorBoundary extends Component<
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
 		if (recoverFromDynamicImportError(error)) return;
-		console.error("[workspace-panel] failed to render lazy content", error, info);
+		workspacePanelLogger.error("failed to render lazy content", error, info);
 	}
 
 	componentDidUpdate(prevProps: { resetKey: string }) {
@@ -113,6 +116,7 @@ class WorkspaceContentErrorBoundary extends Component<
 						<Button
 							variant="ghost"
 							size="xs"
+							shape="pill"
 							onClick={() => {
 								if (isDynamicImportError(this.state.error)) {
 									window.location.reload();
@@ -141,6 +145,7 @@ class WorkspaceContentErrorBoundary extends Component<
 					<Button
 						variant="primary"
 						size="xs"
+						shape="pill"
 						onClick={() => {
 							// A failed dynamic import is cached by the browser for the
 							// current document. Re-mounting React.lazy with the same

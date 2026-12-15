@@ -713,12 +713,8 @@ export class TurnOrchestrator {
 	}
 }
 
-let activeTurnOrchestrator: TurnOrchestrator = new TurnOrchestrator();
+const activeTurnOrchestrator: TurnOrchestrator = new TurnOrchestrator();
 
 export function getTurnOrchestrator(): TurnOrchestrator {
 	return activeTurnOrchestrator;
-}
-
-export function setTurnOrchestrator(orchestrator: TurnOrchestrator): void {
-	activeTurnOrchestrator = orchestrator;
 }

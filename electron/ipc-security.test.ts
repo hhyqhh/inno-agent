@@ -57,6 +57,11 @@ describe("electron/ipc-security", () => {
 		expect(isSafeOpenPath("/tmp/panel.hta")).toBe(false);
 		expect(isSafeOpenPath("/tmp/tool.jar")).toBe(false);
 		expect(isSafeOpenPath("/tmp/script.py")).toBe(false);
+		// Windows UNC shares and NTFS alternate data streams must be blocked.
+		expect(isSafeOpenPath("\\\\attacker\\share\\report.pdf")).toBe(false);
+		expect(isSafeOpenPath("//attacker/share/report.pdf")).toBe(false);
+		expect(isSafeOpenPath("C:\\Users\\demo\\notes.pdf:evil.exe")).toBe(false);
+		expect(isSafeOpenPath("/tmp/notes.pdf:hidden")).toBe(false);
 	});
 
 	it("blocks untrusted navigations while allowing current local port and optional loading.html", () => {
@@ -82,6 +87,10 @@ describe("electron/ipc-security", () => {
 		const foreignEvent = { preventDefault: vi.fn() };
 		wc.emit("will-navigate", foreignEvent, "https://example.com/");
 		expect(foreignEvent.preventDefault).toHaveBeenCalledOnce();
+
+		const redirectEvent = { preventDefault: vi.fn() };
+		wc.emit("will-redirect", redirectEvent, "https://evil.example/phish");
+		expect(redirectEvent.preventDefault).toHaveBeenCalledOnce();
 
 		// Dynamically follows port changes.
 		port = 4099;

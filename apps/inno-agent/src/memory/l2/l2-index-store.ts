@@ -153,21 +153,41 @@ export class L2IndexStore {
 	}
 
 	private _revision = 0;
+	private _txDepth = 0;
 
 	/** Monotonically increasing counter bumped on page mutations for graph caching. */
 	get revision(): number {
 		return this._revision;
 	}
 
-	/** Execute multiple index writes inside a single SQLite transaction. */
+	/**
+	 * Execute multiple index writes inside a single SQLite transaction.
+	 * Uses `SAVEPOINT` when already inside an outer transaction so nested
+	 * helpers (such as `deletePage()` called from `indexAllPages()`) never
+	 * crash with `cannot start a transaction within a transaction`.
+	 */
 	runInTransaction(fn: () => void): void {
-		this.db.exec("BEGIN IMMEDIATE");
+		const nested = this._txDepth > 0;
+		const sp = nested ? `l2_sp_${this._txDepth}` : null;
+		this.db.exec(nested ? `SAVEPOINT ${sp}` : "BEGIN IMMEDIATE");
+		this._txDepth += 1;
 		try {
 			fn();
-			this.db.exec("COMMIT");
+			this.db.exec(nested ? `RELEASE SAVEPOINT ${sp}` : "COMMIT");
 		} catch (err) {
-			this.db.exec("ROLLBACK");
+			try {
+				if (nested) {
+					this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+					this.db.exec(`RELEASE SAVEPOINT ${sp}`);
+				} else {
+					this.db.exec("ROLLBACK");
+				}
+			} catch {
+				// Avoid masking the original error if SQLite already rolled back.
+			}
 			throw err;
+		} finally {
+			this._txDepth = Math.max(0, this._txDepth - 1);
 		}
 	}
 
@@ -206,22 +226,15 @@ export class L2IndexStore {
 	/** Insert many pages inside a single transaction. */
 	upsertPages(docs: L2PageDoc[]): void {
 		if (docs.length === 0) return;
-		// Acquire write lock immediately under WAL so busy_timeout honors contention.
-		this.db.exec("BEGIN IMMEDIATE");
-		try {
+		this.runInTransaction(() => {
 			for (const d of docs) this.upsertPage(d);
-			this.db.exec("COMMIT");
-		} catch (err) {
-			this.db.exec("ROLLBACK");
-			throw err;
-		}
+		});
 	}
 
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
 		this._revision += 1;
-		this.db.exec("BEGIN IMMEDIATE");
-		try {
+		this.runInTransaction(() => {
 			const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
 				| { rowid?: number }
 				| undefined;
@@ -230,11 +243,7 @@ export class L2IndexStore {
 			}
 			this.db.prepare("DELETE FROM pages WHERE path = ?").run(path);
 			this.db.prepare("DELETE FROM index_state WHERE path = ?").run(path);
-			this.db.exec("COMMIT");
-		} catch (err) {
-			this.db.exec("ROLLBACK");
-			throw err;
-		}
+		});
 	}
 
 	/** Lexical search over indexed pages, ordered by bm25 (most relevant first). */

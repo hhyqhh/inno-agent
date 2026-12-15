@@ -331,6 +331,3 @@ export async function investigateGlobalContext(input: {
 
 	return { contextDigest, traceSteps, refs };
 }
-
-/** Alias highlighting that the investigator supports both global and session-scoped `/btw`. */
-export const investigateBtwContext = investigateGlobalContext;

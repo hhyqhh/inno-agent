@@ -395,9 +395,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return promise;
 	}
 
-	private send(worker: WorkerRecord, msg: MasterToWorkerMessage): void {
-		if (!worker.exited && worker.child.connected) {
-			worker.child.send(msg);
+	private send(worker: WorkerRecord, msg: MasterToWorkerMessage): boolean {
+		if (worker.exited || !worker.child.connected) return false;
+		try {
+			return worker.child.send(msg);
+		} catch (err) {
+			logger.warn({ err, workerId: worker.id, msgType: msg.type }, "worker IPC send failed");
+			return false;
 		}
 	}
 
@@ -465,7 +469,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 		child.on("error", (err) => {
 			logger.warn({ err, workerId: id }, "worker process error");
-			rejectReady(err instanceof Error ? err : new Error(String(err)));
+			// Route spawn/IPC errors through handleWorkerExit so a worker that
+			// emits `error` without `exit` never leaks a busy pool slot.
+			this.handleWorkerExit(record, null, null, rejectReady);
 		});
 
 		const remoteTools = typeof this.remoteTools === "function" ? this.remoteTools() : this.remoteTools;
@@ -879,7 +885,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 								};
 								worker!.activeTurn = handle;
 								this.activeTurnToWorker.set(turnId, worker!);
-								this.send(worker!, {
+								const sent = this.send(worker!, {
 									type: "turn:run",
 									turnId,
 									sessionId,
@@ -893,11 +899,22 @@ export class WorkerPoolExecutor implements AgentExecutor {
 									...(workspaceSnapshot ? { workspaceSnapshot } : {}),
 									...(targetModel ? { targetModel } : {}),
 								});
+								if (!sent) {
+									if (worker!.activeTurn === handle) worker!.activeTurn = null;
+									this.activeTurnToWorker.delete(turnId);
+									resolve({
+										status: "error",
+										fullText: "",
+										errorMessage: "Worker disconnected before turn dispatch",
+									});
+								}
 							});
-							if (result.status === "completed") {
-								outcome = { type: "completed", fullText: result.fullText };
-							} else if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
+							// Check cancellation/abort BEFORE `completed` so a turn that was
+							// cancelled during execution is never misclassified as completed.
+							if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
 								outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
+							} else if (result.status === "completed") {
+								outcome = { type: "completed", fullText: result.fullText };
 							} else {
 								outcome = {
 									type: "error",
@@ -1040,6 +1057,40 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return false;
 	}
 
+	private sendDirectSessionOp<T>(
+		worker: WorkerRecord,
+		op: SessionOpKind,
+		payload?: Record<string, unknown>,
+		timeoutMs = 30_000,
+		sessionPath?: string,
+	): Promise<T> {
+		const reqId = randomUUID();
+		return new Promise<T>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				if (worker.pendingOps.delete(reqId)) {
+					reject(new Error(`Worker session op "${op}" timed out after ${timeoutMs}ms`));
+				}
+			}, timeoutMs);
+			timer.unref?.();
+			worker.pendingOps.set(reqId, {
+				resolve: (data) => {
+					clearTimeout(timer);
+					resolve(data as T);
+				},
+				reject: (err) => {
+					clearTimeout(timer);
+					reject(err);
+				},
+			});
+			const sent = this.send(worker, { type: "session:op", reqId, op, sessionPath, payload });
+			if (!sent) {
+				clearTimeout(timer);
+				worker.pendingOps.delete(reqId);
+				reject(new Error(`Worker disconnected before session op "${op}" dispatch`));
+			}
+		});
+	}
+
 	private async runSessionOp<T>(
 		sessionPath: string | undefined,
 		op: SessionOpKind,
@@ -1050,15 +1101,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const queue = this.getSessionQueue(sessionId);
 		const task = queue.enqueue(async () => {
 			const worker = await this.acquireWorker(sessionId);
-			const reqId = randomUUID();
 			try {
-				return await new Promise<T>((resolve, reject) => {
-					worker.pendingOps.set(reqId, {
-						resolve: (data) => resolve(data as T),
-						reject,
-					});
-					this.send(worker, { type: "session:op", reqId, op, sessionPath, payload });
-				});
+				return await this.sendDirectSessionOp<T>(worker, op, payload, 30_000, sessionPath);
 			} finally {
 				this.releaseWorker(worker);
 			}
@@ -1079,40 +1123,25 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	persistPendingUserTurn(expectedSessionId?: string): boolean {
-		// Serialize persistence behind any in-flight turn for the same session so it
-		// cannot race with a subsequent turn targeting that session's JSONL file.
-		const target = [...this.workers.values()].find(
+		// Only dispatch to an idle worker matching the session (acquired under the
+		// session queue) so we never race with an active turn on a busy worker.
+		const candidate = [...this.workers.values()].find(
 			(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.exited && w.child.connected,
 		);
-		if (!target) return false;
-		const sessionId = expectedSessionId ?? target.lastSessionId ?? "__global__";
+		if (!candidate) return false;
+		const sessionId = expectedSessionId ?? candidate.lastSessionId ?? "__global__";
 		const queue = this.getSessionQueue(sessionId);
 		const task = queue.enqueue(async () => {
-			if (target.exited || !target.child.connected) return;
-			const reqId = randomUUID();
-			await new Promise<unknown>((resolve, reject) => {
-				// Bound wait so a best-effort persist op can never wedge the session queue.
-				const timer = setTimeout(() => {
-					if (target.pendingOps.delete(reqId)) resolve(false);
-				}, 5_000);
-				timer.unref?.();
-				target.pendingOps.set(reqId, {
-					resolve: (data) => {
-						clearTimeout(timer);
-						resolve(data);
-					},
-					reject: (err) => {
-						clearTimeout(timer);
-						reject(err);
-					},
-				});
-				this.send(target, {
-					type: "session:op",
-					reqId,
-					op: "persist_pending",
-					payload: { expectedSessionId },
-				});
-			});
+			const target = [...this.workers.values()].find(
+				(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.busy && !w.exited && w.child.connected,
+			);
+			if (!target) return;
+			this.markBusy(target, sessionId);
+			try {
+				await this.sendDirectSessionOp(target, "persist_pending", { expectedSessionId }, 5_000);
+			} finally {
+				this.releaseWorker(target);
+			}
 		}).catch((err) => {
 			logger.debug({ err, sessionId }, "worker persist_pending failed (best effort)");
 		});
@@ -1121,36 +1150,22 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean {
-		const target = [...this.workers.values()].find(
+		const candidate = [...this.workers.values()].find(
 			(w) => w.lastSessionId === expectedSessionId && !w.exited && w.child.connected,
 		);
-		if (!target) return false;
+		if (!candidate) return false;
 		const queue = this.getSessionQueue(expectedSessionId);
 		const task = queue.enqueue(async () => {
-			if (target.exited || !target.child.connected) return;
-			const reqId = randomUUID();
-			await new Promise<unknown>((resolve, reject) => {
-				const timer = setTimeout(() => {
-					if (target.pendingOps.delete(reqId)) resolve(false);
-				}, 5_000);
-				timer.unref?.();
-				target.pendingOps.set(reqId, {
-					resolve: (data) => {
-						clearTimeout(timer);
-						resolve(data);
-					},
-					reject: (err) => {
-						clearTimeout(timer);
-						reject(err);
-					},
-				});
-				this.send(target, {
-					type: "session:op",
-					reqId,
-					op: "persist_cancelled",
-					payload: { prompt, expectedSessionId, images },
-				});
-			});
+			const target = [...this.workers.values()].find(
+				(w) => w.lastSessionId === expectedSessionId && !w.busy && !w.exited && w.child.connected,
+			);
+			if (!target) return;
+			this.markBusy(target, expectedSessionId);
+			try {
+				await this.sendDirectSessionOp(target, "persist_cancelled", { prompt, expectedSessionId, images }, 5_000);
+			} finally {
+				this.releaseWorker(target);
+			}
 		}).catch((err) => {
 			logger.debug({ err, sessionId: expectedSessionId }, "worker persist_cancelled failed (best effort)");
 		});

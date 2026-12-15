@@ -37,7 +37,8 @@ function QuestionTab({
 	const customId = useId();
 	const optionGroupId = useId();
 	const isMulti = q.multiSelect === true;
-	const hasPreview = q.options.some((o) => o.preview);
+	const defaultPreview = q.options.find((o) => o.preview)?.preview;
+	const hasPreview = Boolean(defaultPreview);
 	const selectedLabels = new Set(answer?.selected ?? (answer?.kind === "option" && answer.answer ? [answer.answer] : []));
 	// 选项优先：当前题已选了选项/多选时，文字输入框不生效
 	const hasOptionAnswer = answer?.kind === "option" || answer?.kind === "multi";
@@ -98,13 +99,18 @@ function QuestionTab({
 		}
 	};
 
-	const preview = hasPreview ? q.options[focusedOption]?.preview : undefined;
+	// Keep the preview pane populated when hovering/selecting an option without
+	// its own preview (common when the model puts shared code on option 0 only).
+	const selectedPreview = answer?.kind === "option" && answer.answer
+		? q.options.find((o) => o.label === answer.answer)?.preview
+		: undefined;
+	const preview = hasPreview ? (q.options[focusedOption]?.preview ?? selectedPreview ?? defaultPreview) : undefined;
 
 	return (
 		<div className="min-w-0 space-y-2.5">
 			<markdown-block className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
 
-			<div className={hasPreview ? "grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2" : "min-w-0"}>
+			<div className={hasPreview ? "grid min-w-0 gap-2.5 @min-[520px]:grid-cols-2" : "min-w-0"}>
 				<div className="min-w-0 space-y-1.5" role="group" aria-label={t(isMulti ? "question.multiSelect" : "question.singleSelect")}>
 					{q.options.map((opt, i) => (
 						<OptionRow
@@ -231,6 +237,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 			transition={transition}
 		>
 			<QuestionCard questions={questions} activeTab={activeTab} onTabChange={setActiveTab} isAnswered={(index) => answers.has(index)}
+				wide={questions[activeTab]?.options.some((o) => Boolean(o.preview))}
 				restored={pending.restored} createdAt={pending.restored ? pending.createdAt : undefined}
 				footer={
 					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--inno-border)] pt-2.5">

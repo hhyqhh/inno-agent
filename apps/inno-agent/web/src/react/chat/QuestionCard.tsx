@@ -5,7 +5,7 @@ import type { QuestionData } from "../../types/chat.js";
 import { Button, Collapsible, IconButton, Tabs, TabPanel } from "../ui/index.js";
 
 /** Pending and archived questionnaires share one width, header and panel layout. */
-export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, completed = false, cancelled = false, restored = false, createdAt, embedded = false, open, onOpenChange, collapsedSummary, children, footer }: {
+export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, completed = false, cancelled = false, restored = false, createdAt, embedded = false, wide = false, open, onOpenChange, collapsedSummary, children, footer }: {
 	questions: QuestionData[];
 	activeTab: number;
 	onTabChange: (index: number) => void;
@@ -15,6 +15,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 	restored?: boolean;
 	createdAt?: string;
 	embedded?: boolean;
+	wide?: boolean;
 	open?: boolean;
 	onOpenChange?: (open: boolean) => void;
 	collapsedSummary?: ReactNode;
@@ -60,7 +61,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 		</>
 	);
 	return (
-		<div className={embedded ? undefined : "inno-question-card @container w-full min-w-0 max-w-[28rem] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)]"}>
+		<div className={embedded ? undefined : `inno-question-card @container w-full min-w-0 ${wide ? "max-w-[44rem]" : "max-w-[28rem]"} overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)]`}>
 			{isCollapsible && !open ? (
 				<Button
 					variant="ghost"

@@ -90,6 +90,34 @@ it("can dismiss the questionnaire from the shared footer action", () => {
 	expect(store.submitQuestionResponse).not.toHaveBeenCalled();
 });
 
+it("keeps the code preview visible across options without previews and widens the card", () => {
+	const codePending: PendingQuestion = {
+		questionId: "code-preview",
+		params: {
+			questions: [
+				{
+					header: "print 输出",
+					question: "下面两段 Python 代码会打印什么？",
+					options: [
+						{ label: "1 和 2", description: "选项 A", preview: "print(1)\nprint(2+3)" },
+						{ label: "1 和 5", description: "选项 B" },
+						{ label: "不确定", description: "选项 C" },
+					],
+				},
+			],
+		},
+	};
+	render(<QuestionDialog pending={codePending} />);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[44rem]")).toBe(true);
+	expect(screen.getByText(/print\(2\+3\)/)).toBeTruthy();
+
+	// Moving focus/selection to an option without its own preview keeps the preview pane visible.
+	const second = screen.getByRole("radio", { name: "1 和 5" });
+	fireEvent.focus(second);
+	fireEvent.click(second);
+	expect(screen.getByText(/print\(2\+3\)/)).toBeTruthy();
+});
+
 it("keeps historical answers visible and read-only", () => {
 	render(<AnsweredQuestionCard questionnaire={{ questions: pending.params.questions.slice(0, 1), result: {
 		cancelled: false, answers: [{ questionIndex: 0, question: "希望如何处理页数？", kind: "option", answer: "保留三页" }],

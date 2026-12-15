@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
-import { ArrowDown, Sparkles } from "lucide-react";
+import { ArrowDown, RotateCcw, Sparkles } from "lucide-react";
 import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { buildConversationTurns, ConversationMinimap } from "../ConversationMini
 import type { ConversationSearchTarget } from "./chat-scroll.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
+	Button,
 	Spinner,
 	Tooltip,
 	useUITransition,
@@ -500,6 +501,7 @@ export const ChatConversation = memo(function ChatConversation({
 		const coveredAssistantIndexes = new Set<number>();
 		const coveredUserIndexes = new Set<number>();
 		const steeredTimelineOwnerStarts = new Set<number>();
+		const steeredAnchorStartByTurnStart = new Map<number, number>();
 		const actionOwnerIndexes = new Set<number>();
 		const resumedAssistantIndexes = new Set<number>();
 		const continuationIndexes = new Set<number>();
@@ -638,12 +640,14 @@ export const ChatConversation = memo(function ChatConversation({
 					}
 				}
 				steeredTimelineOwnerStarts.add(turn.startMessageIndex);
+				steeredAnchorStartByTurnStart.set(turn.startMessageIndex, ownerMsg.traceBaselineIndex);
 			}
 		}
 		return {
 			coveredAssistantIndexes,
 			coveredUserIndexes,
 			steeredTimelineOwnerStarts,
+			steeredAnchorStartByTurnStart,
 			actionOwnerIndexes,
 			resumedAssistantIndexes,
 			continuationIndexes,
@@ -701,24 +705,31 @@ export const ChatConversation = memo(function ChatConversation({
 		handedOffTurnStartsRef.current.clear();
 		animateSettleTurnStartsRef.current.clear();
 	}
-	if (liveChatTurn && lastTurnStart !== null) {
-		handedOffTurnStartsRef.current.add(lastTurnStart);
-	} else if (prevLiveChatTurnRef.current && !liveChatTurn && lastTurnStart !== null) {
-		// When a mid-turn steer persists a new canonical user message, `lastTurnStart`
-		// advances to that steered turn. Keep it in the handed-off set and trigger
-		// the smooth live-to-settled collapse animation on mount.
-		if (!handedOffTurnStartsRef.current.has(lastTurnStart)) {
-			handedOffTurnStartsRef.current.add(lastTurnStart);
-			animateSettleTurnStartsRef.current.add(lastTurnStart);
+	const lastTurnAnchor = lastTurnStart !== null
+		? (traceTurnPresentation.steeredAnchorStartByTurnStart.get(lastTurnStart) ?? lastTurnStart)
+		: null;
+	if (liveChatTurn && lastTurnAnchor !== null) {
+		handedOffTurnStartsRef.current.add(lastTurnAnchor);
+	} else if (prevLiveChatTurnRef.current && !liveChatTurn && lastTurnAnchor !== null) {
+		// Anchor steered turns back to `traceBaselineIndex` (the original user
+		// message index from before mid-turn steers persisted) so React reuses the
+		// exact same ActiveAssistantTurn / Markdown / Timeline fiber in place
+		// instead of unmounting and remounting the entire tree on settle.
+		if (!handedOffTurnStartsRef.current.has(lastTurnAnchor)) {
+			handedOffTurnStartsRef.current.add(lastTurnAnchor);
+			animateSettleTurnStartsRef.current.add(lastTurnAnchor);
 		}
 	}
 	prevLiveChatTurnRef.current = liveChatTurn;
 	useEffect(() => {
 		const validStarts = new Set(conversationTurns.map((turn) => turn.startMessageIndex));
+		for (const anchor of traceTurnPresentation.steeredAnchorStartByTurnStart.values()) {
+			validStarts.add(anchor);
+		}
 		for (const turnStart of handedOffTurnStartsRef.current) {
 			if (!validStarts.has(turnStart)) handedOffTurnStartsRef.current.delete(turnStart);
 		}
-	}, [conversationTurns]);
+	}, [conversationTurns, traceTurnPresentation.steeredAnchorStartByTurnStart]);
 	const activeTurnStartMessage = settledLiveJobTurn ? lastTurn?.startMessageIndex : undefined;
 	// The message that carries "regenerate": the last visible assistant record of
 	// the final turn. A trailing record folded into the trace timeline (e.g. a
@@ -844,20 +855,24 @@ export const ChatConversation = memo(function ChatConversation({
 								const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
 								const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
 								const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
+								const effectiveTurnAnchor = turnStart !== undefined
+									? (traceTurnPresentation.steeredAnchorStartByTurnStart.get(turnStart) ?? turnStart)
+									: undefined;
 								const isHandedOffAssistant = message.role === "assistant"
 									&& turnStart !== undefined
+									&& effectiveTurnAnchor !== undefined
 									&& assistantOwnerIndexByTurnStart.get(turnStart) === index
-									&& handedOffTurnStartsRef.current.has(turnStart)
+									&& handedOffTurnStartsRef.current.has(effectiveTurnAnchor)
 									&& !isActiveTurnAssistant;
 								if (isHandedOffAssistant) {
-									const isLiveTurn = liveChatTurn && turnStart === lastTurnStart;
+									const isLiveTurn = liveChatTurn && effectiveTurnAnchor === lastTurnAnchor;
 									if (isLiveTurn) renderedLiveTurnInList = true;
 									rows.push(
 										<ActiveAssistantTurn
-											key={`active-turn:${turnStart}`}
+											key={`active-turn:${effectiveTurnAnchor}`}
 											isLive={isLiveTurn}
-											animateSettleOnMount={turnStart !== undefined && animateSettleTurnStartsRef.current.has(turnStart)}
-											renderSettledSteers={turnStart !== undefined && traceTurnPresentation.steeredTimelineOwnerStarts.has(turnStart)}
+											animateSettleOnMount={animateSettleTurnStartsRef.current.has(effectiveTurnAnchor)}
+											renderSettledSteers={traceTurnPresentation.steeredTimelineOwnerStarts.has(turnStart)}
 											message={message}
 											turnIndex={turnIndex}
 											showChannel={multiChannel}
@@ -932,9 +947,43 @@ export const ChatConversation = memo(function ChatConversation({
 									/>,
 								);
 							}
+							const lastMessage = chat.messages.at(-1);
+							const showUnansweredUserNotice = Boolean(
+								!liveChatTurn
+								&& !liveJobTurn
+								&& !chat.isSending
+								&& !chat.isLoadingHistory
+								&& !chat.pendingQuestion
+								&& !chat.pendingPermission
+								&& lastMessage
+								&& lastMessage.role === "user"
+								&& !lastMessage.transient
+								&& !readRestoredQuestionPrompt(lastMessage.content),
+							);
+							const unansweredInterruptLabel = showUnansweredUserNotice && lastMessage
+								? formatInterruptTime(lastMessage.timestamp)
+								: null;
 							return (
 								<>
 									{rows}
+									{showUnansweredUserNotice ? (
+										<div className="inno-trace-settled-header flex items-center justify-between gap-2 py-1" role="status">
+											<div className="inno-trace-work-status">
+												<span>{t("chat.trace.workStatus.incompleteShort", "未完成")}</span>
+												{unansweredInterruptLabel ? (
+													<span className="inno-trace-work-duration">
+														· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: unansweredInterruptLabel })}
+													</span>
+												) : null}
+											</div>
+											{canRetry ? (
+												<Button variant="ghost" size="xs" onClick={onRetry}>
+													<RotateCcw size={12} aria-hidden="true" />
+													<span>{t("common.retry", "重试")}</span>
+												</Button>
+											) : null}
+										</div>
+									) : null}
 									{!liveChatTurn && !liveJobTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
 										<QuestionDialog pending={chat.pendingQuestion} />
 									) : null}

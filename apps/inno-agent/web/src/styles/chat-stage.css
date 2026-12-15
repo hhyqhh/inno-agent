@@ -29,6 +29,8 @@
 
 .inno-chat-queue[data-expanded="true"] {
 	width: min(20rem, calc(100% - 2rem));
+	padding: 0;
+	overflow: hidden;
 	border-radius: var(--radius-lg);
 }
 
@@ -38,6 +40,12 @@
 	justify-content: flex-start;
 	gap: 0;
 	overflow: hidden;
+}
+
+.inno-chat-queue[data-expanded="true"] .inno-chat-queue-toggle {
+	min-height: 36px;
+	padding-inline: 6px;
+	border-radius: 0;
 }
 
 .inno-chat-queue .inno-chat-queue-toggle[aria-expanded="true"]:not(:hover):not(:disabled) {
@@ -219,10 +227,11 @@
 	pointer-events: none;
 }
 
-/* Paint behind both cards so scrolled messages cannot leak through the gap
-   or through the cutouts around their rounded corners. */
+/* Start the backdrop below the dock bar's top rounded corners (16px radius)
+   so scrolled content remains visible around the upper arc while still
+   masking the gap between the dock bar and the composer below it. */
 .inno-conversation-composer-content:has(> .inno-conversation-status) {
-	background: var(--inno-chat-bg);
+	background: linear-gradient(to bottom, transparent 0, transparent 16px, var(--inno-chat-bg) 28px);
 }
 
 .inno-conversation-composer-content > * {

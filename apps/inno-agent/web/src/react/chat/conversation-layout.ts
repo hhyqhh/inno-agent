@@ -40,6 +40,18 @@ export function observeConversationLayout(
 		if (frame === null && width === scroll.clientWidth && height === scroll.clientHeight) captureAnchor();
 	};
 	const observer = new ResizeObserver(() => {
+		// When pinned to bottom and only content height changed (e.g. trace
+		// expand/collapse animations), pin synchronously before paint instead of
+		// deferring to the next rAF so scrollTop never lags 1 frame behind.
+		if (scroll.clientWidth === width && scroll.clientHeight === height && shouldFollow()) {
+			if (frame !== null) {
+				cancelAnimationFrame(frame);
+				frame = null;
+			}
+			followBottom();
+			anchor = null;
+			return;
+		}
 		if (frame !== null) return;
 		frame = requestAnimationFrame(() => {
 			frame = null;

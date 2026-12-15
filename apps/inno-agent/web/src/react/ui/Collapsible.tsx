@@ -36,37 +36,77 @@ export const Collapsible = memo(function Collapsible({
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const [mounted, setMounted] = useState(open);
 	const [state, setState] = useState<"open" | "closed">(open ? "open" : "closed");
+	const [settled, setSettled] = useState(open);
 
 	// Synchronously mount on open so the first frame paints at 0fr before
 	// transitioning to 1fr on the next animation frame.
 	if (open && !mounted) {
 		setMounted(true);
 	}
+	// Re-engage overflow clipping immediately when closing starts so the
+	// collapse transition never leaks content outside the shrinking track.
+	if (!open && settled) {
+		setSettled(false);
+	}
 
 	useEffect(() => {
 		if (reduced) {
 			setState(open ? "open" : "closed");
 			setMounted(open);
+			setSettled(open);
 			return;
 		}
 
 		if (open) {
 			if (keepMounted || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
 				setState("open");
+				setSettled(true);
 				return;
 			}
-			const frame = window.requestAnimationFrame(() => {
-				// Force style commit at 0fr before flipping to 1fr so the opening
-				// transition always runs from 0fr instead of snapping to 1fr.
+			// Already open and settled on initial mount — keep overflow visible.
+			if (state === "open" && settled) {
+				return;
+			}
+			// Double rAF guarantees the browser commits and paints at least one frame
+			// at 0fr before flipping to 1fr; a single rAF often fires before first
+			// paint of a newly mounted element and snaps to 1fr without transitioning.
+			let innerFrame = 0;
+			let finished = false;
+			let fallbackTimer = 0;
+			const el = rootRef.current;
+			const finishOpen = () => {
+				if (finished) return;
+				finished = true;
+				el?.removeEventListener("transitionend", onOpenEnd);
+				if (fallbackTimer) window.clearTimeout(fallbackTimer);
+				setSettled(true);
+			};
+			const onOpenEnd = (event: TransitionEvent) => {
+				if (event.target === el && event.propertyName === "grid-template-rows") {
+					finishOpen();
+				}
+			};
+			const outerFrame = window.requestAnimationFrame(() => {
 				void rootRef.current?.offsetHeight;
-				setState("open");
+				innerFrame = window.requestAnimationFrame(() => {
+					setState("open");
+					el?.addEventListener("transitionend", onOpenEnd);
+					fallbackTimer = window.setTimeout(finishOpen, COLLAPSE_FALLBACK_MS[duration]);
+				});
 			});
-			return () => window.cancelAnimationFrame(frame);
+			return () => {
+				finished = true;
+				window.cancelAnimationFrame(outerFrame);
+				if (innerFrame) window.cancelAnimationFrame(innerFrame);
+				el?.removeEventListener("transitionend", onOpenEnd);
+				if (fallbackTimer) window.clearTimeout(fallbackTimer);
+			};
 		}
 
 		// Closing: keep DOM mounted while flipping to 0fr in the same frame,
 		// then unmount after the CSS transition finishes.
 		setState("closed");
+		setSettled(false);
 		if (!mounted) return;
 		const el = rootRef.current;
 		let finished = false;
@@ -103,6 +143,7 @@ export const Collapsible = memo(function Collapsible({
 			id={id}
 			className={`inno-ui-collapsible inno-ui-collapsible--${duration}${className ? ` ${className}` : ""}`}
 			data-state={visible ? "open" : "closed"}
+			data-settled={visible && settled ? "true" : undefined}
 			aria-hidden={hidden || undefined}
 			inert={hidden || undefined}
 		>

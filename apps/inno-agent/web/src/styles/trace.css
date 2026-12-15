@@ -24,14 +24,17 @@
 }
 
 .inno-message-wrap {
-	margin-bottom: 30px;
+	/* Outer [data-conversation-content] already applies gap-3 (12px), so 16px
+	   margin gives 28px total clearance for the hover action row without leaving
+	   an oversized gap between adjacent messages. */
+	margin-bottom: 16px;
 }
 
 .inno-message.inno-assistant-message {
 	border: 0;
 	background: transparent;
 	box-shadow: none;
-	margin-bottom: 30px;
+	margin-bottom: 20px;
 }
 
 /* Keep the live trace and the persisted assistant trace in the same full
@@ -46,7 +49,7 @@
    finishes. Reserve the persisted bubble's action-row spacing up front so
    that transition does not change scrollHeight or move the scrollbar thumb. */
 .inno-trace-shell-live {
-	margin-bottom: 30px;
+	margin-bottom: 20px;
 }
 
 .inno-trace-assistant-message {
@@ -58,6 +61,7 @@
 /* PI process timeline: process rows group into bordered steps cards while
    assistant text keeps its normal body position between cards. */
 .inno-trace-timeline {
+	position: relative;
 	/* Even-integer row line-height keeps 14px/12px icons centered without
 	   subpixel drift and locks single-line row heights across live updates. */
 	--inno-trace-row-line-height: 20px;
@@ -68,6 +72,19 @@
 	margin: 4px 0 8px;
 	color: var(--inno-text-muted);
 	font-size: var(--inno-font-size-caption);
+}
+
+/* Keep top margin constant for timelines with collapsible steers so toggling
+   collapsed-top never shifts the "已完成" header by 4px at transition end. */
+.inno-trace-timeline--has-steer,
+.inno-trace-timeline:has(> .inno-trace-steer-slot) {
+	margin-top: 0;
+}
+
+.inno-trace-process-stage {
+	position: relative;
+	display: flow-root;
+	min-width: 0;
 }
 
 :root[data-ui-scale="compact"] .inno-trace-timeline {
@@ -113,7 +130,10 @@
 	color: var(--inno-text-subtle);
 	font-size: var(--text-sm);
 	line-height: 20px;
-	font-variant-numeric: tabular-nums;
+	/* Keep settled status labels on proportional figures: PingFang SC tabular
+	   numerals add extra sidebearing around narrow digits like "1", making the
+	   gap before the duration look noticeably wider than the rest of the row.
+	   Live ticking timers still get tabular-nums on .inno-trace-live-footer. */
 }
 
 .inno-trace-settled-header > .inno-trace-work-status {
@@ -152,8 +172,7 @@
 }
 
 .inno-trace-work-duration {
-	color: var(--inno-text-subtle);
-	font-variant-numeric: tabular-nums;
+	color: inherit;
 }
 
 /* Shared flicker-free collapsible using native CSS grid-template-rows. */
@@ -187,8 +206,26 @@
 	overflow: hidden;
 }
 
+/* Release overflow clipping once the open transition settles so lifted hover
+   bubbles, drop shadows, and floating action rows are never clipped. */
+.inno-ui-collapsible[data-state="open"][data-settled="true"] > .inno-ui-collapsible-inner {
+	overflow: visible;
+}
+
+/* Stagger opacity relative to grid-template-rows so the collapsing edge never
+   visibly slices text mid-line: fade out quickly (120ms) before the track
+   closes, and fade in after a 60ms head start as the track opens. */
 .inno-trace-collapsible {
 	min-width: 0;
+	transition:
+		grid-template-rows var(--inno-dur-modal) var(--inno-ease-out),
+		opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-trace-collapsible[data-state="open"] {
+	transition:
+		grid-template-rows var(--inno-dur-modal) var(--inno-ease-out),
+		opacity var(--inno-dur-ui) var(--inno-ease-out) 60ms;
 }
 
 .inno-trace-collapsible-inner {
@@ -236,7 +273,11 @@
 }
 
 .inno-trace-process-toggle > .inno-trace-chevron {
-	margin-left: 0;
+	/* Offset the transparent leading padding inside Lucide's 12px ChevronRight
+	   viewBox so the spacing before the chevron matches the text gap, and
+	   inherit button color so hover highlights the whole header row together. */
+	margin-left: -2px;
+	color: inherit;
 }
 
 .inno-trace-list {
@@ -962,6 +1003,21 @@
 	pointer-events: none;
 }
 
+@keyframes inno-steer-live-enter {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.inno-steer-live-enter {
+	animation: inno-steer-live-enter var(--inno-dur-modal) var(--inno-ease-out) both;
+}
+
 @keyframes inno-trace-spin {
 	to { transform: rotate(360deg); }
 }
@@ -983,12 +1039,14 @@
 @media (prefers-reduced-motion: reduce) {
 	.inno-ui-collapsible,
 	.inno-ui-collapsible--ui,
+	.inno-trace-collapsible,
 	.inno-trace-settled-header::after,
 	.inno-trace-settled-header > .inno-trace-work-status {
 		transition: none;
 	}
 	.inno-trace-spinner,
 	.inno-trace-title-shimmer,
+	.inno-steer-live-enter,
 	.inno-mermaid-suspense-placeholder::before,
 	.inno-mermaid-suspense-placeholder::after {
 		animation: none;

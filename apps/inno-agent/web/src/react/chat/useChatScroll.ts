@@ -168,6 +168,14 @@ export function useChatScroll({
 			if (!shouldStickToBottomRef.current) return;
 			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
 			if (!anchorEl) return;
+			// Expanding a steer timeline glides its header/bubbles inside a
+			// height-animated stage; let it expand downward in place instead of
+			// fighting scrollTop with bottom-pin + ceiling clamp mid-animation.
+			if (anchorEl.closest(".inno-trace-timeline--has-steer")) {
+				shouldStickToBottomRef.current = false;
+				clearDisclosureAnchor();
+				return;
+			}
 			clearDisclosureAnchor();
 			const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
 			disclosureAnchorRef.current = {

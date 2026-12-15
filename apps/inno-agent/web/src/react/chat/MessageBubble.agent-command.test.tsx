@@ -177,5 +177,6 @@ describe("sent Agent command bubbles", () => {
 		fireEvent.click(steerSessionBtn!);
 		expect(onOpenSession).toHaveBeenCalledWith("sess-arch.jsonl");
 		expect(document.querySelector('[data-trace-kind="steer"] .inno-smart-ref-chip')?.textContent).toContain("spec.md");
+		expect(document.querySelector('[data-trace-kind="steer"] .inno-steer-message-actions button')).not.toBeNull();
 	});
 });

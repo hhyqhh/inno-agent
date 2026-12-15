@@ -1,12 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { LayoutGroup, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
 	Brain,
+	Check,
 	ChevronRight,
 	CircleAlert,
 	ClipboardList,
+	Copy,
 	Eye,
 	FileText,
 	Folder,
@@ -27,10 +29,9 @@ import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { Tooltip, useUITransition } from "../ui/index.js";
+import { IconButton, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
-import { WorkingLogo } from "../ui/index.js";
 import { TraceDetails } from "./TraceDetails.js";
 import {
 	formatInterruptTime,
@@ -532,6 +533,95 @@ const SETTLE_BREATHING_MS = 240;
 
 const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
 
+const STEER_FLIP_DURATION_MS = 220;
+const STEER_FLIP_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+const STEER_EXIT_FADE_MS = 65;
+
+interface SteerFlipSnapshot {
+	height: number;
+	positions: Map<string, number>;
+}
+
+interface ExitingProcessGroup {
+	key: string;
+	top: number;
+	nodes: ReactNode[];
+}
+
+const SteerBubbleCard = memo(function SteerBubbleCard({
+	step,
+	isPending,
+	resolveAttachmentUrl,
+	onOpenAttachment,
+	onOpenSkill,
+	onOpenSession,
+}: {
+	step: ChatTraceStep;
+	isPending: boolean;
+	resolveAttachmentUrl?: AttachmentUrlResolver;
+	onOpenAttachment?: AttachmentOpenHandler;
+	onOpenSkill?: (skillName: string) => void;
+	onOpenSession?: (sessionId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const [copied, setCopied] = useState(false);
+	const copyResetTimerRef = useRef<number | null>(null);
+	const content = step.text || step.title;
+	const steerTime = formatInterruptTime(step.startedAt);
+
+	useEffect(() => () => {
+		if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
+	}, []);
+
+	const copySteer = async () => {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+		try {
+			await navigator.clipboard.writeText(content);
+			setCopied(true);
+			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				copyResetTimerRef.current = null;
+				setCopied(false);
+			}, 1600);
+		} catch {
+			// Clipboard access can be denied by the browser; leave the action quiet.
+		}
+	};
+
+	return (
+		<div className="inno-steer-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
+			<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
+				<UserMessageContent
+					content={content}
+					attachments={step.attachments}
+					resolveUrl={resolveAttachmentUrl}
+					onOpenFile={onOpenAttachment}
+					onOpenSkill={onOpenSkill}
+					onOpenSession={onOpenSession}
+				/>
+			</div>
+			{!isPending ? (
+				<div className="inno-steer-message-actions">
+					<div className="inno-steer-message-actions-pill">
+						{steerTime && step.startedAt !== undefined ? (
+							<time dateTime={new Date(step.startedAt).toISOString()}>{steerTime}</time>
+						) : null}
+						<IconButton
+							size="xs"
+							className="inno-message-action inno-steer-message-action"
+							title={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+							aria-label={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+							onClick={() => { void copySteer(); }}
+						>
+							{copied ? <Check size={13} /> : <Copy size={13} />}
+						</IconButton>
+					</div>
+				</div>
+			) : null}
+		</div>
+	);
+});
+
 type SettlePhase = "idle" | "breathing" | "header";
 
 export const AgentTraceTimeline = memo(function AgentTraceTimeline({
@@ -564,7 +654,6 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const reducedMotion = useReducedMotion();
 	const { t, i18n } = useTranslation();
 	const locale = i18n?.language;
-	const timelineLayoutId = useId();
 	const taskProcessDisplay = useStoreSnapshot(
 		settingsStore,
 		() => settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
@@ -575,6 +664,19 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	if (isSending) wasLiveRef.current = true;
 	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : animateSettleOnMount ? "breathing" : "header"));
 	const processListId = useId();
+	const stageRef = useRef<HTMLDivElement | null>(null);
+	const pendingFlipRef = useRef<SteerFlipSnapshot | null>(null);
+	const activeFlipAnimsRef = useRef<Animation[]>([]);
+	const [exitingProcessGroups, setExitingProcessGroups] = useState<ExitingProcessGroup[]>([]);
+	const exitCleanupTimerRef = useRef<number | null>(null);
+	const latestProcessGroupsRef = useRef<Array<{ key: string; nodes: ReactNode[] }>>([]);
+	const captureSteerFlipRef = useRef<(willCollapse: boolean) => void>(() => undefined);
+
+	useEffect(() => () => {
+		if (exitCleanupTimerRef.current !== null) window.clearTimeout(exitCleanupTimerRef.current);
+		for (const anim of activeFlipAnimsRef.current) anim.cancel();
+		activeFlipAnimsRef.current = [];
+	}, []);
 
 	const toggle = useCallback((id: string) => {
 		setExpanded((current) => {
@@ -621,7 +723,11 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		() => effectiveVisibleSteps.filter((step) => step.kind === "steer"),
 		[effectiveVisibleSteps],
 	);
-	const steerLayoutTransition = useUITransition("modal");
+	const steerOrdinalByStep = useMemo(() => {
+		const map = new Map<ChatTraceStep, number>();
+		steerSteps.forEach((step, idx) => map.set(step, idx));
+		return map;
+	}, [steerSteps]);
 	const flowSteps = showText ? effectiveVisibleSteps : processSteps;
 	const hasTextPayload = flowSteps.some((step) => isTextKind(step.kind) && Boolean(step.text?.trim()));
 	const showFallbackText = showText && !hasTextPayload && Boolean(fallbackText?.trim());
@@ -666,6 +772,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		}
 		setSettlePhase("breathing");
 		const settleTimer = setTimeout(() => {
+			captureSteerFlipRef.current(true);
 			setSettlePhase("header");
 		}, SETTLE_BREATHING_MS);
 		return () => {
@@ -752,8 +859,18 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		: processExpansionOverride !== null
 			? processExpansionOverride
 			: !collapseSettledProcess;
-	const workStatus = workStatusText(isSending, terminalState, visibleSteps, t, error, resumedQuestionTurn, questionCancelled);
 	const interruptedLabel = formatInterruptTime(interruptedAt);
+	const workStatus = workStatusText(
+		isSending,
+		terminalState,
+		visibleSteps,
+		t,
+		error,
+		resumedQuestionTurn,
+		questionCancelled,
+		Boolean(pendingQuestion),
+		Boolean(interruptedLabel),
+	);
 	const workStatusContent = (
 		<>
 			<span>{workStatus}</span>
@@ -768,37 +885,33 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 
 	const renderSteerBubble = (step: ChatTraceStep, key: string, compactSpacing = false): ReactNode => {
 		const isPending = step.status === "waiting";
+		// Use a plain <div> instead of <motion.div animate={{ y: 0 }}> so
+		// Framer Motion never overwrites our WAAPI FLIP `transform` on mount.
+		const liveEntryClass = isSending && !reducedMotion ? " inno-steer-live-enter" : "";
+		const steerOrdinal = steerOrdinalByStep.get(step);
 		return (
-			<motion.div
+			<div
 				key={key}
-				layout={reducedMotion ? undefined : "position"}
-				layoutId={reducedMotion ? undefined : `${timelineLayoutId}:steer:${step.id}`}
-				className={`flex w-full flex-col items-end ${compactSpacing ? "" : "my-3"}`}
+				className={`flex w-full flex-col items-end ${compactSpacing ? "" : "mt-3 mb-7"}${liveEntryClass}`}
 				data-trace-kind="steer"
 				data-steer-status={step.status}
-				initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-				animate={{ opacity: 1, y: 0 }}
-				transition={steerLayoutTransition}
+				data-flip-id={steerOrdinal !== undefined ? `steer:${steerOrdinal}` : undefined}
 			>
-				<div className="w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
-					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
-						<UserMessageContent
-							content={step.text || step.title}
-							attachments={step.attachments}
-							resolveUrl={resolveAttachmentUrl}
-							onOpenFile={onOpenAttachment}
-							onOpenSkill={onOpenSkill}
-							onOpenSession={onOpenSession}
-						/>
-					</div>
-				</div>
+				<SteerBubbleCard
+					step={step}
+					isPending={isPending}
+					resolveAttachmentUrl={resolveAttachmentUrl}
+					onOpenAttachment={onOpenAttachment}
+					onOpenSkill={onOpenSkill}
+					onOpenSession={onOpenSession}
+				/>
 				<TraceCollapsible open={isPending}>
 					<div className="mt-1 inline-flex items-center gap-1 pr-1 text-xs leading-tight text-[var(--inno-text-muted)]">
 						<Zap size={11} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
 						<span>{t("chat.followUp.steerPending", "待当前步骤结束生效")}</span>
 					</div>
 				</TraceCollapsible>
-			</motion.div>
+			</div>
 		);
 	};
 
@@ -810,13 +923,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			}
 			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
 		}
-		// Shared-element FLIP: mount the steer bubble in its chronological trace
-		// slot only when expanded (or non-collapsible); when collapsed it mounts
-		// above the settled header with the exact same `layoutId` so Framer Motion
-		// glides it smoothly between both positions.
 		if (step.kind === "steer") {
-			if (hasCollapsibleProcess && !processExpanded) return null;
-			return renderSteerBubble(step, `trace-steer:${index}:${step.id}`);
+			const steerKey = `trace-steer:${index}:${step.id}`;
+			return renderSteerBubble(step, steerKey);
 		}
 		const rowId = `trace-row:${index}:${step.id}`;
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
@@ -833,69 +942,304 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				onOpenSkill={onOpenSkill}
 			/>
 		);
-		return (
-			<Fragment key={rowId}>
-				{insideRun || !canCollapseProcess ? (
-					rowNode
-				) : (
-					<TraceCollapsible open={processExpanded}>
-						{rowNode}
-					</TraceCollapsible>
-				)}
-				{pendingQuestionIndex === index ? (
-					<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
-						{pendingQuestion!.card}
-					</div>
-				) : null}
-				{questionnaire ? (
-					<div className="inno-trace-questionnaire">
-						<AnsweredQuestionCard
-							questionnaire={questionnaire.questionnaire}
-							restored={questionnaire.restored}
-							createdAt={questionnaire.createdAt}
-							collapsible
-							autoCollapse={autoCollapseQuestions}
-						/>
-					</div>
-				) : null}
-			</Fragment>
-		);
+		if (insideRun) {
+			return (
+				<Fragment key={rowId}>
+					{rowNode}
+					{pendingQuestionIndex === index ? (
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
+							{pendingQuestion!.card}
+						</div>
+					) : null}
+					{questionnaire ? (
+						<div className="inno-trace-questionnaire">
+							<AnsweredQuestionCard
+								questionnaire={questionnaire.questionnaire}
+								restored={questionnaire.restored}
+								createdAt={questionnaire.createdAt}
+								collapsible
+								autoCollapse={autoCollapseQuestions}
+							/>
+						</div>
+					) : null}
+				</Fragment>
+			);
+		}
+		return rowNode;
 	};
 
-	const renderedFlow: ReactNode[] = foldedFlow.map((item, itemIndex) => {
-		const itemKey = flowItemKeys[itemIndex]!;
-		if (item.type === "step") return renderStepRow(item.step, item.index);
-		const runNode = (
-			<TraceRunRow
-				runId={itemKey}
-				members={item.members}
-				isLiveTail={item.isLiveTail}
-				currentLiveStep={currentLiveStep}
-				expanded={expanded.has(itemKey)}
-				onToggleId={toggle}
-				t={t}
-			>
-				{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
-			</TraceRunRow>
-		);
-		if (!canCollapseProcess) {
-			return <Fragment key={itemKey}>{runNode}</Fragment>;
+	const hasCollapsibleSteers = steerSteps.length > 0 && hasCollapsibleProcess;
+	const firstTextFlowIndex = foldedFlow.findIndex((item) => item.type === "step" && isTextKind(item.step.kind));
+	const canIsolateProcessStage = hasCollapsibleSteers
+		&& (firstTextFlowIndex < 0
+			|| !foldedFlow.slice(firstTextFlowIndex + 1).some((item) => item.type === "run" || !isTextKind(item.step.kind)));
+	const stageFlowNodes: ReactNode[] = [];
+	const renderedFlow: ReactNode[] = [];
+	const currentProcessGroups: Array<{ key: string; nodes: ReactNode[] }> = [];
+	let pendingCollapsibleNodes: ReactNode[] = [];
+	let pendingCollapsibleKey: string | null = null;
+	const targetFlowBucket = (toStage: boolean) => (toStage ? stageFlowNodes : renderedFlow);
+	const flushPendingCollapsible = (toStage = false) => {
+		if (!pendingCollapsibleNodes.length) return;
+		const groupKey = `group:${pendingCollapsibleKey}`;
+		const bucket = targetFlowBucket(toStage);
+		if (hasCollapsibleSteers) {
+			currentProcessGroups.push({ key: groupKey, nodes: pendingCollapsibleNodes });
+			if (processExpanded) {
+				bucket.push(
+					<div key={groupKey} data-flip-process-group={groupKey}>
+						{pendingCollapsibleNodes}
+					</div>,
+				);
+			}
+		} else {
+			bucket.push(
+				<TraceCollapsible key={`collapsible-${groupKey}`} open={processExpanded}>
+					{pendingCollapsibleNodes}
+				</TraceCollapsible>,
+			);
 		}
-		return (
-			<TraceCollapsible key={itemKey} open={processExpanded}>
-				{runNode}
-			</TraceCollapsible>
-		);
-	});
+		pendingCollapsibleNodes = [];
+		pendingCollapsibleKey = null;
+	};
+	const pushCollapsible = (key: string, node: ReactNode, toStage = false) => {
+		if (!canCollapseProcess) {
+			targetFlowBucket(toStage).push(node);
+			return;
+		}
+		if (pendingCollapsibleKey === null) pendingCollapsibleKey = key;
+		pendingCollapsibleNodes.push(node);
+	};
 
-	return (
-		<LayoutGroup id={timelineLayoutId}>
-		<div className="inno-trace-timeline" aria-label={t("chat.trace.timeline", "工作过程")}>
-			{steerSteps.length > 0 && hasCollapsibleProcess && !processExpanded ? (
-				<div className="mb-5 flex w-full flex-col items-end gap-3" data-steer-slot="collapsed-top">
-					{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
-				</div>
-			) : null}
+	foldedFlow.forEach((item, itemIndex) => {
+		const itemKey = flowItemKeys[itemIndex]!;
+		const inIsolatedStage = canIsolateProcessStage && (firstTextFlowIndex < 0 || itemIndex < firstTextFlowIndex);
+		if (item.type === "run") {
+			const runNode = (
+				<TraceRunRow
+					key={itemKey}
+					runId={itemKey}
+					members={item.members}
+					isLiveTail={item.isLiveTail}
+					currentLiveStep={currentLiveStep}
+					expanded={expanded.has(itemKey)}
+					onToggleId={toggle}
+					t={t}
+				>
+					{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
+				</TraceRunRow>
+			);
+			pushCollapsible(itemKey, runNode, inIsolatedStage);
+			return;
+		}
+
+		const { step, index } = item;
+		if (isTextKind(step.kind)) {
+			flushPendingCollapsible(canIsolateProcessStage && itemIndex === firstTextFlowIndex);
+			// Never apply WAAPI translateY to prose bodies: keeping prose in normal
+			// document flow below the process stage avoids compositor-vs-layout blur.
+			renderedFlow.push(renderStepRow(step, index));
+			return;
+		}
+		if (step.kind === "steer") {
+			if (hasCollapsibleSteers) {
+				flushPendingCollapsible(inIsolatedStage);
+				if (processExpanded) {
+					targetFlowBucket(inIsolatedStage).push(renderStepRow(step, index));
+				}
+			} else {
+				pushCollapsible(`trace-steer:${index}:${step.id}`, renderStepRow(step, index), inIsolatedStage);
+			}
+			return;
+		}
+
+		const rowId = `trace-row:${index}:${step.id}`;
+		const questionnaire = showText && step.kind === "tool" && step.toolCallId
+			? questionnaireByToolCallId.get(step.toolCallId)
+			: undefined;
+		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>, inIsolatedStage);
+		if (pendingQuestionIndex === index) {
+			flushPendingCollapsible(inIsolatedStage);
+			targetFlowBucket(inIsolatedStage).push(
+				<div
+					key={`${rowId}:pending-q`}
+					className="inno-trace-questionnaire inno-trace-questionnaire--pending"
+				>
+					{pendingQuestion!.card}
+				</div>,
+			);
+		}
+		if (questionnaire) {
+			flushPendingCollapsible(inIsolatedStage);
+			targetFlowBucket(inIsolatedStage).push(
+				<div
+					key={`${rowId}:q`}
+					className="inno-trace-questionnaire"
+				>
+					<AnsweredQuestionCard
+						questionnaire={questionnaire.questionnaire}
+						restored={questionnaire.restored}
+						createdAt={questionnaire.createdAt}
+						collapsible
+						autoCollapse={autoCollapseQuestions}
+					/>
+				</div>,
+			);
+		}
+	});
+	flushPendingCollapsible(canIsolateProcessStage && firstTextFlowIndex < 0);
+	latestProcessGroupsRef.current = currentProcessGroups;
+
+	// Capture a single pre-commit layout snapshot of the process stage (header +
+	// steer bubbles + process rows; never prose bodies) so the post-commit WAAPI
+	// FLIP glides only the steer bubbles and header while prose stays razor sharp.
+	captureSteerFlipRef.current = (willCollapse: boolean) => {
+		const el = stageRef.current;
+		if (!el || reducedMotion || steerSteps.length === 0 || !canCollapseProcess) return;
+		if (willCollapse && !processExpanded) return;
+		if (!willCollapse && processExpanded) return;
+		if (willCollapse && processExpansionOverride === null && !autoCollapseProcess) return;
+
+		const stageRect = el.getBoundingClientRect();
+		const positions = new Map<string, number>();
+		el.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
+			const id = node.dataset.flipId;
+			if (id) positions.set(id, node.getBoundingClientRect().top - stageRect.top);
+		});
+
+		if (exitCleanupTimerRef.current !== null) {
+			window.clearTimeout(exitCleanupTimerRef.current);
+			exitCleanupTimerRef.current = null;
+		}
+
+		if (willCollapse) {
+			const exiting: ExitingProcessGroup[] = [];
+			const groupNodesByKey = new Map(latestProcessGroupsRef.current.map((group) => [group.key, group.nodes]));
+			el.querySelectorAll<HTMLElement>("[data-flip-process-group]").forEach((groupEl) => {
+				const key = groupEl.dataset.flipProcessGroup;
+				const nodes = key ? groupNodesByKey.get(key) : undefined;
+				if (key && nodes?.length) {
+					exiting.push({
+						key,
+						top: groupEl.getBoundingClientRect().top - stageRect.top,
+						nodes,
+					});
+				}
+			});
+			setExitingProcessGroups(exiting);
+			if (exiting.length) {
+				// Unmount the invisible exiting overlay only AFTER the full FLIP
+				// animation settles so React never triggers a mid-flight re-render.
+				exitCleanupTimerRef.current = window.setTimeout(() => {
+					exitCleanupTimerRef.current = null;
+					setExitingProcessGroups([]);
+				}, STEER_FLIP_DURATION_MS + 30);
+			}
+		} else {
+			setExitingProcessGroups([]);
+		}
+
+		pendingFlipRef.current = {
+			height: stageRect.height,
+			positions,
+		};
+	};
+
+	useLayoutEffect(() => {
+		const snap = pendingFlipRef.current;
+		if (!snap) return;
+		pendingFlipRef.current = null;
+
+		const el = stageRef.current;
+		if (!el || !hasCollapsibleSteers || reducedMotion || typeof el.animate !== "function") {
+			for (const anim of activeFlipAnimsRef.current) anim.cancel();
+			activeFlipAnimsRef.current = [];
+			return;
+		}
+
+		// Cancel any in-flight WAAPI animations before measuring final layout so
+		// target coordinates reflect the true settled geometry.
+		for (const anim of activeFlipAnimsRef.current) anim.cancel();
+		activeFlipAnimsRef.current = [];
+
+		const targetRect = el.getBoundingClientRect();
+		const targetHeight = targetRect.height;
+		const flips: Array<{ node: HTMLElement; dy: number }> = [];
+		el.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((node) => {
+			const id = node.dataset.flipId;
+			if (!id) return;
+			const prevTop = snap.positions.get(id);
+			if (prevTop === undefined) return;
+			const nextTop = node.getBoundingClientRect().top - targetRect.top;
+			const dy = prevTop - nextTop;
+			if (Math.abs(dy) > 0.5) {
+				flips.push({ node, dy });
+			}
+		});
+
+		const nextAnims: Animation[] = [];
+		const timing: KeyframeAnimationOptions = {
+			duration: STEER_FLIP_DURATION_MS,
+			easing: STEER_FLIP_EASING,
+		};
+
+		// Animate only the isolated process-stage height so prose, document cards,
+		// and message actions move together below it in normal flow without blur.
+		if (Math.abs(snap.height - targetHeight) > 0.5) {
+			nextAnims.push(
+				el.animate([{ height: `${Math.round(snap.height)}px` }, { height: `${Math.round(targetHeight)}px` }], timing),
+			);
+		}
+
+		for (const { node, dy } of flips) {
+			const roundedDy = Math.round(dy);
+			if (roundedDy === 0) continue;
+			nextAnims.push(
+				node.animate(
+					[{ transform: `translateY(${roundedDy}px)` }, { transform: "translateY(0)" }],
+					timing,
+				),
+			);
+		}
+
+		if (processExpanded) {
+			el.querySelectorAll<HTMLElement>("[data-flip-process-group]").forEach((groupEl) => {
+				nextAnims.push(
+					groupEl.animate(
+						[
+							{ opacity: 0, transform: "translateY(-4px)" },
+							{ opacity: 0, transform: "translateY(-4px)", offset: 0.48 },
+							{ opacity: 1, transform: "translateY(0)" },
+						],
+						timing,
+					),
+				);
+			});
+		} else {
+			el.querySelectorAll<HTMLElement>("[data-flip-exiting-group]").forEach((exitEl) => {
+				nextAnims.push(
+					exitEl.animate(
+						[
+							{ opacity: 1, transform: "translateY(0)" },
+							{ opacity: 0, transform: "translateY(-4px)" },
+						],
+						{ duration: STEER_EXIT_FADE_MS, easing: STEER_FLIP_EASING, fill: "forwards" },
+					),
+				);
+			});
+		}
+
+		activeFlipAnimsRef.current = nextAnims;
+	}, [processExpanded, hasCollapsibleSteers, reducedMotion]);
+
+	const handleToggleProcessExpanded = () => {
+		const nextExpanded = !processExpanded;
+		captureSteerFlipRef.current(!nextExpanded);
+		setProcessExpansionOverride(nextExpanded);
+	};
+
+	const settledHeaderNode = (
+		<div data-flip-id={hasCollapsibleSteers && showSettledHeader ? "settled-header" : undefined}>
 			<TraceCollapsible open={showSettledHeader} keepMounted={prepareSettledHeader}>
 				{hasCollapsibleProcess ? (
 					<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
@@ -907,18 +1251,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							aria-label={processExpanded
 								? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: processSteps.length })
 								: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: processSteps.length })}
-							onClick={() => setProcessExpansionOverride(!processExpanded)}
+							onClick={handleToggleProcessExpanded}
 						>
-							{foldOriginalQuestionStatus && !questionCancelled ? (
-								<>
-									<span>{t("chat.trace.workStatus.awaitingResume", "等待恢复续答")}</span>
-									{interruptedLabel ? (
-										<span className="inno-trace-work-duration">
-											· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
-										</span>
-									) : null}
-								</>
-							) : workStatusContent}
+							{workStatusContent}
 							<ChevronRight size={12} className={`inno-trace-chevron ${processExpanded ? "is-open" : ""}`} aria-hidden="true" />
 						</button>
 						{headerActions}
@@ -927,12 +1262,48 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					<div className="inno-trace-work-status">{workStatusContent}</div>
 				)}
 			</TraceCollapsible>
+		</div>
+	);
+
+	const processStageHeaderAndExit = (
+		<>
+			{hasCollapsibleSteers && !processExpanded ? (
+				<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
+					{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
+				</div>
+			) : null}
+			{settledHeaderNode}
+			{exitingProcessGroups.map((group) => (
+				<div
+					key={`exiting:${group.key}`}
+					data-flip-exiting-group={group.key}
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-x-0"
+					style={{ top: `${group.top}px` }}
+				>
+					{group.nodes}
+				</div>
+			))}
+		</>
+	);
+
+	return (
+		<div
+			ref={canIsolateProcessStage ? undefined : stageRef}
+			className={hasCollapsibleSteers ? "inno-trace-timeline inno-trace-timeline--has-steer" : "inno-trace-timeline"}
+			aria-label={t("chat.trace.timeline", "工作过程")}
+		>
+			{canIsolateProcessStage ? (
+				<div ref={stageRef} className="inno-trace-process-stage">
+					{processStageHeaderAndExit}
+					{stageFlowNodes.length > 0 ? (
+						<div className="inno-trace-flow" role="list">
+							{stageFlowNodes}
+						</div>
+					) : null}
+				</div>
+			) : processStageHeaderAndExit}
 			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
-				{foldOriginalQuestionStatus && !questionCancelled ? (
-					<TraceCollapsible open={processExpanded}>
-						<div className="inno-trace-work-status">{workStatusContent}</div>
-					</TraceCollapsible>
-				) : null}
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
@@ -960,7 +1331,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					)
 				) : null}
 				{showText ? answeredQuestionnaires.filter((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId)).map((view) => (
-					<div className="inno-trace-questionnaire" key={`questionnaire:${view.tool.toolCallId}`}>
+					<div
+						className="inno-trace-questionnaire"
+						key={`questionnaire:${view.tool.toolCallId}`}
+					>
 						<AnsweredQuestionCard
 							questionnaire={view.questionnaire}
 							restored={view.restored}
@@ -984,6 +1358,5 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				/>
 			</TraceCollapsible>
 		</div>
-		</LayoutGroup>
 	);
 });

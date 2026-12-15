@@ -11,13 +11,29 @@ describe("message actions", () => {
 		expect(revealRule?.[2]).toMatch(/opacity:\s*1\s*;/);
 		expect(css).not.toMatch(/\.(?:inno-message-wrap|inno-assistant-message):focus-within\s+\.inno-message-actions/);
 	});
+
+	it("lifts mid-turn steer bubbles on hover and reveals their floating action row without a pill border or fill", async () => {
+		const css = await readAppCss();
+		const liftRule = css.match(/\.inno-steer-message-wrap:hover \.inno-user-message,\s*\.inno-steer-message-wrap:has\(> \.inno-steer-message-actions:has\(:focus-visible\)\) \.inno-user-message\s*\{([^}]*)\}/);
+		const revealRule = css.match(/\.inno-steer-message-wrap:hover \.inno-steer-message-actions,\s*\.inno-steer-message-actions:has\(:focus-visible\)\s*\{([^}]*)\}/);
+		const pillRule = css.match(/\.inno-steer-message-actions-pill\s*\{([^}]*)\}/);
+
+		expect(liftRule?.[1]).toContain("transform: translateY(-6px)");
+		expect(revealRule?.[1]).toMatch(/opacity:\s*1\s*;/);
+		expect(revealRule?.[1]).toContain("pointer-events: auto");
+		expect(pillRule?.[1]).toContain("border: 0");
+		expect(pillRule?.[1]).toContain("background: transparent");
+		const settledOverflowRule = css.match(/\.inno-ui-collapsible\[data-state="open"\]\[data-settled="true"\]\s*>\s*\.inno-ui-collapsible-inner\s*\{([^}]*)\}/);
+		expect(settledOverflowRule?.[1]).toContain("overflow: visible");
+		expect(pillRule?.[1]).toContain("box-shadow: none");
+	});
 });
 
 describe("conversation footer", () => {
-	it("covers the status gap and card corners with the themed chat background", async () => {
+	it("leaves the dock bar upper arc transparent while masking the status-to-composer gap with the themed chat background", async () => {
 		const css = await readAppCss();
 		const footer = css.match(/\.inno-conversation-composer-content:has\(> \.inno-conversation-status\)\s*\{([^}]*)\}/)?.[1];
-		expect(footer).toContain("background: var(--inno-chat-bg)");
+		expect(footer).toContain("linear-gradient(to bottom, transparent 0, transparent 16px, var(--inno-chat-bg) 28px)");
 		expect(footer).not.toContain("border-radius");
 	});
 });

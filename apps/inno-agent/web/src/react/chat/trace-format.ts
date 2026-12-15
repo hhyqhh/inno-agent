@@ -204,8 +204,11 @@ export function workStatusText(
 	error?: string,
 	resumedQuestionTurn = false,
 	questionCancelled = false,
+	hasPendingQuestion = false,
+	hasInterruptedAt = false,
 ): string {
 	if (isSending) return t("chat.trace.working", "工作中");
+	if (hasPendingQuestion) return t("chat.trace.workStatus.incompleteShort", "未完成");
 	const userPaused = () => resumedQuestionTurn
 		? t("chat.trace.workStatus.continuationStopped", "续答已停止")
 		: t("chat.trace.workStatus.userPaused", "用户主动暂停");
@@ -223,9 +226,12 @@ export function workStatusText(
 		.filter(Boolean)
 		.join(" ");
 	if (!reason) {
-		return terminalState?.status === "unknown"
-			? t("chat.trace.workStatus.incomplete", "未完成 · 原因未知")
-			: t("chat.trace.completed", "已完成");
+		if (terminalState?.status === "unknown") {
+			return hasInterruptedAt
+				? t("chat.trace.workStatus.incompleteShort", "未完成")
+				: t("chat.trace.workStatus.incomplete", "未完成 · 原因未知");
+		}
+		return t("chat.trace.completed", "已完成");
 	}
 	return isUserPauseReason(reason)
 		? userPaused()

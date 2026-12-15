@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatStore } from "../../stores/chat-store.js";
+import type { ChatMessage } from "../../types/chat.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { restoredQuestionPrompt } from "../../utils/questionnaire.js";
 import { renderWithTooltipProvider } from "../test-utils.js";
@@ -225,7 +226,7 @@ it.each(["welcome", "conversation"])("renders the queue above the composer and l
 		: <ChatConversation {...baseProps()} queuePanel={queue} composer={composer} />);
 
 	const panel = screen.getByRole("complementary");
-	const toggle = screen.getByRole("button", { name: "common.queueSummary" });
+	const toggle = screen.getByRole("button", { name: "common.queueSummaryQueued" });
 	const icon = toggle.querySelector(".inno-chat-queue-icon");
 	expect(icon?.getAttribute("width")).toBe("18");
 	expect(screen.getByTestId("queue-test-composer").closest(".inno-chat-welcome-layout, .inno-conversation-composer-layer")?.contains(panel)).toBe(false);
@@ -270,14 +271,71 @@ it.each([
 	};
 	const props = { isWelcome: true, sessions: [], currentSessionId: null, queueBlocker: null, blockerResolved: false };
 	const { rerender } = renderWithTooltipProvider(<QueuePanel {...props} chatQueue={[turn]} />);
-	const toggle = screen.getByRole("button", { name: "common.queueSummary" });
+	const toggle = screen.getByRole("button", { name: "common.queueSummaryRunning" });
 	expect(toggle.getAttribute("aria-expanded")).toBe("false");
 	expect(screen.getByRole("complementary").querySelector(".inno-chat-queue-ring")).toBeTruthy();
 	fireEvent.click(toggle);
 	expect(screen.getByText(label)).toBeTruthy();
 
 	rerender(<QueuePanel {...props} chatQueue={[]} />);
-	expect(screen.queryByRole("button", { name: "common.queueSummary" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "common.queueSummaryRunning" })).toBeNull();
+});
+
+it("hides QueuePanel in conversation view when all active sessions are concurrently running, and lets users cancel queued items", () => {
+	const runningItems = ["s1", "s2", "s3"].map((sessionId) => ({
+		sessionId,
+		turnId: `turn-${sessionId}`,
+		status: "running" as const,
+		questionPending: false,
+		promptPreview: sessionId,
+		createdAt: "2026-11-29T00:00:00.000Z",
+	}));
+	const base = { sessions: [], currentSessionId: "s1", queueBlocker: null, blockerResolved: false };
+	const { rerender } = renderWithTooltipProvider(<QueuePanel {...base} isWelcome={false} chatQueue={runningItems} />);
+	expect(screen.queryByRole("complementary")).toBeNull();
+
+	// Welcome view keeps showing active background sessions even with zero queued items.
+	rerender(<QueuePanel {...base} isWelcome={true} chatQueue={runningItems} />);
+	expect(screen.getByRole("button", { name: "common.queueSummaryRunning" })).toBeTruthy();
+
+	// Once a 4th session is queued, conversation view shows the panel with a cancel button only on the queued item.
+	const cancelSpy = vi.spyOn(chatStore, "cancelQueuedTurn").mockResolvedValue(undefined);
+	const withQueued = [
+		...runningItems,
+		{
+			sessionId: "s4",
+			turnId: "turn-s4",
+			status: "queued" as const,
+			questionPending: false,
+			promptPreview: "queued prompt",
+			createdAt: "2026-11-29T00:00:01.000Z",
+		},
+	];
+	rerender(<QueuePanel {...base} isWelcome={false} chatQueue={withQueued} />);
+	expect(screen.getByRole("button", { name: "common.queueSummaryQueued" })).toBeTruthy();
+	const cancelButtons = screen.getAllByRole("button", { name: "common.queueItemCancel" });
+	expect(cancelButtons).toHaveLength(1);
+	fireEvent.click(cancelButtons[0]);
+	expect(cancelSpy).toHaveBeenCalledWith("s4", "turn-s4");
+});
+
+it("shows an incomplete interrupted status row with retry when a settled conversation ends on an unanswered user message", () => {
+	const onRetry = vi.fn();
+	const timestamp = new Date(2026, 11, 15, 12, 30, 0).getTime();
+	renderWithTooltipProvider(
+		<ChatConversation
+			{...baseProps({
+				messages: [{ role: "user", content: "生成doc", timestamp, entryId: "u-orphan" }],
+			})}
+			canRetry
+			onRetry={onRetry}
+		/>,
+	);
+	const status = screen.getByRole("status");
+	expect(status.textContent).toContain("未完成");
+	expect(status.textContent).toContain("12:30 曾中断");
+	fireEvent.click(screen.getByRole("button", { name: "重试" }));
+	expect(onRetry).toHaveBeenCalledTimes(1);
 });
 
 it("shows processing rather than queued for an unblocked initial send", () => {
@@ -302,7 +360,7 @@ it("shows queued without a timer and starts the timer when processing begins", (
 		chatStore.setLoadingHistory(false);
 	});
 	expect(footer()?.textContent).toContain("处理中");
-	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1秒");
+	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1 秒");
 });
 
 it.each([false, true])("shows streaming text with animation only on a new turn (resumed: %s)", (resumed) => {
@@ -415,7 +473,8 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 			} })} /></div>,
 		);
 		const priorReply = () => container.querySelector('[data-entry-id="interrupted-reply"]');
-		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).toContain("等待恢复续答");
+		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).toContain("未完成");
+		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).not.toContain("等待恢复续答");
 		expect(priorReply()?.querySelector(".inno-trace-process-toggle")?.textContent).toContain("19:06 曾中断");
 		expect(priorReply()?.querySelector<HTMLTimeElement>(".inno-question-card-header time")?.dateTime).toBe(new Date(timestamp).toISOString());
 		expect(priorReply()?.querySelector(".inno-question-card-header")?.textContent).toContain("question.waitingForAnswer");
@@ -709,6 +768,58 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 			/>,
 		);
 		expect(view.container.querySelector(".inno-user-message")).toBe(userBubbleA);
+	});
+
+	it("reuses the same ActiveAssistantTurn DOM node on live-to-settled handoff after multiple mid-turn steers", () => {
+		const sessionId = "multi-steer-handoff.jsonl";
+		const initialUser = { role: "user" as const, content: "生成doc", timestamp: 1000, entryId: "u-0", renderKey: "u-0" };
+		chatStore.isSending = true;
+		chatStore.streamingText = "最终文档已生成";
+		chatStore.streamingTrace = [
+			{ id: "tool:0", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
+			{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: 1100 },
+			{ id: "steer:2", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: 1200 },
+			{ id: "ans:3", kind: "answer", status: "completed", title: "回复", text: "最终文档已生成" },
+		];
+
+		const view = renderWithTooltipProvider(
+			<ChatConversation
+				{...baseProps({ isSending: true, messages: [initialUser] })}
+				sessionId={sessionId}
+			/>,
+		);
+		const liveTurnNode = view.container.querySelector(".inno-active-assistant-turn");
+		expect(liveTurnNode).not.toBeNull();
+
+		resetChatStoreStream();
+		const settledMessages: ChatMessage[] = [
+			initialUser,
+			{ role: "assistant", content: "中间片段", timestamp: 1050, entryId: "a-1" },
+			{ role: "user", content: "请你继续", timestamp: 1100, entryId: "u-2" },
+			{ role: "assistant", content: "中间片段2", timestamp: 1150, entryId: "a-3" },
+			{ role: "user", content: "你好", timestamp: 1200, entryId: "u-4" },
+			{
+				role: "assistant",
+				content: "最终文档已生成",
+				timestamp: 1300,
+				entryId: "a-5",
+				traceBaselineIndex: 0,
+				trace: [
+					{ id: "tool:0", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
+					{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: 1100 },
+					{ id: "steer:2", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: 1200 },
+					{ id: "ans:3", kind: "answer", status: "completed", title: "回复", text: "最终文档已生成" },
+				],
+			},
+		];
+		view.rerender(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: settledMessages })}
+				sessionId={sessionId}
+			/>,
+		);
+
+		expect(view.container.querySelector(".inno-active-assistant-turn")).toBe(liveTurnNode);
 	});
 });
 

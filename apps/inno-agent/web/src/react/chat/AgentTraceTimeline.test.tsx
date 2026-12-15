@@ -116,6 +116,43 @@ describe("AgentTraceTimeline", () => {
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("复制失败"));
 	});
 
+	it("shows 未完成 instead of 已完成 when a restored question or interrupted tool turn is incomplete", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				interruptedAt="2026-12-15T12:23:00+08:00"
+				pendingQuestion={{ questionId: "q-restored", card: <div>questionnaire</div> }}
+			/>,
+		);
+		expect(screen.getByText("未完成")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+		expect(screen.getByText(/曾中断/)).toBeTruthy();
+
+		rerender(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "unknown" }}
+				interruptedAt="2026-12-15T12:25:00+08:00"
+			/>,
+		);
+		expect(screen.getByText("未完成")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+		expect(screen.getByText(/曾中断/)).toBeTruthy();
+	});
+
+	it("shows 已取消提问 instead of 已完成 when a cancelled cold questionnaire ended on toolUse with no reply", () => {
+		render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "unknown" }}
+				questionCancelled
+			/>,
+		);
+		expect(screen.getByText("已取消提问")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+	});
+
 	it("keeps structured results and question data accessible for unknown tools", () => {
 		render(<AgentTraceTimeline steps={[{ ...officeTool, toolName: "custom_tool", result: { records: [1, 2] }, questionParams: { questions: [{ header: "方向", question: "选择方向", options: [] }] } }]} />);
 		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }));
@@ -333,11 +370,12 @@ describe("AgentTraceTimeline", () => {
 
 		const flow = document.querySelector(".inno-trace-flow");
 		expect(flow).not.toBeNull();
+		expect(flow!.querySelectorAll(".inno-trace-row")).toHaveLength(2);
 		expect(Array.from(flow!.children).map((child) => {
 			if (child.classList.contains("inno-trace-body")) return "body";
 			if (child.classList.contains("inno-trace-questionnaire")) return "question";
 			return "trace";
-		})).toEqual(["trace", "trace", "question"]);
+		})).toEqual(["trace", "question"]);
 		expect(screen.getByTestId("pending-question-card").textContent).toBe("问题卡片");
 	});
 
@@ -996,5 +1034,34 @@ describe("AgentTraceTimeline", () => {
 		} finally {
 			settingsStore.settings = previousSettings;
 		}
+	});
+
+	it("keeps multiple steer bubbles spaced for hover actions and tagged with matching FLIP ids across collapse/expand", () => {
+		const { container } = render(
+			<AgentTraceTimeline
+				showText
+				renderSettledSteers
+				steps={[
+					{ id: "skill:0", kind: "skill", status: "completed", title: "已预载 55 个技能" },
+					{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: Date.now() },
+					{ id: "tool:2", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
+					{ id: "steer:3", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: Date.now() },
+					{ id: "ans:4", kind: "answer", status: "completed", title: "回复", text: "已完成文档。" },
+				]}
+			/>,
+		);
+
+		const collapsedSlot = container.querySelector<HTMLElement>('[data-steer-slot="collapsed-top"]');
+		expect(collapsedSlot).not.toBeNull();
+		expect(collapsedSlot!.className).toContain("gap-7");
+		expect(container.querySelectorAll('[data-flip-id^="steer:"]')).toHaveLength(2);
+		expect(container.querySelector('[data-flip-id="settled-header"]')).not.toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		expect(container.querySelector('[data-steer-slot="collapsed-top"]')).toBeNull();
+		expect(container.querySelectorAll('[data-flip-id^="steer:"]')).toHaveLength(2);
+		expect(container.querySelector('.inno-trace-process-stage')).not.toBeNull();
+		expect(container.querySelector('[data-flip-id^="body:"]')).toBeNull();
+		expect(container.textContent).toContain("已完成文档。");
 	});
 });

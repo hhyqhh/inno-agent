@@ -24,10 +24,10 @@
 	transition-delay: 180ms;
 }
 
-/* Give sent user bubbles a little more breathing room below the bubble. The
-   assistant timeline keeps the tighter shared position above. */
+/* Give sent user bubbles a little breathing room below the bubble while
+   keeping the hover action row inside the 28px inter-message clearance. */
 .inno-message-wrap .inno-message-actions {
-	top: calc(100% + 4px);
+	top: calc(100% + 2px);
 }
 
 /* Reveal the row for keyboard navigation to its own controls. Focus left on
@@ -48,6 +48,73 @@
 
 .inno-message.inno-assistant-message.inno-assistant-message--no-actions {
 	margin-bottom: 0;
+}
+
+/* Mid-turn steer bubbles sit inside the compact trace timeline (nested under
+   .inno-assistant-message). Use dedicated classes so hovering elsewhere in the
+   assistant reply does not trigger them: hovering the steer bubble itself
+   gently lifts the bubble and reveals a lightweight floating action row below
+   without shifting surrounding trace rows. */
+.inno-steer-message-wrap {
+	position: relative;
+	z-index: 1;
+}
+
+.inno-steer-message-wrap:hover,
+.inno-steer-message-wrap:has(> .inno-steer-message-actions:has(:focus-visible)) {
+	z-index: 10;
+}
+
+.inno-steer-message-wrap .inno-user-message {
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-steer-message-wrap:hover .inno-user-message,
+.inno-steer-message-wrap:has(> .inno-steer-message-actions:has(:focus-visible)) .inno-user-message {
+	transform: translateY(-6px);
+}
+
+.inno-steer-message-actions {
+	position: absolute;
+	/* Anchor at the lifted bubble's bottom edge (100% - 6px) and use padding-top
+	   as a transparent hover bridge so moving onto the pill never drops hover. */
+	top: calc(100% - 6px);
+	right: 0;
+	padding-top: 4px;
+	opacity: 0;
+	pointer-events: none;
+	transform: translateY(2px);
+	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-ui) var(--inno-ease-out);
+	transition-delay: 140ms;
+}
+
+.inno-steer-message-wrap:hover .inno-steer-message-actions,
+.inno-steer-message-actions:has(:focus-visible) {
+	opacity: 1;
+	pointer-events: auto;
+	transform: translateY(0);
+	transition-delay: 0s;
+}
+
+.inno-steer-message-actions-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--inno-text-muted);
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-steer-message-action {
+	width: 24px;
+	height: 24px;
+	border-radius: 4px;
 }
 
 .inno-message-action {
@@ -74,15 +141,15 @@
 
 @media (pointer: coarse) {
 	.inno-message-wrap {
-		margin-bottom: 36px;
+		margin-bottom: 24px;
 	}
 
 	.inno-assistant-message {
-		margin-bottom: 36px;
+		margin-bottom: 28px;
 	}
 
 	.inno-trace-shell-live {
-		margin-bottom: 36px;
+		margin-bottom: 28px;
 	}
 
 	.inno-message-actions {
@@ -97,6 +164,27 @@
 	.inno-message-action {
 		width: 32px;
 		height: 32px;
+	}
+
+	.inno-steer-message-wrap:hover .inno-user-message,
+	.inno-steer-message-wrap:has(> .inno-steer-message-actions:has(:focus-visible)) .inno-user-message {
+		transform: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-steer-message-wrap .inno-user-message,
+	.inno-steer-message-actions {
+		transition: none;
+	}
+
+	.inno-steer-message-wrap:hover .inno-user-message,
+	.inno-steer-message-wrap:has(> .inno-steer-message-actions:has(:focus-visible)) .inno-user-message {
+		transform: none;
+	}
+
+	.inno-steer-message-actions {
+		transform: none;
 	}
 }
 

@@ -6,10 +6,10 @@ describe("sanitizeSubprocessEnv", () => {
 		const { env, removed } = sanitizeSubprocessEnv(
 			{
 				PATH: "/usr/bin",
-				INNO_API_TOKEN: "secret-token",
-				INNO_HOME: "/tmp/inno",
-				INNO_CONFIG_DIR: "/tmp/inno/config",
-				INNO_PORT: "3000",
+				INNOAGENT_BASE_API_TOKEN: "secret-token",
+				INNOAGENT_BASE_HOME: "/tmp/inno",
+				INNOAGENT_BASE_CONFIG_DIR: "/tmp/inno/config",
+				INNOAGENT_BASE_PORT: "3000",
 				ELECTRON_RUN_AS_NODE: "1",
 				PI_CODING_AGENT_DIR: "/tmp/inno/config",
 				OPENAI_API_KEY: "sk-test",
@@ -17,14 +17,14 @@ describe("sanitizeSubprocessEnv", () => {
 			{ mode: "off" },
 		);
 		expect(env.PATH).toBe("/usr/bin");
-		expect(env.INNO_API_TOKEN).toBeUndefined();
-		expect(env.INNO_HOME).toBeUndefined();
-		expect(env.INNO_CONFIG_DIR).toBeUndefined();
-		expect(env.INNO_PORT).toBeUndefined();
+		expect(env.INNOAGENT_BASE_API_TOKEN).toBeUndefined();
+		expect(env.INNOAGENT_BASE_HOME).toBeUndefined();
+		expect(env.INNOAGENT_BASE_CONFIG_DIR).toBeUndefined();
+		expect(env.INNOAGENT_BASE_PORT).toBeUndefined();
 		expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
 		expect(env.PI_CODING_AGENT_DIR).toBeUndefined();
 		expect(env.OPENAI_API_KEY).toBe("sk-test");
-		expect(removed).toContain("INNO_API_TOKEN");
+		expect(removed).toContain("INNOAGENT_BASE_API_TOKEN");
 	});
 
 	it("scrubs parent provider/channel secrets while preserving user dev tokens in scrub mode", () => {
@@ -55,16 +55,16 @@ describe("sanitizeSubprocessEnv", () => {
 				GITHUB_TOKEN: "ghp_user",
 				CUSTOM_SERVICE_SECRET: "s3cr3t",
 				ALLOWED_TOKEN: "keep-me",
-				INNO_API_TOKEN: "never-allowed",
+				INNOAGENT_BASE_API_TOKEN: "never-allowed",
 			},
-			{ mode: "strict", allowlist: ["ALLOWED_TOKEN", "INNO_API_TOKEN"] },
+			{ mode: "strict", allowlist: ["ALLOWED_TOKEN", "INNOAGENT_BASE_API_TOKEN"] },
 		);
 		expect(env.PATH).toBe("/usr/bin");
 		expect(env.GITHUB_TOKEN).toBeUndefined();
 		expect(env.CUSTOM_SERVICE_SECRET).toBeUndefined();
 		expect(env.ALLOWED_TOKEN).toBe("keep-me");
 		// Layer A cannot be bypassed by allowlist.
-		expect(env.INNO_API_TOKEN).toBeUndefined();
+		expect(env.INNOAGENT_BASE_API_TOKEN).toBeUndefined();
 	});
 
 	it("wraps PI bash spawnHook cleanly without mutating the caller object", () => {
@@ -72,12 +72,12 @@ describe("sanitizeSubprocessEnv", () => {
 		const input = {
 			command: "echo hi",
 			cwd: "/workspace",
-			env: { PATH: "/usr/bin", INNO_API_TOKEN: "tok", OPENAI_API_KEY: "sk" },
+			env: { PATH: "/usr/bin", INNOAGENT_BASE_API_TOKEN: "tok", OPENAI_API_KEY: "sk" },
 		};
 		const output = hook(input);
-		expect(output.env.INNO_API_TOKEN).toBeUndefined();
+		expect(output.env.INNOAGENT_BASE_API_TOKEN).toBeUndefined();
 		expect(output.env.OPENAI_API_KEY).toBeUndefined();
 		expect(output.env.PATH).toBe("/usr/bin");
-		expect(input.env.INNO_API_TOKEN).toBe("tok");
+		expect(input.env.INNOAGENT_BASE_API_TOKEN).toBe("tok");
 	});
 });

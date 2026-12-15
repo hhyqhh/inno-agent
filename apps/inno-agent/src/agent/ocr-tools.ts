@@ -317,7 +317,7 @@ export function createOcrTools(
 				let jobId: string;
 				const logTarget = isHttpUrl(filePath) ? "remote_url" : basename(filePath);
 				try {
-					const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
+					const workspaceDir = ctx.cwd || process.env.INNOAGENT_BASE_WORKSPACE_DIR || process.cwd();
 					const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
 					jobId = await submitJob(cfg, filePath, [workspaceDir, ...extraDirs], AbortSignal.timeout(REQUEST_TIMEOUT_MS));
 				} catch (err) {

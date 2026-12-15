@@ -8,7 +8,7 @@
 #                                                       on Windows / windows-latest CI)
 #
 # electron-builder picks these up via per-platform extraResources and the
-# backend finds them through INNO_BUNDLED_TOOLS_DIR (see electron/main.js and
+# backend finds them through INNOAGENT_BASE_BUNDLED_TOOLS_DIR (see electron/main.js and
 # apps/inno-agent/src/office/engine-locator.ts).
 #
 # Usage:

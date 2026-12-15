@@ -1196,7 +1196,7 @@
 			"statusMissing": "未检测到 LibreOffice",
 			"sourceLabel": "来源",
 			"source": {
-				"env": "环境变量（INNO_LIBREOFFICE_PATH）",
+				"env": "环境变量（INNOAGENT_BASE_LIBREOFFICE_PATH）",
 				"configured": "手动配置路径",
 				"managed": "应用内一键安装",
 				"bundled": "随应用内置",

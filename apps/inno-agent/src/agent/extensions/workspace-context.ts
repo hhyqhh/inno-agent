@@ -70,7 +70,6 @@ export async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: Workspa
 	const dirs = [
 		activeDir,
 		join(paths.dataDir, "downloads"),
-		join(paths.l2DataDir, "raw"),
 	];
 	const snapshot = deps?.getTurnWorkspaceSnapshot?.();
 	if (snapshot) {

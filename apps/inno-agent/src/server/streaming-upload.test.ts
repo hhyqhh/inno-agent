@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,6 @@ import { Type } from "typebox";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { HttpError, parseValidatedBody } from "./http-helpers.js";
 import { handleSkillsRoutes, type SkillsRouteContext } from "./routes/skills.js";
-import { handleWikiRoutes } from "./routes/wiki.js";
 import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./routes/workspaces.js";
 
 class MockResponse extends EventEmitter {
@@ -68,30 +67,6 @@ describe("dual-protocol streaming upload routes", () => {
 		return dir;
 	}
 
-	it("streams raw binary uploads on POST /api/l2/raw/upload with zero temp leftovers", async () => {
-		const l2Dir = await makeTempDir("inno-l2-stream-");
-		const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
-		const res = new MockResponse();
-
-		const handled = await handleWikiRoutes(
-			makeBinaryRequest(bytes),
-			res as unknown as ServerResponse,
-			"POST",
-			`/api/l2/raw/upload?fileName=${encodeURIComponent("讲义.pdf")}&mimeType=application%2Fpdf`,
-			{ l2DataDir: l2Dir },
-		);
-
-		expect(handled).toBe(true);
-		expect(res.statusCode).toBe(201);
-		const jsonBody = JSON.parse(res.body);
-		expect(jsonBody.size).toBe(bytes.length);
-		expect(jsonBody.rawPath).toMatch(/^raw[\\/]uploads[\\/]/);
-		const written = await readFile(join(l2Dir, jsonBody.rawPath));
-		expect(written.equals(bytes)).toBe(true);
-		const files = await readdir(join(l2Dir, "raw", "uploads"));
-		expect(files.some((name) => name.startsWith(".l2-upload-"))).toBe(false);
-	});
-
 	it("streams raw binary skill uploads on POST /api/skills/upload", async () => {
 		const skillBytes = Buffer.from("# My Skill\n\nBody content", "utf-8");
 		const installSkillMarkdown = vi.fn(async () => ({ name: "my-skill", filePath: "/tmp/my-skill/SKILL.md" }));
@@ -147,7 +122,6 @@ describe("dual-protocol streaming upload routes", () => {
 			installSkillMarkdown: vi.fn(),
 			importWorkspaceZip,
 			scheduleSkillsReload: vi.fn(),
-			listSkillLibrary: vi.fn(async () => []),
 		} as unknown as WorkspacesRouteContext;
 
 		// 1. POST /api/workspace/upload (binary stream)

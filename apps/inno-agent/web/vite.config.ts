@@ -33,7 +33,7 @@ const gzipAsync = promisify(gzip);
  * Precompress static assets into `.br` / `.gz` siblings for `server/static-serve.ts`.
  * Disabled by default because compressing ~45 MB of bundles with Brotli adds ~46s to
  * every local build, while Electron and local dev serve over loopback. Set
- * `INNO_PRECOMPRESS=1` (used in `Dockerfile`) to enable concurrent precompression.
+ * `INNOAGENT_BASE_PRECOMPRESS=1` (used in `Dockerfile`) to enable concurrent precompression.
  */
 function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
 	let resolvedConfig: ResolvedConfig;
@@ -78,7 +78,7 @@ function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
 	return {
 		name: "inno-precompress-static-assets",
 		apply(_config, { command }) {
-			return command === "build" && process.env.INNO_PRECOMPRESS === "1";
+			return command === "build" && process.env.INNOAGENT_BASE_PRECOMPRESS === "1";
 		},
 		configResolved(config) {
 			resolvedConfig = config;

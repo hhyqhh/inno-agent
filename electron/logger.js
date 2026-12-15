@@ -122,7 +122,7 @@ async function sweepLogs(dir, prefix, today, retentionDays, maxTotalBytes, activ
  * with 10 MiB/file, 50 MiB total quota, and 14-day retention by default.
  */
 export function createDesktopLogger({
-  logDir = join(homedir(), ".inno-agent", "data", "log"),
+  logDir = join(homedir(), ".innoagent-base", "data", "log"),
   prefix = ELECTRON_LOG_DEFAULTS.prefix,
   maxBytesPerFile = ELECTRON_LOG_DEFAULTS.maxBytesPerFile,
   maxTotalBytes = ELECTRON_LOG_DEFAULTS.maxTotalBytes,

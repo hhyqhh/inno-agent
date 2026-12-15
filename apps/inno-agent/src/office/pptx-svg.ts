@@ -32,7 +32,7 @@ export function pptxScriptPath(codeDir: string): string {
 export async function resolvePythonExecutable(): Promise<string | null> {
 	if (cachedPythonExe !== undefined) return cachedPythonExe;
 	const candidates: string[] = [];
-	const override = process.env.INNO_PYTHON?.trim();
+	const override = process.env.INNOAGENT_BASE_PYTHON?.trim();
 	if (override) candidates.push(override);
 	if (process.platform === "win32") candidates.push("python", "python3");
 	else candidates.push("python3", "python");
@@ -72,7 +72,7 @@ export async function convertPptxToSvg(codeDir: string, filePath: string): Promi
 
 	const python = await resolvePythonExecutable();
 	if (!python) {
-		throw new Error("Python is not available; set INNO_PYTHON or install python3");
+		throw new Error("Python is not available; set INNOAGENT_BASE_PYTHON or install python3");
 	}
 	const script = pptxScriptPath(codeDir);
 	try {

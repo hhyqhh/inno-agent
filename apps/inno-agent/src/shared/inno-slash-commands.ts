@@ -19,23 +19,7 @@ export const INNO_SLASH_COMMANDS: InnoSlashCommand[] = [
 		buildMessage: (query) =>
 			query
 				? `请使用 l3_recall 工具检索我们过去的对话，并结合检索结果回答：${query}`
-				: "请使用 l3_recall 工具回顾我们之前的对话，总结一下最近学过的重点。",
-	},
-	{
-		name: "remember",
-		description: "把关于你的事实写入学习者画像（L1）。用法: /remember <事实>",
-		buildMessage: (fact) =>
-			fact
-				? `请将以下关于我的信息记录到学习者画像（L1），并简短确认你记住了什么：${fact}`
-				: "我想让你记住一些关于我学习情况的信息（学习者画像 L1）。请问我需要告诉你什么？",
-	},
-	{
-		name: "wiki",
-		description: "检索 L2 Wiki 知识库并回答问题。用法: /wiki <问题>",
-		buildMessage: (query) =>
-			query
-				? `请使用 l2_query 工具检索 Wiki 知识库，并结合检索结果回答：${query}`
-				: "请使用 l2_query 工具查看 Wiki 知识库的索引概览，告诉我里面都归档了哪些内容。",
+				: "请使用 l3_recall 工具回顾我们之前的对话，总结一下近期的重点内容。",
 	},
 	{
 		name: "skill-create",

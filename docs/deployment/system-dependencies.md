@@ -1,6 +1,6 @@
-# Inno Agent 系统环境依赖文档
+# InnoAgent Base 系统环境依赖文档
 
-本文档列出了 Inno Agent 在沙箱/容器镜像中运行所需的全部系统级依赖，分为**构建时依赖**、**运行时必要依赖**、**可选运行时依赖**、**Python 科学计算环境**、**Native 原生模块**五个部分。
+本文档列出了 InnoAgent Base 在沙箱/容器镜像中运行所需的全部系统级依赖，分为**构建时依赖**、**运行时必要依赖**、**可选运行时依赖**、**Python 科学计算环境**、**Native 原生模块**五个部分。
 
 ---
 
@@ -10,7 +10,7 @@
 
 | 依赖包 | 用途 | 备注 |
 |--------|------|------|
-| `node` (>= 22.19.0) | JavaScript 运行时 | 内置 `node:sqlite`（支持 L2/L3 检索索引）并满足 Smart Compact 运行时要求 |
+| `node` (>= 22.19.0) | JavaScript 运行时 | 内置 `node:sqlite`（支持 L3 跨对话检索索引）并满足 Smart Compact 运行时要求 |
 | `npm` | 包管理器 | 随 Node.js 一起安装 |
 | `python3` | `node-pty` 的 `node-gyp` 编译 | node-pty 在 Linux 上可能需要从源码编译 |
 | `make` | `node-pty` 的 `node-gyp` 编译 | 同上 |
@@ -48,12 +48,12 @@ apt-get update && apt-get install -y unzip zip bash && rm -rf /var/lib/apt/lists
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `NODE_ENV` | `production` | 生产模式 |
-| `INNO_HOME` | `/var/lib/inno-agent`（Docker） | 主目录 |
-| `INNO_CONFIG_DIR` | `/etc/inno-agent`（Docker） | 配置文件目录 |
-| `INNO_DATA_DIR` | `<home>/data` | 数据目录（L1/L2/L3 + sessions + jobs） |
-| `INNO_SKILLS_DIR` | `<home>/skills` | 技能包目录 |
-| `INNO_WORKSPACE_DIR` | `/srv/inno-workspace`（Docker） | 默认工作区目录 |
-| `INNO_PORT` | `3000` | HTTP 服务端口 |
+| `INNOAGENT_BASE_HOME` | `/var/lib/inno-agent`（Docker） | 主目录 |
+| `INNOAGENT_BASE_CONFIG_DIR` | `/etc/inno-agent`（Docker） | 配置文件目录 |
+| `INNOAGENT_BASE_DATA_DIR` | `<home>/data` | 数据目录（L3 索引 + sessions + logs） |
+| `INNOAGENT_BASE_SKILLS_DIR` | `<home>/skills` | 技能包目录 |
+| `INNOAGENT_BASE_WORKSPACE_DIR` | `/srv/inno-workspace`（Docker） | 默认工作区目录 |
+| `INNOAGENT_BASE_PORT` | `3000` | HTTP 服务端口 |
 | `SHELL` | `/bin/bash` | PTY 终端使用的 Shell |
 | `TERM` | `xterm-256color` | 终端类型 |
 | `LANG` | `en_US.UTF-8` | 系统语言编码 |
@@ -64,12 +64,9 @@ apt-get update && apt-get install -y unzip zip bash && rm -rf /var/lib/apt/lists
 /etc/inno-agent/          # 配置文件目录（只读）
   └── config.json
 /var/lib/inno-agent/      # 数据主目录（读写）
-  ├── data/               # L1 学习者档案、L2 Wiki、L3 跨对话记忆、sessions、jobs
-  │   ├── learner/        # L1 学习者档案
-  │   ├── l2/             # L2 Wiki 知识库
+  ├── data/               # L3 跨对话记忆、sessions、logs
   │   ├── l3/             # L3 SQLite 跨对话索引
   │   ├── sessions/       # PI session JSONL 文件
-  │   ├── jobs/           # 定时任务持久化
   │   └── log/            # 服务日志（pino 按天轮转）
   └── skills/             # 技能包目录（可读写）
 /srv/inno-workspace/      # 默认工作区目录（读写）
@@ -102,11 +99,11 @@ macOS 上使用系统内置工具，无需额外安装：
 - `sandbox-exec` — macOS App Sandbox 内核级执行（系统内置）
 - `log stream` — 监控沙箱违规事件（系统内置）
 
-### 3.3 L2/L3 检索索引与 Smart Compact
+### 3.3 L3 检索索引与 Smart Compact
 
 | 依赖 | 要求 | 降级行为 |
 |------|------|----------|
-| `node:sqlite`（含 FTS5） | Node.js >= 22.5.0（项目最低要求 >= 22.19.0） | 不可用时 **L2/L3 SQLite 索引自动禁用**，不影响其他功能 |
+| `node:sqlite`（含 FTS5） | Node.js >= 22.5.0（项目最低要求 >= 22.19.0） | 不可用时 **L3 SQLite 索引自动禁用**，不影响其他功能 |
 | Smart Compact 运行时 | Node.js >= 22.19.0 | 低于 22.19 时自动回退为 Pi 原生 compaction |
 
 ### 3.4 文档解析（parse_document 工具）
@@ -117,7 +114,7 @@ macOS 上使用系统内置工具，无需额外安装：
 
 **工作区 Word 预览也使用 LibreOffice：** `.doc` / `.docx` 在后台转换为 PDF，保留纸张比例和分页。转换复用独立的常驻引擎与字体缓存，服务启动后异步预热，不修改原文件。预览按内容版本缓存在数据目录 `office-previews/`，可跨服务重启复用；生成新版本时清理超过 7 天或总量 256MB 的旧预览。最多排队 4 个不同版本，串行转换，每 20 次转换回收引擎。Word 原文件上限 25MB，PDF 上限 64MB，单次转换超时 60 秒。浏览器直接读取 PDF，支持 Range、HEAD 和 ETag，不再先下载完整 Blob。
 
-macOS / Windows 发布流程通过 `scripts/prepare-libreoffice.sh` / `.ps1` 暂存并内置引擎与 Noto 中文字体，终端用户无需另行安装。开发环境可使用同一脚本准备引擎，Linux 部署需安装 LibreOffice。可使用 `INNO_LIBREOFFICE_PATH` 指定 `soffice` 可执行文件，或通过 `INNO_BUNDLED_TOOLS_DIR` 指向分支约定的引擎目录；查找顺序为显式配置、内置引擎、仓库 `vendor/libreoffice/<platform>-<arch>`、系统安装、PATH。缓存包含实际引擎版本与二进制时间戳，升级后自动重新生成 PDF。已确认 LibreOffice 26.8.0 的中文网格行距回归（tdf#171275，26.8.1 修复），预览拒绝该版本并提示升级，避免输出行距翻倍的 PDF。macOS 转换为无界面进程显式配置系统、用户、Microsoft Word 私有字体（安装时）和引擎字体目录；已有的 `FONTCONFIG_FILE` 配置优先保留。
+macOS / Windows 发布流程通过 `scripts/prepare-libreoffice.sh` / `.ps1` 暂存并内置引擎与 Noto 中文字体，终端用户无需另行安装。开发环境可使用同一脚本准备引擎，Linux 部署需安装 LibreOffice。可使用 `INNOAGENT_BASE_LIBREOFFICE_PATH` 指定 `soffice` 可执行文件，或通过 `INNOAGENT_BASE_BUNDLED_TOOLS_DIR` 指向分支约定的引擎目录；查找顺序为显式配置、内置引擎、仓库 `vendor/libreoffice/<platform>-<arch>`、系统安装、PATH。缓存包含实际引擎版本与二进制时间戳，升级后自动重新生成 PDF。已确认 LibreOffice 26.8.0 的中文网格行距回归（tdf#171275，26.8.1 修复），预览拒绝该版本并提示升级，避免输出行距翻倍的 PDF。macOS 转换为无界面进程显式配置系统、用户、Microsoft Word 私有字体（安装时）和引擎字体目录；已有的 `FONTCONFIG_FILE` 配置优先保留。
 
 原文明确指定的字体优先；未指定的简体中文正文以宋体、华文宋体、Noto Serif 为回退顺序，衬线与无衬线字体分别保留。安装包包含 Noto Serif / Sans SC 及许可，不分发 Microsoft 字体。缺少原字体、文档未指定字体、转换器排版差异仍可能影响与 Word 的一致性；安装字体后需重启服务以重新建立字体版本。
 
@@ -242,12 +239,12 @@ ENV PATH=${CONDA_DIR}/bin:${PATH}
 #     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
-    INNO_HOME=/var/lib/inno-agent \
-    INNO_CONFIG_DIR=/etc/inno-agent \
-    INNO_DATA_DIR=/var/lib/inno-agent/data \
-    INNO_SKILLS_DIR=/var/lib/inno-agent/skills \
-    INNO_WORKSPACE_DIR=/srv/inno-workspace \
-    INNO_PORT=3000
+    INNOAGENT_BASE_HOME=/var/lib/inno-agent \
+    INNOAGENT_BASE_CONFIG_DIR=/etc/inno-agent \
+    INNOAGENT_BASE_DATA_DIR=/var/lib/inno-agent/data \
+    INNOAGENT_BASE_SKILLS_DIR=/var/lib/inno-agent/skills \
+    INNOAGENT_BASE_WORKSPACE_DIR=/srv/inno-workspace \
+    INNOAGENT_BASE_PORT=3000
 
 # 创建必要的目录结构
 RUN mkdir -p /etc/inno-agent \

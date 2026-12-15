@@ -4,14 +4,11 @@ import { streamChat, abortChat, steerChat, getChatStatus, getChatQueue, streamSe
 import { getSession } from "../api/sessions.js";
 import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
-import { notebookStore } from "./notebook-store.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
-import type { JobRunStreamEvent } from "../types/jobs.js";
 import { restoredQuestionPrompt } from "../utils/questionnaire.js";
 import { skillMessageFromContent } from "../utils/skill-message-collapse.js";
 import { compactToolPayload, delay, mutatesWiki } from "../utils/chat-tool-stream.js";
 import { ChatFilePreviewCoordinator, type StreamingTarget } from "./chat-file-preview-coordinator.js";
-import { ChatJobStreamAdapter } from "./chat-job-stream-adapter.js";
 
 function valuesStructurallyEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) return true;
@@ -261,37 +258,16 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		intervalMs: STREAM_CHANGE_INTERVAL_MS,
 	});
 
-	private readonly jobStream = new ChatJobStreamAdapter({
-		getCurrentSessionId: () => this.currentSessionContext,
-		createClientRequestId,
-		getPendingQuestion: () => this.pendingQuestion,
-		setPendingQuestion: (q) => { this.pendingQuestion = q; },
-		getPendingPermission: () => this.pendingPermission,
-		setPendingPermission: (p) => { this.pendingPermission = p; },
-		hasAnsweredPermission: (id) => this.answeredPermissionIds.has(id),
-		appendMessage: (msg) => { this.messages = [...this.messages, msg]; },
-		removeTransientMessageByTurnId: (turnId) => {
-			const index = this.messages.findIndex((message) => message.turnId === turnId && message.transient);
-			if (index < 0) return;
-			this.messages = [...this.messages.slice(0, index), ...this.messages.slice(index + 1)];
-		},
-		emitChange: () => this.emit("change", undefined),
-		scheduleStreamChange: () => this.scheduleStreamChange(),
-		flushStreamChange: () => this.flushStreamChange(),
-	});
-
-	get jobStreaming(): boolean { return this.jobStream.streaming; }
-	set jobStreaming(value: boolean) { this.jobStream.streaming = value; }
-	get jobStreamSessionId(): string | null { return this.jobStream.sessionId; }
-	set jobStreamSessionId(value: string | null) { this.jobStream.sessionId = value; }
-	get jobStreamTrace(): ChatTraceStep[] { return this.jobStream.trace; }
-	set jobStreamTrace(value: ChatTraceStep[]) { this.jobStream.trace = value; }
-	get jobStreamText(): string { return this.jobStream.text; }
-	set jobStreamText(value: string) { this.jobStream.text = value; }
-	get jobStreamStartedAt(): string | null { return this.jobStream.startedAt; }
-	set jobStreamStartedAt(value: string | null) { this.jobStream.startedAt = value; }
-	get jobStreamError(): string { return this.jobStream.error; }
-	set jobStreamError(value: string) { this.jobStream.error = value; }
+	// Scheduler job streaming is removed in innoagent-base; keep read-only no-op
+	// fields so chat view components remain cleanly decoupled.
+	readonly jobStreaming = false;
+	readonly jobStreamSessionId: string | null = null;
+	readonly jobStreamTrace: ChatTraceStep[] = [];
+	readonly jobStreamText = "";
+	readonly jobStreamStartedAt: string | null = null;
+	readonly jobStreamError: string | null = null;
+	readonly jobStreamInCurrentSession = false;
+	cancelJobStream(): void {}
 
 	/** True only while the active turn is waiting behind a blocker or queued in chatQueue. */
 	get isCurrentTurnQueued(): boolean {
@@ -545,48 +521,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			}
 			await this.reconnectOwner(owner, err);
 		}
-	}
-
-	/** Start the live trace for a manual job run in the given conversation. */
-	beginJobStream(sessionId: string): void {
-		this.jobStream.begin(sessionId);
-	}
-
-	/** Abort signal of the live job run, consumed by the SSE reader. */
-	get jobStreamSignal(): AbortSignal | null {
-		return this.jobStream.signal;
-	}
-
-	/** Stop button for a live job run: close the SSE stream and tell the
-	 *  server to abort the in-flight prompt. */
-	cancelJobStream(): void {
-		this.jobStream.cancel();
-	}
-
-	/** Whether the live job run belongs to the conversation being viewed. */
-	get jobStreamInCurrentSession(): boolean {
-		return this.jobStream.inCurrentSession;
-	}
-
-	/** Feed one job-run SSE event into the live trace. */
-	applyJobStreamEvent(event: JobRunStreamEvent): void {
-		this.jobStream.applyEvent(event);
-	}
-
-	appendJobUserMessage(sessionId: string, content: string): string | null {
-		return this.jobStream.appendUserMessage(sessionId, content);
-	}
-
-	discardJobStream(): void {
-		this.jobStream.discard();
-	}
-
-	settleJobStreamStopped(jobId: string, stoppedLabel: string): void {
-		this.jobStream.settleStopped(jobId, stoppedLabel);
-	}
-
-	settleJobStream(jobId: string, content: string): void {
-		this.jobStream.settle(jobId, content);
 	}
 
 	/**
@@ -1172,7 +1106,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const shouldRefreshWiki = this.wikiInvalidated;
 		this.wikiInvalidated = false;
 		this.emit("change", undefined);
-		if (shouldRefreshWiki) void notebookStore.loadAll();
 		void sessionsBridge?.refreshUntilTopic?.(owner.sessionId);
 		void this.refreshQueue();
 

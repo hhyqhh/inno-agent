@@ -130,7 +130,7 @@ function constantTimeEquals(a: string, b: string): boolean {
 
 /**
  * Optional Bearer token authentication for non-loopback / containerized
- * deployments (enabled when `INNO_API_TOKEN` is configured). Accepts
+ * deployments (enabled when `INNOAGENT_BASE_API_TOKEN` is configured). Accepts
  * `Authorization: Bearer <token>` or `?token=<token>` (for EventSource/WS).
  */
 export function validateApiToken(

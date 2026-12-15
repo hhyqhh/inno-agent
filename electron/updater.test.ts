@@ -60,7 +60,7 @@ describe("electron/updater", () => {
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
-		delete process.env.INNO_UPDATE_URL;
+		delete process.env.INNOAGENT_BASE_UPDATE_URL;
 		rmSync(userDataDir, { recursive: true, force: true });
 	});
 

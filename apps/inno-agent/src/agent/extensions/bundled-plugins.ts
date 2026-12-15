@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isComputerUseEnabled } from "../../config.js";
 import type { ConfigHolder } from "../config-holder.js";
-import { loadLiteratureReviewExtension } from "../literature-review-extension.js";
 import {
 	permissionBridge as defaultPermissionBridge,
 	type PermissionAskDetails,
@@ -245,11 +244,5 @@ export async function registerBundledPlugins(
 		} catch (err) {
 			logger.warn({ err }, "Failed to load pi-computer-use extension");
 		}
-	}
-
-	try {
-		await loadLiteratureReviewExtension(pi, config, paths);
-	} catch (err) {
-		logger.warn({ err }, "Failed to load pi-literature-review extension");
 	}
 }

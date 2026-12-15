@@ -5,7 +5,7 @@ import type { SlashCommandItem } from "../../api/commands.js";
  * the filtering semantics are unit-testable (mirrors workspace.test.ts style).
  */
 
-export type SlashPaletteAction = "new-chat" | "model" | "profile" | "jobs" | "skills" | "settings";
+export type SlashPaletteAction = "new-chat" | "model" | "skills" | "settings";
 
 export interface SlashPaletteEntry {
 	key: string;

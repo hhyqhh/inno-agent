@@ -3,7 +3,7 @@
 #
 # Produces vendor/libreoffice/win32-x64/LibreOffice/ (an administrative MSI
 # extract containing program/soffice.exe), picked up by electron-builder's
-# win.extraResources and found at runtime via INNO_BUNDLED_TOOLS_DIR.
+# win.extraResources and found at runtime via INNOAGENT_BASE_BUNDLED_TOOLS_DIR.
 #
 # Usage: pwsh scripts/prepare-libreoffice.ps1 [-Version 26.8.3] [-Sha256 <hex>] [-RequireSha256]
 param(

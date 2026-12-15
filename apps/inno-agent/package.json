@@ -1,10 +1,10 @@
 {
-	"name": "inno-agent",
-	"version": "0.8.1",
-	"description": "Personal learning agent built on PI SDK with three-layer memory system",
+	"name": "innoagent-base",
+	"version": "0.1.0",
+	"description": "Extensible AI-for-Education Agent base platform backend built on PI SDK",
 	"type": "module",
 	"bin": {
-		"inno": "dist/cli.js"
+		"innoagent-base": "dist/cli.js"
 	},
 	"main": "./dist/server.js",
 	"scripts": {
@@ -12,8 +12,8 @@
 		"dev": "tsc --watch",
 		"start": "node dist/cli.js",
 		"server": "node dist/server.js",
-		"web:dev": "npm --workspace inno-agent-web run dev",
-		"web:build": "npm --workspace inno-agent-web run build"
+		"web:dev": "npm --workspace innoagent-base-web run dev",
+		"web:build": "npm --workspace innoagent-base-web run build"
 	},
 	"dependencies": {
 		"@earendil-works/pi-ai": "^1.7.0",
@@ -23,16 +23,11 @@
 		"@injaneity/pi-computer-use": "^0.5.1",
 		"@juicesharp/rpiv-ask-user-question": "^2.16.0",
 		"@juicesharp/rpiv-todo": "^2.16.0",
-		"@larksuiteoapi/node-sdk": "^1.77.0",
 		"@llamaindex/liteparse": "^2.21.5",
 		"@tavily/core": "^1.1.0",
 		"@types/ws": "^8.18.2",
-		"cron-parser": "^5.10.7",
-		"graphology": "^0.26.0",
-		"graphology-communities-louvain": "^2.0.2",
 		"jiti": "^2.7.0",
 		"node-pty": "^1.0.0",
-		"pi-literature-review": "0.5.0",
 		"pi-mcp-adapter": "^7.0.1",
 		"pi-sandbox": "0.9.0",
 		"pi-smart-compact": "^10.9.0",

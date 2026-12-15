@@ -80,8 +80,8 @@ export function createServerProcessManager({
   let serverReady = false;
   // Per-launch loopback API token: protects the local HTTP/WS server against
   // cross-process / malicious-tab loopback requests on the same host.
-  const apiToken = typeof envTarget.INNO_API_TOKEN === "string" && envTarget.INNO_API_TOKEN.trim().length > 0
-    ? envTarget.INNO_API_TOKEN.trim()
+  const apiToken = typeof envTarget.INNOAGENT_BASE_API_TOKEN === "string" && envTarget.INNOAGENT_BASE_API_TOKEN.trim().length > 0
+    ? envTarget.INNOAGENT_BASE_API_TOKEN.trim()
     : randomBytes(32).toString("hex");
   let poll = null;
   let pollInFlight = false;
@@ -174,29 +174,29 @@ export function createServerProcessManager({
     // Build an isolated child env instead of mutating caller's envTarget in place.
     const childEnv = {
       ...envTarget,
-      INNO_HOME: innoHome,
-      INNO_CONFIG_DIR: configDir,
-      INNO_CONFIG_FILE: configPath,
-      INNO_DATA_DIR: join(innoHome, "data"),
-      INNO_SKILLS_DIR: join(innoHome, "skills"),
-      INNO_WORKSPACE_DIR: workspaceDir,
-      INNO_PORT: String(serverPort),
-      INNO_API_TOKEN: apiToken,
+      INNOAGENT_BASE_HOME: innoHome,
+      INNOAGENT_BASE_CONFIG_DIR: configDir,
+      INNOAGENT_BASE_CONFIG_FILE: configPath,
+      INNOAGENT_BASE_DATA_DIR: join(innoHome, "data"),
+      INNOAGENT_BASE_SKILLS_DIR: join(innoHome, "skills"),
+      INNOAGENT_BASE_WORKSPACE_DIR: workspaceDir,
+      INNOAGENT_BASE_PORT: String(serverPort),
+      INNOAGENT_BASE_API_TOKEN: apiToken,
       ELECTRON_RUN_AS_NODE: "1",
-      INNO_DESKTOP: "1",
-      INNO_EAGER_BOOT: "1",
+      INNOAGENT_BASE_DESKTOP: "1",
+      INNOAGENT_BASE_EAGER_BOOT: "1",
       // Enable multi-process worker-pool concurrency by default on desktop
       // while keeping conservative memory bounds (overridable via env).
-      INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
-      ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
-      INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
-      ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
+      INNOAGENT_BASE_EXECUTION_MODE: envTarget.INNOAGENT_BASE_EXECUTION_MODE ?? "worker-pool",
+      ...(envTarget.INNOAGENT_BASE_MAX_WORKERS ? { INNOAGENT_BASE_MAX_WORKERS: envTarget.INNOAGENT_BASE_MAX_WORKERS } : {}),
+      INNOAGENT_BASE_WARM_WORKERS: envTarget.INNOAGENT_BASE_WARM_WORKERS ?? "1",
+      ...(app.isPackaged ? { INNOAGENT_BASE_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
     };
 
     const proc = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
-      // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
+      // INNOAGENT_BASE_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
       // capabilities like computer-use (see plugins.computerUse in config.ts).
-      // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and
+      // INNOAGENT_BASE_EAGER_BOOT ensures tray/background launches start cron jobs and
       // Feishu/WeChat channels immediately without waiting for the first UI request.
       env: childEnv,
       // On POSIX, spawn in its own process group so force-kill can reap the

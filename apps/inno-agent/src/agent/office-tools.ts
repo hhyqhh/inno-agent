@@ -120,7 +120,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 				return textResult(
 					"未找到 LibreOffice 引擎。桌面安装包已内置；当前环境请安装 LibreOffice" +
 					"（macOS: brew install --cask libreoffice，Ubuntu: apt-get install libreoffice）" +
-					"或设置 INNO_LIBREOFFICE_PATH 指向 soffice。",
+					"或设置 INNOAGENT_BASE_LIBREOFFICE_PATH 指向 soffice。",
 					{ available: false },
 				);
 			}

@@ -21,13 +21,13 @@ describe("electron/logger", () => {
 
 	it("redacts secrets and OS home paths in desktop logs and error output", () => {
 		const out = redactDesktopText(
-			"Bearer tok_secret_12345 at /Users/bob/.inno-agent/config.json?key=abc123456",
+			"Bearer tok_secret_12345 at /Users/bob/.innoagent-base/config.json?key=abc123456",
 			"/Users/bob",
 		);
 		expect(out).not.toContain("tok_secret_12345");
 		expect(out).not.toContain("/Users/bob");
 		expect(out).not.toContain("abc123456");
-		expect(out).toContain("~/.inno-agent/config.json?key=[REDACTED]");
+		expect(out).toContain("~/.innoagent-base/config.json?key=[REDACTED]");
 	});
 
 	it("writes lazily, rotates on maxBytesPerFile, and sweeps expired/over-quota electron logs", async () => {

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * and response bodies must NOT be written to the log file — only metadata.
  * LOG_LLM_BODY=1 opts back into (truncated) body logging.
  *
- * The logger resolves its log directory lazily from INNO_DATA_DIR on each
+ * The logger resolves its log directory lazily from INNOAGENT_BASE_DATA_DIR on each
  * write, so pointing that env var at a tmp dir captures this file's output.
  * installFetchLogger wraps globalThis.fetch for the whole test process, so
  * every fetch below goes through the wrapper.
@@ -44,7 +44,7 @@ async function waitForLog(predicate: (log: string) => boolean): Promise<string> 
 
 beforeAll(async () => {
 	dataDir = mkdtempSync(join(tmpdir(), "inno-fetchlog-"));
-	process.env.INNO_DATA_DIR = dataDir;
+	process.env.INNOAGENT_BASE_DATA_DIR = dataDir;
 	delete process.env.LOG_LLM_BODY;
 
 	server = createServer((req, res) => {

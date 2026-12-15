@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../config.js";
-import { closeL2Memory } from "../memory/l2/l2-memory.js";
 import { closeL3Memory } from "../memory/l3/l3-memory.js";
 import { resolveRuntimePaths } from "../runtime.js";
 import {
@@ -20,7 +19,6 @@ const tempDirs: string[] = [];
 afterEach(() => {
 	vi.unstubAllEnvs();
 	for (const dir of tempDirs.splice(0)) {
-		closeL2Memory(join(dir, "inno", "data", "l2"));
 		closeL3Memory(join(dir, "inno", "data", "l3"));
 		rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
@@ -50,24 +48,6 @@ describe("expandInnoSlashCommand", () => {
 		expect(expanded).not.toBeNull();
 	});
 
-	it("expands /remember with a fact into an L1 write instruction", () => {
-		const expanded = expandInnoSlashCommand("/remember 我更喜欢用例子学概念");
-		expect(expanded).toContain("学习者画像");
-		expect(expanded).toContain("我更喜欢用例子学概念");
-	});
-
-	it("expands /wiki with a query into an l2_query instruction", () => {
-		const expanded = expandInnoSlashCommand("/wiki 贝叶斯定理的笔记在哪？");
-		expect(expanded).toContain("l2_query");
-		expect(expanded).toContain("贝叶斯定理的笔记在哪？");
-	});
-
-	it("expands a bare /wiki into an index overview request", () => {
-		const expanded = expandInnoSlashCommand("/wiki");
-		expect(expanded).toContain("l2_query");
-		expect(expanded).toContain("索引");
-	});
-
 	it("expands /skill-create into the guided generation workflow with user input", () => {
 		const expanded = expandInnoSlashCommand("/skill-create hybrid 把我的论文精读流程沉淀下来");
 		expect(expanded).toContain("skill_trace_extract");
@@ -83,13 +63,13 @@ describe("expandInnoSlashCommand", () => {
 	});
 
 	it("registers exactly the expandable commands", () => {
-		expect([...INNO_SLASH_COMMAND_NAMES].sort()).toEqual(["recall", "remember", "skill-create", "wiki"]);
+		expect([...INNO_SLASH_COMMAND_NAMES].sort()).toEqual(["recall", "skill-create"]);
 	});
 
 	it("treats manual compaction as an action rather than prompt expansion", () => {
 		expect(expandInnoSlashCommand("/compact-now")).toBeNull();
 		expect(INNO_WEB_SAFE_COMMAND_NAMES.has("compact-now")).toBe(true);
-		expect([...INNO_WEB_SAFE_COMMAND_NAMES].sort()).toEqual(["compact-now", "recall", "remember", "skill-create", "wiki"]);
+		expect([...INNO_WEB_SAFE_COMMAND_NAMES].sort()).toEqual(["compact-now", "recall", "skill-create"]);
 	});
 
 	it("recognizes only the bare compact-now command", () => {
@@ -107,7 +87,7 @@ describe("compact-now extension command", () => {
 			defaultProvider: "test",
 			defaultModel: "test-model",
 			providers: {},
-			memory: { l1Enabled: false, l2Enabled: false, l3Enabled: false },
+			memory: { l3Enabled: false },
 			plugins: {
 				smartCompact: { enabled: smartCompactEnabled },
 				webAccess: { enabled: false },

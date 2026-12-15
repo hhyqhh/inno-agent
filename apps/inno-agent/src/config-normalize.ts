@@ -1,4 +1,3 @@
-import { DEFAULT_SCHEDULER_TIMEZONE } from "./shared/scheduler-defaults.js";
 import { parseThinkingLevel } from "./shared/thinking-settings.js";
 import {
 	DEFAULT_CONTENT_HUB,
@@ -14,7 +13,6 @@ import {
 	type InnoModelRoutingConfig,
 	type InnoProviderConfig,
 	type InnoRecentWorkspaceFile,
-	type InnoSchedulerConfig,
 	type InnoSidebarState,
 	type InnoSmartInputConfig,
 	type InnoSmartInputRule,
@@ -89,10 +87,8 @@ export function normalizeProviderConfig(provider: Partial<InnoProviderConfig>): 
 }
 
 export function normalizeMemoryConfig(memory: Partial<InnoMemoryConfig> | undefined): InnoMemoryConfig {
-	// All three memory layers default to ON; only an explicit `false` disables one.
+	// L3 cross-conversation recall defaults to ON; only an explicit `false` disables it.
 	return {
-		l1Enabled: memory?.l1Enabled !== false,
-		l2Enabled: memory?.l2Enabled !== false,
 		l3Enabled: memory?.l3Enabled !== false,
 	};
 }
@@ -192,13 +188,6 @@ export function normalizeMcpConfig(mcp: Partial<InnoMcpConfig> | undefined): Inn
 	return {
 		enabled: mcp?.enabled === true,
 	};
-}
-
-export function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig> | undefined): InnoSchedulerConfig {
-	const timezone = typeof scheduler?.timezone === "string" && scheduler.timezone.trim()
-		? scheduler.timezone.trim()
-		: DEFAULT_SCHEDULER_TIMEZONE;
-	return { timezone };
 }
 
 export function normalizeMaxConcurrentSessions(raw: unknown): MaxConcurrentSessions {
@@ -307,8 +296,7 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 /**
  * Normalize the Content Hub config, filling missing fields from the built-in
  * public-hub defaults. `legacyGithubToken` lets us migrate the older
- * `config.github.token` (which only fed the skill library) into the hub token
- * so existing users keep their rate-limit credential with zero changes.
+ * `config.github.token` into the hub token seamlessly.
  */
 export function normalizeContentHubConfig(
 	hub: Partial<InnoContentHubConfig> | undefined,
@@ -324,7 +312,6 @@ export function normalizeContentHubConfig(
 		skillsPath: trimmed(hub?.skillsPath, DEFAULT_CONTENT_HUB.skillsPath),
 		presetsPath: trimmed(hub?.presetsPath, DEFAULT_CONTENT_HUB.presetsPath),
 		baseUrl: hub?.baseUrl?.trim() ?? "",
-		// Prefer an explicit hub token; otherwise inherit the legacy github token.
 		token: (hub?.token?.trim() || legacyGithubToken?.trim()) ?? "",
 	};
 }
@@ -389,9 +376,6 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		providers,
 		modelRouting: normalizeModelRoutingConfig(config.modelRouting),
 		server: config.server,
-		feishu: config.feishu,
-		channels: config.channels,
-		bridge: config.bridge,
 		github: config.github,
 		contentHub: normalizeContentHubConfig(config.contentHub, config.github?.token),
 		subagents: config.subagents,
@@ -400,10 +384,8 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		mcp: normalizeMcpConfig(config.mcp),
 		ui: normalizeUiConfig(config.ui),
 		maxConcurrentSessions: normalizeMaxConcurrentSessions(config.maxConcurrentSessions),
-		scheduler: normalizeSchedulerConfig(config.scheduler),
 		ocrApi: config.ocrApi,
 		tavily: config.tavily,
-		literatureReview: config.literatureReview,
 		plugins: config.plugins,
 	} as InnoConfig;
 }

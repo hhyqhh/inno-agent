@@ -64,25 +64,27 @@ describe("pageFromSearch", () => {
 	});
 
 	it("reads the ?page= param for valid pages", () => {
-		expect(pageFromSearch("?page=notebook")).toBe("notebook");
 		expect(pageFromSearch("?page=skills")).toBe("skills");
-		expect(pageFromSearch("?page=learner")).toBe("learner");
-		expect(pageFromSearch("?page=jobs")).toBe("jobs");
+		expect(pageFromSearch("?page=plugins")).toBe("plugins");
 		expect(pageFromSearch("?page=chat")).toBe("chat");
 	});
 
-	it("rejects unknown ?page= values", () => {
+	it("rejects unknown or removed ?page= values", () => {
 		expect(pageFromSearch("?page=dashboard")).toBe("chat");
 		expect(pageFromSearch("?page=preview")).toBe("chat");
+		expect(pageFromSearch("?page=notebook")).toBe("chat");
+		expect(pageFromSearch("?page=learner")).toBe("chat");
+		expect(pageFromSearch("?page=jobs")).toBe("chat");
 	});
 
 	it("maps legacy ?tab= deep links to pages", () => {
-		expect(pageFromSearch("?tab=notebook")).toBe("notebook");
-		expect(pageFromSearch("?tab=wiki")).toBe("notebook");
-		expect(pageFromSearch("?tab=graph")).toBe("notebook");
 		expect(pageFromSearch("?tab=skills")).toBe("skills");
-		expect(pageFromSearch("?tab=profile")).toBe("learner");
-		expect(pageFromSearch("?tab=jobs")).toBe("jobs");
+		expect(pageFromSearch("?tab=plugins")).toBe("plugins");
+		expect(pageFromSearch("?tab=notebook")).toBe("chat");
+		expect(pageFromSearch("?tab=wiki")).toBe("chat");
+		expect(pageFromSearch("?tab=graph")).toBe("chat");
+		expect(pageFromSearch("?tab=profile")).toBe("chat");
+		expect(pageFromSearch("?tab=jobs")).toBe("chat");
 	});
 
 	it("keeps panel-only tabs on the chat page", () => {
@@ -104,7 +106,7 @@ describe("sidebar navigation state", () => {
 		try {
 			appStore.setSidebarWidth(360);
 			expect(setItem).toHaveBeenLastCalledWith("inno.sidebarWidth", "360");
-			appStore.setPage("notebook", "none");
+			appStore.setPage("plugins", "none");
 			appStore.setSidebarCollapsed(true);
 			appStore.setPage("chat", "none");
 			appStore.setSidebarCollapsed(false);
@@ -125,7 +127,7 @@ describe("sidebar navigation state", () => {
 		const previousCollapsed = appStore.sidebarCollapsed;
 		try {
 			appStore.sidebarCollapsed = true;
-			appStore.setPage("notebook", "none");
+			appStore.setPage("plugins", "none");
 			expect(appStore.sidebarCollapsed).toBe(true);
 			appStore.sidebarCollapsed = false;
 			appStore.setPage("chat", "none");

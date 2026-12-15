@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { readdir, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
 import { getAgentExecutor } from "../../agent/executor.js";
 import {
@@ -13,24 +13,8 @@ import {
 	switchSessionFile,
 } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
-import type { RemoteContentSource } from "../../content-source/index.js";
 import { logger } from "../../logger.js";
-import {
-	PRESET_UNAVAILABLE_CODE,
-	PresetUnavailableError,
-	ensurePresetAvailable,
-	instantiatePreset,
-} from "../../presets/preset-store.js";
 import type { RuntimePaths } from "../../runtime.js";
-import {
-	buildPathRewrites,
-	deriveCaseId,
-	exportShowcaseCase,
-	isValidShowcaseCaseId,
-	readSessionCwd,
-	upsertShowcaseIndex,
-	type CaseSpec,
-} from "../../showcase/case-exporter.js";
 import { readJsonAsync, scheduleJsonUpdate } from "../../storage/file-store.js";
 import { getOpenStateDb, getOrOpenStateDbSync, openStateDb } from "../../storage/state-db.js";
 import {
@@ -73,8 +57,6 @@ export interface SessionsRouteContext {
 	workspaceRegistry: WorkspaceRegistry;
 	dataDir: string;
 	paths: RuntimePaths;
-	getContentSource: () => RemoteContentSource;
-	getCachedPresetAvailability?: (presetId: string) => boolean | null;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
 	parseSessionFileAsync?: (filePath: string) => Promise<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>;
 	parseSessionSummaryAsync?: (filePath: string) => Promise<CachedSessionSummary | null>;
@@ -360,9 +342,6 @@ export async function handleSessionsRoutes(
 	const {
 		workspaceRegistry,
 		dataDir,
-		paths,
-		getContentSource,
-		getCachedPresetAvailability,
 		parseSessionFile,
 		parseSessionFileAsync: parseSessionFileAsyncOverride,
 		parseSessionSummaryAsync,
@@ -525,65 +504,6 @@ export async function handleSessionsRoutes(
 			"Cache-Control": "no-store",
 		});
 		res.end(md);
-		return true;
-	}
-
-	// One-click showcase export: bundle the session (messages + workspace
-	// files + wiki/profile keyframes) as a replayable case under
-	// <dataDir>/showcase-exports/cases. View it with `npm run showcase:view`.
-	const showcaseExportMatch = matchRoute("POST", method, url, "/api/sessions/:id/showcase-export");
-	if (showcaseExportMatch) {
-		const sessionsDir = join(dataDir, "sessions");
-		const sessionPath = sessionFileFromId(sessionsDir, decodeURIComponent(showcaseExportMatch.id));
-		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
-			json(res, 404, { error: "Session not found" });
-			return true;
-		}
-		const body = await readBody(req).catch((err: unknown) => {
-			// An oversized body must still surface as 413 — only a missing or
-			// malformed payload is treated as {}.
-			if (err instanceof HttpError && err.statusCode === 413) throw err;
-			return {};
-		}) as Record<string, unknown>;
-		const sessionFile = basename(sessionPath);
-		const sessionInfo = readSessionCwd(sessionPath);
-		const parsed = await resolveParsedSession(sessionPath);
-		const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-		const requestedId = str(body.id) || deriveCaseId(sessionFile);
-		if (!isValidShowcaseCaseId(requestedId)) {
-			json(res, 400, { error: "Invalid showcase case id: use only letters, digits, '.', '_', or '-'" });
-			return true;
-		}
-		const spec: CaseSpec = {
-			id: requestedId,
-			sessionFile,
-			// Falls back to the session's custom/generated name, then to the
-			// first user message (inside exportShowcaseCase).
-			title: str(body.title) || parsed?.summary.name?.trim() || "",
-			titleEn: str(body.titleEn),
-			description: str(body.description),
-			tags: Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === "string") : [],
-			maxUserTurns: typeof body.maxUserTurns === "number" && body.maxUserTurns > 0 ? body.maxUserTurns : undefined,
-			workspaceName: str(body.workspaceName) || undefined,
-			excludePaths: Array.isArray(body.excludePaths)
-				? body.excludePaths.filter((p): p is string => typeof p === "string")
-				: undefined,
-		};
-		const rewrites = buildPathRewrites({
-			workspaceContainers: sessionInfo ? [dirname(sessionInfo.cwd)] : [],
-		});
-		const outDir = join(dataDir, "showcase-exports", "cases");
-		try {
-			const entry = exportShowcaseCase(spec, { sessionsDir, dataDir, outDir }, rewrites);
-			if (!entry) {
-				json(res, 422, { error: "Unable to export session" });
-				return true;
-			}
-			upsertShowcaseIndex(outDir, [entry]);
-			json(res, 200, { ok: true, caseId: entry.id, title: entry.title, casesDir: outDir });
-		} catch (err) {
-			json(res, 500, { error: err instanceof Error ? err.message : String(err) });
-		}
 		return true;
 	}
 
@@ -767,71 +687,20 @@ export async function handleSessionsRoutes(
 			return {};
 		}) as Record<string, unknown>;
 		const explicitWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
-		const presetId = typeof body.presetId === "string" ? body.presetId.trim() : "";
 		const newWorkspaceSpec = body.newWorkspace && typeof body.newWorkspace === "object"
 			? body.newWorkspace as { name?: unknown; isTemp?: unknown }
 			: null;
-		const existingPresetWorkspace = presetId
-			? workspaceRegistry.getWorkspace(`preset-${presetId}`)
-			: null;
-
-		// Validate stale preset cards before creating a session. A preset that has
-		// already been loaded keeps working through its stable workspace even if
-		// the remote catalog later removes it. New cards still require a current
-		// catalog entry; if the hub is temporarily unreachable,
-		// ensurePresetAvailable can still use an existing cache.
-		if (presetId && !existingPresetWorkspace) {
-			try {
-				await ensurePresetAvailable(
-					paths,
-					getContentSource(),
-					presetId,
-					getCachedPresetAvailability?.(presetId) ?? null,
-				);
-			} catch (err) {
-				if (err instanceof PresetUnavailableError) {
-					json(res, 404, {
-						code: PRESET_UNAVAILABLE_CODE,
-						presetId,
-					});
-				} else if (err instanceof Error && err.message.startsWith("Invalid preset id:")) {
-					json(res, 400, { error: err.message, code: "INVALID_PRESET_ID", presetId });
-				} else {
-					logger.warn({ err, presetId }, "failed to prepare preset for session");
-					json(res, 503, {
-						error: "预设暂时不可用，请稍后重试",
-						code: "PRESET_TEMPORARILY_UNAVAILABLE",
-						presetId,
-					});
-				}
-				return true;
-			}
-		}
 
 		// Create the empty session file directly without entering the shared
 		// prompt queue or aborting any other session's active/question turn.
 		// The runtime will switch to this session and apply its bound workspace
 		// cwd atomically when the user sends the first prompt.
 		const id = await createEmptySessionFile({ sessionDir: join(dataDir, "sessions") });
-		// This endpoint is exclusively the Web UI's session-creation path.
-		// Record the origin immediately so Simple Mode includes the new empty
-		// session before the first assistant response has finished streaming.
 		recordCurrentSessionChannel("web", id, { setOriginIfEmpty: true });
 
-		// Determine target workspace. The UI chooser always sends an explicit
-		// choice (new/existing); temp is only a safety fallback. A presetId
-		// takes precedence: it instantiates a bundled preset into a fresh
-		// workspace (copying its agent.md + .skills) and binds the session to it.
 		let workspaceId: string = TEMP_WORKSPACE_ID;
 		try {
-			if (presetId) {
-				if (existingPresetWorkspace) {
-					workspaceId = existingPresetWorkspace.id;
-				} else {
-					const created = instantiatePreset(paths, workspaceRegistry, presetId);
-					workspaceId = created.id;
-				}
-			} else if (newWorkspaceSpec) {
+			if (newWorkspaceSpec) {
 				const created = workspaceRegistry.createWorkspace({
 					name: typeof newWorkspaceSpec.name === "string" ? newWorkspaceSpec.name : undefined,
 					isTemp: Boolean(newWorkspaceSpec.isTemp),

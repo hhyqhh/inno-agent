@@ -59,36 +59,17 @@ describe("backend module dependency boundaries", () => {
 		)).toEqual([]);
 	});
 
-	it("forbids domain modules (memory, agent, channels, scheduler) from importing server/", () => {
+	it("forbids domain modules (memory, agent) from importing server/", () => {
 		expect(violationsFor(
-			(rel) => /^(memory|agent|channels|scheduler)\//.test(rel),
+			(rel) => /^(memory|agent)\//.test(rel),
 			(target) => target.startsWith("server/") || target === "server.ts",
 		)).toEqual([]);
 	});
 
-	it("forbids reverse edges config -> scheduler and runtime -> office", () => {
-		expect(violationsFor(
-			(rel) => rel === "config.ts",
-			(target) => target.startsWith("scheduler/"),
-		)).toEqual([]);
+	it("forbids reverse edge runtime -> office", () => {
 		expect(violationsFor(
 			(rel) => rel === "runtime.ts",
 			(target) => target.startsWith("office/"),
-		)).toEqual([]);
-	});
-
-	it("keeps agent/scheduler, checkins/scheduler, and presets/content-source acyclic", () => {
-		expect(violationsFor(
-			(rel) => rel.startsWith("agent/"),
-			(target) => target.startsWith("scheduler/"),
-		)).toEqual([]);
-		expect(violationsFor(
-			(rel) => rel.startsWith("scheduler/"),
-			(target) => target.startsWith("checkins/"),
-		)).toEqual([]);
-		expect(violationsFor(
-			(rel) => rel.startsWith("content-source/"),
-			(target) => target.startsWith("presets/"),
 		)).toEqual([]);
 	});
 });

@@ -35,8 +35,7 @@ export interface DiagnosticsBundle {
 		defaultProvider?: string;
 		defaultModel?: string;
 		providers: Array<{ id: string; api?: string; modelCount: number }>;
-		memory?: { l1Enabled?: boolean; l2Enabled?: boolean; l3Enabled?: boolean };
-		channels: Record<string, { enabled: boolean }>;
+		memory?: { l3Enabled?: boolean };
 	};
 	runtimeSnapshot: DiagnosticsSnapshot;
 	clientLogs: DiagnosticClientLogEntry[];
@@ -99,25 +98,15 @@ function summarizeConfig(config?: Partial<InnoConfig> | null): DiagnosticsBundle
 		api: typeof provider?.api === "string" ? provider.api : undefined,
 		modelCount: Array.isArray(provider?.models) ? provider.models.length : 0,
 	}));
-	const channelsObj = config?.channels && typeof config.channels === "object" ? config.channels : {};
-	const channels: Record<string, { enabled: boolean }> = {};
-	for (const [key, value] of Object.entries(channelsObj)) {
-		if (value && typeof value === "object" && "enabled" in value) {
-			channels[key] = { enabled: Boolean((value as { enabled?: unknown }).enabled) };
-		}
-	}
 	return {
 		defaultProvider: config?.defaultProvider,
 		defaultModel: config?.defaultModel,
 		providers,
 		memory: config?.memory
 			? {
-				l1Enabled: config.memory.l1Enabled,
-				l2Enabled: config.memory.l2Enabled,
 				l3Enabled: config.memory.l3Enabled,
 			}
 			: undefined,
-		channels,
 	};
 }
 
@@ -219,7 +208,7 @@ export async function buildDiagnosticsBundle(options: BuildDiagnosticsBundleOpti
 			platform: process.platform,
 			arch: process.arch,
 			nodeVersion: process.version,
-			desktop: process.env.INNO_DESKTOP === "1",
+			desktop: process.env.INNOAGENT_BASE_DESKTOP === "1",
 		},
 		configSummary: summarizeConfig(options.config),
 		runtimeSnapshot: options.diagnostics,

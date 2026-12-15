@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizePiEvent, piEventToChannelStreamEvent } from "./turn-events.js";
+import { normalizePiEvent } from "./turn-events.js";
 import { InProcessAgentExecutor, resolveExecutionMode } from "./executor.js";
 
 describe("turn-events", () => {
@@ -20,31 +20,12 @@ describe("turn-events", () => {
 			}),
 		).toEqual({ type: "tool_start", toolCallId: "c1", toolName: "read", args: { path: "a.md" } });
 	});
-
-	it("projects PI events to IM channel stream events", () => {
-		expect(
-			piEventToChannelStreamEvent({
-				type: "message_update",
-				assistantMessageEvent: { type: "text_delta", delta: "hello" },
-			}),
-		).toEqual({ type: "text_delta", delta: "hello" });
-
-		expect(
-			piEventToChannelStreamEvent({
-				type: "tool_execution_end",
-				toolCallId: "c1",
-				toolName: "read",
-				isError: false,
-				result: "ok",
-			}),
-		).toEqual({ type: "tool_end", toolCallId: "c1", toolName: "read", isError: false, summary: "ok" });
-	});
 });
 
 describe("AgentExecutor", () => {
-	it("defaults to in-process mode and honors INNO_EXECUTION_MODE=worker-pool", () => {
+	it("defaults to in-process mode and honors INNOAGENT_BASE_EXECUTION_MODE=worker-pool", () => {
 		expect(resolveExecutionMode({})).toBe("in-process");
-		expect(resolveExecutionMode({ INNO_EXECUTION_MODE: "worker-pool" })).toBe("worker-pool");
+		expect(resolveExecutionMode({ INNOAGENT_BASE_EXECUTION_MODE: "worker-pool" })).toBe("worker-pool");
 	});
 
 	it("blocks execution on quiesced sessions until resumed", async () => {

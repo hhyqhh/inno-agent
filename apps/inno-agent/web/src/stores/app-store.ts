@@ -8,31 +8,24 @@ import { syncNavigationHistory } from "./navigation-history.js";
  * The type remains so legacy call sites keep compiling until Phase 11.
  */
 export type RightPanelTab = "preview";
-/** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
-export type AppPage = "chat" | "notebook" | "skills" | "plugins" | "learner" | "jobs";
+/** Top-level main-area pages: chat plus the workbench feature pages. */
+export type AppPage = "chat" | "skills" | "plugins";
 export type { WorkspaceMode };
-export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "channels" | "mcp" | "about";
+export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "mcp" | "about";
 
 interface AppStoreEvents {
 	change: void;
 }
 
-const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "plugins", "learner", "jobs"];
+const VALID_PAGES: AppPage[] = ["chat", "skills", "plugins"];
 let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * Legacy `?tab=` deep links that now resolve to full pages instead of right
- * panel tabs (page-based IA). `preview` stays a panel tab, `settings` opens
- * the settings overlay — both handled separately.
+ * Legacy `?tab=` deep links that resolve to full pages instead of right panel tabs.
  */
 const TAB_TO_PAGE: Record<string, AppPage> = {
-	notebook: "notebook",
-	wiki: "notebook",
-	graph: "notebook",
 	skills: "skills",
 	plugins: "plugins",
-	profile: "learner",
-	jobs: "jobs",
 };
 
 /** Pure URL parsing for the initial page — exported for tests. */

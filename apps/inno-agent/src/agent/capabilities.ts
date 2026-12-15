@@ -1,8 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ConfigHolder } from "./config-holder.js";
 import type { RuntimePaths } from "../runtime.js";
-import type { ChannelRegistry } from "../channels/channel.js";
-import type { ChannelName } from "../channels/types.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
 /**
@@ -12,10 +10,8 @@ import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 export interface AgentCapabilityContext {
 	configHolder: ConfigHolder;
 	paths: RuntimePaths;
-	channelRegistry?: ChannelRegistry;
 	workspaceRegistry?: WorkspaceRegistry;
 	getCurrentSessionId?: () => string;
-	recordChannelInteraction?: (channel: ChannelName) => void;
 	onSkillsChanged?: () => void;
 	getActiveWorkspaceDir: () => string;
 	getAllowedReadDirs?: () => Promise<string[]> | string[];

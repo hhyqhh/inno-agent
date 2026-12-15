@@ -21,30 +21,30 @@ it("allows startup when the environment preparation hook rejects", async () => {
 	await expect(applyRuntimeEnvironment(resolveRuntimePaths(), { prepareEnvironment })).resolves.toBeUndefined();
 });
 
-it("resolves eager boot from CLI flags and INNO_EAGER_BOOT env with CLI precedence", () => {
+it("resolves eager boot from CLI flags and INNOAGENT_BASE_EAGER_BOOT env with CLI precedence", () => {
 	expect(isEagerBootEnabled({}, {})).toBe(false);
-	expect(isEagerBootEnabled({}, { INNO_EAGER_BOOT: "1" })).toBe(true);
-	expect(isEagerBootEnabled({}, { INNO_EAGER_BOOT: "true" })).toBe(true);
-	expect(isEagerBootEnabled({}, { INNO_EAGER_BOOT: "0" })).toBe(false);
+	expect(isEagerBootEnabled({}, { INNOAGENT_BASE_EAGER_BOOT: "1" })).toBe(true);
+	expect(isEagerBootEnabled({}, { INNOAGENT_BASE_EAGER_BOOT: "true" })).toBe(true);
+	expect(isEagerBootEnabled({}, { INNOAGENT_BASE_EAGER_BOOT: "0" })).toBe(false);
 
 	const eagerParsed = parseRuntimeArgs(["--eager", "--port", "3100"]);
 	expect(eagerParsed.options.eager).toBe(true);
 	expect(eagerParsed.options.port).toBe(3100);
-	expect(isEagerBootEnabled(eagerParsed.options, { INNO_EAGER_BOOT: "0" })).toBe(true);
+	expect(isEagerBootEnabled(eagerParsed.options, { INNOAGENT_BASE_EAGER_BOOT: "0" })).toBe(true);
 
 	const noEagerParsed = parseRuntimeArgs(["--no-eager"]);
 	expect(noEagerParsed.options.eager).toBe(false);
-	expect(isEagerBootEnabled(noEagerParsed.options, { INNO_EAGER_BOOT: "1" })).toBe(false);
+	expect(isEagerBootEnabled(noEagerParsed.options, { INNOAGENT_BASE_EAGER_BOOT: "1" })).toBe(false);
 });
 
-it("parses --host and resolves server host with CLI > INNO_HOST > config > loopback precedence", () => {
+it("parses --host and resolves server host with CLI > INNOAGENT_BASE_HOST > config > loopback precedence", () => {
 	expect(resolveServerHost({}, undefined, {})).toBe(DEFAULT_SERVER_HOST);
 	expect(resolveServerHost({}, "0.0.0.0", {})).toBe("0.0.0.0");
-	expect(resolveServerHost({}, "0.0.0.0", { INNO_HOST: "::1" })).toBe("::1");
+	expect(resolveServerHost({}, "0.0.0.0", { INNOAGENT_BASE_HOST: "::1" })).toBe("::1");
 
 	const parsed = parseRuntimeArgs(["--host", "127.0.0.1"]);
 	expect(parsed.options.host).toBe("127.0.0.1");
-	expect(resolveServerHost(parsed.options, "0.0.0.0", { INNO_HOST: "0.0.0.0" })).toBe("127.0.0.1");
+	expect(resolveServerHost(parsed.options, "0.0.0.0", { INNOAGENT_BASE_HOST: "0.0.0.0" })).toBe("127.0.0.1");
 
 	const inlineParsed = parseRuntimeArgs(["--host=::1"]);
 	expect(inlineParsed.options.host).toBe("::1");

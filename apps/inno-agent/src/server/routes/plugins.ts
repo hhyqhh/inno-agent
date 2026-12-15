@@ -225,7 +225,7 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			},
 			config: {
 				computerUseExplicit: config.plugins?.computerUse?.enabled ?? null,
-				isDesktop: process.env.INNO_DESKTOP === "1",
+				isDesktop: process.env.INNOAGENT_BASE_DESKTOP === "1",
 			},
 		},
 		{

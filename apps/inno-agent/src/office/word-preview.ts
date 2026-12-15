@@ -39,8 +39,8 @@ export class WordPreviewService {
 		// Font installations/configuration change PDF output even if source bytes do not.
 		this.fontVersion = (async () => {
 			const paths = ["/Applications/Microsoft Word.app/Contents/Resources/DFonts", "/Library/Fonts", "/System/Library/Fonts",
-				await officePath(homedir(), "Library/Fonts"), process.env.FONTCONFIG_FILE, process.env.INNO_LIBREOFFICE_PATH,
-				process.env.INNO_BUNDLED_TOOLS_DIR].filter((path): path is string => !!path);
+				await officePath(homedir(), "Library/Fonts"), process.env.FONTCONFIG_FILE, process.env.INNOAGENT_BASE_LIBREOFFICE_PATH,
+				process.env.INNOAGENT_BASE_BUNDLED_TOOLS_DIR].filter((path): path is string => !!path);
 			return (await Promise.all(paths.map(async (path) => { const info = await stat(path).catch(() => null); return `${path}:${info?.mtimeMs ?? 0}`; }))).join("|");
 		})();
 	}

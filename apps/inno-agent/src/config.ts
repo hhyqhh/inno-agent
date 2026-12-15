@@ -227,14 +227,14 @@ export function deleteModel(config: InnoConfig, providerId: string, modelId: str
 
 /**
  * Computer-use gate. Desktop GUI control only makes sense on a local install:
- * default-on under the Electron desktop app (INNO_DESKTOP=1, set by
+ * default-on under the Electron desktop app (INNOAGENT_BASE_DESKTOP=1, set by
  * electron/main.js), default-off everywhere else (online deployments, plain
  * server/CLI). `plugins.computerUse.enabled` overrides in both directions.
  */
 export function isComputerUseEnabled(config: InnoConfig): boolean {
 	const explicit = config.plugins?.computerUse?.enabled;
 	if (typeof explicit === "boolean") return explicit;
-	return process.env.INNO_DESKTOP === "1";
+	return process.env.INNOAGENT_BASE_DESKTOP === "1";
 }
 
 /**
@@ -260,9 +260,4 @@ export function isCodemodeReadOnly(config: InnoConfig): boolean {
 /** Smart Compact is bundled and enabled unless explicitly opted out. */
 export function isSmartCompactEnabled(config: InnoConfig): boolean {
 	return config.plugins?.smartCompact?.enabled !== false;
-}
-
-/** Literature review is an explicit opt-in because synthesis needs an embeddings service. */
-export function isLiteratureReviewEnabled(config: InnoConfig): boolean {
-	return config.plugins?.literatureReview?.enabled === true;
 }

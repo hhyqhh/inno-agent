@@ -1,11 +1,11 @@
 # Agent Core & Plugin Architecture
 
-Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the upstream SDK kernel. All learning behavior, domain tools, and runtime policies are wired through a single extension factory (`apps/inno-agent/src/agent/inno-extension.ts`).
+InnoAgent Base builds on `@earendil-works/pi-coding-agent` without modifying the upstream SDK kernel. Core behavior, domain tools, and runtime policies are wired through a single extension factory (`apps/inno-agent/src/agent/inno-extension.ts`).
 
 ## Extension & Runner Pipeline
 
-- **`apps/inno-agent/src/agent/inno-extension.ts`**: Extension factory that registers model providers (`pi.registerProvider`), mounts domain tool groups (L1 learner, scheduler, L2 wiki, L3 recall, practice lab, document, OCR, Office UNO, skill-generator, and optional literature-review), hooks `before_agent_start` (prepending `INNO_SYSTEM_PROMPT` + L1 context pack + L3 recall + workspace `<workspace>/agent.md` & `<workspace>/.skills/`), hooks `session_start`, and persists `model_select` events.
-- **`apps/inno-agent/src/agent/pi-runner.ts`**: Server-side facade around PI session APIs (`initSession`, `createNewSession`, `runPromptStreaming`, `completePromptOnce`, `switchModel`, etc.) shared by HTTP/SSE and channel dispatchers. Handles LLM API auto-retry with `auto_retry_start` / `auto_retry_end` SSE events.
+- **`apps/inno-agent/src/agent/inno-extension.ts`**: Extension factory that registers model providers (`pi.registerProvider`), mounts domain tool groups (L3 recall, practice lab, document, OCR, Office UNO, skill-generator, plus any custom `AgentCapabilityFactory` modules), hooks `before_agent_start` (prepending `INNO_SYSTEM_PROMPT` + L3 recall + workspace `<workspace>/agent.md` & `<workspace>/.skills/`), hooks `session_start`, and persists `model_select` events.
+- **`apps/inno-agent/src/agent/pi-runner.ts`**: Server-side facade around PI session APIs (`initSession`, `createNewSession`, `runPromptStreaming`, `completePromptOnce`, `switchModel`, etc.). Handles LLM API auto-retry with `auto_retry_start` / `auto_retry_end` SSE events.
 - **`apps/inno-agent/src/agent/capabilities.ts`**: Defines `AgentCapabilityBundle` and `AgentCapabilityFactory` to decouple domain tool assembly, non-blocking boot warm-up, system/turn prompt injection, and `agent_end` hooks from SDK internals.
 - **`apps/inno-agent/src/agent/system-prompt.ts`**: Defines `INNO_SYSTEM_PROMPT`.
 - **`apps/inno-agent/src/agent/provider-sync.ts`**: Syncs configured providers into PI runtime and subagents.
@@ -33,7 +33,7 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 ### Computer Use (`@injaneity/pi-computer-use`)
 
 - Passive observation (`find_roots`, `observe_ui`, `search_ui`, `expand_ui`, `inspect_ui`, `read_text`, `wait_for`) is allowed by default; side-effect tools (`act_ui`, `launch_browser`, `navigate_browser`, `evaluate_browser`) require approval.
-- Gate (`isComputerUseEnabled`): `plugins.computerUse.enabled` overrides; when unset, defaults to enabled **only** when `INNO_DESKTOP=1` (Electron desktop app).
+- Gate (`isComputerUseEnabled`): `plugins.computerUse.enabled` overrides; when unset, defaults to enabled **only** when `INNOAGENT_BASE_DESKTOP=1` (Electron desktop app).
 - macOS caveat: installs a signed helper at `~/Applications/pi-computer-use.app` on first use and requires Accessibility + Screen Recording grants. Config lives in `<configDir>/extensions/pi-computer-use.json` or `<workspace>/.pi/computer-use.json`.
 
 ### Web Access (`agent/web-access-config.ts`)
@@ -41,12 +41,6 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 - Writes managed default `<configDir>/web-search.json` (auto-upgrades legacy search-disabled defaults): renames `pi-web-access`'s `web_search` to `web_research` via `toolNames` so it coexists with Inno's built-in Tavily `web_search` (PI's tool registry is silent last-wins), and forces `workflow: "none"`.
 - **Monorepo alias requirement (`resolvePiAiJitiAliases`)**: Root `node_modules` hoists `@earendil-works/pi-ai` 0.75.x (for `pi-web-ui`), which lacks `./compat`. `jiti` does literal path mapping and ignores package `exports`, so `web-access-config.ts` aliases `@earendil-works/pi-ai` and `@earendil-works/pi-ai/compat` explicitly to the backend's 1.x copy.
 - Settings UI reads/writes credentials via `GET/PUT /api/settings/web-access`.
-
-### Literature Review (`agent/literature-review-extension.ts`, `agent/literature-review-config.ts`, `agent/literature-citation-tool.ts`)
-
-- Explicit opt-in via `plugins.literatureReview.enabled` (default `false`, restart required, Node >= 22.19). Wraps pinned `pi-literature-review` to provide multi-source paper search, open-access PDF retrieval, citation tracking, and grounded paper Q&A.
-- Uses the configured PI chat model (`literatureReview.chatProvider`/`chatModel`) and a separate remote OpenAI-compatible embeddings endpoint (`literatureReview.embedding`, no Ollama fallback); stores working state under `<dataDir>/literature-review/`.
-- Configured and connection-probed via `PUT /api/settings/literature-review` and `POST /api/settings/literature-review/test` (secrets masked in `/api/settings`). See [LITERATURE_REVIEW.md](../LITERATURE_REVIEW.md).
 
 ### Smart Compact (`agent/smart-compact-extension.ts`)
 
@@ -83,5 +77,5 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 - **Office Engine (`agent/office-tools.ts`, `src/office/`)**:
   - Tools: `office_engine_status`, `office_create_document` (restricted HTML for docx, slide DSL for pptx, row arrays for xlsx), `office_open_document`, `office_edit_document`, `office_render_document` (PDF + optional PNG rasterization via `pdf-render.ts`), `office_close_document`.
   - Backed by `src/office/uno-sidecar.ts` managing a shared `apps/inno-agent/scripts/uno-bridge.py` process (JSON-lines RPC over stdio → headless `soffice` over loopback UNO socket).
-  - `src/office/engine-locator.ts` locates `soffice` / `python` asynchronously (`INNO_LIBREOFFICE_PATH` → bundled copy → dev staged copy → system install → PATH), blacklists LibreOffice 26.8.0 (CJK grid regression), and exports `prependLibreOfficeToPath` at boot.
+  - `src/office/engine-locator.ts` locates `soffice` / `python` asynchronously (`INNOAGENT_BASE_LIBREOFFICE_PATH` → bundled copy → dev staged copy → system install → PATH), blacklists LibreOffice 26.8.0 (CJK grid regression), and exports `prependLibreOfficeToPath` at boot.
   - macOS signing caveat: bundled LibreOffice Python carries a launch constraint and must be re-signed (`scripts/prepare-libreoffice.sh` ad hoc in dev, Developer ID in CI).

@@ -167,7 +167,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					? createRemoteHostTools(msg.mcpTools, rpcClient, "mcp")
 					: [];
 				const combinedExtraTools = [...hostTools, ...mcpTools];
-				await initSession(msg.config, msg.paths, undefined, {
+				await initSession(msg.config, msg.paths, {
 					sandbox: msg.sandbox,
 					disableLocalMcp: msg.disableLocalMcp,
 					extensionDeps: {

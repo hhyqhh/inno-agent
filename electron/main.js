@@ -23,7 +23,7 @@ if (!app.isPackaged) {
   app.commandLine.appendSwitch("use-mock-keychain");
 }
 
-// 单实例锁：防止多开桌面实例并发读写同一份 ~/.inno-agent 配置与 SQLite 数据库
+// 单实例锁：防止多开桌面实例并发读写同一份 ~/.innoagent-base 配置与 SQLite 数据库
 const hasSingleInstanceLock = typeof app.requestSingleInstanceLock === "function"
   ? app.requestSingleInstanceLock()
   : true;
@@ -39,7 +39,7 @@ const serverScript = isDev
   ? join(__dirname, "../apps/inno-agent/dist/server.js")
   : join(app.getAppPath(), "apps/inno-agent/dist/server.js");
 
-const innoHome = join(homedir(), ".inno-agent");
+const innoHome = join(homedir(), ".innoagent-base");
 const configDir = join(innoHome, "config");
 const configPath = join(configDir, "config.json");
 const desktopLogger = createDesktopLogger({

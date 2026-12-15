@@ -33,8 +33,6 @@ import {
 	thinkingPreferenceFor,
 } from "../shared/thinking-settings.js";
 import { logger } from "../logger.js";
-import type { ChannelRegistry } from "../channels/channel.js";
-import type { ChannelName } from "../channels/types.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
@@ -70,11 +68,9 @@ export interface InnoExtensionDeps {
 	runRecordStore?: RunRecordStore;
 	/** Additional host-provided tools (e.g. scheduler tools) injected by entrypoints so `agent/` never imports `scheduler/`. */
 	extraTools?: ToolDefinition[];
-	/** Pluggable domain capability factory (memory, channels, skill-generator). Defaults to `createDefaultCapabilities`. */
+	/** Pluggable domain capability factory (memory, skill-generator, custom domain tools). Defaults to `createDefaultCapabilities`. */
 	capabilityFactory?: AgentCapabilityFactory;
 	getCurrentSessionId?: () => string;
-	/** Tag the active session as having interacted with a channel (file send, etc.). */
-	recordChannelInteraction?: (channel: ChannelName) => void;
 	/** Queue a resource reload after a generated skill is saved (server mode). */
 	onSkillsChanged?: () => void;
 	/**
@@ -98,7 +94,6 @@ export interface InnoExtensionDeps {
 export function createInnoExtension(
 	configHolder: ConfigHolder,
 	paths: RuntimePaths,
-	channelRegistry?: ChannelRegistry,
 	deps?: InnoExtensionDeps,
 ): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
@@ -124,10 +119,14 @@ export function createInnoExtension(
 					?? (ctx.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 				if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 			}
+		});
+
+		// 7. Custom startup header
+		pi.on("session_start", async (_event, ctx) => {
 			if (ctx.hasUI) {
 				ctx.ui.setHeader((_tui, theme) => ({
 					render(_width: number): string[] {
-						const logo = theme.bold(theme.fg("accent", "inno")) + theme.fg("dim", ` v${INNO_VERSION}`);
+						const logo = theme.bold(theme.fg("accent", "innoagent-base")) + theme.fg("dim", ` v${INNO_VERSION}`);
 						const hints = [
 							"escape interrupt",
 							"ctrl+c/ctrl+d clear/exit",
@@ -135,12 +134,12 @@ export function createInnoExtension(
 							"! bash",
 							"ctrl+o more",
 						].join(theme.fg("muted", " · "));
-						const onboarding = theme.fg("dim", "Inno is your personal learning agent with L1 learner profile memory.");
+						const onboarding = theme.fg("dim", "InnoAgent Base — extensible AI-for-Education agent platform.");
 						return ["", `${logo}`, `${hints}`, `${onboarding}`];
 					},
 					invalidate() {},
 				}));
-				ctx.ui.setTitle("inno");
+				ctx.ui.setTitle("innoagent-base");
 			}
 		});
 
@@ -170,10 +169,8 @@ export function createInnoExtension(
 		const capabilities = capabilityFactory({
 			configHolder,
 			paths,
-			channelRegistry,
 			workspaceRegistry: deps?.workspaceRegistry,
 			getCurrentSessionId: deps?.getCurrentSessionId,
-			recordChannelInteraction: deps?.recordChannelInteraction,
 			onSkillsChanged: deps?.onSkillsChanged,
 			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
 			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),

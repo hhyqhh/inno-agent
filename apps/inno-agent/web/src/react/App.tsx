@@ -14,19 +14,17 @@ import { chatStore } from "../stores/chat-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { notebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
-import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WindowsTitleBar } from "./WindowsTitleBar.js";
-import { FeaturePage, PageSkeleton } from "./FeaturePage.js";
+import { FeaturePage } from "./FeaturePage.js";
 import { scheduleIdlePagePreload } from "./page-prefetch.js";
 import { NoticeHost, PromptHost, pushNotice, Tooltip } from "./ui/index.js";
 import {
@@ -50,7 +48,6 @@ import {
 } from "../stores/navigation-history.js";
 
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
-const Notebook = lazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
 const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ default: module.SearchPanel })));
 
 let initializationPromise: Promise<void> | null = null;
@@ -412,7 +409,7 @@ function MainApp() {
 	}, []);
 
 	useEffect(() => {
-		if (!isDirectNarrowMode || !app.sidebarCollapsed || (app.page !== "chat" && app.page !== "notebook")) {
+		if (!isDirectNarrowMode || !app.sidebarCollapsed || app.page !== "chat") {
 			setSidebarOverlayOpen(false);
 		}
 	}, [app.page, app.sidebarCollapsed, isDirectNarrowMode]);
@@ -517,8 +514,6 @@ function MainApp() {
 			await Promise.all([tree, file, openFilePreview(WORKSPACE_DEFAULT_WIDTH)]);
 			return;
 		}
-		appStore.setPage("notebook");
-		if (result.path) await notebookStore.selectPage(result.path);
 	}, [openFilePreview, workbenchLayout]);
 
 	const openSearch = useCallback(() => {
@@ -698,13 +693,7 @@ function MainApp() {
 	// a chat-only surface. Its mode/width state is preserved (not mutated) so
 	// returning to chat restores the exact previous layout.
 	const chatVisible = app.page === "chat";
-	const notebookVisible = app.page === "notebook";
-	const notebookPageCount = useStoreSnapshot(
-		notebookStore,
-		() => notebookStore.pages.length,
-		workbenchLayout && notebookVisible,
-	);
-	const desktopSidebarPage = chatVisible || notebookVisible;
+	const desktopSidebarPage = chatVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface, !isDesktopWindow);
 	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
@@ -740,7 +729,7 @@ function MainApp() {
 					ref={appLayoutRef}
 					data-window-expanding={windowExpanding?.side}
 					data-workspace-conversation={browserConversation || undefined}
-					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${!isDesktopWindow && workbenchLayout ? " app-layout--browser-workbench" : ""}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""}${notebookVisible ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${!isDesktopWindow && workbenchLayout ? " app-layout--browser-workbench" : ""}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 					style={{
 						"--inno-workspace-width": `${appStore.workspaceWidth}px`,
 						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
@@ -762,11 +751,8 @@ function MainApp() {
 						onOpenSearch={openSearch}
 						workspaceContent={chatVisible ? workspacePanel : undefined}
 						chatContent={chatElement}
-						notebookContent={workbenchLayout && notebookVisible
-							? <Suspense fallback={<PageSkeleton page="notebook" />}><Notebook desktopManagedSidebar /></Suspense>
-							: undefined}
 					/>
-					{!chatVisible && !(workbenchLayout && notebookVisible) ? (
+					{!chatVisible ? (
 						<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={workbenchLayout} />
 					) : null}
 					<DesktopWindowChrome
@@ -775,9 +761,9 @@ function MainApp() {
 						workbenchLayout={workbenchLayout}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
-						showPageDragHeader={workbenchLayout && notebookVisible}
-						pageTitle={workbenchLayout && notebookVisible ? t("notebook.title") : undefined}
-						pageTitleCount={workbenchLayout && notebookVisible && notebookPageCount > 0 ? notebookPageCount : undefined}
+						showPageDragHeader={false}
+						pageTitle={undefined}
+						pageTitleCount={undefined}
 						hasOpenConversation={hasOpenConversation}
 						terminalControl={desktopTerminalControl}
 						workspaceTabs={workspaceTabsElement}
@@ -825,7 +811,6 @@ function MainApp() {
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
 			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
 			<DesktopCloseConfirmModal />
-			<ScheduledRunBanner />
 			<NoticeHost />
 			<PromptHost />
 		</LayoutGroup>

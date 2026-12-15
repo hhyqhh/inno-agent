@@ -1,22 +1,19 @@
-# Content Hub — 本地资源服务器:配置与使用
+# Content Hub — 本地技能库资源服务器：配置与使用
 
-一个**零依赖**的本地内容服务,让 inno-agent 从你自己的机器(而不是默认的公共 GitHub 仓库)拉取**技能库**和**工作区模板(预设)**。适合私有部署、离线使用、或想自己维护一套内容。
+一个**零依赖**的本地内容服务，让 `innoagent-base` 从私有机器（而不是默认的公共 GitHub 仓库）拉取**技能库**。适合私有部署、离线使用或团队自维护技能集。
 
-- 服务脚本:`scripts/content-hub-server/server.mjs`(Node ≥ 20,仅用内置模块 + 系统 `tar`)
-- 自带样例:`scripts/content-hub-server/content-example/`(开箱即跑)
+- 服务脚本：`scripts/content-hub-server/server.mjs`（Node ≥ 20，仅用内置模块 + 系统 `tar`）
+- 自带样例：`scripts/content-hub-server/content-example/`（开箱即跑）
 
 ---
 
 ## 一图看懂
 
 ```
-你的内容目录                      本地服务 (:8787)                inno-agent 后端 (:3000)
+你的内容目录                      本地服务 (:8787)                innoagent-base 后端 (:3000)
 content/                          server.mjs                       contentHub.type = "bundle"
-├── skill-library/<id>/SKILL.md   ──扫描──►  GET /index.json   ◄──  baseUrl = http://localhost:8787
-└── workspace-templates/<id>/     ──打包──►  GET /…/<id>.tar.gz ◄──  预设工作区 / 技能库
-    ├── preset.json
-    ├── agent.md
-    └── .skills/
+└── skill-library/<id>/SKILL.md   ──扫描──►  GET /index.json   ◄──  baseUrl = http://localhost:8787
+                                  ──打包──►  GET /skills/<id>.tar.gz
 ```
 
 ---
@@ -86,54 +83,31 @@ bash restart-dev.sh restart --skip-build
 验证整条链路通了:
 
 ```bash
-# 后端 → 本地服务,应列出预设
-curl -s localhost:3000/api/preset-library | python3 -m json.tool
 # 应列出技能
-curl -s localhost:3000/api/skill-library  | python3 -m json.tool
+curl -s localhost:3000/api/skill-library | python3 -m json.tool
 ```
 
-然后打开 App、开启简单模式,欢迎页就会显示这些预设卡片。
+然后打开 App 的「Skills → 技能库」即可看到并导入这些技能。
 
 ---
 
 ## 内容目录怎么放
 
-服务扫描 `CONTENT_DIR` 下两个固定子目录:
+服务扫描 `CONTENT_DIR` 下的 `skill-library/` 目录：
 
 ```
 content/
-├── skill-library/
-│   └── <skill-id>/
-│       └── SKILL.md            # 必需。顶部 frontmatter 的 description 进 index
-│       └── (其它文件/子目录)    # 随技能一起打包下发
-└── workspace-templates/
-    └── <preset-id>/
-        ├── preset.json         # 必需。{ id, name, description, icon }
-        ├── agent.md            # 工作区上下文(每次对话注入系统提示)
-        └── .skills/            # 可选,工作区私有技能
-            └── <name>/SKILL.md
+└── skill-library/
+    └── <skill-id>/
+        ├── SKILL.md            # 必需。顶部 frontmatter 的 description/category 进 index
+        └── (其它文件/子目录)    # 随技能一起打包下发
 ```
 
-**两条硬规则**(违反则该项被静默跳过):
+约定：
 
-1. `preset.json` 里的 `id` **必须等于目录名**。
-   - 例:目录 `zhishidian/` → `preset.json` 里 `"id": "zhishidian"`。
-   - 复制现成模板改时最容易忘改这里,导致卡片不显示。
-2. 技能目录必须含 `SKILL.md`,预设目录必须含 `preset.json`(作为识别标记)。
-
-约定:
-
+- 技能目录必须含 `SKILL.md`（作为识别标记）。
 - `id` 用小写连字符 `kebab-case`。
-- 以 `_` 或 `.` 开头的目录(如 `_template`)**不会**被当作可用项,适合放骨架/草稿。
-
-### `preset.json` 字段
-
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `id` | ✅ | 唯一标识,必须 == 目录名 |
-| `name` | ✅ | 显示名,出现在预设卡片标题 |
-| `description` | | 一句话说明,显示在卡片副标题 |
-| `icon` | | [lucide](https://lucide.dev/icons/) 图标名,如 `presentation` / `book-open` / `lightbulb` |
+- 以 `_` 或 `.` 开头的目录（如 `_template`）**不会**被当作可用项，适合放骨架/草稿。
 
 ---
 
@@ -183,11 +157,10 @@ inno-agent 的 `BundleServiceSource` 只依赖三个只读接口:
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 预设卡片不显示某个模板 | 多半是 `preset.json` 的 `id` ≠ 目录名;或目录以 `_`/`.` 开头 |
-| `/api/preset-library` 返回空 | 服务没起 / `baseUrl` 写错 / 后端没重启 |
-| 改了 config 不生效 | 后端只在启动读 config,需 `restart-dev.sh restart --skip-build`(或用 App 面板改) |
+| `/api/skill-library` 返回空 | 服务没起 / `baseUrl` 写错 / 后端没重启 / 技能目录缺少 `SKILL.md` |
+| 改了 config 不生效 | 后端只在启动读 config，需 `restart-dev.sh restart --skip-build`（或用 App 设置面板改） |
 | 401 Unauthorized | 服务开了 `HUB_TOKEN` 但 config 里 `token` 没填或不一致 |
-| 下载的 tarball 多一层目录 | 客户端用 `tar --strip-components=1` 解包;手动验证时也要加这个参数 |
+| 下载的 tarball 多一层目录 | 客户端用 `tar --strip-components=1` 解包；手动验证时也要加这个参数 |
 
 快速自检:
 

@@ -84,7 +84,7 @@ export interface OfficeEngineInspection {
 export async function findSofficeWithSource(
 	stagedRoot = fileURLToPath(new URL(`../../../../vendor/libreoffice/${process.platform}-${process.arch}/`, import.meta.url)),
 ): Promise<OfficeEngineLocation | null> {
-	const explicit = process.env.INNO_LIBREOFFICE_PATH?.trim();
+	const explicit = process.env.INNOAGENT_BASE_LIBREOFFICE_PATH?.trim();
 	if (explicit && await executable(explicit)) return { path: explicit, source: "env" };
 	if (configuredLibreOfficePath && await executable(configuredLibreOfficePath)) {
 		return { path: configuredLibreOfficePath, source: "configured" };
@@ -95,7 +95,7 @@ export async function findSofficeWithSource(
 			if (path && await executable(path)) return { path, source: "managed" };
 		}
 	}
-	const toolsDir = process.env.INNO_BUNDLED_TOOLS_DIR;
+	const toolsDir = process.env.INNOAGENT_BASE_BUNDLED_TOOLS_DIR;
 	if (toolsDir) {
 		for (const relativePath of ENGINE_PATHS[process.platform] ?? []) {
 			const path = await resolveContainedPathAsync(toolsDir, relativePath);

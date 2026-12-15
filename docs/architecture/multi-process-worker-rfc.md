@@ -4,7 +4,7 @@
 
 目标版本：Inno Agent 多进程内核（Phase 1：多会话互不阻塞）
 
-适用范围：`apps/inno-agent/src/agent/`、`apps/inno-agent/src/chat/`、`apps/inno-agent/src/server.ts`、`apps/inno-agent/src/server/routes/chat.ts`、`apps/inno-agent/src/scheduler/job-runner.ts`、`apps/inno-agent/src/memory/l3/`、`electron/`
+适用范围：`apps/inno-agent/src/agent/`、`apps/inno-agent/src/chat/`、`apps/inno-agent/src/server.ts`、`apps/inno-agent/src/server/routes/chat.ts`、`apps/inno-agent/src/memory/l3/`、`electron/`
 
 参考基线：
 - **编排与并发模型**：`MiniMax-AI/minimax-code`（`packages/local-runtime-v2`、`packages/protocol`、`packages/mcode-tools-host`）
@@ -63,7 +63,7 @@
 - **故障与内存隔离**：单个 Agent Worker 崩溃或 OOM 不拖垮 Master 进程、HTTP/SSE 服务及其他活跃会话。
 - **桌面端友好与可部署扩展**：Electron 桌面端默认控内存、秒级冷启动、4.5s 内级联清理子进程树；通过环境变量即可扩展并发上限用于服务端/Docker 单租户部署。
 - **内核瘦身**：拆薄 `pi-runner.ts`、`inno-extension.ts`、`routes/chat.ts`，消除 9 处重复 `jiti` 实例。
-- **零风险回滚**：提供 `INNO_EXECUTION_MODE=in-process|worker-pool` 开关，CLI 与单测可无缝走 `in-process`。
+- **零风险回滚**：提供 `INNOAGENT_BASE_EXECUTION_MODE=in-process|worker-pool` 开关，CLI 与单测可无缝走 `in-process`。
 
 ### 3.2 非目标
 
@@ -79,16 +79,16 @@
 ### 4.1 进程拓扑
 
 ```text
-[Web UI / Electron / 飞书微信渠道 / CronScheduler]
-                         │
-                         ▼
+[Web UI / Electron]
+        │
+        ▼
 ┌──────────────────────────────────────────────────────────┐
 │  Master 主进程 (server.ts — 唯一控制面 & 唯一状态写入者)   │
 │  ├─ HTTP / SSE / Terminal WS / StreamRegistry            │
-│  ├─ TurnOrchestrator (Web / Channel / Scheduler 统一编排) │
+│  ├─ TurnOrchestrator (统一轮次编排)                       │
 │  ├─ WorkerPool (Per-Session Queue + Warm Pool + LRU)     │
 │  ├─ 多槽 QuestionBridge / PermissionBridge (含缓存)       │
-│  ├─ WorkerHostRpc (UnoSidecar / Channel / L3 索引)       │
+│  ├─ WorkerHostRpc (UnoSidecar / L3 索引 / MCP)           │
 │  └─ Sidecar 唯一写入: session-metadata / trace / activity│
 └──────────────┬───────────────────────────┬───────────────┘
                │ Node IPC (JSON-RPC)       │
@@ -96,7 +96,7 @@
 ┌──────────────────────────┐  ┌──────────────────────────┐
 │  Agent Worker #1 (fork)  │  │  Agent Worker #2 (fork)  │
 │  ├─ PiSessionRuntime     │  │  ├─ PiSessionRuntime     │
-│  ├─ 4 独立 Extension     │  │  ├─ 4 独立 Extension     │
+│  ├─ 独立 Extension 组    │  │  ├─ 独立 Extension 组    │
 │  ├─ 单例 PluginLoader    │  │  ├─ 单例 PluginLoader    │
 │  └─ 独立 CWD / Sandbox   │  │  └─ 独立 CWD / Sandbox   │
 └──────────────────────────┘  └──────────────────────────┘
@@ -120,8 +120,8 @@ apps/inno-agent/src/
 │   ├── extensions/                  # 原 inno-extension.ts 拆为 4 个独立短小扩展
 │   │   ├── workspace-context.ts     # agent.md / 关联工作区 / 技能指纹 / before_agent_start
 │   │   ├── workspace-guard.ts       # 路径越界守卫 + open 命令拦截
-│   │   ├── domain-tools.ts          # L1/L2/L3、Document、OCR、Practice、Office/Channel(HostRpc)
-│   │   └── bundled-plugins.ts       # todo / web-access / permission / computer-use / literature-review
+│   │   ├── domain-tools.ts          # L3、Document、OCR、Practice、Office(HostRpc)
+│   │   └── bundled-plugins.ts       # todo / web-access / permission / computer-use / smart-compact / codemode
 │   ├── question-bridge.ts           # Map 多槽路由
 │   └── permission-bridge.ts         # Map 多槽路由 + Master 侧 allow_session 缓存
 └── server/routes/
@@ -134,7 +134,7 @@ apps/inno-agent/src/
   - 旁路补全：`completePromptOnce`、`completeSideQuestion`、`streamSideQuestion`（`/api/btw/ask`、自动起标题）。
   - 元数据与只读查询：`createEmptySessionFile`、`getAvailableModels`、`listSlashCommands`、`getLoadedSkills`。
   - 所有 Sidecar 持久化：`session-metadata-store`、`workspace-activity-store`、`trace-store`、`attachments-store`（严格遵守单一写入者原则）。
-  - 长连接与重资源：`ChannelRegistry`、`CronScheduler`、`TerminalSessionManager`、`UnoSidecar`、`StreamRegistry`。
+  - 长连接与重资源：`TerminalSessionManager`、`UnoSidecar`、`StreamRegistry`、`McpHub`。
 - **下沉到 Worker（按 `sessionId` 亲和调度）**：
   - `turn:run`（流式/非流式 Prompt 执行）、`turn:compact`（手动压缩）、`turn:abort`。
   - 需操作活跃会话内存树的 `session:op`（如 `branchSessionBeforeUserMessage`）。
@@ -173,11 +173,11 @@ apps/inno-agent/src/
 
 | 参数 | Electron 桌面端默认 | 服务端 / Docker 推荐（via env） | 环境变量 |
 | :--- | :--- | :--- | :--- |
-| 执行模式 | `worker-pool` | `worker-pool`（CLI/单测 `in-process`） | `INNO_EXECUTION_MODE` |
-| 最大并发 Worker 数 | `3` | `Math.min(cpus, 8)` | `INNO_MAX_WORKERS` |
-| 预热空闲 Worker 数 | `1` | `2` | `INNO_WARM_WORKERS` |
-| 空闲回收 TTL | `300_000`（5 分钟） | `900_000`（15 分钟） | `INNO_WORKER_IDLE_TTL_MS` |
-| 单 Worker 堆上限 | `1024 MB` | 按容器内存配置 | `INNO_WORKER_MAX_OLD_SPACE_MB` |
+| 执行模式 | `worker-pool` | `worker-pool`（CLI/单测 `in-process`） | `INNOAGENT_BASE_EXECUTION_MODE` |
+| 最大并发 Worker 数 | `3` | `Math.min(cpus, 8)` | `INNOAGENT_BASE_MAX_WORKERS` |
+| 预热空闲 Worker 数 | `1` | `2` | `INNOAGENT_BASE_WARM_WORKERS` |
+| 空闲回收 TTL | `300_000`（5 分钟） | `900_000`（15 分钟） | `INNOAGENT_BASE_WORKER_IDLE_TTL_MS` |
+| 单 Worker 堆上限 | `1024 MB` | 按容器内存配置 | `INNOAGENT_BASE_WORKER_MAX_OLD_SPACE_MB` |
 
 调度规则：
 1. **Per-Session 串行队列 + `quiesceSession`**：每个 `sessionId` 拥有独立 FIFO 队列。删除会话、分支编辑或强制重建前调用 `quiesceSession(sessionId)`，等待在途 turn 结束并阻塞新入队；若操作中止则 `resumeSession(sessionId)` 恢复。
@@ -219,7 +219,7 @@ apps/inno-agent/src/
 
 ## 6. 渐进实施里程碑
 
-每个里程碑均可独立合并、独立通过 `npm run build` 与 `npm test`，并支持通过 `INNO_EXECUTION_MODE=in-process` 秒级回滚。
+每个里程碑均可独立合并、独立通过 `npm run build` 与 `npm test`，并支持通过 `INNOAGENT_BASE_EXECUTION_MODE=in-process` 秒级回滚。
 
 ### Milestone 1：去全局单例与内核瘦身（单进程等价重构）
 - **改动范围**：

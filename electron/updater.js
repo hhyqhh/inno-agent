@@ -160,7 +160,7 @@ function pickPlatformAsset(assets, platform = process.platform, arch = process.a
 export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChange }) {
   const currentVersion = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
   const isPackaged = Boolean(app.isPackaged);
-  const repo = process.env.INNO_UPDATE_REPO || DEFAULT_REPO;
+  const repo = process.env.INNOAGENT_BASE_UPDATE_REPO || DEFAULT_REPO;
   const releasesUrl = `https://github.com/${repo}/releases`;
 
   let state = {
@@ -274,10 +274,10 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
   }
 
   async function checkViaGithubApi() {
-    const endpoint = process.env.INNO_UPDATE_URL || `https://api.github.com/repos/${repo}/releases/latest`;
+    const endpoint = process.env.INNOAGENT_BASE_UPDATE_URL || `https://api.github.com/repos/${repo}/releases/latest`;
     const extraHosts = [];
-    if (process.env.INNO_UPDATE_URL) {
-      try { extraHosts.push(new URL(process.env.INNO_UPDATE_URL).hostname); } catch { /* reject in isTrustedUpdateUrl */ }
+    if (process.env.INNOAGENT_BASE_UPDATE_URL) {
+      try { extraHosts.push(new URL(process.env.INNOAGENT_BASE_UPDATE_URL).hostname); } catch { /* reject in isTrustedUpdateUrl */ }
     }
     setState({ status: "checking", error: null, progress: null });
     try {

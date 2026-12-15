@@ -93,8 +93,8 @@ export class TerminalSessionManager {
 			rows: input.rows ?? 24,
 			env: {
 				...process.env,
-				INNO_WORKSPACE: cwd,
-				INNO_SESSION: input.sessionId,
+				INNOAGENT_BASE_WORKSPACE: cwd,
+				INNOAGENT_BASE_SESSION: input.sessionId,
 			},
 		});
 

@@ -1196,7 +1196,7 @@
 			"statusMissing": "LibreOffice not detected",
 			"sourceLabel": "Source",
 			"source": {
-				"env": "Environment variable (INNO_LIBREOFFICE_PATH)",
+				"env": "Environment variable (INNOAGENT_BASE_LIBREOFFICE_PATH)",
 				"configured": "Custom configured path",
 				"managed": "Installed in app",
 				"bundled": "Bundled with app",

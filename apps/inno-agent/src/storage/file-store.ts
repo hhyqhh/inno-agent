@@ -332,7 +332,7 @@ async function tryReclaimStaleLockAsync(
 /**
  * Cross-process cooperative lock using exclusive lockfile creation (`O_CREAT | O_EXCL`).
  * Prevents concurrent read-modify-write races when multiple processes (e.g. CLI + Server
- * or Electron + Server) share the same `INNO_HOME` / `dataDir`.
+ * or Electron + Server) share the same `INNOAGENT_BASE_HOME` / `dataDir`.
  */
 export async function withFileLockAsync<T>(
 	filePath: string,

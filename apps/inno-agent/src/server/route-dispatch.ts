@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 type RouteHandler = (req: IncomingMessage, res: ServerResponse, method: string, url: string) => Promise<boolean>;
 
 export type RouteHandlers = Record<
-	| "checkins" | "jobs" | "channels" | "skills" | "plugins" | "sessions" | "search" | "wiki" | "learner"
-	| "workspaces" | "presets" | "practice" | "settings" | "mcp" | "commands" | "btw" | "chat",
+	| "skills" | "plugins" | "sessions" | "search"
+	| "workspaces" | "practice" | "settings" | "mcp" | "commands" | "btw" | "chat",
 	RouteHandler
 >;
 
@@ -28,18 +28,6 @@ export interface RouteSpec {
  * startup runs in the background.
  */
 export const ROUTE_SPECS: readonly RouteSpec[] = [
-	{ prefix: "/api/checkins", domain: "checkins" },
-	{
-		prefix: "/api/jobs",
-		domain: "jobs",
-		agentRules: [{ method: "POST", match: /^\/api\/jobs\/[^/]+\/run(?:\/stream)?$/ }],
-	},
-	{ prefix: "/api/channels", domain: "channels" },
-	{
-		prefix: "/api/bridge",
-		domain: "channels",
-		agentRules: [{ method: "POST", match: "/api/bridge/messages" }],
-	},
 	{ prefix: "/api/skills", domain: "skills" },
 	{ prefix: "/api/skill-library", domain: "skills" },
 	{ prefix: "/api/plugins", domain: "plugins" },
@@ -51,18 +39,12 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
 			{ method: "POST", match: /^\/api\/sessions\/[^/]+\/(activate|branch-before-message|generate-topic)$/ },
 		],
 	},
-	// Keep the WIP unified-search route reachable after the prefix-dispatch merge.
 	{ prefix: "/api/search", domain: "search" },
-	{ prefix: "/api/wiki", domain: "wiki" },
-	{ prefix: "/api/l2", domain: "wiki" },
-	{ prefix: "/api/learner", domain: "learner" },
 	{ prefix: "/api/workspace", domain: "workspaces" },
 	{ prefix: "/api/workspaces", domain: "workspaces" },
 	// Preserve the old chain's sessions -> workspaces order. Sessions must
 	// decline before workspaces handles /api/sessions/:id/workspace[/...].
 	{ prefix: "/api/sessions", domain: "workspaces" },
-	{ prefix: "/api/presets", domain: "presets" },
-	{ prefix: "/api/preset-library", domain: "presets" },
 	{ prefix: "/api/terminal", domain: "practice" },
 	{ prefix: "/api/runs", domain: "practice" },
 	{ prefix: "/api/settings", domain: "settings" },

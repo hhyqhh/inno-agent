@@ -8,7 +8,6 @@ import { workspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { appStore } from "../stores/app-store.js";
 import { skillsStore } from "../stores/skills-store.js";
-import { homeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -22,10 +21,9 @@ import {
 	type ComposerRuntime,
 } from "./chat/ChatComposerSection.js";
 import { useChatScroll } from "./chat/useChatScroll.js";
-import { rememberWsChoice, useChatWorkspace } from "./chat/useChatWorkspace.js";
+import { useChatWorkspace } from "./chat/useChatWorkspace.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
-import { HomeShortcuts } from "./home/HomeShortcuts.js";
 import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 import { Tooltip } from "./ui/index.js";
@@ -216,7 +214,6 @@ export const ChatCenter = memo(function ChatCenter({
 			workspaces={workspaces.list}
 			selectedWorkspaceId={selectedWorkspaceId}
 			selectedKind={selectedKind}
-			onCreate={() => setConfigurationWorkspace("new")}
 			onEdit={setConfigurationWorkspace}
 			busy={isSwitchingWorkspace}
 			disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
@@ -349,35 +346,13 @@ export const ChatCenter = memo(function ChatCenter({
 					busyBlocker={busyBlocker}
 					composer={renderComposer(t("chat.welcomePlaceholder"))}
 					wsError={wsError}
-					shortcuts={(
-						<HomeShortcuts
-							workspaces={workspaces.list}
-							workspacesLoading={!workspaces.hasLoaded}
-							selectedId={selectedWorkspaceId}
-							disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
-							onSelect={(workspaceId) => {
-								void handleWorkspaceChange({ kind: "workspace", workspaceId });
-								composerRef.current?.focusInput();
-							}}
-							onOpenSession={(sessionId) => {
-								void sessionsStore.openSession(sessionId);
-							}}
-							onCreate={() => setConfigurationWorkspace("new")}
-							onEdit={setConfigurationWorkspace}
-						/>
-					)}
 				/>
 				{configurationWorkspace ? (
 					<WorkspaceConfigurationDialog
-						workspace={configurationWorkspace === "new" ? undefined : configurationWorkspace}
+						workspace={configurationWorkspace}
 						workspaces={workspaces.list}
 						onClose={() => setConfigurationWorkspace(null)}
-						onSaved={(workspace, pin) => {
-							if (pin) homeShortcutsStore.add(`workspace:${workspace.id}`);
-							if (configurationWorkspace === "new") {
-								void handleWorkspaceChange({ kind: "workspace", workspaceId: workspace.id });
-								rememberWsChoice("existing", workspace.id);
-							}
+						onSaved={() => {
 							setConfigurationWorkspace(null);
 						}}
 					/>

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, ChevronRight, RefreshCw, X } from "lucide-react";
-import { archiveRun, getRun, listRuns } from "../../api/terminal.js";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { ChevronRight, RefreshCw, X } from "lucide-react";
+import { getRun, listRuns } from "../../api/terminal.js";
 import type { RunRecord } from "../../types/terminal.js";
-import { Button, IconButton, Tooltip } from "../ui/index.js";
+import { IconButton, Tooltip } from "../ui/index.js";
 
 interface RunsPanelProps {
 	sessionId: string;
@@ -38,8 +37,6 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [detail, setDetail] = useState<RunRecord | null>(null);
 	const [error, setError] = useState("");
-	const [archiveBusy, setArchiveBusy] = useState(false);
-	const [archiveMsg, setArchiveMsg] = useState("");
 
 	const load = useCallback(async () => {
 		if (!sessionId) return;
@@ -65,22 +62,6 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 			.catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("terminal.runs.loadDetailFailed")); });
 		return () => { cancelled = true; };
 	}, [selectedId, t]);
-
-	const handleArchive = useCallback(async () => {
-		if (!detail) return;
-		setArchiveBusy(true);
-		setArchiveMsg("");
-		try {
-			const r = await archiveRun(detail.id, { title: `Run: ${detail.command.slice(0, 40)}` });
-			setArchiveMsg(t("terminal.runs.archivedTo", { path: r.path }));
-			// Refresh the Notebook tab so the new page shows up immediately.
-			void notebookStore.loadAll();
-		} catch (err) {
-			setArchiveMsg(err instanceof Error ? err.message : t("terminal.runs.archiveFailed"));
-		} finally {
-			setArchiveBusy(false);
-		}
-	}, [detail, t]);
 
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--inno-terminal-bg,var(--inno-surface))] text-[var(--inno-text)]">
@@ -149,19 +130,6 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 								<Tooltip label={`cwd: ${detail.cwd}`}>
 									<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">cwd: {detail.cwd}</div>
 								</Tooltip>
-							</div>
-							<div className="flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2 py-1">
-								<Button
-									size="xs"
-									variant="primary"
-									shape="pill"
-									onClick={() => void handleArchive()}
-									disabled={archiveBusy}
-								>
-									<Archive size={12} />
-									{archiveBusy ? t("terminal.runs.archiving") : t("terminal.runs.archiveAsNote")}
-								</Button>
-								{archiveMsg ? <span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
 							</div>
 							<pre className="inno-stable-scroll min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--inno-surface-muted)] p-3 font-mono text-[length:var(--inno-font-size-micro)] leading-snug text-[var(--inno-text)]">
 								{detail.outputTail || t("terminal.runs.noOutput")}

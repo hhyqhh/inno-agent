@@ -50,9 +50,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, exit: vi.fn() },
 			dialog: { showErrorBox: vi.fn() },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => false,
 			spawnImpl,
 			fetchImpl: fetchImpl as any,
@@ -95,9 +95,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, quit: vi.fn(), exit: vi.fn() },
 			dialog: { showErrorBox },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => false,
 			spawnImpl: vi.fn(() => child) as any,
 			fetchImpl: fetchImpl as any,
@@ -137,9 +137,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, quit: appQuit, exit: appExit },
 			dialog: { showErrorBox },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => quitting,
 			spawnImpl: vi.fn(() => child) as any,
 			fetchImpl: fetchImpl as any,
@@ -180,9 +180,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, quit: appQuit, exit: appExit },
 			dialog: { showErrorBox: vi.fn() },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => quitting,
 			spawnImpl: vi.fn(() => child) as any,
 			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
@@ -212,9 +212,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, exit: vi.fn() },
 			dialog: { showErrorBox },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => false,
 			onFailureBeforeDialog,
 			spawnImpl: vi.fn(() => child) as any,
@@ -233,7 +233,7 @@ describe("electron/server-process", () => {
 		expect(showErrorBox.mock.calls[0][1]).toContain("boom");
 	});
 
-	it("generates a per-launch INNO_API_TOKEN without mutating envTarget and resets ready on exit", async () => {
+	it("generates a per-launch INNOAGENT_BASE_API_TOKEN without mutating envTarget and resets ready on exit", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess();
 		const envTarget: Record<string, string | undefined> = { PATH: "/usr/bin" };
@@ -243,9 +243,9 @@ describe("electron/server-process", () => {
 			app: { isPackaged: false, exit: vi.fn() },
 			dialog: { showErrorBox: vi.fn() },
 			serverScript: "/app/dist/server.js",
-			innoHome: "/tmp/.inno-agent",
-			configDir: "/tmp/.inno-agent/config",
-			configPath: "/tmp/.inno-agent/config/config.json",
+			innoHome: "/tmp/.innoagent-base",
+			configDir: "/tmp/.innoagent-base/config",
+			configPath: "/tmp/.innoagent-base/config/config.json",
 			isQuitting: () => false,
 			spawnImpl,
 			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
@@ -260,12 +260,12 @@ describe("electron/server-process", () => {
 		await vi.advanceTimersByTimeAsync(SERVER_READY_POLL_MS);
 		expect(manager.isReady()).toBe(true);
 
-		// Child receives INNO_API_TOKEN & INNO_PORT without mutating caller envTarget.
+		// Child receives INNOAGENT_BASE_API_TOKEN & INNOAGENT_BASE_PORT without mutating caller envTarget.
 		const spawnOpts = spawnImpl.mock.calls[0]?.[2];
-		expect(spawnOpts?.env?.INNO_API_TOKEN).toBe(token);
-		expect(spawnOpts?.env?.INNO_PORT).toBe("3456");
-		expect(envTarget.INNO_API_TOKEN).toBeUndefined();
-		expect(envTarget.INNO_PORT).toBeUndefined();
+		expect(spawnOpts?.env?.INNOAGENT_BASE_API_TOKEN).toBe(token);
+		expect(spawnOpts?.env?.INNOAGENT_BASE_PORT).toBe("3456");
+		expect(envTarget.INNOAGENT_BASE_API_TOKEN).toBeUndefined();
+		expect(envTarget.INNOAGENT_BASE_PORT).toBeUndefined();
 
 		// Exiting resets readiness and process handle.
 		child.exitCode = 1;

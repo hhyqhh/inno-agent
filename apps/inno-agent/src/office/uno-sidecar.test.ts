@@ -58,14 +58,14 @@ function stageFakeEngine(): void {
 		`#!/bin/sh\nexec ${process.execPath} ${JSON.stringify(bridgePath)} "$@"\n`,
 	);
 	chmodSync(join(fakePythonDir, "python"), 0o755);
-	process.env.INNO_BUNDLED_TOOLS_DIR = join(workDir, "libreoffice");
+	process.env.INNOAGENT_BASE_BUNDLED_TOOLS_DIR = join(workDir, "libreoffice");
 }
 
 beforeEach(() => {
 	workDir = mkdtempSync(join(tmpdir(), "uno-sidecar-"));
 	originalEnv = { ...process.env };
-	delete process.env.INNO_LIBREOFFICE_PATH;
-	delete process.env.INNO_BUNDLED_TOOLS_DIR;
+	delete process.env.INNOAGENT_BASE_LIBREOFFICE_PATH;
+	delete process.env.INNOAGENT_BASE_BUNDLED_TOOLS_DIR;
 	resetUnoSidecarForTests();
 	if (process.platform === "darwin") stageFakeEngine();
 });
@@ -130,8 +130,8 @@ describe("UnoSidecar", () => {
 	}, 30_000);
 
 	it("returns an unavailable error when no engine exists", async () => {
-		process.env.INNO_LIBREOFFICE_PATH = join(workDir, "missing-soffice");
-		process.env.INNO_BUNDLED_TOOLS_DIR = join(workDir, "nothing");
+		process.env.INNOAGENT_BASE_LIBREOFFICE_PATH = join(workDir, "missing-soffice");
+		process.env.INNOAGENT_BASE_BUNDLED_TOOLS_DIR = join(workDir, "nothing");
 		process.env.PATH = join(workDir, "empty-path");
 		const { existsSync } = await import("node:fs");
 		if (process.platform === "darwin"

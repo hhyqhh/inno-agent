@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
+import { Settings2, FlaskConical, Cpu, Brain, Plug, Blocks, Info, X } from "lucide-react";
 import { appStore, type SettingsTab } from "../../stores/app-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { useStoreSnapshot } from "../hooks.js";
@@ -8,7 +8,6 @@ import { GeneralSettings } from "./GeneralSettings.js";
 import { ModelsSettings } from "./ModelsSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
 import { IntegrationsSettings } from "./IntegrationsSettings.js";
-import { ChannelsSettings } from "./ChannelsSettings.js";
 import { McpSettings } from "./McpSettings.js";
 import { AboutSettings } from "./AboutSettings.js";
 import { LabSettings } from "./LabSettings.js";
@@ -44,7 +43,6 @@ const NAV_GROUPS: NavGroup[] = [
 		items: [
 			{ id: "integrations", icon: <Plug size={16} /> },
 			{ id: "mcp", icon: <Blocks size={16} /> },
-			{ id: "channels", icon: <Radio size={16} /> },
 		],
 	},
 	{
@@ -262,7 +260,6 @@ export function SettingsOverlay() {
 									{activeSettingsTab === "models" && settings && <ModelsSettings settings={settings} />}
 									{activeSettingsTab === "memory" && settings && <MemorySettings settings={settings} />}
 									{activeSettingsTab === "integrations" && settings && <IntegrationsSettings settings={settings} />}
-									{activeSettingsTab === "channels" && settings && <ChannelsSettings settings={settings} />}
 									{activeSettingsTab === "mcp" && settings && <McpSettings settings={settings} />}
 									{activeSettingsTab === "about" && <AboutSettings />}
 								</>

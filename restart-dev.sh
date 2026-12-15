@@ -26,12 +26,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 # --- Defaults (env-overridable) ---
-INNO_HOME="${INNO_HOME:-./runtime}"
-WORKSPACE="${INNO_WORKSPACE:-./workspace}"
-PORT="${INNO_PORT:-3000}"
-WEB_PORT="${INNO_WEB_PORT:-5173}"
-MODE="${INNO_MODE:-dev}"            # dev | prod
-SANDBOX="${INNO_SANDBOX:-false}"    # true | false
+INNOAGENT_BASE_HOME="${INNOAGENT_BASE_HOME:-./runtime}"
+WORKSPACE="${INNOAGENT_BASE_WORKSPACE:-./workspace}"
+PORT="${INNOAGENT_BASE_PORT:-3000}"
+WEB_PORT="${INNOAGENT_BASE_WEB_PORT:-5173}"
+MODE="${INNOAGENT_BASE_MODE:-dev}"            # dev | prod
+SANDBOX="${INNOAGENT_BASE_SANDBOX:-false}"    # true | false
 SKIP_BUILD=false
 TAIL_AFTER=false
 
@@ -62,7 +62,7 @@ Options:
   --tail             after starting, follow server.log in foreground
   -h, --help         show this help
 
-Env vars: INNO_HOME, INNO_WORKSPACE, INNO_PORT, INNO_WEB_PORT, INNO_MODE, INNO_SANDBOX
+Env vars: INNOAGENT_BASE_HOME, INNOAGENT_BASE_WORKSPACE, INNOAGENT_BASE_PORT, INNOAGENT_BASE_WEB_PORT, INNOAGENT_BASE_MODE, INNOAGENT_BASE_SANDBOX
 
 Examples:
   ./restart-dev.sh                            # build + dev mode (server + vite)
@@ -93,7 +93,7 @@ while [[ $# -gt 0 ]]; do
 		--sandbox)    SANDBOX=true; shift ;;
 		--no-sandbox) SANDBOX=false; shift ;;
 		--mode)       MODE="$2"; shift 2 ;;
-		--home)       INNO_HOME="$2"; shift 2 ;;
+		--home)       INNOAGENT_BASE_HOME="$2"; shift 2 ;;
 		--workspace)  WORKSPACE="$2"; shift 2 ;;
 		--port)       PORT="$2"; shift 2 ;;
 		--web-port)   WEB_PORT="$2"; shift 2 ;;
@@ -118,7 +118,7 @@ if [[ "$MODE" != "dev" && "$MODE" != "prod" ]]; then
 	exit 1
 fi
 
-LOG_DIR="${INNO_HOME}/logs"
+LOG_DIR="${INNOAGENT_BASE_HOME}/logs"
 SERVER_LOG="${LOG_DIR}/server.log"
 VITE_LOG="${LOG_DIR}/vite.log"
 SERVER_PID_FILE="${LOG_DIR}/server.pid"
@@ -178,7 +178,7 @@ stop_services() {
 	kill_pidfile "$SERVER_PID_FILE"
 	kill_pidfile "$VITE_PID_FILE"
 	# Belt-and-braces: pattern match for this project root only, plus free ports.
-	pkill -f "node .*apps/inno-agent/dist/server\.js.*--home ${INNO_HOME}" 2>/dev/null || true
+	pkill -f "node .*apps/inno-agent/dist/server\.js.*--home ${INNOAGENT_BASE_HOME}" 2>/dev/null || true
 	pkill -f "vite.*--port ${WEB_PORT}" 2>/dev/null || true
 	free_port "$PORT"
 	[[ "$MODE" == "dev" ]] && free_port "$WEB_PORT"
@@ -208,11 +208,11 @@ start_services() {
 	fi
 
 	# Compose server args.
-	local server_args=(--home "$INNO_HOME" --workspace "$WORKSPACE" --port "$PORT")
+	local server_args=(--home "$INNOAGENT_BASE_HOME" --workspace "$WORKSPACE" --port "$PORT")
 	[[ "$SANDBOX" == true ]] && server_args+=(--sandbox)
 
 	info "starting backend on :${PORT}  (mode=${MODE} sandbox=${SANDBOX})"
-	info "  home=${INNO_HOME} workspace=${WORKSPACE}"
+	info "  home=${INNOAGENT_BASE_HOME} workspace=${WORKSPACE}"
 	nohup node "${ROOT}/apps/inno-agent/dist/server.js" "${server_args[@]}" >"$SERVER_LOG" 2>&1 &
 	echo $! >"$SERVER_PID_FILE"
 

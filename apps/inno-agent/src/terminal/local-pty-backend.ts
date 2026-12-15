@@ -77,7 +77,7 @@ function defaultShell(): string {
 
 /**
  * Sanitize the env handed to the child shell. Applies Layer A (runtime
- * boundary keys like INNO_API_TOKEN / INNO_CONFIG_DIR / ELECTRON_RUN_AS_NODE)
+ * boundary keys like INNOAGENT_BASE_API_TOKEN / INNOAGENT_BASE_CONFIG_DIR / ELECTRON_RUN_AS_NODE)
  * plus Layer B (`strict` secret scrub) so user-run terminal processes cannot
  * steal parent runtime tokens or API credentials.
  */

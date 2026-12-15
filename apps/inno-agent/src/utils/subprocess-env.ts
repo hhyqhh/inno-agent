@@ -5,7 +5,7 @@
  * Layer A — Inno/PI runtime boundary strip (ALWAYS on, no escape hatch):
  *   Removes parent runtime identity, local API auth tokens, profile/config/data
  *   directory overrides, and Electron Node-mode flags so a child command or PTY
- *   cannot impersonate the parent runtime, read `INNO_API_TOKEN`, or bind a
+ *   cannot impersonate the parent runtime, read `INNOAGENT_BASE_API_TOKEN`, or bind a
  *   nested CLI/worker to the parent's runtime state.
  *
  * Layer B — Provider & integration secret scrub (mode-gated):
@@ -33,25 +33,25 @@ export interface SanitizedSubprocessEnv {
 
 /** Layer A: runtime boundary keys stripped unconditionally from every child env. */
 export const RUNTIME_BOUNDARY_ENV_KEYS: readonly string[] = [
-	"INNO_API_TOKEN",
-	"INNO_BRIDGE_TOKEN",
-	"INNO_HOME",
-	"INNO_CONFIG_DIR",
-	"INNO_CONFIG_FILE",
-	"INNO_DATA_DIR",
-	"INNO_SKILLS_DIR",
-	"INNO_WORKSPACE_DIR",
-	"INNO_PORT",
-	"INNO_HOST",
-	"INNO_DESKTOP",
-	"INNO_EAGER_BOOT",
-	"INNO_EXECUTION_MODE",
-	"INNO_MAX_WORKERS",
-	"INNO_WARM_WORKERS",
-	"INNO_BUNDLED_TOOLS_DIR",
-	"INNO_LIBREOFFICE_PATH",
-	"INNO_CONTENT_HUB_TOKEN",
-	"INNO_OCR_API_KEY",
+	"INNOAGENT_BASE_API_TOKEN",
+	"INNOAGENT_BASE_BRIDGE_TOKEN",
+	"INNOAGENT_BASE_HOME",
+	"INNOAGENT_BASE_CONFIG_DIR",
+	"INNOAGENT_BASE_CONFIG_FILE",
+	"INNOAGENT_BASE_DATA_DIR",
+	"INNOAGENT_BASE_SKILLS_DIR",
+	"INNOAGENT_BASE_WORKSPACE_DIR",
+	"INNOAGENT_BASE_PORT",
+	"INNOAGENT_BASE_HOST",
+	"INNOAGENT_BASE_DESKTOP",
+	"INNOAGENT_BASE_EAGER_BOOT",
+	"INNOAGENT_BASE_EXECUTION_MODE",
+	"INNOAGENT_BASE_MAX_WORKERS",
+	"INNOAGENT_BASE_WARM_WORKERS",
+	"INNOAGENT_BASE_BUNDLED_TOOLS_DIR",
+	"INNOAGENT_BASE_LIBREOFFICE_PATH",
+	"INNOAGENT_BASE_CONTENT_HUB_TOKEN",
+	"INNOAGENT_BASE_OCR_API_KEY",
 	"ELECTRON_RUN_AS_NODE",
 	"PI_CODING_AGENT_DIR",
 	"PI_CODING_AGENT_SESSION_DIR",

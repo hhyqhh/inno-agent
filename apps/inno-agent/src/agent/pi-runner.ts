@@ -7,7 +7,6 @@
  */
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { compactSessionManually } from "./compaction-runner.js";
@@ -95,10 +94,9 @@ export function initStandaloneRuntime(config: InnoConfig, paths: RuntimePaths): 
 export function initSession(
 	config: InnoConfig,
 	paths: RuntimePaths,
-	channelRegistry?: ChannelRegistry,
 	options?: { sandbox?: boolean; extensionDeps?: InnoExtensionDeps; disableLocalMcp?: boolean },
 ): Promise<AgentSession> {
-	return defaultPiRuntime.initSession(config, paths, channelRegistry, options);
+	return defaultPiRuntime.initSession(config, paths, options);
 }
 
 export function refreshConfiguredProviders(config: InnoConfig): Promise<void> {

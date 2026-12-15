@@ -202,7 +202,7 @@ export interface InnoSettings {
 		baseUrl: string;
 		token: string; // masked
 	};
-	memory?: { l1Enabled: boolean; l2Enabled: boolean; l3Enabled: boolean };
+	memory?: { l3Enabled: boolean };
 	plugins?: {
 		todo?: { enabled?: boolean };
 		webAccess?: { enabled?: boolean };
@@ -217,7 +217,7 @@ export interface InnoSettings {
 		literatureReview?: { enabled?: boolean };
 	};
 	/** Effective computer-use state from the backend (resolves the
-	 *  INNO_DESKTOP default; `explicit` is the user's override, null = unset). */
+	 *  INNOAGENT_BASE_DESKTOP default; `explicit` is the user's override, null = unset). */
 	computerUse?: { enabled: boolean; explicit: boolean | null; isDesktop: boolean };
 	/** Effective codemode state from the backend; restart-required like
 	 *  computer use (extension registers at session init). */

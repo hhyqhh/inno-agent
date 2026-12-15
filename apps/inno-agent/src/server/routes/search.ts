@@ -2,9 +2,7 @@ import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { RuntimePaths } from "../../runtime.js";
-import { parseFrontmatter } from "../../memory/l2/wiki-maintainer.js";
-import { listWikiPagePathsAsync } from "../../memory/l2/wiki-page-files.js";
-import { readJsonAsync, readTextAsync } from "../../storage/file-store.js";
+import { readJsonAsync } from "../../storage/file-store.js";
 import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { WORKSPACE_IGNORES } from "../../utils/file-helpers.js";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../shared/search.js";
@@ -12,12 +10,11 @@ import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { json } from "../http-helpers.js";
 import { parseSessionFileAsync } from "../../shared/session-parser.js";
 
-const CATEGORY_ORDER = ["conversation", "workspace", "file", "knowledge"] as const;
+const CATEGORY_ORDER = ["conversation", "workspace", "file"] as const;
 const RESULTS_PER_CATEGORY = 12;
 const DEFAULT_MAX_WALK_ENTRIES = 10_000;
 const DEFAULT_MAX_SEARCH_DURATION_MS = 2_000;
 const MAX_CONVERSATION_CACHE = 400;
-const MAX_KNOWLEDGE_CACHE = 800;
 const WORKSPACE_FILES_CACHE_TTL_MS = 3_000;
 
 interface IndexedConversationMessage {
@@ -36,13 +33,6 @@ interface IndexedConversation {
 	messages: IndexedConversationMessage[];
 }
 
-interface IndexedKnowledgePage {
-	revision: string;
-	title: string;
-	body: string;
-	searchableLower: string;
-}
-
 interface IndexedWorkspaceFile {
 	path: string;
 	pathLower: string;
@@ -51,7 +41,6 @@ interface IndexedWorkspaceFile {
 }
 
 const conversationSearchCache = new Map<string, IndexedConversation>();
-const knowledgeSearchCache = new Map<string, IndexedKnowledgePage>();
 const workspaceFilesCache = new Map<string, { expiresAt: number; files: IndexedWorkspaceFile[] }>();
 
 async function mapWithLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -261,57 +250,6 @@ export async function searchWorkspaceFiles(
 		.map(({ rank: _rank, ...result }) => result);
 }
 
-export async function searchKnowledge(
-	ctx: SearchRouteContext,
-	query: string,
-	options?: SearchExecutionOptions,
-): Promise<SearchResult[]> {
-	const needle = normalized(query);
-	const signal = options?.signal;
-	const deadline = Date.now() + (options?.maxDurationMs ?? DEFAULT_MAX_SEARCH_DURATION_MS);
-	// Read the current pages so edits, short words and literal punctuation use
-	// the same matching rules as conversations, rather than recall tokenization.
-	const paths = await listWikiPagePathsAsync(ctx.paths.l2DataDir);
-	const matched = await mapWithLimit(paths, 12, async (path): Promise<SearchResult | null> => {
-		if (signal?.aborted || Date.now() >= deadline) return null;
-		try {
-			const filePath = await resolveContainedPathAsync(ctx.paths.l2DataDir, path);
-			if (!filePath) return null;
-			const info = await stat(filePath);
-			const revision = `${info.size}:${info.mtimeMs}`;
-			let entry = knowledgeSearchCache.get(filePath);
-			if (!entry || entry.revision !== revision) {
-				const content = await readTextAsync(filePath);
-				const { frontmatter, body } = parseFrontmatter(content);
-				const title = frontmatter?.title?.trim() || basename(path, ".md");
-				const tags = frontmatter?.tags ?? [];
-				entry = {
-					revision,
-					title,
-					body,
-					searchableLower: normalized(`${path} ${title} ${tags.join(" ")} ${body}`),
-				};
-				setBoundedCache(knowledgeSearchCache, filePath, entry, MAX_KNOWLEDGE_CACHE);
-			}
-			if (!entry.searchableLower.includes(needle)) return null;
-			return {
-				id: `knowledge:${path}`,
-				category: "knowledge",
-				title: entry.title,
-				subtitle: path,
-				snippet: excerpt(entry.body || entry.title, query),
-				path,
-			};
-		} catch {
-			// Ignore an unavailable or concurrently removed page.
-			return null;
-		}
-	});
-	return matched
-		.filter((item): item is SearchResult => item !== null)
-		.sort((a, b) => rankText(b.title, query) - rankText(a.title, query) || a.id.localeCompare(b.id));
-}
-
 export async function searchConversations(
 	ctx: SearchRouteContext,
 	query: string,
@@ -397,7 +335,6 @@ async function searchCategory(
 		case "conversation": return searchConversations(ctx, query, options);
 		case "workspace": return searchWorkspaces(ctx, query);
 		case "file": return searchWorkspaceFiles(ctx, query, options);
-		case "knowledge": return searchKnowledge(ctx, query, options);
 	}
 }
 

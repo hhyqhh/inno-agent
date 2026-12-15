@@ -72,7 +72,7 @@ export interface CheckLatestVersionOptions {
 
 export async function checkLatestVersion(options: CheckLatestVersionOptions = {}): Promise<VersionCheckResult> {
 	const currentVersion = options.currentVersion ?? (await getAppVersion());
-	const repo = options.repo ?? process.env.INNO_UPDATE_REPO ?? DEFAULT_UPDATE_REPO;
+	const repo = options.repo ?? process.env.INNOAGENT_BASE_UPDATE_REPO ?? DEFAULT_UPDATE_REPO;
 	const releasesFallbackUrl = `https://github.com/${repo}/releases`;
 
 	if (options.skipUpdateCheck) {
@@ -87,7 +87,7 @@ export async function checkLatestVersion(options: CheckLatestVersionOptions = {}
 	}
 
 	const endpoint = options.updateUrl
-		?? process.env.INNO_UPDATE_URL
+		?? process.env.INNOAGENT_BASE_UPDATE_URL
 		?? `https://api.github.com/repos/${repo}/releases/latest`;
 	const fetchFn = options.fetchImpl ?? fetch;
 

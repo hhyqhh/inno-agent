@@ -251,12 +251,12 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.paths = options.paths;
 		this.sandbox = options.sandbox === true;
 		this.maxWorkers = options.maxWorkers
-			?? parseMaxWorkersEnv(process.env.INNO_MAX_WORKERS)
+			?? parseMaxWorkersEnv(process.env.INNOAGENT_BASE_MAX_WORKERS)
 			?? resolveMaxWorkersLimit(options.getConfig().maxConcurrentSessions);
-		this.configuredWarmWorkers = options.warmWorkers ?? parsePositiveInt(process.env.INNO_WARM_WORKERS, 1, 0);
+		this.configuredWarmWorkers = options.warmWorkers ?? parsePositiveInt(process.env.INNOAGENT_BASE_WARM_WORKERS, 1, 0);
 		this.warmWorkers = Math.min(this.configuredWarmWorkers, this.maxWorkers);
-		this.idleTtlMs = options.idleTtlMs ?? parsePositiveInt(process.env.INNO_WORKER_IDLE_TTL_MS, 300_000, 1_000);
-		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNO_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
+		this.idleTtlMs = options.idleTtlMs ?? parsePositiveInt(process.env.INNOAGENT_BASE_WORKER_IDLE_TTL_MS, 300_000, 1_000);
+		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNOAGENT_BASE_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
 		this.shutdownGraceMs = options.shutdownGraceMs ?? 2_000;
 		this.steerTimeoutMs = options.steerTimeoutMs ?? DEFAULT_STEER_TIMEOUT_MS;
 		this.workerEntryPath = options.workerEntryPath ?? defaultWorkerEntryPath();

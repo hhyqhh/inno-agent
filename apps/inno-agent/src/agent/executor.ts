@@ -4,7 +4,7 @@
  * Abstracts session execution, cancellation, branching, resource reload, and
  * per-session quiesce/resume semantics behind one contract so Master routes,
  * channels, and scheduler can switch cleanly between `"in-process"` (Milestone 1)
- * and `"worker-pool"` (Milestone 2) via `INNO_EXECUTION_MODE`.
+ * and `"worker-pool"` (Milestone 2) via `INNOAGENT_BASE_EXECUTION_MODE`.
  */
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
@@ -225,7 +225,7 @@ export function setAgentExecutor(executor: AgentExecutor): void {
 }
 
 export function resolveExecutionMode(env: NodeJS.ProcessEnv = process.env): ExecutionMode {
-	const raw = env.INNO_EXECUTION_MODE?.trim().toLowerCase();
+	const raw = env.INNOAGENT_BASE_EXECUTION_MODE?.trim().toLowerCase();
 	if (raw === "worker-pool") return "worker-pool";
 	return "in-process";
 }

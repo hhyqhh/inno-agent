@@ -1,37 +1,30 @@
 {
-	"name": "inno-agent",
-	"version": "0.8.1",
+	"name": "innoagent-base",
+	"version": "0.1.0",
 	"private": true,
-	"description": "Personal learning agent built on PI SDK with three-layer memory system",
-	"author": "Inno Agent Contributors",
+	"description": "Extensible AI-for-Education Agent base platform built on PI SDK (Web + Electron)",
+	"author": "InnoAgent Base Contributors",
 	"type": "module",
 	"workspaces": [
 		"apps/inno-agent",
-		"apps/inno-agent/web",
-		"apps/showcase"
+		"apps/inno-agent/web"
 	],
 	"main": "electron/main.js",
 	"scripts": {
 		"lint": "biome lint .",
 		"test": "vitest run",
-		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
-		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
-		"start": "npm --workspace inno-agent run start --",
-		"sandbox": "npm --workspace inno-agent run start -- --sandbox",
-		"server": "npm --workspace inno-agent run server --",
-		"server:sandbox": "npm --workspace inno-agent run server -- --sandbox",
-		"web:dev": "npm --workspace inno-agent-web run dev",
-		"dev:server": "npm --workspace inno-agent run server --",
+		"build": "concurrently -n backend,web \"npm --workspace innoagent-base run build\" \"npm --workspace innoagent-base-web run build\"",
+		"start": "npm --workspace innoagent-base run start --",
+		"sandbox": "npm --workspace innoagent-base run start -- --sandbox",
+		"server": "npm --workspace innoagent-base run server --",
+		"server:sandbox": "npm --workspace innoagent-base run server -- --sandbox",
+		"web:dev": "npm --workspace innoagent-base-web run dev",
+		"dev:server": "npm --workspace innoagent-base run server --",
 		"restart": "bash restart-dev.sh",
 		"restart:fast": "bash restart-dev.sh --skip-build",
 		"electron": "electron .",
 		"electron:build": "npm run build && electron-builder --mac",
 		"electron:build:win": "npm run build && electron-builder --win",
-		"showcase:export": "tsx scripts/export-showcase-cases.ts",
-		"showcase:dev": "npm run dev --workspace inno-agent-showcase",
-		"showcase:build": "npm run build --workspace inno-agent-showcase",
-		"showcase:list": "tsx scripts/export-showcase-cases.ts --list",
-		"showcase:view": "node scripts/view-showcase-export.mjs",
 		"electron:build:mac:signed": "bash scripts/build-mac-signed.sh",
 		"electron:package:mac:signed": "node scripts/check-mac-signing.cjs && electron-builder --config build/electron-builder.mac-signed.cjs --mac dmg zip --arm64 --publish never && bash scripts/verify-mac-release.sh",
 		"version:sync": "node scripts/sync-version.cjs",
@@ -43,15 +36,8 @@
 		"node": ">=22.19.0"
 	},
 	"build": {
-		"appId": "com.inno.agent",
-		"productName": "Inno Agent",
-		"publish": [
-			{
-				"provider": "github",
-				"owner": "hhyqhh",
-				"repo": "inno-agent"
-			}
-		],
+		"appId": "com.innoagent.base",
+		"productName": "InnoAgent Base",
 		"afterPack": "scripts/after-pack.cjs",
 		"directories": {
 			"output": "dist-electron"
@@ -62,7 +48,6 @@
 			"apps/inno-agent/package.json",
 			"apps/inno-agent/dist/**/*",
 			"apps/inno-agent/web/dist/**/*",
-			"apps/inno-agent/presets/**/*",
 			"apps/inno-agent/scripts/**/*",
 			"node_modules/**/*",
 			"apps/inno-agent/node_modules/**/*",
@@ -97,7 +82,6 @@
 			"**/node_modules/node-pty/**/*",
 			"**/node_modules/@homebridge/**/*",
 			"**/node_modules/@injaneity/pi-computer-use/**/*",
-			"apps/inno-agent/presets/**/*",
 			"apps/inno-agent/scripts/**/*"
 		],
 		"mac": {
@@ -126,7 +110,7 @@
 			]
 		},
 		"dmg": {
-			"title": "Inno Agent",
+			"title": "InnoAgent Base",
 			"size": "3g"
 		},
 		"linux": {
@@ -198,9 +182,6 @@
 		"@ironcalc/workbook": {
 			"i18next": "^27.2.10",
 			"react-i18next": "^18.0.3"
-		},
-		"@larksuiteoapi/node-sdk": {
-			"axios": "^1.16.1"
 		},
 		"rimraf": "6.1.2",
 		"gaxios": {

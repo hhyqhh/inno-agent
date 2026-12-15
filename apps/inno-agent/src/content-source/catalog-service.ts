@@ -1,10 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { normalizeContentHubConfig, type InnoConfig, type InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
-import type { PresetMeta } from "../shared/preset-types.js";
 import { slugifySkillName } from "../utils/file-helpers.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
-import type { RuntimePaths } from "../runtime.js";
 import { CatalogSnapshotCache } from "./catalog-cache.js";
 import { createContentSource, type RemoteContentSource } from "./index.js";
 import {
@@ -15,12 +13,8 @@ import {
 
 export interface ContentHubCatalogOptions {
 	dataDir: string;
-	paths: RuntimePaths;
 	skillsDir: string;
 	getConfig: () => InnoConfig;
-	/** Injected preset loaders so `content-source/` stays free of `presets/` imports. */
-	listBundledPresets: (paths: RuntimePaths) => PresetMeta[];
-	listRemotePresets: (source: RemoteContentSource, forceRefresh?: boolean) => Promise<PresetMeta[]>;
 }
 
 type RemoteSkillLibraryItem = Omit<SkillLibraryItem, "installed">;
@@ -50,13 +44,6 @@ export class ContentHubCatalog {
 		return this.source;
 	}
 
-	/** Return whether the last successful remote preset snapshot contains an id. */
-	getCachedPresetAvailability(id: string): boolean | null {
-		const cached = this.cachedItems<PresetMeta>("presets");
-		if (!cached) return null;
-		return cached.some((preset) => preset.id === id);
-	}
-
 	invalidate(): void {
 		this.source?.invalidate();
 		this.source = null;
@@ -74,32 +61,13 @@ export class ContentHubCatalog {
 		return this.withCurrentInstallState(remote);
 	}
 
-	async listPresetLibrary(forceRefresh = false): Promise<PresetMeta[]> {
-		const remote = await this.loadCatalog(
-			"presets",
-			forceRefresh,
-			() => this.options.listRemotePresets(this.getSource(), forceRefresh),
-		);
-		// A successful remote snapshot is authoritative. Only bundled presets are
-		// merged here; downloaded cache entries omitted by the hub must disappear
-		// from the online catalog instead of resurrecting as stale cards.
-		const merged = new Map(this.options.listBundledPresets(this.options.paths).map((preset) => [preset.id, preset]));
-		for (const preset of remote) merged.set(preset.id, preset);
-		return Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
-	}
-
 	async warm(): Promise<void> {
-		for (const [category, load] of [
-			["presets", () => this.listPresetLibrary()] as const,
-			["skills", () => this.listSkillLibrary()] as const,
-		]) {
-			if (this.cachedItems(category)) continue;
-			try {
-				await load();
-				logger.info({ category }, "content-source: catalog preloaded");
-			} catch (err) {
-				logger.warn({ err, category }, "content-source: catalog preload failed");
-			}
+		if (this.cachedItems("skills")) return;
+		try {
+			await this.listSkillLibrary();
+			logger.info({ category: "skills" }, "content-source: catalog preloaded");
+		} catch (err) {
+			logger.warn({ err, category: "skills" }, "content-source: catalog preload failed");
 		}
 	}
 

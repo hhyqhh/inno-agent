@@ -85,27 +85,20 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
 		expect(container.querySelector("#session-sidebar-panel")).toBe(panel);
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "nav.notebook" }));
-		expect(appStore.page).toBe("notebook");
-		// Keep the chat/files segment expanded while the pointer stays on the rail
-		// so the clicked notebook button does not jump upward under the cursor.
-		expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
-		expect(panel.getAttribute("aria-hidden")).toBe("true");
-		const notebookPanel = container.querySelector("#notebook-sidebar-panel")!;
-		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
-		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
-		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-rail")!);
-		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "nav.skills" }));
 		expect(appStore.page).toBe("skills");
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
+		// Keep the chat/files segment expanded while the pointer stays on the rail
+		// so the clicked button does not jump upward under the cursor.
+		expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
+		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-rail")!);
+		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
 	});
 
 	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
 		vi.useFakeTimers();
 		try {
-			appStore.page = "learner";
+			appStore.page = "plugins";
 			const { container } = render(<Layout previewOpenDelay={0} />);
 			const rail = container.querySelector(".inno-desktop-sidebar-rail")!;
 			const segment = container.querySelector(".inno-desktop-sidebar-segment")!;
@@ -133,48 +126,6 @@ describe("Desktop sidebar message/file navigation", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-
-	it("pins the notebook sidebar and overlays chat preview without unmounting the pinned panel", async () => {
-		appStore.page = "skills";
-		const { container } = render(<Layout />);
-		const chatPanel = container.querySelector("#session-sidebar-panel")!;
-		expect(chatPanel.getAttribute("aria-hidden")).toBe("true");
-
-		const notebookButton = screen.getByRole("button", { name: "nav.notebook" });
-		fireEvent.pointerEnter(notebookButton);
-		await screen.findByRole("article", { name: "Sidebar notebook" });
-		const notebookPanel = container.querySelector("#notebook-sidebar-panel")!;
-		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
-		expect(notebookPanel.classList.contains("is-preview")).toBe(true);
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
-
-		fireEvent.click(screen.getByRole("button", { name: "Open note" }));
-		expect(appStore.page).toBe("notebook");
-		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
-
-		// Hovering chat while notebook sidebar is pinned overlays chat preview without hiding notebook panel.
-		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
-		expect(chatPanel.classList.contains("is-preview")).toBe(true);
-		expect(chatPanel.getAttribute("aria-hidden")).toBe("false");
-		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
-
-		act(() => appStore.setSidebarCollapsed(true));
-		fireEvent.pointerEnter(notebookButton);
-		expect(notebookPanel.classList.contains("is-preview")).toBe(true);
-		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
-
-		vi.useFakeTimers();
-		fireEvent.pointerLeave(notebookButton);
-		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
-		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
-
-		// Double-clicking a collapsed sidebar rail icon expands the sidebar directly.
-		fireEvent.doubleClick(notebookButton);
-		expect(appStore.sidebarCollapsed).toBe(false);
 	});
 
 	it("previews both views on another page and keeps the existing delayed close across the segment and panel", async () => {
@@ -207,7 +158,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		const { container } = render(<Layout />);
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
 		await screen.findByRole("article", { name: "Sidebar files" });
-		setPage("jobs");
+		setPage("plugins");
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.pointerEnter(messages);
 		const panel = container.querySelector("#session-sidebar-panel")!;
@@ -219,7 +170,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("keeps the closing file icon mounted for its exit animation and reuses it on re-entry", async () => {
-		appStore.page = "notebook";
+		appStore.page = "plugins";
 		const { container } = render(<Layout />);
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.pointerEnter(messages);
@@ -234,7 +185,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(files.getAttribute("aria-hidden")).toBe("true");
 		expect(files.disabled).toBe(true);
 		fireEvent.click(files);
-		expect(appStore.page).toBe("notebook");
+		expect(appStore.page).toBe("plugins");
 		fireEvent.pointerEnter(messages);
 		expect(screen.getByRole("radio", { name: "nav.files" })).toBe(files);
 		expect(files.disabled).toBe(false);
@@ -318,7 +269,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(appStore.sidebarWidth).toBe(366);
 		expect(appStore.sidebarCollapsed).toBe(true);
 		expect(appStore.page).toBe("chat");
-		setPage("notebook");
+		setPage("plugins");
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
 		expect(screen.getByRole("separator", { name: "sidebar.resize" }).getAttribute("aria-valuenow")).toBe("366");
@@ -374,7 +325,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("opens a hovered file through the existing preview action without forcing the sidebar open", async () => {
-		appStore.page = "learner";
+		appStore.page = "plugins";
 		appStore.sidebarCollapsed = true;
 		const onPreviewFile = vi.fn();
 		render(<Layout onPreviewFile={onPreviewFile} />);

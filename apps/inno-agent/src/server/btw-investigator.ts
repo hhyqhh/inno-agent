@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import type { RuntimePaths } from "../runtime.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
-import { searchConversations, searchKnowledge, searchWorkspaceFiles, type SearchRouteContext } from "./routes/search.js";
+import { searchConversations, searchWorkspaceFiles, type SearchRouteContext } from "./routes/search.js";
 
 export interface BtwTraceStepState {
 	id: string;
@@ -287,39 +287,10 @@ export async function investigateGlobalContext(input: {
 				if (c.sessionId) addRef({ type: "session", label: c.title, sessionId: c.sessionId });
 			}
 		}
-
-		if (input.signal?.aborted) return { contextDigest: "", traceSteps, refs };
-
-		const kbStart = Date.now();
-		const kbMap = new Map<string, Awaited<ReturnType<typeof searchKnowledge>>[number]>();
-		for (const term of terms.slice(0, 2)) {
-			for (const item of await searchKnowledge(ctx, term)) {
-				if (!kbMap.has(item.id)) kbMap.set(item.id, item);
-			}
-		}
-		const matchedKb = [...kbMap.values()].slice(0, 4);
-		const kbEnd = Date.now();
-		if (matchedKb.length > 0) {
-			pushStep({
-				id: `btw-tool-kb-${kbStart}`,
-				kind: "tool",
-				toolName: "knowledge_search",
-				title: `检索知识库与记忆（命中 ${matchedKb.length} 篇）`,
-				status: "completed",
-				startedAt: kbStart,
-				finishedAt: kbEnd,
-				args: JSON.stringify({ queries: terms.slice(0, 2), readonly: true }, null, 2),
-				text: matchedKb.map((k) => `- ${k.title}: ${k.snippet}`).join("\n"),
-			});
-			sections.push(
-				"【知识库/记忆匹配（只读）】\n" +
-				matchedKb.map((k) => `- 《${k.title}》(${k.subtitle ?? ""}): ${k.snippet}`).join("\n"),
-			);
-		}
 	}
 
 	const digestHeader = scope === "session"
-		? "以下是系统为本次会话内“顺便问问”执行的只读调查结果（优先当前会话工作区、关联工作区与知识库；仅作参考，你没有写权限）："
+		? "以下是系统为本次会话内“顺便问问”执行的只读调查结果（优先当前会话工作区与关联工作区；仅作参考，你没有写权限）："
 		: "以下是系统为本次全局“随便问问”执行的只读调查结果（仅作参考，你没有写权限）：";
 	const contextDigest = sections.length > 0
 		? [

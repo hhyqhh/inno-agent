@@ -138,13 +138,13 @@ export function sanitizeHomePath(value: string, homeDir: string = homedir()): st
 }
 
 /**
- * Resolve the log directory from INNO_DATA_DIR env var.
- * Falls back to ~/.inno-agent/data/log.
+ * Resolve the log directory from INNOAGENT_BASE_DATA_DIR env var.
+ * Falls back to ~/.innoagent-base/data/log.
  */
 export function getLogDir(): string {
-	const dataDir = process.env.INNO_DATA_DIR;
+	const dataDir = process.env.INNOAGENT_BASE_DATA_DIR;
 	if (dataDir) return join(dataDir, "log");
-	return join(homedir(), ".inno-agent", "data", "log");
+	return join(homedir(), ".innoagent-base", "data", "log");
 }
 
 /**
@@ -510,7 +510,7 @@ export function createAppLogger(options: CreateAppLoggerOptions = {}): pino.Logg
 
 /**
  * Create an isolated file-family logger (e.g. `channels-YYYY-MM-DD[.N].log`)
- * with its own rotation and disk-quota caps under `<INNO_DATA_DIR>/log/`.
+ * with its own rotation and disk-quota caps under `<INNOAGENT_BASE_DATA_DIR>/log/`.
  */
 export function createScopedFileLogger(options: {
 	prefix: string;
@@ -536,14 +536,14 @@ export function createScopedFileLogger(options: {
 /**
  * Shared Pino logger instance for Inno Agent.
  *
- * Log lines are written to `<INNO_DATA_DIR>/log/server-YYYY-MM-DD[.N].log` with
+ * Log lines are written to `<INNOAGENT_BASE_DATA_DIR>/log/server-YYYY-MM-DD[.N].log` with
  * daily + size-capped rotation (20 MiB/file, 200 MiB total, 30-day retention).
  */
 const logger = createAppLogger();
 
 /**
  * Dedicated file-family logger for external IM channel gateways (Feishu /
- * WeChat / bridge): writes to `<INNO_DATA_DIR>/log/channels-YYYY-MM-DD[.N].log`
+ * WeChat / bridge): writes to `<INNOAGENT_BASE_DATA_DIR>/log/channels-YYYY-MM-DD[.N].log`
  * (10 MiB/file, 50 MiB total, 14-day retention) so reconnect chatter cannot
  * drown out core runtime logs.
  */

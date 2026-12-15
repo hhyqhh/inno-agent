@@ -136,7 +136,7 @@ export class UnoSidecar {
 			}
 			throw new UnoEngineUnavailableError(
 				"未找到 LibreOffice 引擎。桌面版安装包已内置；服务器/开发环境请安装 " +
-				"LibreOffice（macOS: brew install --cask libreoffice）或设置 INNO_LIBREOFFICE_PATH。",
+				"LibreOffice（macOS: brew install --cask libreoffice）或设置 INNOAGENT_BASE_LIBREOFFICE_PATH。",
 			);
 		}
 		const python = await findOfficePython(engine.path);
@@ -195,7 +195,7 @@ export class UnoSidecar {
 				rejectReady(new UnoEngineUnavailableError(
 					`uno-bridge exited during startup (code=${code} signal=${signal ?? "none"})。` +
 					"macOS 上若使用 /Applications 里的 LibreOffice，其内置 python 受启动约束保护，" +
-					"无法被外部进程拉起——请改用随包内置引擎或设置 INNO_LIBREOFFICE_PATH 指向重签名副本。",
+					"无法被外部进程拉起——请改用随包内置引擎或设置 INNOAGENT_BASE_LIBREOFFICE_PATH 指向重签名副本。",
 				));
 			});
 			this.reader!.on("line", (line) => {

@@ -21,15 +21,15 @@ const paths = resolveRuntimePaths(parsed.options);
 // cold startup is not blocked by walking every directory in PATH.
 await applyRuntimeEnvironment(paths);
 
-// Port and host are resolved before lazy bootstrap (`--host > INNO_HOST > server.host > 127.0.0.1`).
+// Port and host are resolved before lazy bootstrap (`--host > INNOAGENT_BASE_HOST > server.host > 127.0.0.1`).
 const port = parsed.options.port
-	?? (process.env.INNO_PORT ? Number.parseInt(process.env.INNO_PORT, 10) : undefined)
+	?? (process.env.INNOAGENT_BASE_PORT ? Number.parseInt(process.env.INNOAGENT_BASE_PORT, 10) : undefined)
 	?? 3000;
 const host = resolveServerHost(
 	parsed.options,
-	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
+	parsed.options.host || process.env.INNOAGENT_BASE_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
 );
-const apiToken = process.env.INNO_API_TOKEN?.trim() || undefined;
+const apiToken = process.env.INNOAGENT_BASE_API_TOKEN?.trim() || undefined;
 const eagerBoot = isEagerBootEnabled(parsed.options);
 
 const app = createServerApp({
@@ -52,7 +52,7 @@ installProcessFallbacks({
 // Non-desktop/Docker: 4.0s + 3.5s = 7.5s < 10s). Inner worker shutdown grace
 // (1.2s / 2.0s) stays strictly below exitDeadlineMs so workers are reaped and
 // pending JSON writes finish before Master forces exit.
-const isDesktopShutdown = process.env.INNO_DESKTOP === "1";
+const isDesktopShutdown = process.env.INNOAGENT_BASE_DESKTOP === "1";
 const serverCloseTimeoutMs = isDesktopShutdown ? 1_500 : 4_000;
 const exitDeadlineMs = isDesktopShutdown ? 2_200 : 3_500;
 

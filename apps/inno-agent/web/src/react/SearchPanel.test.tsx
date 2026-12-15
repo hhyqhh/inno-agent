@@ -89,10 +89,10 @@ describe("SearchPanel", () => {
 		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
 		const tabs = screen.getAllByRole("tab");
 		fireEvent.keyDown(tabs[0], { key: "End" });
-		expect(document.activeElement).toBe(tabs[4]);
-		expect(tabs[4].getAttribute("aria-selected")).toBe("true");
-		expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[4].id);
-		fireEvent.keyDown(tabs[4], { key: "Home" });
+		expect(document.activeElement).toBe(tabs[3]);
+		expect(tabs[3].getAttribute("aria-selected")).toBe("true");
+		expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[3].id);
+		fireEvent.keyDown(tabs[3], { key: "Home" });
 		expect(document.activeElement).toBe(tabs[0]);
 		type("needle");
 		const input = screen.getByRole("combobox") as HTMLInputElement;

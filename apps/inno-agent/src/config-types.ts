@@ -32,19 +32,6 @@ export interface InnoSubagentsConfig {
 
 export interface InnoMemoryConfig {
 	/**
-	 * When true (default), the L1 learner profile is active: the per-turn
-	 * context pack (profile + recent events) is injected into the system prompt
-	 * and the learner tools record/update the profile. When false, the profile
-	 * is neither read into the prompt nor written by tools.
-	 */
-	l1Enabled: boolean;
-	/**
-	 * When true (default), L2 Wiki memory is active: the `l2_archive` /
-	 * `l2_query` tools can write and read the knowledge base. When false, those
-	 * tools become no-ops that report L2 is disabled.
-	 */
-	l2Enabled: boolean;
-	/**
 	 * When true (default), L3 cross-conversation recall is active: past sessions
 	 * are searched via sqlite and relevant snippets are auto-injected / the
 	 * `l3_recall` tool is exposed. When false, replies use only the current
@@ -129,15 +116,6 @@ export interface InnoMcpConfig {
 	enabled: boolean;
 }
 
-/**
- * Scheduler defaults. `timezone` is the fallback IANA timezone for scheduled
- * jobs that don't pin their own — previously hardcoded to Asia/Shanghai in
- * several spots; now configurable for users in other regions.
- */
-export interface InnoSchedulerConfig {
-	timezone: string;
-}
-
 /** What should happen when the desktop window's close button is clicked. */
 export type InnoCloseBehavior = "ask" | "hide" | "quit";
 
@@ -193,20 +171,9 @@ export interface InnoUiConfig {
 }
 
 /**
- * Content Hub. The single source for remotely-fetched, ready-to-use content:
- * the global skill library and the Simple Mode preset workspaces. Both used to
- * be either hardcoded (skill library → a fixed GitHub repo) or bundled with the
- * app (presets → `<codeDir>/presets/`). Centralizing them here lets a single
- * config block point the whole hub at a different source — including a private
- * self-hosted bundle service — without touching code.
- *
- * Two transport types:
- *   - "github": a public/private GitHub repo. `owner`/`repo`/`ref` locate it;
- *     `skillsPath`/`presetsPath` are the top-level directories within it.
- *     `token` raises the API rate limit / unlocks private repos.
- *   - "bundle": a self-hosted service exposing `GET {baseUrl}/index.json` and
- *     `GET {baseUrl}/{presets|skills}/{id}.tar.gz`. `token` (if set) is sent as
- *     a Bearer credential. Avoids GitHub rate limits for private deployments.
+ * Content Hub. Remote source for the global skill library. Centralizing it here
+ * lets a single config block point the skill library at a public/private GitHub
+ * repo or a self-hosted bundle service without touching code.
  */
 export interface InnoContentHubConfig {
 	type: "github" | "bundle";
@@ -218,7 +185,7 @@ export interface InnoContentHubConfig {
 	ref: string;
 	/** Top-level directory holding the skill library. */
 	skillsPath: string;
-	/** Top-level directory holding the preset workspaces. */
+	/** Top-level directory holding optional templates (kept for hub config compatibility). */
 	presetsPath: string;
 	/** Base URL of the self-hosted bundle service (type: "bundle"). */
 	baseUrl: string;
@@ -226,7 +193,7 @@ export interface InnoContentHubConfig {
 	token: string;
 }
 
-/** Built-in defaults — the public hub the app shipped with. */
+/** Built-in defaults — the public skill hub the app ships with. */
 export const DEFAULT_CONTENT_HUB: InnoContentHubConfig = {
 	type: "github",
 	owner: "Chloris-Blaxk",
@@ -238,54 +205,22 @@ export const DEFAULT_CONTENT_HUB: InnoContentHubConfig = {
 	token: "",
 };
 
-export interface PersonalChannelConfig {
-	enabled: boolean;
-	personalOnly?: boolean;
-	allowedUserIds?: string[];
-}
-
-export interface PersonalBridgeChannelConfig extends PersonalChannelConfig {
-	mode: "bridge";
-	sidecarBaseUrl: string;
-}
-
-export interface PersonalILinkChannelConfig extends PersonalChannelConfig {
-	mode?: "ilink";
-}
-
-/** Remote model settings for the optional pi-literature-review integration. */
-export interface InnoLiteratureReviewConfig {
-	/** Configured provider/model used for paper Q&A and synthesis. Empty means the active Pi model. */
-	chatProvider?: string;
-	chatModel?: string;
-	/** OpenAI-compatible embeddings endpoint. No Ollama fallback is configured by Inno. */
-	embedding?: {
-		baseUrl?: string;
-		apiKey?: string;
-		model?: string;
-	};
-	/** Optional Semantic Scholar key; without it that search source is skipped. */
-	semanticScholarApiKey?: string;
-	/** Contact email used by Unpaywall/OpenAlex polite pools for open-access lookup. */
-	mailto?: string;
-}
-
 export interface ModelRouteRef {
 	provider: string;
 	model: string;
 }
 
 /**
- * Asymmetric model routing (inspired by minimax-code): optionally direct
- * low-latency / background roles to cheaper Flash models while keeping the
- * primary reasoning model on `defaultProvider` / `defaultModel`.
+ * Asymmetric model routing: optionally direct low-latency / background roles
+ * to cheaper Flash models while keeping the primary reasoning model on
+ * `defaultProvider` / `defaultModel`.
  */
 export interface InnoModelRoutingConfig {
-	/** Model for stateless side completions: auto-titles, `/btw` default, learner drafts. */
+	/** Model for stateless side completions: auto-titles, `/btw` default. */
 	fastSide?: ModelRouteRef;
 	/** Model for background context compaction summaries. */
 	compaction?: ModelRouteRef;
-	/** Model for L1/L2 memory extraction and wiki maintenance. */
+	/** Model for domain memory extraction extensions. */
 	memory?: ModelRouteRef;
 }
 
@@ -299,24 +234,11 @@ export interface InnoConfig {
 		port: number;
 		host?: string;
 	};
-	feishu?: {
-		appId: string;
-		appSecret: string;
-	};
-	channels?: {
-		feishu?: PersonalChannelConfig;
-		qq?: PersonalBridgeChannelConfig;
-		wechat?: PersonalBridgeChannelConfig | PersonalILinkChannelConfig;
-		wecom?: { enabled: boolean };
-	};
-	bridge?: {
-		token: string;
-	};
 	github?: {
 		/** Personal access token to raise GitHub API rate limits for the skill library. */
 		token: string;
 	};
-	/** Remote source for the skill library + preset workspaces. */
+	/** Remote source for the skill library. */
 	contentHub?: InnoContentHubConfig;
 	subagents?: InnoSubagentsConfig;
 	memory?: InnoMemoryConfig;
@@ -325,7 +247,6 @@ export interface InnoConfig {
 	ui?: InnoUiConfig;
 	/** Max concurrent chat sessions in worker-pool mode (1, 3, 5, or "unlimited"; default 3). */
 	maxConcurrentSessions?: MaxConcurrentSessions;
-	scheduler?: InnoSchedulerConfig;
 	/**
 	 * Optional OCR API config (Baidu PaddleOCR-VL). When the configured model
 	 * cannot recognize images, the agent calls the `ocr_image` tool which uses
@@ -344,10 +265,8 @@ export interface InnoConfig {
 	tavily?: {
 		apiKey: string;
 	};
-	/** Literature search, open-access PDFs, and grounded paper Q&A. */
-	literatureReview?: InnoLiteratureReviewConfig;
 	/**
-	 * Third-party PI extensions bundled with inno-agent. All default to
+	 * Third-party PI extensions bundled with innoagent-base. All default to
 	 * enabled; set `enabled: false` to opt out without uninstalling.
 	 */
 	plugins?: {
@@ -361,7 +280,6 @@ export interface InnoConfig {
 		xlsxEditor?: { enabled?: boolean };
 		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
-		literatureReview?: { enabled?: boolean };
 	};
 }
 

@@ -1,12 +1,9 @@
 import type { FocusEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	CircleUserRound,
-	Clock,
 	Folder,
 	Home,
 	MessageSquareText,
-	NotebookText,
 	Puzzle,
 	WandSparkles,
 } from "lucide-react";
@@ -137,18 +134,14 @@ export function SidebarRail({
 					/>
 				</div>
 				{([
-					["notebook", t("nav.notebook"), <NotebookText size={17} strokeWidth={1.85} />],
 					["skills", t("nav.skills"), <WandSparkles size={17} strokeWidth={1.85} />],
 					["plugins", t("nav.plugins"), <Puzzle size={17} strokeWidth={1.85} />],
-					["learner", t("nav.learner"), <CircleUserRound size={17} strokeWidth={1.85} />],
-					["jobs", t("nav.jobs"), <Clock size={17} strokeWidth={1.85} />],
 				] as const).map(([destination, label, icon]) => (
 					<Tooltip
 						key={destination}
 						label={label}
 						side="right"
 						sideOffset={8}
-						open={destination === "notebook" && (canPreviewNotebook || notebookPreviewOpen) ? false : undefined}
 					>
 						<button
 							type="button"
@@ -157,18 +150,13 @@ export function SidebarRail({
 							aria-current={page === destination ? "page" : undefined}
 							onPointerEnter={() => {
 								prefetchPage(destination);
-								if (destination === "notebook") onOpenNotebookPreview();
-								else onSchedulePreviewPointerClose();
+								onSchedulePreviewPointerClose();
 							}}
-							onPointerLeave={destination === "notebook" ? onSchedulePreviewPointerClose : undefined}
-							onFocus={(event) => {
+							onFocus={() => {
 								prefetchPage(destination);
-								if (destination === "notebook") onOpenNotebookPreviewForFocus(event);
-								else onSchedulePreviewClose();
+								onSchedulePreviewClose();
 							}}
-							onBlur={destination === "notebook" ? onSchedulePreviewClose : undefined}
 							onClick={() => onNavigateTo(destination)}
-							onDoubleClick={destination === "notebook" ? expandFromCollapsed : undefined}
 						>
 							{icon}
 						</button>

@@ -1,24 +1,20 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Download, ExternalLink, RotateCw, CheckCircle2, FileDown } from "lucide-react";
-import { getWikiStats } from "../../api/wiki.js";
 import { checkAppVersion, fetchDiagnosticsBundle } from "../../api/settings.js";
 import { settingsStore } from "../../stores/settings-store.js";
-import type { WikiStats } from "../../types/wiki.js";
 import type { AppUpdateState } from "../../types/settings.js";
 import { getRecentClientLogs } from "../../utils/logger.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { Button, pushNotice, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsStatusBadge } from "./primitives.js";
-import { formatBytes } from "./shared.js";
 import packageJson from "../../../package.json";
 
-const RELEASES_URL = "https://github.com/hhyqhh/inno-agent/releases";
+const RELEASES_URL = "";
 
 export function AboutSettings() {
 	const { t } = useTranslation();
 	const [healthOk, setHealthOk] = useState(false);
-	const [wikiStats, setWikiStats] = useState<WikiStats | null>(null);
 	const [isExportingDiagnostics, setIsExportingDiagnostics] = useState(false);
 	const [updateState, setUpdateState] = useState<AppUpdateState>({
 		status: "idle",
@@ -38,7 +34,6 @@ export function AboutSettings() {
 
 	useEffect(() => {
 		void fetch("/api/health").then((res) => setHealthOk(res.ok)).catch(() => setHealthOk(false));
-		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}, []);
 
 	// Sync live updater state when running inside Electron desktop.
@@ -61,7 +56,6 @@ export function AboutSettings() {
 	function handleRefresh() {
 		void settingsStore.load();
 		void fetch("/api/health").then((res) => setHealthOk(res.ok)).catch(() => setHealthOk(false));
-		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}
 
 	async function handleCheckUpdates() {
@@ -336,7 +330,7 @@ export function AboutSettings() {
 						</div>
 					) : null}
 
-					<div className="grid grid-cols-1 gap-x-6 gap-y-5 min-[30rem]:grid-cols-3">
+					<div className="grid grid-cols-1 gap-x-6 gap-y-5 min-[30rem]:grid-cols-2">
 						<div className="min-w-0">
 							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.version")}</div>
 							<div className="mt-1.5 font-mono text-lg font-semibold tabular-nums tracking-tight text-[var(--inno-text)]">
@@ -347,12 +341,6 @@ export function AboutSettings() {
 							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.server")}</div>
 							<div className={`mt-1.5 text-lg font-semibold tracking-tight ${healthOk ? "text-[var(--inno-success)]" : "text-[var(--inno-danger)]"}`}>
 								{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
-							</div>
-						</div>
-						<div className="min-w-0">
-							<div className="text-xs text-[var(--inno-text-subtle)]">{t("settings.stats.wiki")}</div>
-							<div className="mt-1.5 text-lg font-semibold tabular-nums tracking-tight text-[var(--inno-text)]">
-								{wikiStats ? t("settings.stats.wikiStat", { count: wikiStats.pageCount, size: formatBytes(wikiStats.totalSize) }) : "-"}
 							</div>
 						</div>
 					</div>

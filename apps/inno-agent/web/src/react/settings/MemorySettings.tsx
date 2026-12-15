@@ -6,66 +6,43 @@ import { useStoreSnapshot } from "../hooks.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 
-/* ---------- Memory layer toggles (L1/L2/L3) ---------- */
-
-type MemoryLayer = "l1Enabled" | "l2Enabled" | "l3Enabled";
+/* ---------- Memory layer toggles (L3) ---------- */
 
 function MemoryLayersCard({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
-	const initial = {
-		l1Enabled: settings.memory?.l1Enabled !== false,
-		l2Enabled: settings.memory?.l2Enabled !== false,
-		l3Enabled: settings.memory?.l3Enabled !== false,
-	};
-	const [state, setState] = useState(initial);
-	const [savingKey, setSavingKey] = useState<MemoryLayer | null>(null);
+	const [l3Enabled, setL3Enabled] = useState(settings.memory?.l3Enabled !== false);
+	const [saving, setSaving] = useState(false);
 
 	useEffect(() => {
-		setState({
-			l1Enabled: settings.memory?.l1Enabled !== false,
-			l2Enabled: settings.memory?.l2Enabled !== false,
-			l3Enabled: settings.memory?.l3Enabled !== false,
-		});
-	}, [settings.memory?.l1Enabled, settings.memory?.l2Enabled, settings.memory?.l3Enabled]);
+		setL3Enabled(settings.memory?.l3Enabled !== false);
+	}, [settings.memory?.l3Enabled]);
 
-	async function handleToggle(key: MemoryLayer, next: boolean) {
-		setState((s) => ({ ...s, [key]: next }));
-		setSavingKey(key);
+	async function handleToggle(next: boolean) {
+		setL3Enabled(next);
+		setSaving(true);
 		try {
-			await settingsStore.saveMemory({ [key]: next });
+			await settingsStore.saveMemory({ l3Enabled: next });
 		} catch {
-			setState((s) => ({ ...s, [key]: !next }));
+			setL3Enabled(!next);
 		} finally {
-			setSavingKey(null);
+			setSaving(false);
 		}
 	}
 
-	const layers: { key: MemoryLayer; ns: "l1" | "l2" | "memory" }[] = [
-		{ key: "l1Enabled", ns: "l1" },
-		{ key: "l2Enabled", ns: "l2" },
-		{ key: "l3Enabled", ns: "memory" },
-	];
-
 	return (
 		<SettingsCard divided>
-			{layers.map(({ key, ns }) => {
-				const enabled = state[key];
-				return (
-					<SettingsRow
-						key={key}
-						label={t(`settings.${ns}.title`)}
-						description={enabled ? t(`settings.${ns}.onDesc`) : t(`settings.${ns}.offDesc`)}
-						control={
-							<Switch
-								checked={enabled}
-								aria-label={t(`settings.${ns}.title`)}
-								onChange={(next) => void handleToggle(key, next)}
-								disabled={savingKey === key}
-							/>
-						}
+			<SettingsRow
+				label={t("settings.memory.title")}
+				description={l3Enabled ? t("settings.memory.onDesc") : t("settings.memory.offDesc")}
+				control={
+					<Switch
+						checked={l3Enabled}
+						aria-label={t("settings.memory.title")}
+						onChange={(next) => void handleToggle(next)}
+						disabled={saving}
 					/>
-				);
-			})}
+				}
+			/>
 		</SettingsCard>
 	);
 }

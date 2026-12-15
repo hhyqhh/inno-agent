@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { WebSocketServer } from "ws";
@@ -25,14 +25,8 @@ import type { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import { permissionBridge } from "./agent/permission-bridge.js";
 import { questionBridge } from "./agent/question-bridge.js";
 import { streamRegistry, type TurnLedgerAdapter } from "./chat/stream-registry.js";
-import { cancelAllDeferredRuns } from "./scheduler/deferred-runs.js";
-import { ChannelRegistry } from "./channels/channel.js";
-import { JobStore } from "./scheduler/job-store.js";
-import { CheckInStore } from "./checkins/check-in-store.js";
-import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import type { McpHub } from "./mcp/mcp-hub.js";
-import type { CronScheduler } from "./scheduler/cron-scheduler.js";
 import { HttpError, json, readBody } from "./server/http-helpers.js";
 import { isLoopbackHost, validateApiToken, validateHttpRequestSecurity } from "./server/http-security.js";
 import { serveStatic } from "./server/static-serve.js";
@@ -58,15 +52,11 @@ import {
 	installSkillMarkdown as installSkillMarkdownArchive,
 	installSkillZip as installSkillZipArchive,
 } from "./server/archive-importer.js";
-import { createChannelLifecycle } from "./server/channel-lifecycle.js";
 import { createFileConfigStore } from "./server/config-store.js";
 import { getQueueBlocker, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTimeout } from "./server/queue-guard.js";
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
-import { handleChannelsRoutes } from "./server/routes/channels.js";
-import { handleJobsRoutes } from "./server/routes/jobs.js";
-import { handleCheckInsRoutes } from "./server/routes/checkins.js";
 import { handleMcpRoutes } from "./server/routes/mcp.js";
 import { handleSettingsRoutes } from "./server/routes/settings.js";
 import { handleSkillsRoutes } from "./server/routes/skills.js";
@@ -76,9 +66,6 @@ import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
 import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
 import { handleSessionsRoutes } from "./server/routes/sessions.js";
 import { handleSearchRoutes } from "./server/routes/search.js";
-import { handleLearnerRoutes } from "./server/routes/learner.js";
-import { handleWikiRoutes } from "./server/routes/wiki.js";
-import { handlePresetsRoutes } from "./server/routes/presets.js";
 import { handlePracticeRoutes } from "./server/routes/practice.js";
 import { handleChatRoutes } from "./server/routes/chat.js";
 import { handleCommandsRoutes } from "./server/routes/commands.js";
@@ -170,7 +157,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		disableWordPreviewWarm = false,
 	} = options;
 	const loopbackOnly = isLoopbackHost(host);
-	const { dataDir, l2DataDir, skillsDir, webDistDir } = paths;
+	const { dataDir, skillsDir, webDistDir } = paths;
 
 	const eventLoopMonitor = new EventLoopDelayMonitor(20);
 	eventLoopMonitor.start();
@@ -232,11 +219,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	);
 	const contentHubCatalog = new ContentHubCatalog({
 		dataDir,
-		paths,
 		skillsDir,
 		getConfig: () => configStore.get(),
-		listBundledPresets,
-		listRemotePresets,
 	});
 	const skillRegistry = createSkillRegistry({
 		paths,
@@ -250,9 +234,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		completePromptOnce,
 	});
 
-	let jobStore!: JobStore;
-	let checkInStore!: CheckInStore;
-	let channelRegistry!: ChannelRegistry;
 	let workspaceRegistry!: WorkspaceRegistry;
 	let runRecordStore!: RunRecordStore;
 	let terminalManager!: TerminalSessionManager;
@@ -279,14 +260,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		const store = await pending.catch(() => null);
 		store?.close();
 	}
-
-	let scheduler: CronScheduler | null = null;
-
-	const channelLifecycle = createChannelLifecycle({
-		dataDir,
-		configStore,
-		getChannelRegistry: () => channelRegistry,
-	});
 
 	let bootstrapped = false;
 	let agentReady = false;
@@ -340,9 +313,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			await seedManagedMcpConfig(paths);
 
 			await Promise.all([
-				mkdir(paths.learnerDataDir, { recursive: true }),
 				mkdir(paths.sessionDir, { recursive: true }),
-				mkdir(paths.jobsDir, { recursive: true }),
 				mkdir(paths.skillsDir, { recursive: true }),
 				mkdir(paths.workspaceDir, { recursive: true }),
 			]);
@@ -377,10 +348,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				}
 			}
 
-			jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
-			await jobStore.normalizePersistedJobsAsync();
-			checkInStore = new CheckInStore(dataDir, config.scheduler?.timezone, jobStore);
-			channelRegistry = new ChannelRegistry(join(dataDir, "channels", "default-targets.json"));
 			workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, dataDir);
 			workspaceRegistry.ensureBootstrapped();
 			try {
@@ -418,16 +385,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			});
 
 			await skillRegistry.migrateLegacyPiSkills();
-			channelLifecycle.initializeFromConfig();
-
-			// Backfill legacy push_reminder jobs with the persisted default Feishu target.
-			const defaultFeishuTarget = channelRegistry.getDefaultTarget("feishu");
-			if (defaultFeishuTarget) {
-				for (const job of await jobStore.listAsync()) {
-					if (job.taskType !== "push_reminder" || job.channel) continue;
-					await jobStore.mutate(job.id, () => ({ channel: "feishu", target: defaultFeishuTarget }));
-				}
-			}
 
 			bootstrapped = true;
 			logger.info("[inno-server] application bootstrap complete");
@@ -458,17 +415,10 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			await ensureBootstrapped();
 			const runtime = await initializeAgentRuntime({
 				paths,
-				dataDir,
 				sandbox,
 				configStore,
-				getStateDb: () => stateDb,
-				jobStore,
-				checkInStore,
-				channelRegistry,
 				workspaceRegistry,
 				runRecordStore,
-				sessionMetaStore,
-				channelLifecycle,
 				scheduleSkillsReload,
 				getMasterL3Store,
 				sessionFileFromId,
@@ -481,7 +431,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			mcpHub = runtime.mcpHub;
 			lastMcpEnabled = runtime.lastMcpEnabled;
 			ownedWorkerPool = runtime.ownedWorkerPool;
-			scheduler = runtime.scheduler;
 			agentReady = true;
 		})().catch((err) => {
 			mcpHub = null;
@@ -536,34 +485,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		importWorkspaceZipArchive(workspaceRegistry, fileName, data, name);
 
 	const { dispatch: dispatchRoutes } = createRouteDispatcher({
-		checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore, jobStore }),
-		jobs: (req, res, method, url) => handleJobsRoutes(req, res, method, url, {
-			jobStore,
-			channelRegistry,
-			checkInStore,
-			resolveSessionPath: (sessionId) => {
-				const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-				return sessionPath && existsSync(sessionPath) ? sessionPath : null;
-			},
-			workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
-			recordJobRunSession: sessionMetaStore.recordJobRunSession,
-			abortJobRun: async (sessionId) => {
-				const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-				if (!sessionPath || !existsSync(sessionPath)) return false;
-				return getAgentExecutor().abortJobPromptInSession(sessionPath);
-			},
-		}),
-		channels: (req, res, method, url) => handleChannelsRoutes(req, res, method, url, {
-			channelRegistry,
-			dataDir,
-			configPath: paths.configPath,
-			configStore,
-			getDispatcher: channelLifecycle.getDispatcher,
-			getBridgeToken: () => configStore.get().bridge?.token,
-			reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-			getWechatChannel: channelLifecycle.getWechatChannel,
-			setWechatChannel: channelLifecycle.setWechatChannel,
-		}),
 		skills: (req, res, method, url) => handleSkillsRoutes(req, res, method, url, {
 			skillsDir,
 			scheduleSkillsReload,
@@ -578,8 +499,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		}),
 		sessions: (req, res, method, url) => handleSessionsRoutes(req, res, method, url, {
 			workspaceRegistry, dataDir, paths,
-			getContentSource: () => contentHubCatalog.getSource(),
-			getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
 			parseSessionFile,
 			parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
 			parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
@@ -615,8 +534,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			runQueueOpWithTimeout,
 		}),
 		search: (req, res, method, url) => handleSearchRoutes(req, res, method, url, { dataDir, paths, workspaceRegistry }),
-		wiki: (req, res, method, url) => handleWikiRoutes(req, res, method, url, { l2DataDir }),
-		learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { paths, completePromptOnce }),
 		workspaces: (req, res, method, url) => handleWorkspacesRoutes(req, res, method, url, {
 			workspaceRegistry, dataDir, paths,
 			installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
@@ -625,12 +542,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			releaseQueueFromQuestionBlockedTurn,
 			runQueueOpWithTimeout,
 		}),
-		presets: (req, res, method, url) => handlePresetsRoutes(req, res, method, url, {
-			paths,
-			listPresetLibrary: (forceRefresh) => contentHubCatalog.listPresetLibrary(forceRefresh),
-		}),
 		practice: (req, res, method, url) => handlePracticeRoutes(req, res, method, url, {
-			workspaceRegistry, l2DataDir, terminalManager, runRecordStore,
+			workspaceRegistry, terminalManager, runRecordStore,
 		}),
 		plugins: (req, res, method, url) => handlePluginsRoutes(req, res, method, url, {
 			paths, configStore, scheduleSkillsReload,
@@ -638,8 +551,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		settings: (req, res, method, url) => handleSettingsRoutes(req, res, method, url, {
 			paths,
 			configStore,
-			reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-			reloadChannels: channelLifecycle.reloadChannels,
 			scheduleSkillsReload,
 			invalidateContentSource: () => {
 				contentHubCatalog.invalidate();
@@ -837,9 +748,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		setPromptEventObserver(null);
 		questionBridge.setPersistence(null);
 		permissionBridge.setPersistence(null);
-		try { scheduler?.stop(); } catch { /* best effort */ }
-		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
-		channelLifecycle.stopDispatcher();
 		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
 		try { server.closeIdleConnections?.(); } catch { /* best effort */ }
 		killSharedUnoSidecar();
@@ -858,7 +766,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			closeMasterL3Store(),
 			closeWordPreviews(),
 			flushAllJsonWrites(),
-			...channelLifecycle.stopRealtimeChannels(),
 		];
 		await Promise.allSettled(asyncCleanups);
 		if (poolToReset && getAgentExecutor() === poolToReset) {
@@ -901,11 +808,11 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				logger.info({ host: boundHost, port: boundPort, eagerBoot }, `[inno-server] listening on http://${displayHost}:${boundPort}`);
 				if (!isLoopbackHost(boundHost)) {
 					if (apiToken) {
-						logger.info({ host: boundHost, port: boundPort }, "[inno-server] listening on a non-loopback address with INNO_API_TOKEN authentication enabled");
+						logger.info({ host: boundHost, port: boundPort }, "[inno-server] listening on a non-loopback address with INNOAGENT_BASE_API_TOKEN authentication enabled");
 					} else {
 						logger.warn(
 							{ host: boundHost, port: boundPort },
-							"[inno-server] listening on a non-loopback address without authentication; set INNO_API_TOKEN or protect access with a firewall, VPN, or authenticated reverse proxy",
+							"[inno-server] listening on a non-loopback address without authentication; set INNOAGENT_BASE_API_TOKEN or protect access with a firewall, VPN, or authenticated reverse proxy",
 						);
 					}
 				}

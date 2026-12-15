@@ -67,13 +67,13 @@ describe("Agent command sidecar store", () => {
 
 	it("collapses legacy expanded command text without sidecar metadata", () => {
 		const merged = mergeSessionAgentCommands(dataDir, "old-session", [
-			{ role: "user", content: "请使用 l3_recall 工具回顾我们之前的对话，总结一下最近学过的重点。", timestamp: 1 },
-			{ role: "user", content: "请将以下关于我的信息记录到学习者画像（L1），并简短确认你记住了什么：喜欢用图示学习", timestamp: 2 },
+			{ role: "user", content: "请使用 l3_recall 工具回顾我们之前的对话，总结一下近期的重点内容。", timestamp: 1 },
+			{ role: "user", content: "请使用 l3_recall 工具检索我们过去的对话，并结合检索结果回答：函数定义", timestamp: 2 },
 			{ role: "user", content: "普通文本", timestamp: 3 },
 		]);
 
 		expect(merged[0].content).toBe("/recall");
-		expect(merged[1].content).toBe("/remember 喜欢用图示学习");
+		expect(merged[1].content).toBe("/recall 函数定义");
 		expect(merged[2].content).toBe("普通文本");
 	});
 });

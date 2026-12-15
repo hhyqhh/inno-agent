@@ -50,7 +50,7 @@ export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: bo
 					isSending
 					startedAt={effective.startedAt}
 					finishedAt={null}
-					error={effective.error}
+					error={effective.error ?? undefined}
 					showText
 					fallbackText={effective.text}
 					pendingQuestion={pendingQuestion}

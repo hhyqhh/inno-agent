@@ -52,7 +52,7 @@ export function createDocumentTools(
 			// The tool context is session-scoped. The process environment points at
 			// the runtime's default workspace and can be different from the
 			// workspace bound to the current chat session.
-			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
+			const workspaceDir = ctx.cwd || process.env.INNOAGENT_BASE_WORKSPACE_DIR || process.cwd();
 			const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
 			const resolvedPath = await resolveAllowedReadPathAsync(typed.filePath, [workspaceDir, ...extraDirs]);
 			if (!resolvedPath) {

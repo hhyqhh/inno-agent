@@ -121,7 +121,6 @@ describe("chat welcome shortcuts", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByRole("button", { name: "home.addCard" }));
-		expect(screen.getByText("home.groupOverview")).toBeTruthy();
 		expect(screen.getByText("home.groupWorkspaces")).toBeTruthy();
 
 		fireEvent.change(screen.getByPlaceholderText("home.searchCards"), { target: { value: "non-existent-xyz" } });

@@ -127,7 +127,7 @@ const MANAGED_DEFAULT = {
 			// Protect Inno Agent's own secret-bearing runtime configuration files
 			// (LLM API keys, channel appSecrets, MCP tokens) from unprompted reads.
 			"**/config/config.json": { action: "deny", reason: "Inno Agent config.json contains API keys and channel secrets." },
-			"**/.inno-agent/config/*": { action: "deny", reason: "Inno Agent runtime config files contain secrets." },
+			"**/.innoagent-base/config/*": { action: "deny", reason: "Inno Agent runtime config files contain secrets." },
 			"**/mcp-adapter.json": { action: "deny", reason: "MCP configuration may contain server credentials and tokens." },
 			"**/auth.json": { action: "deny", reason: "auth.json contains authentication tokens." },
 			// Host credential and shell history files (aligned with minimax-code fs-permission.ts).

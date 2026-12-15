@@ -270,8 +270,6 @@ const minimalPaths = {
 	sessionDir: "/tmp/inno-test/data/sessions",
 	skillsDir: "/tmp/inno-test/skills",
 	workspaceDir: "/tmp/inno-test/workspace",
-	l1DataDir: "/tmp/inno-test/data/l1",
-	l2DataDir: "/tmp/inno-test/data/l2",
 	l3DataDir: "/tmp/inno-test/data/l3",
 } as unknown as RuntimePaths;
 

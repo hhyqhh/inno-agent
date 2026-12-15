@@ -130,7 +130,7 @@ ServerResponse.prototype.end = function (...args) {
 `);
 	port = await getFreePort();
 	const childEnv: NodeJS.ProcessEnv = { ...process.env, LOG_LEVEL: "debug" };
-	delete childEnv.INNO_HOST;
+	delete childEnv.INNOAGENT_BASE_HOST;
 	child = spawn(
 		process.execPath,
 		["--import", pathToFileURL(errorHook).href, "--import", "tsx", SERVER_ENTRY, "--home", home, "--data-dir", join(home, "data"), "--workspace", workspace, "--port", String(port)],
@@ -203,7 +203,7 @@ describe("server smoke", () => {
 			const deadline = Date.now() + 15_000;
 			while (!startupResponse && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 25));
 			expect(startupResponse, childLog).toBeDefined();
-			for (const path of ["/api/sessions", "/api/sessions/startup-history.jsonl", "/api/workspaces", "/api/jobs", "/api/channels", "/api/settings", "/api/chat/status/missing.jsonl", "/api/workspace/tree"]) {
+			for (const path of ["/api/sessions", "/api/sessions/startup-history.jsonl", "/api/workspaces", "/api/settings", "/api/chat/status/missing.jsonl", "/api/workspace/tree"]) {
 				const res = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3_000) });
 				expect(res.status, path).toBe(200);
 				await res.arrayBuffer();
@@ -325,30 +325,6 @@ describe("server smoke", () => {
 		expect((await unarchive.json()) as { archived: boolean }).toEqual({ id: "some-session.jsonl", archived: false });
 	});
 
-	it("GET /api/jobs returns 200", async () => {
-		const res = await api("/api/jobs");
-		expect(res.status).toBe(200);
-	});
-
-	it("GET /api/checkins exposes today's derived plan", async () => {
-		const res = await api("/api/checkins/today");
-		expect(res.status).toBe(200);
-		const body = await res.json() as { dayStatus: string; todayCheckedIn: boolean };
-		expect(body.dayStatus).toBe("no_tasks");
-		expect(body.todayCheckedIn).toBe(false);
-	});
-
-	it("POST /api/jobs with an invalid cron returns 400 (route-domain extraction guard)", async () => {
-		const res = await fetch(`http://127.0.0.1:${port}/api/jobs`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ name: "bad", cron: "not a cron", prompt: "x", taskType: "custom_prompt" }),
-		});
-		expect(res.status).toBe(400);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toContain("Invalid cron");
-	});
-
 	it("PUT /api/settings/theme accepts a valid theme and rejects an invalid one", async () => {
 		const ok = await fetch(`http://127.0.0.1:${port}/api/settings/theme`, {
 			method: "PUT",
@@ -399,7 +375,7 @@ describe("server smoke", () => {
 		const res = await fetch(`http://127.0.0.1:${port}/api/settings/memory`, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ l2Enabled: "yes" }),
+			body: JSON.stringify({ l3Enabled: "yes" }),
 		});
 		expect(res.status).toBe(400);
 	});
@@ -420,63 +396,10 @@ describe("server smoke", () => {
 		expect(term.status).toBe(400);
 	});
 
-	it("GET /api/channels returns 200 with an empty list (no channels configured)", async () => {
-		const res = await api("/api/channels");
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
-	});
-
-	it("GET /api/presets returns 200 with the bundled presets", async () => {
-		const res = await api("/api/presets");
-		expect(res.status).toBe(200);
-		const body = (await res.json()) as Array<{ id: string }>;
-		expect(Array.isArray(body)).toBe(true);
-		expect(body.length).toBeGreaterThan(0);
-	});
-
-	it("POST /api/bridge/messages returns 404 when no bridge is configured", async () => {
-		const res = await fetch(`http://127.0.0.1:${port}/api/bridge/messages`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({}),
-		});
-		expect(res.status).toBe(404);
-	});
-
 	it("GET /api/skills returns 200 with a list", async () => {
 		const res = await api("/api/skills");
 		expect(res.status).toBe(200);
 		expect(Array.isArray(await res.json())).toBe(true);
-	});
-
-	it("learner profile: goal create → patch → delete round-trip", async () => {
-		const profile = await api("/api/learner/profile");
-		expect(profile.status).toBe(200);
-
-		const created = await fetch(`http://127.0.0.1:${port}/api/learner/profile/goals`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ title: "smoke goal" }),
-		});
-		expect(created.status).toBe(201);
-		const goal = (await created.json()) as { goal_id: string; title: string };
-		expect(goal.title).toBe("smoke goal");
-
-		const patched = await fetch(`http://127.0.0.1:${port}/api/learner/profile/goals/${goal.goal_id}`, {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ status: "paused" }),
-		});
-		expect(patched.status).toBe(200);
-
-		const removed = await fetch(`http://127.0.0.1:${port}/api/learner/profile/goals/${goal.goal_id}`, { method: "DELETE" });
-		expect(removed.status).toBe(200);
-		const gone = await fetch(`http://127.0.0.1:${port}/api/learner/profile/goals/${goal.goal_id}`, {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ status: "active" }),
-		});
-		expect(gone.status).toBe(404);
 	});
 
 	it("POST /api/skills/upload validates required fields", async () => {
@@ -491,76 +414,6 @@ describe("server smoke", () => {
 	it("GET /api/skills/:name/content returns 404 for a missing skill", async () => {
 		const res = await api("/api/skills/no-such-skill/content");
 		expect(res.status).toBe(404);
-	});
-
-	it("GET /api/jobs/:id/runs returns 200 for any id shape", async () => {
-		const res = await api("/api/jobs/job_missing/runs");
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
-	});
-
-	it("wiki: pages/graph/stats return 200, missing page 404, traversal 400", async () => {
-		expect((await api("/api/wiki/pages")).status).toBe(200);
-		expect((await api("/api/wiki/reviews")).status).toBe(200);
-		expect((await api("/api/wiki/graph")).status).toBe(200);
-		expect((await api("/api/wiki/stats")).status).toBe(200);
-		expect((await api("/api/wiki/page?path=wiki/concepts/nope.md")).status).toBe(404);
-		expect((await api("/api/wiki/page?path=../escape.md")).status).toBe(400);
-	});
-
-	it("wiki: page updates keep the deterministic index synchronized", async () => {
-		const path = "wiki/concepts/index-sync-smoke.md";
-		const content = [
-			"---",
-			"title: Index Sync Smoke",
-			"created: 2026-08-18",
-			"type: concept",
-			"tags: []",
-			"related: []",
-			"sources: []",
-			"source_ids: []",
-			"updated: 2026-08-18",
-			"status: draft",
-			"confidence: medium",
-			"---",
-			"# Index Sync Smoke",
-		].join("\n");
-
-		const saved = await fetch(`http://127.0.0.1:${port}/api/wiki/page`, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ path, content }),
-		});
-		expect(saved.status).toBe(200);
-		const indexAfterSave = await api("/api/wiki/page?path=wiki/index.md");
-		expect(indexAfterSave.status).toBe(200);
-		expect(((await indexAfterSave.json()) as { content: string }).content).toContain("[[concepts/index-sync-smoke]]");
-
-		const removed = await fetch(`http://127.0.0.1:${port}/api/wiki/page?path=${encodeURIComponent(path)}`, {
-			method: "DELETE",
-		});
-		expect(removed.status).toBe(200);
-		const indexAfterDelete = await api("/api/wiki/page?path=wiki/index.md");
-		expect(indexAfterDelete.status).toBe(200);
-		expect(((await indexAfterDelete.json()) as { content: string }).content).not.toContain("[[concepts/index-sync-smoke]]");
-	});
-
-	it("POST /api/l2/raw/upload stores a file and rejects empty payloads", async () => {
-		const bad = await fetch(`http://127.0.0.1:${port}/api/l2/raw/upload`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ fileName: "x.md" }),
-		});
-		expect(bad.status).toBe(400);
-
-		const ok = await fetch(`http://127.0.0.1:${port}/api/l2/raw/upload`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ fileName: "notes.md", mimeType: "text/markdown", dataBase64: Buffer.from("# hi").toString("base64") }),
-		});
-		expect(ok.status).toBe(201);
-		const body = (await ok.json()) as { rawPath: string };
-		expect(body.rawPath).toMatch(/^raw[\\/]uploads[\\/].*\.md$/);
 	});
 
 	it("GET /api/workspaces returns 200 with the default workspaces", async () => {
@@ -680,7 +533,6 @@ describe("server smoke", () => {
 
 	it.each([
 		["GET", "/api/sessions/%"],
-		["PATCH", "/api/jobs/%GG"],
 		["GET", "/api/skills/%E0%A4%A/content"],
 		["PATCH", "/api/mcp/servers/%C3%28"],
 		["GET", "/api/chat/status/%"],
@@ -806,7 +658,7 @@ describe("server smoke", () => {
 	it.each([
 		["/health", 200, 20],
 		["/api/health", 200, 20],
-		["/api/jobs", 200, 30],
+		["/api/skills", 200, 30],
 		["/api/request-logging-missing?request-log-secret=do-not-log", 404, 30],
 		["/assets/request-logging-missing.js", 404, 20],
 		["/%ZZ", 500, 20],
@@ -917,50 +769,7 @@ it("roundtrips and clears optional per-model effort without changing the origina
  }
 });
 
-it("hot-reloads bridge channels, live bridge token, and unregisters disabled channels", async () => {
-	const putChannels = (body: unknown) => fetch(`http://127.0.0.1:${port}/api/settings/channels`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	try {
-		const enabledRes = await putChannels({
-			bridge: { token: "live-bridge-token-1" },
-			channels: { qq: { enabled: true, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:19999" } },
-		});
-		expect(enabledRes.status).toBe(200);
-
-		const listAfterEnable = await (await api("/api/channels")).json() as Array<{ name: string; mode: string }>;
-		expect(listAfterEnable).toContainEqual(expect.objectContaining({ name: "qq", mode: "bridge" }));
-
-		// Wrong token rejected; newly configured live token passes auth.
-		const badAuth = await fetch(`http://127.0.0.1:${port}/api/bridge/messages`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Authorization: "Bearer stale-token" },
-			body: JSON.stringify({ channel: "qq", messageId: "m-bad", chatId: "c1", text: "" }),
-		});
-		expect(badAuth.status).toBe(401);
-
-		const goodAuth = await fetch(`http://127.0.0.1:${port}/api/bridge/messages`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Authorization: "Bearer live-bridge-token-1" },
-			body: JSON.stringify({ channel: "qq", messageId: "m-ok", chatId: "c1", text: "   " }),
-		});
-		expect(goodAuth.status).toBe(200);
-
-		// Disabling qq must unregister it from ChannelRegistry immediately.
-		const disabledRes = await putChannels({
-			channels: { qq: { enabled: false, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:19999" } },
-		});
-		expect(disabledRes.status).toBe(200);
-		const listAfterDisable = await (await api("/api/channels")).json() as Array<{ name: string }>;
-		expect(listAfterDisable.some((c) => c.name === "qq")).toBe(false);
-	} finally {
-		await putChannels({ channels: { qq: { enabled: false } } });
-	}
-});
-
-it("eagerly bootstraps on listen when INNO_EAGER_BOOT=1 and exits cleanly on SIGTERM", async () => {
+it("eagerly bootstraps on listen when INNOAGENT_BASE_EAGER_BOOT=1 and exits cleanly on SIGTERM", async () => {
 	const eagerHome = mkdtempSync(join(tmpdir(), "inno-eager-home-"));
 	const eagerPort = await getFreePort();
 	mkdirSync(join(eagerHome, "config"), { recursive: true });
@@ -975,7 +784,7 @@ it("eagerly bootstraps on listen when INNO_EAGER_BOOT=1 and exits cleanly on SIG
 		"--port", String(eagerPort),
 	], {
 		cwd: REPO_ROOT,
-		env: { ...process.env, INNO_EAGER_BOOT: "1", INNO_DESKTOP: "1" },
+		env: { ...process.env, INNOAGENT_BASE_EAGER_BOOT: "1", INNOAGENT_BASE_DESKTOP: "1" },
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 
@@ -990,7 +799,7 @@ it("eagerly bootstraps on listen when INNO_EAGER_BOOT=1 and exits cleanly on SIG
 			}
 		}, { timeout: 15_000 }).toBe(true);
 
-		await expect.poll(() => existsSync(join(eagerHome, "data", "jobs")), { timeout: 15_000 }).toBe(true);
+		await expect.poll(() => existsSync(join(eagerHome, "data", "sessions")), { timeout: 15_000 }).toBe(true);
 
 		const exitCode = await new Promise<number | null>((resolveExit) => {
 			eagerChild.once("exit", (code) => resolveExit(code));

@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { BookOpen, File, Folder, LoaderCircle, MessageSquareText, Search, X } from "lucide-react";
+import { File, Folder, LoaderCircle, MessageSquareText, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../../src/shared/search.js";
 import { searchInnoAgent } from "../api/search.js";
 import { Button, Dialog, getTabTriggerId, IconButton, Input, MenuOption, TabPanel, Tabs } from "./ui/index.js";
 
-const SEARCH_CATEGORIES: SearchCategory[] = ["all", "conversation", "workspace", "file", "knowledge"];
+const SEARCH_CATEGORIES: SearchCategory[] = ["all", "conversation", "workspace", "file"];
 const EMPTY_RESULTS: SearchResponse = { results: [], total: 0, counts: {} };
 
 function resultIcon(category: SearchResultCategory) {
@@ -13,7 +13,6 @@ function resultIcon(category: SearchResultCategory) {
 		case "conversation": return <MessageSquareText size={15} />;
 		case "workspace": return <Folder size={15} />;
 		case "file": return <File size={15} />;
-		case "knowledge": return <BookOpen size={15} />;
 	}
 }
 
@@ -106,11 +105,10 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 		conversation: t("globalSearch.tabs.conversation"),
 		workspace: t("globalSearch.tabs.workspace"),
 		file: t("globalSearch.tabs.file"),
-		knowledge: t("globalSearch.tabs.knowledge"),
 	}), [t]);
 	const resultGroups = useMemo(() => {
 		if (category !== "all") return [{ category, results }];
-		return (["conversation", "workspace", "file", "knowledge"] as const)
+		return (["conversation", "workspace", "file"] as const)
 			.map((item) => ({ category: item, results: results.filter((result) => result.category === item) }))
 			.filter((group) => group.results.length > 0);
 	}, [category, results]);

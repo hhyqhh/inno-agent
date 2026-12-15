@@ -18,17 +18,11 @@ const res = {} as ServerResponse;
 
 function makeHandlers() {
 	return {
-		checkins: vi.fn<RouteHandlers["checkins"]>().mockResolvedValue(false),
-		jobs: vi.fn<RouteHandlers["jobs"]>().mockResolvedValue(false),
-		channels: vi.fn<RouteHandlers["channels"]>().mockResolvedValue(false),
 		skills: vi.fn<RouteHandlers["skills"]>().mockResolvedValue(false),
 		plugins: vi.fn<RouteHandlers["plugins"]>().mockResolvedValue(false),
 		sessions: vi.fn<RouteHandlers["sessions"]>().mockResolvedValue(false),
 		search: vi.fn<RouteHandlers["search"]>().mockResolvedValue(false),
-		wiki: vi.fn<RouteHandlers["wiki"]>().mockResolvedValue(false),
-		learner: vi.fn<RouteHandlers["learner"]>().mockResolvedValue(false),
 		workspaces: vi.fn<RouteHandlers["workspaces"]>().mockResolvedValue(false),
-		presets: vi.fn<RouteHandlers["presets"]>().mockResolvedValue(false),
 		practice: vi.fn<RouteHandlers["practice"]>().mockResolvedValue(false),
 		settings: vi.fn<RouteHandlers["settings"]>().mockResolvedValue(false),
 		mcp: vi.fn<RouteHandlers["mcp"]>().mockResolvedValue(false),
@@ -102,11 +96,11 @@ describe("route prefix dispatch", () => {
 
 	it("uses the query-free prefix while passing the original URL and method to the handler", async () => {
 		const handlers = makeHandlers();
-		handlers.jobs.mockResolvedValue(true);
+		handlers.skills.mockResolvedValue(true);
 		const { dispatch } = createRouteDispatcher(handlers);
-		const url = "/api/jobs?next=/api/chat&bad=%";
+		const url = "/api/skills?next=/api/chat&bad=%";
 		expect(await dispatch(req, res, "POST", url)).toBe(true);
-		expect(handlers.jobs).toHaveBeenCalledExactlyOnceWith(req, res, "POST", url);
+		expect(handlers.skills).toHaveBeenCalledExactlyOnceWith(req, res, "POST", url);
 		expect(handlers.chat).not.toHaveBeenCalled();
 	});
 
@@ -154,9 +148,8 @@ describe("Agent readiness boundary", () => {
 		["GET", "/api/workspace/tree"], ["GET", "/api/workspace/activity"],
 		["GET", "/api/search?q=test"], ["GET", "/api/settings"],
 		["POST", "/api/settings/model"], ["PUT", "/api/settings/providers"],
-		["GET", "/api/jobs"], ["POST", "/api/jobs"],
 		["POST", "/api/terminal"], ["GET", "/api/chat/status/history.jsonl"],
-		["POST", "/api/chat/abort"], ["POST", "/api/jobs/run/stop"],
+		["POST", "/api/chat/abort"],
 		["GET", "/api/mcp"], ["GET", "/api/skills"],
 	])("does not wait for Agent: %s %s", (method, path) => {
 		expect(requiresAgent(method, path)).toBe(false);
@@ -166,7 +159,6 @@ describe("Agent readiness boundary", () => {
 		["POST", "/api/sessions"], ["POST", "/api/sessions/a.jsonl/activate?source=history"],
 		["POST", "/api/sessions/a.jsonl/branch-before-message"], ["POST", "/api/sessions/a.jsonl/generate-topic"],
 		["POST", "/api/btw/ask"], ["POST", "/api/btw/bring-back"],
-		["POST", "/api/bridge/messages"], ["POST", "/api/jobs/a/run"], ["POST", "/api/jobs/a/run/stream"],
 	])("waits for runtime operations: %s %s", (method, path) => {
 		expect(requiresAgent(method, path)).toBe(true);
 	});

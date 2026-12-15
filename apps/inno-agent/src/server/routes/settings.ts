@@ -22,12 +22,6 @@ import {
 	type InnoSmartInputConfig,
 } from "../../config.js";
 import { logger } from "../../logger.js";
-import {
-	applyLiteratureReviewSettingsPatch,
-	getLiteratureReviewSettingsView,
-	probeLiteratureReviewConnections,
-	type LiteratureReviewSettingsPatch,
-} from "../../agent/literature-review-config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
 import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
@@ -45,9 +39,6 @@ import { handleSettingsUiRoutes } from "./settings-ui.js";
 export interface SettingsRouteContext {
 	paths: RuntimePaths;
 	configStore: ConfigStore;
-	reloadFeishuChannel: () => Promise<void>;
-	/** Hot-reload all configured channels (Feishu, QQ, WeChat) after channel settings change. */
-	reloadChannels?: () => Promise<void>;
 	scheduleSkillsReload: () => void;
 	invalidateContentSource: () => void;
 }
@@ -171,12 +162,6 @@ export async function buildSafeSettings(config: InnoConfig) {
 				},
 			]),
 		),
-		feishu: config.feishu
-			? { ...config.feishu, appSecret: config.feishu.appSecret ? "****" : "" }
-			: undefined,
-		bridge: config.bridge
-			? { token: maskSecret(config.bridge.token) }
-			: undefined,
 		github: config.github
 			? { token: maskSecret(config.github.token) }
 			: undefined,
@@ -196,15 +181,12 @@ export async function buildSafeSettings(config: InnoConfig) {
 		computerUse: {
 			enabled: isComputerUseEnabled(config),
 			explicit: config.plugins?.computerUse?.enabled ?? null,
-			isDesktop: process.env.INNO_DESKTOP === "1",
+			isDesktop: process.env.INNOAGENT_BASE_DESKTOP === "1",
 		},
 		codemode: {
 			enabled: isCodemodeEnabled(config),
 		},
 		smartCompact: await getSmartCompactSettingsViewAsync(config),
-		// Overrides the raw config block so embedding/Semantic Scholar secrets
-		// are never exposed by the top-level spread above.
-		literatureReview: getLiteratureReviewSettingsView(config),
 	};
 }
 
@@ -233,101 +215,19 @@ export async function handleSettingsRoutes(
 	if (await handleSettingsProviderRoutes(req, res, method, url, subRouteDeps)) return true;
 	if (await handleSettingsUiRoutes(req, res, method, url, subRouteDeps)) return true;
 
-	// --- Channels Settings ---
-	if (method === "PUT" && url === "/api/settings/channels") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		let updatedConfig: InnoConfig;
-		try {
-			updatedConfig = await configStore.mutate((current) => {
-				const next: InnoConfig = { ...current };
-				if (body.feishu && typeof body.feishu === "object") {
-					const feishuBody = body.feishu as Record<string, unknown>;
-					const appId = typeof feishuBody.appId === "string" ? feishuBody.appId.trim() : "";
-					const appSecret = typeof feishuBody.appSecret === "string" ? feishuBody.appSecret.trim() : "";
-					if (appId) {
-						next.feishu = {
-							appId,
-							appSecret: appSecret && !appSecret.startsWith("****")
-								? appSecret
-								: (current.feishu?.appSecret || ""),
-						};
-					}
-				}
-				if (body.channels && typeof body.channels === "object") {
-					const channels = body.channels as Record<string, unknown>;
-					const nextChannels: Record<string, unknown> = { ...(current.channels ?? {}) };
-					for (const name of ["feishu", "qq", "wechat"] as const) {
-						const ch = channels[name];
-						if (ch && typeof ch === "object") {
-							const chObj = ch as Record<string, unknown>;
-							nextChannels[name] = {
-								...(nextChannels[name] as object ?? {}),
-								enabled: typeof chObj.enabled === "boolean" ? chObj.enabled : false,
-								...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
-								...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
-								...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
-								...(typeof chObj.sidecarBaseUrl === "string" ? { sidecarBaseUrl: chObj.sidecarBaseUrl.trim() } : {}),
-							};
-						}
-					}
-					next.channels = nextChannels as InnoConfig["channels"];
-				}
-				if (body.bridge && typeof body.bridge === "object") {
-					const bridgeBody = body.bridge as Record<string, unknown>;
-					const token = typeof bridgeBody.token === "string" ? bridgeBody.token.trim() : "";
-					if (token && !token.startsWith("****")) {
-						next.bridge = { token };
-					}
-				}
-				return next;
-			});
-		} catch (err) {
-			logger.warn({ err }, "failed to update channel settings");
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
-			return true;
-		}
-
-		// Hot-reload all channels (Feishu, QQ, WeChat, bridge token) so
-		// enabling, disabling, or rotating credentials takes effect immediately.
-		try {
-			if (ctx.reloadChannels) {
-				await ctx.reloadChannels();
-			} else {
-				await ctx.reloadFeishuChannel();
-			}
-		} catch (err) {
-			logger.warn({ err }, "channels hot-reload failed");
-		}
-
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
-
 	// --- Memory Settings (L3 cross-conversation recall toggle) ---
 	if (method === "PUT" && url === "/api/settings/memory") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const keys = ["l1Enabled", "l2Enabled", "l3Enabled"] as const;
-		if (keys.every((k) => typeof body[k] !== "boolean")) {
-			json(res, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
+		if (typeof body.l3Enabled !== "boolean") {
+			json(res, 400, { error: "l3Enabled must be a boolean" });
 			return true;
 		}
-		for (const k of keys) {
-			if (body[k] !== undefined && typeof body[k] !== "boolean") {
-				json(res, 400, { error: `${k} must be a boolean` });
-				return true;
-			}
-		}
-		const updatedConfig = await configStore.mutate((current) => {
-			const prev = current.memory ?? { l1Enabled: true, l2Enabled: true, l3Enabled: true };
-			return {
-				...current,
-				memory: {
-					l1Enabled: typeof body.l1Enabled === "boolean" ? body.l1Enabled : prev.l1Enabled,
-					l2Enabled: typeof body.l2Enabled === "boolean" ? body.l2Enabled : prev.l2Enabled,
-					l3Enabled: typeof body.l3Enabled === "boolean" ? body.l3Enabled : prev.l3Enabled,
-				},
-			};
-		});
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			memory: {
+				l3Enabled: body.l3Enabled as boolean,
+			},
+		}));
 		json(res, 200, await buildSafeSettings(updatedConfig));
 		return true;
 	}
@@ -440,22 +340,6 @@ export async function handleSettingsRoutes(
 		return true;
 	}
 
-	if (method === "PUT" && url === "/api/settings/github") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		if (typeof body.token !== "string") {
-			json(res, 400, { error: "Missing token (string)" });
-			return true;
-		}
-		const incoming = body.token.trim();
-		const updatedConfig = await configStore.mutate((current) => {
-			const token = incoming.startsWith("****") ? (current.github?.token ?? "") : incoming;
-			return { ...current, github: token ? { token } : undefined };
-		});
-		ctx.invalidateContentSource();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
-
 	if (method === "PUT" && url === "/api/settings/ocr") {
 		const body = (await readBody(req)) as Record<string, unknown>;
 		if (typeof body.token !== "string") {
@@ -490,29 +374,6 @@ export async function handleSettingsRoutes(
 			return { ...current, tavily: apiKey ? { apiKey } : undefined };
 		});
 		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
-
-	// --- Literature review settings. Extension registration is restart-scoped;
-	// model and embedding changes therefore take effect on the next restart. ---
-	if (method === "POST" && url === "/api/settings/literature-review/test") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
-		try {
-			json(res, 200, await probeLiteratureReviewConnections(configStore.get(), body));
-		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
-		}
-		return true;
-	}
-
-	if (method === "PUT" && url === "/api/settings/literature-review") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
-		try {
-			const updatedConfig = await configStore.mutate((current) => applyLiteratureReviewSettingsPatch(current, body));
-			json(res, 200, getLiteratureReviewSettingsView(updatedConfig));
-		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
-		}
 		return true;
 	}
 

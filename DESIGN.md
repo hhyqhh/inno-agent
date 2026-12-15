@@ -123,7 +123,7 @@ CSS 与 `motion/react`（`useUITransition`）统一消费以上时长层级，**
 
 - **桌面工作台、分栏与侧栏**：[docs/features/desktop-workbench.md](./docs/features/desktop-workbench.md)
 - **起始页、文件预览与 Office 编辑器**：[docs/features/workspace-and-office-editors.md](./docs/features/workspace-and-office-editors.md)、[docs/features/word-editor.md](./docs/features/word-editor.md)
-- **欢迎页、时间线、问卷与知识图谱**：[docs/features/chat-and-notebook.md](./docs/features/chat-and-notebook.md)
+- **欢迎页、时间线、问卷与模型选择器**：[docs/features/chat.md](./docs/features/chat.md)
 - **上下文用量指示器 & 思考强度选择器**：[docs/features/context-usage.md](./docs/features/context-usage.md)、[docs/features/reasoning-effort.md](./docs/features/reasoning-effort.md)
 
 ---

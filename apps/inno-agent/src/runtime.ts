@@ -8,13 +8,9 @@ export interface RuntimePaths {
 	configDir: string;
 	configPath: string;
 	dataDir: string;
-	learnerDataDir: string;
 	sessionDir: string;
-	jobsDir: string;
-	l2DataDir: string;
 	l3DataDir: string;
 	skillsDir: string;
-	presetCacheDir: string;
 	workspaceDir: string;
 	webDistDir: string;
 }
@@ -119,7 +115,7 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
 
 /**
  * Resolve the HTTP bind address with precedence:
- * `--host` CLI flag > `INNO_HOST` env var > `server.host` in `config.json` > `127.0.0.1`.
+ * `--host` CLI flag > `INNOAGENT_BASE_HOST` env var > `server.host` in `config.json` > `127.0.0.1`.
  */
 export function resolveServerHost(
 	options?: Pick<RuntimeCliOptions, "host">,
@@ -128,7 +124,7 @@ export function resolveServerHost(
 ): string {
 	const cliHost = options?.host?.trim();
 	if (cliHost) return cliHost;
-	const envHost = env.INNO_HOST?.trim();
+	const envHost = env.INNOAGENT_BASE_HOST?.trim();
 	if (envHost) return envHost;
 	const fileHost = configHost?.trim();
 	if (fileHost) return fileHost;
@@ -138,14 +134,14 @@ export function resolveServerHost(
 /**
  * Resolve whether the HTTP server should bootstrap stores, channels, and the
  * cron scheduler immediately on listen rather than lazily on the first `/api/*`
- * request. CLI flags (`--eager` / `--no-eager`) override `INNO_EAGER_BOOT`.
+ * request. CLI flags (`--eager` / `--no-eager`) override `INNOAGENT_BASE_EAGER_BOOT`.
  */
 export function isEagerBootEnabled(
 	options?: Pick<RuntimeCliOptions, "eager">,
 	env: NodeJS.ProcessEnv = process.env,
 ): boolean {
 	if (typeof options?.eager === "boolean") return options.eager;
-	const raw = env.INNO_EAGER_BOOT?.trim().toLowerCase();
+	const raw = env.INNOAGENT_BASE_EAGER_BOOT?.trim().toLowerCase();
 	return raw === "1" || raw === "true";
 }
 
@@ -157,27 +153,23 @@ export function resolveRuntimePaths(options: RuntimeCliOptions = {}): RuntimePat
 	const legacySkillsDir = join(cwd, ".inno", "skills");
 	const defaultHome = existsSync(legacyConfigPath)
 		? cwd
-		: join(homedir(), ".inno-agent");
+		: join(homedir(), ".innoagent-base");
 
-	const home = resolvePath(options.home ?? envPath("INNO_HOME"), defaultHome);
-	const configDir = resolvePath(options.configDir ?? envPath("INNO_CONFIG_DIR"), existsSync(legacyConfigPath) ? join(cwd, ".inno") : join(home, "config"));
-	const configPath = resolvePath(options.config ?? envPath("INNO_CONFIG_FILE"), join(configDir, "config.json"));
-	const dataDir = resolvePath(options.dataDir ?? envPath("INNO_DATA_DIR"), existsSync(legacyDataDir) ? legacyDataDir : join(home, "data"));
-	const skillsDir = resolvePath(options.skillsDir ?? envPath("INNO_SKILLS_DIR"), existsSync(legacySkillsDir) ? legacySkillsDir : join(home, "skills"));
-	const workspaceDir = resolvePath(options.workspaceDir ?? envPath("INNO_WORKSPACE_DIR"), cwd);
+	const home = resolvePath(options.home ?? envPath("INNOAGENT_BASE_HOME"), defaultHome);
+	const configDir = resolvePath(options.configDir ?? envPath("INNOAGENT_BASE_CONFIG_DIR"), existsSync(legacyConfigPath) ? join(cwd, ".inno") : join(home, "config"));
+	const configPath = resolvePath(options.config ?? envPath("INNOAGENT_BASE_CONFIG_FILE"), join(configDir, "config.json"));
+	const dataDir = resolvePath(options.dataDir ?? envPath("INNOAGENT_BASE_DATA_DIR"), existsSync(legacyDataDir) ? legacyDataDir : join(home, "data"));
+	const skillsDir = resolvePath(options.skillsDir ?? envPath("INNOAGENT_BASE_SKILLS_DIR"), existsSync(legacySkillsDir) ? legacySkillsDir : join(home, "skills"));
+	const workspaceDir = resolvePath(options.workspaceDir ?? envPath("INNOAGENT_BASE_WORKSPACE_DIR"), cwd);
 
 	return {
 		codeDir,
 		configDir,
 		configPath,
 		dataDir,
-		learnerDataDir: join(dataDir, "learner"),
 		sessionDir: join(dataDir, "sessions"),
-		jobsDir: join(dataDir, "jobs"),
-		l2DataDir: join(dataDir, "l2"),
 		l3DataDir: join(dataDir, "l3"),
 		skillsDir,
-		presetCacheDir: join(dataDir, "preset-cache"),
 		workspaceDir,
 		webDistDir: join(codeDir, "web", "dist"),
 	};
@@ -195,11 +187,11 @@ export async function applyRuntimeEnvironment(
 	paths: RuntimePaths,
 	options?: ApplyRuntimeEnvironmentOptions,
 ): Promise<void> {
-	process.env.INNO_CONFIG_DIR = paths.configDir;
-	process.env.INNO_CONFIG_FILE = paths.configPath;
-	process.env.INNO_DATA_DIR = paths.dataDir;
-	process.env.INNO_SKILLS_DIR = paths.skillsDir;
-	process.env.INNO_WORKSPACE_DIR = paths.workspaceDir;
+	process.env.INNOAGENT_BASE_CONFIG_DIR = paths.configDir;
+	process.env.INNOAGENT_BASE_CONFIG_FILE = paths.configPath;
+	process.env.INNOAGENT_BASE_DATA_DIR = paths.dataDir;
+	process.env.INNOAGENT_BASE_SKILLS_DIR = paths.skillsDir;
+	process.env.INNOAGENT_BASE_WORKSPACE_DIR = paths.workspaceDir;
 	process.env.PI_CODING_AGENT_SESSION_DIR = paths.sessionDir;
 	// Redirect PI agent dir so pi-sandbox reads sandbox.json from configDir
 	process.env.PI_CODING_AGENT_DIR = paths.configDir;

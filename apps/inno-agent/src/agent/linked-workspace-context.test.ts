@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../config.js";
-import { closeL2Memory } from "../memory/l2/l2-memory.js";
 import { resolveRuntimePaths } from "../runtime.js";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { buildLinkedWorkspaceSkillsSection, createInnoExtension, formatLinkedWorkspacesSection } from "./inno-extension.js";
@@ -98,7 +97,7 @@ describe("linked workspace prompt context", () => {
 			}
 		};
 		try {
-			await createInnoExtension({ current: config }, paths, undefined, {
+			await createInnoExtension({ current: config }, paths, {
 				workspaceRegistry: registry, getCurrentSessionId: () => sessionId,
 			})(pi);
 			const target = join(registry.resolveWorkspaceDir(reference.id)!, "notes.md");
@@ -110,7 +109,6 @@ describe("linked workspace prompt context", () => {
 			sessionId = "unlinked.jsonl";
 			expect(await call("bash", { command: "pwd" })).toBeUndefined();
 		} finally {
-			closeL2Memory(join(paths.dataDir, "l2"));
 		}
 	});
 });

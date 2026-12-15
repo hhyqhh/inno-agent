@@ -61,7 +61,7 @@ export function useChatWorkspace({
 }: UseChatWorkspaceParams) {
 	const { t } = useTranslation();
 	const [wsMode, setWsMode] = useState<WsMode>(() => readLastWsMode());
-	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceMeta | "new" | null>(null);
+	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceMeta | null>(null);
 	const [wsExistingId, setWsExistingId] = useState(() => readLastWsId());
 	const [wsError, setWsError] = useState("");
 	const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
@@ -123,7 +123,20 @@ export function useChatWorkspace({
 				setWsMode("existing");
 				setWsExistingId(choice.workspaceId);
 			} else {
-				setConfigurationWorkspace("new");
+				const trimmed = choice.name.trim();
+				if (!trimmed) {
+					setWsError(t("chat.errWsName"));
+					return;
+				}
+				try {
+					const created = await workspacesStore.create({ name: trimmed, isTemp: false });
+					sessionsStore.setPreselectedWorkspace();
+					setWsMode("existing");
+					setWsExistingId(created.id);
+					rememberWsChoice("existing", created.id);
+				} catch (err) {
+					setWsError(err instanceof Error ? err.message : t("sidebar.createProjectFailed"));
+				}
 			}
 			return;
 		}

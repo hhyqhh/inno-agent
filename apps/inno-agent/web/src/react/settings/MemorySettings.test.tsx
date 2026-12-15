@@ -22,7 +22,7 @@ function makeSettings(overrides: Partial<NonNullable<InnoSettings["smartCompact"
 		providers: {},
 		availableModels: [],
 		configuredModels: [],
-		memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+		memory: { l3Enabled: true },
 		smartCompact: {
 			enabled: true,
 			preset: "300k",
@@ -41,8 +41,6 @@ describe("MemorySettings", () => {
 
 		expect(screen.getByText("settings.memorySection")).toBeTruthy();
 		expect(screen.getByText("settings.groups.contextManagement")).toBeTruthy();
-		expect(screen.getByRole("switch", { name: "settings.l1.title" }).getAttribute("aria-checked")).toBe("true");
-		expect(screen.getByRole("switch", { name: "settings.l2.title" }).getAttribute("aria-checked")).toBe("true");
 		expect(screen.getByRole("switch", { name: "settings.memory.title" }).getAttribute("aria-checked")).toBe("true");
 	});
 

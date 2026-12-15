@@ -12,26 +12,26 @@ function configWith(enabled?: boolean): InnoConfig {
 
 describe("isComputerUseEnabled", () => {
 	afterEach(() => {
-		delete process.env.INNO_DESKTOP;
+		delete process.env.INNOAGENT_BASE_DESKTOP;
 	});
 
-	it("defaults off without INNO_DESKTOP (server / online deployment)", () => {
-		delete process.env.INNO_DESKTOP;
+	it("defaults off without INNOAGENT_BASE_DESKTOP (server / online deployment)", () => {
+		delete process.env.INNOAGENT_BASE_DESKTOP;
 		expect(isComputerUseEnabled(configWith())).toBe(false);
 	});
 
-	it("defaults on under the desktop app (INNO_DESKTOP=1)", () => {
-		process.env.INNO_DESKTOP = "1";
+	it("defaults on under the desktop app (INNOAGENT_BASE_DESKTOP=1)", () => {
+		process.env.INNOAGENT_BASE_DESKTOP = "1";
 		expect(isComputerUseEnabled(configWith())).toBe(true);
 	});
 
-	it("explicit enabled: true opts in without INNO_DESKTOP (local CLI)", () => {
-		delete process.env.INNO_DESKTOP;
+	it("explicit enabled: true opts in without INNOAGENT_BASE_DESKTOP (local CLI)", () => {
+		delete process.env.INNOAGENT_BASE_DESKTOP;
 		expect(isComputerUseEnabled(configWith(true))).toBe(true);
 	});
 
 	it("explicit enabled: false wins even under the desktop app", () => {
-		process.env.INNO_DESKTOP = "1";
+		process.env.INNOAGENT_BASE_DESKTOP = "1";
 		expect(isComputerUseEnabled(configWith(false))).toBe(false);
 	});
 });

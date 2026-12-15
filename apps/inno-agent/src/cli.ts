@@ -13,16 +13,11 @@ import { ensureDir } from "./storage/file-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
 import { prependLibreOfficeToPath } from "./office/engine-locator.js";
-import { JobStore } from "./scheduler/job-store.js";
-import { CheckInStore } from "./checkins/check-in-store.js";
-import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { installProcessFallbacks } from "./utils/process-fallback.js";
-// Register the scheduled-job executor so `run_scheduled_job` works in CLI mode too.
-import "./scheduler/job-runner.js";
 import { logger } from "./logger.js";
 
 // Set process title
-process.title = "inno";
+process.title = "innoagent-base";
 
 // Last-resort handlers: log fatal-level and exit cleanly on stray
 // exceptions/rejections instead of dying silently mid-session.
@@ -54,17 +49,11 @@ await seedManagedMcpConfig(paths);
 await syncCodemodeDefaultToolsAsync(paths.configDir, isCodemodeEnabled(config));
 
 // Ensure data directories exist
-ensureDir(paths.learnerDataDir);
 ensureDir(paths.sessionDir);
 ensureDir(paths.skillsDir);
 ensureDir(paths.workspaceDir);
 
-// Create scheduler tools at the entrypoint so `agent/` stays decoupled from `scheduler/`.
-const jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
-const checkInStore = new CheckInStore(paths.dataDir, config.scheduler?.timezone, jobStore);
-const innoExtension = createInnoExtension({ current: config }, paths, undefined, {
-	extraTools: createSchedulerTools(jobStore, undefined, checkInStore),
-});
+const innoExtension = createInnoExtension({ current: config }, paths);
 
 // Build extension factories list (conditionally include sandbox)
 const extensionFactories: ExtensionFactory[] = [innoExtension];

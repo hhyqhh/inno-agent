@@ -1,4 +1,4 @@
-export type SearchCategory = "all" | "conversation" | "workspace" | "file" | "knowledge";
+export type SearchCategory = "all" | "conversation" | "workspace" | "file";
 export type SearchResultCategory = Exclude<SearchCategory, "all">;
 
 export interface SearchResult {

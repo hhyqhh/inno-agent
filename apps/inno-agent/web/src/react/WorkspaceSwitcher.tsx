@@ -180,6 +180,7 @@ export function WorkspaceSwitcher({
 			<div className="inno-workspace-create-row">
 				<Input
 					size="sm"
+					autoFocus
 					ref={createInputRef}
 					value={draftName}
 					placeholder={t("workspace.newWorkspacePlaceholder")}

@@ -67,7 +67,7 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			agentReady: false,
 		});
 
-		// /api/diagnostics is protected by INNO_API_TOKEN.
+		// /api/diagnostics is protected by INNOAGENT_BASE_API_TOKEN.
 		const diagUnauth = await fetch(`${baseUrl}/api/diagnostics`);
 		expect(diagUnauth.status).toBe(401);
 
@@ -226,10 +226,10 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 	});
 
 	it("skips Master initSession in worker-pool mode while serving /api/commands, /api/skills, and /api/diagnostics", async () => {
-		const prevMode = process.env.INNO_EXECUTION_MODE;
-		const prevWarm = process.env.INNO_WARM_WORKERS;
-		process.env.INNO_EXECUTION_MODE = "worker-pool";
-		process.env.INNO_WARM_WORKERS = "0";
+		const prevMode = process.env.INNOAGENT_BASE_EXECUTION_MODE;
+		const prevWarm = process.env.INNOAGENT_BASE_WARM_WORKERS;
+		process.env.INNOAGENT_BASE_EXECUTION_MODE = "worker-pool";
+		process.env.INNOAGENT_BASE_WARM_WORKERS = "0";
 		try {
 			const root = await mkdtemp(join(tmpdir(), "inno-server-wp-"));
 			tempDirs.push(root);
@@ -287,10 +287,10 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			await app.close();
 			expect(getAgentExecutor().mode).toBe("in-process");
 		} finally {
-			if (prevMode === undefined) delete process.env.INNO_EXECUTION_MODE;
-			else process.env.INNO_EXECUTION_MODE = prevMode;
-			if (prevWarm === undefined) delete process.env.INNO_WARM_WORKERS;
-			else process.env.INNO_WARM_WORKERS = prevWarm;
+			if (prevMode === undefined) delete process.env.INNOAGENT_BASE_EXECUTION_MODE;
+			else process.env.INNOAGENT_BASE_EXECUTION_MODE = prevMode;
+			if (prevWarm === undefined) delete process.env.INNOAGENT_BASE_WARM_WORKERS;
+			else process.env.INNOAGENT_BASE_WARM_WORKERS = prevWarm;
 		}
 	});
 });

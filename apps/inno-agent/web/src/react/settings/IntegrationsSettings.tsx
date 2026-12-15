@@ -6,9 +6,8 @@ import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import { Button, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCollapsibleCard, SettingsStatusBadge, SettingsFieldTile } from "./primitives.js";
-import { LiteratureReviewSettingsCard } from "./LiteratureReviewSettings.js";
 
-/* ---------- Content Hub (source for skill library + presets) ---------- */
+/* ---------- Content Hub (source for skill library) ---------- */
 
 function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
@@ -67,8 +66,8 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 	return (
 		<SettingsCollapsibleCard
 			icon={<Database size={15} />}
-			title={t("settings.contentHub.title", "内容源(技能库 + 预设)")}
-			description={t("settings.contentHub.desc", "技能库和预设工作区从这里拉取。默认公共仓库,可改为私有 GitHub 仓库或自托管服务。")}
+			title={t("settings.contentHub.title", "内容源（技能库）")}
+			description={t("settings.contentHub.desc", "远程技能库从此内容源拉取。默认公共仓库，可改为私有 GitHub 仓库或自托管服务。")}
 			summary={sourceLabel}
 			badge={
 				<SettingsStatusBadge tone="neutral">
@@ -86,7 +85,7 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 					<SegmentedControl
 						value={type}
 						onValueChange={(next) => { setType(next); setSaved(false); }}
-						ariaLabel={t("settings.contentHub.title", "内容源(技能库 + 预设)")}
+						ariaLabel={t("settings.contentHub.title", "内容源（技能库）")}
 						items={[
 							{ value: "github", label: "GitHub" },
 							{ value: "bundle", label: t("settings.contentHub.bundle", "自托管服务") },
@@ -107,14 +106,9 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 								<Input size="sm" variant="bare" className="w-full text-xs" value={ref} onChange={(e) => { setRef(e.target.value); setSaved(false); }} placeholder="main" autoComplete="off" />
 							</SettingsFieldTile>
 						</div>
-						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-							<SettingsFieldTile label={t("settings.contentHub.skillsPath", "技能库路径")}>
-								<Input size="sm" variant="bare" className="w-full text-xs" value={skillsPath} onChange={(e) => { setSkillsPath(e.target.value); setSaved(false); }} placeholder="skill-library" autoComplete="off" />
-							</SettingsFieldTile>
-							<SettingsFieldTile label={t("settings.contentHub.presetsPath", "预设工作区路径")}>
-								<Input size="sm" variant="bare" className="w-full text-xs" value={presetsPath} onChange={(e) => { setPresetsPath(e.target.value); setSaved(false); }} placeholder="workspace-templates" autoComplete="off" />
-							</SettingsFieldTile>
-						</div>
+						<SettingsFieldTile label={t("settings.contentHub.skillsPath", "技能库路径")}>
+							<Input size="sm" variant="bare" className="w-full text-xs" value={skillsPath} onChange={(e) => { setSkillsPath(e.target.value); setSaved(false); }} placeholder="skill-library" autoComplete="off" />
+						</SettingsFieldTile>
 					</div>
 				) : (
 					<SettingsFieldTile label={t("settings.contentHub.baseUrl", "接口地址（Base URL）")}>
@@ -619,7 +613,6 @@ export function IntegrationsSettings({ settings }: { settings: InnoSettings }) {
 			<SettingsGroup title={t("settings.groups.webSearch", "联网检索")}>
 				<WebResearchSettings />
 				<TavilySettings settings={settings} />
-				<LiteratureReviewSettingsCard settings={settings} />
 			</SettingsGroup>
 
 			<SettingsGroup title={t("settings.groups.mediaAndContent", "多媒体与内容源")}>

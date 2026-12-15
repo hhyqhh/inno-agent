@@ -4,13 +4,12 @@ This file is the concise entry point for Claude Code and other AI assistants wor
 
 ## Repository Layout
 
-This is an npm workspaces monorepo (Node.js >= 22.19.0, ES modules; provides built-in `node:sqlite` for L2/L3 indexing and Smart Compact) for **Inno Agent**, a personal learning agent built on the PI SDK (`@earendil-works/pi-*`).
+This is an npm workspaces monorepo (Node.js >= 22.19.0, ES modules; provides built-in `node:sqlite` for L3 indexing and Smart Compact) for **InnoAgent Base (`innoagent-base`)**, an extensible AI-for-Education agent base platform built on the PI SDK (`@earendil-works/pi-*`).
 
-- `apps/inno-agent/` — backend (CLI + Node HTTP server), TypeScript, compiles to `dist/` (`dist/cli.js` / `dist/server.js`).
-- `apps/inno-agent/web/` — frontend (`inno-agent-web`, React 19 + legacy Lit + Tailwind 4 + Vite).
-- `apps/showcase/` — static session replay site (`inno-agent-showcase`), reuses real UI components via Vite alias.
+- `apps/inno-agent/` — backend (`innoagent-base`, CLI + Node HTTP server), TypeScript, compiles to `dist/` (`dist/cli.js` / `dist/server.js`).
+- `apps/inno-agent/web/` — frontend (`innoagent-base-web`, React 19 + legacy Lit + Tailwind 4 + Vite).
 - `electron/` — Electron desktop shell (`main.js`, `server-process.js`, `loading-overlay.js`, `updater.js`, `desktop-menu.js`, `search-window.js`, `open-with.js`, `ipc-security.js`).
-- `scripts/` — packaging hooks (`after-pack.cjs`, `sync-version.cjs`, `build-mac*.sh`, `prepare-libreoffice.*`, `prepare-pptist.sh`), showcase exporter, and `content-hub-server/`.
+- `scripts/` — packaging hooks (`after-pack.cjs`, `sync-version.cjs`, `build-mac*.sh`, `prepare-libreoffice.*`, `prepare-pptist.sh`).
 - `docs/` — structured documentation ([docs/README.md](./docs/README.md)).
 - `runtime/` & `workspace/` — gitignored local state and default agent working directory.
 
@@ -26,7 +25,7 @@ Three self-contained tsconfigs (no `extends` chain):
 Run from repository root:
 
 ```bash
-npm run build            # Parallel backend tsc + web tsc/vite build (set INNO_PRECOMPRESS=1 for .br/.gz)
+npm run build            # Parallel backend tsc + web tsc/vite build (set INNOAGENT_BASE_PRECOMPRESS=1 for .br/.gz)
 npm test                 # Vitest suite (node + jsdom web projects)
 npm run dev:server       # Backend on :3000
 npm run web:dev          # Vite dev server on :5173 (proxies /api -> 127.0.0.1:3000)
@@ -50,31 +49,29 @@ First-run local setup: `mkdir -p runtime/config runtime/data runtime/skills work
 
 ## Design Philosophy
 
-1. **Layered memory, not a flat summary**: L1 learner profile, L2 native wiki, and L3 session recall have distinct lifecycles and explicit storage boundaries.
-2. **Durable facts go to tools, not replies**: Teaching/personalization state persists to L1/L2 via tools.
-3. **Open, correctable learner model**: L1 profile is inspectable and editable; unevidenced labels are forbidden.
-4. **Never modify the PI SDK kernel**: All learning features register via tools and `createInnoExtension`.
+1. **Extensible base platform**: Common agent infrastructure (streaming Markdown/SSE, multi-provider routing, Office/document tools, workspace & terminal, Skills/MCP, L3 recall) ships out of the box; domain teams plug in custom L1/L2 memory, prompts, tools, and pages via `AgentCapabilityFactory` and route/page registries.
+2. **Never modify the PI SDK kernel**: All features register via tools and `createInnoExtension`.
 
 ## Runtime Path Resolution (`apps/inno-agent/src/runtime.ts`)
 
-Single source of truth for all runtime paths. Precedence: **CLI flag → env var → `~/.inno-agent/...`**. Never hard-code paths in `cli.ts` or `server.ts`.
+Single source of truth for all runtime paths. Precedence: **CLI flag → env var → `~/.innoagent-base/...`**. Never hard-code paths in `cli.ts` or `server.ts`.
 
 | CLI flag | Env var | Default |
 |---|---|---|
-| `--home` | `INNO_HOME` | `~/.inno-agent` |
-| `--config` | `INNO_CONFIG_FILE` | `<configDir>/config.json` |
-| `--config-dir` | `INNO_CONFIG_DIR` | `<home>/config` |
-| `--data` / `--data-dir` | `INNO_DATA_DIR` | `<home>/data` |
-| `--skills` / `--skills-dir` | `INNO_SKILLS_DIR` | `<home>/skills` |
-| `--workspace` / `--workspace-dir` | `INNO_WORKSPACE_DIR` | invocation CWD |
-| `--port` | `INNO_PORT` | `3000` |
-| `--eager` / `--no-eager` | `INNO_EAGER_BOOT` (`1`/`true`) | `false` (`1` in Electron) |
+| `--home` | `INNOAGENT_BASE_HOME` | `~/.innoagent-base` |
+| `--config` | `INNOAGENT_BASE_CONFIG_FILE` | `<configDir>/config.json` |
+| `--config-dir` | `INNOAGENT_BASE_CONFIG_DIR` | `<home>/config` |
+| `--data` / `--data-dir` | `INNOAGENT_BASE_DATA_DIR` | `<home>/data` |
+| `--skills` / `--skills-dir` | `INNOAGENT_BASE_SKILLS_DIR` | `<home>/skills` |
+| `--workspace` / `--workspace-dir` | `INNOAGENT_BASE_WORKSPACE_DIR` | invocation CWD |
+| `--port` | `INNOAGENT_BASE_PORT` | `3000` |
+| `--eager` / `--no-eager` | `INNOAGENT_BASE_EAGER_BOOT` (`1`/`true`) | `false` (`1` in Electron) |
 
-Derived directories under `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l3/`, `channels/`, `preset-cache/`, `literature-review/`. `applyRuntimeEnvironment` exports `PI_CODING_AGENT_SESSION_DIR` and sets `PI_CODING_AGENT_DIR` to `configDir`.
+Derived directories under `dataDir`: `sessions/`, `l3/`, `runs/`, `log/`. `applyRuntimeEnvironment` exports `PI_CODING_AGENT_SESSION_DIR` and sets `PI_CODING_AGENT_DIR` to `configDir`.
 
 ## Configuration Files
 
-- **Main config (`<configDir>/config.json`, template `config.example.json`)**: Manages `defaultProvider`, `defaultModel`, `providers`, `server`, `channels` (`feishu`, `wechat`, `qq`), `bridge`, `subagents`, `plugins` (`todo`, `permissionSystem`, `webAccess`, `smartCompact`, `codemode`, `computerUse`, `officeEngine`, `literatureReview`), `mcp`, `contentHub`, `memory`, `ocrApi`, `tavily`, `literatureReview`, `ui`. All config writes must go through `apps/inno-agent/src/config.ts` helpers (`normalizeConfig`, `saveConfig`, `setDefaultModel`, `upsertProvider`, `deleteProvider`, `deleteModel`) or `ConfigStore.mutate`.
+- **Main config (`<configDir>/config.json`, template `config.example.json`)**: Manages `defaultProvider`, `defaultModel`, `providers`, `server`, `contentHub`, `subagents`, `plugins` (`todo`, `permissionSystem`, `webAccess`, `smartCompact`, `codemode`, `computerUse`, `officeEngine`, `wordEditor`, `xlsxEditor`, `pptxEditor`), `mcp`, `memory` (`l3Enabled`), `ocrApi`, `tavily`, `ui`. All config writes must go through `apps/inno-agent/src/config.ts` helpers (`normalizeConfig`, `saveConfig`, `setDefaultModel`, `upsertProvider`, `deleteProvider`, `deleteModel`) or `ConfigStore.mutate`.
 - **PI runtime settings (`<configDir>/settings.json`)**: Managed by `agent/pi-settings-sync.ts` (`retry.provider.timeoutMs`, `defaultTools` for `+codemode`). Exception: `pi-smart-compact` reads only `~/.pi/agent/settings.json`.
 - **Managed MCP (`<configDir>/mcp-adapter.json`)**: Managed by `mcp/mcp-config-store.ts` (never `mcp.json`).
 
@@ -84,7 +81,7 @@ Derived directories under `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l
 - **UI design system**: [DESIGN.md](./DESIGN.md).
 - **Full documentation map**: [docs/README.md](./docs/README.md).
 - **Agent, plugins & Office UNO pipeline**: [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md).
-- **Memory (L1/L2/L3), Storage, Scheduler & Channels**: [docs/architecture/memory-and-scheduler.md](./docs/architecture/memory-and-scheduler.md).
+- **Storage, Extensible Memory (L3) & Content Hub**: [docs/architecture/storage-and-memory.md](./docs/architecture/storage-and-memory.md).
 - **HTTP server, Workspaces, Terminal & Web UI**: [docs/architecture/server-and-web.md](./docs/architecture/server-and-web.md).
 - **Docker, CI/CD & Electron packaging**: [docs/deployment/docker-and-ci.md](./docs/deployment/docker-and-ci.md), [docs/deployment/electron-and-mac-release.md](./docs/deployment/electron-and-mac-release.md), [docs/deployment/system-dependencies.md](./docs/deployment/system-dependencies.md).
 

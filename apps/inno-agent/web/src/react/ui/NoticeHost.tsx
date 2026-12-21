@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, BellRing, Check, Info, X, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -52,6 +52,7 @@ interface NoticeItem {
 	meta: string;
 	duration: number;
 	remaining: number;
+	progressInitialRemaining: number;
 	deadlineMs?: number;
 	pauseOnHover: boolean;
 	dismissible: boolean;
@@ -74,6 +75,7 @@ let nextUid = 0;
 let items: NoticeItem[] = [];
 let expandOverflow = false;
 const listeners = new Set<() => void>();
+const exitTimers = new Map<number, number>();
 let tickTimer: number | null = null;
 
 function emit() {
@@ -117,25 +119,21 @@ function startTicker() {
 			return;
 		}
 		const now = Date.now();
-		let mutated = false;
 		const expired: NoticeItem[] = [];
 		for (const item of items) {
 			if (item.leaving || item.paused) continue;
 			if (item.deadlineMs !== undefined) {
-				const nextRemaining = Math.max(0, item.deadlineMs - now);
-				if (nextRemaining !== item.remaining) {
-					item.remaining = nextRemaining;
-					mutated = true;
-				}
+				item.remaining = Math.max(0, item.deadlineMs - now);
 				if (item.remaining <= 0 && item.onExpire) expired.push(item);
 				continue;
 			}
 			if (item.duration > 0 && Number.isFinite(item.duration)) {
 				item.remaining = Math.max(0, item.remaining - TICK_MS);
-				mutated = true;
 				if (item.remaining <= 0) expired.push(item);
 			}
 		}
+		// Progress bar animates purely on the CSS compositor thread; only notify
+		// React when a notice actually expires instead of re-rendering every 100ms.
 		if (expired.length > 0) {
 			for (const item of expired) {
 				if (item.onExpire) {
@@ -147,7 +145,6 @@ function startTicker() {
 				}
 			}
 		}
-		if (mutated) emit();
 	}, TICK_MS);
 }
 
@@ -176,6 +173,7 @@ export function pushNotice(options: NoticeOptions): number {
 			existing.secondaryAction = options.secondaryAction ?? existing.secondaryAction;
 			existing.duration = duration;
 			existing.remaining = options.deadlineMs !== undefined ? Math.max(0, options.deadlineMs - Date.now()) : duration;
+			existing.progressInitialRemaining = existing.remaining;
 			existing.deadlineMs = options.deadlineMs;
 			existing.count += 1;
 			existing.bumpSeq += 1;
@@ -200,6 +198,7 @@ export function pushNotice(options: NoticeOptions): number {
 		meta: options.meta ?? "",
 		duration: options.deadlineMs !== undefined ? Math.max(duration, remaining) : duration,
 		remaining,
+		progressInitialRemaining: remaining,
 		deadlineMs: options.deadlineMs,
 		pauseOnHover: options.pauseOnHover ?? (options.deadlineMs === undefined && kind === "toast"),
 		dismissible: options.dismissible ?? (kind === "toast"),
@@ -249,10 +248,23 @@ export function upsertNotice(id: string, options: Omit<NoticeOptions, "id">): nu
  * compact receipt toast without removing and re-inserting DOM nodes.
  */
 export function morphNotice(idOrUid: string | number, next: Partial<NoticeOptions> & { title: string }): void {
-	const existing = findItem(idOrUid);
+	// Also reclaim a matching notice that just started leaving so morphing never
+	// falls back to pushing a duplicate toast below a collapsing banner.
+	const existing = findItem(idOrUid)
+		?? (typeof idOrUid === "string"
+			? items.find((item) => item.dedupeId === idOrUid)
+			: items.find((item) => item.uid === idOrUid));
 	if (!existing) {
 		pushNotice(next);
 		return;
+	}
+	if (existing.leaving) {
+		const pendingTimer = exitTimers.get(existing.uid);
+		if (pendingTimer !== undefined && typeof window !== "undefined") {
+			window.clearTimeout(pendingTimer);
+		}
+		exitTimers.delete(existing.uid);
+		existing.leaving = false;
 	}
 	const tone = next.tone ?? "neutral";
 	const kind = next.kind ?? "toast";
@@ -269,6 +281,7 @@ export function morphNotice(idOrUid: string | number, next: Partial<NoticeOption
 	existing.deadlineMs = next.deadlineMs;
 	existing.duration = duration;
 	existing.remaining = duration;
+	existing.progressInitialRemaining = duration;
 	existing.pauseOnHover = next.pauseOnHover ?? (kind === "toast");
 	existing.dismissible = next.dismissible ?? (kind === "toast");
 	existing.paused = false;
@@ -290,16 +303,22 @@ export function dismissNotice(idOrUid: string | number): void {
 		emit();
 		return;
 	}
-	window.setTimeout(() => {
+	const timer = window.setTimeout(() => {
+		exitTimers.delete(uid);
 		items = items.filter((item) => item.uid !== uid);
 		if (items.length <= MAX_VISIBLE) expandOverflow = false;
 		if (items.length === 0) stopTicker();
 		emit();
 	}, EXIT_DURATION_MS);
+	exitTimers.set(uid, timer);
 }
 
 /** Clear all notices immediately (primarily for tests/reset). */
 export function clearNotices(): void {
+	if (typeof window !== "undefined") {
+		for (const timer of exitTimers.values()) window.clearTimeout(timer);
+	}
+	exitTimers.clear();
 	items = [];
 	expandOverflow = false;
 	stopTicker();
@@ -318,10 +337,8 @@ function NoticeToneIcon({ tone, kind }: { tone: NoticeTone; kind: NoticeKind }) 
 
 function NoticeCard({ item }: { item: NoticeItem }) {
 	const { t } = useTranslation();
-	const cardRef = useRef<HTMLDivElement | null>(null);
-	const prevHeightRef = useRef<number | null>(null);
-	const lastMorphRef = useRef(item.morphSeq);
 	const [entering, setEntering] = useState(item.entering);
+	const [settledMorphSeq, setSettledMorphSeq] = useState(item.morphSeq);
 	const [bumped, setBumped] = useState(false);
 
 	useEffect(() => {
@@ -335,54 +352,44 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 		};
 	}, [item.bumpSeq]);
 
-	// Smoothly animate height when morphing from a 2-line banner to a 1-line receipt.
-	useLayoutEffect(() => {
-		const el = cardRef.current;
-		if (!el) return;
-		if (item.morphSeq !== lastMorphRef.current && prevHeightRef.current !== null) {
-			lastMorphRef.current = item.morphSeq;
-			const fromH = prevHeightRef.current;
-			el.style.height = "auto";
-			const toH = el.offsetHeight;
-			if (fromH !== toH) {
-				el.style.height = `${fromH}px`;
-				void el.offsetHeight;
-				el.style.transition = "height 0.24s cubic-bezier(0.22, 1, 0.36, 1)";
-				el.style.height = `${toH}px`;
-				const timer = window.setTimeout(() => {
-					el.style.height = "";
-					el.style.transition = "";
-				}, 260);
-				prevHeightRef.current = toH;
-				return () => window.clearTimeout(timer);
-			}
-		}
-		prevHeightRef.current = el.offsetHeight;
-	}, [item.morphSeq, item.kind]);
-
-	const ratio = item.duration > 0 && Number.isFinite(item.duration)
-		? Math.max(0, Math.min(1, item.remaining / item.duration))
-		: 0;
 	const showProgress = item.duration > 0 && Number.isFinite(item.duration);
+	const progressElapsedMs = showProgress
+		? Math.max(0, Math.min(item.duration, item.duration - item.progressInitialRemaining))
+		: 0;
+	// Use a compositor-only enter animation on morph instead of forcing layout
+	// reflows and animating height, which caused frame drops on banner -> toast.
+	const isMorphing = item.morphSeq > 0 && settledMorphSeq < item.morphSeq;
+
+	useEffect(() => {
+		if (!isMorphing) return;
+		// Fallback cleanup in case animationend does not fire (e.g. prefers-reduced-motion).
+		const timer = window.setTimeout(() => setSettledMorphSeq(item.morphSeq), 240);
+		return () => window.clearTimeout(timer);
+	}, [isMorphing, item.morphSeq]);
 
 	return (
 		<div className={`inno-notice-slot ${item.leaving ? "is-collapsing" : ""}`} data-notice-uid={item.uid}>
 			<div className="inno-notice-slot-inner">
 				<div
-					ref={cardRef}
+					key={item.morphSeq}
 					role={item.tone === "danger" ? "alert" : "status"}
 					data-tone={item.tone}
 					className={[
 						"inno-notice",
 						item.kind === "banner" ? "is-banner" : "",
-						entering ? "is-entering" : "",
+						entering && item.morphSeq === 0 ? "is-entering" : "",
+						isMorphing ? "is-morphing" : "",
 						bumped ? "is-bumped" : "",
 						item.paused ? "is-paused" : "",
 					].filter(Boolean).join(" ")}
-					onAnimationEnd={() => {
+					onAnimationEnd={(event) => {
+						if (event.target !== event.currentTarget) return;
 						if (entering) {
 							item.entering = false;
 							setEntering(false);
+						}
+						if (isMorphing) {
+							setSettledMorphSeq(item.morphSeq);
 						}
 					}}
 					onMouseEnter={() => {
@@ -481,8 +488,12 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 					{showProgress ? (
 						<div className="inno-notice-progress" aria-hidden="true">
 							<div
+								key={`${item.morphSeq}-${item.bumpSeq}`}
 								className="inno-notice-progress-bar"
-								style={{ transform: `scaleX(${ratio})` }}
+								style={{
+									animationDuration: `${item.duration}ms`,
+									animationDelay: progressElapsedMs > 0 ? `-${progressElapsedMs}ms` : undefined,
+								}}
 							/>
 						</div>
 					) : null}

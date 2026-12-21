@@ -40,6 +40,7 @@ export function ScheduledRunBanner() {
 			await claimOccurrence(run.occurrenceId);
 			const job = await findJobById(run.jobId);
 			if (!job) {
+				activeNoticeIdsRef.current.delete(run.occurrenceId);
 				dismissNotice(noticeIdFor(run.occurrenceId));
 				void sessionsStore.refresh();
 				return;
@@ -156,7 +157,11 @@ export function ScheduledRunBanner() {
 	useEffect(() => {
 		const liveIds = new Set(runs.map((run) => run.occurrenceId));
 		for (const id of [...activeNoticeIdsRef.current]) {
-			if (!liveIds.has(id)) {
+			// Keep banners that are mid-action (skip/run/takeover) alive until the
+			// handler settles them via morphNotice/dismissNotice; otherwise a 2s poll
+			// filtering out handledRef ids dismisses the banner early and morphNotice
+			// falls back to pushing a second toast below the collapsing banner.
+			if (!liveIds.has(id) && !handledRef.current.has(id)) {
 				activeNoticeIdsRef.current.delete(id);
 				dismissNotice(noticeIdFor(id));
 			}

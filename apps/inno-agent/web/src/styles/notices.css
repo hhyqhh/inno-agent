@@ -73,7 +73,6 @@
 	transition:
 		opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
 		transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-		padding 0.24s ease,
 		border-color 0.2s ease;
 }
 
@@ -85,6 +84,10 @@
 
 .inno-notice.is-entering {
 	animation: inno-notice-enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.inno-notice.is-morphing {
+	animation: inno-notice-morph-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .inno-notice.is-bumped {
@@ -99,6 +102,17 @@
 	from {
 		opacity: 0;
 		transform: translateY(-10px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes inno-notice-morph-in {
+	from {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.985);
 	}
 	to {
 		opacity: 1;
@@ -284,7 +298,23 @@
 	width: 100%;
 	transform-origin: left center;
 	background: var(--inno-border-strong);
-	transition: transform 0.1s linear, background-color 0.2s ease;
+	animation-name: inno-notice-progress-shrink;
+	animation-timing-function: linear;
+	animation-fill-mode: forwards;
+	transition: background-color 0.2s ease;
+}
+
+.inno-notice.is-paused .inno-notice-progress-bar {
+	animation-play-state: paused;
+}
+
+@keyframes inno-notice-progress-shrink {
+	from {
+		transform: scaleX(1);
+	}
+	to {
+		transform: scaleX(0);
+	}
 }
 
 .inno-notice[data-tone="accent"] .inno-notice-progress-bar {
@@ -391,6 +421,7 @@
 		transition: none;
 	}
 	.inno-notice.is-entering,
+	.inno-notice.is-morphing,
 	.inno-notice.is-bumped,
 	.inno-notice-bell-ring {
 		animation: none;

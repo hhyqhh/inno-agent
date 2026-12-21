@@ -33,6 +33,7 @@ describe("NoticeHost", () => {
 	});
 
 	it("morphs a banner in-place into a compact receipt toast", () => {
+		vi.useFakeTimers();
 		render(<NoticeHost />);
 		act(() => {
 			upsertNotice("scheduled:occ-1", {
@@ -54,6 +55,81 @@ describe("NoticeHost", () => {
 			});
 		});
 		expect(screen.queryByText("定时任务「每日精读」已就绪")).toBeNull();
+		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
+
+		const card = screen.getByRole("status");
+		expect(card.classList.contains("is-morphing")).toBe(true);
+		expect(card.style.height).toBe("");
+		expect(card.style.transition).toBe("");
+		const progressBar = card.querySelector<HTMLElement>(".inno-notice-progress-bar");
+		expect(progressBar?.style.animationDuration).toBe("2000ms");
+
+		act(() => {
+			vi.advanceTimersByTime(250);
+		});
+		expect(card.classList.contains("is-morphing")).toBe(false);
+	});
+
+	it("auto-dismisses a morphed receipt toast after its duration without hover pause", () => {
+		vi.useFakeTimers();
+		render(<NoticeHost />);
+		act(() => {
+			upsertNotice("scheduled:occ-2", {
+				kind: "banner",
+				tone: "accent",
+				title: "定时任务「每日精读」已就绪",
+				duration: 15_000,
+			});
+		});
+		act(() => {
+			morphNotice("scheduled:occ-2", {
+				tone: "neutral",
+				title: "已跳过本次学习计划时段",
+				duration: 2000,
+			});
+		});
+		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
+
+		act(() => {
+			vi.advanceTimersByTime(1900);
+		});
+		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
+
+		act(() => {
+			vi.advanceTimersByTime(600);
+		});
+		expect(screen.queryByText("已跳过本次学习计划时段")).toBeNull();
+	});
+
+	it("reclaims a leaving banner in-place instead of pushing a second toast below it", () => {
+		vi.useFakeTimers();
+		render(<NoticeHost />);
+		act(() => {
+			upsertNotice("scheduled:occ-race", {
+				kind: "banner",
+				tone: "accent",
+				title: "定时任务「每日精读」已就绪",
+				duration: 15_000,
+			});
+		});
+
+		// Simulate a poll dismissing the banner right before morphNotice runs.
+		act(() => {
+			dismissNotice("scheduled:occ-race");
+			morphNotice("scheduled:occ-race", {
+				tone: "neutral",
+				title: "已跳过本次学习计划时段",
+				duration: 2000,
+			});
+		});
+
+		expect(screen.getAllByRole("status")).toHaveLength(1);
+		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
+
+		// The cancelled exit timer (430ms) must not remove the morphed toast prematurely.
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
 		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
 	});
 

@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	applyWorkspaceCwd: vi.fn(),
@@ -40,9 +41,9 @@ function createMockRes(): MockResponse {
 	};
 }
 
-function createJsonReq(payload: unknown): IncomingMessage {
+function createJsonReq(payload: unknown, headers: Record<string, string> = {}): IncomingMessage {
 	const raw = Buffer.from(JSON.stringify(payload), "utf-8");
-	return Object.assign(Readable.from([raw]), { headers: {} }) as unknown as IncomingMessage;
+	return Object.assign(Readable.from([raw]), { headers }) as unknown as IncomingMessage;
 }
 
 describe("workspaces security routes", () => {
@@ -148,6 +149,107 @@ describe("workspaces security routes", () => {
 			);
 			expect(res.status).toBe(400);
 			expect(existsSync(wsDir)).toBe(true);
+		}
+	});
+
+	it("guards external directory authorization with desktop secret and preserves external files on delete", async () => {
+		const prevSecret = process.env.INNO_DESKTOP_GRANT_SECRET;
+		process.env.INNO_DESKTOP_GRANT_SECRET = "desktop-secret-test";
+		const extDir = join(root, "gaokao");
+		const managedRoot = join(root, "managed-workspaces");
+		const dataDir = join(root, "ext-data");
+		mkdirSync(extDir, { recursive: true });
+		mkdirSync(managedRoot, { recursive: true });
+		mkdirSync(dataDir, { recursive: true });
+		writeFileSync(join(extDir, "00_master.md"), "keep me", "utf-8");
+
+		const registry = new WorkspaceRegistry(managedRoot, dataDir);
+		const extContext = {
+			workspaceRegistry: registry,
+			dataDir,
+			paths: { workspaceDir: managedRoot, configDir: join(root, "config") },
+		} as unknown as WorkspacesRouteContext;
+
+		try {
+			const deniedRes = createMockRes();
+			await handleWorkspacesRoutes(
+				createJsonReq({ path: extDir }),
+				deniedRes as unknown as ServerResponse,
+				"POST",
+				"/api/workspaces/authorize-directory",
+				extContext,
+			);
+			expect(deniedRes.status).toBe(403);
+
+			const authRes = createMockRes();
+			await handleWorkspacesRoutes(
+				createJsonReq({ path: extDir }, { "x-inno-desktop-grant-secret": "desktop-secret-test" }),
+				authRes as unknown as ServerResponse,
+				"POST",
+				"/api/workspaces/authorize-directory",
+				extContext,
+			);
+			expect(authRes.status).toBe(200);
+			const authPayload = JSON.parse(String(authRes.body)) as { path: string; grantToken: string };
+			expect(authPayload.grantToken).toBeTruthy();
+
+			const unauthCreateRes = createMockRes();
+			await handleWorkspacesRoutes(
+				createJsonReq({ name: "Gaokao", externalPath: authPayload.path, grantToken: "wrong-token" }),
+				unauthCreateRes as unknown as ServerResponse,
+				"POST",
+				"/api/workspaces",
+				extContext,
+			);
+			expect(unauthCreateRes.status).toBe(403);
+
+			const createRes = createMockRes();
+			await handleWorkspacesRoutes(
+				createJsonReq({ name: "Gaokao", externalPath: authPayload.path, grantToken: authPayload.grantToken }),
+				createRes as unknown as ServerResponse,
+				"POST",
+				"/api/workspaces",
+				extContext,
+			);
+			expect(createRes.status).toBe(201);
+			const created = JSON.parse(String(createRes.body)) as { id: string; externalPath: string };
+			expect(created.externalPath).toBe(authPayload.path);
+
+			const locRes = createMockRes();
+			await handleWorkspacesRoutes(
+				{} as IncomingMessage,
+				locRes as unknown as ServerResponse,
+				"GET",
+				`/api/workspaces/${encodeURIComponent(created.id)}/location`,
+				extContext,
+			);
+			expect(locRes.status).toBe(200);
+			expect(JSON.parse(String(locRes.body))).toEqual({
+				id: created.id,
+				absolutePath: authPayload.path,
+				isExternal: true,
+				hasFiles: true,
+			});
+
+			const delRes = createMockRes();
+			await handleWorkspacesRoutes(
+				{} as IncomingMessage,
+				delRes as unknown as ServerResponse,
+				"DELETE",
+				`/api/workspaces/${encodeURIComponent(created.id)}?removeFiles=1`,
+				extContext,
+			);
+			expect(delRes.status).toBe(200);
+			expect(JSON.parse(String(delRes.body))).toEqual({
+				id: created.id,
+				deleted: true,
+				removedFiles: false,
+				unboundExternal: true,
+			});
+			expect(existsSync(join(extDir, "00_master.md"))).toBe(true);
+		} finally {
+			if (prevSecret === undefined) delete process.env.INNO_DESKTOP_GRANT_SECRET;
+			else process.env.INNO_DESKTOP_GRANT_SECRET = prevSecret;
 		}
 	});
 });

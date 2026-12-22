@@ -1,4 +1,5 @@
 import { spawn as defaultSpawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +77,9 @@ export function createServerProcessManager({
   let serverProcess = null;
   let serverPort = defaultPort;
   let serverReady = false;
+  // Main-process-only secret used to authorize directories selected via native
+  // Electron dialog.showOpenDialog; never exposed to renderer code.
+  const desktopGrantSecret = randomBytes(32).toString("hex");
   let poll = null;
   let pollInFlight = false;
   let activeHealthController = null;
@@ -149,6 +153,7 @@ export function createServerProcessManager({
       // Feishu/WeChat channels immediately without waiting for the first UI request.
       env: {
         ...envTarget,
+        INNO_DESKTOP_GRANT_SECRET: desktopGrantSecret,
         ELECTRON_RUN_AS_NODE: "1",
         INNO_DESKTOP: "1",
         INNO_EAGER_BOOT: "1",
@@ -281,6 +286,7 @@ export function createServerProcessManager({
 
   return {
     getPort: () => serverPort,
+    getDesktopGrantSecret: () => desktopGrantSecret,
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,

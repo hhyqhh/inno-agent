@@ -12,12 +12,27 @@ export interface WorkspaceMeta extends WorkspaceConfiguration {
 	id: string;
 	name: string;
 	relPath: string;
+	/** Present when this workspace is bound directly to a user-authorized local directory. */
+	externalPath?: string;
 	createdAt: string;
 	updatedAt: string;
 	isTemp: boolean;
 	sessionIds?: string[];
 	/** Read-only private skills installed under `<workspace>/.skills`. */
 	privateSkillNames?: string[];
+}
+
+export interface WorkspaceLocationInfo {
+	id: string;
+	absolutePath: string;
+	isExternal: boolean;
+	hasFiles: boolean;
+}
+
+export interface WorkspaceMigrationResult {
+	copied: number;
+	skippedConflicts: string[];
+	failed: number;
 }
 
 export type WorkspaceFileAccess = "read" | "write" | "read_write";
@@ -68,6 +83,14 @@ export interface WorkspaceSwitchResult {
 export interface CreateWorkspaceInput extends WorkspaceConfiguration {
 	name?: string;
 	isTemp?: boolean;
+	externalPath?: string;
+	grantToken?: string;
+}
+
+export interface UpdateWorkspaceLocationInput {
+	externalPath: string | null;
+	grantToken?: string;
+	migrateFiles?: boolean;
 }
 
 export async function listWorkspaces(): Promise<WorkspaceMeta[]> {
@@ -95,6 +118,23 @@ export async function updateWorkspace(id: string, input: WorkspaceConfiguration 
 		method: "PATCH",
 		body: JSON.stringify(input),
 	});
+}
+
+export async function getWorkspaceLocation(id: string): Promise<WorkspaceLocationInfo> {
+	return apiFetch<WorkspaceLocationInfo>(`/api/workspaces/${encodeURIComponent(id)}/location`);
+}
+
+export async function updateWorkspaceLocation(
+	id: string,
+	input: UpdateWorkspaceLocationInput,
+): Promise<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }> {
+	return apiFetch<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }>(
+		`/api/workspaces/${encodeURIComponent(id)}/location`,
+		{
+			method: "PATCH",
+			body: JSON.stringify(input),
+		},
+	);
 }
 
 export async function generateWorkspaceDraft(description: string, workspaceId?: string, signal?: AbortSignal): Promise<Required<WorkspaceConfiguration> & {

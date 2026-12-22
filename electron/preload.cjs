@@ -82,6 +82,16 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) return Promise.resolve(false);
     return ipcRenderer.invoke("inno-reveal-workspace-file", { path, workspaceId });
   },
+  pickWorkspaceDirectory(options) {
+    const safe = options && typeof options === "object" && typeof options.defaultPath === "string"
+      ? { defaultPath: options.defaultPath }
+      : {};
+    return ipcRenderer.invoke("inno-pick-workspace-directory", safe);
+  },
+  openWorkspaceFolder(workspaceId) {
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) return Promise.resolve(false);
+    return ipcRenderer.invoke("inno-open-workspace-folder", workspaceId.trim());
+  },
   openWorkspaceFile(path, workspaceId, applicationId) {
     if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) {
       return Promise.resolve(false);

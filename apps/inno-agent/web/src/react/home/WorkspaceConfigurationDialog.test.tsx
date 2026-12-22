@@ -5,16 +5,26 @@ import { WorkspaceConfigurationDialog } from "./WorkspaceConfigurationDialog.js"
 
 const mocks = vi.hoisted(() => ({
 	listSkills: vi.fn(), listSkillLibrary: vi.fn(), generateWorkspaceDraft: vi.fn(),
-	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(),
+	getWorkspaceLocation: vi.fn(),
+	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(), updateWorkspaceLocation: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string, params?: { name?: string; count?: number }) => params?.name ? `${key} ${params.name}` : params?.count !== undefined ? `${key} ${params.count}` : key }),
 }));
 vi.mock("../../api/skills.js", () => ({ listSkills: mocks.listSkills, listSkillLibrary: mocks.listSkillLibrary }));
-vi.mock("../../api/workspaces.js", () => ({ generateWorkspaceDraft: mocks.generateWorkspaceDraft }));
+vi.mock("../../api/workspaces.js", () => ({
+	generateWorkspaceDraft: mocks.generateWorkspaceDraft,
+	getWorkspaceLocation: mocks.getWorkspaceLocation,
+}));
 vi.mock("../../stores/skills-store.js", () => ({ skillsStore: { importFromLibrary: mocks.importFromLibrary } }));
-vi.mock("../../stores/workspaces-store.js", () => ({ workspacesStore: { create: mocks.createWorkspace, update: mocks.updateWorkspace } }));
+vi.mock("../../stores/workspaces-store.js", () => ({
+	workspacesStore: {
+		create: mocks.createWorkspace,
+		update: mocks.updateWorkspace,
+		updateLocation: mocks.updateWorkspaceLocation,
+	},
+}));
 
 const localSkill = { name: "local-lesson", description: "Lesson", enabled: true, loaded: true };
 const librarySkill = { name: "Exam2Knowledge", description: "Prepare exam lessons", installed: false };
@@ -38,9 +48,15 @@ beforeEach(() => {
 	});
 	mocks.createWorkspace.mockResolvedValue({ id: "math" });
 	mocks.updateWorkspace.mockResolvedValue({ id: "ws-edit", name: "Updated Math" });
+	mocks.getWorkspaceLocation.mockResolvedValue({ id: "ws-edit", absolutePath: "/tmp/managed/ws-edit", isExternal: false, hasFiles: true });
+	mocks.updateWorkspaceLocation.mockResolvedValue({ workspace: { id: "ws-edit", name: "Math Studio", relPath: "ws-edit", externalPath: "/Users/demo/gaokao", isTemp: false, createdAt: "", updatedAt: "" } });
+	delete window.innoDesktop;
 });
 
-afterEach(cleanup);
+afterEach(() => {
+	delete window.innoDesktop;
+	cleanup();
+});
 
 function generate(theme: "light" | "dark") {
 	render(<TooltipProvider><div data-theme={theme}><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></div></TooltipProvider>);
@@ -127,5 +143,61 @@ describe("workspace skill recommendations", () => {
 		expect(closeButton.contains(modeSwitcher)).toBe(false);
 		expect(modeSwitcher.closest(".inno-ws-dialog-mode-switch")?.parentElement).toBe(header);
 		expect(closeButton.closest(".inno-ws-dialog-mode-switch")).toBeNull();
+	});
+
+	it("binds a local folder via desktop picker when creating a workspace", async () => {
+		const pickWorkspaceDirectory = vi.fn().mockResolvedValue({
+			canceled: false,
+			path: "/Users/demo/gaokao",
+			grantToken: "grant-123",
+		});
+		window.innoDesktop = {
+			pickWorkspaceDirectory,
+		} as unknown as NonNullable<typeof window.innoDesktop>;
+
+		const onSaved = vi.fn();
+		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.locationPickShortcut" }));
+
+		await waitFor(() => expect(pickWorkspaceDirectory).toHaveBeenCalledOnce());
+		const nameInput = await screen.findByRole<HTMLInputElement>("textbox", { name: /home\.name/ });
+		expect(nameInput.value).toBe("gaokao");
+		expect(screen.getByText("/Users/demo/gaokao")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.newWorkspace" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+			name: "gaokao",
+			externalPath: "/Users/demo/gaokao",
+			grantToken: "grant-123",
+		})));
+		expect(onSaved).toHaveBeenCalledWith({ id: "math" }, true);
+	});
+
+	it("stages folder rebind with optional file copy when editing a managed workspace", async () => {
+		const pickWorkspaceDirectory = vi.fn().mockResolvedValue({
+			canceled: false,
+			path: "/Users/demo/gaokao",
+			grantToken: "grant-edit",
+		});
+		window.innoDesktop = {
+			pickWorkspaceDirectory,
+			openWorkspaceFolder: vi.fn().mockResolvedValue(true),
+		} as unknown as NonNullable<typeof window.innoDesktop>;
+
+		const existing = { id: "ws-edit", name: "Math Studio", relPath: "ws-edit", isTemp: false, purpose: "Study", skillNames: [], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+
+		await waitFor(() => expect(mocks.getWorkspaceLocation).toHaveBeenCalledWith("ws-edit"));
+		fireEvent.click(screen.getByRole("button", { name: "workspace.changeLocation" }));
+		const copyCheckbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: "workspace.locationCopyAndSwitch" });
+		fireEvent.click(copyCheckbox);
+		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+		await waitFor(() => expect(mocks.updateWorkspaceLocation).toHaveBeenCalledWith("ws-edit", {
+			externalPath: "/Users/demo/gaokao",
+			grantToken: "grant-edit",
+			migrateFiles: true,
+		}));
+		expect(mocks.updateWorkspace).toHaveBeenCalledWith("ws-edit", expect.objectContaining({ name: "Math Studio" }));
 	});
 });

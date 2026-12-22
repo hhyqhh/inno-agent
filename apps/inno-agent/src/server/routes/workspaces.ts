@@ -13,6 +13,13 @@ import { getFileExcerptAsync } from "../../utils/file-excerpt.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { readWorkspaceConfiguration, proposeWorkspaceDraft } from "../../workspace/workspace-draft.js";
 import {
+	copyManagedWorkspaceFilesAsync,
+	desktopDirectoryGrantStore,
+	hasUserVisibleFilesAsync,
+	validateExternalWorkspaceDirAsync,
+	verifyDesktopGrantSecret,
+} from "../../workspace/external-directory.js";
+import {
 	readPrivateSkillNames,
 	readWorkspaceTree,
 	serializeFileSave,
@@ -738,6 +745,137 @@ export async function handleWorkspacesRoutes(
 	}
 
 	// --- Workspaces registry API ---
+	const collectForbiddenRootsAsync = async () => {
+		const managedWorkspaceDirs: string[] = [];
+		const workspaces = await workspaceRegistry.listWorkspacesAsync();
+		for (const ws of workspaces) {
+			if (!ws.externalPath && ws.relPath) {
+				const dir = await workspaceRegistry.resolveWorkspaceDirAsync(ws);
+				if (dir) managedWorkspaceDirs.push(dir);
+			}
+		}
+		return {
+			dataDir,
+			workspaceDir: paths.workspaceDir,
+			configDir: paths.configDir,
+			managedWorkspaceDirs,
+		};
+	};
+
+	const refreshActiveSessionCwdIfBound = async (workspaceId: string): Promise<boolean> => {
+		const activeSessionId = getCurrentSessionId();
+		if (!activeSessionId) return true;
+		const boundWorkspaceId = await workspaceRegistry.getSessionWorkspaceIdAsync(activeSessionId);
+		if (boundWorkspaceId !== workspaceId) return true;
+		// applyWorkspaceCwd expects the session JSONL file path (not a workspace directory).
+		const sessionPath = sessionFileFromId(join(dataDir, "sessions"), activeSessionId);
+		if (!sessionPath) return true;
+		releaseQueueFromQuestionBlockedTurn(activeSessionId);
+		const applied = await runQueueOpWithTimeout(req, res, (signal) => applyWorkspaceCwd(sessionPath, { signal }));
+		return applied !== null;
+	};
+
+	if (method === "POST" && url.split("?")[0] === "/api/workspaces/authorize-directory") {
+		if (!verifyDesktopGrantSecret(req.headers["x-inno-desktop-grant-secret"], process.env.INNO_DESKTOP_GRANT_SECRET)) {
+			json(res, 403, { error: "Directory authorization requires the desktop app" });
+			return true;
+		}
+		const body = (await readBody(req)) as Record<string, unknown>;
+		if (typeof body.path !== "string") {
+			json(res, 400, { error: "Missing directory path" });
+			return true;
+		}
+		const validation = await validateExternalWorkspaceDirAsync(body.path, await collectForbiddenRootsAsync());
+		if (!validation.ok) {
+			json(res, 400, { error: validation.reason });
+			return true;
+		}
+		const grantToken = desktopDirectoryGrantStore.issueGrant(validation.realPath);
+		json(res, 200, { path: validation.realPath, grantToken });
+		return true;
+	}
+
+	const workspaceLocationGetMatch = matchRoute("GET", method, url.split("?")[0], "/api/workspaces/:id/location");
+	if (workspaceLocationGetMatch) {
+		const id = decodeURIComponent(workspaceLocationGetMatch.id);
+		const ws = await workspaceRegistry.getWorkspaceAsync(id);
+		if (!ws) { json(res, 404, { error: "Workspace not found" }); return true; }
+		const absolutePath = await workspaceRegistry.resolveWorkspaceDirAsync(ws);
+		if (!absolutePath) { json(res, 404, { error: "Workspace directory is unavailable" }); return true; }
+		const hasFiles = await hasUserVisibleFilesAsync(absolutePath);
+		json(res, 200, {
+			id: ws.id,
+			absolutePath,
+			isExternal: Boolean(ws.externalPath),
+			hasFiles,
+		});
+		return true;
+	}
+
+	const workspaceLocationPatchMatch = matchRoute("PATCH", method, url.split("?")[0], "/api/workspaces/:id/location");
+	if (workspaceLocationPatchMatch) {
+		const id = decodeURIComponent(workspaceLocationPatchMatch.id);
+		if (streamRegistry.getActiveForWorkspace(id)) {
+			json(res, 409, { error: "Cannot change workspace location while a chat turn is active" });
+			return true;
+		}
+		const body = (await readBody(req)) as Record<string, unknown>;
+		if (body.externalPath !== null && typeof body.externalPath !== "string") {
+			json(res, 400, { error: "externalPath must be an absolute path string or null" });
+			return true;
+		}
+		if (body.grantToken !== undefined && typeof body.grantToken !== "string") {
+			json(res, 400, { error: "grantToken must be a string" });
+			return true;
+		}
+		if (body.migrateFiles !== undefined && typeof body.migrateFiles !== "boolean") {
+			json(res, 400, { error: "migrateFiles must be a boolean" });
+			return true;
+		}
+		const existing = await workspaceRegistry.getWorkspaceAsync(id);
+		if (!existing) { json(res, 404, { error: "Workspace not found" }); return true; }
+		if (existing.isTemp || existing.id.startsWith("channel-")) {
+			json(res, 400, { error: "Cannot change location of a temporary or channel workspace" });
+			return true;
+		}
+		try {
+			if (body.externalPath === null) {
+				const updated = await workspaceRegistry.updateWorkspaceLocationAsync(id, null);
+				if (!updated) { json(res, 404, { error: "Workspace not found" }); return true; }
+				const refreshed = await refreshActiveSessionCwdIfBound(id);
+				if (!refreshed) return true;
+				json(res, 200, { workspace: updated });
+				return true;
+			}
+			const validation = await validateExternalWorkspaceDirAsync(body.externalPath, await collectForbiddenRootsAsync());
+			if (!validation.ok) {
+				json(res, 400, { error: validation.reason });
+				return true;
+			}
+			if (!desktopDirectoryGrantStore.consumeGrant(body.grantToken, validation.realPath)) {
+				json(res, 403, { error: "Directory selection expired or unauthorized; please re-select the folder" });
+				return true;
+			}
+			let migration;
+			// Optional file copy only applies when transitioning from a managed directory to an external folder.
+			if (body.migrateFiles && !existing.externalPath) {
+				const sourceDir = await workspaceRegistry.resolveWorkspaceDirAsync(existing);
+				if (sourceDir) {
+					migration = await copyManagedWorkspaceFilesAsync(sourceDir, validation.realPath);
+				}
+			}
+			const updated = await workspaceRegistry.updateWorkspaceLocationAsync(id, validation.realPath);
+			if (!updated) { json(res, 404, { error: "Workspace not found" }); return true; }
+			const refreshed = await refreshActiveSessionCwdIfBound(id);
+			if (!refreshed) return true;
+			json(res, 200, { workspace: updated, ...(migration ? { migration } : {}) });
+		} catch (err) {
+			logger.error({ err, workspaceId: id }, "failed to update workspace location");
+			json(res, 400, { error: err instanceof Error ? err.message : "Failed to update workspace location" });
+		}
+		return true;
+	}
+
 	if (method === "POST" && url === "/api/workspaces/draft") {
 		const body = await readBody(req) as Record<string, unknown>;
 		if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 4000) {
@@ -799,9 +937,44 @@ export async function handleWorkspacesRoutes(
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const name = typeof body.name === "string" ? body.name : undefined;
 		const isTemp = Boolean(body.isTemp);
+		if (body.externalPath !== undefined && typeof body.externalPath !== "string") {
+			json(res, 400, { error: "externalPath must be an absolute path string" });
+			return true;
+		}
+		if (body.grantToken !== undefined && typeof body.grantToken !== "string") {
+			json(res, 400, { error: "grantToken must be a string" });
+			return true;
+		}
 		try {
 			const settings = readWorkspaceConfiguration(body);
-			const ws = workspaceRegistry.createWorkspace({ ...settings, name, isTemp });
+			let validatedExternalPath: string | undefined;
+			if (body.externalPath !== undefined) {
+				if (isTemp) {
+					json(res, 400, { error: "Temporary workspace cannot bind an external directory" });
+					return true;
+				}
+				const validation = await validateExternalWorkspaceDirAsync(body.externalPath, await collectForbiddenRootsAsync());
+				if (!validation.ok) {
+					json(res, 400, { error: validation.reason });
+					return true;
+				}
+				if (!desktopDirectoryGrantStore.hasValidGrant(body.grantToken, validation.realPath)) {
+					json(res, 403, { error: "Directory selection expired or unauthorized; please re-select the folder" });
+					return true;
+				}
+				validatedExternalPath = validation.realPath;
+			}
+			const ws = workspaceRegistry.createWorkspace({
+				...settings,
+				name,
+				isTemp,
+				...(validatedExternalPath ? { externalPath: validatedExternalPath } : {}),
+			});
+			// Consume grant only after createWorkspace succeeds so validation errors
+			// (e.g. invalid linkedWorkspaceIds) do not force re-picking the folder.
+			if (validatedExternalPath) {
+				desktopDirectoryGrantStore.consumeGrant(body.grantToken, validatedExternalPath);
+			}
 			json(res, 201, ws);
 		} catch (err) {
 			logger.error({ err }, "failed to create workspace");
@@ -860,11 +1033,14 @@ export async function handleWorkspacesRoutes(
 			json(res, 400, { error: "Cannot delete the shared tmp workspace" });
 			return true;
 		}
+		const existing = await workspaceRegistry.getWorkspaceAsync(id);
+		if (!existing) { json(res, 404, { error: "Workspace not found" }); return true; }
+		const isExternal = Boolean(existing.externalPath);
 		const params = new URL(url, "http://localhost").searchParams;
-		const removeFiles = params.get("removeFiles") === "1" || params.get("removeFiles") === "true";
+		const removeFiles = !isExternal && (params.get("removeFiles") === "1" || params.get("removeFiles") === "true");
 		const ok = workspaceRegistry.deleteWorkspace(id, { removeFiles });
 		if (!ok) { json(res, 404, { error: "Workspace not found" }); return true; }
-		json(res, 200, { id, deleted: true, removedFiles: removeFiles });
+		json(res, 200, { id, deleted: true, removedFiles: removeFiles, ...(isExternal ? { unboundExternal: true } : {}) });
 		return true;
 	}
 

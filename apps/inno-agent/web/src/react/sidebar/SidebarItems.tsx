@@ -258,6 +258,12 @@ export function GroupHeader({
 		...(isPinned && canMoveDown
 			? [{ label: menuLabel(<ChevronDown size={14} aria-hidden="true" />, t("sidebar.movePinnedWorkspaceDown")), onSelect: onMoveDown }]
 			: []),
+		...(group.manageable && window.innoDesktop?.openWorkspaceFolder
+			? [{
+				label: menuLabel(<FolderOpen size={14} aria-hidden="true" />, t("workspace.openFolder")),
+				onSelect: () => { void window.innoDesktop?.openWorkspaceFolder?.(group.id); },
+			}]
+			: []),
 		...(group.manageable
 			? [
 				{ label: menuLabel(<SettingsIcon size={14} aria-hidden="true" />, t("home.editWorkspace")), onSelect: onConfigure },

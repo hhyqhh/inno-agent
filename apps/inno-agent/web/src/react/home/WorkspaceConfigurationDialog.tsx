@@ -743,7 +743,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 															>
 																{pickedDirectory?.path || t("workspace.locationUnselected")}
 															</span>
-															<Button variant="secondary" size="xs" disabled={busy} onClick={() => void pickFolderForCreate()}>
+															<Button variant="secondary" size="xs" shape="pill" disabled={busy} onClick={() => void pickFolderForCreate()}>
 																{pickedDirectory ? t("workspace.changeLocation") : t("workspace.chooseFolder")}
 															</Button>
 														</div>
@@ -816,6 +816,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 														<Button
 															variant="primary"
 															size="xs"
+															shape="pill"
 															disabled={Boolean(importing) || busy}
 															onClick={() => { if (detailSkill) void importSkill(detailSkill); }}
 														>
@@ -825,6 +826,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 														<Button
 															variant={isSelectedDetail ? "secondary" : "primary"}
 															size="xs"
+															shape="pill"
 															disabled={isDisabledDetail || busy}
 															onClick={() => setSkillNames(toggle(skillNames, detailSkillName))}
 														>
@@ -894,10 +896,10 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 															}}
 														/>
 														{inlineAiLoading ? (
-															<Button variant="secondary" size="xs" onClick={stopGeneration}>{t("common.cancel")}</Button>
+															<Button variant="secondary" size="xs" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
 														) : (
 															<>
-																<Button variant="primary" size="xs" disabled={!inlineAiPrompt.trim()} onClick={() => void runDraftRequest(inlineAiPrompt, true)}>
+																<Button variant="primary" size="xs" shape="pill" disabled={!inlineAiPrompt.trim()} onClick={() => void runDraftRequest(inlineAiPrompt, true)}>
 																	<Sparkles size={13} />{t("home.aiRecommendAction")}
 																</Button>
 																<IconButton size="xs" aria-label={t("common.cancel")} onClick={() => setShowInlineAi(false)}><X size={14} /></IconButton>
@@ -1094,6 +1096,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 																	<Button
 																		variant="secondary"
 																		size="xs"
+																		shape="pill"
 																		aria-label={t("home.importSkill", { name: skill.name })}
 																		disabled={Boolean(importing) || busy}
 																		onClick={() => void importSkill(skill)}
@@ -1152,16 +1155,17 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 					</div>
 					<div className="inno-ws-dialog-footer-right">
 						{isGenerating ? (
-							<Button size="sm" onClick={stopGeneration}>{t("common.cancel")}</Button>
+							<Button size="sm" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
 						) : (
 							<>
-								<Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
+								<Button variant="ghost" size="sm" shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
 								{!workspace && section !== "ai" ? (
 									nextCreateSection ? (
 										<Button
 											className="inno-ws-footer-secondary"
 											variant="secondary"
 											size="sm"
+											shape="pill"
 											disabled={!name.trim() || busy}
 											onClick={() => void save()}
 										>
@@ -1172,6 +1176,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											className="inno-ws-footer-secondary"
 											variant="secondary"
 											size="sm"
+											shape="pill"
 											disabled={busy}
 											onClick={() => setSection("skills")}
 										>
@@ -1184,6 +1189,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 									type="submit"
 									variant="primary"
 									size="sm"
+									shape="pill"
 									disabled={
 										section === "ai"
 											? !description.trim() || busy
@@ -1229,20 +1235,20 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 							</div>
 						) : null}
 						<div className="mt-2 flex flex-wrap justify-end gap-2">
-							<Button variant="ghost" size="sm" disabled={changingLocation} onClick={() => setPendingLocationChange(null)}>
+							<Button variant="ghost" size="sm" shape="pill" disabled={changingLocation} onClick={() => setPendingLocationChange(null)}>
 								{t("common.cancel")}
 							</Button>
 							{pendingLocationChange.kind === "external" && !locationInfo?.isExternal && locationInfo?.hasFiles ? (
 								<>
-									<Button variant="secondary" size="sm" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
+									<Button variant="secondary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
 										{t("workspace.locationSwitchOnly")}
 									</Button>
-									<Button variant="primary" size="sm" disabled={changingLocation} onClick={() => void confirmLocationChange(true)}>
+									<Button variant="primary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(true)}>
 										{t("workspace.locationCopyAndSwitch")}
 									</Button>
 								</>
 							) : (
-								<Button variant="primary" size="sm" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
+								<Button variant="primary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
 									{t("workspace.locationConfirmSwitch")}
 								</Button>
 							)}

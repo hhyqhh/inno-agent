@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, InteractionBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -223,6 +223,13 @@ export async function saveTaskProcessDisplay(taskProcessDisplay: TaskProcessDisp
 	return apiFetch<InnoSettings>("/api/settings/task-process-display", {
 		method: "PUT",
 		body: JSON.stringify({ taskProcessDisplay }),
+	});
+}
+
+export async function saveInteractionBehavior(interactionBehavior: InteractionBehavior): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/interaction-behavior", {
+		method: "PUT",
+		body: JSON.stringify({ interactionBehavior }),
 	});
 }
 

@@ -42,10 +42,12 @@ describe("GeneralSettings", () => {
 		expect(save).toHaveBeenLastCalledWith(other);
 	});
 
-	it("renders appearance and app/formatting groups without agent/memory settings", () => {
+	it("renders appearance, conversation, and window/formatting groups without agent/memory settings", () => {
 		render(<GeneralSettings />);
 		expect(screen.getByText("settings.groups.appearance")).toBeTruthy();
-		expect(screen.getByText("settings.groups.appAndFormatting")).toBeTruthy();
+		expect(screen.getByText("settings.groups.conversation")).toBeTruthy();
+		expect(screen.getByText("settings.groups.windowAndFormatting")).toBeTruthy();
+		expect(screen.queryByText("settings.groups.appAndFormatting")).toBeNull();
 		expect(screen.queryByRole("switch", { name: "settings.smartCompact.title" })).toBeNull();
 		expect(screen.queryByRole("switch", { name: "settings.computerUse.title" })).toBeNull();
 		expect(screen.queryByRole("combobox", { name: "settings.narrowWindowPanelMode.title" })).toBeNull();
@@ -65,22 +67,24 @@ describe("GeneralSettings", () => {
 		}
 	});
 
-	it("renders uiScale (default comfortable), taskProcessDisplay (default summary), and maxConcurrentSessions (default 3) selects", () => {
+	it("renders uiScale (default comfortable), interactionBehavior (default queue), taskProcessDisplay (default summary), and maxConcurrentSessions (default 3) selects", () => {
 		settingsStore.settings = {
 			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
 		} as typeof settingsStore.settings;
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.uiScale.title" }).textContent).toContain("settings.uiScale.options.comfortable");
+		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.queue");
 		expect(screen.getByRole("combobox", { name: "settings.taskProcessDisplay.title" }).textContent).toContain("settings.taskProcessDisplay.options.summary");
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.3");
 	});
 
-	it("reflects configured maxConcurrentSessions value including unlimited", () => {
+	it("reflects configured interactionBehavior steer and maxConcurrentSessions unlimited", () => {
 		settingsStore.settings = {
 			maxConcurrentSessions: "unlimited",
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, interactionBehavior: "steer" },
 		} as typeof settingsStore.settings;
 		render(<GeneralSettings />);
+		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.steer");
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.unlimited");
 	});
 });

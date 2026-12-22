@@ -119,5 +119,18 @@ export const CreateWorkspaceRequestSchema = Type.Object({
 	isTemp: Type.Optional(Type.Boolean()),
 	purpose: Type.Optional(Type.String()),
 	skillNames: Type.Optional(Type.Array(Type.Unknown())),
+	skillScope: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("selected")])),
 	linkedWorkspaceIds: Type.Optional(Type.Array(Type.Unknown())),
+	externalPath: Type.Optional(Type.String()),
+	grantToken: Type.Optional(Type.String()),
+});
+
+export const AuthorizeDirectoryRequestSchema = Type.Object({
+	path: Type.String(),
+});
+
+export const UpdateWorkspaceLocationRequestSchema = Type.Object({
+	externalPath: Type.Union([Type.String(), Type.Null()]),
+	grantToken: Type.Optional(Type.String()),
+	migrateFiles: Type.Optional(Type.Boolean()),
 });

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
-import { rm as rmAsync } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { mkdir as mkdirAsync, realpath as realpathAsync, rm as rmAsync, stat as statAsync } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { randomUUID } from "node:crypto";
 import { ensureDir, getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
@@ -9,16 +9,27 @@ import { ensureDir, getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, 
 // Types
 // ---------------------------------------------------------------------------
 
+export type WorkspaceSkillScope = "all" | "selected";
+
 export interface WorkspaceConfiguration {
 	purpose?: string;
 	skillNames?: string[];
+	/**
+	 * Controls whether global skills are inherited in full ("all") or strictly
+	 * filtered to `skillNames` ("selected"). When omitted, legacy workspaces
+	 * infer "selected" if `skillNames` is non-empty or the workspace has private
+	 * `.skills/`, and "all" otherwise.
+	 */
+	skillScope?: WorkspaceSkillScope;
 	linkedWorkspaceIds?: string[];
 }
 
 export interface WorkspaceMeta extends WorkspaceConfiguration {
 	id: string;
 	name: string;
-	relPath: string;       // relative to workspaceDir; "" for default
+	relPath: string;       // relative to workspaceDir; "" for default or external-bound workspaces
+	/** Optional user-authorized absolute local directory bound directly as the workspace root. */
+	externalPath?: string;
 	createdAt: string;
 	updatedAt: string;
 	isTemp: boolean;
@@ -309,6 +320,10 @@ export class WorkspaceRegistry {
 		const wsId = id || TEMP_WORKSPACE_ID;
 		const ws = this.getWorkspace(wsId);
 		if (!ws) return null;
+		if (ws.externalPath) {
+			if (!isAbsolute(ws.externalPath)) return null;
+			return resolve(ws.externalPath);
+		}
 		const resolved = resolve(this.workspaceDir, ws.relPath);
 		const rel = relative(resolve(this.workspaceDir), resolved);
 		if (rel.startsWith("..")) return null;
@@ -316,6 +331,16 @@ export class WorkspaceRegistry {
 	}
 
 	async resolveWorkspaceDirAsync(workspace: WorkspaceMeta): Promise<string | null> {
+		if (workspace.externalPath) {
+			if (!isAbsolute(workspace.externalPath)) return null;
+			try {
+				const realDir = await realpathAsync(workspace.externalPath);
+				const info = await statAsync(realDir);
+				return info.isDirectory() ? realDir : null;
+			} catch {
+				return null;
+			}
+		}
 		return resolveContainedPathAsync(this.workspaceDir, workspace.relPath);
 	}
 
@@ -331,7 +356,7 @@ export class WorkspaceRegistry {
 	 * - isTemp=true → returns the shared `tmp` workspace (does not allocate a new directory).
 	 * - isTemp=false → places it at `<slug>-<hash>/`, where slug comes from the name and hash is 8 random hex chars.
 	 */
-	createWorkspace(input: WorkspaceConfiguration & { name?: string; isTemp?: boolean }): WorkspaceMeta {
+	createWorkspace(input: WorkspaceConfiguration & { name?: string; isTemp?: boolean; externalPath?: string }): WorkspaceMeta {
 		const reg = this.loadRegistry();
 		const now = new Date().toISOString();
 
@@ -369,12 +394,20 @@ export class WorkspaceRegistry {
 		const slugBase = slugify(rawName) || "workspace";
 		// Always append a hash so we never collide and never need -2/-3 suffixes.
 		const id = `${slugBase}-${shortHash()}`;
-		const relPath = id;
-		const absDir = join(this.workspaceDir, relPath);
-		if (!existsSync(absDir)) {
-			mkdirSync(absDir, { recursive: true });
-		} else if (!statSync(absDir).isDirectory()) {
-			throw new Error(`Path conflicts with non-directory: ${relPath}`);
+		const externalPath = input.externalPath?.trim();
+		let relPath = id;
+		if (externalPath) {
+			if (!isAbsolute(externalPath)) {
+				throw new Error("External workspace path must be absolute");
+			}
+			relPath = "";
+		} else {
+			const absDir = join(this.workspaceDir, relPath);
+			if (!existsSync(absDir)) {
+				mkdirSync(absDir, { recursive: true });
+			} else if (!statSync(absDir).isDirectory()) {
+				throw new Error(`Path conflicts with non-directory: ${relPath}`);
+			}
 		}
 
 		const ws: WorkspaceMeta = {
@@ -382,6 +415,7 @@ export class WorkspaceRegistry {
 			id,
 			name: rawName,
 			relPath,
+			...(externalPath ? { externalPath: resolve(externalPath) } : {}),
 			createdAt: now,
 			updatedAt: now,
 			isTemp: false,
@@ -504,10 +538,115 @@ export class WorkspaceRegistry {
 		return this.getWorkspace(id);
 	}
 
+	/**
+	 * Non-blocking variant of `getSessionWorkspaceId` for request paths.
+	 */
+	async getSessionWorkspaceIdAsync(sessionId: string): Promise<string> {
+		const [reg, map] = await Promise.all([
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
+		]);
+		const wsId = map[sessionId];
+		if (wsId && reg.workspaces.some((w) => w.id === wsId)) return wsId;
+		return TEMP_WORKSPACE_ID;
+	}
+
+	/**
+	 * Non-blocking variant of `updateWorkspaceLocation` for request paths.
+	 */
+	async updateWorkspaceLocationAsync(id: string, externalPath: string | null): Promise<WorkspaceMeta | null> {
+		if (id === TEMP_WORKSPACE_ID || id.startsWith("channel-")) {
+			throw new Error("Cannot change location of a temporary or channel workspace");
+		}
+		const reg = await this.loadRegistryAsync();
+		const ws = reg.workspaces.find((w) => w.id === id);
+		if (!ws) return null;
+		if (ws.isTemp) throw new Error("Cannot change location of a temporary workspace");
+
+		const updatedAt = new Date().toISOString();
+		if (externalPath === null) {
+			const nextRelPath = ws.relPath || ws.id;
+			await mkdirAsync(join(this.workspaceDir, nextRelPath), { recursive: true });
+			let updated: WorkspaceMeta | null = null;
+			this.mutateRegistry((disk) => ({
+				...disk,
+				workspaces: disk.workspaces.map((w) => {
+					if (w.id !== id) return w;
+					const { externalPath: _removed, ...rest } = w;
+					updated = { ...rest, relPath: nextRelPath, updatedAt };
+					return updated;
+				}),
+			}));
+			return updated;
+		}
+
+		if (!isAbsolute(externalPath)) {
+			throw new Error("External workspace path must be absolute");
+		}
+		const normalizedExternal = resolve(externalPath);
+		let updated: WorkspaceMeta | null = null;
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.map((w) => {
+				if (w.id !== id) return w;
+				updated = { ...w, externalPath: normalizedExternal, updatedAt };
+				return updated;
+			}),
+		}));
+		return updated;
+	}
+
+	/**
+	 * Rebind a workspace's backing directory to a user-authorized external folder
+	 * (or pass `null` to switch back to a managed directory under `workspaceDir`).
+	 */
+	updateWorkspaceLocation(id: string, externalPath: string | null): WorkspaceMeta | null {
+		if (id === TEMP_WORKSPACE_ID || id.startsWith("channel-")) {
+			throw new Error("Cannot change location of a temporary or channel workspace");
+		}
+		const reg = this.loadRegistry();
+		const ws = reg.workspaces.find((w) => w.id === id);
+		if (!ws) return null;
+		if (ws.isTemp) throw new Error("Cannot change location of a temporary workspace");
+
+		const updatedAt = new Date().toISOString();
+		if (externalPath === null) {
+			const nextRelPath = ws.relPath || ws.id;
+			ensureDir(join(this.workspaceDir, nextRelPath));
+			this.mutateRegistry((disk) => ({
+				...disk,
+				workspaces: disk.workspaces.map((w) => {
+					if (w.id !== id) return w;
+					const { externalPath: _removed, ...rest } = w;
+					return { ...rest, relPath: nextRelPath, updatedAt };
+				}),
+			}));
+			return this.getWorkspace(id);
+		}
+
+		if (!isAbsolute(externalPath)) {
+			throw new Error("External workspace path must be absolute");
+		}
+		const normalizedExternal = resolve(externalPath);
+		this.mutateRegistry((disk) => ({
+			...disk,
+			workspaces: disk.workspaces.map((w) =>
+				w.id === id ? { ...w, externalPath: normalizedExternal, updatedAt } : w,
+			),
+		}));
+		return this.getWorkspace(id);
+	}
+
 	private validateConfiguration(reg: RegistryFile, input: WorkspaceConfiguration, current?: WorkspaceMeta): WorkspaceConfiguration {
 		const settings: WorkspaceConfiguration = {};
 		if (input.purpose !== undefined) settings.purpose = input.purpose.trim();
 		if (input.skillNames !== undefined) settings.skillNames = [...new Set(input.skillNames)];
+		if (input.skillScope !== undefined) {
+			if (input.skillScope !== "all" && input.skillScope !== "selected") {
+				throw new Error("Invalid skillScope");
+			}
+			settings.skillScope = input.skillScope;
+		}
 		if (input.linkedWorkspaceIds !== undefined) {
 			settings.linkedWorkspaceIds = [...new Set(input.linkedWorkspaceIds)];
 			const valid = new Set(reg.workspaces
@@ -598,7 +737,8 @@ export class WorkspaceRegistry {
 			});
 		}
 
-		if (options.removeFiles) {
+		// Never delete user-owned external directories when removing an external-bound workspace.
+		if (options.removeFiles && !ws.externalPath) {
 			const absDir = join(this.workspaceDir, ws.relPath);
 			if (ws.relPath && existsSync(absDir)) {
 				rmSync(absDir, { recursive: true, force: true });
@@ -636,7 +776,8 @@ export class WorkspaceRegistry {
 			});
 		}
 
-		if (options.removeFiles && ws.relPath) {
+		// Never delete user-owned external directories when removing an external-bound workspace.
+		if (options.removeFiles && !ws.externalPath && ws.relPath) {
 			const absDir = await resolveContainedPathAsync(this.workspaceDir, ws.relPath);
 			if (absDir) {
 				await rmAsync(absDir, { recursive: true, force: true });

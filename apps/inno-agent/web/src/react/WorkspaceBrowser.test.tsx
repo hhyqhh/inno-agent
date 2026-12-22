@@ -372,7 +372,8 @@ describe("Sidebar workspace browser", () => {
 		fireEvent.contextMenu(container.querySelector('[data-ws-path="report.md"]')!, { clientX: 100, clientY: 120 });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete?" });
-		expect(dialog.parentElement).toBe(document.body);
+		expect(container.contains(dialog)).toBe(false);
+		expect(dialog.closest(".inno-dialog-overlay")?.parentElement).toBe(document.body);
 		expect(within(dialog).getByText("report.md")).toBeTruthy();
 		fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 		await waitFor(() => expect(deleteItem).toHaveBeenCalledExactlyOnceWith("report.md"));

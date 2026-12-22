@@ -4,10 +4,12 @@ import type { SlashCommandItem } from "../../../api/commands.js";
 import type { SessionMeta } from "../../../api/sessions.js";
 import type { WorkspaceMeta } from "../../../api/workspaces.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n/skill-descriptions.js";
+import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
 import { appStore } from "../../../stores/app-store.js";
 import { sessionsStore } from "../../../stores/sessions-store.js";
 import { skillsStore } from "../../../stores/skills-store.js";
 import { workspaceStore } from "../../../stores/workspace-store.js";
+import type { InteractionBehavior } from "../../../types/settings.js";
 import { useStoreSnapshot } from "../../hooks.js";
 import {
 	buildContextMentionEntries,
@@ -50,6 +52,7 @@ export interface UseComposerMenusOptions {
 	setModelPickerOpen: Dispatch<SetStateAction<boolean>>;
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
+	interactionBehavior?: InteractionBehavior;
 	setComposerText: (text: string) => void;
 	pickWorkspaceFiles: (paths: string[]) => void;
 	handleSend: () => void;
@@ -78,6 +81,7 @@ export function useComposerMenus({
 	setModelPickerOpen,
 	smartInputEnabled,
 	allowAgentCommands,
+	interactionBehavior = "queue",
 	setComposerText,
 	pickWorkspaceFiles,
 	handleSend,
@@ -108,11 +112,21 @@ export function useComposerMenus({
 		}
 	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
 
+	const activeWorkspace = useMemo(
+		() => (activeWorkspaceId ? workspacesList.find((ws) => ws.id === activeWorkspaceId) ?? null : null),
+		[activeWorkspaceId, workspacesList],
+	);
+
+	const visibleSkillNames = useMemo(
+		() => getWorkspaceVisibleSkillNames(activeWorkspace, workspacesList),
+		[activeWorkspace, workspacesList],
+	);
+
 	const enabledSkills = useMemo<ComposerSkillItem[]>(() => {
 		const lang = i18n.language || "zh-CN";
 		if (skillsState.skills.length > 0) {
 			return skillsState.skills
-				.filter((skill) => skill.enabled)
+				.filter((skill) => skill.enabled && (!visibleSkillNames || visibleSkillNames.has(skill.name)))
 				.map((skill) => ({
 					name: skill.name,
 					displayName: getFriendlySkillName(skill.name, lang, skillsState.displayCopies[skill.name]),
@@ -120,7 +134,11 @@ export function useComposerMenus({
 				}));
 		}
 		return slashCommands
-			.filter((command) => command.source === "skill")
+			.filter((command) => {
+				if (command.source !== "skill") return false;
+				if (!visibleSkillNames) return true;
+				return visibleSkillNames.has(command.name.replace(/^skill:/, ""));
+			})
 			.map((command) => {
 				const slug = command.name.replace(/^skill:/, "");
 				return {
@@ -129,7 +147,7 @@ export function useComposerMenus({
 					description: getFriendlySkillDescription(slug, lang, skillsState.displayCopies[slug]) || command.description || "",
 				};
 			});
-	}, [i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands]);
+	}, [i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands, visibleSkillNames]);
 
 	const workspaceSessions = useMemo(() => selectWorkspaceSessions({
 		sessions: sessionsList,
@@ -243,9 +261,15 @@ export function useComposerMenus({
 
 	const slashEntries = useMemo(() => {
 		if (slashQuery === null) return [];
-		const agentCommands = slashCommands.filter((command) => command.source !== "extension" || command.webSafe === true);
+		const agentCommands = slashCommands.filter((command) => {
+			if (command.source === "extension" && command.webSafe !== true) return false;
+			if (command.source === "skill" && visibleSkillNames) {
+				return visibleSkillNames.has(command.name.replace(/^skill:/, ""));
+			}
+			return true;
+		});
 		return buildSlashPaletteEntries(slashAppActions, agentCommands, slashQuery);
-	}, [slashAppActions, slashCommands, slashQuery]);
+	}, [slashAppActions, slashCommands, slashQuery, visibleSkillNames]);
 
 	useEffect(() => {
 		setSlashActiveIndex(0);
@@ -337,13 +361,21 @@ export function useComposerMenus({
 		}
 		if (event.key === "Enter" && !event.shiftKey) {
 			event.preventDefault();
-			if (chatIsSending && !isWelcome && (event.metaKey || event.ctrlKey)) {
-				handleSteerFromComposer();
+			if (chatIsSending && !isWelcome) {
+				const hasMod = event.metaKey || event.ctrlKey;
+				// Default "queue" mode queues on Enter and steers on Cmd/Ctrl+Enter;
+				// "steer" mode flips the shortcut so users can still queue ad-hoc.
+				const shouldSteer = interactionBehavior === "steer" ? !hasMod : hasMod;
+				if (shouldSteer) {
+					handleSteerFromComposer();
+				} else {
+					handleSend();
+				}
 			} else {
 				handleSend();
 			}
 		}
-	}, [handleSend, handleSteerFromComposer, chatIsSending, isWelcome, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
+	}, [handleSend, handleSteerFromComposer, chatIsSending, isWelcome, interactionBehavior, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
 
 	return {
 		slashQuery,

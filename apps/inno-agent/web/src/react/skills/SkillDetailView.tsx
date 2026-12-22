@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowLeft,
+	ArrowUpCircle,
 	Check,
 	ChevronRight,
 	Copy,
@@ -29,6 +30,7 @@ import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceTreeNode } from "
 import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillVersion, resolveSkillRelativePath, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
+import type { SkillWorkspaceUsage } from "../../utils/workspace-skills.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
 	DropdownMenu,
@@ -313,12 +315,24 @@ function SkillFileBody({
 export function SkillDetailView({
 	skill,
 	displayCopy,
+	hasUpdate,
+	remoteVersion,
+	isUpdating,
+	workspaceUsages = [],
+	onManageWorkspaces,
+	onUpdate,
 	onBack,
 	onUse,
 	onRequestDelete,
 }: {
 	skill: SkillInfo;
 	displayCopy?: SkillDisplayCopy;
+	hasUpdate?: boolean;
+	remoteVersion?: string;
+	isUpdating?: boolean;
+	workspaceUsages?: SkillWorkspaceUsage[];
+	onManageWorkspaces?: () => void;
+	onUpdate?: () => void;
 	onBack: () => void;
 	onUse: () => void;
 	onRequestDelete: () => void;
@@ -461,6 +475,27 @@ export function SkillDetailView({
 							/>
 						</label>
 
+						{hasUpdate && onUpdate ? (
+							<button
+								type="button"
+								className="sd-sheet-btn sd-sheet-btn--outlined"
+								disabled={isUpdating}
+								onClick={onUpdate}
+							>
+								<ArrowUpCircle size={13} />
+								<span>
+									{isUpdating
+										? t("skills.updating", "更新中…")
+										: remoteVersion
+											? t("skills.updateToVersion", {
+													version: remoteVersion.startsWith("v") ? remoteVersion : `v${remoteVersion}`,
+													defaultValue: `更新到 ${remoteVersion.startsWith("v") ? remoteVersion : `v${remoteVersion}`}`,
+												})
+											: t("skills.updateSkill", "更新")}
+								</span>
+							</button>
+						) : null}
+
 						<button type="button" className="sd-primary-btn" onClick={onUse}>
 							<Sparkles size={13} />
 							<span>{t("skills.useSkill", "使用")}</span>
@@ -520,6 +555,35 @@ export function SkillDetailView({
 							{fileCount > 0 && updatedLabel ? <span className="sd-hero-meta-dot" aria-hidden="true">·</span> : null}
 							{updatedLabel ? (
 								<span>{t("skills.updatedAtLabel", { date: updatedLabel, defaultValue: `更新于 ${updatedLabel}` })}</span>
+							) : null}
+							{onManageWorkspaces ? (
+								<>
+									{fileCount > 0 || updatedLabel ? <span className="sd-hero-meta-dot" aria-hidden="true">·</span> : null}
+									<button
+										type="button"
+										onClick={onManageWorkspaces}
+										className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--inno-text-muted)] transition-colors duration-[var(--inno-dur-fast)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+									>
+										<Folder size={12} className="shrink-0" aria-hidden="true" />
+										<span>
+											{workspaceUsages.length > 0
+												? (() => {
+														const sep = i18n.language.toLowerCase().startsWith("zh") ? "、" : ", ";
+														return workspaceUsages.length <= 2
+															? t("skills.usedInWorkspaceNames", {
+																	names: workspaceUsages.map((u) => u.name).join(sep),
+																	defaultValue: `已用于 ${workspaceUsages.map((u) => u.name).join(sep)}`,
+																})
+															: t("skills.usedInWorkspaceNamesMore", {
+																	names: workspaceUsages.slice(0, 2).map((u) => u.name).join(sep),
+																	count: workspaceUsages.length,
+																	defaultValue: `已用于 ${workspaceUsages.slice(0, 2).map((u) => u.name).join(sep)} 等 ${workspaceUsages.length} 个工作区`,
+																});
+													})()
+												: t("skills.assignWorkspaces", "分配到工作区")}
+										</span>
+									</button>
+								</>
 							) : null}
 						</div>
 					</div>

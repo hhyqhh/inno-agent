@@ -55,6 +55,12 @@ export function readWorkspaceConfiguration(body: Record<string, unknown>): Works
 		if (typeof body.purpose !== "string" || body.purpose.length > MAX_PURPOSE_LENGTH) throw new Error("Invalid workspace purpose");
 		settings.purpose = body.purpose;
 	}
+	if (body.skillScope !== undefined) {
+		if (body.skillScope !== "all" && body.skillScope !== "selected") {
+			throw new Error("Invalid skillScope");
+		}
+		settings.skillScope = body.skillScope;
+	}
 	for (const key of ["skillNames", "linkedWorkspaceIds"] as const) {
 		const values = body[key];
 		if (values === undefined) continue;
@@ -72,7 +78,7 @@ export async function proposeWorkspaceDraft(
 	skills: ReadonlyArray<SkillCandidate>,
 	workspaces: ReadonlyArray<{ id: string; name: string; purpose?: string }>,
 	complete: (prompt: string, maxTokens: number, timeoutMs: number) => Promise<string>,
-): Promise<Required<WorkspaceConfiguration> & { name: string; alternativeSkills: SkillCandidate[] }> {
+): Promise<Pick<Required<WorkspaceConfiguration>, "purpose" | "skillNames" | "linkedWorkspaceIds"> & { name: string; alternativeSkills: SkillCandidate[] }> {
 	const shortlist = shortlistSkills(description, skills);
 	const detailedCandidates = skills.length <= SKILL_SHORTLIST_SIZE ? skills : shortlist;
 	const candidates = {

@@ -183,9 +183,22 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 		try {
 			const skill = await importSkillFromLibrary(name);
 			this.skills = [skill, ...this.skills.filter((item) => item.name !== skill.name)].sort((a, b) => a.name.localeCompare(b.name));
-			this.library = this.library.map((item) => (item.name === name ? { ...item, installed: true } : item));
+			this.library = this.library.map((item) =>
+				item.name === name
+					? {
+							...item,
+							installed: true,
+							hasUpdate: false,
+							localModified: false,
+							localVersion: item.remoteVersion ?? item.localVersion,
+						}
+					: item,
+			);
 			this.ensureDisplayCopies([skill]);
 			this.showNotice(skill.name);
+			if (this.selectedSkill === skill.name) {
+				void this.refreshTree();
+			}
 			return skill;
 		} catch (err) {
 			this.libraryError = err instanceof Error ? err.message : "Failed to import skill";

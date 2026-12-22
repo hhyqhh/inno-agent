@@ -1,12 +1,26 @@
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { focusWithoutTooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 /**
+ * True when any modal dialog (either a Radix top-layer dialog or a native
+ * `<dialog open>`) is currently mounted, excluding an optional node and its
+ * descendants. Used by SettingsOverlay and scoped Dialogs to avoid closing
+ * underneath an active top-layer modal.
+ */
+export function hasOpenModalDialog(exclude?: Element | null): boolean {
+	if (typeof document === "undefined") return false;
+	return Array.from(document.querySelectorAll('dialog[open], [data-inno-dialog="true"]')).some(
+		(node) => node !== exclude && (!exclude || !node.contains(exclude)),
+	);
+}
+
+/**
  * Shared modal dialog; Escape and backdrop clicks report through onClose.
- * With `scoped` the dialog renders in place instead of the body top layer, so
- * CSS positions it inside the surrounding panel (e.g. the workspace preview
- * pane) and the mask covers only that panel.
+ * Global modals use Radix Dialog for focus trapping, focus restoration, and
+ * outside-interaction dismissal. With `scoped`, the dialog renders in place
+ * using native `<dialog>` + `inert` so CSS confines the mask and layout to
+ * the surrounding panel (e.g. the workspace preview pane).
  */
 export function Dialog({ children, label, className, onClose, scoped = false, role }: {
 	children: ReactNode;
@@ -17,33 +31,102 @@ export function Dialog({ children, label, className, onClose, scoped = false, ro
 	role?: "dialog" | "alertdialog";
 	onClose: () => void;
 }) {
+	if (scoped) {
+		return (
+			<ScopedDialog label={label} className={className} role={role} onClose={onClose}>
+				{children}
+			</ScopedDialog>
+		);
+	}
+	return (
+		<GlobalDialog label={label} className={className} role={role} onClose={onClose}>
+			{children}
+		</GlobalDialog>
+	);
+}
+
+function GlobalDialog({ children, label, className, onClose, role }: {
+	children: ReactNode;
+	label: string;
+	className?: string;
+	role?: "dialog" | "alertdialog";
+	onClose: () => void;
+}) {
+	const contentRef = useRef<HTMLDivElement>(null);
+	const backdropPointerDownRef = useRef(false);
+	const classTokens = className ? className.split(/\s+/) : [];
+	const overlayClassName = [
+		"inno-dialog-overlay",
+		classTokens.includes("inno-prompt-dialog") ? "inno-dialog-overlay--prompt" : "",
+		classTokens.includes("inno-search-overlay") ? "inno-dialog-overlay--search" : "",
+	].filter(Boolean).join(" ");
+	const contentClassName = ["inno-dialog", className ?? ""].filter(Boolean).join(" ");
+
+	return (
+		<DialogPrimitive.Root open onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+			<DialogPrimitive.Portal>
+				<DialogPrimitive.Overlay
+					className={overlayClassName}
+					onPointerDown={(event) => {
+						backdropPointerDownRef.current = event.target === event.currentTarget;
+					}}
+					onClick={(event) => {
+						// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses the dialog.
+						const startedOnBackdrop = backdropPointerDownRef.current;
+						backdropPointerDownRef.current = false;
+						if (event.target === event.currentTarget && (startedOnBackdrop || event.detail === 0)) {
+							onClose();
+						}
+					}}
+				>
+					<DialogPrimitive.Content
+						ref={contentRef}
+						role={role ?? "dialog"}
+						aria-label={label}
+						aria-describedby={undefined}
+						data-inno-dialog="true"
+						className={contentClassName}
+						onPointerDownOutside={(event) => {
+							// Overlay onPointerDown/onClick owns backdrop dismissal so text-selection drags never close the dialog.
+							event.preventDefault();
+						}}
+						onOpenAutoFocus={(event) => {
+							// Suppress tooltip on programmatic initial focus (e.g. when focus lands on a close IconButton).
+							suppressTooltipForFocusRestoration();
+							const autoFocusTarget = contentRef.current?.querySelector<HTMLElement>(
+								"[data-autofocus]:not(:disabled), [autofocus]:not(:disabled)",
+							);
+							if (autoFocusTarget) {
+								event.preventDefault();
+								focusWithoutTooltip(autoFocusTarget);
+							}
+						}}
+						onCloseAutoFocus={() => {
+							suppressTooltipForFocusRestoration();
+						}}
+					>
+						<DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
+						{children}
+					</DialogPrimitive.Content>
+				</DialogPrimitive.Overlay>
+			</DialogPrimitive.Portal>
+		</DialogPrimitive.Root>
+	);
+}
+
+function ScopedDialog({ children, label, className, onClose, role }: {
+	children: ReactNode;
+	label: string;
+	className?: string;
+	role?: "dialog" | "alertdialog";
+	onClose: () => void;
+}) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const close = useRef(onClose);
 	close.current = onClose;
 	useLayoutEffect(() => {
 		const dialog = ref.current;
 		if (!dialog) return;
-		if (!scoped) {
-			// React's autoFocus prop does not emit an HTML autofocus attribute, so
-			// native showModal() would otherwise focus the first focusable control
-			// (often a close IconButton with a Tooltip). Promote [data-autofocus]
-			// before showModal() so initial focus lands directly on it without
-			// firing a transient focus event on the close button.
-			const autoFocusTarget = dialog.querySelector<HTMLElement>("[data-autofocus]");
-			if (autoFocusTarget && !autoFocusTarget.hasAttribute("autofocus")) {
-				autoFocusTarget.setAttribute("autofocus", "");
-			}
-			// Suppress tooltip on programmatic initial focus (e.g. when showModal() lands on a close IconButton).
-			suppressTooltipForFocusRestoration();
-			if (typeof dialog.showModal === "function") dialog.showModal();
-			else dialog.open = true;
-			return () => {
-				if (!dialog.open) return;
-				suppressTooltipForFocusRestoration();
-				if (typeof dialog.close === "function") dialog.close();
-				else dialog.open = false;
-			};
-		}
 		// Mirror showModal() modality inside the panel: everything outside this
 		// dialog except its own ancestors becomes inert, focus moves in on open
 		// and returns to the trigger on close. show() keeps the dialog in the
@@ -66,8 +149,9 @@ export function Dialog({ children, label, className, onClose, scoped = false, ro
 		);
 		focusWithoutTooltip(focusTarget ?? dialog);
 		const escape = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && !event.defaultPrevented && !Array.from(document.querySelectorAll("dialog[open]")).some((node) => node !== dialog && !node.contains(dialog))) {
-				event.preventDefault(); close.current();
+			if (event.key === "Escape" && !event.defaultPrevented && !hasOpenModalDialog(dialog)) {
+				event.preventDefault();
+				close.current();
 			}
 		};
 		window.addEventListener("keydown", escape);
@@ -80,23 +164,27 @@ export function Dialog({ children, label, className, onClose, scoped = false, ro
 			inertNodes.forEach(([node, inert]) => { node.inert = inert; });
 			if (previousFocus instanceof HTMLElement) focusWithoutTooltip(previousFocus);
 		};
-	}, [scoped]);
+	}, []);
 	const backdropPointerDownRef = useRef(false);
-	const dialogClassName = [
-		"inno-dialog",
-		scoped ? "inno-dialog--scoped" : "",
-		className ?? "",
-	].filter(Boolean).join(" ");
-	const dialogElement = <dialog ref={ref} role={role} aria-label={label} aria-modal={true} tabIndex={-1} className={dialogClassName}
-		onCancel={(event) => { event.preventDefault(); onClose(); }}
-		onPointerDown={(event) => { backdropPointerDownRef.current = event.target === event.currentTarget; }}
-		onClick={(event) => {
-			// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses the dialog.
-			const startedOnBackdrop = backdropPointerDownRef.current;
-			backdropPointerDownRef.current = false;
-			if (event.target === event.currentTarget && (startedOnBackdrop || event.detail === 0)) onClose();
-		}}>
-		{children}
-	</dialog>;
-	return scoped ? dialogElement : createPortal(dialogElement, document.body);
+	const dialogClassName = ["inno-dialog", "inno-dialog--scoped", className ?? ""].filter(Boolean).join(" ");
+	return (
+		<dialog
+			ref={ref}
+			role={role}
+			aria-label={label}
+			aria-modal={true}
+			tabIndex={-1}
+			className={dialogClassName}
+			onCancel={(event) => { event.preventDefault(); onClose(); }}
+			onPointerDown={(event) => { backdropPointerDownRef.current = event.target === event.currentTarget; }}
+			onClick={(event) => {
+				// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses the dialog.
+				const startedOnBackdrop = backdropPointerDownRef.current;
+				backdropPointerDownRef.current = false;
+				if (event.target === event.currentTarget && (startedOnBackdrop || event.detail === 0)) onClose();
+			}}
+		>
+			{children}
+		</dialog>
+	);
 }

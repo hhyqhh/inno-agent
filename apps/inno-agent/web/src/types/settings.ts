@@ -117,6 +117,7 @@ export type WindowCloseBehavior = "ask" | "hide" | "quit";
 export type NarrowWindowPanelMode = "expand" | "direct";
 export type UiScale = "comfortable" | "compact";
 export type TaskProcessDisplay = "summary" | "expanded";
+export type InteractionBehavior = "queue" | "steer";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
@@ -236,6 +237,7 @@ export interface InnoSettings {
 		narrowWindowPanelMode?: NarrowWindowPanelMode;
 		uiScale?: UiScale;
 		taskProcessDisplay?: TaskProcessDisplay;
+		interactionBehavior?: InteractionBehavior;
 		skipUpdateCheck?: boolean;
 		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
 		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;

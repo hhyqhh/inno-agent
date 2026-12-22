@@ -8,7 +8,7 @@ import {
 import { useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { X, ArrowUp, Square, RotateCcw, ScrollText, CornerDownLeft, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
+import type { InnoModelInfo, InnoThinkingLevel, InteractionBehavior } from "../../types/settings.js";
 import type { PreparedInlineImage, PendingPasteBlock } from "./composer-utils.js";
 import { ModelPicker } from "./ModelPicker.js";
 
@@ -52,6 +52,8 @@ export interface ChatComposerProps {
 	mirrorRef: RefObject<HTMLDivElement | null>;
 	hitRef: RefObject<HTMLDivElement | null>;
 	chatIsSending: boolean;
+	/** Default mid-turn submit action: queue follow-up ("queue") or inject steering ("steer"). */
+	interactionBehavior?: InteractionBehavior;
 	/** A manual job run is streaming — shows the stop button without locking
 	 *  the composer the way a normal chat turn does. */
 	jobStreaming?: boolean;
@@ -112,6 +114,7 @@ export function ChatComposer({
 	mirrorRef,
 	hitRef,
 	chatIsSending,
+	interactionBehavior = "queue",
 	jobStreaming = false,
 	canReconnect,
 	isUploading,
@@ -425,8 +428,12 @@ export function ChatComposer({
 										size="sm"
 										shape="pill"
 										className="inno-composer-send"
-										title={t("chat.followUp.enqueue", "加入追问队列")}
-										aria-label={t("chat.followUp.enqueue", "加入追问队列")}
+										title={interactionBehavior === "steer"
+											? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+											: t("chat.followUp.enqueue", "加入追问队列")}
+										aria-label={interactionBehavior === "steer"
+											? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+											: t("chat.followUp.enqueue", "加入追问队列")}
 										onClick={onSend}
 									>
 										<ArrowUp size={16} strokeWidth={2} />

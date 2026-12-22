@@ -621,7 +621,6 @@
 	background: var(--inno-background);
 	color: var(--inno-text);
 }
-.inno-home-dialog:not([open]) { display: none; }
 .inno-home-dialog-header, .inno-home-dialog-footer { padding: 12px 16px; flex: none; }
 .inno-home-dialog-header { border-bottom: 1px solid var(--inno-border); }
 .inno-home-dialog-footer { border-top: 1px solid var(--inno-border); justify-content: flex-end; flex-wrap: wrap; }
@@ -630,92 +629,448 @@
 .inno-home-loading { flex: 1; min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
-/* WorkspaceConfigurationDialog — fixed height prevents frame jump when toggling Describe / Manual */
+/* WorkspaceConfigurationDialog — spacious two-pane settings layout */
 .inno-ws-dialog {
-	width: min(600px, calc(100vw - 32px));
-	height: min(620px, calc(100dvh - 48px));
+	width: min(760px, calc(100vw - 32px));
+	height: min(584px, calc(100dvh - 48px));
 	border-radius: 16px;
 	background: var(--inno-background);
 	box-shadow: var(--inno-shadow-panel);
+	overflow: hidden;
 }
 
 .inno-ws-dialog-header {
-	padding: 20px 24px 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 14px 20px;
 	gap: 12px;
-	border-bottom: none;
+	border-bottom: 1px solid var(--inno-border);
 	flex-wrap: nowrap;
-}
-
-.inno-ws-dialog-title-group {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-width: 0;
-	flex: 1 1 0;
-}
-
-.inno-ws-dialog-icon {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 32px;
-	height: 32px;
-	border-radius: 8px;
-	background: var(--inno-surface-muted);
-	color: var(--inno-text-muted);
-}
-
-.inno-ws-dialog-titles {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-	gap: 2px;
-}
-
-.inno-ws-dialog-subtitle {
-	color: var(--inno-text-subtle);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* Keep mode switch separate from close button so narrow wrapping never pulls close onto row 2. */
-.inno-ws-dialog-mode-switch {
-	display: flex;
-	align-items: center;
-	flex: none;
 }
 
 .inno-ws-dialog-close {
 	flex: none;
 }
 
-.inno-ws-dialog-body {
+.inno-ws-shell {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.inno-ws-nav {
+	display: flex;
+	flex-direction: column;
+	flex: none;
+	width: 184px;
+	padding: 12px 10px;
+	gap: 2px;
+	background: var(--inno-settings-bg, var(--inno-surface-muted));
+	border-right: 1px solid var(--inno-border);
+}
+
+.inno-ws-nav-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	height: 34px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-weight: 400;
+	text-align: start;
+	cursor: pointer;
+	transition:
+		background-color var(--inno-dur-fast) var(--inno-ease-out),
+		color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-nav-item:hover:not(:disabled) {
+	background: var(--inno-settings-nav-hover, var(--inno-surface-raised));
+	color: var(--inno-text);
+}
+.inno-ws-nav-item.is-active {
+	background: var(--inno-settings-nav-active, var(--inno-surface));
+	color: var(--inno-text);
+	font-weight: 500;
+}
+.inno-ws-nav-item:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+.inno-ws-nav-item:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.inno-ws-nav-icon {
+	flex: none;
+	opacity: 0.78;
+}
+.inno-ws-nav-item.is-active .inno-ws-nav-icon {
+	opacity: 1;
+}
+
+.inno-ws-nav-label {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-ws-nav-meta {
+	flex: none;
+	color: var(--inno-text-subtle);
+	font-variant-numeric: tabular-nums;
+}
+
+.inno-ws-nav-divider {
+	height: 1px;
+	margin: 6px 8px;
+	background: var(--inno-border);
+}
+
+.inno-ws-main {
 	display: flex;
 	flex-direction: column;
 	flex: 1;
-	gap: 20px;
-	padding: 12px 24px 16px;
 	min-width: 0;
 	min-height: 0;
+	padding: 20px 24px;
 	overflow-y: auto;
 	scrollbar-gutter: stable;
+	background: var(--inno-background);
 }
-.inno-ws-dialog-body > * {
-	min-width: 0;
-}
-/* Fill the dialog body height so short states (e.g. loading) center vertically without breaking scroll for tall forms. */
-.inno-ws-dialog-stage {
+
+.inno-ws-stage {
 	display: flex;
 	flex-direction: column;
 	flex: 1 0 auto;
+	min-width: 0;
+}
+
+.inno-ws-pane {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-width: 0;
+}
+
+.inno-ws-pane-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.inno-ws-choice-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.inno-ws-choice-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px 14px;
+	border: 1px solid var(--inno-border);
+	border-radius: 10px;
+	background: var(--inno-surface);
+	text-align: start;
+	cursor: pointer;
+	transition:
+		border-color var(--inno-dur-fast) var(--inno-ease-out),
+		box-shadow var(--inno-dur-fast) var(--inno-ease-out),
+		opacity var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-choice-card:not(.is-selected) {
+	opacity: 0.72;
+}
+.inno-ws-choice-card:hover {
+	opacity: 1;
+	border-color: var(--inno-border-strong);
+}
+.inno-ws-choice-card.is-selected {
+	opacity: 1;
+	border-color: var(--inno-border-strong);
+	background: var(--inno-surface);
+	box-shadow: 0 1px 3px color-mix(in srgb, var(--inno-text) 7%, transparent);
+}
+.inno-ws-choice-card:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+.inno-ws-choice-head {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.inno-ws-choice-badge {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	color: var(--inno-text-muted);
+	transition: color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-choice-card.is-selected .inno-ws-choice-badge,
+.inno-ws-choice-badge.is-active {
+	color: var(--inno-text);
+}
+
+.inno-ws-choice-check {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	margin-inline-start: auto;
+	border-radius: 999px;
+	border: 1.5px solid var(--inno-border-strong);
+	color: var(--inno-primary-fg);
+	transition:
+		background-color var(--inno-dur-fast) var(--inno-ease-out),
+		border-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-choice-card.is-selected .inno-ws-choice-check {
+	border-color: var(--inno-text);
+	background: var(--inno-text);
+}
+
+.inno-ws-location-inline {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 2px 2px;
+}
+
+.inno-ws-location-summary {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--inno-surface-muted);
+}
+
+.inno-ws-ai-strip {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	width: 100%;
+}
+.inno-ws-ai-strip > .inno-ws-ai-inline {
+	width: 100%;
+}
+
+.inno-ws-skill-controls {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+/* High-density unified skill list (stable order, zero layout jump) */
+.inno-ws-skill-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.inno-ws-skill-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 9px 10px;
+	border-radius: 8px;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-skill-item:hover {
+	background: var(--inno-surface-muted);
+}
+.inno-ws-skill-item.is-selected {
+	background: transparent;
+}
+.inno-ws-skill-item.is-selected:hover {
+	background: var(--inno-surface-muted);
+}
+.inno-ws-skill-item.is-disabled {
+	opacity: 0.55;
+}
+
+.inno-ws-private-icon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+.inno-ws-skill-item-body {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	gap: 2px;
+}
+
+.inno-ws-skill-item-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.inno-ws-skill-item-name {
+	font-weight: 500;
+	color: var(--inno-text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-ws-skill-item-desc {
+	color: var(--inno-text-subtle);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inno-ws-skill-item-trailing {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+}
+
+.inno-ws-skill-item-status {
+	color: var(--inno-text-subtle);
+	white-space: nowrap;
+}
+
+.inno-ws-detail-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	height: 26px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	cursor: pointer;
+	opacity: 0.72;
+	transition:
+		opacity var(--inno-dur-fast) var(--inno-ease-out),
+		background-color var(--inno-dur-fast) var(--inno-ease-out),
+		color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-skill-item:hover .inno-ws-detail-trigger,
+.inno-ws-detail-trigger:focus-visible {
+	opacity: 1;
+	color: var(--inno-text);
+}
+.inno-ws-detail-trigger:hover {
+	background: var(--inno-surface);
+}
+.inno-ws-detail-trigger:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
+}
+
+/* Inline skill detail view */
+.inno-ws-skill-detail {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	min-width: 0;
+}
+
+.inno-ws-skill-detail-nav {
+	display: flex;
+	align-items: center;
+	margin-inline-start: -8px;
+}
+
+.inno-ws-skill-detail-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+
+.inno-ws-skill-detail-doc {
+	border-top: 1px solid var(--inno-border);
+	padding-top: 12px;
+	min-width: 0;
+}
+
+.inno-ws-skill-detail-pre {
+	margin: 0;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: inherit;
+	line-height: 1.65;
+	color: var(--inno-text-muted);
+}
+
+.inno-ws-filter-tabs {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+
+.inno-ws-filter-tab {
+	display: inline-flex;
+	align-items: center;
+	height: 26px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-weight: 400;
+	cursor: pointer;
+	transition:
+		background-color var(--inno-dur-fast) var(--inno-ease-out),
+		color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-filter-tab:hover {
+	color: var(--inno-text);
+	background: var(--inno-surface-muted);
+}
+.inno-ws-filter-tab.is-active {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+	font-weight: 500;
+}
+.inno-ws-filter-tab:focus-visible {
+	outline: none;
+	box-shadow: var(--inno-ring);
 }
 
 .inno-ws-dialog-footer {
-	padding: 12px 24px 20px;
+	padding: 12px 20px;
 	justify-content: space-between;
-	border-top: none;
+	border-top: 1px solid var(--inno-border);
 	background: transparent;
 }
 
@@ -733,6 +1088,14 @@
 
 .inno-ws-dialog-footer .inno-ui-button {
 	flex: none;
+}
+.inno-ws-footer-secondary {
+	min-width: 84px;
+	justify-content: center;
+}
+.inno-ws-footer-primary {
+	min-width: 96px;
+	justify-content: center;
 }
 
 /* Describe step */
@@ -806,18 +1169,17 @@
 /* Review banner & form sections */
 .inno-ws-review-banner {
 	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-	padding: 10px 12px;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
 	border-radius: 8px;
-	background: var(--inno-accent-soft);
+	background: var(--inno-surface-muted);
 	color: var(--inno-text);
-	line-height: 1.45;
+	line-height: 1.4;
 }
 .inno-ws-review-banner-icon {
 	flex: none;
-	margin-top: 2px;
-	color: var(--inno-accent);
+	color: var(--inno-text-muted);
 }
 
 .inno-ws-form-sections {
@@ -893,6 +1255,26 @@
 	gap: 6px;
 }
 
+.inno-ws-skill-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.inno-ws-location-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 36px;
+	padding: 4px 6px 4px 12px;
+	border: 1px solid var(--inno-border);
+	border-radius: 8px;
+	background: var(--inno-surface);
+}
+
 .inno-ws-skill-tag {
 	display: inline-flex;
 	align-items: center;
@@ -900,9 +1282,9 @@
 	max-width: 100%;
 	min-height: 28px;
 	padding: 0 6px 0 10px;
-	border: 1px solid var(--inno-border-strong);
+	border: 1px solid var(--inno-border);
 	border-radius: 6px;
-	background: var(--inno-surface-raised);
+	background: var(--inno-surface-muted);
 	color: var(--inno-text);
 }
 .inno-ws-skill-tag > span {
@@ -1024,10 +1406,6 @@
 }
 
 .inno-ws-skill-list {
-	max-height: 264px;
-	overflow-y: auto;
-	overflow-x: hidden;
-	scrollbar-gutter: stable;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -1128,74 +1506,57 @@
 	color: var(--inno-text-subtle);
 }
 
-/* Linked workspaces 2-column grid */
-.inno-ws-link-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 8px;
-}
-
-.inno-ws-link-card {
+/* Linked workspaces compact single-column list */
+.inno-ws-link-list {
 	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-	padding: 8px 10px;
+	flex-direction: column;
 	border: 1px solid var(--inno-border);
 	border-radius: 8px;
-	background: var(--inno-surface-raised);
-	cursor: pointer;
-	transition:
-		border-color var(--inno-dur-fast) var(--inno-ease-out),
-		background-color var(--inno-dur-fast) var(--inno-ease-out);
+	background: var(--inno-surface);
+	overflow: hidden;
 }
-.inno-ws-link-card:hover {
-	border-color: var(--inno-border-strong);
+
+.inno-ws-link-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 38px;
+	padding: 6px 12px;
+	border-bottom: 1px solid var(--inno-border);
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out);
+}
+.inno-ws-link-row:last-child {
+	border-bottom: 0;
+}
+.inno-ws-link-row:hover {
 	background: var(--inno-surface-muted);
 }
-.inno-ws-link-card:has(input:checked) {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, var(--inno-border));
+.inno-ws-link-row:has(input:checked) {
 	background: var(--inno-accent-soft);
 }
 
-.inno-ws-link-icon {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 24px;
-	height: 24px;
-	border-radius: 6px;
-	background: var(--inno-surface-muted);
-	color: var(--inno-text-muted);
-}
-.inno-ws-link-card:has(input:checked) .inno-ws-link-icon {
-	background: transparent;
-	color: var(--inno-accent);
-}
-
-.inno-ws-link-info {
-	display: flex;
-	flex-direction: column;
-	flex: 1;
-	min-width: 0;
-}
-
 .inno-ws-link-name {
-	font-weight: 500;
+	font-weight: 400;
 	color: var(--inno-text);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.inno-ws-link-card:has(input:checked) .inno-ws-link-name {
-	color: var(--inno-accent);
+.inno-ws-link-row:has(input:checked) .inno-ws-link-name {
+	font-weight: 500;
+}
+
+.inno-ws-link-trailing {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	gap: 10px;
 }
 
 .inno-ws-link-meta {
 	color: var(--inno-text-subtle);
-	overflow: hidden;
-	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
@@ -1208,38 +1569,37 @@
 	user-select: none;
 }
 
-@media (max-width: 580px) {
-	.inno-ws-dialog-header {
-		flex-wrap: wrap;
-		align-items: flex-start;
-		padding: 16px 16px 10px;
+@media (max-width: 640px) {
+	.inno-ws-shell {
+		flex-direction: column;
 	}
-	.inno-ws-dialog-title-group {
-		order: 1;
-		align-items: flex-start;
+	.inno-ws-nav {
+		flex-direction: row;
+		width: auto;
+		padding: 8px 12px;
+		gap: 4px;
+		border-right: 0;
+		border-bottom: 1px solid var(--inno-border);
+		overflow-x: auto;
 	}
-	.inno-ws-dialog-close {
-		order: 2;
+	.inno-ws-nav-item {
+		width: auto;
+		flex: none;
 	}
-	.inno-ws-dialog-mode-switch {
-		order: 3;
-		flex: 1 0 100%;
-		justify-content: flex-start;
+	.inno-ws-nav-divider {
+		width: 1px;
+		height: 20px;
+		margin: auto 4px;
 	}
-	.inno-ws-dialog-subtitle {
-		white-space: normal;
+	.inno-ws-main {
+		padding: 16px;
 	}
-	.inno-ws-dialog-body {
-		padding: 12px 16px 16px;
+	.inno-ws-choice-grid,
+	.inno-ws-skill-grid {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.inno-ws-dialog-footer {
-		padding: 12px 16px 16px;
-	}
-}
-
-@media (max-width: 520px) {
-	.inno-ws-link-grid {
-		grid-template-columns: minmax(0, 1fr);
+		padding: 12px 16px;
 	}
 }
 

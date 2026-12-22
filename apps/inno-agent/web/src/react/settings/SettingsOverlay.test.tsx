@@ -130,9 +130,9 @@ describe("SettingsOverlay", () => {
 		fireEvent.click(backdrop);
 		expect(appStore.settingsOpen).toBe(true);
 
-		// Escape while a nested native <dialog open> (e.g. AddProviderWizard / PromptHost) is mounted must not close Settings.
-		const nested = document.createElement("dialog");
-		nested.open = true;
+		// Escape while a nested modal dialog (Radix or native <dialog open>) is mounted must not close Settings.
+		const nested = document.createElement("div");
+		nested.setAttribute("data-inno-dialog", "true");
 		document.body.appendChild(nested);
 		try {
 			fireEvent.keyDown(window, { key: "Escape" });

@@ -215,6 +215,7 @@ export async function initializeAgentRuntime(
 						workspaceDir: resolvedDir,
 						purpose: wsContext?.workspace.purpose,
 						skillNames: wsContext?.workspace.skillNames,
+						skillScope: wsContext?.workspace.skillScope,
 						linkedWorkspaces,
 						relatedSessionIds: wsContext?.relatedSessionIds ?? [],
 						hasLinkedWorkspaces: Boolean(wsContext?.workspace.linkedWorkspaceIds?.length || linkedWorkspaces.length),

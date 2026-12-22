@@ -376,6 +376,13 @@ export class PiSessionRuntime {
 					logger.error({ err }, "agent extension error");
 				},
 			});
+			// Activate built-in read-only discovery tools (ls/find/grep) alongside default
+			// coding tools so read-only linked workspaces can still browse files when bash is blocked.
+			const activeNames = target.getActiveToolNames();
+			const readOnlyDiscoveryTools = ["ls", "find", "grep"];
+			if (readOnlyDiscoveryTools.some((name) => !activeNames.includes(name))) {
+				target.setActiveToolsByName([...new Set([...activeNames, ...readOnlyDiscoveryTools])]);
+			}
 		};
 		if (options?.sandbox) {
 			try {

@@ -15,27 +15,45 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("Dialog", () => {
- it("opens through native showModal", () => {
+ it("opens through Radix Dialog with accessible role, label, and overlay", () => {
   render(<Dialog label="Modal" onClose={vi.fn()}>Content</Dialog>);
-  expect(showModal).toHaveBeenCalledOnce();
+  expect(showModal).not.toHaveBeenCalled();
   const dialog = screen.getByRole("dialog", { name: "Modal" });
-  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(dialog.getAttribute("data-inno-dialog")).toBe("true");
   expect(dialog.classList.contains("inno-dialog")).toBe(true);
   expect(dialog.classList.contains("inno-dialog--scoped")).toBe(false);
+  expect(document.querySelector(".inno-dialog-overlay")).toBeTruthy();
  });
- it("reports the native cancel request (Escape) through onClose", () => {
+ it("reports Escape through onClose", () => {
   const onClose = vi.fn();
   render(<Dialog label="Modal" onClose={onClose}>Content</Dialog>);
-  fireEvent(screen.getByRole("dialog"), new Event("cancel"));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(onClose).toHaveBeenCalledOnce();
  });
- it("closes on backdrop clicks only, not on content clicks", () => {
+ it("closes on backdrop click only when pointerdown starts on the backdrop", () => {
   const onClose = vi.fn();
   render(<Dialog label="Modal" onClose={onClose}><button>Inside</button></Dialog>);
-  fireEvent.click(screen.getByRole("button", { name: "Inside" }));
+  const inside = screen.getByRole("button", { name: "Inside" });
+  const overlay = document.querySelector(".inno-dialog-overlay") as HTMLElement;
+  fireEvent.click(inside);
   expect(onClose).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("dialog"));
+  // Dragging out from inside content onto the backdrop must not close the dialog.
+  fireEvent.pointerDown(inside);
+  fireEvent.click(overlay, { detail: 1 });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.pointerDown(overlay);
+  fireEvent.click(overlay, { detail: 1 });
   expect(onClose).toHaveBeenCalledOnce();
+ });
+ it("moves initial focus to [data-autofocus] without showing its tooltip", () => {
+  render(
+   <Dialog label="Modal" onClose={vi.fn()}>
+    <Tooltip label="Close"><button type="button">Close</button></Tooltip>
+    <input data-autofocus aria-label="Primary input" />
+   </Dialog>,
+  );
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Primary input" }));
+  expect(screen.queryByRole("tooltip")).toBeNull();
  });
 });
 describe("scoped Dialog", () => {

@@ -2,12 +2,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, CornerDownRight, Paperclip, Pencil, Play, X } from "lucide-react";
 import type { FollowUpItem } from "../../stores/chat-store.js";
+import type { InteractionBehavior } from "../../types/settings.js";
 import { Button, IconButton } from "../ui/index.js";
 
 export interface FollowUpQueueBarProps {
 	items: FollowUpItem[];
 	paused: boolean;
 	isSending: boolean;
+	interactionBehavior?: InteractionBehavior;
 	onSteer?: (id: string) => void;
 	onEdit: (id: string) => void;
 	onRemove: (id: string) => void;
@@ -21,6 +23,7 @@ export function FollowUpQueueBar({
 	items,
 	paused,
 	isSending,
+	interactionBehavior = "queue",
 	onSteer,
 	onEdit,
 	onRemove,
@@ -31,6 +34,10 @@ export function FollowUpQueueBar({
 	const [expanded, setExpanded] = useState(false);
 
 	if (items.length === 0) return null;
+
+	const steerLabel = interactionBehavior === "steer"
+		? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+		: t("chat.followUp.steerNow", "立即插话转向");
 
 	const hiddenCount = !expanded && items.length > VISIBLE_COLLAPSED_COUNT
 		? items.length - VISIBLE_COLLAPSED_COUNT
@@ -108,8 +115,8 @@ export function FollowUpQueueBar({
 										variant="ghost"
 										size="compact"
 										shape="pill"
-										title={t("chat.followUp.steerNow", "立即插话转向")}
-										aria-label={t("chat.followUp.steerNow", "立即插话转向")}
+										title={steerLabel}
+										aria-label={steerLabel}
 										onClick={() => onSteer(item.id)}
 									>
 										<ArrowUp size={13} strokeWidth={2} />

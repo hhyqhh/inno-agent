@@ -171,6 +171,7 @@ export interface InnoSidebarState {
 export type InnoNarrowWindowPanelMode = "expand" | "direct";
 export type InnoUiScale = "comfortable" | "compact";
 export type InnoTaskProcessDisplay = "summary" | "expanded";
+export type InnoInteractionBehavior = "queue" | "steer";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 export const DEFAULT_MAX_CONCURRENT_SESSIONS: MaxConcurrentSessions = 3;
 
@@ -185,6 +186,8 @@ export interface InnoUiConfig {
 	uiScale?: InnoUiScale;
 	/** Task process timeline display: auto-collapse after completion ("summary", default) or keep expanded ("expanded"). */
 	taskProcessDisplay?: InnoTaskProcessDisplay;
+	/** Mid-turn composer submission behavior: queue follow-up ("queue", default) or inject steering ("steer"). */
+	interactionBehavior?: InnoInteractionBehavior;
 	/** Developer toggle: skip automatic and manual remote update checks. */
 	skipUpdateCheck?: boolean;
 	homeShortcuts?: InnoHomeShortcutCard[];

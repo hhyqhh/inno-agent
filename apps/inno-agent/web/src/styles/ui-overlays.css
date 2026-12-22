@@ -106,7 +106,7 @@
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
 }
 
-.inno-menu-option:hover:not(:disabled):not([data-disabled]):not([aria-disabled="true"]) {
+.inno-menu-option:hover:not(:disabled):not([data-disabled=""]):not([data-disabled="true"]):not([aria-disabled="true"]) {
 	background: var(--inno-surface-muted);
 }
 
@@ -155,8 +155,11 @@
 	color: var(--inno-text);
 }
 
+/* cmdk renders data-disabled="false" on enabled <Command.Item> options while
+   Radix sets an empty data-disabled="" only when disabled. Exclude "false" so
+   enabled SearchableSelect options are not dimmed or given a not-allowed cursor. */
 .inno-menu-option:disabled,
-.inno-menu-option[data-disabled],
+.inno-menu-option[data-disabled]:not([data-disabled="false"]),
 .inno-menu-option[aria-disabled="true"] {
 	cursor: not-allowed;
 	opacity: 0.56;
@@ -434,6 +437,14 @@
 	color: var(--inno-text);
 }
 
+.inno-ui-searchable-select-command {
+	display: flex;
+	min-height: 0;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 6px;
+}
+
 .inno-ui-searchable-select-list {
 	display: flex;
 	min-height: 0;
@@ -445,9 +456,24 @@
 	scrollbar-gutter: stable;
 }
 
-.inno-ui-searchable-select-list > div {
+.inno-ui-searchable-select-list > div,
+.inno-ui-searchable-select-section,
+.inno-ui-searchable-select-group [cmdk-group-items] {
 	width: 100%;
 	min-width: 0;
+}
+
+.inno-ui-searchable-select-group [cmdk-group-items] {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.inno-ui-searchable-select-group [cmdk-group-heading] {
+	padding: 5px 8px 3px;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
 }
 
 .inno-ui-searchable-select-option {
@@ -462,8 +488,15 @@
 	outline: none;
 }
 
-.inno-ui-searchable-select-option:hover:not([aria-disabled="true"]),
-.inno-ui-searchable-select-option[data-active="true"]:not([aria-disabled="true"]) {
+.inno-ui-searchable-select-option[data-disabled="true"],
+.inno-ui-searchable-select-option[aria-disabled="true"] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* cmdk marks the keyboard-highlighted item with data-selected="true". */
+.inno-ui-searchable-select-option:hover:not([aria-disabled="true"]):not([data-disabled="true"]),
+.inno-ui-searchable-select-option[data-selected="true"]:not([aria-disabled="true"]):not([data-disabled="true"]) {
 	background: var(--inno-surface-muted);
 }
 
@@ -471,16 +504,16 @@
 	background: var(--inno-surface-muted);
 }
 
-/* Follow DESIGN.md: selected choices keep body text color and a neutral check
+/* Follow DESIGN.md: checked choices keep body text color and a neutral check
    indicator rather than painting a persistent accent background. */
-.inno-ui-searchable-select-option[data-selected="true"],
+.inno-ui-searchable-select-option[data-checked="true"],
 .inno-ui-searchable-select-action[data-selected="true"] {
 	background: transparent;
 	color: var(--inno-text);
 }
 
-.inno-ui-searchable-select-option[data-selected="true"]:hover:not([aria-disabled="true"]),
-.inno-ui-searchable-select-option[data-selected="true"][data-active="true"]:not([aria-disabled="true"]),
+.inno-ui-searchable-select-option[data-checked="true"]:hover:not([aria-disabled="true"]):not([data-disabled="true"]),
+.inno-ui-searchable-select-option[data-checked="true"][data-selected="true"]:not([aria-disabled="true"]):not([data-disabled="true"]),
 .inno-ui-searchable-select-action[data-selected="true"]:hover:not(:disabled) {
 	background: var(--inno-surface-muted);
 }
@@ -858,6 +891,38 @@
 	}
 }
 
+/* Global Radix Dialog backdrop and centering layer. Sits above SettingsOverlay
+   (z-50) and scoped Dialogs (z-60), while remaining below Radix Popover/Select/
+   Menu (z-100) and Tooltips/Notices (z-110). */
+.inno-dialog-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 80;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	background: rgba(0, 0, 0, 0.4);
+	animation: inno-modal-backdrop-in var(--inno-dur-ui) ease-out backwards;
+}
+
+.inno-dialog-overlay--prompt {
+	z-index: 90;
+}
+
+.inno-dialog-overlay--search {
+	z-index: 250;
+	padding: 24px;
+	background: color-mix(in srgb, var(--inno-background) 65%, transparent);
+	backdrop-filter: blur(3px);
+}
+
+.inno-dialog:not(.inno-dialog--scoped) {
+	max-width: calc(100vw - 32px);
+	max-height: calc(100dvh - 32px);
+	outline: none;
+}
+
 /* Base layout for `<Dialog scoped>`: confines the backdrop and centered modal
    to its nearest positioned panel instead of falling back to UA top-left flow. */
 dialog.inno-dialog--scoped {
@@ -882,19 +947,17 @@ dialog.inno-dialog--scoped:not([open]) {
 	display: none;
 }
 
-/* Shared entrance animation for centered modals (both native <Dialog> and
+/* Shared entrance animation for centered modals (both Radix <Dialog> and
    fixed/scoped backdrop overlays). Uses `backwards` so the first frame never
    flashes and no post-animation transform containing block lingers. */
-dialog.inno-dialog[open]:not(.inno-dialog--scoped):not(.inno-search-overlay),
+.inno-dialog[data-state="open"]:not(.inno-dialog--scoped):not(.inno-search-overlay),
 dialog.inno-dialog--scoped[open] > *,
-dialog.inno-dialog.inno-search-overlay[open] > .inno-search-surface--overlay,
+.inno-dialog.inno-search-overlay[data-state="open"] > .inno-search-surface--overlay,
 .inno-modal-backdrop > * {
 	animation: inno-modal-panel-in var(--inno-dur-modal) var(--inno-ease-out) backwards;
 }
 
-dialog.inno-dialog[open]:not(.inno-dialog--scoped)::backdrop,
 dialog.inno-dialog--scoped[open],
-dialog.inno-dialog.inno-search-overlay[open],
 .inno-modal-backdrop {
 	animation: inno-modal-backdrop-in var(--inno-dur-ui) ease-out backwards;
 }
@@ -905,10 +968,11 @@ dialog.inno-dialog.inno-search-overlay[open],
 	}
 	.inno-popover-surface,
 	.inno-tooltip-content,
-	dialog.inno-dialog[open],
-	dialog.inno-dialog[open]::backdrop,
+	.inno-dialog-overlay,
+	.inno-dialog[data-state="open"],
+	dialog.inno-dialog--scoped[open],
 	dialog.inno-dialog--scoped[open] > *,
-	dialog.inno-dialog.inno-search-overlay[open] > .inno-search-surface--overlay,
+	.inno-dialog.inno-search-overlay[data-state="open"] > .inno-search-surface--overlay,
 	.inno-modal-backdrop,
 	.inno-modal-backdrop > * {
 		animation-duration: 0.001ms;
@@ -1060,31 +1124,21 @@ dialog.inno-dialog.inno-search-overlay[open],
 	box-shadow: none;
 }
 
-/* Unified default modal backdrop for native top-layer <Dialog> instances. */
-dialog.inno-dialog:not(.inno-dialog--scoped):not(.inno-search-overlay)::backdrop {
-	background: rgba(0, 0, 0, 0.4);
-}
-
-/* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
-   dialog chrome so ConfirmCard owns surface, radius, border, and shadow. */
+/* Confirmation/prompt dialog (shared Radix Dialog). ConfirmCard owns surface,
+   radius, border, and shadow. */
 .inno-prompt-dialog {
-	margin: auto;
+	margin: 0;
 	max-width: calc(100vw - 32px);
 	padding: 0;
 	border: 0;
 	background: transparent;
 }
-.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
-.inno-prompt-dialog:not([open]) { display: none; }
 
-/* Standard centered modal dialog (shared Dialog in the body top layer). Tailwind
-   preflight resets the UA dialog `margin: auto`, so centering is restored here. */
+/* Standard centered modal dialog (shared Radix Dialog). */
 .inno-confirm-dialog {
-	margin: auto;
+	margin: 0;
 	max-width: calc(100vw - 32px);
 }
-.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
-.inno-confirm-dialog:not([open]) { display: none; }
 
 /* WorkspaceSwitchConfirm dialog — clean table-aligned confirmation modal. */
 .inno-ws-switch-dialog {
@@ -1099,10 +1153,6 @@ dialog.inno-dialog:not(.inno-dialog--scoped):not(.inno-search-overlay)::backdrop
 	background: var(--inno-surface);
 	color: var(--inno-text);
 	box-shadow: var(--inno-shadow-panel);
-}
-
-.inno-ws-switch-dialog:not([open]) {
-	display: none;
 }
 
 .inno-ws-switch-dialog__header {

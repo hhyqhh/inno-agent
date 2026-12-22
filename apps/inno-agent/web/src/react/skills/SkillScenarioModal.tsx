@@ -1,29 +1,71 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check } from "lucide-react";
+import { Check, Folder } from "lucide-react";
+import type { WorkspaceMeta } from "../../api/workspaces.js";
 import type { SkillDisplayCopy, SkillInfo } from "../../types/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillScenarios } from "../../utils/skill-markdown.js";
-import { Button, Dialog } from "../ui/index.js";
+import { resolveEffectiveWorkspaceSkillScope } from "../../utils/workspace-skills.js";
+import { Button, Dialog, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
 
 export function SkillScenarioModal({
 	skill,
 	displayCopy,
+	workspaces = [],
+	defaultWorkspaceId,
 	onClose,
 	onConfirm,
 }: {
 	skill: SkillInfo | null;
 	displayCopy?: SkillDisplayCopy;
+	workspaces?: WorkspaceMeta[];
+	defaultWorkspaceId?: string | null;
 	onClose: () => void;
-	onConfirm: (prompt: string | null) => void;
+	onConfirm: (prompt: string | null, workspaceId: string | null) => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const isZh = i18n.language.toLowerCase().startsWith("zh");
 	const [selectedIdx, setSelectedIdx] = useState(0);
+	const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>("");
+	const lastSkillNameRef = useRef<string | undefined>(undefined);
 
 	useEffect(() => {
-		setSelectedIdx(0);
-	}, [skill?.name]);
+		if (!skill?.name) {
+			lastSkillNameRef.current = undefined;
+			return;
+		}
+		const skillChanged = lastSkillNameRef.current !== skill.name;
+		if (skillChanged) {
+			lastSkillNameRef.current = skill.name;
+			setSelectedIdx(0);
+		}
+		// Recompute default workspace when switching skills or when workspaces finish
+		// loading while nothing valid is selected yet — never overwrite a user choice.
+		setSelectedWorkspaceId((current) => {
+			if (!skillChanged && current && workspaces.some((ws) => ws.id === current)) {
+				return current;
+			}
+			if (defaultWorkspaceId && workspaces.some((ws) => ws.id === defaultWorkspaceId)) {
+				return defaultWorkspaceId;
+			}
+			const assigned = workspaces.find(
+				(ws) => ws.privateSkillNames?.includes(skill.name) || ws.skillNames?.includes(skill.name),
+			);
+			return assigned?.id ?? workspaces[0]?.id ?? "";
+		});
+	}, [skill?.name, defaultWorkspaceId, workspaces]);
+
+	const selectedWorkspace = useMemo(
+		() => workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null,
+		[workspaces, selectedWorkspaceId],
+	);
+
+	const willAutoAssign = useMemo(() => {
+		if (!skill || !selectedWorkspace) return false;
+		if (selectedWorkspace.privateSkillNames?.includes(skill.name)) return false;
+		if (selectedWorkspace.skillNames?.includes(skill.name)) return false;
+		return resolveEffectiveWorkspaceSkillScope(selectedWorkspace) === "selected";
+	}, [skill, selectedWorkspace]);
 
 	const friendlyName = skill ? getFriendlySkillName(skill.name, i18n.language, displayCopy) : "";
 	const friendlyDescription = skill ? getFriendlySkillDescription(skill.name, i18n.language, displayCopy) : "";
@@ -58,6 +100,37 @@ export function SkillScenarioModal({
 						{t("skills.chooseScenarioSubtitle", "请选择你想要执行的具体操作")}
 					</p>
 				</div>
+
+				{workspaces.length > 0 ? (
+					<div className="shrink-0 px-6 pt-3">
+						<label className="mb-1.5 block text-xs font-medium text-[var(--inno-text-muted)]">
+							{t("skills.loadInWorkspace", "载入工作区")}
+						</label>
+						<Select value={selectedWorkspaceId} onValueChange={setSelectedWorkspaceId}>
+							<SelectTrigger aria-label={t("skills.loadInWorkspace", "载入工作区")} className="w-full">
+								<span className="inline-flex min-w-0 items-center gap-2">
+									<Folder size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+									<SelectValue placeholder={t("skills.selectWorkspacePlaceholder", "选择工作区")} />
+								</span>
+							</SelectTrigger>
+							<SelectContent>
+								{workspaces.map((ws) => (
+									<SelectOption
+										key={ws.id}
+										value={ws.id}
+										icon={<Folder size={13} />}
+										label={ws.name}
+									/>
+								))}
+							</SelectContent>
+						</Select>
+						{willAutoAssign ? (
+							<p className="mt-1.5 text-xs text-[var(--inno-text-subtle)]">
+								{t("skills.autoAssignWorkspaceHint", "确认后将自动把此技能加入该工作区，并在输入框中预填技能指令。")}
+							</p>
+						) : null}
+					</div>
+				) : null}
 
 				<div
 					role="radiogroup"
@@ -98,7 +171,7 @@ export function SkillScenarioModal({
 						size="sm"
 						shape="pill"
 						className="px-5"
-						onClick={() => onConfirm(options[selectedIdx]?.prompt ?? null)}
+						onClick={() => onConfirm(options[selectedIdx]?.prompt ?? null, selectedWorkspaceId || null)}
 					>
 						{t("common.confirm", "确定")}
 					</Button>

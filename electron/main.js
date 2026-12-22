@@ -4,6 +4,7 @@ import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
 import {
   blockUntrustedNavigation as blockUntrustedNavigationGuard,
+  isSafeDirectoryOpenPath,
   isSafeOpenPath,
   isTrustedWindowFrame as isTrustedWindowFrameOnPort,
 } from "./ipc-security.js";
@@ -13,6 +14,7 @@ import { createDesktopLogger, redactDesktopText } from "./logger.js";
 import { createServerProcessManager, DEFAULT_SERVER_PORT } from "./server-process.js";
 import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen, session } from "electron";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
@@ -341,6 +343,73 @@ ipcMain.handle("inno-reveal-workspace-file", async (event, request) => {
   if (!isWorkspaceFileRequest(event, request)) return false;
   try { shell.showItemInFolder(await resolveWorkspaceFile(request)); return true; }
   catch { return false; }
+});
+
+ipcMain.handle("inno-pick-workspace-directory", async (event, options) => {
+  if (!isTrustedMainFrame(event)) return { canceled: true };
+  const rawDefaultPath = options && typeof options === "object" && typeof options.defaultPath === "string"
+    ? options.defaultPath
+    : "";
+  const defaultPath = rawDefaultPath && isAbsolute(rawDefaultPath) && !rawDefaultPath.includes("\0") && !/^(?:\\\\|\/\/)/.test(rawDefaultPath)
+    ? rawDefaultPath
+    : undefined;
+  const dialogResult = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory", "createDirectory"],
+    ...(defaultPath ? { defaultPath } : {}),
+  });
+  if (dialogResult.canceled || !dialogResult.filePaths.length) {
+    return { canceled: true };
+  }
+  const selectedPath = dialogResult.filePaths[0];
+  try {
+    const response = await fetch(`http://127.0.0.1:${serverProcessManager.getPort()}/api/workspaces/authorize-directory`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${serverProcessManager.getApiToken()}`,
+        "X-Inno-Desktop-Grant-Secret": serverProcessManager.getDesktopGrantSecret(),
+      },
+      body: JSON.stringify({ path: selectedPath }),
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        canceled: false,
+        error: typeof payload.error === "string" && payload.error.trim() ? payload.error : "Directory cannot be bound",
+      };
+    }
+    if (typeof payload.path !== "string" || typeof payload.grantToken !== "string") {
+      return { canceled: false, error: "Invalid directory authorization response" };
+    }
+    return { canceled: false, path: payload.path, grantToken: payload.grantToken };
+  } catch {
+    return { canceled: false, error: "Unable to authorize selected directory" };
+  }
+});
+
+ipcMain.handle("inno-open-workspace-folder", async (event, workspaceId) => {
+  if (!isTrustedMainFrame(event) || typeof workspaceId !== "string" || !workspaceId.trim()) return false;
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${serverProcessManager.getPort()}/api/workspaces/${encodeURIComponent(workspaceId.trim())}/location`,
+      {
+        headers: { Authorization: `Bearer ${serverProcessManager.getApiToken()}` },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
+      },
+    );
+    if (!response.ok) return false;
+    const result = await response.json();
+    if (typeof result.absolutePath !== "string" || !isAbsolute(result.absolutePath)) return false;
+    if (!isSafeDirectoryOpenPath(result.absolutePath)) return false;
+    const info = await lstat(result.absolutePath).catch(() => null);
+    if (!info || !info.isDirectory()) return false;
+    return (await shell.openPath(result.absolutePath)) === "";
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle("inno-is-full-screen", (event) => {

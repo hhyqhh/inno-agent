@@ -289,6 +289,7 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 		...(ui?.narrowWindowPanelMode === "direct" ? { narrowWindowPanelMode: "direct" } : {}),
 		...(ui?.uiScale === "compact" ? { uiScale: "compact" } : {}),
 		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
+		...(ui?.interactionBehavior === "steer" ? { interactionBehavior: "steer" } : {}),
 		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),
 	};
 	if (Array.isArray(ui?.homeShortcuts)) {

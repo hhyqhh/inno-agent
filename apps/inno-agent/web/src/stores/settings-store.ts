@@ -2,8 +2,8 @@ import { EventEmitter } from "./event-emitter.js";
 import { homeShortcutsStore } from "./home-shortcuts-store.js";
 import { workspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
-import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveMaxConcurrentSessions, saveMarkdownSettings, saveUpdatePreferences, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
-import type { InnoThinkingLevel, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, MaxConcurrentSessions, PermissionPolicyMode } from "../types/settings.js";
+import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveInteractionBehavior, saveMaxConcurrentSessions, saveMarkdownSettings, saveUpdatePreferences, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
+import type { InnoThinkingLevel, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, InteractionBehavior, MaxConcurrentSessions, PermissionPolicyMode } from "../types/settings.js";
 import type { InnoSettings, SmartInputSettings, SmartCompactSettingsPatch, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
 
 const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
@@ -59,6 +59,7 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	isSavingNarrowWindowPanelMode = false;
 	isSavingUiScale = false;
 	isSavingTaskProcessDisplay = false;
+	isSavingInteractionBehavior = false;
 	isSavingMaxConcurrentSessions = false;
 	isSavingMarkdown = false;
 	isSavingUpdatePrefs = false;
@@ -366,6 +367,22 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 			throw err;
 		} finally {
 			this.isSavingTaskProcessDisplay = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	async saveInteractionBehavior(behavior: InteractionBehavior): Promise<void> {
+		this.isSavingInteractionBehavior = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.settings = await saveInteractionBehavior(behavior);
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to save interaction behavior";
+			this.emit("change", undefined);
+			throw err;
+		} finally {
+			this.isSavingInteractionBehavior = false;
 			this.emit("change", undefined);
 		}
 	}

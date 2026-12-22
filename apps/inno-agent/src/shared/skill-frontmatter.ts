@@ -15,10 +15,10 @@ export function parseSkillFrontmatter(content: string): Record<string, string | 
 }
 
 /** Read the small subset of SKILL.md frontmatter needed by the UI (supports YAML block scalars). */
-export function extractFrontmatterFields(content: string): { description: string; category: string } {
+export function extractFrontmatterFields(content: string): { description: string; category: string; version: string } {
 	const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 	const fmMatch = normalized.match(/^---\n([\s\S]*?)\n---/);
-	if (!fmMatch) return { description: "", category: "" };
+	if (!fmMatch) return { description: "", category: "", version: "" };
 	const lines = fmMatch[1].split("\n");
 	const extractField = (key: string): string => {
 		const re = new RegExp(`^${key}:\\s*(.*)$`);
@@ -38,5 +38,9 @@ export function extractFrontmatterFields(content: string): { description: string
 		}
 		return "";
 	};
-	return { description: extractField("description"), category: extractField("category") };
+	return {
+		description: extractField("description"),
+		category: extractField("category"),
+		version: extractField("version"),
+	};
 }

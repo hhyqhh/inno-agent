@@ -212,4 +212,29 @@ describe("ChatComposer thinking-level slider", () => {
 		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-disabled")).toBeNull();
 		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBe("true");
 	});
+
+	it("labels the mid-turn submit button according to interactionBehavior", () => {
+		const p = props();
+		const { rerender } = render(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				interactionBehavior="queue"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.enqueue" })).toBeTruthy();
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				interactionBehavior="steer"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.steerNowNoShortcut" })).toBeTruthy();
+	});
 });

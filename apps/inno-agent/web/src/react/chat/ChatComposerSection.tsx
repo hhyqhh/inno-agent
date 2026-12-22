@@ -243,6 +243,10 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}));
 		const smartSettings = smartInputState.smartInput;
 		const smartInputEnabled = smartSettings?.enabled === true;
+		const interactionBehavior = useStoreSnapshot(
+			settingsStore,
+			() => settingsStore.settings?.ui?.interactionBehavior ?? "queue",
+		);
 
 		const workspaceTree = useStoreSnapshot(workspaceStore, () => workspaceStore.tree);
 		const workspaceTreeLoading = useStoreSnapshot(workspaceStore, () => workspaceStore.isLoadingTree);
@@ -638,6 +642,22 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			showSmartToast,
 		});
 
+		const pendingComposerDraft = useStoreSnapshot(chatStore, () => chatStore.pendingComposerDraft);
+
+		useEffect(() => {
+			if (pendingComposerDraft === null) return;
+			const draft = chatStore.consumePendingComposerDraft();
+			if (draft === null) return;
+			setComposerText(draft);
+			setDraftHasContent(Boolean(draft.trim()));
+			requestAnimationFrame(() => {
+				const el = inputRef.current;
+				if (!el) return;
+				el.focus({ preventScroll: true });
+				el.setSelectionRange(draft.length, draft.length);
+			});
+		}, [pendingComposerDraft, setComposerText]);
+
 		useImperativeHandle(ref, () => ({
 			focusInput: () => inputRef.current?.focus(),
 			loadMessageForEdit,
@@ -694,11 +714,16 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			setModelPickerOpen,
 			smartInputEnabled,
 			allowAgentCommands: smartSettings?.allowAgentCommands === true,
+			interactionBehavior,
 			setComposerText,
 			pickWorkspaceFiles,
 			handleSend,
 			handleSteerFromComposer,
 		});
+
+		const handlePrimarySend = chatIsSending && !isWelcome && interactionBehavior === "steer"
+			? handleSteerFromComposer
+			: handleSend;
 
 		const handleStop = useCallback(() => {
 			if (chatStore.jobStreaming) {
@@ -846,6 +871,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						items={followUpItems}
 						paused={followUpPaused}
 						isSending={chatIsSending}
+						interactionBehavior={interactionBehavior}
 						onSteer={handleSteerFollowUp}
 						onEdit={handleEditFollowUp}
 						onRemove={handleRemoveFollowUp}
@@ -885,6 +911,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 					mirrorRef={mirrorRef}
 					hitRef={hitRef}
 					chatIsSending={chatIsSending}
+					interactionBehavior={interactionBehavior}
 					jobStreaming={jobStreaming}
 					canReconnect={canReconnect}
 					isUploading={isUploading}
@@ -910,7 +937,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 					attachTriggerRef={attachTriggerRef}
 					onPickWorkspaceFiles={pickWorkspaceFiles}
 					onDropFiles={addLocalFiles}
-					onSend={handleSend}
+					onSend={handlePrimarySend}
 					onStop={handleStop}
 					onReconnect={handleReconnect}
 					slashPalette={slashPaletteOpen ? (

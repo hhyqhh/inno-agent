@@ -586,6 +586,18 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const busy = state.isMutating || state.isLoadingTree;
 	const treeToolbarActions = (
 		<>
+			{window.innoDesktop?.openWorkspaceFolder && state.activeWorkspaceId ? (
+				<IconButton
+					variant="ghost"
+					size="xs"
+					disabled={busy}
+					title={t("workspace.openFolderInManager", "Open folder in file manager")}
+					aria-label={t("workspace.openFolderInManager", "Open folder in file manager")}
+					onClick={() => { if (state.activeWorkspaceId) void window.innoDesktop?.openWorkspaceFolder?.(state.activeWorkspaceId); }}
+				>
+					<FolderOpen size={14} />
+				</IconButton>
+			) : null}
 			<IconButton
 				variant="ghost"
 				size="xs"

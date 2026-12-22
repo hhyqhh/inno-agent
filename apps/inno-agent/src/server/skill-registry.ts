@@ -3,12 +3,18 @@ import { access, cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { RemoteContentSource } from "../content-source/index.js";
+import {
+	computeSkillContentHash,
+	SKILL_SOURCE_META_FILE,
+	type SkillSourceMeta,
+} from "../content-source/skill-update.js";
 import type { RuntimePaths } from "../runtime.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
 import {
 	readJsonAsync,
 	readTextAsync,
 	updateJsonLockedAsync,
+	writeJsonAsync,
 	writeTextAsync,
 } from "../storage/file-store.js";
 import { slugifySkillName } from "../utils/file-helpers.js";
@@ -208,7 +214,25 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 		await mkdir(extractDir, { recursive: true });
 		try {
 			await source.downloadItem("skills", skillName, extractDir);
-			return await installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
+			const installed = await installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
+			librarySkillContentCache.delete(skillName);
+			try {
+				const installedContent = await readFile(installed.filePath, "utf-8");
+				const remoteSourceContent = installed.rawSkillContent || installedContent;
+				const remoteFields = extractFrontmatterFields(remoteSourceContent);
+				const meta: SkillSourceMeta = {
+					source: "library",
+					skillName,
+					...(remoteFields.version ? { remoteVersion: remoteFields.version } : {}),
+					remoteHash: computeSkillContentHash(remoteSourceContent),
+					installedHash: computeSkillContentHash(installedContent),
+					installedAt: new Date().toISOString(),
+				};
+				await writeJsonAsync(join(skillsDir, installed.name, SKILL_SOURCE_META_FILE), meta);
+			} catch {
+				// Best-effort source metadata; never fail skill installation.
+			}
+			return { name: installed.name, filePath: installed.filePath };
 		} finally {
 			await rm(tempRoot, { recursive: true, force: true });
 		}

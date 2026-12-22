@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Upload, ChevronRight, X, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, EyeOff } from "lucide-react";
 import { skillsStore } from "../stores/skills-store.js";
+import { workspacesStore } from "../stores/workspaces-store.js";
+import { workspaceStore } from "../stores/workspace-store.js";
+import type { WorkspaceMeta } from "../api/workspaces.js";
+import {
+	buildWorkspaceSkillToggleUpdate,
+	getSkillWorkspaceUsages,
+	resolveEffectiveWorkspaceSkillScope,
+} from "../utils/workspace-skills.js";
+import { SkillWorkspacesDialog } from "./skills/SkillWorkspacesDialog.js";
 import { appStore } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -16,6 +25,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
+	hasOpenModalDialog,
 	IconButton,
 	Input,
 	pushNotice,
@@ -104,6 +114,41 @@ export function SkillsPanel() {
 		importing: skillsStore.importing,
 		notice: skillsStore.notice,
 	}));
+	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
+	const [savingWorkspaceKeys, setSavingWorkspaceKeys] = useState<Set<string>>(() => new Set());
+
+	const assignableWorkspaces = useMemo(
+		() => workspaces.filter((ws) => !ws.isTemp && !ws.id.startsWith("channel-")),
+		[workspaces],
+	);
+
+	useEffect(() => {
+		if (workspacesStore.workspaces.length === 0) {
+			void workspacesStore.load();
+		}
+	}, []);
+
+	const handleToggleSkillWorkspace = useCallback(async (skillName: string, workspace: WorkspaceMeta, assign: boolean) => {
+		const key = `${skillName}:${workspace.id}`;
+		setSavingWorkspaceKeys((prev) => new Set(prev).add(key));
+		try {
+			await workspacesStore.update(workspace.id, buildWorkspaceSkillToggleUpdate(workspace, skillName, assign));
+		} catch (err) {
+			pushNotice({
+				id: `skills-workspace-toggle-error:${key}`,
+				tone: "danger",
+				title: err instanceof Error && err.message ? err.message : t("home.saveError"),
+				duration: 4000,
+			});
+		} finally {
+			setSavingWorkspaceKeys((prev) => {
+				const next = new Set(prev);
+				next.delete(key);
+				return next;
+			});
+		}
+	}, [t]);
+
 	// Default to the first tab ("library") so opening the Skills Warehouse lands on the library instead of "My Skills".
 	const [tab, setTab] = useState<SkillsTab>("library");
 	const [query, setQuery] = useState("");
@@ -115,6 +160,8 @@ export function SkillsPanel() {
 	const [isStartingGenerator, setIsStartingGenerator] = useState(false);
 	const [previewLibraryName, setPreviewLibraryName] = useState<string | null>(null);
 	const [scenarioSkillName, setScenarioSkillName] = useState<string | null>(null);
+	const [managingWorkspacesSkillName, setManagingWorkspacesSkillName] = useState<string | null>(null);
+	const [pendingUpdateSkillName, setPendingUpdateSkillName] = useState<string | null>(null);
 	const [pendingDeleteName, setPendingDeleteName] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -144,6 +191,7 @@ export function SkillsPanel() {
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+			if (hasOpenModalDialog()) return;
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
 			event.preventDefault();
@@ -184,32 +232,66 @@ export function SkillsPanel() {
 		}
 	}
 
-	async function launchSkillInChat(skillName: string, prompt: string | null) {
+	async function launchSkillInChat(skillName: string, prompt: string | null, workspaceId: string | null) {
 		if (chatStore.isSending) return;
-		if (!sessionsStore.currentSessionId) await sessionsStore.createSessionWith();
-		if (!sessionsStore.currentSessionId) return;
-		appStore.setPage("chat");
-		if (prompt) {
-			void chatStore.send(prompt);
-		} else {
-			void chatStore.send(`/${skillName}`);
+		const targetWorkspace = workspaceId ? workspaces.find((ws) => ws.id === workspaceId) ?? null : null;
+		if (
+			targetWorkspace &&
+			!targetWorkspace.privateSkillNames?.includes(skillName) &&
+			!targetWorkspace.skillNames?.includes(skillName) &&
+			resolveEffectiveWorkspaceSkillScope(targetWorkspace) === "selected"
+		) {
+			try {
+				await workspacesStore.update(
+					targetWorkspace.id,
+					buildWorkspaceSkillToggleUpdate(targetWorkspace, skillName, true),
+				);
+			} catch (err) {
+				pushNotice({
+					id: `skills-launch-assign-error:${targetWorkspace.id}:${skillName}`,
+					tone: "danger",
+					title: err instanceof Error && err.message ? err.message : t("home.saveError"),
+					duration: 4000,
+				});
+				return;
+			}
 		}
+		const prefill = prompt ? `/skill:${skillName} ${prompt}` : `/skill:${skillName} `;
+		chatStore.setPendingComposerDraft(prefill);
+		if (workspaceId) {
+			sessionsStore.beginNewSessionIn(workspaceId);
+		} else {
+			sessionsStore.beginNewSession();
+		}
+		appStore.setPage("chat");
 	}
 
 	const activeSkill = state.selectedSkill ? state.skills.find((s) => s.name === state.selectedSkill) : null;
-	const previewInstalledSkill = state.previewSkill
-		? state.skills.find((s) => s.name === state.previewSkill) ?? null
+	// Prefer the locally installed skill when opening an already-installed item
+	// from the Library tab so SKILL.md loads from disk instead of re-fetching remotely.
+	const previewTargetName = previewLibraryName ?? state.previewSkill;
+	const previewInstalledSkill = previewTargetName
+		? state.skills.find((s) => s.name === previewTargetName) ?? null
 		: null;
-	const previewLibraryItem = previewLibraryName
-		? state.library.find((s) => s.name === previewLibraryName) ?? null
-		: !previewInstalledSkill && state.previewSkill
-			? state.library.find((s) => s.name === state.previewSkill) ?? null
-			: null;
+	const previewLibraryItem = previewTargetName && !previewInstalledSkill
+		? state.library.find((s) => s.name === previewTargetName) ?? null
+		: null;
 	const scenarioSkill = scenarioSkillName ? state.skills.find((s) => s.name === scenarioSkillName) ?? null : null;
 	const pendingDeleteSkill = pendingDeleteName ? state.skills.find((s) => s.name === pendingDeleteName) ?? null : null;
 
 	const installedNames = useMemo(() => new Set(state.skills.map((s) => s.name)), [state.skills]);
+	const libraryByName = useMemo(() => new Map(state.library.map((item) => [item.name, item])), [state.library]);
 	const hasInstalledInLibrary = useMemo(() => state.library.some((item) => item.installed), [state.library]);
+	const pendingUpdateSkill = pendingUpdateSkillName ? state.skills.find((s) => s.name === pendingUpdateSkillName) ?? null : null;
+
+	const requestSkillUpdate = useCallback((skillName: string) => {
+		const libItem = libraryByName.get(skillName);
+		if (libItem?.localModified) {
+			setPendingUpdateSkillName(skillName);
+			return;
+		}
+		void skillsStore.importFromLibrary(skillName);
+	}, [libraryByName]);
 
 	useEffect(() => {
 		if (state.library.length < 6) {
@@ -296,6 +378,12 @@ export function SkillsPanel() {
 					<SkillDetailView
 						skill={activeSkill}
 						displayCopy={state.displayCopies[activeSkill.name]}
+						hasUpdate={Boolean(libraryByName.get(activeSkill.name)?.hasUpdate)}
+						remoteVersion={libraryByName.get(activeSkill.name)?.remoteVersion}
+						isUpdating={state.importing.has(activeSkill.name)}
+						workspaceUsages={getSkillWorkspaceUsages(activeSkill.name, workspaces)}
+						onManageWorkspaces={() => setManagingWorkspacesSkillName(activeSkill.name)}
+						onUpdate={() => requestSkillUpdate(activeSkill.name)}
 						onBack={() => skillsStore.deselectSkill()}
 						onUse={() => setScenarioSkillName(activeSkill.name)}
 						onRequestDelete={() => setPendingDeleteName(activeSkill.name)}
@@ -304,14 +392,61 @@ export function SkillsPanel() {
 				<SkillScenarioModal
 					skill={scenarioSkill}
 					displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
+					workspaces={assignableWorkspaces}
+					defaultWorkspaceId={workspaceStore.activeWorkspaceId}
 					onClose={() => setScenarioSkillName(null)}
-					onConfirm={(prompt) => {
+					onConfirm={(prompt, workspaceId) => {
 						if (!scenarioSkill) return;
 						const name = scenarioSkill.name;
 						setScenarioSkillName(null);
-						void launchSkillInChat(name, prompt);
+						void launchSkillInChat(name, prompt, workspaceId);
 					}}
 				/>
+				<SkillWorkspacesDialog
+					skillName={managingWorkspacesSkillName}
+					displayCopy={managingWorkspacesSkillName ? state.displayCopies[managingWorkspacesSkillName] : undefined}
+					workspaces={assignableWorkspaces}
+					savingKeys={savingWorkspaceKeys}
+					onToggleWorkspace={(ws, assign) => {
+						if (!managingWorkspacesSkillName) return;
+						void handleToggleSkillWorkspace(managingWorkspacesSkillName, ws, assign);
+					}}
+					onClose={() => setManagingWorkspacesSkillName(null)}
+				/>
+				{pendingUpdateSkill ? (
+					<Dialog
+						label={t("skills.updateConfirmTitle", "覆盖更新技能")}
+						onClose={() => setPendingUpdateSkillName(null)}
+						className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+					>
+						<h3 className="text-base font-semibold text-[var(--inno-text)]">
+							{t("skills.updateConfirmTitle", "覆盖更新技能")}
+						</h3>
+						<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
+							{t("skills.updateConfirmDesc", {
+								name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
+								defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
+							})}
+						</p>
+						<div className="mt-5 flex items-center justify-end gap-2">
+							<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
+								{t("common.cancel", "取消")}
+							</Button>
+							<Button
+								variant="primary"
+								size="sm"
+								shape="pill"
+								onClick={() => {
+									const name = pendingUpdateSkill.name;
+									setPendingUpdateSkillName(null);
+									void skillsStore.importFromLibrary(name);
+								}}
+							>
+								{t("skills.confirmUpdate", "覆盖更新")}
+							</Button>
+						</div>
+					</Dialog>
+				) : null}
 				{pendingDeleteSkill ? (
 					<Dialog
 						label={t("skills.deleteConfirmTitle", "删除技能")}
@@ -645,6 +780,8 @@ export function SkillsPanel() {
 															displayCopy={state.displayCopies[item.name]}
 															category={category}
 															isImporting={state.importing.has(item.name)}
+															workspaceUsages={getSkillWorkspaceUsages(item.name, workspaces)}
+															onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
 															onOpen={() => setPreviewLibraryName(item.name)}
 															onImport={() => void skillsStore.importFromLibrary(item.name)}
 															onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
@@ -656,6 +793,9 @@ export function SkillsPanel() {
 															skill={skill}
 															displayCopy={state.displayCopies[skill.name]}
 															category={category}
+															hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
+															workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
+															onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
 															onOpen={() => void skillsStore.selectSkill(skill.name)}
 															onUse={() => setScenarioSkillName(skill.name)}
 															onRemove={() => setPendingDeleteName(skill.name)}
@@ -682,6 +822,21 @@ export function SkillsPanel() {
 							: undefined
 				}
 				isImporting={previewLibraryItem ? state.importing.has(previewLibraryItem.name) : false}
+				hasUpdate={previewInstalledSkill ? Boolean(libraryByName.get(previewInstalledSkill.name)?.hasUpdate) : false}
+				remoteVersion={previewInstalledSkill ? libraryByName.get(previewInstalledSkill.name)?.remoteVersion : undefined}
+				isUpdating={previewInstalledSkill ? state.importing.has(previewInstalledSkill.name) : false}
+				workspaceUsages={previewInstalledSkill ? getSkillWorkspaceUsages(previewInstalledSkill.name, workspaces) : []}
+				onUpdate={previewInstalledSkill ? () => requestSkillUpdate(previewInstalledSkill.name) : undefined}
+				onManageWorkspaces={
+					previewInstalledSkill
+						? () => {
+								const name = previewInstalledSkill.name;
+								setPreviewLibraryName(null);
+								skillsStore.clearSkillPreview();
+								setManagingWorkspacesSkillName(name);
+							}
+						: undefined
+				}
 				onClose={() => {
 					setPreviewLibraryName(null);
 					skillsStore.clearSkillPreview();
@@ -695,6 +850,7 @@ export function SkillsPanel() {
 					previewInstalledSkill
 						? () => {
 								const name = previewInstalledSkill.name;
+								setPreviewLibraryName(null);
 								skillsStore.clearSkillPreview();
 								setScenarioSkillName(name);
 							}
@@ -709,6 +865,7 @@ export function SkillsPanel() {
 					previewInstalledSkill
 						? () => {
 								const name = previewInstalledSkill.name;
+								setPreviewLibraryName(null);
 								skillsStore.clearSkillPreview();
 								void skillsStore.selectSkill(name);
 							}
@@ -720,14 +877,65 @@ export function SkillsPanel() {
 			<SkillScenarioModal
 				skill={scenarioSkill}
 				displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
+				workspaces={assignableWorkspaces}
+				defaultWorkspaceId={workspaceStore.activeWorkspaceId}
 				onClose={() => setScenarioSkillName(null)}
-				onConfirm={(prompt) => {
+				onConfirm={(prompt, workspaceId) => {
 					if (!scenarioSkill) return;
 					const name = scenarioSkill.name;
 					setScenarioSkillName(null);
-					void launchSkillInChat(name, prompt);
+					void launchSkillInChat(name, prompt, workspaceId);
 				}}
 			/>
+
+			{/* Workspace Assignment Dialog */}
+			<SkillWorkspacesDialog
+				skillName={managingWorkspacesSkillName}
+				displayCopy={managingWorkspacesSkillName ? state.displayCopies[managingWorkspacesSkillName] : undefined}
+				workspaces={assignableWorkspaces}
+				savingKeys={savingWorkspaceKeys}
+				onToggleWorkspace={(ws, assign) => {
+					if (!managingWorkspacesSkillName) return;
+					void handleToggleSkillWorkspace(managingWorkspacesSkillName, ws, assign);
+				}}
+				onClose={() => setManagingWorkspacesSkillName(null)}
+			/>
+
+			{/* Overwrite Confirmation Dialog for locally modified skills */}
+			{pendingUpdateSkill ? (
+				<Dialog
+					label={t("skills.updateConfirmTitle", "覆盖更新技能")}
+					onClose={() => setPendingUpdateSkillName(null)}
+					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+				>
+					<h3 className="text-base font-semibold text-[var(--inno-text)]">
+						{t("skills.updateConfirmTitle", "覆盖更新技能")}
+					</h3>
+					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
+						{t("skills.updateConfirmDesc", {
+							name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
+							defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
+						})}
+					</p>
+					<div className="mt-5 flex items-center justify-end gap-2">
+						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
+							{t("common.cancel", "取消")}
+						</Button>
+						<Button
+							variant="primary"
+							size="sm"
+							shape="pill"
+							onClick={() => {
+								const name = pendingUpdateSkill.name;
+								setPendingUpdateSkillName(null);
+								void skillsStore.importFromLibrary(name);
+							}}
+						>
+							{t("skills.confirmUpdate", "覆盖更新")}
+						</Button>
+					</div>
+				</Dialog>
+			) : null}
 
 			{/* Delete Confirmation Dialog */}
 			{pendingDeleteSkill ? (

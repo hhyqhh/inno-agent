@@ -6,8 +6,12 @@ type CatalogCacheEntry = {
 	items: unknown[];
 };
 
+// Bump version whenever cached item schema adds fields needed by downstream
+// features (v2 adds remoteVersion/remoteHash for skill update detection).
+const CATALOG_CACHE_VERSION = 2;
+
 type CatalogCacheFile = {
-	version: 1;
+	version: typeof CATALOG_CACHE_VERSION;
 	hubKey: string;
 	entries: Partial<Record<ContentCategory, CatalogCacheEntry>>;
 };
@@ -35,7 +39,7 @@ export class CatalogSnapshotCache {
 			items,
 		};
 		writeJson<CatalogCacheFile>(this.cachePath, {
-			version: 1,
+			version: CATALOG_CACHE_VERSION,
 			hubKey: key,
 			entries: this.entries,
 		}, { mode: 0o600 });
@@ -51,7 +55,7 @@ export class CatalogSnapshotCache {
 		this.cacheHubKey = key;
 		this.entries = {};
 		const persisted = readJson<CatalogCacheFile | null>(this.cachePath, null);
-		if (persisted?.version !== 1 || persisted.hubKey !== key || !persisted.entries) return;
+		if (persisted?.version !== CATALOG_CACHE_VERSION || persisted.hubKey !== key || !persisted.entries) return;
 		for (const category of ["skills", "presets"] as const) {
 			const entry = persisted.entries[category];
 			if (entry && Array.isArray(entry.items)) this.entries[category] = entry;

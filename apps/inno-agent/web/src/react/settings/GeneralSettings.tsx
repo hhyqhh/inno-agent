@@ -3,7 +3,7 @@ import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
-import type { MaxConcurrentSessions, NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
@@ -175,6 +175,34 @@ function TaskProcessDisplaySelect() {
 	);
 }
 
+function InteractionBehaviorSelect() {
+	const { t } = useTranslation();
+	const state = useStoreSnapshot(settingsStore, () => ({
+		mode: settingsStore.settings?.ui?.interactionBehavior ?? "queue",
+		isSaving: settingsStore.isSavingInteractionBehavior,
+		isReady: settingsStore.settings !== null,
+	}));
+
+	function handleChange(value: string) {
+		if (value !== "queue" && value !== "steer") return;
+		void settingsStore.saveInteractionBehavior(value as InteractionBehavior).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.interactionBehavior.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="queue" label={t("settings.interactionBehavior.options.queue")} />
+				<SelectOption value="steer" label={t("settings.interactionBehavior.options.steer")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
 function MaxConcurrentSessionsSelect() {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(settingsStore, () => ({
@@ -264,8 +292,13 @@ export function GeneralSettings() {
 				</SettingsCard>
 			</SettingsGroup>
 
-			<SettingsGroup title={t("settings.groups.appAndFormatting", "应用与排版")}>
+			<SettingsGroup title={t("settings.groups.conversation", "对话与运行")}>
 				<SettingsCard divided>
+					<SettingsRow
+						label={t("settings.interactionBehavior.title")}
+						description={t("settings.sections.general.interactionBehaviorDesc", "在对话运行时将后续消息加入队列，或引导至下一轮工具调用后运行。")}
+						control={<InteractionBehaviorSelect />}
+					/>
 					<SettingsRow
 						label={t("settings.taskProcessDisplay.title")}
 						description={t("settings.sections.general.taskProcessDisplayDesc", "选择对话中展示的任务执行信息")}
@@ -276,6 +309,11 @@ export function GeneralSettings() {
 						description={t("settings.sections.general.maxConcurrentSessionsDesc")}
 						control={<MaxConcurrentSessionsSelect />}
 					/>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.groups.windowAndFormatting", "窗口与排版")}>
+				<SettingsCard divided>
 					<SettingsRow
 						label={t("settings.closeBehavior.title")}
 						description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}

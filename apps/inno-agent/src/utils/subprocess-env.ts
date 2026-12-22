@@ -35,6 +35,7 @@ export interface SanitizedSubprocessEnv {
 export const RUNTIME_BOUNDARY_ENV_KEYS: readonly string[] = [
 	"INNO_API_TOKEN",
 	"INNO_BRIDGE_TOKEN",
+	"INNO_DESKTOP_GRANT_SECRET",
 	"INNO_HOME",
 	"INNO_CONFIG_DIR",
 	"INNO_CONFIG_FILE",

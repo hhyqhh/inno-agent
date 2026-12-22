@@ -209,14 +209,15 @@ export async function installSkillFromExtractedDir(
 	extractDir: string,
 	fallbackName: string,
 	targetRoot: string,
-): Promise<{ name: string; filePath: string }> {
+): Promise<{ name: string; filePath: string; rawSkillContent: string }> {
 	await assertExtractedTreeSafeAsync(extractDir);
 	const skillFile = await findSkillFileAsync(extractDir);
 	if (!skillFile) {
 		throw new Error("Skill package must contain a SKILL.md file");
 	}
 	const skillRoot = dirname(skillFile);
-	const skill = ensureSkillDocument(await readTextAsync(skillFile), fallbackName);
+	const rawSkillContent = await readTextAsync(skillFile);
+	const skill = ensureSkillDocument(rawSkillContent, fallbackName);
 	const targetDir = safeJoinReal(targetRoot, skill.name);
 	if (!targetDir) {
 		throw new Error(`Unsafe skill target name: ${skill.name}`);
@@ -225,7 +226,7 @@ export async function installSkillFromExtractedDir(
 	await copyDirectoryContentsAsync(skillRoot, targetDir);
 	const targetFile = join(targetDir, "SKILL.md");
 	await writeTextAsync(targetFile, skill.content);
-	return { name: skill.name, filePath: targetFile };
+	return { name: skill.name, filePath: targetFile, rawSkillContent };
 }
 
 export async function installSkillZip(

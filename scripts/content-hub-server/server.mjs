@@ -56,22 +56,31 @@ function log(...args) {
 	console.log(`[hub] ${new Date().toISOString()}`, ...args);
 }
 
-/** Single-segment, no traversal, not a skeleton/hidden dir. */
+/** Single-segment, no traversal, no leading dash (tar option safety), not a skeleton/hidden dir. */
 function isUsableItemDir(name) {
-	return ITEM_NAME_RE.test(name) && name !== "." && name !== ".." && !name.startsWith("_") && !name.startsWith(".") && name !== "__MACOSX";
+	return ITEM_NAME_RE.test(name) && name !== "." && name !== ".." && !name.startsWith("-") && !name.startsWith("_") && !name.startsWith(".") && name !== "__MACOSX";
 }
 
 /** Read description + category from SKILL.md frontmatter in one pass. */
 function readSkillMeta(skillDir) {
 	const md = join(skillDir, "SKILL.md");
-	if (!existsSync(md)) return { description: "", category: "" };
-	const text = readFileSync(md, "utf-8").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	if (!existsSync(md)) return { description: "", category: "", version: "", contentHash: "" };
+	let text;
+	try {
+		text = readFileSync(md, "utf-8").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	} catch (err) {
+		log("readSkillMeta failed:", md, err instanceof Error ? err.message : String(err));
+		return { description: "", category: "", version: "", contentHash: "" };
+	}
+	const contentHash = createHash("sha256").update(text, "utf-8").digest("hex");
 	const fm = text.match(/^---\n([\s\S]*?)\n---/);
-	if (!fm) return { description: "", category: "" };
+	if (!fm) return { description: "", category: "", version: "", contentHash };
 	const lines = fm[1].split("\n");
 	return {
 		description: extractFrontmatterField(lines, "description"),
 		category: extractFrontmatterField(lines, "category"),
+		version: extractFrontmatterField(lines, "version"),
+		contentHash,
 	};
 }
 
@@ -115,7 +124,14 @@ function buildIndex() {
 			const dir = join(skillsRoot, entry.name);
 			if (!existsSync(join(dir, CATEGORY.skills.marker))) continue;
 			const meta = readSkillMeta(dir);
-			index.skills.push({ id: entry.name, name: entry.name, description: meta.description, category: meta.category || undefined });
+			index.skills.push({
+				id: entry.name,
+				name: entry.name,
+				description: meta.description,
+				category: meta.category || undefined,
+				version: meta.version || undefined,
+				contentHash: meta.contentHash || undefined,
+			});
 		}
 	}
 
@@ -181,7 +197,14 @@ function streamTarball(res, categoryDir, name) {
 		if (!res.headersSent) res.writeHead(500);
 		res.end();
 	});
-	res.on("close", () => tar.kill());
+	tar.on("exit", (code, signal) => {
+		if (code && code !== 0) {
+			log("tar exited non-zero:", { name, code, signal });
+		}
+	});
+	res.on("close", () => {
+		if (!res.writableEnded && tar.exitCode === null) tar.kill();
+	});
 }
 
 function authorized(req) {

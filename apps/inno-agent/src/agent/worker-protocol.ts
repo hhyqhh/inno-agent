@@ -27,6 +27,7 @@ export interface TurnWorkspaceSnapshot {
 	workspaceDir: string;
 	purpose?: string;
 	skillNames?: string[];
+	skillScope?: "all" | "selected";
 	linkedWorkspaces: Array<{
 		id: string;
 		name: string;

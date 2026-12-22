@@ -15,6 +15,11 @@ export interface SkillLibraryItem {
 	description: string;
 	installed: boolean;
 	category?: string;
+	remoteVersion?: string;
+	remoteHash?: string;
+	localVersion?: string;
+	hasUpdate?: boolean;
+	localModified?: boolean;
 }
 
 export interface LocalizedSkillText {

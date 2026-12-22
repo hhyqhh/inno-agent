@@ -5,9 +5,12 @@ import {
 	importWorkspaceZip,
 	listWorkspaces,
 	updateWorkspace,
+	updateWorkspaceLocation,
 	type WorkspaceConfiguration,
 	type CreateWorkspaceInput,
+	type UpdateWorkspaceLocationInput,
 	type WorkspaceMeta,
+	type WorkspaceMigrationResult,
 } from "../api/workspaces.js";
 
 interface WorkspacesStoreEvents {
@@ -67,6 +70,16 @@ class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 		this.workspaces = this.workspaces.map((workspace) => workspace.id === id ? { ...workspace, ...updated } : workspace);
 		this.emit("change", undefined);
 		return updated;
+	}
+
+	async updateLocation(
+		id: string,
+		input: UpdateWorkspaceLocationInput,
+	): Promise<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }> {
+		const result = await updateWorkspaceLocation(id, input);
+		this.workspaces = this.workspaces.map((workspace) => workspace.id === id ? { ...workspace, ...result.workspace } : workspace);
+		this.emit("change", undefined);
+		return result;
 	}
 
 	async remove(id: string, removeFiles = false): Promise<void> {

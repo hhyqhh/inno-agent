@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
 	blockUntrustedNavigation,
+	isSafeDirectoryOpenPath,
 	isSafeOpenPath,
 	isTrustedLocalOrigin,
 	isTrustedWindowFrame,
@@ -62,6 +63,16 @@ describe("electron/ipc-security", () => {
 		expect(isSafeOpenPath("//attacker/share/report.pdf")).toBe(false);
 		expect(isSafeOpenPath("C:\\Users\\demo\\notes.pdf:evil.exe")).toBe(false);
 		expect(isSafeOpenPath("/tmp/notes.pdf:hidden")).toBe(false);
+	});
+
+	it("allows project folder names with code suffixes in isSafeDirectoryOpenPath while blocking bundles/UNC", () => {
+		expect(isSafeDirectoryOpenPath("/Users/demo/next.js")).toBe(true);
+		expect(isSafeDirectoryOpenPath("/Users/demo/three.js")).toBe(true);
+		expect(isSafeDirectoryOpenPath("/Applications/Terminal.app")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/tmp/run.workflow")).toBe(false);
+		expect(isSafeDirectoryOpenPath("\\\\attacker\\share\\folder")).toBe(false);
+		expect(isSafeDirectoryOpenPath("//attacker/share/folder")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/tmp/bad\0dir")).toBe(false);
 	});
 
 	it("blocks untrusted navigations while allowing current local port and optional loading.html", () => {

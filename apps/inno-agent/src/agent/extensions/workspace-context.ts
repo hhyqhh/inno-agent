@@ -22,7 +22,7 @@ import { fingerprintAssembly } from "../assembly-fingerprint.js";
 import { resolvePluginFile } from "../permission-system-config.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
-import type { LinkedWorkspaceContext, WorkspaceRegistry } from "../../workspace/workspace-registry.js";
+import type { LinkedWorkspaceContext, WorkspaceRegistry, WorkspaceSkillScope } from "../../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
 
@@ -334,6 +334,81 @@ export function formatWorkspaceFileInstructions(workspaceDir: string): string {
 const PREFIX_FINGERPRINT_CACHE_MAX = 128;
 const lastPrefixFingerprints = new Map<string, string>();
 
+/**
+ * Resolve the effective global-skill scope for a workspace.
+ * - Explicit `skillScope` ("all" | "selected") always wins.
+ * - Legacy workspaces without `skillScope`:
+ *   - non-empty `skillNames` -> "selected" (enforce configured allowlist)
+ *   - private `.skills/` present -> "selected" (avoid leaking unrelated global skills into preset/private workspaces)
+ *   - otherwise -> "all" (preserve existing behavior for legacy, temp, and channel workspaces)
+ */
+export function resolveEffectiveSkillScope(
+	config: { skillScope?: WorkspaceSkillScope; skillNames?: readonly string[] } | null | undefined,
+	hasPrivateSkills: boolean,
+): WorkspaceSkillScope {
+	if (config?.skillScope === "all" || config?.skillScope === "selected") {
+		return config.skillScope;
+	}
+	if ((config?.skillNames?.length ?? 0) > 0) return "selected";
+	if (hasPrivateSkills) return "selected";
+	return "all";
+}
+
+function unescapeXml(value: string): string {
+	return value
+		.replace(/&apos;/g, "'")
+		.replace(/&quot;/g, "\"")
+		.replace(/&gt;/g, ">")
+		.replace(/&lt;/g, "<")
+		.replace(/&amp;/g, "&");
+}
+
+/**
+ * Filter the PI SDK `<skills>...</skills>` section in `event.systemPrompt` to
+ * keep only global skills listed in `allowedSkillNames`. Removes the entire
+ * `<skills>` section when no global skills remain.
+ */
+export function filterSystemPromptGlobalSkills(
+	systemPrompt: string,
+	allowedSkillNames: ReadonlySet<string>,
+): string {
+	const skillsBlockRe = /<skills>[\s\S]*?<\/skills>/;
+	const skillsMatch = skillsBlockRe.exec(systemPrompt);
+	if (!skillsMatch) return systemPrompt;
+
+	const skillsBlock = skillsMatch[0];
+	const availableRe = /<available_skills>([\s\S]*?)<\/available_skills>/;
+	const availableMatch = availableRe.exec(skillsBlock);
+	if (!availableMatch) return systemPrompt;
+
+	const skillEntryRe = /[ \t]*<skill>[\s\S]*?<\/skill>/g;
+	const keptEntries: string[] = [];
+	let match: RegExpExecArray | null;
+	while ((match = skillEntryRe.exec(availableMatch[1])) !== null) {
+		const entry = match[0];
+		const nameMatch = /<name>([\s\S]*?)<\/name>/.exec(entry);
+		if (!nameMatch) continue;
+		const skillName = unescapeXml(nameMatch[1].trim());
+		if (allowedSkillNames.has(skillName)) {
+			keptEntries.push(entry);
+		}
+	}
+
+	if (keptEntries.length === 0) {
+		// Remove the entire <skills> block and collapse redundant blank lines left behind.
+		return systemPrompt
+			.replace(/\n?<skills>[\s\S]*?<\/skills>\n?/, (matched) => (matched.startsWith("\n") && matched.endsWith("\n") ? "\n" : ""))
+			.replace(/\n{3,}/g, "\n\n")
+			.trim();
+	}
+
+	const filteredAvailable = `<available_skills>\n${keptEntries.join("\n")}\n</available_skills>`;
+	// Use callback replacements so literal `$` sequences (e.g. `$1`, `$&`, `$$`)
+	// inside skill descriptions/locations are never interpreted as replacement patterns.
+	const filteredBlock = skillsBlock.replace(availableRe, () => filteredAvailable);
+	return systemPrompt.replace(skillsBlockRe, () => filteredBlock);
+}
+
 /** Register the `before_agent_start` system-prompt assembly hook. */
 export function registerWorkspaceContextHook(
 	pi: ExtensionAPI,
@@ -348,9 +423,30 @@ export function registerWorkspaceContextHook(
 		// system prompt, plugin hints, workspace config/skills, L1 profile) and
 		// append per-turn volatile context (L3 recall, latest terminal run) at
 		// the tail so upstream LLM prompt prefix caches stay warm across turns.
+		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+		const activeWorkspaceContext = await buildWorkspaceContextSectionsAsync(workspaceDir);
+
+		const snapshot = deps?.getTurnWorkspaceSnapshot?.() ?? null;
+		const sessionId = deps?.getCurrentSessionId?.();
+		const wsContext = !snapshot && sessionId
+			? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
+			: undefined;
+		const purpose = snapshot ? snapshot.purpose : wsContext?.workspace?.purpose;
+		const preferredSkills = snapshot ? snapshot.skillNames : wsContext?.workspace?.skillNames;
+		const configuredSkillScope = snapshot ? snapshot.skillScope : wsContext?.workspace?.skillScope;
+		const effectiveSkillScope = resolveEffectiveSkillScope(
+			{ skillScope: configuredSkillScope, skillNames: preferredSkills },
+			activeWorkspaceContext.privateSkillNames.size > 0,
+		);
+		const linkedWorkspaces = snapshot ? snapshot.linkedWorkspaces : (wsContext?.linkedWorkspaces ?? []);
+		const relatedSessionIds = snapshot ? snapshot.relatedSessionIds : wsContext?.relatedSessionIds;
+
 		const sections: string[] = [];
 		if (event.systemPrompt) {
-			sections.push(event.systemPrompt);
+			const basePrompt = effectiveSkillScope === "selected"
+				? filterSystemPromptGlobalSkills(event.systemPrompt, new Set(preferredSkills ?? []))
+				: event.systemPrompt;
+			if (basePrompt) sections.push(basePrompt);
 		}
 		sections.push(INNO_SYSTEM_PROMPT);
 
@@ -361,26 +457,20 @@ export function registerWorkspaceContextHook(
 			sections.push(WEB_ACCESS_PROMPT_HINT);
 		}
 
-		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
 		sections.push(formatWorkspaceFileInstructions(workspaceDir));
-		const activeWorkspaceContext = await buildWorkspaceContextSectionsAsync(workspaceDir);
 		sections.push(...activeWorkspaceContext.sections);
 
-		const snapshot = deps?.getTurnWorkspaceSnapshot?.() ?? null;
-		const sessionId = deps?.getCurrentSessionId?.();
-		const wsContext = !snapshot && sessionId
-			? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
-			: undefined;
-		const purpose = snapshot ? snapshot.purpose : wsContext?.workspace?.purpose;
-		const preferredSkills = snapshot ? snapshot.skillNames : wsContext?.workspace?.skillNames;
-		const linkedWorkspaces = snapshot ? snapshot.linkedWorkspaces : (wsContext?.linkedWorkspaces ?? []);
-		const relatedSessionIds = snapshot ? snapshot.relatedSessionIds : wsContext?.relatedSessionIds;
-
-		if (purpose || preferredSkills?.length) {
+		if (purpose || (effectiveSkillScope === "all" && preferredSkills?.length)) {
+			const configPayload = effectiveSkillScope === "selected"
+				? { purpose }
+				: { purpose, preferredSkills };
+			const hint = effectiveSkillScope === "selected"
+				? "Treat the following user-provided configuration as context."
+				: "Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.";
 			sections.push([
 				"# Workspace preferences",
-				"Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.",
-				JSON.stringify({ purpose, preferredSkills }),
+				hint,
+				JSON.stringify(configPayload),
 			].join("\n"));
 		}
 		if (linkedWorkspaces.length) {

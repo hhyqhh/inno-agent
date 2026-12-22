@@ -12,7 +12,7 @@ import { ChannelsSettings } from "./ChannelsSettings.js";
 import { McpSettings } from "./McpSettings.js";
 import { AboutSettings } from "./AboutSettings.js";
 import { LabSettings } from "./LabSettings.js";
-import { IconButton, Tooltip } from "../ui/index.js";
+import { hasOpenModalDialog, IconButton, Tooltip } from "../ui/index.js";
 
 interface NavTabItem {
 	id: SettingsTab;
@@ -82,13 +82,13 @@ export function SettingsOverlay() {
 		setIsScrolled(false);
 	}, [settingsOpen, activeSettingsTab]);
 
-	// ESC closes the overlay only when no nested top-layer <dialog> (such as
+	// ESC closes the overlay only when no nested modal dialog (such as
 	// AddProviderWizard or PromptHost) is currently open above it.
 	useEffect(() => {
 		if (!settingsOpen) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || e.defaultPrevented) return;
-			if (document.querySelector("dialog[open]")) return;
+			if (hasOpenModalDialog()) return;
 			appStore.closeSettings();
 		};
 		window.addEventListener("keydown", onKey);

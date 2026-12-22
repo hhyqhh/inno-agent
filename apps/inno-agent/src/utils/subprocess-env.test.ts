@@ -7,6 +7,7 @@ describe("sanitizeSubprocessEnv", () => {
 			{
 				PATH: "/usr/bin",
 				INNO_API_TOKEN: "secret-token",
+				INNO_DESKTOP_GRANT_SECRET: "desktop-grant-secret",
 				INNO_HOME: "/tmp/inno",
 				INNO_CONFIG_DIR: "/tmp/inno/config",
 				INNO_PORT: "3000",
@@ -18,6 +19,7 @@ describe("sanitizeSubprocessEnv", () => {
 		);
 		expect(env.PATH).toBe("/usr/bin");
 		expect(env.INNO_API_TOKEN).toBeUndefined();
+		expect(env.INNO_DESKTOP_GRANT_SECRET).toBeUndefined();
 		expect(env.INNO_HOME).toBeUndefined();
 		expect(env.INNO_CONFIG_DIR).toBeUndefined();
 		expect(env.INNO_PORT).toBeUndefined();

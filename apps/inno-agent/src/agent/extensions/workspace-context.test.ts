@@ -11,7 +11,11 @@ import { extractUsage } from "../observability-extension.js";
 import { INNO_SYSTEM_PROMPT } from "../system-prompt.js";
 import { createRemoteHostTools, type WorkerHostRpcClient } from "../worker-host-rpc.js";
 import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
-import { registerWorkspaceContextHook } from "./workspace-context.js";
+import {
+	filterSystemPromptGlobalSkills,
+	registerWorkspaceContextHook,
+	resolveEffectiveSkillScope,
+} from "./workspace-context.js";
 import { registerWorkspaceGuards } from "./workspace-guard.js";
 
 describe("workspace-context prefix-cache ordering", () => {
@@ -213,5 +217,120 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 
 		const failRes = await tools[1].execute("c2", {} as never, undefined, undefined, undefined as never);
 		expect(failRes.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("master unreachable") });
+	});
+
+	it("filters global <skills> in systemPrompt according to workspace skillScope and private skills", async () => {
+		const paths = resolveRuntimePaths({
+			home: dir,
+			dataDir: join(dir, "data"),
+			workspaceDir: join(dir, "ws-root"),
+		});
+		const wsPrivate = join(paths.workspaceDir, "ws-private");
+		const wsSelected = join(paths.workspaceDir, "ws-selected");
+		const wsLegacy = join(paths.workspaceDir, "ws-legacy");
+		mkdirSync(join(wsPrivate, ".skills", "local-only"), { recursive: true });
+		writeFileSync(
+			join(wsPrivate, ".skills", "local-only", "SKILL.md"),
+			"---\nname: local-only\ndescription: Private skill\n---\nBody",
+			"utf-8",
+		);
+		mkdirSync(wsSelected, { recursive: true });
+		mkdirSync(wsLegacy, { recursive: true });
+
+		const basePromptWithSkills = [
+			"<preamble>Base prompt</preamble>",
+			"<skills>",
+			"The following skills provide specialized instructions.",
+			"",
+			"<available_skills>",
+			"  <skill>",
+			"    <name>math-prep</name>",
+			"    <description>Math lesson prep</description>",
+			"    <location>/skills/math-prep/SKILL.md</location>",
+			"  </skill>",
+			"  <skill>",
+			"    <name>docx</name>",
+			"    <description>Word doc helper</description>",
+			"    <location>/skills/docx/SKILL.md</location>",
+			"  </skill>",
+			"</available_skills>",
+			"</skills>",
+			"<cwd>/tmp</cwd>",
+		].join("\n");
+
+		// Pure helpers
+		expect(resolveEffectiveSkillScope(undefined, false)).toBe("all");
+		expect(resolveEffectiveSkillScope(undefined, true)).toBe("selected");
+		expect(resolveEffectiveSkillScope({ skillNames: ["math-prep"] }, false)).toBe("selected");
+		expect(resolveEffectiveSkillScope({ skillScope: "all", skillNames: ["math-prep"] }, true)).toBe("all");
+		expect(resolveEffectiveSkillScope({ skillScope: "selected", skillNames: [] }, false)).toBe("selected");
+
+		const filteredOne = filterSystemPromptGlobalSkills(basePromptWithSkills, new Set(["math-prep"]));
+		expect(filteredOne).toContain("<name>math-prep</name>");
+		expect(filteredOne).not.toContain("<name>docx</name>");
+		expect(filteredOne).toContain("<cwd>/tmp</cwd>");
+
+		const filteredNone = filterSystemPromptGlobalSkills(basePromptWithSkills, new Set());
+		expect(filteredNone).not.toContain("<skills>");
+		expect(filteredNone).not.toContain("<available_skills>");
+		expect(filteredNone).toContain("<preamble>Base prompt</preamble>");
+		expect(filteredNone).toContain("<cwd>/tmp</cwd>");
+
+		// Integration through before_agent_start hook
+		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		const pi = {
+			on: (event: string, handler: (typeof handlers)[number]) => {
+				if (event === "before_agent_start") handlers.push(handler);
+			},
+		} as unknown as ExtensionAPI;
+
+		let snapshot: TurnWorkspaceSnapshot | null = null;
+		registerWorkspaceContextHook(
+			pi,
+			{ current: { plugins: {} } as unknown as InnoConfig },
+			paths,
+			{} as AgentCapabilityBundle,
+			{ getTurnWorkspaceSnapshot: () => snapshot },
+		);
+		const hookCtx = { sessionManager: { getSessionFile: () => join(dir, "s-filter.jsonl") } };
+
+		// 1. Legacy workspace (no skillScope, no skillNames, no private skills) -> keeps all global skills
+		snapshot = {
+			workspaceId: "ws-legacy",
+			workspaceDir: wsLegacy,
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const legacyOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(legacyOut.systemPrompt).toContain("<name>math-prep</name>");
+		expect(legacyOut.systemPrompt).toContain("<name>docx</name>");
+
+		// 2. Explicit selected workspace with 1 skill -> keeps only math-prep
+		snapshot = {
+			workspaceId: "ws-selected",
+			workspaceDir: wsSelected,
+			skillScope: "selected",
+			skillNames: ["math-prep"],
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const selectedOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(selectedOut.systemPrompt).toContain("<name>math-prep</name>");
+		expect(selectedOut.systemPrompt).not.toContain("<name>docx</name>");
+
+		// 3. Private-skills workspace without explicit skillScope -> strips global skills, keeps private skill
+		snapshot = {
+			workspaceId: "ws-private",
+			workspaceDir: wsPrivate,
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const privateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(privateOut.systemPrompt).not.toContain("<name>math-prep</name>");
+		expect(privateOut.systemPrompt).not.toContain("<name>docx</name>");
+		expect(privateOut.systemPrompt).toContain("local-only");
 	});
 });

@@ -63,6 +63,29 @@ export function isSafeOpenPath(filePath) {
   return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(finalName).toLowerCase());
 }
 
+export const BLOCKED_OPEN_DIRECTORY_BUNDLE_EXTENSIONS = new Set([
+  ".app", ".workflow", ".action", ".pkg", ".bundle", ".prefpane", ".plugin",
+]);
+
+/**
+ * Reject relative paths, NUL bytes, UNC/ADS paths, and macOS executable bundle
+ * suffixes before delegating a directory to shell.openPath. Unlike
+ * isSafeOpenPath, allows ordinary project directories like `next.js`.
+ */
+export function isSafeDirectoryOpenPath(dirPath) {
+  if (typeof dirPath !== "string" || dirPath.length === 0 || dirPath.includes("\0") || !isAbsolute(dirPath)) {
+    return false;
+  }
+  if (/^(?:\\\\|\/\/)/.test(dirPath)) return false;
+  const colonIdx = dirPath.indexOf(":", /^[A-Za-z]:/.test(dirPath) ? 2 : 0);
+  if (colonIdx !== -1) return false;
+  const normalized = dirPath.replace(/[/\\.\s]+$/, "");
+  if (!normalized || normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return false;
+  const finalName = basename(normalized).replace(/[.\s]+$/, "");
+  if (!finalName) return false;
+  return !BLOCKED_OPEN_DIRECTORY_BUNDLE_EXTENSIONS.has(extname(finalName).toLowerCase());
+}
+
 /**
  * Prevent a BrowserWindow or WebContentsView from navigating or redirecting away
  * to untrusted origins. Optionally allows the bundled loading.html file URL.

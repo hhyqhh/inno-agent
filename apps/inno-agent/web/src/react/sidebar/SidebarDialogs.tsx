@@ -10,6 +10,7 @@ import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
+	pushNotice,
 	Spinner,
 } from "../ui/index.js";
 
@@ -50,7 +51,11 @@ export function ProjectCreatePopover({ disabled = false }: ProjectCreatePopoverP
 						if (!name || creating) return;
 						setCreating(true);
 						setError("");
-						void workspacesStore.create({ name, isTemp: false }).then(() => {
+						void workspacesStore.create({ name, isTemp: false }).then((created) => {
+							pushNotice({
+								tone: "success",
+								title: t("workspace.createdNotice", { name: created.name || name }),
+							});
 							setProjectName("");
 							setOpen(false);
 						}).catch((err: unknown) => {

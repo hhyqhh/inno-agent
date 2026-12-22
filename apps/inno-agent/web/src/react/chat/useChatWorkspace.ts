@@ -12,6 +12,7 @@ import {
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { workspacesStore } from "../../stores/workspaces-store.js";
+import { pushNotice } from "../ui/index.js";
 import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
 
 export type WsMode = "temp" | "existing";
@@ -225,6 +226,10 @@ export function useChatWorkspace({
 		try {
 			const ws = await workspacesStore.importFromZip(file);
 			await handleWorkspaceChange({ kind: "workspace", workspaceId: ws.id });
+			pushNotice({
+				tone: "success",
+				title: t("workspace.importedNotice", { name: ws.name }),
+			});
 		} catch (error) {
 			setWsError(error instanceof Error ? error.message : t("chat.workspaceSwitchFailed"));
 		} finally {

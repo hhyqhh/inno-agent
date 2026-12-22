@@ -538,9 +538,13 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		void workspacesStore.rename(id, name);
 	}, [editingWsName]);
 	const handleDeleteWorkspace = useCallback((group: WsGroup) => {
-		const detail = group.sessions.length > 0
+		const wsMeta = workspacesStore.getById(group.id);
+		const baseDetail = group.sessions.length > 0
 			? t("sidebar.deleteWsWithSessions", { count: group.sessions.length })
 			: t("sidebar.deleteWsEmpty");
+		const detail = wsMeta?.externalPath
+			? `${baseDetail}\n${t("workspace.deleteExternalNote")}`
+			: baseDetail;
 		void (async () => {
 			const confirmed = await promptConfirm({
 				message: t("sidebar.confirmDeleteWorkspace", { name: group.name, detail }),

@@ -571,7 +571,10 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			setSkillEnabled: skillRegistry.setSkillEnabled,
 			installSkillZip,
 			installSkillMarkdown,
-			listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
+			listSkillLibrary: (forceRefresh?: boolean) => {
+				if (forceRefresh) skillRegistry.invalidateLibraryContentCache();
+				return contentHubCatalog.listSkillLibrary(forceRefresh);
+			},
 			getSkillLibraryContent: skillRegistry.getSkillLibraryContent,
 			importSkillFromLibrary: skillRegistry.importSkillFromLibrary,
 			polishSkills: (items) => skillDisplayCopyService.getCopies(items),

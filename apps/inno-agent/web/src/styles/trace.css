@@ -309,8 +309,11 @@
 
 /* Flex .inno-trace-flow disables margin collapsing; zero out the final body's
    bottom margin so it does not stack with .inno-trace-timeline's margin and
-   push document cards / timestamps away from the prose. */
+   push document cards / timestamps away from the prose. Also zero it when only
+   collapsible process groups follow, so collapsing/unmounting them never jumps
+   the trailing action bar by 12px on the final frame. */
 .inno-trace-flow > .inno-trace-body:last-child,
+.inno-trace-flow > .inno-trace-body:not(:has(~ :not(.inno-trace-collapsible))),
 .inno-trace-fallback-body > .inno-trace-body:last-child {
 	margin-bottom: 0;
 }
@@ -327,6 +330,15 @@
 	content: "";
 	display: block;
 	height: 6px;
+}
+
+/* Mirror the above for a trailing collapsible group after the final body block:
+   keep the 12px gap inside the collapsible track so it animates smoothly with
+   1fr <-> 0fr instead of snapping when the collapsible mounts or unmounts. */
+.inno-trace-flow > .inno-trace-body:not(:has(~ :not(.inno-trace-collapsible))) + .inno-trace-collapsible > .inno-trace-collapsible-inner::before {
+	content: "";
+	display: block;
+	height: 12px;
 }
 
 .inno-trace-fallback-body {

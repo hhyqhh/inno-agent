@@ -86,4 +86,29 @@ describe("theme settings", () => {
 
 		expect((await send("/api/settings/task-process-display", { taskProcessDisplay: "invalid" })).status).toBe(400);
 	});
+
+	it("persists interactionBehavior steer, resets queue back to default, and rejects invalid values", async () => {
+		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
+		const ctx = { paths: { configPath: "/test/config.json" } as RuntimePaths, configStore, reloadFeishuChannel: vi.fn(), scheduleSkillsReload: vi.fn(), invalidateContentSource: vi.fn() };
+		const send = async (payload: unknown) => {
+			const end = vi.fn(), writeHead = vi.fn();
+			const res = { end, writeHead } as unknown as ServerResponse;
+			const req = Readable.from([Buffer.from(JSON.stringify(payload))]) as IncomingMessage;
+			req.headers = {};
+			const handled = await handleSettingsRoutes(req, res, "PUT", "/api/settings/interaction-behavior", ctx);
+			return { handled, status: writeHead.mock.calls[0]?.[0], body: JSON.parse(end.mock.calls[0][0]) };
+		};
+
+		const steer = await send({ interactionBehavior: "steer" });
+		expect(steer.handled).toBe(true);
+		expect(steer.status).toBe(200);
+		expect(configStore.get().ui?.interactionBehavior).toBe("steer");
+		expect(steer.body.ui.interactionBehavior).toBe("steer");
+
+		const queue = await send({ interactionBehavior: "queue" });
+		expect(queue.status).toBe(200);
+		expect(configStore.get().ui?.interactionBehavior).toBeUndefined();
+
+		expect((await send({ interactionBehavior: "invalid" })).status).toBe(400);
+	});
 });

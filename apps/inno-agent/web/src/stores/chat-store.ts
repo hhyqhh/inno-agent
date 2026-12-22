@@ -1708,6 +1708,22 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.pendingQuestion = question;
 		this.emit("change", undefined);
 	}
+
+	/** Optional draft text queued from another page (e.g. Skills -> Use in workspace) to prefill the composer without auto-sending. */
+	pendingComposerDraft: string | null = null;
+
+	setPendingComposerDraft(text: string | null): void {
+		this.pendingComposerDraft = text;
+		this.emit("change", undefined);
+	}
+
+	consumePendingComposerDraft(): string | null {
+		const draft = this.pendingComposerDraft;
+		if (draft === null) return null;
+		this.pendingComposerDraft = null;
+		this.emit("change", undefined);
+		return draft;
+	}
 }
 
 export const chatStore = new ChatStoreImpl();

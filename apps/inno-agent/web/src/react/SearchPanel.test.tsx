@@ -206,14 +206,14 @@ describe("SearchPanel", () => {
 		expect(navigate.mock.calls).toEqual([[hit], [hit]]);
 	});
 
-	it("closes the browser modal on Escape, native cancel and backdrop click", () => {
+	it("closes the browser modal on Escape and backdrop click", () => {
 		const close = vi.fn();
 		render(<SearchPanel onClose={close} onNavigate={vi.fn()} />);
 		fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
 		expect(close).toHaveBeenCalledTimes(1);
-		fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+		const overlay = document.querySelector(".inno-dialog-overlay") as HTMLElement;
+		fireEvent.pointerDown(overlay);
+		fireEvent.click(overlay, { detail: 1 });
 		expect(close).toHaveBeenCalledTimes(2);
-		fireEvent.click(screen.getByRole("dialog"));
-		expect(close).toHaveBeenCalledTimes(3);
 	});
 });

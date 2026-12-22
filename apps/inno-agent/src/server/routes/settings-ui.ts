@@ -113,6 +113,22 @@ export async function handleSettingsUiRoutes(
 		return true;
 	}
 
+	// PUT /api/settings/interaction-behavior — persist mid-turn composer submission behavior
+	if (method === "PUT" && url === "/api/settings/interaction-behavior") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const interactionBehavior = body.interactionBehavior;
+		if (interactionBehavior !== "queue" && interactionBehavior !== "steer") {
+			json(res, 400, { error: "interactionBehavior must be one of queue, steer" });
+			return true;
+		}
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), interactionBehavior }),
+		}));
+		json(res, 200, await buildSafeSettings(updatedConfig));
+		return true;
+	}
+
 	// PUT /api/settings/markdown — persist user-facing Markdown parsing preferences
 	if (method === "PUT" && url === "/api/settings/markdown") {
 		const body = (await readBody(req)) as Record<string, unknown>;

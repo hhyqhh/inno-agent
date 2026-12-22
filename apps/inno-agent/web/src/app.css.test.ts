@@ -217,15 +217,13 @@ describe("fullscreen preview toolbar layout", () => {
 });
 
 describe("workspace configuration dialog narrow layout", () => {
-	it("keeps the close button in the top row while wrapping the mode switcher left-aligned on narrow screens", async () => {
+	it("collapses the two-pane navigation to a scrollable top strip on narrow screens", async () => {
 		const css = await readAppCss();
-		const narrowBlock = css.match(/@media \(max-width: 580px\)\s*\{([\s\S]*?)\n\}\n\n@media \(max-width: 520px\)/)?.[1] ?? "";
-		expect(narrowBlock).toContain(".inno-ws-dialog-title-group");
-		expect(narrowBlock).toMatch(/\.inno-ws-dialog-close\s*\{[^}]*order:\s*2/);
-		expect(narrowBlock).toMatch(/\.inno-ws-dialog-mode-switch\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;[^}]*justify-content:\s*flex-start/);
-		expect(narrowBlock).toMatch(/\.inno-ws-dialog-subtitle\s*\{[^}]*white-space:\s*normal/);
+		const narrowBlock = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n\n\/\* Add Card Picker Dialog \*\//)?.[1] ?? "";
+		expect(narrowBlock).toMatch(/\.inno-ws-shell\s*\{[^}]*flex-direction:\s*column/);
+		expect(narrowBlock).toMatch(/\.inno-ws-nav\s*\{[^}]*flex-direction:\s*row[^}]*overflow-x:\s*auto/);
+		expect(narrowBlock).toMatch(/\.inno-ws-choice-grid,\s*\.inno-ws-skill-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
 		expect(css).toMatch(/\.inno-ws-describe-meta\s*\{[^}]*flex-wrap:\s*wrap/);
-		expect(css).toMatch(/\.inno-ws-empty-skills\s*\{[^}]*flex-wrap:\s*wrap/);
 		expect(css).toMatch(/\.inno-ws-ai-inline-row > \.inno-ui-button\s*\{[^}]*flex:\s*none/);
 	});
 });
@@ -284,6 +282,12 @@ describe("agent trace timeline row alignment and height stability", () => {
 		expect(errorDetailsRule).toContain("line-height: var(--inno-line-height-body-xs)");
 		expect(clippedRule).toContain("max-height: calc(var(--inno-line-height-body-xs) * 8)");
 	});
+
+	it("moves the trailing body gap inside a following collapsible so closing never snaps the action bar on the final frame", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/\.inno-trace-flow > \.inno-trace-body:not\(:has\(~ :not\(\.inno-trace-collapsible\)\)\)[\s\S]*?margin-bottom:\s*0/);
+		expect(css).toMatch(/\.inno-trace-flow > \.inno-trace-body:not\(:has\(~ :not\(\.inno-trace-collapsible\)\)\) \+ \.inno-trace-collapsible > \.inno-trace-collapsible-inner::before\s*\{[^}]*height:\s*12px/);
+	});
 });
 
 describe("hidden desktop sidebar drag-region guard", () => {
@@ -310,5 +314,23 @@ describe("markdown and modal animation layout-stability guards", () => {
 		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(:last-child\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+	});
+
+	it("never hides global Radix Dialog classes with legacy native :not([open]) selectors", async () => {
+		const css = await readAppCss();
+		expect(css).not.toMatch(/\.inno-home-dialog:not\(\[open\]\)/);
+		expect(css).not.toMatch(/\.inno-ws-switch-dialog:not\(\[open\]\)/);
+		expect(css).not.toMatch(/\.inno-prompt-dialog:not\(\[open\]\)/);
+		expect(css).not.toMatch(/\.inno-confirm-dialog:not\(\[open\]\)/);
+	});
+});
+
+describe("menu option data-disabled compatibility", () => {
+	it("does not dim enabled cmdk options carrying data-disabled=\"false\"", async () => {
+		const css = await readAppCss();
+		expect(css).not.toMatch(/\.inno-menu-option\[data-disabled\](?![\s\S]{0,0}:not)/);
+		expect(css).toContain('.inno-menu-option[data-disabled]:not([data-disabled="false"])');
+		expect(css).toContain('.inno-menu-option:hover:not(:disabled):not([data-disabled=""]):not([data-disabled="true"]):not([aria-disabled="true"])');
+		expect(css).toContain(':not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])');
 	});
 });

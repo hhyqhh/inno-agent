@@ -230,8 +230,10 @@ h6 {
 
 	/* Native buttons and custom action roles otherwise keep the browser's arrow
 	   unless a page supplies a cursor. The base layer and zero specificity let
-	   drag/resize utilities, busy and disabled controls retain their own rules. */
-	:where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary, a[href]):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled])) {
+	   drag/resize utilities, busy and disabled controls retain their own rules.
+	   Match only data-disabled="" (Radix) and data-disabled="true" (cmdk) so
+	   enabled cmdk options carrying data-disabled="false" keep pointer cursor. */
+	:where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary, a[href]):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])) {
 		cursor: pointer;
 	}
 }

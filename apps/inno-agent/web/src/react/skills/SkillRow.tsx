@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { Check, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { Check, Folder, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
-import { Button, IconButton, Spinner } from "../ui/index.js";
+import type { SkillWorkspaceUsage } from "../../utils/workspace-skills.js";
+import { Button, IconButton, Spinner, Tooltip } from "../ui/index.js";
 import { SkillBadge } from "./SkillGlyph.js";
 
 export type InstallPhase = "idle" | "installing" | "success";
@@ -112,10 +113,55 @@ export const SKILL_USE_BUTTON_CLASS =
 const SKILL_CARD_BASE =
 	"group relative overflow-hidden flex h-full min-w-0 w-full cursor-pointer items-center gap-3.5 rounded-lg border bg-[var(--inno-surface)] px-3.5 py-3 text-left transition-[background-color,border-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] focus-visible:outline-none focus-visible:border-[var(--inno-border-strong)]";
 
+function SkillWorkspaceCountPill({
+	usages,
+	onManageWorkspaces,
+}: {
+	usages?: SkillWorkspaceUsage[];
+	onManageWorkspaces?: () => void;
+}) {
+	const { t, i18n } = useTranslation();
+	if (!usages || usages.length === 0) return null;
+	const sep = i18n.language.toLowerCase().startsWith("zh") ? "、" : ", ";
+	const names = usages.map((u) => u.name).join(sep);
+	const content = (
+		<>
+			<Folder size={11} className="shrink-0" aria-hidden="true" />
+			<span>{usages.length}</span>
+		</>
+	);
+	const pill = onManageWorkspaces ? (
+		<button
+			type="button"
+			onClick={(e) => {
+				e.stopPropagation();
+				onManageWorkspaces();
+			}}
+			className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-xs text-[var(--inno-text-subtle)] transition-colors duration-[var(--inno-dur-fast)] hover:text-[var(--inno-text)]"
+			aria-label={`${t("skills.usedInWorkspaces")}: ${names}`}
+		>
+			{content}
+		</button>
+	) : (
+		<span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--inno-surface-muted)] px-1.5 py-0.5 text-xs text-[var(--inno-text-subtle)]">
+			{content}
+		</span>
+	);
+
+	return (
+		<Tooltip label={t("skills.usedInWorkspaces")} description={names} side="top" tier="info">
+			{pill}
+		</Tooltip>
+	);
+}
+
 export function InstalledSkillRow({
 	skill,
 	displayCopy,
 	category,
+	hasUpdate,
+	workspaceUsages,
+	onManageWorkspaces,
 	onOpen,
 	onUse,
 	onRemove,
@@ -123,6 +169,9 @@ export function InstalledSkillRow({
 	skill: SkillInfo;
 	displayCopy?: SkillDisplayCopy;
 	category: string;
+	hasUpdate?: boolean;
+	workspaceUsages?: SkillWorkspaceUsage[];
+	onManageWorkspaces?: () => void;
 	onOpen: () => void;
 	onUse: () => void;
 	onRemove: () => void;
@@ -147,10 +196,16 @@ export function InstalledSkillRow({
 			<SkillBadge name={skill.name} category={category} size="md" />
 
 			<div className="min-w-0 flex-1">
-				<div className="flex min-w-0 items-center gap-2">
+				<div className="flex min-w-0 items-center gap-1.5">
 					<span className="truncate text-sm font-semibold text-[var(--inno-text)]" title={skill.name}>
 						{friendlyName}
 					</span>
+					{hasUpdate ? (
+						<span className="shrink-0 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]">
+							{t("skills.updateAvailable", "可更新")}
+						</span>
+					) : null}
+					<SkillWorkspaceCountPill usages={workspaceUsages} onManageWorkspaces={onManageWorkspaces} />
 					{!skill.enabled ? (
 						<span className="shrink-0 rounded-full bg-[var(--inno-chip-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-subtle)]">
 							{t("common.disabled", "已禁用")}
@@ -195,6 +250,8 @@ export function LibrarySkillRow({
 	displayCopy,
 	category,
 	isImporting,
+	workspaceUsages,
+	onManageWorkspaces,
 	onOpen,
 	onImport,
 	onUse,
@@ -203,6 +260,8 @@ export function LibrarySkillRow({
 	displayCopy?: SkillDisplayCopy;
 	category: string;
 	isImporting: boolean;
+	workspaceUsages?: SkillWorkspaceUsage[];
+	onManageWorkspaces?: () => void;
 	onOpen: () => void;
 	onImport: () => void;
 	onUse?: () => void;
@@ -239,11 +298,18 @@ export function LibrarySkillRow({
 						{friendlyName}
 					</span>
 					{showSteadyInstalled ? (
-						<span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--inno-success)]">
-							<Check size={11} strokeWidth={2.4} />
-							<span>{t("skills.installed", "已安装")}</span>
-						</span>
+						item.hasUpdate ? (
+							<span className="inline-flex shrink-0 items-center rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]">
+								{t("skills.updateAvailable", "可更新")}
+							</span>
+						) : (
+							<span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--inno-success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--inno-success)]">
+								<Check size={11} strokeWidth={2.4} />
+								<span>{t("skills.installed", "已安装")}</span>
+							</span>
+						)
 					) : null}
+					<SkillWorkspaceCountPill usages={workspaceUsages} onManageWorkspaces={item.installed ? onManageWorkspaces : undefined} />
 				</div>
 
 				<p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--inno-text-subtle)]">

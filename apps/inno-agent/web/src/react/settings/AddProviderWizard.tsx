@@ -351,13 +351,16 @@ function AddModelDialog({
 	const isCustom = preset?.id === "custom";
 
 	return (
+		// Global <Dialog> renders Radix DialogPrimitive.Content (`data-state="open"`),
+		// not a native `<dialog open>`, so the container must use `flex` directly
+		// instead of `open:flex` for inner `min-h-0 flex-1 overflow-y-auto` panes to scroll.
 		<Dialog
 			label={t("settings.wizard.title", "添加模型")}
-			className="inno-confirm-dialog inno-settings-dialog w-[min(740px,92vw)] max-h-[86vh] flex-col overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] p-0 text-[var(--inno-text)] shadow-[0_20px_60px_rgba(0,0,0,0.2)] open:flex"
+			className="inno-confirm-dialog inno-settings-dialog flex w-[min(740px,92vw)] max-h-[86vh] flex-col overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] p-0 text-[var(--inno-text)] shadow-[0_20px_60px_rgba(0,0,0,0.2)]"
 			onClose={() => { if (!saving) onClose(); }}
 		>
 			{/* Header */}
-			<div className="flex items-center justify-between gap-3 border-b border-[var(--inno-settings-divider)] px-6 py-4">
+			<div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--inno-settings-divider)] px-6 py-4">
 				<div className="flex min-w-0 items-center gap-3">
 					{preset && !isEditMode ? (
 						<IconButton size="xs" shape="pill" aria-label={t("settings.wizard.changePreset", "更换提供方")} title={t("settings.wizard.changePreset", "更换提供方")} onClick={back}>
@@ -702,7 +705,7 @@ function AddModelDialog({
 
 			{/* Footer */}
 			{preset && conn ? (
-				<div className="flex items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] px-6 py-3.5">
+				<div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] px-6 py-3.5">
 					<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
 						<Checkbox checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
 						{t("settings.form.makeDefault")}

@@ -83,6 +83,9 @@ export function createServerProcessManager({
   const apiToken = typeof envTarget.INNO_API_TOKEN === "string" && envTarget.INNO_API_TOKEN.trim().length > 0
     ? envTarget.INNO_API_TOKEN.trim()
     : randomBytes(32).toString("hex");
+  // Main-process-only secret used to authorize directories selected via native
+  // Electron dialog.showOpenDialog; never exposed to renderer code.
+  const desktopGrantSecret = randomBytes(32).toString("hex");
   let poll = null;
   let pollInFlight = false;
   let activeHealthController = null;
@@ -182,6 +185,7 @@ export function createServerProcessManager({
       INNO_WORKSPACE_DIR: workspaceDir,
       INNO_PORT: String(serverPort),
       INNO_API_TOKEN: apiToken,
+      INNO_DESKTOP_GRANT_SECRET: desktopGrantSecret,
       ELECTRON_RUN_AS_NODE: "1",
       INNO_DESKTOP: "1",
       INNO_EAGER_BOOT: "1",
@@ -332,6 +336,7 @@ export function createServerProcessManager({
   return {
     getPort: () => serverPort,
     getApiToken: () => apiToken,
+    getDesktopGrantSecret: () => desktopGrantSecret,
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,

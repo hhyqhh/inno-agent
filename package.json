@@ -1,5 +1,5 @@
 {
-	"name": "inno-agent",
+	"name": "inno-agent-workspace",
 	"version": "0.9.0",
 	"private": true,
 	"description": "Personal learning agent built on PI SDK with three-layer memory system",
@@ -37,7 +37,7 @@
 		"version:sync": "node scripts/sync-version.cjs",
 		"icons:generate": "node scripts/generate-icons.mjs",
 		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
-		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs"
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs"
 	},
 	"engines": {
 		"node": ">=22.19.0"
@@ -45,6 +45,9 @@
 	"build": {
 		"appId": "com.inno.agent",
 		"productName": "Inno Agent",
+		"extraMetadata": {
+			"name": "inno-agent"
+		},
 		"publish": [
 			{
 				"provider": "github",
@@ -210,6 +213,7 @@
 		"xlsx": "$xlsx"
 	},
 	"dependencies": {
-		"electron-updater": "^6.8.11"
+		"electron-updater": "^6.8.11",
+		"inno-agent": "*"
 	}
 }

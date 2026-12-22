@@ -6,14 +6,21 @@
 // read-only once installed, so this must be fixed at pack time, not runtime.
 const { existsSync, chmodSync, statSync } = require("node:fs");
 const { join } = require("node:path");
+const { verifyPackagedAsarDeps } = require("./verify-packaged-deps.cjs");
 
 exports.default = async function afterPack(context) {
-	if (context.electronPlatformName === "win32") return;
-
 	const resourcesDir =
 		context.electronPlatformName === "darwin"
 			? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, "Contents", "Resources")
 			: join(context.appOutDir, "resources");
+
+	// Fail fast on all platforms if backend or shell runtime dependencies (e.g. pino)
+	// were pruned from app.asar during packaging.
+	const asarPath = join(resourcesDir, "app.asar");
+	const { checkedCount } = verifyPackagedAsarDeps(asarPath);
+	console.log(`[afterPack] verified ${checkedCount} runtime dependencies in ${asarPath}`);
+
+	if (context.electronPlatformName === "win32") return;
 
 	const unpackedBases = [
 		join(resourcesDir, "app.asar.unpacked", "node_modules", "node-pty"),

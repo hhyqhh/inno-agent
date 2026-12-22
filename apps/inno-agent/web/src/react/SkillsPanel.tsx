@@ -370,6 +370,107 @@ export function SkillsPanel() {
 		setCategoryFilter(null);
 	}
 
+	const sharedDialogs = (
+		<>
+			<SkillScenarioModal
+				skill={scenarioSkill}
+				displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
+				workspaces={assignableWorkspaces}
+				defaultWorkspaceId={workspaceStore.activeWorkspaceId}
+				onClose={() => setScenarioSkillName(null)}
+				onConfirm={(prompt, workspaceId) => {
+					if (!scenarioSkill) return;
+					const name = scenarioSkill.name;
+					setScenarioSkillName(null);
+					void launchSkillInChat(name, prompt, workspaceId);
+				}}
+			/>
+
+			<SkillWorkspacesDialog
+				skillName={managingWorkspacesSkillName}
+				displayCopy={managingWorkspacesSkillName ? state.displayCopies[managingWorkspacesSkillName] : undefined}
+				workspaces={assignableWorkspaces}
+				savingKeys={savingWorkspaceKeys}
+				onToggleWorkspace={(ws, assign) => {
+					if (!managingWorkspacesSkillName) return;
+					void handleToggleSkillWorkspace(managingWorkspacesSkillName, ws, assign);
+				}}
+				onClose={() => setManagingWorkspacesSkillName(null)}
+			/>
+
+			{pendingUpdateSkill ? (
+				<Dialog
+					label={t("skills.updateConfirmTitle", "覆盖更新技能")}
+					onClose={() => setPendingUpdateSkillName(null)}
+					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+				>
+					<h3 className="text-base font-semibold text-[var(--inno-text)]">
+						{t("skills.updateConfirmTitle", "覆盖更新技能")}
+					</h3>
+					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
+						{t("skills.updateConfirmDesc", {
+							name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
+							defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
+						})}
+					</p>
+					<div className="mt-5 flex items-center justify-end gap-2">
+						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
+							{t("common.cancel", "取消")}
+						</Button>
+						<Button
+							variant="primary"
+							size="sm"
+							shape="pill"
+							onClick={() => {
+								const name = pendingUpdateSkill.name;
+								setPendingUpdateSkillName(null);
+								void skillsStore.importFromLibrary(name);
+							}}
+						>
+							{t("skills.confirmUpdate", "覆盖更新")}
+						</Button>
+					</div>
+				</Dialog>
+			) : null}
+
+			{pendingDeleteSkill ? (
+				<Dialog
+					label={t("skills.deleteConfirmTitle", "删除技能")}
+					onClose={() => setPendingDeleteName(null)}
+					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+				>
+					<h3 className="text-base font-semibold text-[var(--inno-text)]">
+						{t("skills.deleteConfirmTitle", "删除技能")}
+					</h3>
+					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
+						{t("skills.deleteConfirmDesc", {
+							name: getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name]),
+							defaultValue: `确定要删除「${getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name])}」吗？删除后将移除本地技能文件且无法撤销。`,
+						})}
+					</p>
+					<div className="mt-5 flex items-center justify-end gap-2">
+						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingDeleteName(null)}>
+							{t("common.cancel", "取消")}
+						</Button>
+						<Button
+							variant="danger"
+							size="sm"
+							shape="pill"
+							onClick={() => {
+								const name = pendingDeleteSkill.name;
+								setPendingDeleteName(null);
+								void skillsStore.remove(name);
+								if (activeSkill?.name === name) skillsStore.deselectSkill();
+							}}
+						>
+							{t("common.delete", "删除")}
+						</Button>
+					</div>
+				</Dialog>
+			) : null}
+		</>
+	);
+
 	// Dedicated editorial studio view when opened from modal ("文件与源码") or deep-linked via store
 	if (activeSkill) {
 		return (
@@ -389,99 +490,7 @@ export function SkillsPanel() {
 						onRequestDelete={() => setPendingDeleteName(activeSkill.name)}
 					/>
 				</div>
-				<SkillScenarioModal
-					skill={scenarioSkill}
-					displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
-					workspaces={assignableWorkspaces}
-					defaultWorkspaceId={workspaceStore.activeWorkspaceId}
-					onClose={() => setScenarioSkillName(null)}
-					onConfirm={(prompt, workspaceId) => {
-						if (!scenarioSkill) return;
-						const name = scenarioSkill.name;
-						setScenarioSkillName(null);
-						void launchSkillInChat(name, prompt, workspaceId);
-					}}
-				/>
-				<SkillWorkspacesDialog
-					skillName={managingWorkspacesSkillName}
-					displayCopy={managingWorkspacesSkillName ? state.displayCopies[managingWorkspacesSkillName] : undefined}
-					workspaces={assignableWorkspaces}
-					savingKeys={savingWorkspaceKeys}
-					onToggleWorkspace={(ws, assign) => {
-						if (!managingWorkspacesSkillName) return;
-						void handleToggleSkillWorkspace(managingWorkspacesSkillName, ws, assign);
-					}}
-					onClose={() => setManagingWorkspacesSkillName(null)}
-				/>
-				{pendingUpdateSkill ? (
-					<Dialog
-						label={t("skills.updateConfirmTitle", "覆盖更新技能")}
-						onClose={() => setPendingUpdateSkillName(null)}
-						className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-					>
-						<h3 className="text-base font-semibold text-[var(--inno-text)]">
-							{t("skills.updateConfirmTitle", "覆盖更新技能")}
-						</h3>
-						<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-							{t("skills.updateConfirmDesc", {
-								name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
-								defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
-							})}
-						</p>
-						<div className="mt-5 flex items-center justify-end gap-2">
-							<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
-								{t("common.cancel", "取消")}
-							</Button>
-							<Button
-								variant="primary"
-								size="sm"
-								shape="pill"
-								onClick={() => {
-									const name = pendingUpdateSkill.name;
-									setPendingUpdateSkillName(null);
-									void skillsStore.importFromLibrary(name);
-								}}
-							>
-								{t("skills.confirmUpdate", "覆盖更新")}
-							</Button>
-						</div>
-					</Dialog>
-				) : null}
-				{pendingDeleteSkill ? (
-					<Dialog
-						label={t("skills.deleteConfirmTitle", "删除技能")}
-						onClose={() => setPendingDeleteName(null)}
-						className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-					>
-						<h3 className="text-base font-semibold text-[var(--inno-text)]">
-							{t("skills.deleteConfirmTitle", "删除技能")}
-						</h3>
-						<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-							{t("skills.deleteConfirmDesc", {
-								name: getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name]),
-								defaultValue: `确定要删除「${getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name])}」吗？删除后将移除本地技能文件且无法撤销。`,
-							})}
-						</p>
-						<div className="mt-5 flex items-center justify-end gap-2">
-							<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingDeleteName(null)}>
-								{t("common.cancel", "取消")}
-							</Button>
-							<Button
-								variant="danger"
-								size="sm"
-								shape="pill"
-								onClick={() => {
-									const name = pendingDeleteSkill.name;
-									setPendingDeleteName(null);
-									void skillsStore.remove(name);
-									skillsStore.deselectSkill();
-								}}
-							>
-								{t("common.delete", "删除")}
-							</Button>
-						</div>
-					</Dialog>
-				) : null}
+				{sharedDialogs}
 			</div>
 		);
 	}
@@ -873,105 +882,7 @@ export function SkillsPanel() {
 				}
 			/>
 
-			{/* Use Scenario Selection Modal */}
-			<SkillScenarioModal
-				skill={scenarioSkill}
-				displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
-				workspaces={assignableWorkspaces}
-				defaultWorkspaceId={workspaceStore.activeWorkspaceId}
-				onClose={() => setScenarioSkillName(null)}
-				onConfirm={(prompt, workspaceId) => {
-					if (!scenarioSkill) return;
-					const name = scenarioSkill.name;
-					setScenarioSkillName(null);
-					void launchSkillInChat(name, prompt, workspaceId);
-				}}
-			/>
-
-			{/* Workspace Assignment Dialog */}
-			<SkillWorkspacesDialog
-				skillName={managingWorkspacesSkillName}
-				displayCopy={managingWorkspacesSkillName ? state.displayCopies[managingWorkspacesSkillName] : undefined}
-				workspaces={assignableWorkspaces}
-				savingKeys={savingWorkspaceKeys}
-				onToggleWorkspace={(ws, assign) => {
-					if (!managingWorkspacesSkillName) return;
-					void handleToggleSkillWorkspace(managingWorkspacesSkillName, ws, assign);
-				}}
-				onClose={() => setManagingWorkspacesSkillName(null)}
-			/>
-
-			{/* Overwrite Confirmation Dialog for locally modified skills */}
-			{pendingUpdateSkill ? (
-				<Dialog
-					label={t("skills.updateConfirmTitle", "覆盖更新技能")}
-					onClose={() => setPendingUpdateSkillName(null)}
-					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-				>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">
-						{t("skills.updateConfirmTitle", "覆盖更新技能")}
-					</h3>
-					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-						{t("skills.updateConfirmDesc", {
-							name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
-							defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
-						})}
-					</p>
-					<div className="mt-5 flex items-center justify-end gap-2">
-						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
-							{t("common.cancel", "取消")}
-						</Button>
-						<Button
-							variant="primary"
-							size="sm"
-							shape="pill"
-							onClick={() => {
-								const name = pendingUpdateSkill.name;
-								setPendingUpdateSkillName(null);
-								void skillsStore.importFromLibrary(name);
-							}}
-						>
-							{t("skills.confirmUpdate", "覆盖更新")}
-						</Button>
-					</div>
-				</Dialog>
-			) : null}
-
-			{/* Delete Confirmation Dialog */}
-			{pendingDeleteSkill ? (
-				<Dialog
-					label={t("skills.deleteConfirmTitle", "删除技能")}
-					onClose={() => setPendingDeleteName(null)}
-					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-				>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">
-						{t("skills.deleteConfirmTitle", "删除技能")}
-					</h3>
-					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-						{t("skills.deleteConfirmDesc", {
-							name: getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name]),
-							defaultValue: `确定要删除「${getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name])}」吗？删除后将移除本地技能文件且无法撤销。`,
-						})}
-					</p>
-					<div className="mt-5 flex items-center justify-end gap-2">
-						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingDeleteName(null)}>
-							{t("common.cancel", "取消")}
-						</Button>
-						<Button
-							variant="danger"
-							size="sm"
-							shape="pill"
-							onClick={() => {
-								const name = pendingDeleteSkill.name;
-								setPendingDeleteName(null);
-								void skillsStore.remove(name);
-							}}
-						>
-							{t("common.delete", "删除")}
-						</Button>
-					</div>
-				</Dialog>
-			) : null}
+			{sharedDialogs}
 		</div>
 	);
 }

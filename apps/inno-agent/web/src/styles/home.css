@@ -625,7 +625,6 @@
 .inno-home-dialog-header { border-bottom: 1px solid var(--inno-border); }
 .inno-home-dialog-footer { border-top: 1px solid var(--inno-border); justify-content: flex-end; flex-wrap: wrap; }
 .inno-home-dialog-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.inno-home-dialog-body { display: grid; align-content: start; min-height: 0; gap: 16px; padding: 16px; overflow-y: auto; scrollbar-gutter: stable; }
 .inno-home-loading { flex: 1; min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
@@ -1182,168 +1181,23 @@
 	color: var(--inno-text-muted);
 }
 
-.inno-ws-form-sections {
-	display: flex;
-	flex-direction: column;
-	gap: 20px;
-	min-width: 0;
-}
-
-.inno-ws-section {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	min-width: 0;
-	/* HTML <fieldset> defaults to min-inline-size: min-content, which lets
-	   nowrap skill descriptions blow past the dialog width and clip trailing buttons. */
-	min-inline-size: 0;
-	max-width: 100%;
-}
-.inno-ws-section + .inno-ws-section {
-	padding-top: 16px;
-	border-top: 1px solid var(--inno-border);
-}
-
 .inno-ws-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
 }
 
-.inno-ws-field-header,
-.inno-ws-section-header {
+.inno-ws-field-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
 	flex-wrap: wrap;
-}
-
-.inno-ws-section-title {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.inno-ws-section-actions {
-	display: inline-flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 6px;
 }
 
 .inno-ws-required {
 	color: var(--inno-danger);
 	margin-inline-start: 2px;
-}
-
-.inno-ws-count-pill {
-	display: inline-flex;
-	align-items: center;
-	height: 20px;
-	padding: 0 8px;
-	border-radius: 999px;
-	background: var(--inno-surface-muted);
-	color: var(--inno-text-subtle);
-	font-variant-numeric: tabular-nums;
-}
-
-/* Selected skills tags */
-.inno-ws-selected-skills {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-}
-
-.inno-ws-skill-toolbar {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-
-.inno-ws-location-bar {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	min-height: 36px;
-	padding: 4px 6px 4px 12px;
-	border: 1px solid var(--inno-border);
-	border-radius: 8px;
-	background: var(--inno-surface);
-}
-
-.inno-ws-skill-tag {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	max-width: 100%;
-	min-height: 28px;
-	padding: 0 6px 0 10px;
-	border: 1px solid var(--inno-border);
-	border-radius: 6px;
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-.inno-ws-skill-tag > span {
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-
-.inno-ws-skill-tag--private {
-	padding-inline-end: 10px;
-	border-color: color-mix(in srgb, var(--inno-accent) 36%, var(--inno-border));
-	background: var(--inno-accent-soft);
-}
-.inno-ws-skill-tag--private .inno-ws-skill-tag-lock {
-	color: var(--inno-accent);
-	flex: none;
-}
-
-.inno-ws-skill-tag-meta {
-	color: var(--inno-text-subtle);
-}
-
-.inno-ws-skill-tag-remove {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 18px;
-	height: 18px;
-	border: 0;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	cursor: pointer;
-	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-skill-tag-remove:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-.inno-ws-skill-tag-remove:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
-}
-
-.inno-ws-empty-skills {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: 12px;
-	padding: 10px 12px;
-	border: 1px dashed var(--inno-border);
-	border-radius: 8px;
-	background: color-mix(in srgb, var(--inno-surface-muted) 40%, transparent);
-	color: var(--inno-text-subtle);
-}
-.inno-ws-empty-skills > .inno-ui-button {
-	flex: none;
-	margin-inline-start: auto;
 }
 
 /* Inline AI skill recommender in edit mode */
@@ -1366,27 +1220,6 @@
 	flex: none;
 }
 
-/* Structured skill browser */
-.inno-ws-skill-browser {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-	width: 100%;
-	border: 1px solid var(--inno-border);
-	border-radius: 8px;
-	background: var(--inno-surface-raised);
-	overflow: hidden;
-}
-
-.inno-ws-skill-browser-head {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	padding: 10px 12px;
-	border-bottom: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-}
-
 .inno-ws-search-wrap {
 	position: relative;
 	display: flex;
@@ -1396,91 +1229,6 @@
 .inno-ws-search-clear {
 	position: absolute;
 	inset-inline-end: 6px;
-}
-
-.inno-ws-filter-pills {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-}
-
-.inno-ws-skill-list {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-}
-
-.inno-ws-skill-row {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-	width: 100%;
-	padding: 10px 12px;
-	border-bottom: 1px solid var(--inno-border);
-	transition: background-color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-skill-row > .inno-ui-button,
-.inno-ws-skill-row > .inno-ws-badge {
-	flex: none;
-}
-
-.inno-ws-skill-tooltip {
-	max-width: 320px;
-	white-space: normal;
-}
-.inno-ws-skill-row:last-child {
-	border-bottom: 0;
-}
-.inno-ws-skill-row--selectable {
-	cursor: pointer;
-}
-.inno-ws-skill-row--selectable:hover {
-	background: var(--inno-surface-muted);
-}
-.inno-ws-skill-row--disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
-}
-
-.inno-ws-skill-row-icon {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 18px;
-	height: 18px;
-	color: var(--inno-text-subtle);
-}
-
-.inno-ws-skill-row-main {
-	display: flex;
-	flex-direction: column;
-	flex: 1;
-	min-width: 0;
-	gap: 2px;
-}
-
-.inno-ws-skill-row-top {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	min-width: 0;
-}
-
-.inno-ws-skill-name {
-	font-weight: 500;
-	color: var(--inno-text);
-	overflow-wrap: anywhere;
-}
-
-.inno-ws-skill-desc {
-	color: var(--inno-text-subtle);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .inno-ws-badge {

@@ -2,7 +2,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, resolve } from "node:path";
+import { isWithin } from "../utils/path-safety.js";
 
 export interface ExternalDirectoryForbiddenRoots {
 	dataDir: string;
@@ -66,13 +67,7 @@ function normalizeForCompare(p: string): string {
 }
 
 function isSameOrInside(candidate: string, root: string): boolean {
-	const c = normalizeForCompare(candidate);
-	const r = normalizeForCompare(root);
-	if (c === r) return true;
-	const rel = relative(r, c);
-	// Guard against sibling/child names starting with ".." (e.g. "..foo"):
-	// only reject actual parent traversal (".." or "../..."), not "..foo".
-	return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+	return isWithin(normalizeForCompare(root), normalizeForCompare(candidate));
 }
 
 async function resolveRealOrFallback(p: string): Promise<string> {
@@ -232,13 +227,8 @@ export class DesktopDirectoryGrantStore {
 	}
 
 	consumeGrant(token: string | undefined, expectedRealPath: string): boolean {
-		if (typeof token !== "string" || !token) return false;
-		const now = Date.now();
-		this.prune(now);
-		const entry = this.grants.get(token);
-		if (!entry) return false;
-		if (entry.realPath !== normalizeForCompare(expectedRealPath)) return false;
-		this.grants.delete(token);
+		if (!this.hasValidGrant(token, expectedRealPath)) return false;
+		this.grants.delete(token!);
 		return true;
 	}
 }

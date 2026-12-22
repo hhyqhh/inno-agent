@@ -5,9 +5,12 @@ import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/
 import { getSkillContent, getSkillLibraryContent } from "../../api/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
-import type { SkillWorkspaceUsage } from "../../utils/workspace-skills.js";
-import { Button, Dialog, IconButton, Switch } from "../ui/index.js";
-import { WorkingLogo } from "../ui/index.js";
+import {
+	formatSkillUpdateLabel,
+	formatSkillWorkspaceUsageLabel,
+	type SkillWorkspaceUsage,
+} from "../../utils/workspace-skills.js";
+import { Button, Dialog, IconButton, Switch, WorkingLogo } from "../ui/index.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { SkillBadge } from "./SkillGlyph.js";
 
@@ -131,23 +134,7 @@ export function SkillDetailModal({
 											className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-xs text-[var(--inno-text-muted)] transition-colors duration-[var(--inno-dur-fast)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
 										>
 											<Folder size={11} className="shrink-0" aria-hidden="true" />
-											<span>
-												{workspaceUsages.length > 0
-													? (() => {
-															const sep = i18n.language.toLowerCase().startsWith("zh") ? "、" : ", ";
-															return workspaceUsages.length <= 2
-																? t("skills.usedInWorkspaceNames", {
-																		names: workspaceUsages.map((u) => u.name).join(sep),
-																		defaultValue: `已用于 ${workspaceUsages.map((u) => u.name).join(sep)}`,
-																	})
-																: t("skills.usedInWorkspaceNamesMore", {
-																		names: workspaceUsages.slice(0, 2).map((u) => u.name).join(sep),
-																		count: workspaceUsages.length,
-																		defaultValue: `已用于 ${workspaceUsages.slice(0, 2).map((u) => u.name).join(sep)} 等 ${workspaceUsages.length} 个工作区`,
-																	});
-														})()
-													: t("skills.assignWorkspaces", "分配到工作区")}
-											</span>
+											<span>{formatSkillWorkspaceUsageLabel(workspaceUsages, i18n.language, t)}</span>
 										</button>
 									</span>
 								) : null}
@@ -231,14 +218,7 @@ export function SkillDetailModal({
 					{skill && hasUpdate && onUpdate ? (
 						<Button variant="secondary" size="sm" shape="pill" disabled={isUpdating} onClick={onUpdate}>
 							<ArrowUpCircle size={14} />
-							{isUpdating
-								? t("skills.updating", "更新中…")
-								: remoteVersion
-									? t("skills.updateToVersion", {
-											version: remoteVersion.startsWith("v") ? remoteVersion : `v${remoteVersion}`,
-											defaultValue: `更新到 ${remoteVersion.startsWith("v") ? remoteVersion : `v${remoteVersion}`}`,
-										})
-									: t("skills.updateSkill", "更新")}
+							{formatSkillUpdateLabel(isUpdating, remoteVersion, t)}
 						</Button>
 					) : null}
 					{skill && onUse ? (

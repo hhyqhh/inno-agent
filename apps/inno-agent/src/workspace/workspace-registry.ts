@@ -552,7 +552,8 @@ export class WorkspaceRegistry {
 	}
 
 	/**
-	 * Non-blocking variant of `updateWorkspaceLocation` for request paths.
+	 * Rebind a workspace's backing directory to a user-authorized external folder
+	 * (or pass `null` to switch back to a managed directory under `workspaceDir`).
 	 */
 	async updateWorkspaceLocationAsync(id: string, externalPath: string | null): Promise<WorkspaceMeta | null> {
 		if (id === TEMP_WORKSPACE_ID || id.startsWith("channel-")) {
@@ -594,47 +595,6 @@ export class WorkspaceRegistry {
 			}),
 		}));
 		return updated;
-	}
-
-	/**
-	 * Rebind a workspace's backing directory to a user-authorized external folder
-	 * (or pass `null` to switch back to a managed directory under `workspaceDir`).
-	 */
-	updateWorkspaceLocation(id: string, externalPath: string | null): WorkspaceMeta | null {
-		if (id === TEMP_WORKSPACE_ID || id.startsWith("channel-")) {
-			throw new Error("Cannot change location of a temporary or channel workspace");
-		}
-		const reg = this.loadRegistry();
-		const ws = reg.workspaces.find((w) => w.id === id);
-		if (!ws) return null;
-		if (ws.isTemp) throw new Error("Cannot change location of a temporary workspace");
-
-		const updatedAt = new Date().toISOString();
-		if (externalPath === null) {
-			const nextRelPath = ws.relPath || ws.id;
-			ensureDir(join(this.workspaceDir, nextRelPath));
-			this.mutateRegistry((disk) => ({
-				...disk,
-				workspaces: disk.workspaces.map((w) => {
-					if (w.id !== id) return w;
-					const { externalPath: _removed, ...rest } = w;
-					return { ...rest, relPath: nextRelPath, updatedAt };
-				}),
-			}));
-			return this.getWorkspace(id);
-		}
-
-		if (!isAbsolute(externalPath)) {
-			throw new Error("External workspace path must be absolute");
-		}
-		const normalizedExternal = resolve(externalPath);
-		this.mutateRegistry((disk) => ({
-			...disk,
-			workspaces: disk.workspaces.map((w) =>
-				w.id === id ? { ...w, externalPath: normalizedExternal, updatedAt } : w,
-			),
-		}));
-		return this.getWorkspace(id);
 	}
 
 	private validateConfiguration(reg: RegistryFile, input: WorkspaceConfiguration, current?: WorkspaceMeta): WorkspaceConfiguration {

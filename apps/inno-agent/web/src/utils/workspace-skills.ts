@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { WorkspaceConfiguration, WorkspaceMeta, WorkspaceSkillScope } from "../api/workspaces.js";
 
 export interface SkillWorkspaceUsage {
@@ -99,4 +100,38 @@ export function buildWorkspaceSkillToggleUpdate(
 		skillScope: "selected",
 		skillNames: [...current],
 	};
+}
+
+/** Format the "Used in A, B" / "Assign to workspaces" summary shown on skill detail surfaces. */
+export function formatSkillWorkspaceUsageLabel(
+	usages: readonly SkillWorkspaceUsage[],
+	language: string,
+	t: TFunction,
+): string {
+	if (usages.length === 0) return t("skills.assignWorkspaces", "分配到工作区");
+	const sep = language.toLowerCase().startsWith("zh") ? "、" : ", ";
+	if (usages.length <= 2) {
+		const names = usages.map((u) => u.name).join(sep);
+		return t("skills.usedInWorkspaceNames", { names, defaultValue: `已用于 ${names}` });
+	}
+	const names = usages.slice(0, 2).map((u) => u.name).join(sep);
+	return t("skills.usedInWorkspaceNamesMore", {
+		names,
+		count: usages.length,
+		defaultValue: `已用于 ${names} 等 ${usages.length} 个工作区`,
+	});
+}
+
+/** Format the "Update" / "Update to vX.Y.Z" / "Updating…" button label for skill detail surfaces. */
+export function formatSkillUpdateLabel(
+	isUpdating: boolean | undefined,
+	remoteVersion: string | undefined,
+	t: TFunction,
+): string {
+	if (isUpdating) return t("skills.updating", "更新中…");
+	if (remoteVersion) {
+		const version = remoteVersion.startsWith("v") ? remoteVersion : `v${remoteVersion}`;
+		return t("skills.updateToVersion", { version, defaultValue: `更新到 ${version}` });
+	}
+	return t("skills.updateSkill", "更新");
 }

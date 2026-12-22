@@ -559,13 +559,6 @@
 	color: var(--inno-text-muted);
 }
 
-.inno-ui-searchable-select-group-label {
-	padding: 5px 8px 3px;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-micro);
-	font-weight: 500;
-}
-
 .inno-ui-searchable-select-separator {
 	margin: 4px 2px;
 }

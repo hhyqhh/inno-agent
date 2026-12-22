@@ -18,6 +18,11 @@ export type CloseDialogCopy = {
 export type DesktopMenuCopy = typeof zhCN.desktop.menu;
 export type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
 
+export type PickWorkspaceDirectoryResult =
+	| { canceled: true }
+	| { canceled: false; path: string; grantToken: string }
+	| { canceled: false; error: string };
+
 /**
  * Single source of truth for the Electron preload bridge (`window.innoDesktop`),
  * shared by both the main Web app and `apps/showcase`.
@@ -38,6 +43,8 @@ export type DesktopBridge = {
 	openWorkspaceFile?(path: string, workspaceId: string | null, applicationId?: string): Promise<boolean>;
 	getWorkspaceFileApplications?(path: string, workspaceId: string | null): Promise<FileApplications | null>;
 	revealWorkspaceFile?(path: string, workspaceId: string | null): Promise<boolean>;
+	pickWorkspaceDirectory?(options?: { defaultPath?: string }): Promise<PickWorkspaceDirectoryResult>;
+	openWorkspaceFolder?(workspaceId: string): Promise<boolean>;
 	openSearchWindow(theme: "light" | "dark"): Promise<boolean>;
 	closeSearchWindow(): void;
 	openSearchResult(result: SearchResult): void;

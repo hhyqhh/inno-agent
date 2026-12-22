@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
 	blockUntrustedNavigation,
+	isSafeDirectoryOpenPath,
 	isSafeOpenPath,
 	isTrustedLocalOrigin,
 	isTrustedWindowFrame,
@@ -57,6 +58,18 @@ describe("electron/ipc-security", () => {
 		expect(isSafeOpenPath("/tmp/panel.hta")).toBe(false);
 		expect(isSafeOpenPath("/tmp/tool.jar")).toBe(false);
 		expect(isSafeOpenPath("/tmp/script.py")).toBe(false);
+	});
+
+	it("validates workspace directories separately from executable bundles", () => {
+		expect(isSafeDirectoryOpenPath("/Users/demo/next.js")).toBe(true);
+		expect(isSafeDirectoryOpenPath("/Users/demo/project-a")).toBe(true);
+		expect(isSafeDirectoryOpenPath("/Applications/Terminal.app")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/tmp/installer.pkg")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/tmp/evil.workflow/")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/")).toBe(false);
+		expect(isSafeDirectoryOpenPath("relative/dir")).toBe(false);
+		expect(isSafeDirectoryOpenPath("\\\\server\\share\\dir")).toBe(false);
+		expect(isSafeDirectoryOpenPath("/tmp/dir:stream")).toBe(false);
 	});
 
 	it("blocks untrusted navigations while allowing current local port and optional loading.html", () => {

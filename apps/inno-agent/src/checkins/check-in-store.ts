@@ -85,6 +85,16 @@ export class CheckInStore implements CheckInStorePort {
 	): CheckInHistoryDay[] {
 		const today = dateKeyForTimeZone(now, this.timezone);
 		const checkInByDate = new Map(checkInRecords.map((record) => [record.date, record]));
+		// Align today's read-only history entry with the live daily plan so a stale
+		// record cannot show as checked in before status() reconciles it (mirrors
+		// reconcileCheckInRecords: all-skipped days are not completed).
+		const todayPlan = this.buildTodayPlan(now, occurrenceRecords, jobs);
+		const todayOccurrences = todayPlan.jobs.flatMap((job) => job.occurrences);
+		const todayCompletedCount = todayOccurrences.filter((occ) => occ.status === "success").length;
+		const todaySkippedCount = todayOccurrences.filter((occ) => occ.status === "skipped").length;
+		const todayRequiredCount = todayOccurrences.length - todaySkippedCount;
+		const todayCompleted = todayOccurrences.length > 0 && todayRequiredCount > 0 && todayCompletedCount === todayRequiredCount;
+		if (!todayCompleted) checkInByDate.delete(today);
 		const jobNameById = new Map<string, string>();
 		// Backfill historical job names from run records so deleted jobs still show their original title.
 		for (const run of runs) {

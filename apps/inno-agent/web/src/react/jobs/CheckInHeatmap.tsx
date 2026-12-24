@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { CheckInHistoryDay } from "../../../../src/shared/checkin-contract.js";
 import { Tooltip } from "../ui/index.js";
 
@@ -22,8 +23,7 @@ interface GridCell {
 	level: 0 | 1 | 2 | 3 | 4;
 }
 
-const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const SHORT_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
 function parseDateKey(key: string): Date {
 	const [y, m, d] = key.split("-").map(Number);
@@ -98,6 +98,7 @@ export function CheckInHeatmap({
 	historyByDate,
 	onSelectDate,
 }: CheckInHeatmapProps) {
+	const { t } = useTranslation();
 	const todayDate = useMemo(() => parseDateKey(today), [today]);
 
 	const yearWeeks = useMemo(() => {
@@ -197,7 +198,7 @@ export function CheckInHeatmap({
 						>
 							<div className="flex w-full items-center justify-between">
 								<span className="text-xs font-medium text-[var(--inno-text)]">
-									{isToday ? "今天" : SHORT_WEEKDAYS[cell.date.getDay()]}
+									{isToday ? "今天" : t(`jobs.weekdays.${cell.date.getDay()}`)}
 								</span>
 								<span className={`h-2.5 w-2.5 rounded-[3px] ${cellLevelStyle(cell.level)}`} />
 							</div>
@@ -220,8 +221,8 @@ export function CheckInHeatmap({
 		return (
 			<div>
 				<div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-xs text-[var(--inno-text-subtle)] select-none">
-					{WEEKDAY_LABELS.map((label) => (
-						<span key={label}>{label}</span>
+					{WEEKDAY_ORDER.map((day) => (
+						<span key={day}>{t(`jobs.weekdays.${day}`)}</span>
 					))}
 				</div>
 				<div className="grid grid-cols-7 gap-1.5">

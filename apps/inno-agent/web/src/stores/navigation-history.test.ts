@@ -44,4 +44,19 @@ describe("navigation history", () => {
 		reloaded.initializeNavigationHistory();
 		expect(reloaded.getNavigationAvailability()).toEqual({ canGoBack: false, canGoForward: true });
 	});
+
+	it("adopts entry maxIndex when navigating forward past knownMaxIndex after reload", async () => {
+		const history = await import("./navigation-history.js");
+		window.history.replaceState({ __innoAgentNavigation: { index: 1, maxIndex: 1 } }, "", "/s1");
+		history.initializeNavigationHistory();
+		expect(history.getNavigationAvailability()).toEqual({ canGoBack: true, canGoForward: false });
+
+		window.history.replaceState({ __innoAgentNavigation: { index: 2, maxIndex: 3 } }, "", "/s2");
+		expect(history.getNavigationAvailability()).toEqual({ canGoBack: true, canGoForward: true });
+		expect(window.history.state.__innoAgentNavigation).toEqual({ index: 2, maxIndex: 3 });
+
+		window.history.replaceState({ __innoAgentNavigation: { index: 4, maxIndex: 5 } }, "", "/s4");
+		history.syncNavigationHistory(new URL("/s4?tab=1", location.href), "replace");
+		expect(window.history.state.__innoAgentNavigation).toEqual({ index: 4, maxIndex: 5 });
+	});
 });

@@ -275,10 +275,11 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.notifyPreview();
 	}
 
-	closePreview(path: string): void {
+	closePreview(path: string, options?: { skipDirtyConfirm?: boolean }): void {
 		if (this.wordEditCloseGuard?.(path)) return;
 		if (
-			this.isTabTextDirty(path)
+			!options?.skipDirtyConfirm
+			&& this.isTabTextDirty(path)
 			&& typeof window !== "undefined"
 			&& typeof window.confirm === "function"
 			&& !window.confirm("当前文件有未保存的修改，确定关闭该标签页吗？")
@@ -570,6 +571,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	cancelEditing(): void {
 		this.isEditing = false;
 		this.editBuffer = "";
+		this.previewState.error = "";
 		this.notifyPreview();
 	}
 

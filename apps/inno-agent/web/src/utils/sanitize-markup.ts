@@ -78,6 +78,21 @@ export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = 
 		return null;
 	}
 
+	// Replace CDATA sections with plain text nodes (so XMLSerializer escapes `<`/`>`/`&`
+	// and prevents XML-to-HTML mXSS breakouts in <style>/<title>/<desc>), and drop comments/PIs.
+	const normalizeNonElementNodes = (parent: Node) => {
+		for (const child of Array.from(parent.childNodes)) {
+			if (child.nodeType === 4) {
+				parent.replaceChild(documentNode.createTextNode(child.nodeValue ?? ""), child);
+			} else if (child.nodeType === 7 || child.nodeType === 8) {
+				parent.removeChild(child);
+			} else if (child.nodeType === 1) {
+				normalizeNonElementNodes(child);
+			}
+		}
+	};
+	normalizeNonElementNodes(root);
+
 	const allowForeignObject = options.allowForeignObject === true;
 	for (const element of Array.from(root.querySelectorAll("*"))) {
 		if (!root.contains(element)) continue;
@@ -117,7 +132,7 @@ export function sanitizeSvgMarkup(source: string, options: SanitizeSvgOptions = 
 				element.removeAttribute(attribute.name);
 			}
 			const css = element.textContent ?? "";
-			if (DANGEROUS_CSS_RE.test(css)) element.remove();
+			if (DANGEROUS_CSS_RE.test(css) || /<\/style\b/i.test(css)) element.remove();
 			continue;
 		}
 		sanitizeSvgElementAttributes(element);

@@ -91,7 +91,7 @@ const ANTHROPIC_OFFICIAL = /(^|\.)anthropic\.com$/i;
  */
 const AGGREGATOR = /(^|\.)(aliyuncs\.com|volces\.com|openrouter\.ai|tencentmaas\.com|sensenova\.cn|baidubce\.com)$/i;
 /** GLM's own rules only apply on Zhipu itself; every platform that serves GLM does so its own way. */
-const GLM_ON_PLATFORM = /(^|\.)(aliyuncs\.com|tencentmaas\.com|sensenova\.cn|baidubce\.com)$/i;
+const GLM_ON_PLATFORM = /(^|\.)(aliyuncs\.com|openrouter\.ai|tencentmaas\.com|sensenova\.cn|baidubce\.com)$/i;
 /** Optional date snapshot or latest suffix used by gateways and versioned releases. */
 const DATE_SUFFIX = /(?:-latest|-\d{8}|-\d{4}-\d{2}-\d{2})$/;
 
@@ -118,6 +118,11 @@ function explicitMap(spec: LevelSpec, transform: (value: string) => string = (va
 	const map: ThinkingLevelMap = {};
 	for (const level of THINKING_LEVEL_ORDER) {
 		const value = spec.map[level];
+		if (level === "off") {
+			// Leave supported "off" unmapped so the SDK disable branch applies instead of sending "off"/"OFF".
+			if (!spec.levels.includes("off")) map.off = null;
+			continue;
+		}
 		map[level] = typeof value === "string" || spec.levels.includes(level) ? transform(typeof value === "string" ? value : level) : value;
 	}
 	return map;
@@ -162,7 +167,7 @@ const RULES: readonly CatalogRule[] = [
 
 	// ---- Zhipu GLM official API: thinking.type + reasoning_effort ----
 	// GLM-5.3 / 5.3-Flash / FlashX are forced-thinking models.
-	{ vendor: "glm", wire: "zai", match: /^glm-5\.3(-flash|flashx|flashx-legal)?$/, exceptHost: GLM_ON_PLATFORM, spec: MAX_TOPPED() },
+	{ vendor: "glm", wire: "zai", match: /^glm-5\.3(-flash|-flashx|-flashx-legal)?$/, exceptHost: GLM_ON_PLATFORM, spec: MAX_TOPPED() },
 	{ vendor: "glm", wire: "zai", match: /^glm-5\.2$/, exceptHost: GLM_ON_PLATFORM, spec: spec(["off", "high", "xhigh"], { xhigh: "max" }) },
 	// GLM-5 / 5.1: on/off only. The docs conflict on whether "disabled" is accepted, so only the on level is offered.
 	{ vendor: "glm", wire: "thinking-toggle", match: /^glm-5(\.1)?$/, exceptHost: GLM_ON_PLATFORM, spec: spec(["high"], {}, ENABLED) },

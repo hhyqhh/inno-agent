@@ -342,6 +342,9 @@ describe("SessionsStore navigation", () => {
 
 		expect(createdId).toBeNull();
 		expect(store.currentSessionId).toBe("existing.jsonl");
+		const { workspacesStore } = await import("./workspaces-store.js");
+		expect(workspacesStore.load).toHaveBeenCalledTimes(1);
+		expect(mocks.listSessions).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns directly to the welcome home page after deleting the active session", async () => {

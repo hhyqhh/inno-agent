@@ -43,7 +43,9 @@ export function initializeNavigationHistory(): void {
 	if (typeof window === "undefined") return;
 	const position = getPosition();
 	if (position) {
-		knownMaxIndex ??= position.maxIndex;
+		if (knownMaxIndex === null || position.index > knownMaxIndex) {
+			knownMaxIndex = position.maxIndex;
+		}
 		if (position.maxIndex !== knownMaxIndex) {
 			savePosition({ ...position, maxIndex: knownMaxIndex }, "replace", window.location.href);
 		}
@@ -58,7 +60,9 @@ export function syncNavigationHistory(url: URL, mode: HistoryMode): void {
 	if (mode === "none" || typeof window === "undefined") return;
 	const current = getPosition();
 	const index = current?.index ?? 0;
-	knownMaxIndex ??= current?.maxIndex ?? index;
+	if (knownMaxIndex === null || index > knownMaxIndex) {
+		knownMaxIndex = current?.maxIndex ?? index;
+	}
 	if (mode === "push") {
 		const nextIndex = index + 1;
 		knownMaxIndex = nextIndex;
@@ -76,7 +80,11 @@ export function getNavigationAvailability(): NavigationAvailability {
 	// After Back → Push, older entries still contain the discarded branch's
 	// maximum. Trust the current timeline owner, or Forward becomes enabled
 	// at the new end even though the browser has no forward entry.
-	knownMaxIndex ??= position.maxIndex;
+	// If the user reloaded on an earlier entry and navigated forward past
+	// knownMaxIndex, adopt the entry's maxIndex so we never write maxIndex < index.
+	if (knownMaxIndex === null || position.index > knownMaxIndex) {
+		knownMaxIndex = position.maxIndex;
+	}
 	if (position.maxIndex !== knownMaxIndex) {
 		savePosition({ ...position, maxIndex: knownMaxIndex }, "replace", window.location.href);
 	}

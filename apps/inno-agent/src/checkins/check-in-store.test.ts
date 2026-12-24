@@ -282,4 +282,26 @@ describe("CheckInStore daily plan", () => {
 		expect(status.todayCheckedIn).toBe(true);
 		expect(status.completedCount).toBe(2);
 	});
+
+	it("does not report a stale or all-skipped today record as checked in from history()", async () => {
+		const job = createJob({ name: "daily" });
+		writeJson(join(dir, "data", "checkins", "checkins.json"), [
+			{ date: "2026-09-09", checkedInAt: "2026-09-09T12:00:00.000Z" },
+			{ date: "2026-09-10", checkedInAt: "2026-09-10T01:30:00.000Z" },
+		]);
+
+		const pendingHistory = await checkInStore.historyAsync(TODAY);
+		expect(pendingHistory.find((day) => day.date === "2026-09-09")?.checkedIn).toBe(true);
+		expect(pendingHistory.find((day) => day.date === "2026-09-10")?.checkedIn).toBeUndefined();
+
+		const [occ] = checkInStore.getTodayPlan(TODAY).jobs.find((j) => j.jobId === job.id)!.occurrences;
+		checkInStore.recordOccurrence({
+			...occ,
+			status: "skipped",
+			runId: "skip-only",
+			finishedAt: TODAY.toISOString(),
+		});
+		const skippedHistory = checkInStore.history(TODAY);
+		expect(skippedHistory.find((day) => day.date === "2026-09-10")?.checkedIn).toBe(false);
+	});
 });

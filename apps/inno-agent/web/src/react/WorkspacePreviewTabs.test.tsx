@@ -305,4 +305,23 @@ describe("Workspace preview tab context menu", () => {
 			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
 		}
 	});
+
+	it("prompts once when batch-closing multiple dirty tabs and preserves all tabs on cancel", () => {
+		workspaceStore.previewTabs[0].isEditing = true;
+		workspaceStore.previewTabs[0].editBuffer = "dirty-a";
+		workspaceStore.previewTabs[1].isEditing = true;
+		workspaceStore.previewTabs[1].editBuffer = "dirty-b";
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+		render(<WorkspacePreviewTabs />);
+		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(workspaceStore.previewTabs).toHaveLength(3);
+
+		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
+		expect(confirmSpy).toHaveBeenCalledTimes(2);
+		expect(workspaceStore.previewTabs).toEqual([]);
+	});
 });

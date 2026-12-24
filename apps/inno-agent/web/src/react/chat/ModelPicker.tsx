@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Settings2, Star } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -55,9 +55,17 @@ function ThinkingLevelSection({
 	const { t } = useTranslation();
 	// Track live drag/keyboard previews so the rolling label updates immediately before commit.
 	const [previewLevel, setPreviewLevel] = useState<InnoThinkingLevel | null>(null);
+	const wasBusyRef = useRef(false);
 	useEffect(() => {
 		setPreviewLevel(null);
 	}, [selectedKey, currentLevel, open]);
+	useEffect(() => {
+		// Reset the optimistic slider position once a save settles, even if it failed and currentLevel did not change.
+		if (wasBusyRef.current && !busy) {
+			setPreviewLevel(null);
+		}
+		wasBusyRef.current = busy;
+	}, [busy]);
 	const displayLevel = previewLevel ?? currentLevel;
 	const isMaxThinking =
 		thinkingOptions.length > 1 &&

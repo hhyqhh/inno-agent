@@ -119,6 +119,7 @@ export function reconcileWorkspaceAfterTabRemoved(
 	}
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
 	const current = workspaceStore.activeSurface;
+	if (current === "conversation" && (hasFiles || hasBtw || hasTerminal)) return;
 	if (current === "btw" && hasBtw) return;
 	if (current === "terminal" && hasTerminal) return;
 	if (current === "preview" && hasFiles) return;

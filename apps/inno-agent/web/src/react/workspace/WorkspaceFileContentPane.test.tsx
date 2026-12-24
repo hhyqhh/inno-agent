@@ -101,4 +101,49 @@ describe("FileContentPane leading preview control", () => {
 		expect(screen.getByText("Preview: plan.docx")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "极速预览" })).toBeTruthy();
 	});
+
+	it("guards beforeunload for background dirty tabs, skips Ctrl+S inside inert containers, and shows inline save errors", () => {
+		const textFile = (path: string, content: string) => ({
+			name: path,
+			path,
+			kind: "text" as const,
+			mimeType: "text/plain",
+			size: content.length,
+			updatedAt: "now",
+			content,
+		});
+		workspaceStore.previewTabs = [
+			{ path: "a.ts", name: "a.ts", workspaceId: null, file: textFile("a.ts", "orig-a"), isLoading: false, isEditing: true, editBuffer: "dirty-a", isSaving: false, error: "", requestId: 1 },
+			{ path: "b.ts", name: "b.ts", workspaceId: null, file: textFile("b.ts", "orig-b"), isLoading: false, isEditing: true, editBuffer: "orig-b", isSaving: false, error: "磁盘只读", requestId: 2 },
+		];
+		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[1]);
+		const saveSpy = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(false);
+
+		const { container } = render(
+			<div inert={true}>
+				<FileContentPane
+					sidebarOpen={false}
+					wordEditing={null}
+					onEditWord={vi.fn()}
+					officeEditingActive={false}
+					onEditOffice={vi.fn()}
+				/>
+			</div>,
+		);
+
+		expect(screen.getByRole("alert").textContent).toBe("磁盘只读");
+
+		const unloadEvent = new Event("beforeunload", { cancelable: true });
+		window.dispatchEvent(unloadEvent);
+		expect(unloadEvent.defaultPrevented).toBe(true);
+
+		// Hidden/inert editor must ignore Ctrl+S.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, cancelable: true }));
+		expect(saveSpy).not.toHaveBeenCalled();
+
+		// Removing inert restores Ctrl+S handling.
+		container.firstElementChild?.removeAttribute("inert");
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, cancelable: true }));
+		expect(saveSpy).toHaveBeenCalledTimes(1);
+	});
 });

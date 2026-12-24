@@ -439,15 +439,18 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			// turn holds the queue; the 45s ceiling is only a last-resort guard
 			// (first-time preset downloads can legitimately take a while).
 			const created = await withTimeout(createSession(input), 45_000, "创建会话超时，请重试");
+			// Refresh side panels so the new session/workspace shows up even if the user switched away.
+			void workspacesStore.load();
 			// If the user switched away or started another navigation while
 			// creation was in flight, do not clobber the active session.
-			if (requestId !== this._openRequestId) return null;
+			if (requestId !== this._openRequestId) {
+				void this.refresh();
+				return null;
+			}
 			this.busyBlocker = null;
 			this._lastCreateInput = null;
 			this._messageCache.delete(created.id);
 			chatStore.clear();
-			// Refresh side panels so the new workspace shows up.
-			void workspacesStore.load();
 			// Session creation is a background transition for the sidebar. Keep its
 			// current rows visible while syncing instead of replacing them with the
 			// full-page loading state used during initial load.

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
@@ -51,9 +51,11 @@ export const FileContentPane = memo(function FileContentPane({
 		error: workspaceStore.previewError || workspaceStore.error,
 		streamingPreview: workspaceStore.streamingPreview,
 		activePreviewPath: workspaceStore.activePreviewPath,
+		hasUnsavedTextEdits: workspaceStore.hasUnsavedTextEdits,
 		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
 		workspaceId: workspaceStore.activeWorkspaceId,
 	}));
+	const editorRootRef = useRef<HTMLDivElement>(null);
 	const officeEditorPlugins = useStoreSnapshot(settingsStore, () => ({
 		wordEnabled: settingsStore.settings?.plugins?.wordEditor?.enabled !== false,
 		xlsxEnabled: settingsStore.settings?.plugins?.xlsxEditor?.enabled !== false,
@@ -81,28 +83,34 @@ export const FileContentPane = memo(function FileContentPane({
 	}, [state.file?.name, t]);
 
 	const isTextDirty = state.isEditing && state.file != null && state.editBuffer !== (state.file.content ?? "");
+	const isEditorActive = state.isEditing
+		&& state.file != null
+		&& !state.streamingPreview
+		&& !isStartTabKey(state.activePreviewPath);
 
 	useEffect(() => {
-		if (!state.isEditing) return;
+		if (!isEditorActive) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+				// Ignore hidden/backgrounded editors inside inert or aria-hidden surfaces.
+				if (editorRootRef.current?.closest("[inert], [aria-hidden='true']")) return;
 				event.preventDefault();
 				void handleSaveTextFile();
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [handleSaveTextFile, state.isEditing]);
+	}, [handleSaveTextFile, isEditorActive]);
 
 	useEffect(() => {
-		if (!isTextDirty) return;
+		if (!state.hasUnsavedTextEdits) return;
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
 			event.preventDefault();
 			event.returnValue = "";
 		};
 		window.addEventListener("beforeunload", onBeforeUnload);
 		return () => window.removeEventListener("beforeunload", onBeforeUnload);
-	}, [isTextDirty]);
+	}, [state.hasUnsavedTextEdits]);
 
 	const handleCancelEditing = useCallback(() => {
 		if (isTextDirty && typeof window !== "undefined" && typeof window.confirm === "function") {
@@ -128,7 +136,7 @@ export const FileContentPane = memo(function FileContentPane({
 	if (state.isEditing && state.file) {
 		const isMd = state.file.kind === "markdown";
 		return (
-			<div className="flex h-full flex-col">
+			<div ref={editorRootRef} className="flex h-full flex-col">
 				<WorkspaceFileBar
 					name={state.file.name}
 					path={state.file.path}
@@ -160,6 +168,14 @@ export const FileContentPane = memo(function FileContentPane({
 						<span className="inno-filebar-action-label">{t("common.save", "Save")}</span>
 					</Button>
 				</WorkspaceFileBar>
+				{state.error ? (
+					<div
+						role="alert"
+						className="border-b border-[var(--inno-danger-border)] bg-[var(--inno-danger-bg)] px-4 py-2 text-xs text-[var(--inno-danger)]"
+					>
+						{state.error}
+					</div>
+				) : null}
 				{/* Reusing CodeMirror across file tabs merges their undo histories.
 				    Remount both editor kinds per path; drafts remain owned by the store. */}
 				<div key={state.activePreviewPath} className="min-h-0 flex-1">

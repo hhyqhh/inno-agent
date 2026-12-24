@@ -42,6 +42,20 @@ describe("sanitizeSvgMarkup", () => {
 		expect(sanitized).not.toContain("\\75");
 		expect(sanitized).toContain(".a { fill: red; }");
 	});
+
+	it("neutralizes CDATA mXSS breakouts in <style> and <title> while keeping benign CSS combinators", () => {
+		const xss = '<svg xmlns="http://www.w3.org/2000/svg"><!-- comment --><?pi x?><style><![CDATA[</style><script>alert(1)</script>]]></style><title><![CDATA[</title><img src=x onerror=alert(2)>]]></title><rect width="10" height="10" /></svg>';
+		const sanitized = sanitizeSvgMarkup(xss)!;
+		expect(sanitized).not.toContain("<![CDATA[");
+		expect(sanitized).not.toContain("<!--");
+		expect(sanitized).not.toContain("<?pi");
+		expect(sanitized).not.toContain("<script>");
+		expect(sanitized).not.toContain("<img");
+		const benign = '<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[svg > rect { fill: red; }]]></style><rect width="10" height="10" /></svg>';
+		const sanitizedBenign = sanitizeSvgMarkup(benign)!;
+		expect(sanitizedBenign).not.toContain("<![CDATA[");
+		expect(sanitizedBenign).toContain("fill: red");
+	});
 });
 
 describe("injectRestrictedHead", () => {

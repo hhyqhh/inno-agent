@@ -186,6 +186,16 @@ describe("model thinking catalog: request shapes", () => {
 		expect(resolveThinkingSpec("openai/gpt-5.5-20260401", gateway)?.levels).toEqual(["off", "low", "medium", "high", "xhigh"]);
 	});
 
+	it("matches glm-5.3-flashx variants, excludes OpenRouter GLM, and leaves off unmapped on Anthropic", () => {
+		expect(stops("glm-5.3-flashx")?.join(" ")).toBe("low>low high>high xhigh>max");
+		expect(stops("glm-5.3-flashx-legal")?.join(" ")).toBe("low>low high>high xhigh>max");
+		expect(resolveThinkingSpec("z-ai/glm-5.3", openai("https://openrouter.ai/api/v1"))).toBeUndefined();
+		const haiku = resolveThinkingSpec("claude-haiku-5-5", { api: "anthropic-messages", baseUrl: "https://api.anthropic.com" });
+		expect(haiku?.map.off).toBeUndefined();
+		const opus = resolveThinkingSpec("claude-opus-5-5", { api: "anthropic-messages", baseUrl: "https://api.anthropic.com" });
+		expect(opus?.map.off).toBeNull();
+	});
+
 	it("leaves unknown models alone", () => {
 		expect(resolveThinkingSpec("llama-4-maverick")).toBeUndefined();
 		expect(resolveThinkingSpec("gpt-4.1")).toBeUndefined();

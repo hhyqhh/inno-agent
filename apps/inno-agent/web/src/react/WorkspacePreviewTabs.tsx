@@ -280,6 +280,14 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	};
 	const closeTabKeys = (keys: readonly string[], anchorKey?: string) => {
 		if (keys.length === 0) return;
+		// Confirm once for the entire batch so closing multiple dirty tabs never
+		// prompts repeatedly or leaves a half-closed tab strip on cancel.
+		const hasDirtyText = keys.some((key) => !isBtwTabKey(key) && !isTerminalTabKey(key) && workspaceStore.isTabTextDirty(key));
+		if (hasDirtyText && typeof window !== "undefined" && typeof window.confirm === "function") {
+			if (!window.confirm(t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并关闭吗？"))) {
+				return;
+			}
+		}
 		const closingSet = new Set(keys);
 		const activeWasClosed = closingSet.has(value);
 		const terminalPromises: Array<Promise<void>> = [];
@@ -291,7 +299,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			} else if (isTerminalTabKey(key)) {
 				terminalPromises.push(terminalStore.closeTab(terminalTabIdFromKey(key)));
 			} else {
-				workspaceStore.closePreview(key);
+				workspaceStore.closePreview(key, { skipDirtyConfirm: true });
 			}
 		}
 		if (closedAnyBtw && btwStore.dockedTabsFor(btwState.sessionId).length === 0 && !btwStore.floatingTabId) {

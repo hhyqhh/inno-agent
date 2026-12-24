@@ -63,7 +63,7 @@ export function extractToolContent(args: unknown): string | undefined {
 	}
 	if (!args || typeof args !== "object") return undefined;
 	const record = args as Record<string, unknown>;
-	for (const key of ["content", "text", "new_content", "file_content", "body"]) {
+	for (const key of ["content", "text", "new_content", "file_content", "body", "newText"]) {
 		if (typeof record[key] === "string") return record[key];
 	}
 	if (Array.isArray(record.files)) {
@@ -178,16 +178,18 @@ function readJsonStringFragment(source: string, start: number): string {
 
 function decodeJsonStringFragment(raw: string): string | undefined {
 	if (!raw) return undefined;
-	const fragment = raw.endsWith("\\") ? raw.slice(0, -1) : raw;
+	// Only trim a trailing backslash when the run length is odd (an incomplete escape sequence).
+	const trailingSlashes = raw.match(/\\+$/)?.[0].length ?? 0;
+	const fragment = trailingSlashes % 2 === 1 ? raw.slice(0, -1) : raw;
 	try {
 		return JSON.parse(`"${fragment}"`) as string;
 	} catch {
-		return fragment
-			.replace(/\\n/g, "\n")
-			.replace(/\\r/g, "\r")
-			.replace(/\\t/g, "\t")
-			.replace(/\\"/g, "\"")
-			.replace(/\\\\/g, "\\");
+		return fragment.replace(/\\([nrt"\\])/g, (_, ch: string) => {
+			if (ch === "n") return "\n";
+			if (ch === "r") return "\r";
+			if (ch === "t") return "\t";
+			return ch;
+		});
 	}
 }
 

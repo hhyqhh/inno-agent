@@ -134,4 +134,23 @@ describe("workspace-surface", () => {
 		expect(terminalStore.activeDockedTab?.id).toBe(termId);
 		expect(getOrderedWorkspaceTabKeys("s1")).toEqual([terminalTabKey(termId), secondStart]);
 	});
+
+	it("keeps the fullscreen conversation surface active when closing a background tab while other tabs remain", () => {
+		appStore.workspaceMode = "full";
+		workspaceStore.newStartPage();
+		const first = previewTabKey(workspaceStore.previewTabs[0]);
+		workspaceStore.newStartPage();
+		const second = previewTabKey(workspaceStore.previewTabs[1]);
+		workspaceStore.setActiveSurface("conversation");
+
+		workspaceStore.closePreview(first);
+		reconcileWorkspaceAfterTabRemoved("s1");
+		expect(workspaceStore.activeSurface).toBe("conversation");
+		expect(workspaceStore.previewTabs.map(previewTabKey)).toEqual([second]);
+		expect(appStore.workspaceMode).toBe("full");
+
+		workspaceStore.closePreview(second);
+		reconcileWorkspaceAfterTabRemoved("s1");
+		expect(appStore.workspaceMode).toBe("collapsed");
+	});
 });

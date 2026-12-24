@@ -116,10 +116,14 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
 			}
 			continue;
 		}
-		if (ch === '"') { inQuotes = true; continue; }
+		if (ch === '"' && field.length === 0) { inQuotes = true; continue; }
 		if (ch === delimiter) { row.push(field); field = ""; continue; }
 		if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; continue; }
-		if (ch === "\r") continue;
+		if (ch === "\r") {
+			if (text[i + 1] === "\n") i++;
+			row.push(field); rows.push(row); row = []; field = "";
+			continue;
+		}
 		field += ch;
 	}
 	if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }

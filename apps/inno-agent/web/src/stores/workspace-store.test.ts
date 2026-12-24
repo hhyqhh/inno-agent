@@ -476,6 +476,21 @@ describe("workspace preview tabs", () => {
         expect(api.renameWorkspaceItem).not.toHaveBeenCalled();
         expect(api.moveWorkspaceItem).not.toHaveBeenCalled();
         expect(api.deleteWorkspaceItem).not.toHaveBeenCalled();
-        expect(store.wordEditCloseGuard).toHaveBeenCalledTimes(3);
-    });
+		expect(store.wordEditCloseGuard).toHaveBeenCalledTimes(3);
+	});
+
+	it("clears preview error when canceling editing", async () => {
+		const store = new WorkspaceStoreImpl();
+		store.activeWorkspaceId = "owner";
+		api.getWorkspaceFile.mockResolvedValue(fileDetail("a.ts", "hello"));
+		await store.selectFile("a.ts");
+		store.startEditing();
+		api.saveWorkspaceFile.mockRejectedValueOnce(new Error("disk full"));
+		await store.saveFile();
+		expect(store.previewError).toBe("disk full");
+
+		store.cancelEditing();
+		expect(store.isEditing).toBe(false);
+		expect(store.previewError).toBe("");
+	});
 });

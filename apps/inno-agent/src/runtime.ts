@@ -149,6 +149,18 @@ export function isEagerBootEnabled(
 	return raw === "1" || raw === "true";
 }
 
+/**
+ * Explicit opt-in escape hatch allowing non-loopback listens without
+ * `INNO_API_TOKEN` (for example Docker containers mapped only to host loopback
+ * behind an authenticated reverse proxy).
+ */
+export function isUnauthenticatedNonLoopbackAllowed(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	const raw = env.INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK?.trim().toLowerCase();
+	return raw === "1" || raw === "true";
+}
+
 export function resolveRuntimePaths(options: RuntimeCliOptions = {}): RuntimePaths {
 	const codeDir = packageRootFromCompiledSource();
 	const cwd = invocationCwd();

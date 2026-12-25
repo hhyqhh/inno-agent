@@ -56,7 +56,7 @@ describe("workspace Word previews", () => {
 
 	it("returns a versioned direct PDF URL after conversion is ready", async () => {
 		vi.mocked(getWordPdfPreview).mockResolvedValue({ path: "/cache/pdf", size: 123, etag: '"abc123"' });
-		const res = await get("/api/workspace/word-preview?workspaceId=workspace-a&path=report.docx&metadata=1");
+		const res = await get("/api/workspace/word-preview?workspaceId=workspace-a&path=report.docx&metadata=1&token=secret");
 		expect(getWordPdfPreview).toHaveBeenCalledWith(root, root, "report.docx");
 		expect(JSON.parse(res.body as string)).toEqual({ url: "/api/workspace/word-preview?workspaceId=workspace-a&path=report.docx&v=abc123", size: 123 });
 	});

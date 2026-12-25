@@ -177,6 +177,22 @@ describe("serveStatic", () => {
 		expect(res.body()).toEqual(source);
 	});
 
+	it("returns 304 for comma-separated If-None-Match lists and wildcard *", async () => {
+		const initial = fakeRes();
+		expect(await serveStatic(fakeReq(), initial, filePath, true, staticRoot)).toBe(true);
+		const etag = String(initial.headers.ETag);
+
+		for (const header of [`W/"other", ${etag}`, "*"]) {
+			const req = fakeReq();
+			req.headers["if-none-match"] = header;
+			const res = fakeRes();
+			expect(await serveStatic(req, res, filePath, true, staticRoot)).toBe(true);
+			expect(res.statusCode).toBe(304);
+			expect(res.ended).toBe(true);
+			expect(res.body()).toBeUndefined();
+		}
+	});
+
 	it("waits for the asynchronous read before writing the response", async () => {
 		const res = fakeRes();
 

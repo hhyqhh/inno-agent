@@ -58,6 +58,7 @@ describe("HTTP app boundaries", () => {
 		expect((await app.request("/api%2Fcommands")).status).toBe(400);
 		expect(bootstrap).not.toHaveBeenCalled();
 		expect((await app.request("/api/commands?token=test", { method: "HEAD" })).status).toBe(404);
+		expect(bootstrap).not.toHaveBeenCalled();
 		expect(get).not.toHaveBeenCalled();
 		expect(ready).not.toHaveBeenCalled();
 		expect((await app.request("/api/workspace/raw?token=test", { method: "HEAD" })).status).toBe(200);

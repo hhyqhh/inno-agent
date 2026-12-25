@@ -110,6 +110,8 @@ export interface ServerAppOptions {
 	sandbox?: boolean;
 	eagerBoot?: boolean;
 	apiToken?: string;
+	/** Explicit opt-in allowing non-loopback binds without `apiToken` (e.g. behind host loopback mapping or authenticated reverse proxy). */
+	allowUnauthenticatedNonLoopback?: boolean;
 	/** Skip kicking off background `ensureAgentReady()` right after bootstrap (useful for hermetic tests). */
 	disableBackgroundAgentInit?: boolean;
 	/** Skip remote ContentHub catalog warming during bootstrap. */
@@ -137,6 +139,34 @@ export interface ServerApp {
 	close(): Promise<void>;
 }
 
+const WEBSOCKET_DRAIN_TIMEOUT_MS = 250;
+
+export async function closeWebSocketServer(wss: WebSocketServer): Promise<void> {
+	for (const client of wss.clients) {
+		// server.close() does not converge upgraded WebSockets; send a Going Away
+		// frame with a short drain window, then terminate remaining sockets.
+		try {
+			client.close(1001, "Server shutting down");
+		} catch { /* best effort */ }
+	}
+	const deadline = Date.now() + WEBSOCKET_DRAIN_TIMEOUT_MS;
+	while (wss.clients.size > 0 && Date.now() < deadline) {
+		await new Promise<void>((resolve) => setTimeout(resolve, 10));
+	}
+	for (const client of wss.clients) {
+		try {
+			client.terminate();
+		} catch { /* best effort */ }
+	}
+	await new Promise<void>((resolve) => {
+		try {
+			wss.close(() => resolve());
+		} catch {
+			resolve();
+		}
+	});
+}
+
 /**
  * Side-effect-free HTTP/WS server factory.
  *
@@ -152,6 +182,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		sandbox = false,
 		eagerBoot = false,
 		apiToken,
+		allowUnauthenticatedNonLoopback = false,
 		disableBackgroundAgentInit = false,
 		disableCatalogWarm = false,
 		disableWordPreviewWarm = false,
@@ -790,7 +821,18 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		await flushAllLoggers();
 	}
 
+	function nonLoopbackAuthError(targetHost: string): Error {
+		return new Error(
+			`Refusing to listen on non-loopback host "${targetHost}" without INNO_API_TOKEN. ` +
+			"Set INNO_API_TOKEN, bind to a loopback host (127.0.0.1), or set " +
+			"INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK=1 only when protected by host loopback mapping, VPN, firewall, or an authenticated reverse proxy.",
+		);
+	}
+
 	function listen(): Promise<{ host: string; port: number }> {
+		if (!loopbackOnly && !apiToken && !allowUnauthenticatedNonLoopback) {
+			return Promise.reject(nonLoopbackAuthError(host));
+		}
 		return new Promise((resolve, reject) => {
 			const onError = (err: Error) => {
 				server.removeListener("listening", onListening);
@@ -801,6 +843,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				const addr = server.address();
 				const boundPort = addr && typeof addr === "object" ? addr.port : port;
 				const boundHost = addr && typeof addr === "object" ? addr.address : host;
+				// Re-check resolved bind address so a hostname resolving outside loopback cannot bypass fail-closed auth.
+				if (!isLoopbackHost(boundHost) && !apiToken && !allowUnauthenticatedNonLoopback) {
+					try { server.close(); } catch { /* best effort */ }
+					reject(nonLoopbackAuthError(boundHost));
+					return;
+				}
 				const displayHost = boundHost.includes(":") ? `[${boundHost}]` : boundHost;
 				if (!disableWordPreviewWarm) {
 					// Defer LibreOffice PATH discovery until after initial renderer hydration so
@@ -820,7 +868,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					} else {
 						logger.warn(
 							{ host: boundHost, port: boundPort },
-							"[inno-server] listening on a non-loopback address without authentication; set INNO_API_TOKEN or protect access with a firewall, VPN, or authenticated reverse proxy",
+							"[inno-server] listening on a non-loopback address without authentication because INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK is enabled; keep access restricted via host loopback mapping, firewall, VPN, or an authenticated reverse proxy",
 						);
 					}
 				}
@@ -842,17 +890,14 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		if (closePromise) return closePromise;
 		closePromise = (async () => {
 			cleanupSync();
-			await new Promise<void>((resolve) => {
-				try {
-					wss.close(() => resolve());
-				} catch {
-					resolve();
-				}
-			});
+			await closeWebSocketServer(wss);
 			if (server.listening) {
 				await new Promise<void>((resolve) => {
 					try {
 						server.close(() => resolve());
+						// Active SSE or keep-alive streams can hold server.close() open
+						// indefinitely after WebSockets have drained.
+						try { server.closeAllConnections?.(); } catch { /* best effort */ }
 					} catch {
 						resolve();
 					}

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { applyRuntimeEnvironment, DEFAULT_SERVER_HOST, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
+import { applyRuntimeEnvironment, DEFAULT_SERVER_HOST, isEagerBootEnabled, isUnauthenticatedNonLoopbackAllowed, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 
 const originalEnv = { ...process.env };
 afterEach(() => { process.env = { ...originalEnv }; vi.clearAllMocks(); });
@@ -49,4 +49,12 @@ it("parses --host and resolves server host with CLI > INNO_HOST > config > loopb
 	const inlineParsed = parseRuntimeArgs(["--host=::1"]);
 	expect(inlineParsed.options.host).toBe("::1");
 	expect(() => parseRuntimeArgs(["--host="])).toThrow(/Invalid host/);
+});
+
+it("requires explicit opt-in for unauthenticated non-loopback binds", () => {
+	expect(isUnauthenticatedNonLoopbackAllowed({})).toBe(false);
+	expect(isUnauthenticatedNonLoopbackAllowed({ INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK: "0" })).toBe(false);
+	expect(isUnauthenticatedNonLoopbackAllowed({ INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK: "false" })).toBe(false);
+	expect(isUnauthenticatedNonLoopbackAllowed({ INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK: "1" })).toBe(true);
+	expect(isUnauthenticatedNonLoopbackAllowed({ INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK: " true " })).toBe(true);
 });

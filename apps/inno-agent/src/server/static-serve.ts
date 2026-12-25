@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { extname, relative, sep } from "node:path";
+import { ifNoneMatchMatches } from "./http-helpers.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 
 export const MIME_TYPES: Record<string, string> = {
@@ -109,7 +110,7 @@ export async function serveStatic(
 				? "public, max-age=31536000, immutable"
 				: "no-cache";
 		const ifNoneMatch = typeof req.headers["if-none-match"] === "string" ? req.headers["if-none-match"].trim() : "";
-		if (ifNoneMatch && ifNoneMatch === etag) {
+		if (ifNoneMatchMatches(ifNoneMatch, etag)) {
 			const notModifiedHeaders: Record<string, string | number> = {
 				ETag: etag,
 				"Cache-Control": cacheControl,

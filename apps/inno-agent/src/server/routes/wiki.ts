@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
-import { readManifest, removeWikiPathFromManifestAsync } from "../../memory/l2/manifest-store.js";
+import { readManifestAsync, removeWikiPathFromManifestAsync } from "../../memory/l2/manifest-store.js";
 import { buildWikiGraph } from "../../memory/l2/wiki-graph.js";
 import { parseFrontmatter, rebuildIndex } from "../../memory/l2/wiki-maintainer.js";
 import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
@@ -23,6 +24,7 @@ import {
 	type HttpApp,
 } from "../hono-helpers.js";
 import {
+	isValidBase64,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -39,9 +41,9 @@ export interface WikiRouteContext {
 // it as an explicit parameter instead.
 // ---------------------------------------------------------------------------
 
-function manifestSourceIdByWikiPath(l2DataDir: string): Map<string, string> {
+async function manifestSourceIdByWikiPath(l2DataDir: string): Promise<Map<string, string>> {
 	const map = new Map<string, string>();
-	for (const entry of readManifest(l2DataDir)) {
+	for (const entry of await readManifestAsync(l2DataDir)) {
 		for (const wikiPath of entry.wikiPages) {
 			map.set(wikiPath, entry.id);
 		}
@@ -116,7 +118,7 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
 export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext) {
 	app.get("/api/wiki/pages", async (c) => {
 		try {
-			const sourceIds = manifestSourceIdByWikiPath(l2DataDir);
+			const sourceIds = await manifestSourceIdByWikiPath(l2DataDir);
 			const pages: unknown[] = [];
 			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
 				const fullPath = join(l2DataDir, wikiPath);
@@ -166,9 +168,10 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 	});
 
 	app.put("/api/wiki/page", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
-		const path = body.path as string | undefined;
-		const content = body.content as string | undefined;
+		const body = await parseHonoJsonBody(c);
+		const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
+		const path = typeof record?.path === "string" ? record.path : "";
+		const content = typeof record?.content === "string" ? record.content : undefined;
 		if (!path || content === undefined) return honoJson(c, 400, { error: "Missing path or content" });
 		const target = await resolveWikiPageTargetAsync(l2DataDir, path);
 		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
@@ -234,7 +237,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 
 	app.get("/api/wiki/stats", async (c) => {
 		try {
-			const entries = readManifest(l2DataDir);
+			const entries = await readManifestAsync(l2DataDir);
 			let totalSize = 0;
 			let pageCount = 0;
 			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
@@ -266,8 +269,9 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			const safeName = sanitizeUploadName(fileName);
 			const ext = uploadExtension(safeName, mimeType);
 			const base = basename(safeName, ext).slice(0, 80) || "upload";
-			const outputName = `${timestamp}-${base}${ext}`;
-			const outputPath = join(dir, outputName);
+			const outputName = `${timestamp}-${randomUUID().slice(0, 8)}-${base}${ext}`;
+			const outputPath = await resolveContainedPathAsync(dir, outputName);
+			if (!outputPath) return rejectEarlyUpload(c, 400, { error: "Invalid upload filename" });
 			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				dir,
@@ -292,12 +296,14 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		const mimeType = typeof body.mimeType === "string" ? body.mimeType : "application/octet-stream";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 		if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
+		if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 
 		const safeName = sanitizeUploadName(fileName);
 		const ext = uploadExtension(safeName, mimeType);
 		const base = basename(safeName, ext).slice(0, 80) || "upload";
-		const outputName = `${timestamp}-${base}${ext}`;
-		const outputPath = join(dir, outputName);
+		const outputName = `${timestamp}-${randomUUID().slice(0, 8)}-${base}${ext}`;
+		const outputPath = await resolveContainedPathAsync(dir, outputName);
+		if (!outputPath) return honoJson(c, 400, { error: "Invalid upload filename" });
 		const data = Buffer.from(dataBase64, "base64");
 		await writeFile(outputPath, data);
 		return honoJson(c, 201, {

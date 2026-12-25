@@ -558,10 +558,9 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			return honoJson(c, 404, { error: "Session not found" });
 		}
 		const body = await parseHonoJsonBody(c).catch((err: unknown) => {
-			// An oversized body must still surface as 413 — only a missing or
-			// malformed payload is treated as {}.
-			if (err instanceof HttpError && err.statusCode === 413) throw err;
-			return {};
+			// Only missing/malformed JSON is treated as {}; preserve 413 and unexpected errors.
+			if (err instanceof HttpError && err.statusCode === 400) return {};
+			throw err;
 		}) as Record<string, unknown>;
 		const sessionFile = basename(sessionPath);
 		const sessionInfo = readSessionCwd(sessionPath);
@@ -749,10 +748,9 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 
 	app.post("/api/sessions", async (c) => {
 		const body = await parseHonoJsonBody(c).catch((err: unknown) => {
-			// An oversized body must still surface as 413 — only a missing or
-			// malformed payload is treated as {}.
-			if (err instanceof HttpError && err.statusCode === 413) throw err;
-			return {};
+			// Only missing/malformed JSON is treated as {}; preserve 413 and unexpected errors.
+			if (err instanceof HttpError && err.statusCode === 400) return {};
+			throw err;
 		}) as Record<string, unknown>;
 		const explicitWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
 		const presetId = typeof body.presetId === "string" ? body.presetId.trim() : "";

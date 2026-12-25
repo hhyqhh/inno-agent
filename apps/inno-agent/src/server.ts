@@ -5,7 +5,7 @@ import "source-map-support/register.js";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { readConfiguredServerHost } from "./config.js";
 import { stopWordPreviews } from "./office/word-preview.js";
-import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
+import { applyRuntimeEnvironment, isEagerBootEnabled, isUnauthenticatedNonLoopbackAllowed, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createServerApp } from "./server-app.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
 import { logger } from "./logger.js";
@@ -31,6 +31,7 @@ const host = resolveServerHost(
 	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
 );
 const apiToken = process.env.INNO_API_TOKEN?.trim() || undefined;
+const allowUnauthenticatedNonLoopback = isUnauthenticatedNonLoopbackAllowed();
 const eagerBoot = isEagerBootEnabled(parsed.options);
 
 const app = createServerApp({
@@ -40,6 +41,7 @@ const app = createServerApp({
 	sandbox: parsed.options.sandbox,
 	eagerBoot,
 	apiToken,
+	allowUnauthenticatedNonLoopback,
 });
 
 installProcessFallbacks({

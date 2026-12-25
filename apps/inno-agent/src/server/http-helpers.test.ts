@@ -7,6 +7,8 @@ import { Type } from "typebox";
 import {
 	DEFAULT_MAX_BODY_BYTES,
 	HttpError,
+	ifNoneMatchMatches,
+	isValidBase64,
 	readBody,
 	readValidatedBody,
 	streamBodyToTempFile,
@@ -153,5 +155,29 @@ describe("streamBodyToTempFile", () => {
 		req.write(Buffer.from("partial"));
 		req.emit("aborted");
 		await expectHttpError(promise, 400);
+	});
+});
+
+describe("isValidBase64", () => {
+	it("accepts valid padded base64 and rejects malformed input", () => {
+		expect(isValidBase64("")).toBe(true);
+		expect(isValidBase64("AAAA")).toBe(true);
+		expect(isValidBase64("YQ==")).toBe(true);
+		expect(isValidBase64("YWI=")).toBe(true);
+		expect(isValidBase64("!!!@@@")).toBe(false);
+		expect(isValidBase64("AAA")).toBe(false);
+		expect(isValidBase64("A==A")).toBe(false);
+		expect(isValidBase64("====")).toBe(false);
+	});
+});
+
+describe("ifNoneMatchMatches", () => {
+	it("handles single, comma-separated, weak/strong, and wildcard ETags", () => {
+		expect(ifNoneMatchMatches(undefined, 'W/"abc"')).toBe(false);
+		expect(ifNoneMatchMatches('W/"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('W/"other", W/"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches("*", 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('W/"other"', 'W/"abc"')).toBe(false);
 	});
 });

@@ -51,6 +51,33 @@ export const UPLOAD_MAX_BODY_BYTES = 192 * 1024 * 1024;
  */
 export const UPLOAD_MAX_BINARY_BYTES = 144 * 1024 * 1024;
 
+/**
+ * Validate a Base64 payload without grouped regex repetition (which overflows
+ * V8's stack on multi-megabyte Office exports).
+ */
+export function isValidBase64(value: string): boolean {
+	if (value.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(value)) return false;
+	const paddingStart = value.indexOf("=");
+	return paddingStart === -1
+		|| paddingStart === value.length - 1
+		|| (paddingStart === value.length - 2 && value.endsWith("=="));
+}
+
+/**
+ * RFC 9110 weak comparison for `If-None-Match` supporting comma-separated lists
+ * and `*`.
+ */
+export function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+	if (!header) return false;
+	const normalized = etag.startsWith("W/") ? etag.slice(2) : etag;
+	return header.split(",").some((raw) => {
+		const tag = raw.trim();
+		if (!tag) return false;
+		if (tag === "*") return true;
+		return (tag.startsWith("W/") ? tag.slice(2) : tag) === normalized;
+	});
+}
+
 export interface StreamedTempFile {
 	tempPath: string;
 	size: number;

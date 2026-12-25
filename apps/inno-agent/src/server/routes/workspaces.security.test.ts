@@ -86,6 +86,24 @@ describe("workspaces security routes", () => {
 			expect(svgDlRes.status).toBe(200);
 			expect(svgDlRes.headers.get("content-disposition")).toMatch(/^attachment;/);
 			await svgDlRes.text();
+
+			const etag = htmlRes.headers.get("etag")!;
+			for (const header of [`W/"other", ${etag}`, "*"]) {
+				const notModified = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=page.html`, {
+					headers: { "If-None-Match": header },
+				});
+				expect(notModified.status).toBe(304);
+				await notModified.text();
+			}
+
+			for (const badRange of ["bytes=999999-", "bytes=5-2", "bytes=-0"]) {
+				const unsatisfiable = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=page.html`, {
+					headers: { Range: badRange },
+				});
+				expect(unsatisfiable.status).toBe(416);
+				expect(unsatisfiable.headers.get("content-range")).toMatch(/^bytes \*\/\d+$/);
+				await unsatisfiable.text();
+			}
 		} finally {
 			await srv.close();
 		}

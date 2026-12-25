@@ -13,6 +13,9 @@ services:
       # Bind all container interfaces so Docker port mapping stays reachable.
       INNO_HOST: 0.0.0.0
       INNO_PORT: 3000
+      # Safe here only because `ports` binds host loopback (127.0.0.1:3000:3000).
+      # If exposing beyond loopback directly, remove this and set INNO_API_TOKEN instead.
+      INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK: "1"
     volumes:
       - ./runtime/config:/etc/inno-agent
       - ./runtime/data:/var/lib/inno-agent/data

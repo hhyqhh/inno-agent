@@ -26,6 +26,7 @@ import {
 } from "../../workspace/workspace-fs.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
+	isValidBase64,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -111,16 +112,8 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		const fullPath = root && !normalized.startsWith("/") && !/^[A-Za-z]:/.test(normalized)
 			? await resolveContainedPathAsync(root, normalized) : null;
 		if (!fullPath) return failEarly(403, { error: "Path outside workspace" });
-		if (contentBase64 !== null) {
-			// Repeating a four-character regex group exhausted V8's stack on
-			// valid 8 MB Office exports (HTTP 500). Scan characters without
-			// grouped repetition, and check padding positions separately.
-			const paddingStart = contentBase64.indexOf("=");
-			const validPadding = paddingStart === -1 || paddingStart === contentBase64.length - 1
-				|| (paddingStart === contentBase64.length - 2 && contentBase64.endsWith("=="));
-			if (contentBase64.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(contentBase64) || !validPadding) {
-				return honoJson(c, 400, { error: "Invalid base64 content" });
-			}
+		if (contentBase64 !== null && !isValidBase64(contentBase64)) {
+			return honoJson(c, 400, { error: "Invalid base64 content" });
 		}
 		if (expectedContentHash !== undefined && (typeof expectedContentHash !== "string" || !/^[a-f0-9]{64}$/.test(expectedContentHash))) {
 			return failEarly(400, { error: "Invalid source content hash" });
@@ -299,6 +292,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			if (!filePath || !dataBase64) continue;
 			const fullPath = await safeWorkspacePath(wsId, filePath);
 			if (!fullPath) continue;
+			if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 			const data = Buffer.from(dataBase64, "base64");
 			const ext = extname(filePath).toLowerCase();
 
@@ -372,13 +366,14 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 				await streamed.cleanup();
 			}
 		}
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 		wsId = workspaceIdFromBody(body);
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 		if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
+		if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 		const ext = extname(fileName).toLowerCase();
 		if (ext !== ".zip" && ext !== ".md") return honoJson(c, 400, { error: "Only .zip or .md skill packages are supported" });
 		data = Buffer.from(dataBase64, "base64");

@@ -1,11 +1,14 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
 import { getAgentExecutor } from "./agent/executor.js";
 import { getSessionIfInitialized } from "./agent/pi-runner.js";
 import { resolveRuntimePaths } from "./runtime.js";
-import { createServerApp, type ServerApp } from "./server-app.js";
+import { closeWebSocketServer, createServerApp, type ServerApp } from "./server-app.js";
 import { closeStateDb, openStateDb, STATE_DB_SCHEMA_VERSION } from "./storage/state-db.js";
 
 describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming upload)", () => {
@@ -296,6 +299,104 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 		const { app } = await startTestApp();
 		await app.close();
 		await app.close();
+	});
+
+	it("fails closed on non-loopback bind without token unless explicitly opted in", async () => {
+		const root = await mkdtemp(join(tmpdir(), "inno-non-loopback-"));
+		tempDirs.push(root);
+		const paths = resolveRuntimePaths({
+			home: root,
+			configDir: join(root, "config"),
+			dataDir: join(root, "data"),
+			skillsDir: join(root, "skills"),
+			workspaceDir: join(root, "workspace"),
+		});
+		paths.webDistDir = join(root, "web");
+		await mkdir(paths.configDir, { recursive: true });
+		await writeFile(paths.configPath, JSON.stringify({ providers: {} }), "utf-8");
+
+		const create = (overrides: { apiToken?: string; allowUnauthenticatedNonLoopback?: boolean }) => {
+			const app = createServerApp({
+				paths,
+				host: "0.0.0.0",
+				port: 0,
+				disableBackgroundAgentInit: true,
+				disableCatalogWarm: true,
+				disableWordPreviewWarm: true,
+				...overrides,
+			});
+			openApps.push(app);
+			return app;
+		};
+
+		const refused = create({});
+		await expect(refused.listen()).rejects.toThrow(/INNO_API_TOKEN.*INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK/);
+		expect(refused.server.listening).toBe(false);
+
+		const withToken = create({ apiToken: "secret-token" });
+		const tokenBound = await withToken.listen();
+		expect(tokenBound.port).toBeGreaterThan(0);
+		await withToken.close();
+
+		const optedIn = create({ allowUnauthenticatedNonLoopback: true });
+		const optInBound = await optedIn.listen();
+		expect(optInBound.port).toBeGreaterThan(0);
+		await optedIn.close();
+	});
+
+	it("closes promptly while an SSE stream is open", async () => {
+		const { app, baseUrl } = await startTestApp();
+		const controller = new AbortController();
+		const res = await fetch(`${baseUrl}/api/plugins/office-engine/install/stream`, { signal: controller.signal });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("text/event-stream");
+		const start = Date.now();
+		try {
+			await Promise.race([
+				app.close(),
+				new Promise<never>((_, reject) => setTimeout(() => reject(new Error("app.close() hung on active SSE")), 2_000)),
+			]);
+		} finally {
+			controller.abort();
+			await res.body?.cancel().catch(() => {});
+		}
+		expect(Date.now() - start).toBeLessThan(2_000);
+	});
+
+	it("sends 1001 to WebSocket clients on shutdown and terminates unresponsive ones after the drain window", async () => {
+		const server = createServer();
+		const wss = new WebSocketServer({ noServer: true });
+		server.on("upgrade", (req, socket, head) => {
+			wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+		});
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const addr = server.address();
+		if (!addr || typeof addr === "string") throw new Error("no port");
+		const client = new WebSocket(`ws://127.0.0.1:${addr.port}/`);
+		const closeFrame = new Promise<{ code: number; reason: string }>((resolve) => {
+			client.once("close", (code, reason) => resolve({ code, reason: reason.toString("utf-8") }));
+		});
+		try {
+			await once(client, "open");
+			await closeWebSocketServer(wss);
+			expect(await closeFrame).toEqual({ code: 1001, reason: "Server shutting down" });
+		} finally {
+			client.terminate();
+			server.closeAllConnections();
+			server.close();
+		}
+
+		const stuckClient = { close: vi.fn(), terminate: vi.fn() };
+		const fakeWss = {
+			clients: new Set([stuckClient]),
+			close: (cb?: () => void) => cb?.(),
+		} as unknown as WebSocketServer;
+		const startedAt = Date.now();
+		await closeWebSocketServer(fakeWss);
+		expect(Date.now() - startedAt).toBeGreaterThanOrEqual(220);
+		expect(stuckClient.close).toHaveBeenCalledWith(1001, "Server shutting down");
+		expect(stuckClient.terminate).toHaveBeenCalledOnce();
 	});
 
 	it("marks stale running turns as interrupted on boot and exposes them via /api/diagnostics and /api/chat/status", async () => {

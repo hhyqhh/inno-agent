@@ -27,6 +27,7 @@ import {
 	type HttpApp,
 } from "../hono-helpers.js";
 import {
+	isValidBase64,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -127,12 +128,19 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 			fileName = typeof body.fileName === "string" ? body.fileName : "";
 			const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 			if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
+			if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 			data = Buffer.from(dataBase64, "base64");
 		}
 		const ext = extname(fileName).toLowerCase();
-		const skill = ext === ".zip"
-			? await ctx.installSkillZip(fileName, data)
-			: await ctx.installSkillMarkdown(fileName, data);
+		let skill: { name: string; filePath: string };
+		try {
+			skill = ext === ".zip"
+				? await ctx.installSkillZip(fileName, data)
+				: await ctx.installSkillMarkdown(fileName, data);
+		} catch (err) {
+			logger.error({ err }, "failed to install skill package");
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
+		}
 		await ctx.setSkillEnabled(skill.name, true);
 		const installed = (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === skill.name);
 		ctx.scheduleSkillsReload();

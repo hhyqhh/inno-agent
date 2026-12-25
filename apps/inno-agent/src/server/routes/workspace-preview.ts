@@ -19,6 +19,7 @@ import {
 import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
 import { readWorkspaceTree, workspaceRelativePath, zipDirectory } from "../../workspace/workspace-fs.js";
 import { honoJson, type HttpApp } from "../hono-helpers.js";
+import { ifNoneMatchMatches } from "../http-helpers.js";
 import { servePdf } from "../pdf-response.js";
 
 export interface WorkspacePreviewRouteContext {
@@ -132,7 +133,7 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			const filePath = opened.resolvedPath;
 			const etag = `W/"${fileStat.size}-${Math.floor(fileStat.mtimeMs)}"`;
 			const ifNoneMatch = (c.req.header("if-none-match") ?? "").trim();
-			if (!wantsDownload && ifNoneMatch && ifNoneMatch === etag) {
+			if (!wantsDownload && ifNoneMatchMatches(ifNoneMatch, etag)) {
 				res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache" });
 				res.end();
 				return RESPONSE_ALREADY_SENT;
@@ -151,30 +152,53 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			const rangeHeader = (c.req.header("range") ?? "").trim();
 			if (rangeHeader && fileStat.size > 0) {
 				const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
-				if (match) {
-					const start = match[1] ? Number.parseInt(match[1], 10) : Math.max(0, fileStat.size - Number.parseInt(match[2] || "0", 10));
-					const end = match[1]
-						? (match[2] ? Math.min(fileStat.size - 1, Number.parseInt(match[2], 10)) : fileStat.size - 1)
-						: fileStat.size - 1;
-					if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < fileStat.size) {
-						headers["Content-Length"] = end - start + 1;
-						headers["Content-Range"] = `bytes ${start}-${end}/${fileStat.size}`;
-						res.writeHead(206, headers);
-						if (c.req.method === "HEAD") {
-							res.end();
-							return RESPONSE_ALREADY_SENT;
-						}
-						await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res).catch(() => {});
-						return RESPONSE_ALREADY_SENT;
-					}
+				const hasStart = Boolean(match?.[1]);
+				const hasEnd = Boolean(match?.[2]);
+				const start = match && hasStart
+					? Number.parseInt(match[1], 10)
+					: match && hasEnd
+						? Math.max(0, fileStat.size - Number.parseInt(match[2], 10))
+						: Number.NaN;
+				const end = match && hasStart
+					? (hasEnd ? Math.min(fileStat.size - 1, Number.parseInt(match[2], 10)) : fileStat.size - 1)
+					: fileStat.size - 1;
+				const satisfiable = Boolean(
+					match &&
+					(hasStart || hasEnd) &&
+					Number.isSafeInteger(start) &&
+					Number.isSafeInteger(end) &&
+					start >= 0 &&
+					start <= end &&
+					start < fileStat.size &&
+					(hasStart || Number.parseInt(match[2], 10) > 0),
+				);
+				if (!satisfiable) {
+					// `rawFileHeaders` already sets Content-Length to the full file size;
+					// override it to 0 so keep-alive clients do not hang waiting for a body.
+					res.writeHead(416, { ...headers, "Content-Length": 0, "Content-Range": `bytes */${fileStat.size}` });
+					res.end();
+					return RESPONSE_ALREADY_SENT;
 				}
+				headers["Content-Length"] = end - start + 1;
+				headers["Content-Range"] = `bytes ${start}-${end}/${fileStat.size}`;
+				res.writeHead(206, headers);
+				if (c.req.method === "HEAD") {
+					res.end();
+					return RESPONSE_ALREADY_SENT;
+				}
+				await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res).catch((error) => {
+					if (!res.destroyed) logger.warn({ err: error, path: filePath }, "workspace raw range stream failed");
+				});
+				return RESPONSE_ALREADY_SENT;
 			}
 			res.writeHead(200, headers);
 			if (c.req.method === "HEAD") {
 				res.end();
 				return RESPONSE_ALREADY_SENT;
 			}
-			await pipeline(opened.handle.createReadStream({ start: 0, autoClose: false }), res).catch(() => {});
+			await pipeline(opened.handle.createReadStream({ start: 0, autoClose: false }), res).catch((error) => {
+				if (!res.destroyed) logger.warn({ err: error, path: filePath }, "workspace raw stream failed");
+			});
 			return RESPONSE_ALREADY_SENT;
 		} finally {
 			await opened.handle.close().catch(() => {});
@@ -223,6 +247,8 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			if (c.env?.outgoing.destroyed) return RESPONSE_ALREADY_SENT;
 			if (params.get("metadata") === "1") {
 				params.delete("metadata");
+				// Never echo query-string auth tokens back into JSON response URLs.
+				params.delete("token");
 				params.set("v", pdf.etag.replaceAll('"', ""));
 				return honoJson(c, 200, { url: `/api/workspace/word-preview?${params}`, size: pdf.size });
 			}

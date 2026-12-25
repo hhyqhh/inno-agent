@@ -21,8 +21,10 @@ import { readPrivateSkillNames, WORKSPACE_PRIVATE_SKILLS_DIR } from "../../works
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	HttpError,
+	isValidBase64,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
+	UPLOAD_MAX_BODY_BYTES,
 } from "../http-helpers.js";
 import {
 	AuthorizeDirectoryRequestSchema,
@@ -169,11 +171,12 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 				await streamed.cleanup();
 			}
 		}
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 		const fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 		const name = typeof body.name === "string" ? body.name : undefined;
 		if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
+		if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 		if (extname(fileName).toLowerCase() !== ".zip") {
 			return honoJson(c, 400, { error: "Only .zip workspace archives are supported" });
 		}

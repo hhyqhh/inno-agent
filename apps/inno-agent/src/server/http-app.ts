@@ -47,6 +47,11 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
 		if (path.startsWith("/api/")) {
 			const auth = validateApiToken(req, options.apiToken);
 			if (!auth.ok) return honoJson(c, auth.statusCode ?? 401, { error: auth.error ?? "Unauthorized" });
+			// Hono automatically matches HEAD against GET. Reject disallowed HEAD
+			// requests before diagnostics/bootstrap so they never trigger side effects.
+			if (method === "HEAD" && !HEAD_API_PATHS.has(path)) {
+				return honoJson(c, 404, { error: "Not found" });
+			}
 
 			if (method === "GET" && path === "/api/diagnostics") {
 				if (c.req.query("format") === "prometheus") {
@@ -82,11 +87,6 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
 			if (c.env?.outgoing.destroyed) return RESPONSE_ALREADY_SENT;
 			if (requiresAgent(method, path)) await options.ensureAgentReady();
 			if (c.env?.outgoing.destroyed) return RESPONSE_ALREADY_SENT;
-		}
-		// Hono automatically matches HEAD against GET. Only explicit preview routes
-		// and static files opt into HEAD; never execute business GET handlers on HEAD.
-		if (method === "HEAD" && path.startsWith("/api/") && !HEAD_API_PATHS.has(path)) {
-			return honoJson(c, 404, { error: "Not found" });
 		}
 		await next();
 	});

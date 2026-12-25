@@ -22,6 +22,10 @@ export function readManifest(l2DataDir: string): ManifestEntry[] {
 	return readJsonl<ManifestEntry>(getManifestPath(l2DataDir));
 }
 
+export function readManifestAsync(l2DataDir: string): Promise<ManifestEntry[]> {
+	return readJsonlAsync<ManifestEntry>(getManifestPath(l2DataDir));
+}
+
 /** Cross-process lock-protected async variant of manifest wiki path removal. */
 export async function removeWikiPathFromManifestAsync(l2DataDir: string, wikiPath: string): Promise<boolean> {
 	const path = getManifestPath(l2DataDir);

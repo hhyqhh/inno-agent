@@ -1,4 +1,3 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import type { Dirent, Stats } from "node:fs";
 import { access, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
@@ -20,11 +19,14 @@ import {
 	type WorkspaceTreeNode,
 } from "../../utils/file-helpers.js";
 import {
-	isBinaryUploadRequest,
-	json,
-	matchRoute,
-	readBody,
-	rejectBinaryUpload,
+	binaryBodyStream,
+	honoJson,
+	isBinaryUpload,
+	parseHonoJsonBody,
+	rejectEarlyUpload,
+	type HttpApp,
+} from "../hono-helpers.js";
+import {
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -73,79 +75,58 @@ async function statOrNullAsync(filePath: string): Promise<Stats | null> {
 	}
 }
 
-export async function handleSkillsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: SkillsRouteContext,
-): Promise<boolean> {
+export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 	const { skillsDir } = ctx;
 
-	if (method === "GET" && url === "/api/skills") {
+	app.get("/api/skills", async (c) => {
 		// Do not call reloadResources() here — it is queued behind the agent
 		// loop, so it stalls while an LLM turn is streaming. Listing from
 		// disk is enough for displaying the panel.
-		json(res, 200, await ctx.listProjectSkills());
-		return true;
-	}
+		return honoJson(c, 200, await ctx.listProjectSkills());
+	});
 
-	if (method === "POST" && url === "/api/skills/display-copy") {
-		const body = (await readBody(req, { maxBytes: 256 * 1024 })) as Record<string, unknown>;
+	app.post("/api/skills/display-copy", async (c) => {
+		const body = (await parseHonoJsonBody(c, { maxBytes: 256 * 1024 })) as Record<string, unknown>;
 		if (!Array.isArray(body.skills) || body.skills.length === 0 || body.skills.length > 20) {
-			json(res, 400, { error: "skills must contain between 1 and 20 items" });
-			return true;
+			return honoJson(c, 400, { error: "skills must contain between 1 and 20 items" });
 		}
 		const items: SkillDisplayInput[] = [];
 		for (const value of body.skills) {
 			if (!value || typeof value !== "object") {
-				json(res, 400, { error: "Malformed skill display-copy item" });
-				return true;
+				return honoJson(c, 400, { error: "Malformed skill display-copy item" });
 			}
 			const item = value as Record<string, unknown>;
 			const name = typeof item.name === "string" ? item.name.trim() : "";
 			const description = typeof item.description === "string" ? item.description : "";
 			if (!name || name.length > 200) {
-				json(res, 400, { error: "Each skill needs a valid name" });
-				return true;
+				return honoJson(c, 400, { error: "Each skill needs a valid name" });
 			}
 			items.push({ name, description });
 		}
-		json(res, 200, { copies: await ctx.polishSkills(items) });
-		return true;
-	}
+		return honoJson(c, 200, { copies: await ctx.polishSkills(items) });
+	});
 
-	if (method === "POST" && url.split("?")[0] === "/api/skills/upload") {
+	app.post("/api/skills/upload", async (c) => {
 		let fileName: string;
 		let data: Buffer;
-		if (isBinaryUploadRequest(req)) {
-			const params = new URL(url, "http://localhost").searchParams;
-			fileName = (params.get("fileName") ?? "").trim();
-			if (!fileName) {
-				rejectBinaryUpload(req, res, 400, { error: "Missing fileName" });
-				return true;
-			}
-			const streamed = await streamBodyToTempFile(req, {
+		if (isBinaryUpload(c)) {
+			fileName = (c.req.query("fileName") ?? "").trim();
+			if (!fileName) return rejectEarlyUpload(c, 400, { error: "Missing fileName" });
+			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				prefix: "inno-skill-",
 			});
 			try {
-				if (streamed.size === 0) {
-					json(res, 400, { error: "Empty skill upload" });
-					return true;
-				}
+				if (streamed.size === 0) return honoJson(c, 400, { error: "Empty skill upload" });
 				data = await readFile(streamed.tempPath);
 			} finally {
 				await streamed.cleanup();
 			}
 		} else {
-			const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+			const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 			fileName = typeof body.fileName === "string" ? body.fileName : "";
 			const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
-			if (!fileName || !dataBase64) {
-				json(res, 400, { error: "Missing fileName or dataBase64" });
-				return true;
-			}
+			if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
 			data = Buffer.from(dataBase64, "base64");
 		}
 		const ext = extname(fileName).toLowerCase();
@@ -154,132 +135,97 @@ export async function handleSkillsRoutes(
 			: await ctx.installSkillMarkdown(fileName, data);
 		await ctx.setSkillEnabled(skill.name, true);
 		const installed = (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === skill.name);
-		json(res, 201, installed ?? { name: skill.name });
 		ctx.scheduleSkillsReload();
-		return true;
-	}
+		return honoJson(c, 201, installed ?? { name: skill.name });
+	});
 
-	if (method === "POST" && url === "/api/skills/reload") {
+	app.post("/api/skills/reload", async (c) => {
 		ctx.scheduleSkillsReload();
-		json(res, 200, { reloaded: true, skills: await ctx.listProjectSkills() });
-		return true;
-	}
+		return honoJson(c, 200, { reloaded: true, skills: await ctx.listProjectSkills() });
+	});
 
 	// --- Remote skill library (GitHub) ---
-	if (method === "GET" && url.split("?")[0] === "/api/skill-library") {
-		const forceRefresh = new URL(url, "http://localhost").searchParams.get("refresh") === "1";
+	app.get("/api/skill-library", async (c) => {
+		const forceRefresh = c.req.query("refresh") === "1";
 		try {
-			json(res, 200, await ctx.listSkillLibrary(forceRefresh));
+			return honoJson(c, 200, await ctx.listSkillLibrary(forceRefresh));
 		} catch (err) {
 			logger.warn({ err }, "failed to list skill library");
-			json(res, 502, { error: err instanceof Error ? err.message : "Failed to load skill library" });
+			return honoJson(c, 502, { error: err instanceof Error ? err.message : "Failed to load skill library" });
 		}
-		return true;
-	}
+	});
 
-	const libraryContentMatch = matchRoute("GET", method, url, "/api/skill-library/:name/content");
-	if (libraryContentMatch) {
-		const skillName = decodeURIComponent(libraryContentMatch.name).trim();
-		if (!skillName) {
-			json(res, 400, { error: "Missing skill name" });
-			return true;
-		}
-		try {
-			const content = await ctx.getSkillLibraryContent(skillName);
-			json(res, 200, { name: skillName, content });
-		} catch (err) {
-			logger.warn({ err, skillName }, "failed to load remote skill content");
-			json(res, 502, { error: err instanceof Error ? err.message : "Failed to load remote skill content" });
-		}
-		return true;
-	}
-
-	if (method === "POST" && url === "/api/skill-library/import") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.post("/api/skill-library/import", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const skillName = typeof body.name === "string" ? body.name.trim() : "";
-		if (!skillName) {
-			json(res, 400, { error: "Missing skill name" });
-			return true;
-		}
+		if (!skillName) return honoJson(c, 400, { error: "Missing skill name" });
 		try {
 			const installed = await ctx.importSkillFromLibrary(skillName);
 			await ctx.setSkillEnabled(installed.name, true);
 			const entry = (await ctx.listProjectSkills()).find((s) => (s as { name: string }).name === installed.name);
-			json(res, 201, entry ?? { name: installed.name });
 			ctx.scheduleSkillsReload();
+			return honoJson(c, 201, entry ?? { name: installed.name });
 		} catch (err) {
 			logger.warn({ err }, "failed to import skill from library");
-			json(res, 502, { error: err instanceof Error ? err.message : "Failed to import skill" });
+			return honoJson(c, 502, { error: err instanceof Error ? err.message : "Failed to import skill" });
 		}
-		return true;
-	}
+	});
 
-	const skillToggleMatch = matchRoute("PATCH", method, url, "/api/skills/:name");
-	if (skillToggleMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillToggleMatch.name));
+	app.get("/api/skill-library/:name/content", async (c) => {
+		const skillName = c.req.param("name").trim();
+		if (!skillName) return honoJson(c, 400, { error: "Missing skill name" });
+		try {
+			const content = await ctx.getSkillLibraryContent(skillName);
+			return honoJson(c, 200, { name: skillName, content });
+		} catch (err) {
+			logger.warn({ err, skillName }, "failed to load remote skill content");
+			return honoJson(c, 502, { error: err instanceof Error ? err.message : "Failed to load remote skill content" });
+		}
+	});
+
+	app.patch("/api/skills/:name", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillFile = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(skillFile))) {
-			json(res, 404, { error: "Skill not found" });
-			return true;
-		}
-		const body = (await readBody(req)) as Record<string, unknown>;
-		if (typeof body.enabled === "boolean") {
-			await ctx.setSkillEnabled(name, body.enabled);
-		}
+		if (!(await pathExistsAsync(skillFile))) return honoJson(c, 404, { error: "Skill not found" });
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		if (typeof body.enabled === "boolean") await ctx.setSkillEnabled(name, body.enabled);
 		ctx.scheduleSkillsReload();
-		json(res, 200, (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === name));
-		return true;
-	}
+		return honoJson(c, 200, (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === name));
+	});
 
-	const skillDeleteMatch = matchRoute("DELETE", method, url, "/api/skills/:name");
-	if (skillDeleteMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillDeleteMatch.name));
+	app.delete("/api/skills/:name", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) {
-			json(res, 404, { error: "Skill not found" });
-			return true;
-		}
+		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
 		await rm(skillDir, { recursive: true, force: true });
 		await ctx.setSkillEnabled(name, true);
 		ctx.scheduleSkillsReload();
-		json(res, 204, null);
-		return true;
-	}
+		return honoJson(c, 204, null);
+	});
 
-	// GET /api/skills/:name/content — read SKILL.md content
-	const skillContentGetMatch = matchRoute("GET", method, url, "/api/skills/:name/content");
-	if (skillContentGetMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillContentGetMatch.name));
+	app.get("/api/skills/:name/content", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(filePath))) { json(res, 404, { error: "Skill not found" }); return true; }
-		json(res, 200, { name, content: await readFile(filePath, "utf-8") });
-		return true;
-	}
+		if (!(await pathExistsAsync(filePath))) return honoJson(c, 404, { error: "Skill not found" });
+		return honoJson(c, 200, { name, content: await readFile(filePath, "utf-8") });
+	});
 
-	// PUT /api/skills/:name/content — save SKILL.md content
-	const skillContentPutMatch = matchRoute("PUT", method, url, "/api/skills/:name/content");
-	if (skillContentPutMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillContentPutMatch.name));
+	app.put("/api/skills/:name/content", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(filePath))) { json(res, 404, { error: "Skill not found" }); return true; }
-		const body = (await readBody(req)) as Record<string, unknown>;
+		if (!(await pathExistsAsync(filePath))) return honoJson(c, 404, { error: "Skill not found" });
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const content = typeof body.content === "string" ? body.content : "";
 		await writeFile(filePath, content, "utf-8");
 		ctx.scheduleSkillsReload();
-		json(res, 200, { name, saved: true });
-		return true;
-	}
+		return honoJson(c, 200, { name, saved: true });
+	});
 
-	// GET /api/skills/:name/tree — file tree of a skill directory
-	const skillTreeMatch = matchRoute("GET", method, url, "/api/skills/:name/tree");
-	if (skillTreeMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillTreeMatch.name));
+	app.get("/api/skills/:name/tree", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
 		const rootStat = await statOrNullAsync(skillDir);
-		if (!rootStat || !rootStat.isDirectory()) {
-			json(res, 404, { error: "Skill not found" });
-			return true;
-		}
+		if (!rootStat || !rootStat.isDirectory()) return honoJson(c, 404, { error: "Skill not found" });
 		const skillRootReal = canonicalTreeRoot(skillDir);
 		async function readSkillTree(dir: string, depth = 0, seen: ReadonlySet<string> = new Set()): Promise<WorkspaceTreeNode[]> {
 			if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
@@ -321,7 +267,7 @@ export async function handleSkillsRoutes(
 			}));
 			return nodes.filter((node): node is WorkspaceTreeNode => node !== null);
 		}
-		json(res, 200, {
+		return honoJson(c, 200, {
 			name,
 			path: "",
 			type: "directory",
@@ -329,28 +275,21 @@ export async function handleSkillsRoutes(
 			updatedAt: rootStat.mtime.toISOString(),
 			children: await readSkillTree(skillDir),
 		});
-		return true;
-	}
+	});
 
-	// GET /api/skills/:name/file?path=... — read a file inside a skill
-	const skillFileGetMatch = matchRoute("GET", method, url.split("?")[0], "/api/skills/:name/file");
-	if (skillFileGetMatch && method === "GET") {
-		const name = slugifySkillName(decodeURIComponent(skillFileGetMatch.name));
+	app.get("/api/skills/:name/file", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
-		const params = new URL(url, "http://localhost").searchParams;
-		const relPath = params.get("path") ?? "";
+		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const relPath = c.req.query("path") ?? "";
 		const safeRel = relPath.replace(/^\/+/, "");
 		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !st || !st.isFile()) {
-			json(res, 404, { error: "File not found" });
-			return true;
-		}
+		if (!fullPath || !st || !st.isFile()) return honoJson(c, 404, { error: "File not found" });
 		const kind = workspaceFileKind(fullPath);
-		const forceText = params.get("forceText") === "1";
+		const forceText = c.req.query("forceText") === "1";
 		if (!forceText && (kind === "binary" || kind === "pdf" || kind === "image")) {
-			json(res, 200, {
+			return honoJson(c, 200, {
 				path: relative(skillDir, fullPath),
 				name: basename(fullPath),
 				kind,
@@ -359,10 +298,9 @@ export async function handleSkillsRoutes(
 				updatedAt: st.mtime.toISOString(),
 				url: `/api/skills/${encodeURIComponent(name)}/raw?path=${encodeURIComponent(relative(skillDir, fullPath))}`,
 			});
-			return true;
 		}
-		if (st.size > 1024 * 1024) { json(res, 413, { error: "File too large" }); return true; }
-		json(res, 200, {
+		if (st.size > 1024 * 1024) return honoJson(c, 413, { error: "File too large" });
+		return honoJson(c, 200, {
 			path: relative(skillDir, fullPath),
 			name: basename(fullPath),
 			kind: forceText ? "text" : kind,
@@ -371,53 +309,38 @@ export async function handleSkillsRoutes(
 			updatedAt: st.mtime.toISOString(),
 			content: await readContainedFileAsync(skillDir, safeRel, { encoding: "utf-8" }),
 		});
-		return true;
-	}
+	});
 
-	// PUT /api/skills/:name/file — save a file inside a skill
-	const skillFilePutMatch = matchRoute("PUT", method, url, "/api/skills/:name/file");
-	if (skillFilePutMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillFilePutMatch.name));
+	app.put("/api/skills/:name/file", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
-		const body = (await readBody(req)) as Record<string, unknown>;
+		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
-		if (!relPath) { json(res, 400, { error: "Missing path" }); return true; }
+		if (!relPath) return honoJson(c, 400, { error: "Missing path" });
 		const safeRel = relPath.replace(/^\/+/, "");
 		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const prevStat = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !prevStat || !prevStat.isFile()) {
-			json(res, 404, { error: "File not found" });
-			return true;
-		}
+		if (!fullPath || !prevStat || !prevStat.isFile()) return honoJson(c, 404, { error: "File not found" });
 		const saved = await writeContainedFileAsync(skillDir, safeRel, content, { encoding: "utf-8" });
 		if (basename(fullPath) === "SKILL.md") ctx.scheduleSkillsReload();
-		json(res, 200, { path: relPath, saved: true, size: saved.size, updatedAt: saved.mtime.toISOString() });
-		return true;
-	}
+		return honoJson(c, 200, { path: relPath, saved: true, size: saved.size, updatedAt: saved.mtime.toISOString() });
+	});
 
-	// GET /api/skills/:name/raw?path=... — serve raw file bytes
-	const skillRawMatch = matchRoute("GET", method, url.split("?")[0], "/api/skills/:name/raw");
-	if (skillRawMatch) {
-		const name = slugifySkillName(decodeURIComponent(skillRawMatch.name));
+	app.get("/api/skills/:name/raw", async (c) => {
+		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) { json(res, 404, { error: "Skill not found" }); return true; }
-		const params = new URL(url, "http://localhost").searchParams;
-		const relPath = params.get("path") ?? "";
+		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const relPath = c.req.query("path") ?? "";
 		const safeRel = relPath.replace(/^\/+/, "");
 		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !st || !st.isFile()) {
-			json(res, 404, { error: "File not found" });
-			return true;
-		}
+		if (!fullPath || !st || !st.isFile()) return honoJson(c, 404, { error: "File not found" });
 		const ct = contentTypeForWorkspaceFile(fullPath);
 		const content = await readContainedFileAsync(skillDir, safeRel);
-		res.writeHead(200, rawFileHeaders(fullPath, ct, content.length, { cacheControl: "no-cache" }));
-		res.end(content);
-		return true;
-	}
-
-	return false;
+		const rawHeaders = rawFileHeaders(fullPath, ct, content.length, { cacheControl: "no-cache" });
+		const headers = Object.fromEntries(Object.entries(rawHeaders).map(([key, value]) => [key, String(value)]));
+		return c.body(new Uint8Array(content), 200, headers);
+	});
 }

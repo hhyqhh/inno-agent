@@ -25,7 +25,7 @@ export interface ProcessFallbackOptions {
 export interface GracefulShutdownOptions {
 	server: { close(callback: () => void): unknown };
 	wss: {
-		clients: Iterable<{ close(code: number, reason: string): void }>;
+		clients: Iterable<{ close(code: number, reason: string): void; terminate(): void }>;
 		close(callback: () => void): unknown;
 	};
 	/** Synchronous best-effort cleanup (child processes) before servers close. */
@@ -56,7 +56,16 @@ export function createGracefulShutdownHandler(
 
 		// SSE can keep server.close() pending forever. Leave two seconds before
 		// Docker's default ten-second stop deadline rather than waiting for it.
-		const forceExit = setTimeout(() => options.exit(0), options.exitTimeoutMs ?? 8_000);
+		const timeoutMs = options.exitTimeoutMs ?? 8_000;
+		let exited = false;
+		const finish = () => {
+			if (exited) return;
+			exited = true;
+			clearTimeout(forceExit);
+			clearTimeout(drain);
+			options.exit(0);
+		};
+		const forceExit = setTimeout(finish, timeoutMs);
 		forceExit.unref();
 
 		// ws 8.x does not close clients in noServer mode: send the going-away
@@ -65,19 +74,27 @@ export function createGracefulShutdownHandler(
 			try { ws.close(1001, "Server shutting down"); } catch { /* best effort */ }
 		}
 
+		// A peer may never acknowledge 1001. ws's own close timer outlasts
+		// the desktop HTTP budget, so terminate only clients still tracked.
+		const drain = setTimeout(() => {
+			for (const ws of options.wss.clients) {
+				try { ws.terminate(); } catch { /* best effort */ }
+			}
+		}, Math.min(500, timeoutMs / 2));
+		drain.unref();
+
 		void Promise.all([
 			new Promise<void>((resolveClose) => {
 				try { options.server.close(resolveClose); } catch { resolveClose(); }
 			}),
 			new Promise<void>((resolveClose) => {
-				try { options.wss.close(resolveClose); } catch { resolveClose(); }
+				const done = () => {
+					clearTimeout(drain);
+					resolveClose();
+				};
+				try { options.wss.close(done); } catch { done(); }
 			}),
-		]).then(() => {
-			// HTTP close does not wait for upgraded sockets; let the WS close
-			// handshakes finish too before exiting, unless the deadline wins.
-			clearTimeout(forceExit);
-			options.exit(0);
-		});
+		]).then(finish);
 	};
 }
 

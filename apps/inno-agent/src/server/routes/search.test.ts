@@ -1,8 +1,11 @@
+import { getRequestListener } from "@hono/node-server";
+import { createServer, get } from "node:http";
+import { once } from "node:events";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRuntimePaths } from "../../runtime.js";
 import { closeL2Memory, getL2Memory } from "../../memory/l2/l2-memory.js";
@@ -11,7 +14,7 @@ import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
-import { handleSearchRoutes, searchWorkspaceFiles, type SearchRouteContext } from "./search.js";
+import { registerSearchRoutes, searchWorkspaceFiles, type SearchRouteContext } from "./search.js";
 
 describe("global search", () => {
 	let dir: string;
@@ -48,12 +51,11 @@ describe("global search", () => {
 	});
 
 	async function search(query: string, category = "all", offset = 0): Promise<SearchResponse> {
-		const res = { writeHead: vi.fn(), end: vi.fn() };
-		const handled = await handleSearchRoutes({} as IncomingMessage, res as unknown as ServerResponse,
-			"GET", `/api/search?query=${encodeURIComponent(query)}&category=${category}&offset=${offset}`, ctx);
-		expect(handled).toBe(true);
-		expect(res.writeHead.mock.calls[0][0]).toBe(200);
-		return JSON.parse(res.end.mock.calls[0][0]) as SearchResponse;
+		const app = routeTestApp((router) => registerSearchRoutes(router, ctx));
+		const params = new URLSearchParams({ query, category, offset: String(offset) });
+		const res = await requestJson<SearchResponse>(app, "GET", "/api/search?" + params);
+		expect(res.status).toBe(200);
+		return res.body;
 	}
 
 	it("finds actual content across all four categories, including archived conversations", async () => {
@@ -179,7 +181,50 @@ describe("global search", () => {
 
 	it("returns empty results for blank queries and ignores unrelated routes", async () => {
 		expect((await search("   ")).results).toEqual([]);
-		expect(await handleSearchRoutes({} as IncomingMessage, {} as ServerResponse, "POST", "/api/search", ctx)).toBe(false);
+		const app = routeTestApp((router) => registerSearchRoutes(router, ctx));
+		expect((await app.request("/api/search", { method: "POST" })).status).toBe(404);
+	});
+
+	it("aborts a real HTTP file search before any more workspace disk reads", async () => {
+		const workspaces = await ctx.workspaceRegistry.listWorkspacesAsync();
+		expect(workspaces.length).toBeGreaterThan(0);
+		let release!: () => void;
+		const pending = new Promise<void>((resolve) => { release = resolve; });
+		const listing = vi.spyOn(ctx.workspaceRegistry, "listWorkspacesAsync").mockImplementation(async () => {
+			await pending;
+			return workspaces;
+		});
+		const resolveDir = vi.spyOn(ctx.workspaceRegistry, "resolveWorkspaceDirAsync");
+		const aborted = vi.fn();
+		const finished = vi.fn();
+		const app = routeTestApp((router) => {
+			router.use("*", async (c, next) => {
+				c.req.raw.signal.addEventListener("abort", aborted, { once: true });
+				await next();
+				finished();
+			});
+			registerSearchRoutes(router, ctx);
+		});
+		const server = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		try {
+			const addr = server.address();
+			if (!addr || typeof addr === "string") throw new Error("no port");
+			const req = get({ host: "127.0.0.1", port: addr.port, path: "/api/search?query=test&category=file" });
+			req.on("error", () => { /* expected client reset */ });
+			await vi.waitFor(() => expect(listing).toHaveBeenCalledOnce());
+			expect(aborted).not.toHaveBeenCalled();
+			req.destroy();
+			await vi.waitFor(() => expect(aborted).toHaveBeenCalledOnce());
+			release();
+			await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce());
+			expect(resolveDir).not.toHaveBeenCalled();
+		} finally {
+			release();
+			server.closeAllConnections();
+			server.close();
+		}
 	});
 
 	it("stops walking files once maxWalkEntries or AbortSignal is triggered", async () => {

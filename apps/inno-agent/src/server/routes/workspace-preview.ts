@@ -1,6 +1,6 @@
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { basename } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { logger } from "../../logger.js";
@@ -18,40 +18,34 @@ import {
 } from "../../utils/file-helpers.js";
 import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
 import { readWorkspaceTree, workspaceRelativePath, zipDirectory } from "../../workspace/workspace-fs.js";
-import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { json } from "../http-helpers.js";
+import { honoJson, type HttpApp } from "../hono-helpers.js";
 import { servePdf } from "../pdf-response.js";
 
 export interface WorkspacePreviewRouteContext {
-	workspaceRegistry: WorkspaceRegistry;
 	dataDir: string;
 	paths: RuntimePaths;
-	workspaceIdFromQuery: (url: string) => string;
+	resolveWorkspaceRoot: (id: string) => Promise<string | null>;
+	workspaceIdFromQuery: (value: string | undefined) => string;
 	safeWorkspacePath: (workspaceId: string | null | undefined, userPath: string) => Promise<string | null>;
 	statOrNullAsync: (filePath: string) => Promise<Stats | null>;
 }
 
 /**
  * Read-only workspace browsing and document preview endpoints:
- * `/api/workspace/tree`, `/file` (GET), `/raw`, `/download-folder`,
- * `/word-preview`, `/file-excerpt`, `/office-preview`, `/pptx-preview`.
+ * `/api/workspace/tree`, `/file` (GET), `/raw` (GET|HEAD|Range),
+ * `/download-folder` (GET|HEAD), `/word-preview` (GET|HEAD),
+ * `/file-excerpt`, `/office-preview`, `/pptx-preview`.
  */
-export async function handleWorkspacePreviewRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: WorkspacePreviewRouteContext,
-): Promise<boolean> {
-	const { workspaceRegistry, dataDir, paths, workspaceIdFromQuery, safeWorkspacePath, statOrNullAsync } = ctx;
+export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePreviewRouteContext) {
+	const { dataDir, paths, resolveWorkspaceRoot, workspaceIdFromQuery, safeWorkspacePath, statOrNullAsync } = ctx;
 
-	if (method === "GET" && url.split("?")[0] === "/api/workspace/tree") {
-		const wsId = workspaceIdFromQuery(url);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+	app.get("/api/workspace/tree", async (c) => {
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		await mkdir(root, { recursive: true });
 		const rootStat = await stat(root);
-		json(res, 200, {
+		return honoJson(c, 200, {
 			root,
 			workspaceId: wsId,
 			name: basename(root),
@@ -61,24 +55,21 @@ export async function handleWorkspacePreviewRoutes(
 			updatedAt: rootStat.mtime.toISOString(),
 			children: await readWorkspaceTree(root, root),
 		});
-		return true;
-	}
+	});
 
-	if (method === "GET" && url.startsWith("/api/workspace/file?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wsId = workspaceIdFromQuery(url);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+	app.get("/api/workspace/file", async (c) => {
+		const requestedPath = c.req.query("path") ?? "";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
+			return honoJson(c, 404, { error: "Workspace file not found" });
 		}
 		const kind = workspaceFileKind(filePath);
 		const contentType = contentTypeForWorkspaceFile(filePath);
-		const forceText = params.get("forceText") === "1";
+		const forceText = c.req.query("forceText") === "1";
 		if (!forceText && (kind === "binary" || kind === "pdf" || kind === "image" || kind === "office")) {
 			const relPath = workspaceRelativePath(root, filePath);
 			const rawUrl = `/api/workspace/raw?workspaceId=${encodeURIComponent(wsId)}&path=${encodeURIComponent(relPath)}`;
@@ -92,7 +83,7 @@ export async function handleWorkspacePreviewRoutes(
 			} else if (format === "doc" || format === "docx") {
 				previewUrl = `/api/workspace/word-preview?workspaceId=${encodeURIComponent(wsId)}&path=${encodeURIComponent(relPath)}`;
 			}
-			json(res, 200, {
+			return honoJson(c, 200, {
 				path: relPath,
 				name: basename(filePath),
 				kind,
@@ -104,15 +95,13 @@ export async function handleWorkspacePreviewRoutes(
 				previewUrl,
 				pdfPreviewUrl,
 			});
-			return true;
 		}
 		if (fileStat.size > 1024 * 1024) {
-			json(res, 413, { error: "File is too large to preview as text" });
-			return true;
+			return honoJson(c, 413, { error: "File is too large to preview as text" });
 		}
 		const normalized = normalizeWorkspaceRelativePath(requestedPath);
 		const textContent = await readContainedFileAsync(root, normalized, { encoding: "utf-8" });
-		json(res, 200, {
+		return honoJson(c, 200, {
 			path: workspaceRelativePath(root, filePath),
 			name: basename(filePath),
 			kind: forceText ? "text" : kind,
@@ -121,39 +110,32 @@ export async function handleWorkspacePreviewRoutes(
 			updatedAt: fileStat.mtime.toISOString(),
 			content: textContent,
 		});
-		return true;
-	}
+	});
 
-	if ((method === "GET" || method === "HEAD") && url.startsWith("/api/workspace/raw?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wantsDownload = params.get("download") === "1";
-		const wsId = workspaceIdFromQuery(url);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
-		}
+	app.on(["GET", "HEAD"], "/api/workspace/raw", async (c) => {
+		const res = c.env?.outgoing;
+		if (!res) return honoJson(c, 500, { error: "Streaming response requires Node HTTP" });
+		const requestedPath = c.req.query("path") ?? "";
+		const wantsDownload = c.req.query("download") === "1";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace file not found" });
 		let opened: Awaited<ReturnType<typeof openContainedFileAsync>>;
 		try {
 			opened = await openContainedFileAsync(root, normalizeWorkspaceRelativePath(requestedPath), "read");
 		} catch {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
+			return honoJson(c, 404, { error: "Workspace file not found" });
 		}
 		try {
 			const fileStat = await opened.handle.stat();
-			if (!fileStat.isFile()) {
-				json(res, 404, { error: "Workspace file not found" });
-				return true;
-			}
+			if (!fileStat.isFile()) return honoJson(c, 404, { error: "Workspace file not found" });
 			const filePath = opened.resolvedPath;
 			const etag = `W/"${fileStat.size}-${Math.floor(fileStat.mtimeMs)}"`;
-			const ifNoneMatch = typeof req.headers?.["if-none-match"] === "string" ? req.headers["if-none-match"].trim() : "";
+			const ifNoneMatch = (c.req.header("if-none-match") ?? "").trim();
 			if (!wantsDownload && ifNoneMatch && ifNoneMatch === etag) {
 				res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache" });
 				res.end();
-				return true;
+				return RESPONSE_ALREADY_SENT;
 			}
 			const baseHeaders = rawFileHeaders(
 				filePath,
@@ -166,7 +148,7 @@ export async function handleWorkspacePreviewRoutes(
 				ETag: etag,
 				"Accept-Ranges": "bytes",
 			};
-			const rangeHeader = typeof req.headers?.range === "string" ? req.headers.range.trim() : "";
+			const rangeHeader = (c.req.header("range") ?? "").trim();
 			if (rangeHeader && fileStat.size > 0) {
 				const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
 				if (match) {
@@ -178,134 +160,117 @@ export async function handleWorkspacePreviewRoutes(
 						headers["Content-Length"] = end - start + 1;
 						headers["Content-Range"] = `bytes ${start}-${end}/${fileStat.size}`;
 						res.writeHead(206, headers);
-						if (method === "HEAD") {
+						if (c.req.method === "HEAD") {
 							res.end();
-							return true;
+							return RESPONSE_ALREADY_SENT;
 						}
 						await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res).catch(() => {});
-						return true;
+						return RESPONSE_ALREADY_SENT;
 					}
 				}
 			}
 			res.writeHead(200, headers);
-			if (method === "HEAD") {
+			if (c.req.method === "HEAD") {
 				res.end();
-				return true;
+				return RESPONSE_ALREADY_SENT;
 			}
 			await pipeline(opened.handle.createReadStream({ start: 0, autoClose: false }), res).catch(() => {});
-			return true;
+			return RESPONSE_ALREADY_SENT;
 		} finally {
 			await opened.handle.close().catch(() => {});
 		}
-	}
+	});
 
-	// Download a directory as a zip archive.
-	if ((method === "GET" || method === "HEAD") && url.startsWith("/api/workspace/download-folder?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wsId = workspaceIdFromQuery(url);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		// Empty path → zip the whole workspace root.
+	// Download a directory as a zip archive. Empty path zips the whole workspace root.
+	app.on(["GET", "HEAD"], "/api/workspace/download-folder", async (c) => {
+		const requestedPath = c.req.query("path") ?? "";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		const dirPath = requestedPath ? await safeWorkspacePath(wsId, requestedPath) : root;
 		const dirStat = dirPath ? await statOrNullAsync(dirPath) : null;
 		if (!dirPath || !dirStat || !dirStat.isDirectory()) {
-			json(res, 404, { error: "Workspace folder not found" });
-			return true;
+			return honoJson(c, 404, { error: "Workspace folder not found" });
 		}
 		const archiveName = `${basename(dirPath) || basename(root) || "workspace"}.zip`;
-		if (method === "HEAD") {
-			res.writeHead(200, {
+		if (c.req.method === "HEAD") {
+			return c.body(null, 200, {
 				"Content-Type": "application/zip",
 				"Content-Disposition": contentDispositionAttachment(archiveName),
 				"Cache-Control": "no-store",
 			});
-			res.end();
-			return true;
 		}
 		try {
 			const zipData = await zipDirectory(dirPath);
-			res.writeHead(200, {
+			return c.body(new Uint8Array(zipData), 200, {
 				"Content-Type": "application/zip",
-				"Content-Length": zipData.length,
+				"Content-Length": String(zipData.length),
 				"Content-Disposition": contentDispositionAttachment(archiveName),
 				"Cache-Control": "no-store",
 			});
-			res.end(zipData);
 		} catch (err) {
 			logger.error({ err }, "failed to create zip archive");
-			json(res, 500, { error: err instanceof Error ? err.message : "Failed to create zip archive" });
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to create zip archive" });
 		}
-		return true;
-	}
+	});
 
-	if ((method === "GET" || method === "HEAD") && url.startsWith("/api/workspace/word-preview?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const root = workspaceRegistry.resolveWorkspaceDir(workspaceIdFromQuery(url));
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+	app.on(["GET", "HEAD"], "/api/workspace/word-preview", async (c) => {
+		const params = new URL(c.req.url).searchParams;
+		const root = await resolveWorkspaceRoot(workspaceIdFromQuery(params.get("workspaceId") ?? undefined));
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		try {
 			const pdf = await getWordPdfPreview(dataDir, root, params.get("path") ?? "");
-			if (!res.destroyed) {
-				if (params.get("metadata") === "1") {
-					params.delete("metadata");
-					params.set("v", pdf.etag.replaceAll('"', ""));
-					json(res, 200, { url: `/api/workspace/word-preview?${params}`, size: pdf.size });
-				} else await servePdf(req, res, pdf, method === "HEAD");
+			if (c.env?.outgoing.destroyed) return RESPONSE_ALREADY_SENT;
+			if (params.get("metadata") === "1") {
+				params.delete("metadata");
+				params.set("v", pdf.etag.replaceAll('"', ""));
+				return honoJson(c, 200, { url: `/api/workspace/word-preview?${params}`, size: pdf.size });
 			}
+			const incoming = c.env?.incoming;
+			const outgoing = c.env?.outgoing;
+			if (!incoming || !outgoing) return honoJson(c, 500, { error: "Streaming response requires Node HTTP" });
+			await servePdf(incoming, outgoing, pdf, c.req.method === "HEAD");
+			return RESPONSE_ALREADY_SENT;
 		} catch (error) {
-			if (!res.destroyed && !res.headersSent) {
-				const failure = error instanceof WordPreviewError ? error : new WordPreviewError("WORD_PREVIEW_FAILED", 422, "Unable to preview this Word document.");
-				json(res, failure.status, { error: failure.message, code: failure.code });
-			}
+			if (c.env?.outgoing.destroyed || c.env?.outgoing.headersSent) return RESPONSE_ALREADY_SENT;
+			const failure = error instanceof WordPreviewError ? error : new WordPreviewError("WORD_PREVIEW_FAILED", 422, "Unable to preview this Word document.");
+			return honoJson(c, failure.status, { error: failure.message, code: failure.code });
 		}
-		return true;
-	}
+	});
 
 	// Lightweight opening excerpt for start-page inspector (text/code + docx/pptx/xlsx;
 	// pure Node async partial reads, no LibreOffice or whole-file loads).
-	if (method === "GET" && url.startsWith("/api/workspace/file-excerpt?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wsId = workspaceIdFromQuery(url);
+	app.get("/api/workspace/file-excerpt", async (c) => {
+		const requestedPath = c.req.query("path") ?? "";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
 		const filePath = await safeWorkspacePath(wsId, requestedPath);
-		if (!filePath) {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
-		}
+		if (!filePath) return honoJson(c, 404, { error: "Workspace file not found" });
 		try {
 			const info = await stat(filePath);
-			if (!info.isFile()) {
-				json(res, 404, { error: "Workspace file not found" });
-				return true;
-			}
-			const excerpt = await getFileExcerptAsync(filePath);
-			json(res, 200, excerpt);
+			if (!info.isFile()) return honoJson(c, 404, { error: "Workspace file not found" });
+			return honoJson(c, 200, await getFileExcerptAsync(filePath));
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-				json(res, 404, { error: "Workspace file not found" });
-			} else {
-				logger.warn({ err }, "failed to extract file excerpt");
-				json(res, 200, { supported: false, excerpt: "" });
+				return honoJson(c, 404, { error: "Workspace file not found" });
 			}
+			logger.warn({ err }, "failed to extract file excerpt");
+			return honoJson(c, 200, { supported: false, excerpt: "" });
 		}
-		return true;
-	}
+	});
 
 	// Extract text from office documents (docx/xlsx/pptx) for in-browser preview.
-	if (method === "GET" && url.startsWith("/api/workspace/office-preview?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wsId = workspaceIdFromQuery(url);
+	app.get("/api/workspace/office-preview", async (c) => {
+		const requestedPath = c.req.query("path") ?? "";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
 		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
+			return honoJson(c, 404, { error: "Workspace file not found" });
 		}
 		try {
 			const { parseDocument } = await import("../../utils/document-parser.js");
 			const parsed = await parseDocument(filePath);
-			json(res, 200, {
+			return honoJson(c, 200, {
 				name: basename(filePath),
 				pageCount: parsed.pageCount,
 				text: parsed.text,
@@ -313,29 +278,25 @@ export async function handleWorkspacePreviewRoutes(
 			});
 		} catch (err) {
 			logger.warn({ err }, "failed to parse office document");
-			json(res, 422, { error: err instanceof Error ? err.message : "Failed to parse document" });
+			return honoJson(c, 422, { error: err instanceof Error ? err.message : "Failed to parse document" });
 		}
-		return true;
-	}
+	});
 
 	// Render a .pptx as per-slide SVG via the vendored Python converter.
-	if (method === "GET" && url.startsWith("/api/workspace/pptx-preview?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const requestedPath = params.get("path") ?? "";
-		const wsId = workspaceIdFromQuery(url);
+	app.get("/api/workspace/pptx-preview", async (c) => {
+		const requestedPath = c.req.query("path") ?? "";
+		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
 		const filePath = await safeWorkspacePath(wsId, requestedPath);
 		const fileStat = filePath ? await statOrNullAsync(filePath) : null;
 		if (!filePath || !fileStat || !fileStat.isFile()) {
-			json(res, 404, { error: "Workspace file not found" });
-			return true;
+			return honoJson(c, 404, { error: "Workspace file not found" });
 		}
 		if (fileStat.size > MAX_PPTX_BYTES) {
-			json(res, 413, { error: "Presentation is too large to preview" });
-			return true;
+			return honoJson(c, 413, { error: "Presentation is too large to preview" });
 		}
 		try {
 			const result = await convertPptxToSvg(paths.codeDir, filePath);
-			json(res, 200, {
+			return honoJson(c, 200, {
 				name: basename(filePath),
 				slideCount: result.slides.length,
 				slides: result.slides,
@@ -343,13 +304,10 @@ export async function handleWorkspacePreviewRoutes(
 			});
 		} catch (err) {
 			logger.warn({ err }, "failed to convert pptx to svg");
-			json(res, 422, {
+			return honoJson(c, 422, {
 				error: err instanceof Error ? err.message : "Failed to render presentation",
 				code: "PPTX_CONVERT_FAILED",
 			});
 		}
-		return true;
-	}
-
-	return false;
+	});
 }

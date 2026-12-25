@@ -1,10 +1,12 @@
+import { getRequestListener } from "@hono/node-server";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	applyWorkspaceCwd: vi.fn(),
@@ -13,36 +15,22 @@ vi.mock("../../agent/pi-runner.js", () => ({
 	getLoadedSkills: vi.fn(),
 }));
 
-interface MockResponse {
-	status: number;
-	headers: Record<string, string | string[] | number>;
-	body: Buffer | string | undefined;
-	writeHead(status: number, headers?: Record<string, string | string[] | number>): void;
-	end(chunk?: Buffer | string): void;
-}
-
-function createMockRes(): MockResponse {
+async function listen(context: WorkspacesRouteContext) {
+	const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+	const listener = getRequestListener(app.fetch, { overrideGlobalObjects: false });
+	const server = createServer(listener);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const addr = server.address();
+	if (!addr || typeof addr === "string") throw new Error("no port");
 	return {
-		status: 0,
-		headers: {},
-		body: undefined,
-		writeHead(status: number, headers?: Record<string, string | string[] | number>) {
-			this.status = status;
-			if (headers) {
-				for (const [k, v] of Object.entries(headers)) {
-					this.headers[k.toLowerCase()] = v;
-				}
-			}
-		},
-		end(chunk?: Buffer | string) {
-			this.body = chunk;
+		baseUrl: `http://127.0.0.1:${addr.port}`,
+		close: async () => {
+			server.closeAllConnections();
+			server.close();
+			await once(server, "close");
 		},
 	};
-}
-
-function createJsonReq(payload: unknown): IncomingMessage {
-	const raw = Buffer.from(JSON.stringify(payload), "utf-8");
-	return Object.assign(Readable.from([raw]), { headers: {} }) as unknown as IncomingMessage;
 }
 
 describe("workspaces security routes", () => {
@@ -60,6 +48,7 @@ describe("workspaces security routes", () => {
 
 		context = {
 			workspaceRegistry: {
+				resolveWorkspaceDirByIdAsync: async (id: string) => (id === "owner" ? wsDir : null),
 				resolveWorkspaceDir: (id: string) => (id === "owner" ? wsDir : null),
 				resolveWorkspaceDirAsync: async (ws: { id: string }) => (ws.id === "owner" ? wsDir : null),
 			},
@@ -72,80 +61,47 @@ describe("workspaces security routes", () => {
 	});
 
 	it("serves /api/workspace/raw with sandbox CSP, nosniff, and attachment disposition for HTML", async () => {
-		const htmlRes = createMockRes();
-		await handleWorkspacesRoutes(
-			{} as IncomingMessage,
-			htmlRes as unknown as ServerResponse,
-			"GET",
-			"/api/workspace/raw?workspaceId=owner&path=page.html",
-			context,
-		);
-		expect(htmlRes.status).toBe(200);
-		expect(htmlRes.headers["content-security-policy"]).toBe("sandbox");
-		expect(htmlRes.headers["x-content-type-options"]).toBe("nosniff");
-		expect(String(htmlRes.headers["content-disposition"])).toMatch(/^attachment;/);
+		const srv = await listen(context);
+		try {
+			const htmlRes = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=page.html`);
+			expect(htmlRes.status).toBe(200);
+			expect(htmlRes.headers.get("content-security-policy")).toBe("sandbox");
+			expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
+			expect(htmlRes.headers.get("content-disposition")).toMatch(/^attachment;/);
+			await htmlRes.text();
 
-		const headRes = createMockRes();
-		await handleWorkspacesRoutes(
-			{} as IncomingMessage,
-			headRes as unknown as ServerResponse,
-			"HEAD",
-			"/api/workspace/raw?workspaceId=owner&path=page.html",
-			context,
-		);
-		expect(headRes.status).toBe(200);
-		expect(headRes.headers["content-security-policy"]).toBe("sandbox");
-		expect(headRes.body).toBeUndefined();
+			const headRes = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=page.html`, { method: "HEAD" });
+			expect(headRes.status).toBe(200);
+			expect(headRes.headers.get("content-security-policy")).toBe("sandbox");
+			expect(await headRes.text()).toBe("");
 
-		const svgRes = createMockRes();
-		await handleWorkspacesRoutes(
-			{} as IncomingMessage,
-			svgRes as unknown as ServerResponse,
-			"GET",
-			"/api/workspace/raw?workspaceId=owner&path=diagram.svg",
-			context,
-		);
-		expect(svgRes.status).toBe(200);
-		expect(svgRes.headers["content-security-policy"]).toBe("sandbox");
-		expect(svgRes.headers["x-content-type-options"]).toBe("nosniff");
-		expect(svgRes.headers["content-disposition"]).toBeUndefined();
+			const svgRes = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=diagram.svg`);
+			expect(svgRes.status).toBe(200);
+			expect(svgRes.headers.get("content-security-policy")).toBe("sandbox");
+			expect(svgRes.headers.get("x-content-type-options")).toBe("nosniff");
+			expect(svgRes.headers.get("content-disposition")).toBeNull();
+			await svgRes.text();
 
-		const svgDlRes = createMockRes();
-		await handleWorkspacesRoutes(
-			{} as IncomingMessage,
-			svgDlRes as unknown as ServerResponse,
-			"GET",
-			"/api/workspace/raw?workspaceId=owner&path=diagram.svg&download=1",
-			context,
-		);
-		expect(svgDlRes.status).toBe(200);
-		expect(String(svgDlRes.headers["content-disposition"])).toMatch(/^attachment;/);
+			const svgDlRes = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=diagram.svg&download=1`);
+			expect(svgDlRes.status).toBe(200);
+			expect(svgDlRes.headers.get("content-disposition")).toMatch(/^attachment;/);
+			await svgDlRes.text();
+		} finally {
+			await srv.close();
+		}
 	});
 
 	it("refuses to delete or move the workspace root directory", async () => {
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
 		for (const badPath of ["", ".", "./", "sub/../"]) {
-			const res = createMockRes();
-			await handleWorkspacesRoutes(
-				createJsonReq({ workspaceId: "owner", path: badPath }),
-				res as unknown as ServerResponse,
-				"POST",
-				"/api/workspace/delete",
-				context,
-			);
+			const res = await requestJson(app, "POST", "/api/workspace/delete", { workspaceId: "owner", path: badPath });
 			expect(res.status).toBe(400);
 			expect(existsSync(wsDir)).toBe(true);
 			expect(existsSync(join(wsDir, "sub", "keep.txt"))).toBe(true);
 		}
 
 		for (const badSource of [".", "./", "sub/../"]) {
-			const res = createMockRes();
-			await handleWorkspacesRoutes(
-				createJsonReq({ workspaceId: "owner", sourcePath: badSource, targetDir: "sub" }),
-				res as unknown as ServerResponse,
-				"POST",
-				"/api/workspace/move",
-				context,
-			);
+			const res = await requestJson(app, "POST", "/api/workspace/move", { workspaceId: "owner", sourcePath: badSource, targetDir: "sub" });
 			expect(res.status).toBe(400);
 			expect(existsSync(wsDir)).toBe(true);
 		}

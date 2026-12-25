@@ -1,9 +1,7 @@
-import { EventEmitter } from "node:events";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { Readable } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 import { createEmptySessionFile, runPromptStreamingInSession } from "../../agent/pi-runner.js";
@@ -12,26 +10,14 @@ import { readText } from "../../storage/file-store.js";
 import { TEMP_WORKSPACE_ID } from "../../workspace/workspace-registry.js";
 import { mergeCancelledSessionQuestions, type SessionChannelMetadata, type SessionQuestionMetadata } from "../../shared/session-model.js";
 import { parseSessionContent } from "../../shared/session-parser.js";
-import { handleChatRoutes, type ChatRouteContext } from "./chat.js";
-import { handleSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
+import { registerChatRoutes, type ChatRouteContext } from "./chat.js";
+import { registerChatStreamRoutes } from "./chat-stream.js";
+import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 
 vi.mock("../../agent/pi-runner.js", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../agent/pi-runner.js")>(),
 	runPromptStreamingInSession: vi.fn(),
 }));
-
-class TestResponse extends EventEmitter {
-	statusCode = 0;
-	body = "";
-	writeHead(statusCode: number) { this.statusCode = statusCode; }
-	write(chunk: string) { this.body += chunk; }
-	end(chunk = "") { this.write(chunk); }
-}
-
-function request(body?: unknown): IncomingMessage {
-	const stream = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
-	return Object.assign(stream, { headers: {} }) as unknown as IncomingMessage;
-}
 
 it("archives a cold question once and attaches it only to its original history entry", async () => {
 	const pending = {
@@ -45,16 +31,16 @@ it("archives a cold question once and attaches it only to its original history e
 			metadata = update(metadata);
 		},
 	} as ChatRouteContext;
+	const app = routeTestApp((router) => registerChatRoutes(router, ctx));
 	const cancel = {
 		sessionId: pending.sessionId, turnId: pending.turnId, questionId: pending.questionId,
 		result: { answers: [], cancelled: true }, anchorEntryId: "old-reply",
 	};
 	const cancelled = { ...pending, anchorEntryId: "old-reply" };
 	for (let attempt = 0; attempt < 2; attempt++) {
-		const response = new TestResponse();
-		await handleChatRoutes(request(cancel), response as unknown as ServerResponse, "POST", "/api/chat/question-response", ctx);
-		expect(response.statusCode).toBe(200);
-		expect(JSON.parse(response.body)).toMatchObject({ accepted: true, expired: true, cancelledQuestion: cancelled });
+		const response = await requestJson(app, "POST", "/api/chat/question-response", cancel);
+		expect(response.status).toBe(200);
+		expect(response.body).toMatchObject({ accepted: true, expired: true, cancelledQuestion: cancelled });
 	}
 	expect(metadata[pending.sessionId]).toEqual({ cancelled: [cancelled] });
 	const original = { role: "assistant" as const, content: "", timestamp: 1, entryId: "old-reply" };
@@ -86,11 +72,16 @@ it("keeps separate queued sessions in the listing while an older session waits f
 	const channelMetadata: SessionChannelMetadata = {
 		[parkedSessionId]: { channels: ["web"], origin: "web", updatedAt: parked.createdAt },
 	};
-	const submissions: Promise<boolean>[] = [];
 	const queuedSessionIds: string[] = [];
 	const releaseQueueFromQuestionBlockedTurn = vi.fn();
 	const ctx = {
-		workspaceRegistry: { getSessionWorkspaceId: () => TEMP_WORKSPACE_ID, isSessionBound: () => false, resolveWorkspaceDir: () => dir },
+		workspaceRegistry: {
+			getSessionWorkspaceId: () => TEMP_WORKSPACE_ID,
+			getSessionWorkspaceIdAsync: async () => TEMP_WORKSPACE_ID,
+			isSessionBound: () => false,
+			resolveWorkspaceDir: () => dir,
+			resolveWorkspaceDirByIdAsync: async () => dir,
+		},
 		dataDir: dir,
 		sessionFileFromId: (_dir: string, id: string) => join(sessionDir, id),
 		parseSessionFile: (file: string) => parseSessionContent(file, readText(file), new Date().toISOString(), (messages) => messages),
@@ -101,47 +92,51 @@ it("keeps separate queued sessions in the listing while an older session waits f
 		getQueueBlocker: () => ({ sessionId: parked.sessionId, turnId: parked.turnId, questionPending: true }),
 		releaseQueueFromQuestionBlockedTurn,
 	} as unknown as ChatRouteContext & SessionsRouteContext;
+	const streamApp = routeTestApp((router) => registerChatStreamRoutes(router, ctx));
 	try {
 		for (const prompt of ["请你", "另一个会话"]) {
 			const sessionId = await createEmptySessionFile({ cwd: dir, sessionDir });
 			queuedSessionIds.push(sessionId);
 			channelMetadata[sessionId] = { channels: ["web"], origin: "web", updatedAt: new Date().toISOString() };
-			const response = new TestResponse();
-			submissions.push(handleChatRoutes(
-				request({ sessionId, prompt, clientRequestId: sessionId }),
-				response as unknown as ServerResponse,
-				"POST",
-				"/api/chat/stream",
-				ctx,
-			));
-			await vi.waitFor(() => expect(response.statusCode).not.toBe(0));
-			expect(response.statusCode).toBe(200);
-			expect(response.body).toContain('"status":"queued"');
-			response.emit("close");
+			const response = await streamApp.request("/api/chat/stream", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sessionId, prompt, clientRequestId: sessionId }),
+			});
+			expect(response.status).toBe(200);
+			const reader = response.body!.getReader();
+			const first = new TextDecoder().decode((await reader.read()).value);
+			expect(first).toContain('"status":"queued"');
+			await reader.cancel();
 		}
 
 		expect(releaseQueueFromQuestionBlockedTurn).not.toHaveBeenCalled();
 		expect(streamRegistry.getActiveForSession(parked.sessionId)?.status).toBe("running");
-		expect(runner.mock.calls.map(([file, prompt]) => [basename(file), prompt])).toEqual([
+		await vi.waitFor(() => expect(runner.mock.calls.map(([file, prompt]) => [basename(file), prompt])).toEqual([
 			[queuedSessionIds[0], "请你"],
 			[queuedSessionIds[1], "另一个会话"],
-		]);
-		const queue = new TestResponse();
-		await handleChatRoutes(request(), queue as unknown as ServerResponse, "GET", "/api/chat/queue", ctx);
-		expect(JSON.parse(queue.body).active).toEqual([
-			expect.objectContaining({ sessionId: parkedSessionId, status: "running", questionPending: true }),
-			...queuedSessionIds.map((sessionId) => expect.objectContaining({ sessionId, status: "queued" })),
-		]);
-		const listing = new TestResponse();
-		await handleSessionsRoutes(request(), listing as unknown as ServerResponse, "GET", "/api/sessions", ctx);
-		expect(JSON.parse(listing.body)).toEqual(expect.arrayContaining([
+		]));
+		const app = routeTestApp((router) => {
+			registerChatRoutes(router, ctx);
+			registerSessionsRoutes(router, ctx);
+		});
+		const queueRes = await app.request("/api/chat/queue");
+		expect(await queueRes.json()).toMatchObject({
+			active: [
+				expect.objectContaining({ sessionId: parkedSessionId, status: "running", questionPending: true }),
+				...queuedSessionIds.map((sessionId) => expect.objectContaining({ sessionId, status: "queued" })),
+			],
+		});
+		const listing = await requestJson(app, "GET", "/api/sessions");
+		expect(listing.status).toBe(200);
+		expect(listing.body).toEqual(expect.arrayContaining([
 			expect.objectContaining({ id: parkedSessionId }),
 			expect.objectContaining({ id: queuedSessionIds[0], name: "请你", preview: "请你" }),
 			expect.objectContaining({ id: queuedSessionIds[1], name: "另一个会话", preview: "另一个会话" }),
 		]));
 	} finally {
 		releaseQueuedRequests("");
-		await Promise.all(submissions);
+		await Promise.resolve();
 		const turns = queuedSessionIds.map((id) => streamRegistry.getActiveForSession(id)).filter((state): state is SessionStreamState => Boolean(state));
 		for (const state of [parked, ...turns]) {
 			streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: "Test cleanup" }, { persisted: false });
@@ -171,9 +166,9 @@ it("reports turns within worker-pool concurrency cap as running while booting, a
 				baselineSessionRevision: "initial",
 			}));
 		}
-		const response = new TestResponse();
-		await handleChatRoutes(request(), response as unknown as ServerResponse, "GET", "/api/chat/queue", {} as ChatRouteContext);
-		const payload = JSON.parse(response.body) as { active: Array<{ sessionId: string; status: string }>; maxConcurrentSessions: number };
+		const app = routeTestApp((router) => registerChatRoutes(router, {} as ChatRouteContext));
+		const response = await app.request("/api/chat/queue");
+		const payload = await response.json() as { active: Array<{ sessionId: string; status: string }>; maxConcurrentSessions: number };
 		expect(payload.maxConcurrentSessions).toBe(3);
 		expect(payload.active.map((item) => [item.sessionId, item.status])).toEqual([
 			["boot-session-0.jsonl", "running"],

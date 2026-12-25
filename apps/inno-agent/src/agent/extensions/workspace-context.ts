@@ -525,9 +525,9 @@ export function registerWorkspaceContextHook(
 		} else if (deps?.runRecordStore && deps.getCurrentSessionId) {
 			try {
 				const sid = deps.getCurrentSessionId();
-				const last = deps.runRecordStore.getLatestForSession(sid);
+				const last = await deps.runRecordStore.getLatestForSession(sid);
 				if (last) {
-					const tail = deps.runRecordStore.getOutputTail(last, 80);
+					const tail = await deps.runRecordStore.getOutputTail(last, 80);
 					sections.push(
 						[
 							"[最近一次代码运行]",

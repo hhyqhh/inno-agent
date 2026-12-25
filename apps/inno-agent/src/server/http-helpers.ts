@@ -59,13 +59,6 @@ export interface StreamedTempFile {
 	cleanup: () => Promise<void>;
 }
 
-/** True when the client is sending a raw binary body instead of Base64 JSON. */
-export function isBinaryUploadRequest(req: HttpReq): boolean {
-	const contentType = req.headers["content-type"];
-	if (typeof contentType !== "string") return false;
-	return contentType.split(";")[0].trim().toLowerCase() === "application/octet-stream";
-}
-
 /**
  * Stream a raw HTTP request body directly to a temporary file on disk without
  * buffering the payload in V8/Node memory. Enforces `maxBytes` (rejecting with
@@ -152,7 +145,10 @@ export async function streamBodyToTempFile(
 	}
 }
 
-export function readBody(req: HttpReq, options?: { maxBytes?: number }): Promise<unknown> {
+// Fetch-only app.request() tests feed a Readable through the same bounded parser.
+type BodyStream = Pick<HttpReq, "headers" | "on" | "removeListener" | "pause">;
+
+export function readBody(req: BodyStream, options?: { maxBytes?: number }): Promise<unknown> {
 	const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
 	return new Promise((resolve, reject) => {
 		let settled = false;
@@ -232,7 +228,7 @@ export function readBody(req: HttpReq, options?: { maxBytes?: number }): Promise
  * Throws `HttpError(400)` with a readable field pointer when validation fails.
  */
 export async function readValidatedBody<T extends TSchema>(
-	req: HttpReq,
+	req: BodyStream,
 	schema: T,
 	options?: { maxBytes?: number },
 ): Promise<Static<T>> {
@@ -247,29 +243,7 @@ export async function readValidatedBody<T extends TSchema>(
 	return raw as Static<T>;
 }
 
-/**
- * Route-friendly wrapper around `readValidatedBody`: validates against `schema`
- * and writes a 400 JSON error directly (returning `null`) on schema/JSON errors,
- * while rethrowing 413 or transport errors to the server catch-all.
- */
-export async function parseValidatedBody<T extends TSchema>(
-	req: HttpReq,
-	res: ServerResponse,
-	schema: T,
-	options?: { maxBytes?: number },
-): Promise<Static<T> | null> {
-	try {
-		return await readValidatedBody(req, schema, options);
-	} catch (err) {
-		if (err instanceof HttpError && err.statusCode === 400) {
-			json(res, 400, { error: err.message });
-			return null;
-		}
-		throw err;
-	}
-}
-
-export function json(res: ServerResponse, status: number, data: unknown): void {
+function json(res: ServerResponse, status: number, data: unknown): void {
 	const body = data !== null ? JSON.stringify(data) : "";
 	res.writeHead(status, {
 		"Content-Type": "application/json; charset=utf-8",
@@ -297,35 +271,4 @@ export function rejectBinaryUpload(
 		res.setHeader?.("Connection", "close");
 	}
 	json(res, status, data);
-}
-
-/**
- * Simple route matching with :param support.
- * Returns params object or null if no match.
- */
-export function matchRoute(
-	method: string,
-	reqMethod: string,
-	reqUrl: string,
-	pattern: string,
-): Record<string, string> | null {
-	if (reqMethod !== method) return null;
-	const url = reqUrl.split("?")[0];
-	const patternParts = pattern.split("/");
-	const urlParts = url.split("/");
-	if (patternParts.length !== urlParts.length) return null;
-
-	const params: Record<string, string> = {};
-	for (let i = 0; i < patternParts.length; i++) {
-		if (patternParts[i].startsWith(":")) {
-			try {
-				params[patternParts[i].slice(1)] = decodeURIComponent(urlParts[i]);
-			} catch {
-				throw new HttpError(400, "Malformed URL encoding");
-			}
-		} else if (patternParts[i] !== urlParts[i]) {
-			return null;
-		}
-	}
-	return params;
 }

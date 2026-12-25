@@ -31,6 +31,7 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			skillsDir: join(root, "skills"),
 			workspaceDir: join(root, "workspace"),
 		});
+		paths.webDistDir = join(root, "web");
 		await mkdir(paths.configDir, { recursive: true });
 		await writeFile(paths.configPath, JSON.stringify({ providers: {} }), "utf-8");
 		const app = createServerApp({
@@ -46,6 +47,56 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 		const bound = await app.listen();
 		return { app, paths, baseUrl: `http://127.0.0.1:${bound.port}` };
 	}
+
+	it("keeps fetch constructors, request ids, static HEAD and legacy responses intact", async () => {
+		const constructors = [globalThis.Request, globalThis.Response];
+		const { baseUrl, app, paths } = await startTestApp();
+		await mkdir(join(paths.webDistDir, "pptist"), { recursive: true });
+		await writeFile(join(paths.webDistDir, "index.html"), "shell");
+		await writeFile(join(paths.webDistDir, "pptist", "index.html"), "slides");
+		const head = await fetch(baseUrl + "/pptist/index.html", { method: "HEAD" });
+		expect(head.status).toBe(200);
+		expect(head.headers.get("content-length")).toBe("6");
+		expect(await head.text()).toBe("");
+		const cached = await fetch(baseUrl + "/pptist/index.html", { headers: { "if-none-match": head.headers.get("etag")! } });
+		expect(cached.status).toBe(304);
+		expect(cached.headers.get("content-security-policy")).toContain("frame-ancestors");
+		expect(await (await fetch(baseUrl + "/client-route")).text()).toBe("shell");
+		expect(globalThis.Request).toBe(constructors[0]);
+		expect(globalThis.Response).toBe(constructors[1]);
+		expect(app.server.headersTimeout).toBe(30_000);
+		expect(app.server.keepAliveTimeout).toBe(65_000);
+		for (const path of ["/Z:/foo", "/Z%3A/foo", "/assets/missing"]) {
+			expect((await fetch(baseUrl + path)).status).toBe(404);
+		}
+		expect((await fetch(baseUrl + "//api/commands")).status).toBe(400);
+		expect(app.getReadiness().bootstrapped).toBe(false);
+		for (const path of ["/health", "/api/jobs", "/api/checkins", "/api/checkins/today", "/api/search?query=test&category=file"]) {
+			const res = await fetch(baseUrl + path);
+			expect(res.status).toBe(200);
+			expect(res.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+			await res.json();
+		}
+	});
+
+	it("keeps diagnostics bundles pre-bootstrap and propagates oversized POSTs", async () => {
+		const { app, baseUrl } = await startTestApp({ apiToken: "diagnostic" });
+		const url = baseUrl + "/api/diagnostics/bundle?token=diagnostic";
+		const res = await fetch(url, { method: "POST", body: JSON.stringify({ clientLogs: [] }) });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-disposition")).toContain("attachment");
+		expect(await res.json()).toMatchObject({ schemaVersion: 1 });
+		const { request } = await import("node:http");
+		const tooLarge = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+			const req = request(url, { method: "POST", headers: { "Content-Length": 33 * 1024 * 1024 } }, resolve);
+			req.on("error", reject);
+			req.flushHeaders();
+		});
+		tooLarge.resume();
+		expect(tooLarge.statusCode).toBe(413);
+		expect(tooLarge.headers.connection).toBe("close");
+		expect(app.getReadiness().bootstrapped).toBe(false);
+	});
 
 	it("exposes /healthz, /readyz (non-blocking), and /api/diagnostics with token auth", async () => {
 		const { app, baseUrl } = await startTestApp({ apiToken: "secret-phase4a-token" });
@@ -108,6 +159,61 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 		});
 	});
 
+	it("routes encoded session IDs and run queries through Hono without starting the agent", async () => {
+		const { baseUrl } = await startTestApp();
+		const session = baseUrl + "/api/sessions/r%252F1.jsonl";
+		for (const [action, archived] of [["archive", true], ["unarchive", false]]) {
+			const result = await fetch(session + "/" + action, { method: "POST" });
+			expect(result.status).toBe(200);
+			expect(await result.json()).toEqual({ id: "r%2F1.jsonl", archived });
+		}
+		const binding = await fetch(session + "/workspace?source=test");
+		expect(await binding.json()).toMatchObject({ sessionId: "r%2F1.jsonl" });
+		expect((await fetch(baseUrl + "/api/sessions/bad%/workspace")).status).toBe(400);
+		expect((await fetch(baseUrl + "/api/runs")).status).toBe(400);
+		expect(await (await fetch(baseUrl + "/api/runs?sessionId=empty.jsonl")).json()).toEqual([]);
+		expect(await (await fetch(baseUrl + "/readyz")).json()).toMatchObject({ agentReady: false });
+	});
+
+	it("serves the mounted SSE routes over real HTTP", async () => {
+		const { baseUrl } = await startTestApp();
+		expect((await fetch(baseUrl + "/api/chat/events/missing.jsonl?turnId=t1&after=0")).status).toBe(404);
+		expect((await fetch(baseUrl + "/api/btw/ask/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: "missing", question: "  " }),
+		})).status).toBe(400);
+		expect((await fetch(baseUrl + "/api/jobs/missing/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: "missing" }),
+		})).status).toBe(404);
+		const installRes = await fetch(baseUrl + "/api/plugins/office-engine/install/stream");
+		expect(installRes.status).toBe(200);
+		expect(installRes.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+		expect(installRes.headers.get("cache-control")).toBe("no-cache, no-transform");
+		expect(installRes.headers.get("x-accel-buffering")).toBeNull();
+		const reader = installRes.body!.getReader();
+		const first = new TextDecoder().decode((await reader.read()).value);
+		expect(first).toContain("event: progress\ndata: ");
+		await reader.cancel();
+
+		// Verify Phase 5 Hono domains including 204 No Content responses over real HTTP.
+		for (const path of ["/api/skills", "/api/plugins", "/api/wiki/pages", "/api/chat/queue"]) {
+			expect((await fetch(baseUrl + path)).status, path).toBe(200);
+		}
+		const createdJobRes = await fetch(baseUrl + "/api/jobs", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ name: "Smoke Job", cron: "0 9 * * *", prompt: "ping", enabled: false }),
+		});
+		expect(createdJobRes.status).toBe(201);
+		const createdJob = await createdJobRes.json() as { id: string };
+		const deletedJobRes = await fetch(`${baseUrl}/api/jobs/${encodeURIComponent(createdJob.id)}`, { method: "DELETE" });
+		expect(deletedJobRes.status).toBe(204);
+		expect(await deletedJobRes.text()).toBe("");
+	});
+
 	it("handles end-to-end workspace creation, binary streaming upload, and TypeBox validation over real HTTP", async () => {
 		const { paths, baseUrl } = await startTestApp();
 
@@ -146,6 +252,44 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 
 		const onDisk = await readFile(join(paths.workspaceDir, ws.relPath, "notes/hello.bin"));
 		expect(onDisk.equals(payload)).toBe(true);
+
+		// Use Hono mutations on files produced by the legacy streaming handler.
+		for (const [action, body] of [
+			["create", { path: "dest", type: "directory" }],
+			["rename", { oldPath: "notes/hello.bin", newPath: "notes/renamed.bin" }],
+			["move", { sourcePath: "notes/renamed.bin", targetDir: "dest" }],
+			["delete", { path: "dest/renamed.bin" }],
+		] as const) {
+			const response = await fetch(baseUrl + "/api/workspace/" + action, {
+				method: "POST", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ workspaceId: ws.id, ...body }),
+			});
+			expect(response.ok, action).toBe(true);
+			if (action === "move") expect(await readFile(join(paths.workspaceDir, ws.relPath, "dest/renamed.bin"))).toEqual(payload);
+		}
+		expect((await fetch(baseUrl + "/api/commands", { method: "HEAD" })).status).toBe(404);
+		await expect(readFile(join(paths.workspaceDir, ws.relPath, "dest/renamed.bin"))).rejects.toMatchObject({ code: "ENOENT" });
+
+		// Verify preview, HEAD, ETag/304, Range/206, and empty-path download-folder over real HTTP.
+		await writeFile(join(paths.workspaceDir, ws.relPath, "sample.txt"), "0123456789");
+		const rawHead = await fetch(`${baseUrl}/api/workspace/raw?workspaceId=${encodeURIComponent(ws.id)}&path=sample.txt`, { method: "HEAD" });
+		expect(rawHead.status).toBe(200);
+		expect(rawHead.headers.get("accept-ranges")).toBe("bytes");
+		expect(await rawHead.text()).toBe("");
+		const etag = rawHead.headers.get("etag")!;
+		const raw304 = await fetch(`${baseUrl}/api/workspace/raw?workspaceId=${encodeURIComponent(ws.id)}&path=sample.txt`, { headers: { "if-none-match": etag } });
+		expect(raw304.status).toBe(304);
+		const rawRange = await fetch(`${baseUrl}/api/workspace/raw?workspaceId=${encodeURIComponent(ws.id)}&path=sample.txt`, { headers: { range: "bytes=2-5" } });
+		expect(rawRange.status).toBe(206);
+		expect(rawRange.headers.get("content-range")).toBe("bytes 2-5/10");
+		expect(await rawRange.text()).toBe("2345");
+		const folderHead = await fetch(`${baseUrl}/api/workspace/download-folder?workspaceId=${encodeURIComponent(ws.id)}`, { method: "HEAD" });
+		expect(folderHead.status).toBe(200);
+		expect(folderHead.headers.get("content-type")).toBe("application/zip");
+		expect(await folderHead.text()).toBe("");
+		const folderGet = await fetch(`${baseUrl}/api/workspace/download-folder?workspaceId=${encodeURIComponent(ws.id)}`);
+		expect(folderGet.status).toBe(200);
+		expect((await folderGet.arrayBuffer()).byteLength).toBeGreaterThan(0);
 	});
 
 	it("closes idempotently without throwing on repeat close()", async () => {

@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { extname, relative, sep } from "node:path";
-import { canonicalContainmentRoot, isWithin } from "../utils/path-safety.js";
+import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 
 export const MIME_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
@@ -76,7 +76,7 @@ export async function serveStatic(
 			// The pre-compressed sibling never went through containment check, so verify
 			// its realpath stays inside the static root — a planted symlink like
 			// `assets/index.js.gz -> /etc/passwd` must not be served.
-			const canonicalRoot = staticRoot ? canonicalContainmentRoot(staticRoot) : null;
+			const canonicalRoot = staticRoot ? await realpath(staticRoot) : null;
 			const pickCompressedSibling = async (suffix: string): Promise<{ path: string; size: number; mtimeMs: number } | null> => {
 				const candidate = `${filePath}${suffix}`;
 				try {
@@ -141,4 +141,34 @@ export async function serveStatic(
 	} catch {
 		return false;
 	}
+}
+
+const PPTIST_CSP = [
+	"default-src 'self'",
+	"script-src 'self'",
+	"style-src 'self' 'unsafe-inline'",
+	"img-src 'self' data: blob:",
+	"font-src 'self' data:",
+	"connect-src 'self' data: blob:",
+	"worker-src 'self' blob:",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"frame-ancestors 'self'",
+].join("; ");
+
+/** Resolve the URL inside the web root before trying the SPA shell. */
+export async function serveWeb(req: HttpReq, res: ServerResponse, root: string, path: string): Promise<boolean> {
+	// Drive-qualified paths can change roots on Windows. Never fall through to index.html.
+	if (/^\/[a-z]:/i.test(path) || path.includes("\0")) return false;
+	const sendBody = req.method === "GET";
+	const target = await resolveContainedPathAsync(root, path.slice(1));
+	if (!target) return false;
+	const headers = path.startsWith("/pptist/") && path.endsWith(".html")
+		? { "Content-Security-Policy": PPTIST_CSP, "X-Content-Type-Options": "nosniff" }
+		: undefined;
+	if (await serveStatic(req, res, target, sendBody, root, headers)) return true;
+	if (/^\/(api|assets)(\/|$)/.test(path)) return false;
+	const index = await resolveContainedPathAsync(root, "index.html");
+	return !!index && serveStatic(req, res, index, sendBody, root);
 }

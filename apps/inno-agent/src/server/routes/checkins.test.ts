@@ -1,14 +1,13 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CheckInStore } from "../../checkins/check-in-store.js";
 import { ChannelRegistry } from "../../channels/channel.js";
 import { cancelDeferredRunsForJob, configureDeferredRuns, deferScheduledRun } from "../../scheduler/deferred-runs.js";
 import { JobStore } from "../../scheduler/job-store.js";
-import { handleCheckInsRoutes } from "./checkins.js";
+import { registerCheckInsRoutes } from "./checkins.js";
 
 let dir: string;
 let jobStore: JobStore;
@@ -23,28 +22,6 @@ beforeEach(() => {
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
-
-function fakeReq(body: unknown): HttpReq {
-	const req = Readable.from([JSON.stringify(body)]) as HttpReq;
-	req.headers = {};
-	return req;
-}
-
-function fakeRes(): ServerResponse & { statusCode: number; payload: unknown } {
-	const res = {
-		statusCode: 0,
-		payload: undefined as unknown,
-		writeHead(status: number) {
-			res.statusCode = status;
-			return res;
-		},
-		end(body?: string) {
-			res.payload = body ? JSON.parse(body) : undefined;
-			return res;
-		},
-	};
-	return res as unknown as ServerResponse & { statusCode: number; payload: unknown };
-}
 
 /** Create an enabled daily learning job and return today's planned slot. */
 function plannedOccurrence() {
@@ -80,51 +57,38 @@ describe("check-ins skip/claim idempotency", () => {
 		// No deferred run is registered, so the cancel misses and the route
 		// falls back to the persisted slot state.
 
-		const res = fakeRes();
-		const handled = await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
-			"POST", "/api/checkins/skip", { checkInStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId });
 
-		expect(handled).toBe(true);
-		expect(res.statusCode).toBe(200);
-		expect(res.payload).toEqual({ skipped: true, alreadySkipped: true });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ skipped: true, alreadySkipped: true });
 	});
 
 	it("returns 409 for a repeated skip of a slot that is still pending", async () => {
 		const { occurrence } = plannedOccurrence();
 
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
-			"POST", "/api/checkins/skip", { checkInStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId });
 
-		expect(res.statusCode).toBe(409);
+		expect(res.status).toBe(409);
 	});
 
 	it("returns 409 for an unknown slot", async () => {
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: "nope" }), res,
-			"POST", "/api/checkins/skip", { checkInStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: "nope" });
 
-		expect(res.statusCode).toBe(409);
+		expect(res.status).toBe(409);
 	});
 
 	it("lets a late claim of an already-skipped slot stand down quietly", async () => {
 		const { occurrence } = plannedOccurrence();
 		skipOccurrence(occurrence.occurrenceId);
 
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
-			"POST", "/api/checkins/claim", { checkInStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/claim", { occurrenceId: occurrence.occurrenceId });
 
-		expect(res.statusCode).toBe(200);
-		expect(res.payload).toEqual({ skipped: true, alreadySkipped: true });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ skipped: true, alreadySkipped: true });
 	});
 
 	it("reserves the slot on claim so scheduler ticks cannot re-arm it before stream start", async () => {
@@ -138,15 +102,12 @@ describe("check-ins skip/claim idempotency", () => {
 		});
 		deferScheduledRun(job, occurrence.scheduledAt, occurrence.occurrenceId);
 
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
-			"POST", "/api/checkins/claim", { checkInStore, jobStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/claim", { occurrenceId: occurrence.occurrenceId });
 		cancelDeferredRunsForJob(job.id);
 
-		expect(res.statusCode).toBe(200);
-		expect(res.payload).toEqual({ claimed: true });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ claimed: true });
 		expect(checkInStore.isOccurrenceClaimed(occurrence.occurrenceId)).toBe(true);
 		// Stream handler can still promote the reservation into an execution claim.
 		expect(checkInStore.claimOccurrence(occurrence.occurrenceId)).toBe(true);
@@ -163,14 +124,11 @@ describe("check-ins skip/claim idempotency", () => {
 		});
 		deferScheduledRun(job, occurrence.scheduledAt, occurrence.occurrenceId);
 
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId }), res,
-			"POST", "/api/checkins/skip", { checkInStore, jobStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId });
 
-		expect(res.statusCode).toBe(200);
-		expect(res.payload).toEqual({ skipped: true });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ skipped: true });
 		const updated = jobStore.get(job.id)!;
 		expect(updated.lastStatus).toBe("skipped");
 		expect(updated.lastRunAt).toBe(occurrence.scheduledAt);
@@ -183,14 +141,11 @@ describe("check-ins skip/claim idempotency", () => {
 	it("allows manual skip of a today's pending slot from the check-in list", async () => {
 		const { job, occurrence } = plannedOccurrence();
 
-		const res = fakeRes();
-		await handleCheckInsRoutes(
-			fakeReq({ occurrenceId: occurrence.occurrenceId, manual: true }), res,
-			"POST", "/api/checkins/skip", { checkInStore, jobStore },
-		);
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
 
-		expect(res.statusCode).toBe(200);
-		expect(res.payload).toEqual({ skipped: true });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ skipped: true });
 		expect(checkInStore.getOccurrence(job.id, occurrence.occurrenceId)?.status).toBe("skipped");
 		expect(jobStore.listRuns(job.id)[0]?.outputPreview).toContain("用户已跳过");
 	});

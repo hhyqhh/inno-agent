@@ -1,4 +1,3 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import {
 	isCodemodeEnabled,
 	isComputerUseEnabled,
@@ -21,7 +20,9 @@ import {
 } from "../../office/libreoffice-installer.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { openSse } from "../sse.js";
+import { HttpError } from "../http-helpers.js";
 
 export type PluginCategory = "office" | "agent";
 export type PluginActivation = "immediate" | "restart";
@@ -258,131 +259,79 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
  * LibreOffice), and unified persistence to config.plugins via the shared
  * single-writer saveConfig path.
  */
-export async function handlePluginsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: PluginsRouteContext,
-): Promise<boolean> {
+export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 	const { paths, configStore } = ctx;
 	const applyConfigUpdate = (
 		updater: (current: InnoConfig) => InnoConfig | void,
 	): Promise<InnoConfig> => configStore.mutate(updater);
 
-	const pathname = url.split("?", 1)[0];
+	app.get("/api/plugins", async (c) => {
+		return honoJson(c, 200, await buildPluginsOverview(configStore.get()));
+	});
 
-	if (method === "GET" && pathname === "/api/plugins") {
-		const overview = await buildPluginsOverview(configStore.get());
-		json(res, 200, overview);
-		return true;
-	}
-
-	if (method === "POST" && pathname === "/api/plugins/office-engine/check") {
-		const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
+	app.post("/api/plugins/office-engine/check", async (c) => {
+		const body = (await parseHonoJsonBody(c).catch((err) => {
+			if (err instanceof HttpError && err.statusCode === 400) return {};
+			throw err;
+		})) as Record<string, unknown>;
 		const candidatePath = typeof body.path === "string" ? body.path.trim() : undefined;
 		if (candidatePath && paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, candidatePath)) {
-			json(res, 400, { error: "Office engine path must not point inside the workspace directory" });
-			return true;
+			return honoJson(c, 400, { error: "Office engine path must not point inside the workspace directory" });
 		}
-		const inspection = await inspectOfficeEngine(candidatePath);
-		json(res, 200, { inspection });
-		return true;
-	}
+		return honoJson(c, 200, { inspection: await inspectOfficeEngine(candidatePath) });
+	});
 
-	if (method === "POST" && pathname === "/api/plugins/office-engine/install") {
-		const progress = startLibreOfficeInstall(paths.dataDir);
-		json(res, 200, { progress });
-		return true;
-	}
+	app.post("/api/plugins/office-engine/install", (c) => {
+		return honoJson(c, 200, { progress: startLibreOfficeInstall(paths.dataDir) });
+	});
 
-	if (method === "POST" && pathname === "/api/plugins/office-engine/install/cancel") {
+	app.post("/api/plugins/office-engine/install/cancel", (c) => {
 		const cancelled = cancelLibreOfficeInstall();
-		json(res, 200, { cancelled, progress: getLibreOfficeInstallProgress() });
-		return true;
-	}
+		return honoJson(c, 200, { cancelled, progress: getLibreOfficeInstallProgress() });
+	});
 
-	if (method === "DELETE" && pathname === "/api/plugins/office-engine/managed") {
-		await uninstallManagedLibreOffice(paths.dataDir);
-		const overview = await buildPluginsOverview(configStore.get());
-		json(res, 200, { overview });
-		return true;
-	}
+	app.get("/api/plugins/office-engine/install/stream", (c) => {
+		const stream = openSse(c, "install");
+		if (stream.closed) return stream.response;
 
-	if (method === "GET" && pathname === "/api/plugins/office-engine/install/stream") {
-		res.writeHead(200, {
-			"Content-Type": "text/event-stream; charset=utf-8",
-			"Cache-Control": "no-cache, no-transform",
-			Connection: "keep-alive",
-		});
-
-		let closed = false;
-		let unsubscribe: (() => void) | null = null;
-		const cleanup = () => {
-			if (closed) return;
-			closed = true;
-			clearInterval(heartbeat);
-			unsubscribe?.();
-			unsubscribe = null;
-		};
-		const safeWrite = (chunk: string): boolean => {
-			if (closed || res.writableEnded || res.destroyed) return false;
+		let completing = false;
+		const complete = async (progress: LibreOfficeInstallProgress) => {
+			let overview: PluginsOverviewResponse | undefined;
 			try {
-				res.write(chunk);
-				return true;
+				overview = await buildPluginsOverview(configStore.get());
 			} catch {
-				cleanup();
-				return false;
+				// The installer result remains useful even if engine inspection fails.
 			}
+			if (stream.closed) return;
+			stream.send({ progress, overview }, "complete");
+			stream.finish();
 		};
-		const heartbeat = setInterval(() => {
-			safeWrite(": ping\n\n");
-		}, 20_000);
-
-		res.on("close", cleanup);
-		res.on("error", cleanup);
-
-		const sendEvent = (event: string, data: unknown) => {
-			safeWrite(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-		};
-
 		const handleProgress = (progress: LibreOfficeInstallProgress) => {
-			sendEvent("progress", progress);
+			if (completing || !stream.send(progress, "progress")) return;
 			if (progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "error") {
-				void buildPluginsOverview(configStore.get())
-					.then((overview) => {
-						sendEvent("complete", { progress, overview });
-					})
-					.catch(() => {
-						sendEvent("complete", { progress });
-					})
-					.finally(() => {
-						cleanup();
-						if (!res.writableEnded && !res.destroyed) {
-							try { res.end(); } catch { /* stream already closed */ }
-						}
-					});
+				completing = true;
+				void complete(progress);
 			}
 		};
 
-		unsubscribe = subscribeLibreOfficeInstall(handleProgress);
-		// Emit initial snapshot immediately so reconnecting clients sync right away.
+		stream.onClose(subscribeLibreOfficeInstall(handleProgress));
+		// Reconnecting clients need the current snapshot before the next update.
 		handleProgress(getLibreOfficeInstallProgress());
-		return true;
-	}
+		return stream.response;
+	});
 
-	const pluginMatch = matchRoute("PUT", method, url, "/api/plugins/:id");
-	if (pluginMatch) {
-		const id = pluginMatch.id;
-		if (!isPluginId(id)) {
-			json(res, 404, { error: "Unknown plugin" });
-			return true;
-		}
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.delete("/api/plugins/office-engine/managed", async (c) => {
+		await uninstallManagedLibreOffice(paths.dataDir);
+		return honoJson(c, 200, { overview: await buildPluginsOverview(configStore.get()) });
+	});
+
+	app.put("/api/plugins/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!isPluginId(id)) return honoJson(c, 404, { error: "Unknown plugin" });
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const hasEnabled = body.enabled !== undefined;
 		if (hasEnabled && typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 
 		let officePathUpdate: { kind: "clear" } | { kind: "set"; path: string } | null = null;
@@ -392,23 +341,20 @@ export async function handlePluginsRoutes(
 			} else if (typeof body.path === "string") {
 				const trimmed = body.path.trim();
 				if (paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, trimmed)) {
-					json(res, 400, { error: "Office engine path must not point inside the workspace directory" });
-					return true;
+					return honoJson(c, 400, { error: "Office engine path must not point inside the workspace directory" });
 				}
 				const inspection = await inspectOfficeEngine(trimmed);
 				if (inspection.status !== "available") {
-					json(res, 400, {
+					return honoJson(c, 400, {
 						error: inspection.reason === "version_26_8_0_regression"
 							? "LibreOffice 26.8.0 has a known CJK layout regression; please install 26.8.1 or newer"
 							: "Executable soffice binary not found or failed version check at the specified path",
 						inspection,
 					});
-					return true;
 				}
 				officePathUpdate = { kind: "set", path: trimmed };
 			} else {
-				json(res, 400, { error: "path must be a string or null" });
-				return true;
+				return honoJson(c, 400, { error: "path must be a string or null" });
 			}
 		}
 
@@ -452,9 +398,6 @@ export async function handlePluginsRoutes(
 
 		const overview = await buildPluginsOverview(latestConfig);
 		const updated = overview.plugins.find((p) => p.id === id);
-		json(res, 200, { plugin: updated, overview });
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, { plugin: updated, overview });
+	});
 }

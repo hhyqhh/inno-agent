@@ -26,6 +26,7 @@ const BANNED_SYNC_APIS = [
 	"realpathSync",
 	"existsSync",
 	"safeJoinReal",
+	"canonicalContainmentRoot",
 	"spawnSync",
 	"execFileSync",
 	"execSync",
@@ -46,6 +47,11 @@ describe("request-path sync I/O guard", () => {
 
 	const checkedFiles = [
 		...routeFiles,
+		join(SERVER_DIR, "http-app.ts"),
+		join(SERVER_DIR, "queue-guard.ts"),
+		join(SERVER_DIR, "http-helpers.ts"),
+		join(SERVER_DIR, "hono-helpers.ts"),
+		join(SERVER_DIR, "sse.ts"),
 		join(SERVER_DIR, "static-serve.ts"),
 		join(SERVER_DIR, "skill-display-copy.ts"),
 		join(SERVER_DIR, "skill-registry.ts"),

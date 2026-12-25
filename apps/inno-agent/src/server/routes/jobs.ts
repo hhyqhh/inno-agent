@@ -1,11 +1,12 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { randomUUID } from "node:crypto";
 import type { ChannelRegistry } from "../../channels/channel.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import type { ScheduledJob } from "../../scheduler/types.js";
 import { executeJob, type JobRunResult } from "../../scheduler/job-runner.js";
 import { resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { openSse, type SseStream } from "../sse.js";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { isLearningJob, resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { logger } from "../../logger.js";
@@ -116,23 +117,13 @@ export function jobStreamEventFromAgent(event: unknown): JobRunStreamEvent | nul
 	}
 }
 
-function writeJobStreamEvent(res: ServerResponse, event: JobRunStreamEvent): boolean {
-	if (res.writableEnded || res.destroyed) return false;
-	try {
-		res.write(`data: ${JSON.stringify(event)}\n\n`);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 export interface JobsRouteContext {
 	jobStore: JobStore;
 	channelRegistry: ChannelRegistry;
 	checkInStore?: CheckInStore;
-	resolveSessionPath?: (sessionId: string) => string | null;
+	resolveSessionPath?: (sessionId: string) => string | null | Promise<string | null>;
 	/** Verify that a job's configured workspace still exists before saving or running. */
-	workspaceExists?: (workspaceId: string) => boolean;
+	workspaceExists?: (workspaceId: string) => boolean | Promise<boolean>;
 	/** Tag the target session as scheduler-born so the sidebar badges it. */
 	recordJobRunSession?: (sessionId: string) => void;
 	/** Abort the in-flight manual job run streaming into this session. */
@@ -145,338 +136,107 @@ export interface JobsRouteContext {
  * originally at two sites in the giant handler; relative order within the
  * domain is preserved) — behavior unchanged.
  */
-export async function handleJobsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: JobsRouteContext,
-): Promise<boolean> {
-	const { jobStore, channelRegistry } = ctx;
+function reminderRunAt(value: unknown, job: Pick<ScheduledJob, "cron" | "timezone" | "taskType">, fallbackTimezone: string): string | undefined {
+	if (typeof value !== "string" || (job.taskType !== "push_reminder" && job.taskType !== "check_in_reminder")) return undefined;
+	const runAt = resolveReminderRunAt(value, job.cron, job.timezone || fallbackTimezone);
+	return runAt && +new Date(runAt) > Date.now() ? runAt : undefined;
+}
 
-	if (method === "GET" && url === "/api/jobs") {
-		json(res, 200, await jobStore.listAsync());
-		return true;
-	}
+export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
+	app.get("/api/jobs", async (c) => honoJson(c, 200, await ctx.jobStore.listAsync()));
+	app.get("/api/jobs/status", async (c) => honoJson(c, 200, await ctx.jobStore.getStatusAsync()));
+	app.get("/api/jobs/runs", async (c) => honoJson(c, 200, await ctx.jobStore.listRunsAsync()));
 
-	if (method === "GET" && url === "/api/jobs/status") {
-		json(res, 200, await jobStore.getStatusAsync());
-		return true;
-	}
-
-	if (method === "GET" && url === "/api/jobs/runs") {
-		json(res, 200, await jobStore.listRunsAsync());
-		return true;
-	}
-
-	if (method === "POST" && url === "/api/jobs") {
-		const { scheduledDate, runAt: ignoredRunAt, ...body } = await readBody(req) as Parameters<JobStore["create"]>[0] & { scheduledDate?: unknown };
+	app.post("/api/jobs", async (c) => {
+		const { jobStore, channelRegistry } = ctx;
+		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoJsonBody(c) as Parameters<JobStore["create"]>[0] & { scheduledDate?: unknown };
 		void ignoredRunAt;
-		if (typeof body.cron !== "string") {
-			json(res, 400, { error: "cron is required" });
-			return true;
-		}
+		if (typeof body.cron !== "string") return honoJson(c, 400, { error: "cron is required" });
 		const cronCheck = validateCron(body.cron, typeof body.timezone === "string" ? body.timezone : undefined);
-		if (!cronCheck.ok) {
-			json(res, 400, { error: `Invalid cron: ${cronCheck.error}` });
-			return true;
-		}
+		if (!cronCheck.ok) return honoJson(c, 400, { error: `Invalid cron: ${cronCheck.error}` });
 		if (body.channel && !channelRegistry.get(body.channel)) {
-			json(res, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
-			return true;
+			return honoJson(c, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
 		}
 		const normalizedWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
-		if (normalizedWorkspaceId && ctx.workspaceExists && !ctx.workspaceExists(normalizedWorkspaceId)) {
-			json(res, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
-			return true;
+		if (normalizedWorkspaceId && ctx.workspaceExists && !await ctx.workspaceExists(normalizedWorkspaceId)) {
+			return honoJson(c, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
 		}
 		const runAt = reminderRunAt(scheduledDate, body, jobStore.defaultTimezone);
 		if (scheduledDate != null && !runAt) {
-			json(res, 400, { error: "A future date matching the reminder schedule is required" });
-			return true;
+			return honoJson(c, 400, { error: "A future date matching the reminder schedule is required" });
 		}
 		const job = await jobStore.createAsync({ ...body, workspaceId: normalizedWorkspaceId || undefined, runAt });
-		json(res, 201, job);
-		return true;
-	}
+		return honoJson(c, 201, job);
+	});
 
-	const runsMatch = matchRoute("GET", method, url, "/api/jobs/:id/runs");
-	if (runsMatch) {
-		json(res, 200, jobStore.listRuns(runsMatch.id));
-		return true;
-	}
-
-	const stopMatch = matchRoute("POST", method, url, "/api/jobs/run/stop");
-	if (stopMatch) {
-		const body = await readBody(req) as Record<string, unknown>;
+	app.post("/api/jobs/run/stop", async (c) => {
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-		if (!sessionId) {
-			json(res, 400, { error: "sessionId is required" });
-			return true;
-		}
+		if (!sessionId) return honoJson(c, 400, { error: "sessionId is required" });
 		const stopped = ctx.abortJobRun ? await ctx.abortJobRun(sessionId) : false;
 		if (stopped) logger.info({ sessionId }, "Manual job run stop requested");
 		else logger.warn({ sessionId }, "Job stop request not applied: no matching in-flight run");
-		json(res, 200, { stopped });
-		return true;
-	}
+		return honoJson(c, 200, { stopped });
+	});
 
-	const runStreamMatch = matchRoute("POST", method, url, "/api/jobs/:id/run/stream");
-	if (runStreamMatch) {
-		const job = jobStore.get(runStreamMatch.id);
-		if (!job) {
-			json(res, 404, { error: "Job not found" });
-			return true;
-		}
-		if (job.workspaceId && ctx.workspaceExists && !ctx.workspaceExists(job.workspaceId)) {
-			json(res, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
-			return true;
-		}
-		const body = await readBody(req) as Record<string, unknown>;
-		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-		if (!sessionId) {
-			json(res, 400, { error: "sessionId is required for streaming job runs" });
-			return true;
-		}
-		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
-		// Resolve the target session BEFORE claiming the slot: a 404 here must
-		// not leak the claim, which would wedge the occurrence (auto-exec is
-		// blocked by isOccurrenceClaimed, manual retries 409) until restart.
-		const sessionPath = ctx.resolveSessionPath?.(sessionId);
-		if (!sessionPath) {
-			json(res, 404, { error: "Session not found" });
-			return true;
-		}
-		// Reserve the session before claiming any occurrence so concurrent chat
-		// turns or session deletions cannot race with this manual job stream.
-		const runTurnId = randomUUID();
-		if (!streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
-			json(res, 409, { error: "Session already has an active chat or job turn" });
-			return true;
-		}
-		// Resolve the slot even when the caller omits occurrenceId (e.g. "Run"
-		// from the job list) so we still cancel any pending deferred timer and
-		// acquire the per-slot execution lock instead of double-running.
-		const effectiveOccurrenceId = explicitOccurrenceId
-			|| (isLearningJob(job) && ctx.checkInStore
-				? (await (ctx.checkInStore.resolveOccurrenceAsync
-					? ctx.checkInStore.resolveOccurrenceAsync(job.id)
-					: Promise.resolve(ctx.checkInStore.resolveOccurrence(job.id))))?.occurrenceId ?? ""
-				: "");
-		let claimedOccurrenceId = "";
-		if (effectiveOccurrenceId) {
-			cancelDeferredRun(effectiveOccurrenceId);
-			if (isDeferredExecuting(effectiveOccurrenceId)) {
-				streamRegistry.releaseSessionRun(sessionId, runTurnId);
-				json(res, 409, { error: "This slot's auto-execution already started." });
-				return true;
-			}
-			if (isLearningJob(job) && ctx.checkInStore) {
-				const claimed = ctx.checkInStore.claimOccurrenceAsync
-					? await ctx.checkInStore.claimOccurrenceAsync(effectiveOccurrenceId)
-					: ctx.checkInStore.claimOccurrence(effectiveOccurrenceId);
-				if (!claimed) {
-					streamRegistry.releaseSessionRun(sessionId, runTurnId);
-					json(res, 409, { error: "This slot is already being handled." });
-					return true;
-				}
-				const slotReferenceDate = resolveSlotReferenceDate(effectiveOccurrenceId);
-				const resolved = ctx.checkInStore.resolveOccurrenceAsync
-					? await ctx.checkInStore.resolveOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate)
-					: ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId, slotReferenceDate);
-				if (!resolved) {
-					try {
-						if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(effectiveOccurrenceId);
-						else ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
-					} finally {
-						streamRegistry.releaseSessionRun(sessionId, runTurnId);
-					}
-					json(res, 409, { error: "Learning schedule slot is no longer pending." });
-					return true;
-				}
-				claimedOccurrenceId = effectiveOccurrenceId;
-			}
-		}
-		ctx.recordJobRunSession?.(sessionId);
+	app.get("/api/jobs/:id/runs", async (c) => honoJson(c, 200, await ctx.jobStore.listRunsAsync(c.req.param("id"))));
 
-		res.writeHead(200, {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache",
-			"Connection": "keep-alive",
-			"X-Accel-Buffering": "no",
-		});
-		let disconnected = false;
-		let responseEnded = false;
-		const heartbeat = setInterval(() => {
-			if (disconnected || responseEnded) return;
-			try {
-				res.write(": heartbeat\n\n");
-			} catch {
-				disconnected = true;
-			}
-		}, 15_000);
-		const finish = () => {
-			if (responseEnded) return;
-			responseEnded = true;
-			clearInterval(heartbeat);
-			if (!disconnected && !res.writableEnded) {
-				res.write("data: [DONE]\n\n");
-				res.end();
-			}
-		};
-		writeJobStreamEvent(res, { type: "job_state", status: "queued" });
-		logger.info({ jobId: job.id, sessionId }, "Manual job run stream opened");
-		// Bind question/permission bridges ONLY when this run actually acquires
-		// the pi-runner queue slot (onStart). Binding earlier while queued would
-		// supersede and cancel a currently active chat turn's pending card.
-		const bindInteractiveBridges = () => {
-			if (disconnected) return;
-			writeJobStreamEvent(res, { type: "job_state", status: "running" });
-			questionBridge.bindTurn({
-				sessionId,
-				turnId: runTurnId,
-				timeoutMs: 30 * 60_000,
-				emit: (event) => {
-					const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
-					writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
-				},
-			});
-			permissionBridge.bindTurn({
-				sessionId,
-				turnId: runTurnId,
-				timeoutMs: 30 * 60_000,
-				emit: (event) => {
-					const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
-					writeJobStreamEvent(res, forwarded as JobRunStreamEvent);
-				},
-			});
-		};
-		const unbindInteractiveBridges = (reason: string) => {
-			questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
-			permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
-		};
-		const onStreamClosed = () => {
-			if (disconnected) return;
-			disconnected = true;
-			clearInterval(heartbeat);
-			// The run itself keeps going server-side; only the live view is lost.
-			logger.info({ jobId: job.id, sessionId }, "Manual job run stream disconnected");
-			// Nobody can answer a question with the stream gone — release if bound to this turn.
-			unbindInteractiveBridges("client_disconnected");
-		};
-		res.on("close", onStreamClosed);
-		res.on("error", onStreamClosed);
-		try {
-			const result = await executeJob(
-				job,
-				jobStore,
-				channelRegistry,
-				"api",
-				ctx.checkInStore,
-				{
-					sessionPath,
-					occurrenceId: effectiveOccurrenceId || undefined,
-					turnToken: runTurnId,
-					externalSessionRun: true,
-					onStart: bindInteractiveBridges,
-					onFinish: () => unbindInteractiveBridges("finished"),
-					onEvent: (event) => {
-						const normalized = jobStreamEventFromAgent(event);
-						if (normalized && !writeJobStreamEvent(res, normalized)) disconnected = true;
-					},
-				},
-			);
-			logger.info({ jobId: job.id, sessionId, runId: result.runId, success: result.success }, "Manual job run stream finished");
-			// A fulfilled slot keeps its claim; a failed one is released so the
-			// check-in card can retry it.
-			if (claimedOccurrenceId && !result.success) {
-				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
-				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
-			}
-			if (!disconnected) writeJobStreamEvent(res, { type: "job_result", result });
-		} catch (err) {
-			logger.error({ err, jobId: job.id, sessionId }, "Manual job run stream failed");
-			if (claimedOccurrenceId) {
-				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
-				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
-			}
-			if (!disconnected) {
-				writeJobStreamEvent(res, { type: "error", message: err instanceof Error ? err.message : String(err) });
-			}
-		} finally {
-			unbindInteractiveBridges("finished");
-			streamRegistry.releaseSessionRun(sessionId, runTurnId);
-			finish();
+	app.post("/api/jobs/:id/run", async (c) => {
+		const { jobStore, channelRegistry } = ctx;
+		const job = await jobStore.getAsync(c.req.param("id"));
+		if (!job) return honoJson(c, 404, { error: "Job not found" });
+		if (job.workspaceId && ctx.workspaceExists && !await ctx.workspaceExists(job.workspaceId)) {
+			return honoJson(c, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
 		}
-		return true;
-	}
-
-	const runMatch = matchRoute("POST", method, url, "/api/jobs/:id/run");
-	if (runMatch) {
-		const job = jobStore.get(runMatch.id);
-		if (!job) {
-			json(res, 404, { error: "Job not found" });
-			return true;
-		}
-		if (job.workspaceId && ctx.workspaceExists && !ctx.workspaceExists(job.workspaceId)) {
-			json(res, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
-			return true;
-		}
-		const body = await readBody(req) as Record<string, unknown>;
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
-		const sessionPath = sessionId ? ctx.resolveSessionPath?.(sessionId) : undefined;
-		if (sessionId && !sessionPath) {
-			json(res, 404, { error: "Session not found" });
-			return true;
-		}
+		const sessionPath = sessionId ? await ctx.resolveSessionPath?.(sessionId) : undefined;
+		if (sessionId && !sessionPath) return honoJson(c, 404, { error: "Session not found" });
 		const runTurnId = sessionId ? randomUUID() : "";
 		if (sessionId && !streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
-			json(res, 409, { error: "Session already has an active chat or job turn" });
-			return true;
+			return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
 		}
-		const effectiveOccurrenceId = explicitOccurrenceId
-			|| (isLearningJob(job) && ctx.checkInStore
-				? (await (ctx.checkInStore.resolveOccurrenceAsync
-					? ctx.checkInStore.resolveOccurrenceAsync(job.id)
-					: Promise.resolve(ctx.checkInStore.resolveOccurrence(job.id))))?.occurrenceId ?? ""
-				: "");
+		const checkIns = isLearningJob(job) ? ctx.checkInStore : undefined;
+		let effectiveOccurrenceId = explicitOccurrenceId;
 		let claimedOccurrenceId = "";
-		if (effectiveOccurrenceId) {
-			cancelDeferredRun(effectiveOccurrenceId);
-			if (isDeferredExecuting(effectiveOccurrenceId)) {
-				if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
-				json(res, 409, { error: "This slot's auto-execution already started." });
-				return true;
-			}
-			if (isLearningJob(job) && ctx.checkInStore) {
-				const claimed = ctx.checkInStore.claimOccurrenceAsync
-					? await ctx.checkInStore.claimOccurrenceAsync(effectiveOccurrenceId)
-					: ctx.checkInStore.claimOccurrence(effectiveOccurrenceId);
-				if (!claimed) {
-					if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
-					json(res, 409, { error: "This slot is already being handled." });
-					return true;
-				}
-				const slotReferenceDate = resolveSlotReferenceDate(effectiveOccurrenceId);
-				const resolved = ctx.checkInStore.resolveOccurrenceAsync
-					? await ctx.checkInStore.resolveOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate)
-					: ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId, slotReferenceDate);
-				if (!resolved) {
-					try {
-						if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(effectiveOccurrenceId);
-						else ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
-					} finally {
-						if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
-					}
-					json(res, 409, { error: "Learning schedule slot is no longer pending." });
-					return true;
-				}
-				claimedOccurrenceId = effectiveOccurrenceId;
-			}
-		}
-		if (sessionId) ctx.recordJobRunSession?.(sessionId);
 		try {
+			if (!effectiveOccurrenceId && checkIns) {
+				if (checkIns.resolveOccurrenceAsync) {
+					effectiveOccurrenceId = (await checkIns.resolveOccurrenceAsync(job.id))?.occurrenceId ?? "";
+				} else if (checkIns.resolveOccurrence) {
+					effectiveOccurrenceId = checkIns.resolveOccurrence(job.id)?.occurrenceId ?? "";
+				} else {
+					const plan = await checkIns.getTodayPlanAsync();
+					const slots = plan.jobs.find((entry) => entry.jobId === job.id)?.occurrences;
+					effectiveOccurrenceId = slots?.find((slot) => slot.status === "pending" || slot.status === "error")?.occurrenceId ?? "";
+				}
+			}
+			if (effectiveOccurrenceId) {
+				cancelDeferredRun(effectiveOccurrenceId);
+				if (isDeferredExecuting(effectiveOccurrenceId)) {
+					return honoJson(c, 409, { error: "This slot's auto-execution already started." });
+				}
+				if (checkIns) {
+					const claimed = checkIns.claimOccurrenceAsync
+						? await checkIns.claimOccurrenceAsync(effectiveOccurrenceId)
+						: checkIns.claimOccurrence(effectiveOccurrenceId);
+					if (!claimed) {
+						return honoJson(c, 409, { error: "This slot is already being handled." });
+					}
+					claimedOccurrenceId = effectiveOccurrenceId;
+					const slotReferenceDate = resolveSlotReferenceDate(effectiveOccurrenceId);
+					const resolved = checkIns.resolveOccurrenceAsync
+						? await checkIns.resolveOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate)
+						: checkIns.resolveOccurrence
+							? checkIns.resolveOccurrence(job.id, effectiveOccurrenceId, slotReferenceDate)
+							: await checkIns.getOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate);
+					if (!resolved || ("status" in resolved && (resolved.status === "success" || resolved.status === "skipped"))) {
+						return honoJson(c, 409, { error: "Learning schedule slot is no longer pending." });
+					}
+				}
+			}
+			if (sessionId) ctx.recordJobRunSession?.(sessionId);
 			const result = await executeJob(
 				job,
 				jobStore,
@@ -491,95 +251,232 @@ export async function handleJobsRoutes(
 					}
 					: undefined,
 			);
-			if (claimedOccurrenceId && !result.success) {
-				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
-				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
-			}
-			json(res, 200, result);
-		} catch (err) {
-			if (claimedOccurrenceId) {
-				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
-				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
-			}
-			throw err;
+			if (claimedOccurrenceId && result.success) claimedOccurrenceId = "";
+			return honoJson(c, 200, result);
 		} finally {
+			if (claimedOccurrenceId) {
+				if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(claimedOccurrenceId);
+				else checkIns?.releaseOccurrenceClaim(claimedOccurrenceId);
+			}
 			if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 		}
-		return true;
-	}
+	});
 
-	const patchMatch = matchRoute("PATCH", method, url, "/api/jobs/:id");
-	if (patchMatch) {
-		const { scheduledDate, runAt: ignoredRunAt, ...body } = await readBody(req) as Partial<ScheduledJob> & { scheduledDate?: unknown };
+	app.post("/api/jobs/:id/run/stream", async (c) => {
+		const { jobStore, channelRegistry } = ctx;
+		const job = await jobStore.getAsync(c.req.param("id"));
+		if (!job) {
+			return honoJson(c, 404, { error: "Job not found" });
+		}
+		if (job.workspaceId && ctx.workspaceExists && !await ctx.workspaceExists(job.workspaceId)) {
+			return honoJson(c, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
+		}
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+		if (!sessionId) {
+			return honoJson(c, 400, { error: "sessionId is required for streaming job runs" });
+		}
+		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
+		// Resolve the target session BEFORE claiming the slot: a 404 here must
+		// not leak the claim, which would wedge the occurrence (auto-exec is
+		// blocked by isOccurrenceClaimed, manual retries 409) until restart.
+		const sessionPath = await ctx.resolveSessionPath?.(sessionId);
+		if (!sessionPath) {
+			return honoJson(c, 404, { error: "Session not found" });
+		}
+		if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+
+		// Reserve the session before claiming its occurrence. Until execution takes
+		// ownership, every early exit must release both reservations.
+		const runTurnId = randomUUID();
+		if (!streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
+			return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
+		}
+		const checkIns = isLearningJob(job) ? ctx.checkInStore : undefined;
+		let occurrenceId = explicitOccurrenceId;
+		let claimed = false;
+		let started = false;
+		try {
+			if (!occurrenceId && checkIns) {
+				if (checkIns.resolveOccurrenceAsync) {
+					occurrenceId = (await checkIns.resolveOccurrenceAsync(job.id))?.occurrenceId ?? "";
+				} else if (checkIns.resolveOccurrence) {
+					occurrenceId = checkIns.resolveOccurrence(job.id)?.occurrenceId ?? "";
+				} else {
+					const plan = await checkIns.getTodayPlanAsync();
+					const slots = plan.jobs.find((entry) => entry.jobId === job.id)?.occurrences;
+					occurrenceId = slots?.find((slot) => slot.status === "pending" || slot.status === "error")?.occurrenceId ?? "";
+				}
+				if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+			}
+			if (occurrenceId) {
+				cancelDeferredRun(occurrenceId);
+				if (isDeferredExecuting(occurrenceId)) {
+					return honoJson(c, 409, { error: "This slot's auto-execution already started." });
+				}
+				if (checkIns) {
+					claimed = checkIns.claimOccurrenceAsync
+						? await checkIns.claimOccurrenceAsync(occurrenceId)
+						: checkIns.claimOccurrence(occurrenceId);
+					if (!claimed) return honoJson(c, 409, { error: "This slot is already being handled." });
+					const slotReferenceDate = resolveSlotReferenceDate(occurrenceId);
+					const resolved = checkIns.resolveOccurrenceAsync
+						? await checkIns.resolveOccurrenceAsync(job.id, occurrenceId, slotReferenceDate)
+						: checkIns.resolveOccurrence
+							? checkIns.resolveOccurrence(job.id, occurrenceId, slotReferenceDate)
+							: await checkIns.getOccurrenceAsync(job.id, occurrenceId, slotReferenceDate);
+					if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+					if (!resolved || ("status" in resolved && (resolved.status === "success" || resolved.status === "skipped"))) {
+						return honoJson(c, 409, { error: "Learning schedule slot is no longer pending." });
+					}
+				}
+			}
+			ctx.recordJobRunSession?.(sessionId);
+			const stream = openSse(c);
+			if (stream.closed) return stream.response;
+			started = true;
+			void run(stream, job, sessionPath);
+			return stream.response;
+		} finally {
+			if (!started) {
+				if (claimed) {
+					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
+					else checkIns?.releaseOccurrenceClaim(occurrenceId);
+				}
+				streamRegistry.releaseSessionRun(sessionId, runTurnId);
+			}
+		}
+
+		async function run(stream: SseStream, job: ScheduledJob, sessionPath: string) {
+			const send = (event: JobRunStreamEvent) => stream.send(event);
+			send({ type: "job_state", status: "queued" });
+			logger.info({ jobId: job.id, sessionId }, "Manual job run stream opened");
+			// Bind question/permission bridges ONLY when this run actually acquires
+			// the pi-runner queue slot (onStart). Binding earlier while queued would
+			// supersede and cancel a currently active chat turn's pending card.
+			const bindInteractiveBridges = () => {
+				if (!send({ type: "job_state", status: "running" })) return;
+				questionBridge.bindTurn({
+					sessionId,
+					turnId: runTurnId,
+					timeoutMs: 30 * 60_000,
+					emit: (event) => {
+						const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
+						send(forwarded as JobRunStreamEvent);
+					},
+				});
+				permissionBridge.bindTurn({
+					sessionId,
+					turnId: runTurnId,
+					timeoutMs: 30 * 60_000,
+					emit: (event) => {
+						const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
+						send(forwarded as JobRunStreamEvent);
+					},
+				});
+			};
+			const unbindInteractiveBridges = (reason: string) => {
+				questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
+				permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
+			};
+			stream.onClose(() => {
+				if (!stream.signal.aborted) return;
+				// The job continues, but nobody can answer a prompt on a detached view.
+				logger.info({ jobId: job.id, sessionId }, "Manual job run stream disconnected");
+				unbindInteractiveBridges("client_disconnected");
+			});
+			try {
+				const result = await executeJob(
+					job,
+					jobStore,
+					channelRegistry,
+					"api",
+					ctx.checkInStore,
+					{
+						sessionPath,
+						occurrenceId: occurrenceId || undefined,
+						turnToken: runTurnId,
+						externalSessionRun: true,
+						onStart: bindInteractiveBridges,
+						onFinish: () => unbindInteractiveBridges("finished"),
+						onEvent: (event) => {
+							const normalized = jobStreamEventFromAgent(event);
+							if (normalized) send(normalized);
+						},
+					},
+				);
+				logger.info({ jobId: job.id, sessionId, runId: result.runId, success: result.success }, "Manual job run stream finished");
+				// A fulfilled slot keeps its claim; a failed one is released so the
+				// check-in card can retry it.
+				if (claimed && !result.success) {
+					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
+					else checkIns?.releaseOccurrenceClaim(occurrenceId);
+				}
+				if (!stream.closed) send({ type: "job_result", result });
+			} catch (err) {
+				logger.error({ err, jobId: job.id, sessionId }, "Manual job run stream failed");
+				if (claimed) {
+					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
+					else checkIns?.releaseOccurrenceClaim(occurrenceId);
+				}
+				if (!stream.closed) {
+					send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+				}
+			} finally {
+				unbindInteractiveBridges("finished");
+				streamRegistry.releaseSessionRun(sessionId, runTurnId);
+				stream.finish();
+			}
+		}
+	});
+
+	app.patch("/api/jobs/:id", async (c) => {
+		const { jobStore, channelRegistry } = ctx;
+		const id = c.req.param("id");
+		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoJsonBody(c) as Partial<ScheduledJob> & { scheduledDate?: unknown };
 		void ignoredRunAt;
 		const patch: Partial<ScheduledJob> = body;
-		const current = jobStore.get(patchMatch.id);
-		if (!current) {
-			json(res, 404, { error: "Job not found" });
-			return true;
-		}
+		const current = await jobStore.getAsync(id);
+		if (!current) return honoJson(c, 404, { error: "Job not found" });
 		if (scheduledDate !== undefined) {
 			const runAt = reminderRunAt(scheduledDate, { ...current, ...body }, jobStore.defaultTimezone);
 			if (scheduledDate !== null && !runAt) {
-				json(res, 400, { error: "A future date matching the reminder schedule is required" });
-				return true;
+				return honoJson(c, 400, { error: "A future date matching the reminder schedule is required" });
 			}
 			patch.runAt = runAt ?? null;
 		} else if (current.runAt && ((body.cron !== undefined && body.cron !== current.cron)
 			|| (body.timezone !== undefined && body.timezone !== current.timezone)
 			|| (body.taskType !== undefined && body.taskType !== current.taskType)
 			|| (body.enabled && !current.enabled && +new Date(current.runAt) <= Date.now()))) {
-			json(res, 400, { error: "Set a new date or select a repeating schedule" });
-			return true;
+			return honoJson(c, 400, { error: "Set a new date or select a repeating schedule" });
 		}
 		if (typeof body.cron === "string") {
 			const cronCheck = validateCron(body.cron, body.timezone ?? current.timezone);
-			if (!cronCheck.ok) {
-				json(res, 400, { error: `Invalid cron: ${cronCheck.error}` });
-				return true;
-			}
+			if (!cronCheck.ok) return honoJson(c, 400, { error: `Invalid cron: ${cronCheck.error}` });
 		}
 		if (body.channel && !channelRegistry.get(body.channel)) {
-			json(res, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
-			return true;
+			return honoJson(c, 400, { error: `Channel not registered: ${body.channel}. Enable it in settings first.` });
 		}
 		if ("workspaceId" in body) {
 			const normalizedWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
-			if (normalizedWorkspaceId && ctx.workspaceExists && !ctx.workspaceExists(normalizedWorkspaceId)) {
-				json(res, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
-				return true;
+			if (normalizedWorkspaceId && ctx.workspaceExists && !await ctx.workspaceExists(normalizedWorkspaceId)) {
+				return honoJson(c, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
 			}
 			patch.workspaceId = normalizedWorkspaceId || undefined;
 		}
-		const updated = await jobStore.mutate(patchMatch.id, () => patch);
-		if (!updated) {
-			json(res, 404, { error: "Job not found" });
-			return true;
-		}
+		const updated = await jobStore.mutate(id, () => patch);
+		if (!updated) return honoJson(c, 404, { error: "Job not found" });
 		if (!updated.enabled || patch.cron !== undefined || patch.timezone !== undefined || patch.taskType !== undefined) {
-			cancelDeferredRunsForJob(patchMatch.id);
+			cancelDeferredRunsForJob(id);
 		}
-		json(res, 200, updated);
-		return true;
-	}
+		return honoJson(c, 200, updated);
+	});
 
-	const deleteMatch = matchRoute("DELETE", method, url, "/api/jobs/:id");
-	if (deleteMatch) {
-		const deleted = await jobStore.deleteAsync(deleteMatch.id);
-		if (!deleted) {
-			json(res, 404, { error: "Job not found" });
-			return true;
-		}
-		cancelDeferredRunsForJob(deleteMatch.id);
-		json(res, 204, null);
-		return true;
-	}
-
-	return false;
-}
-
-function reminderRunAt(value: unknown, job: Pick<ScheduledJob, "cron" | "timezone" | "taskType">, fallbackTimezone: string): string | undefined {
-	if (typeof value !== "string" || (job.taskType !== "push_reminder" && job.taskType !== "check_in_reminder")) return undefined;
-	const runAt = resolveReminderRunAt(value, job.cron, job.timezone || fallbackTimezone);
-	return runAt && +new Date(runAt) > Date.now() ? runAt : undefined;
+	app.delete("/api/jobs/:id", async (c) => {
+		const id = c.req.param("id");
+		const deleted = await ctx.jobStore.deleteAsync(id);
+		if (!deleted) return honoJson(c, 404, { error: "Job not found" });
+		cancelDeferredRunsForJob(id);
+		return honoJson(c, 204, null);
+	});
 }

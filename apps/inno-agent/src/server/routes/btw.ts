@@ -1,4 +1,4 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -6,7 +6,8 @@ import { getAgentExecutor } from "../../agent/executor.js";
 import { completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { openSse, type SseStream } from "../sse.js";
 import { logger } from "../../logger.js";
 import type { SessionMessageSummary } from "../../shared/session-model.js";
 import { investigateGlobalContext, type BtwReference, type BtwTraceStepState } from "../btw-investigator.js";
@@ -34,7 +35,7 @@ export interface BtwRouteContext {
 	dataDir: string;
 	paths?: RuntimePaths;
 	workspaceRegistry?: WorkspaceRegistry;
-	sessionFileFromId: (sessionDir: string, id: string) => string | null;
+	sessionFileFromId: (sessionDir: string, id: string) => string | null | Promise<string | null>;
 	parseSessionFile: (filePath: string) => { messages: SessionMessageSummary[] } | null;
 	parseSessionFileAsync?: (filePath: string) => Promise<{ messages: SessionMessageSummary[] } | null>;
 }
@@ -198,7 +199,7 @@ function parseStatePayload(raw: unknown): BtwStateResponse | null {
 }
 
 async function sessionPathFor(ctx: BtwRouteContext, sessionId: string): Promise<string | null> {
-	const sessionPath = ctx.sessionFileFromId(join(ctx.dataDir, "sessions"), sessionId);
+	const sessionPath = await ctx.sessionFileFromId(join(ctx.dataDir, "sessions"), sessionId);
 	if (!sessionPath) return null;
 	try {
 		await stat(sessionPath);
@@ -206,30 +207,6 @@ async function sessionPathFor(ctx: BtwRouteContext, sessionId: string): Promise<
 	} catch {
 		return null;
 	}
-}
-
-function attachAbortSignal(req: HttpReq, res: ServerResponse): { signal: AbortSignal; cleanup: () => void } {
-	const controller = new AbortController();
-	const abort = () => controller.abort();
-	const onRequestClose = () => {
-		// A normal request can emit close after its body has been read. Only treat
-		// an incomplete request as a client disconnect here.
-		if (req.complete === false) abort();
-	};
-	const onResponseClose = () => {
-		if (!res.writableEnded) abort();
-	};
-	req.once("aborted", abort);
-	req.once("close", onRequestClose);
-	if (typeof res.once === "function") res.once("close", onResponseClose);
-	return {
-		signal: controller.signal,
-		cleanup: () => {
-			req.removeListener("aborted", abort);
-			req.removeListener("close", onRequestClose);
-			if (typeof res.removeListener === "function") res.removeListener("close", onResponseClose);
-		},
-	};
 }
 
 const GLOBAL_BTW_SYSTEM_PROMPT = [
@@ -347,42 +324,30 @@ async function parseBtwAskRequest(
 	};
 }
 
-export async function handleBtwRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: BtwRouteContext,
-): Promise<boolean> {
-	const stateMatch = matchRoute("GET", method, url, "/api/btw/state/:sessionId")
-		?? matchRoute("PUT", method, url, "/api/btw/state/:sessionId");
-	if (stateMatch) {
-		const sessionId = stateMatch.sessionId;
+export function registerBtwRoutes(app: HttpApp, ctx: BtwRouteContext) {
+	app.get("/api/btw/state/:sessionId", async (c) => {
+		const sessionId = c.req.param("sessionId");
 		if (sessionId !== GLOBAL_BTW_SESSION_ID && !(await sessionPathFor(ctx, sessionId))) {
-			json(res, 404, { error: "Session not found" });
-			return true;
+			return honoJson(c, 404, { error: "Session not found" });
 		}
-		if (method === "GET") {
-			json(res, 200, await readBtwStateAsync(ctx.dataDir, sessionId));
-			return true;
+		return honoJson(c, 200, await readBtwStateAsync(ctx.dataDir, sessionId));
+	});
+
+	app.put("/api/btw/state/:sessionId", async (c) => {
+		const sessionId = c.req.param("sessionId");
+		if (sessionId !== GLOBAL_BTW_SESSION_ID && !(await sessionPathFor(ctx, sessionId))) {
+			return honoJson(c, 404, { error: "Session not found" });
 		}
-		const body = await readBody(req);
+		const body = await parseHonoJsonBody(c);
 		const parsed = parseStatePayload(body);
-		if (!parsed) {
-			json(res, 400, { error: "Malformed btw state" });
-			return true;
-		}
-		json(res, 200, await writeBtwStateAsync(ctx.dataDir, sessionId, parsed));
-		return true;
-	}
+		if (!parsed) return honoJson(c, 400, { error: "Malformed btw state" });
+		return honoJson(c, 200, await writeBtwStateAsync(ctx.dataDir, sessionId, parsed));
+	});
 
-	if (method === "POST" && url === "/api/btw/ask") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.post("/api/btw/ask", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const reqParsed = await parseBtwAskRequest(body, ctx);
-		if (!reqParsed.ok) {
-			json(res, reqParsed.status, { error: reqParsed.error });
-			return true;
-		}
+		if (!reqParsed.ok) return honoJson(c, reqParsed.status, { error: reqParsed.error });
 		const {
 			sessionId,
 			question,
@@ -396,199 +361,58 @@ export async function handleBtwRoutes(
 			sessionDigest,
 			systemPromptOverride,
 		} = reqParsed.value;
-		const requestAbort = attachAbortSignal(req, res);
-		try {
-			const investigation = investigate && ctx.paths && ctx.workspaceRegistry
-				? await investigateGlobalContext({
-					dataDir: ctx.dataDir,
-					paths: ctx.paths,
-					workspaceRegistry: ctx.workspaceRegistry,
-					question,
-					scope: isGlobal ? "global" : "session",
-					...(isGlobal ? {} : { sessionId }),
-					activeWorkspaceId,
-					scopedWorkspaceIds,
-					signal: requestAbort.signal,
-				})
-				: { contextDigest: "", traceSteps: [], refs: [] };
-			if (requestAbort.signal.aborted) return true;
-			const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
-			const raw = await completeSideQuestion({
-				contextDigest: combinedDigest,
-				thread,
+		const signal = c.req.raw.signal;
+		if (signal.aborted) return RESPONSE_ALREADY_SENT;
+		const investigation = investigate && ctx.paths && ctx.workspaceRegistry
+			? await investigateGlobalContext({
+				dataDir: ctx.dataDir,
+				paths: ctx.paths,
+				workspaceRegistry: ctx.workspaceRegistry,
 				question,
-				signal: requestAbort.signal,
-				...(modelOverride ? { modelOverride } : {}),
-				...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
-				...(systemPromptOverride ? { systemPromptOverride } : {}),
-			});
-			if (requestAbort.signal.aborted) return true;
-			const detailed: { answer: string; thinking?: string; startedAt?: string; finishedAt?: string } =
-				typeof raw === "string" ? { answer: raw } : raw;
-			if (!detailed?.answer) {
-				json(res, 502, { error: "Side question completion failed or timed out" });
-				return true;
-			}
-			json(res, 200, {
-				answer: detailed.answer,
-				...(detailed.thinking ? { thinking: detailed.thinking } : {}),
-				...(detailed.startedAt ? { startedAt: detailed.startedAt } : {}),
-				...(detailed.finishedAt ? { finishedAt: detailed.finishedAt } : {}),
-				...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
-				...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
-			});
-			return true;
-		} finally {
-			requestAbort.cleanup();
-		}
-	}
-
-	if (method === "POST" && url === "/api/btw/ask/stream") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const reqParsed = await parseBtwAskRequest(body, ctx);
-		if (!reqParsed.ok) {
-			json(res, reqParsed.status, { error: reqParsed.error });
-			return true;
-		}
-		const {
-			sessionId,
-			question,
+				scope: isGlobal ? "global" : "session",
+				...(isGlobal ? {} : { sessionId }),
+				activeWorkspaceId,
+				scopedWorkspaceIds,
+				signal,
+			})
+			: { contextDigest: "", traceSteps: [], refs: [] };
+		if (signal.aborted) return RESPONSE_ALREADY_SENT;
+		const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
+		const raw = await completeSideQuestion({
+			contextDigest: combinedDigest,
 			thread,
-			investigate,
-			isGlobal,
-			activeWorkspaceId,
-			scopedWorkspaceIds,
-			modelOverride,
-			thinkingLevelOverride,
-			sessionDigest,
-			systemPromptOverride,
-		} = reqParsed.value;
-		res.writeHead(200, {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache",
-			"Connection": "keep-alive",
-			"X-Accel-Buffering": "no",
+			question,
+			signal,
+			...(modelOverride ? { modelOverride } : {}),
+			...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
+			...(systemPromptOverride ? { systemPromptOverride } : {}),
 		});
-		const requestAbort = attachAbortSignal(req, res);
-		let ended = false;
-		const cleanupStream = () => {
-			ended = true;
-			clearInterval(heartbeat);
-		};
-		const heartbeat = setInterval(() => {
-			if (!ended && !res.writableEnded) {
-				try {
-					res.write(": heartbeat\n\n");
-				} catch (err) {
-					logger.warn({ sessionId, err }, "btw SSE heartbeat write failed");
-					cleanupStream();
-				}
-			}
-		}, 15_000);
-		if (typeof res.on === "function") {
-			res.on("close", cleanupStream);
-			res.on("error", cleanupStream);
+		if (signal.aborted) return RESPONSE_ALREADY_SENT;
+		const detailed: { answer: string; thinking?: string; startedAt?: string; finishedAt?: string } =
+			typeof raw === "string" ? { answer: raw } : raw;
+		if (!detailed?.answer) {
+			return honoJson(c, 502, { error: "Side question completion failed or timed out" });
 		}
-		const sendEvent = (payload: Record<string, unknown>) => {
-			if (ended || res.writableEnded) return;
-			try {
-				res.write(`data: ${JSON.stringify(payload)}\n\n`);
-			} catch (err) {
-				logger.warn({ sessionId, err }, "btw SSE write failed");
-				cleanupStream();
-			}
-		};
-		const finishStream = () => {
-			if (ended) return;
-			ended = true;
-			clearInterval(heartbeat);
-			if (!res.writableEnded) {
-				try {
-					res.write("data: [DONE]\n\n");
-					res.end();
-				} catch {
-					// Stream already closed by client.
-				}
-			}
-		};
-		try {
-			const startedAt = new Date().toISOString();
-			sendEvent({ type: "start", startedAt });
-			const investigation = investigate && ctx.paths && ctx.workspaceRegistry
-				? await investigateGlobalContext({
-					dataDir: ctx.dataDir,
-					paths: ctx.paths,
-					workspaceRegistry: ctx.workspaceRegistry,
-					question,
-					scope: isGlobal ? "global" : "session",
-					...(isGlobal ? {} : { sessionId }),
-					activeWorkspaceId,
-					scopedWorkspaceIds,
-					signal: requestAbort.signal,
-					onStep: (step) => sendEvent({ type: "trace_step", step }),
-				})
-				: { contextDigest: "", traceSteps: [], refs: [] };
-			if (requestAbort.signal.aborted || ended) return true;
-			if (investigation.refs.length > 0) {
-				sendEvent({ type: "refs", refs: investigation.refs });
-			}
-			const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
-			const detailed = await streamSideQuestion({
-				contextDigest: combinedDigest,
-				thread,
-				question,
-				signal: requestAbort.signal,
-				...(modelOverride ? { modelOverride } : {}),
-				...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
-				...(systemPromptOverride ? { systemPromptOverride } : {}),
-				onThinkingDelta: (delta) => sendEvent({ type: "thinking_delta", delta }),
-				onTextDelta: (delta) => sendEvent({ type: "text_delta", delta }),
-			});
-			if (requestAbort.signal.aborted || ended) return true;
-			if (!detailed?.answer) {
-				sendEvent({ type: "error", error: "Side question completion failed or timed out" });
-				return true;
-			}
-			sendEvent({
-				type: "done",
-				answer: detailed.answer,
-				...(detailed.thinking ? { thinking: detailed.thinking } : {}),
-				startedAt: detailed.startedAt ?? startedAt,
-				finishedAt: detailed.finishedAt ?? new Date().toISOString(),
-				...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
-				...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
-			});
-			return true;
-		} catch (err) {
-			if (!requestAbort.signal.aborted && !ended) {
-				logger.warn({ err, sessionId }, "btw stream failed");
-				sendEvent({ type: "error", error: err instanceof Error ? err.message : "Side question stream failed" });
-			}
-			return true;
-		} finally {
-			finishStream();
-			if (typeof res.removeListener === "function") {
-				res.removeListener("close", cleanupStream);
-				res.removeListener("error", cleanupStream);
-			}
-			requestAbort.cleanup();
-		}
-	}
+		return honoJson(c, 200, {
+			answer: detailed.answer,
+			...(detailed.thinking ? { thinking: detailed.thinking } : {}),
+			...(detailed.startedAt ? { startedAt: detailed.startedAt } : {}),
+			...(detailed.finishedAt ? { finishedAt: detailed.finishedAt } : {}),
+			...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
+			...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
+		});
+	});
 
-	if (method === "POST" && url === "/api/btw/bring-back") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.post("/api/btw/bring-back", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
 		const question = typeof body.question === "string" ? body.question.trim() : "";
 		const answer = typeof body.answer === "string" ? body.answer.trim() : "";
 		if (!sessionId || !question || !answer) {
-			json(res, 400, { error: "Missing sessionId, question or answer" });
-			return true;
+			return honoJson(c, 400, { error: "Missing sessionId, question or answer" });
 		}
 		const sessionPath = await sessionPathFor(ctx, sessionId);
-		if (!sessionPath) {
-			json(res, 404, { error: "Session not found" });
-			return true;
-		}
+		if (!sessionPath) return honoJson(c, 404, { error: "Session not found" });
 		try {
 			// Route via AgentExecutor so worker-pool mode (where Master skips initSession)
 			// appends the note through the worker IPC `append_notification` op.
@@ -599,12 +423,90 @@ export async function handleBtwRoutes(
 			);
 		} catch (err) {
 			logger.warn({ err, sessionId }, "btw bring-back failed");
-			json(res, 500, { error: "Failed to append the note to the session" });
-			return true;
+			return honoJson(c, 500, { error: "Failed to append the note to the session" });
 		}
-		json(res, 200, { ok: true });
-		return true;
-	}
+		return honoJson(c, 200, { ok: true });
+	});
 
-	return false;
+	app.post("/api/btw/ask/stream", async (c) => {
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const parsed = await parseBtwAskRequest(body, ctx);
+		if (!parsed.ok) return honoJson(c, parsed.status, { error: parsed.error });
+		if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+		const stream = openSse(c);
+		if (!stream.closed) void streamAnswer(stream, ctx, parsed.value);
+		return stream.response;
+	});
+}
+
+async function streamAnswer(stream: SseStream, ctx: BtwRouteContext, input: ParsedBtwAskRequest) {
+	const { send: sendEvent, signal } = stream;
+	const {
+		sessionId,
+		question,
+		thread,
+		investigate,
+		isGlobal,
+		activeWorkspaceId,
+		scopedWorkspaceIds,
+		modelOverride,
+		thinkingLevelOverride,
+		sessionDigest,
+		systemPromptOverride,
+	} = input;
+	try {
+		const startedAt = new Date().toISOString();
+		if (!sendEvent({ type: "start", startedAt })) return;
+		const investigation = investigate && ctx.paths && ctx.workspaceRegistry
+			? await investigateGlobalContext({
+				dataDir: ctx.dataDir,
+				paths: ctx.paths,
+				workspaceRegistry: ctx.workspaceRegistry,
+				question,
+				scope: isGlobal ? "global" : "session",
+				...(isGlobal ? {} : { sessionId }),
+				activeWorkspaceId,
+				scopedWorkspaceIds,
+				signal,
+				onStep: (step) => sendEvent({ type: "trace_step", step }),
+			})
+			: { contextDigest: "", traceSteps: [], refs: [] };
+		if (stream.closed) return;
+		if (investigation.refs.length > 0) {
+			if (!sendEvent({ type: "refs", refs: investigation.refs })) return;
+		}
+		const combinedDigest = [sessionDigest, investigation.contextDigest].filter(Boolean).join("\n\n");
+		const detailed = await streamSideQuestion({
+			contextDigest: combinedDigest,
+			thread,
+			question,
+			signal,
+			...(modelOverride ? { modelOverride } : {}),
+			...(thinkingLevelOverride ? { thinkingLevelOverride } : {}),
+			...(systemPromptOverride ? { systemPromptOverride } : {}),
+			onThinkingDelta: (delta) => sendEvent({ type: "thinking_delta", delta }),
+			onTextDelta: (delta) => sendEvent({ type: "text_delta", delta }),
+		});
+		if (stream.closed) return;
+		if (!detailed?.answer) {
+			sendEvent({ type: "error", error: "Side question completion failed or timed out" });
+			return;
+		}
+		sendEvent({
+			type: "done",
+			answer: detailed.answer,
+			...(detailed.thinking ? { thinking: detailed.thinking } : {}),
+			startedAt: detailed.startedAt ?? startedAt,
+			finishedAt: detailed.finishedAt ?? new Date().toISOString(),
+			...(investigation.traceSteps.length > 0 ? { traceSteps: investigation.traceSteps } : {}),
+			...(investigation.refs.length > 0 ? { refs: investigation.refs } : {}),
+		});
+	} catch (err) {
+		if (!stream.closed) {
+			logger.warn({ err, sessionId }, "btw stream failed");
+			sendEvent({ type: "error", error: err instanceof Error ? err.message : "Side question stream failed" });
+		}
+	} finally {
+		stream.finish();
+	}
 }

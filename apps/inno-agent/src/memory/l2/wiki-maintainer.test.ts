@@ -91,13 +91,13 @@ describe("L2 wiki maintenance", () => {
 		expect(readFileSync(join(root, "wiki", "log.md"), "utf8")).toContain("# L2 Wiki Log");
 	});
 
-	it("keeps source provenance in the page and rebuilt index", () => {
+	it("keeps source provenance in the page and rebuilt index", async () => {
 		const root = makeTempDir();
 		ensureL2Directories(root);
 		const source = entry();
 		const pagePath = createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 		source.wikiPages = [pagePath];
-		rebuildIndex(root, [source]);
+		await rebuildIndex(root, [source]);
 
 		const page = readFileSync(join(root, pagePath), "utf8");
 		const parsed = parseFrontmatter(page);
@@ -140,7 +140,7 @@ describe("L2 wiki maintenance", () => {
 		expect(updateIndexAfterIngest(root, [pagePath])).toBe(false);
 	});
 
-	it("preserves schema-defined directories when rebuilding the index", () => {
+	it("preserves schema-defined directories when rebuilding the index", async () => {
 		const root = makeTempDir();
 		ensureL2Directories(root);
 		mkdirSync(join(root, "wiki", "methods"), { recursive: true });
@@ -149,7 +149,7 @@ describe("L2 wiki maintenance", () => {
 			updated: "2026-07-30", status: "draft", confidence: "medium",
 		})}\n# Custom method\n`, "utf8");
 
-		rebuildIndex(root, []);
+		await rebuildIndex(root, []);
 		expect(readFileSync(join(root, "wiki", "index.md"), "utf8")).toContain("[[methods/custom]] — Custom method");
 	});
 });

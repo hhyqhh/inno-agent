@@ -192,9 +192,9 @@ export async function initializeAgentRuntime(
 						?? paths.workspaceDir;
 					let latestRunSummary: string | undefined;
 					try {
-						const last = runRecordStore.getLatestForSession(sessionId);
+						const last = await runRecordStore.getLatestForSession(sessionId);
 						if (last) {
-							const tail = runRecordStore.getOutputTail(last, 80);
+							const tail = await runRecordStore.getOutputTail(last, 80);
 							latestRunSummary = [
 								"[最近一次代码运行]",
 								`命令: ${last.command}`,

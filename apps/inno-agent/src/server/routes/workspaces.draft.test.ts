@@ -1,7 +1,6 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { describe, expect, it, vi } from "vitest";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 const mocks = vi.hoisted(() => ({ completePromptOnce: vi.fn(), getLoadedSkills: vi.fn() }));
 vi.mock("../../agent/pi-runner.js", () => mocks);
@@ -23,17 +22,14 @@ describe("workspace draft recommendations", () => {
 			workspaceRegistry: { listWorkspacesAsync: async () => [] },
 			listSkillLibrary: async () => [...earlierLibrarySkills, { ...local, installed: true }, library, libraryAlternative],
 		} as unknown as WorkspacesRouteContext;
-		const req = Readable.from([Buffer.from(JSON.stringify({ description: "数学备课" }))]) as unknown as IncomingMessage;
-		req.headers = {};
-		const res = { writeHead: vi.fn(), end: vi.fn() };
-
-		expect(await handleWorkspacesRoutes(req, res as unknown as ServerResponse, "POST", "/api/workspaces/draft", context)).toBe(true);
-		expect(res.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		const res = await requestJson(app, "POST", "/api/workspaces/draft", { description: "数学备课" });
+		expect(res.status).toBe(200);
 		const [prompt] = mocks.completePromptOnce.mock.calls[0];
 		const { skills } = JSON.parse(prompt.split("\n").at(-1));
 		expect(skills).toEqual([{ name: library.name, description: library.description }, local, localAlternative,
 			{ name: libraryAlternative.name, description: libraryAlternative.description }]);
-		expect(JSON.parse(res.end.mock.calls[0][0])).toEqual({
+		expect(res.body).toEqual({
 			name: "数学备课", purpose: "设计课堂练习", skillNames: [local.name], linkedWorkspaceIds: [], librarySkills: [library],
 			alternativeSkills: [{ ...localAlternative, installed: true }, libraryAlternative],
 		});

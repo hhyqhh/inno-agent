@@ -1,4 +1,3 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import {
 	deleteManagedServer,
 	getMcpOverview,
@@ -8,7 +7,7 @@ import {
 } from "../../mcp/mcp-config-store.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { ConfigStore } from "../config-store.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
 
 export interface McpRouteContext {
 	paths: RuntimePaths;
@@ -16,66 +15,46 @@ export interface McpRouteContext {
 	scheduleSkillsReload: () => void;
 }
 
-/**
- * /api/mcp* route domain (managed file: <configDir>/mcp-adapter.json).
- */
-export async function handleMcpRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: McpRouteContext,
-): Promise<boolean> {
+export function registerMcpRoutes(app: HttpApp, ctx: McpRouteContext) {
 	const { paths, configStore } = ctx;
 
-	if (method === "GET" && url === "/api/mcp") {
-		json(res, 200, await getMcpOverview(configStore.get(), paths));
-		return true;
-	}
+	app.get("/api/mcp", async (c) => {
+		return honoJson(c, 200, await getMcpOverview(configStore.get(), paths));
+	});
 
-	const mcpServerPutMatch = matchRoute("PUT", method, url, "/api/mcp/servers/:name");
-	if (mcpServerPutMatch) {
-		const name = mcpServerPutMatch.name;
-		const body = (await readBody(req)) as McpServerEntry;
+	app.put("/api/mcp/servers/:name", async (c) => {
+		const name = c.req.param("name");
+		const body = (await parseHonoJsonBody(c)) as McpServerEntry;
 		try {
 			await upsertManagedServer(paths, name, body);
 		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : "Invalid server definition" });
-			return true;
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : "Invalid server definition" });
 		}
 		// Best-effort hot apply; if the runtime doesn't pick it up the UI
 		// tells the user to restart (same fire-and-forget pattern as skills).
 		ctx.scheduleSkillsReload();
-		json(res, 200, await getMcpOverview(configStore.get(), paths));
-		return true;
-	}
+		return honoJson(c, 200, await getMcpOverview(configStore.get(), paths));
+	});
 
-	const mcpServerPatchMatch = matchRoute("PATCH", method, url, "/api/mcp/servers/:name");
-	if (mcpServerPatchMatch) {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.patch("/api/mcp/servers/:name", async (c) => {
+		const name = c.req.param("name");
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.disabled !== "boolean") {
-			json(res, 400, { error: "disabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "disabled must be a boolean" });
 		}
-		if (!await setManagedServerDisabled(paths, mcpServerPatchMatch.name, body.disabled)) {
-			json(res, 404, { error: "Server not found in managed config (it may come from an external config file)" });
-			return true;
+		if (!await setManagedServerDisabled(paths, name, body.disabled)) {
+			return honoJson(c, 404, { error: "Server not found in managed config (it may come from an external config file)" });
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, await getMcpOverview(configStore.get(), paths));
-		return true;
-	}
+		return honoJson(c, 200, await getMcpOverview(configStore.get(), paths));
+	});
 
-	const mcpServerDeleteMatch = matchRoute("DELETE", method, url, "/api/mcp/servers/:name");
-	if (mcpServerDeleteMatch) {
-		if (!await deleteManagedServer(paths, mcpServerDeleteMatch.name)) {
-			json(res, 404, { error: "Server not found in managed config (it may come from an external config file)" });
-			return true;
+	app.delete("/api/mcp/servers/:name", async (c) => {
+		const name = c.req.param("name");
+		if (!await deleteManagedServer(paths, name)) {
+			return honoJson(c, 404, { error: "Server not found in managed config (it may come from an external config file)" });
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, await getMcpOverview(configStore.get(), paths));
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, await getMcpOverview(configStore.get(), paths));
+	});
 }

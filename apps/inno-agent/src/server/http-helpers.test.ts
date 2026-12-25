@@ -7,8 +7,6 @@ import { Type } from "typebox";
 import {
 	DEFAULT_MAX_BODY_BYTES,
 	HttpError,
-	isBinaryUploadRequest,
-	matchRoute,
 	readBody,
 	readValidatedBody,
 	streamBodyToTempFile,
@@ -115,39 +113,7 @@ describe("readBody", () => {
 	});
 });
 
-describe("matchRoute", () => {
-	it("decodes parameters and ignores the query string", () => {
-		expect(matchRoute("GET", "GET", "/api/sessions/hello%20world%2F%25%3F?ignored=%", "/api/sessions/:id"))
-			.toEqual({ id: "hello world/%?" });
-	});
-
-	it.each(["%", "%GG", "%E0%A4%A", "%C3%28", "%ED%A0%80", "%F4%90%80%80"])(
-		"rejects malformed parameter encoding %s with HttpError 400",
-		(encoded) => {
-			const match = () => matchRoute("GET", "GET", `/api/sessions/${encoded}`, "/api/sessions/:id");
-			expect(match).toThrowError(HttpError);
-			expect(match).toThrowError(expect.objectContaining({
-				statusCode: 400,
-				message: "Malformed URL encoding",
-			}));
-		},
-	);
-
-	it("returns null before decoding unrelated methods, lengths, or literal prefixes", () => {
-		expect(matchRoute("GET", "POST", "/api/sessions/%", "/api/sessions/:id")).toBeNull();
-		expect(matchRoute("GET", "GET", "/api/sessions/%/extra", "/api/sessions/:id")).toBeNull();
-		expect(matchRoute("GET", "GET", "/api/jobs/%", "/api/sessions/:id")).toBeNull();
-	});
-});
-
 describe("streamBodyToTempFile", () => {
-	it("detects binary upload requests by Content-Type", () => {
-		expect(isBinaryUploadRequest(fakeReq({ "content-type": "application/octet-stream" }))).toBe(true);
-		expect(isBinaryUploadRequest(fakeReq({ "content-type": "Application/Octet-Stream; charset=binary" }))).toBe(true);
-		expect(isBinaryUploadRequest(fakeReq({ "content-type": "application/json" }))).toBe(false);
-		expect(isBinaryUploadRequest(fakeReq({}))).toBe(false);
-	});
-
 	it("streams chunks directly to a temp file, computes sha256, and cleans up idempotently", async () => {
 		const req = fakeReq({ "content-type": "application/octet-stream" });
 		const uploadPromise = streamBodyToTempFile(req, { computeSha256: true });

@@ -17,14 +17,14 @@ export async function createJob(data: CreateJobInput): Promise<ScheduledJob> {
 }
 
 export async function updateJob(id: string, patch: UpdateJobInput): Promise<ScheduledJob> {
-	return apiFetch<ScheduledJob>(`/api/jobs/${id}`, {
+	return apiFetch<ScheduledJob>(`/api/jobs/${encodeURIComponent(id)}`, {
 		method: "PATCH",
 		body: JSON.stringify(patch),
 	});
 }
 
 export async function deleteJob(id: string): Promise<void> {
-	await apiFetch(`/api/jobs/${id}`, { method: "DELETE" });
+	await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function streamJobRun(id: string, sessionId: string, signal?: AbortSignal, occurrenceId?: string): AsyncGenerator<JobRunStreamEvent> {

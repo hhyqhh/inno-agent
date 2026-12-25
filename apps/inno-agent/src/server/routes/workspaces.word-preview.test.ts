@@ -1,10 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 vi.mock("../pdf-response.js", () => ({ servePdf: vi.fn() }));
 vi.mock("../../agent/pi-runner.js", () => ({ applyWorkspaceCwd: vi.fn(), getCurrentSessionId: vi.fn() }));
@@ -14,22 +14,20 @@ vi.mock("../../office/word-preview.js", async (importOriginal) => ({
 
 let root: string;
 let context: WorkspacesRouteContext;
-function response() {
-	const result = { status: 0, headers: {} as Record<string, unknown>, body: undefined as string | Buffer | undefined };
-	return Object.assign(result, {
-		writeHead(status: number, headers: Record<string, unknown>) { result.status = status; result.headers = headers; },
-		end(body: string | Buffer) { result.body = body; },
-	});
-}
 async function get(url: string) {
-	const res = response();
-	expect(await handleWorkspacesRoutes({} as IncomingMessage, res as unknown as ServerResponse, "GET", url, context)).toBe(true);
-	return res;
+	const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+	const res = await app.request(url);
+	return { status: res.status, body: await res.text() };
 }
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "word-preview-route-"));
-	context = { dataDir: root, workspaceRegistry: { resolveWorkspaceDir: vi.fn().mockReturnValue(root) } } as unknown as WorkspacesRouteContext;
+	context = {
+		dataDir: root,
+		workspaceRegistry: {
+			resolveWorkspaceDirByIdAsync: vi.fn().mockResolvedValue(root),
+		},
+	} as unknown as WorkspacesRouteContext;
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); vi.resetAllMocks(); });
 

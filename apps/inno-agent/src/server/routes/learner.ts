@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { loadProfileAsync, updateProfileLockedAsync } from "../../memory/learner/profile-store.js";
 import type {
 	KnowledgeState,
@@ -9,7 +8,7 @@ import type {
 	Misconception,
 } from "../../memory/learner/types.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
 
 export interface LearnerRouteContext {
 	paths: RuntimePaths;
@@ -45,29 +44,17 @@ function normalizePreferences(input: Partial<LearnerPreferences>): LearnerPrefer
 	};
 }
 
-/**
- * /api/learner/* route domain (L1 profile inspect/edit). Returns true when
- * the request was handled. Extracted verbatim from server.ts during the P2
- * route split — behavior unchanged.
- */
-export async function handleLearnerRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: LearnerRouteContext,
-): Promise<boolean> {
+export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	const { paths } = ctx;
 
 	// --- Learner profile API (L1) ---
-	if (method === "GET" && url === "/api/learner/profile") {
+	app.get("/api/learner/profile", async (c) => {
 		const profile = await loadProfileAsync(paths.learnerDataDir);
-		json(res, 200, profile);
-		return true;
-	}
+		return honoJson(c, 200, profile);
+	});
 
-	if (method === "PATCH" && url === "/api/learner/profile") {
-		const body = await readBody(req) as Partial<LearnerProfile>;
+	app.patch("/api/learner/profile", async (c) => {
+		const body = await parseHonoJsonBody(c) as Partial<LearnerProfile>;
 		const profile = await updateProfileLockedAsync(paths.learnerDataDir, (current) => {
 			if (typeof body.profile_summary === "string") {
 				current.profile_summary = body.profile_summary;
@@ -77,14 +64,12 @@ export async function handleLearnerRoutes(
 			}
 			return current;
 		});
-		json(res, 200, profile);
-		return true;
-	}
+		return honoJson(c, 200, profile);
+	});
 
-	if (method === "POST" && url === "/api/learner/profile/summary/generate") {
+	app.post("/api/learner/profile/summary/generate", async (c) => {
 		if (!ctx.completePromptOnce) {
-			json(res, 503, { error: "AI 辅助生成暂不可用" });
-			return true;
+			return honoJson(c, 503, { error: "AI 辅助生成暂不可用" });
 		}
 		const profile = await loadProfileAsync(paths.learnerDataDir);
 		const activeGoals = profile.goals
@@ -115,8 +100,7 @@ export async function handleLearnerRoutes(
 			openMisconceptions.length > 0 ||
 			prefParts.length > 0;
 		if (!hasSignal) {
-			json(res, 400, { error: "画像数据还较少，请先设定学习目标或在对话中积累一些学习记录" });
-			return true;
+			return honoJson(c, 400, { error: "画像数据还较少，请先设定学习目标或在对话中积累一些学习记录" });
 		}
 		const prompt = `请根据以下学习者画像数据，用自然流畅的中文写一段 2~3 句、总长 70~140 字的“关于我的学习”个人学习简介（第一人称“我”或客观简洁风格均可，不要使用列表、标题或 Markdown 符号）。
 
@@ -132,23 +116,20 @@ export async function handleLearnerRoutes(
 		try {
 			const raw = await ctx.completePromptOnce(prompt, 512, 20_000, "lowest");
 			const summary = raw.trim().replace(/^["“]|["”]$/g, "").trim();
-			json(res, 200, { summary });
+			return honoJson(c, 200, { summary });
 		} catch (err) {
-			json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
-	if (method === "POST" && url === "/api/learner/profile/goals/suggest-criteria") {
-		const body = await readBody(req) as { title?: unknown; type?: unknown };
+	app.post("/api/learner/profile/goals/suggest-criteria", async (c) => {
+		const body = await parseHonoJsonBody(c) as { title?: unknown; type?: unknown };
 		const title = typeof body.title === "string" ? body.title.trim() : "";
 		if (!title) {
-			json(res, 400, { error: "请先填写学习目标名称" });
-			return true;
+			return honoJson(c, 400, { error: "请先填写学习目标名称" });
 		}
 		if (!ctx.completePromptOnce) {
-			json(res, 503, { error: "AI 辅助生成暂不可用" });
-			return true;
+			return honoJson(c, 503, { error: "AI 辅助生成暂不可用" });
 		}
 		const type = typeof body.type === "string" ? body.type : "skill";
 		const prompt = `请为以下学习目标拟定 3 条具体、可自检的“达成标准”（即学到什么程度算真正学会了）。
@@ -166,15 +147,14 @@ export async function handleLearnerRoutes(
 				.map((line) => line.trim().replace(/^[-*•·\d.、)\s]+/, "").trim())
 				.filter((line) => line.length > 0)
 				.slice(0, 4);
-			json(res, 200, { criteria });
+			return honoJson(c, 200, { criteria });
 		} catch (err) {
-			json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
-	if (method === "POST" && url === "/api/learner/profile/goals") {
-		const body = await readBody(req) as Partial<LearningGoal>;
+	app.post("/api/learner/profile/goals", async (c) => {
+		const body = await parseHonoJsonBody(c) as Partial<LearningGoal>;
 		const goal: LearningGoal = {
 			goal_id: `goal_${randomUUID().slice(0, 8)}`,
 			title: typeof body.title === "string" ? body.title : "新目标",
@@ -189,16 +169,15 @@ export async function handleLearnerRoutes(
 			profile.goals = [goal, ...profile.goals];
 			return profile;
 		});
-		json(res, 201, goal);
-		return true;
-	}
+		return honoJson(c, 201, goal);
+	});
 
-	const goalPatchMatch = matchRoute("PATCH", method, url, "/api/learner/profile/goals/:goalId");
-	if (goalPatchMatch) {
-		const body = await readBody(req) as Partial<LearningGoal>;
+	app.patch("/api/learner/profile/goals/:goalId", async (c) => {
+		const goalId = c.req.param("goalId");
+		const body = await parseHonoJsonBody(c) as Partial<LearningGoal>;
 		let updatedGoal: LearningGoal | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
-			const index = profile.goals.findIndex((g) => g.goal_id === goalPatchMatch.goalId);
+			const index = profile.goals.findIndex((g) => g.goal_id === goalId);
 			if (index < 0) return null;
 			const current = profile.goals[index];
 			updatedGoal = {
@@ -216,37 +195,33 @@ export async function handleLearnerRoutes(
 			return profile;
 		});
 		if (!updatedGoal) {
-			json(res, 404, { error: "Goal not found" });
-			return true;
+			return honoJson(c, 404, { error: "Goal not found" });
 		}
-		json(res, 200, updatedGoal);
-		return true;
-	}
+		return honoJson(c, 200, updatedGoal);
+	});
 
-	const goalDeleteMatch = matchRoute("DELETE", method, url, "/api/learner/profile/goals/:goalId");
-	if (goalDeleteMatch) {
+	app.delete("/api/learner/profile/goals/:goalId", async (c) => {
+		const goalId = c.req.param("goalId");
 		let deleted = false;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
 			const before = profile.goals.length;
-			profile.goals = profile.goals.filter((g) => g.goal_id !== goalDeleteMatch.goalId);
+			profile.goals = profile.goals.filter((g) => g.goal_id !== goalId);
 			if (profile.goals.length === before) return null;
 			deleted = true;
 			return profile;
 		});
 		if (!deleted) {
-			json(res, 404, { error: "Goal not found" });
-			return true;
+			return honoJson(c, 404, { error: "Goal not found" });
 		}
-		json(res, 200, { deleted: true });
-		return true;
-	}
+		return honoJson(c, 200, { deleted: true });
+	});
 
-	const knowledgePatchMatch = matchRoute("PATCH", method, url, "/api/learner/profile/knowledge/:conceptId");
-	if (knowledgePatchMatch) {
-		const body = await readBody(req) as Partial<KnowledgeState>;
+	app.patch("/api/learner/profile/knowledge/:conceptId", async (c) => {
+		const conceptId = c.req.param("conceptId");
+		const body = await parseHonoJsonBody(c) as Partial<KnowledgeState>;
 		let updatedKnowledge: KnowledgeState | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
-			const index = profile.knowledge_states.findIndex((k) => k.concept_id === knowledgePatchMatch.conceptId);
+			const index = profile.knowledge_states.findIndex((k) => k.concept_id === conceptId);
 			if (index < 0) return null;
 			const current = profile.knowledge_states[index];
 			updatedKnowledge = {
@@ -263,19 +238,17 @@ export async function handleLearnerRoutes(
 			return profile;
 		});
 		if (!updatedKnowledge) {
-			json(res, 404, { error: "Concept not found" });
-			return true;
+			return honoJson(c, 404, { error: "Concept not found" });
 		}
-		json(res, 200, updatedKnowledge);
-		return true;
-	}
+		return honoJson(c, 200, updatedKnowledge);
+	});
 
-	const misconceptionPatchMatch = matchRoute("PATCH", method, url, "/api/learner/profile/misconceptions/:miscId");
-	if (misconceptionPatchMatch) {
-		const body = await readBody(req) as Partial<Misconception>;
+	app.patch("/api/learner/profile/misconceptions/:miscId", async (c) => {
+		const miscId = c.req.param("miscId");
+		const body = await parseHonoJsonBody(c) as Partial<Misconception>;
 		let updatedMisconception: Misconception | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
-			const index = profile.misconceptions.findIndex((m) => m.misconception_id === misconceptionPatchMatch.miscId);
+			const index = profile.misconceptions.findIndex((m) => m.misconception_id === miscId);
 			if (index < 0) return null;
 			const current = profile.misconceptions[index];
 			updatedMisconception = {
@@ -289,12 +262,8 @@ export async function handleLearnerRoutes(
 			return profile;
 		});
 		if (!updatedMisconception) {
-			json(res, 404, { error: "Misconception not found" });
-			return true;
+			return honoJson(c, 404, { error: "Misconception not found" });
 		}
-		json(res, 200, updatedMisconception);
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, updatedMisconception);
+	});
 }

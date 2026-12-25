@@ -1,8 +1,9 @@
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync } from "node:fs";
+import { open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ensureDir, readJson, writeJson } from "../storage/file-store.js";
-import { resolveContainedPath } from "../utils/path-safety.js";
+import { ensureDir, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { RunRecord } from "../shared/terminal-types.js";
 import { logger } from "../logger.js";
 
@@ -11,18 +12,16 @@ const RUN_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 /** Cap how much of a log file we'll slurp into memory when building a tail. */
 const MAX_TAIL_BYTES = 256 * 1024;
 
-function readTailBytes(path: string, maxBytes: number): string {
-	const stat = statSync(path);
-	if (stat.size <= maxBytes) {
-		return readFileSync(path, "utf-8");
-	}
-	const fd = openSync(path, "r");
+async function readTailBytes(path: string, maxBytes: number): Promise<string> {
+	const handle = await open(path, "r");
 	try {
-		const buf = Buffer.alloc(maxBytes);
-		readSync(fd, buf, 0, maxBytes, stat.size - maxBytes);
-		return buf.toString("utf-8");
+		const { size } = await handle.stat();
+		const length = Math.min(size, maxBytes);
+		const buf = Buffer.alloc(length);
+		const { bytesRead } = await handle.read(buf, 0, length, size - length);
+		return buf.toString("utf-8", 0, bytesRead);
 	} finally {
-		closeSync(fd);
+		await handle.close();
 	}
 }
 
@@ -121,22 +120,24 @@ export class RunRecordStore {
 		return record;
 	}
 
-	get(runId: string): RunRecord | null {
+	async get(runId: string): Promise<RunRecord | null> {
 		if (!RUN_ID_RE.test(runId)) return null;
 		// Scan recent date dirs from newest to oldest. Cap to last 14 days.
-		const dirs = this.listDateDirs().slice(0, 14);
+		const dirs = (await this.listDateDirs()).slice(0, 14);
 		for (const dir of dirs) {
-			const meta = resolveContainedPath(dir, `${runId}.json`);
-			if (meta && existsSync(meta)) {
-				return readJson<RunRecord | null>(meta, null);
-			}
+			const meta = await resolveContainedPathAsync(dir, `${runId}.json`);
+			if (!meta) continue;
+			const record = await readJsonAsync<RunRecord | null>(meta, null);
+			if (record) return record;
 		}
 		return null;
 	}
 
-	getOutputTail(record: RunRecord, lines = 80, opts: { raw?: boolean } = {}): string {
+	async getOutputTail(record: RunRecord, lines = 80, opts: { raw?: boolean } = {}): Promise<string> {
 		try {
-			const raw = readTailBytes(record.logPath, MAX_TAIL_BYTES);
+			const logPath = await resolveContainedPathAsync(this.runsDir, record.logPath);
+			if (!logPath) return "";
+			const raw = await readTailBytes(logPath, MAX_TAIL_BYTES);
 			if (!raw) return "";
 			const text = opts.raw ? raw : stripAnsi(raw);
 			const allLines = text.split("\n")
@@ -157,12 +158,14 @@ export class RunRecordStore {
 		}
 	}
 
-	listForSession(sessionId: string, limit = 20): RunRecord[] {
+	async listForSession(sessionId: string, limit = 20): Promise<RunRecord[]> {
 		const results: RunRecord[] = [];
-		for (const dir of this.listDateDirs()) {
-			for (const file of readdirSync(dir)) {
+		for (const dir of await this.listDateDirs()) {
+			for (const file of await readdir(dir)) {
 				if (!file.endsWith(".json")) continue;
-				const meta = readJson<RunRecord | null>(join(dir, file), null);
+				const path = await resolveContainedPathAsync(dir, file);
+				if (!path) continue;
+				const meta = await readJsonAsync<RunRecord | null>(path, null);
 				if (!meta) continue;
 				if (meta.sessionId !== sessionId) continue;
 				results.push(meta);
@@ -174,17 +177,24 @@ export class RunRecordStore {
 		return results.slice(0, limit);
 	}
 
-	getLatestForSession(sessionId: string): RunRecord | null {
-		const list = this.listForSession(sessionId, 1);
+	async getLatestForSession(sessionId: string): Promise<RunRecord | null> {
+		const list = await this.listForSession(sessionId, 1);
 		return list[0] ?? null;
 	}
 
-	private listDateDirs(): string[] {
-		if (!existsSync(this.runsDir)) return [];
-		return readdirSync(this.runsDir)
-			.filter((name) => /^\d{4}-\d{2}-\d{2}$/.test(name))
-			.map((name) => join(this.runsDir, name))
-			.filter((dir) => statSync(dir).isDirectory())
-			.sort((a, b) => basename(b).localeCompare(basename(a)));
+	private async listDateDirs(): Promise<string[]> {
+		try {
+			const entries = await readdir(this.runsDir, { withFileTypes: true });
+			const dirs: string[] = [];
+			for (const entry of entries) {
+				if (!entry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.name)) continue;
+				const dir = await resolveContainedPathAsync(this.runsDir, entry.name);
+				if (dir) dirs.push(dir);
+			}
+			return dirs.sort((a, b) => basename(b).localeCompare(basename(a)));
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+			throw err;
+		}
 	}
 }

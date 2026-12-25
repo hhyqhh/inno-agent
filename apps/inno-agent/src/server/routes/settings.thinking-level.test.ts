@@ -1,11 +1,11 @@
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import { getAgentExecutor, setAgentExecutor } from "../../agent/executor.js";
 import { applyChatThinkingLevel, refreshConfiguredProviders, syncConfig } from "../../agent/pi-runner.js";
 import { createMemoryConfigStore } from "../config-store.js";
-import { handleSettingsRoutes } from "./settings.js";
+import { registerSettingsProviderRoutes } from "./settings-providers.js";
+import { buildSafeSettings, registerSettingsRoutes } from "./settings.js";
 
 const piRunner = vi.hoisted(() => ({
 	getSessionIfInitialized: vi.fn(() => null),
@@ -36,14 +36,6 @@ describe("thinking level settings route", () => {
 
 	async function request(method: string, url: string, body?: unknown): Promise<{ status: number; payload: any }> {
 		config = { defaultProvider: "deepseek", defaultModel: "deepseek-flash", providers: { deepseek } } as InnoConfig;
-		const req = (body === undefined ? Readable.from([]) : Readable.from([Buffer.from(JSON.stringify(body))])) as IncomingMessage;
-		req.headers = {};
-		let status = 0;
-		let responseBody = "";
-		const res = {
-			writeHead: vi.fn((code: number) => { status = code; }),
-			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
-		} as unknown as ServerResponse;
 		const configStore = createMemoryConfigStore(config, {
 			onSync: (next) => {
 				config = next;
@@ -56,9 +48,13 @@ describe("thinking level settings route", () => {
 			reloadFeishuChannel: vi.fn(),
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
-		} as unknown as Parameters<typeof handleSettingsRoutes>[4];
-		expect(await handleSettingsRoutes(req, res, method, url, ctx)).toBe(true);
-		return { status, payload: responseBody ? JSON.parse(responseBody) : {} };
+		} as unknown as Parameters<typeof registerSettingsRoutes>[1];
+		const app = routeTestApp((router) => {
+			registerSettingsRoutes(router, ctx);
+			registerSettingsProviderRoutes(router, { configStore, buildSafeSettings });
+		});
+		const result = await requestJson(app, method, url, body);
+		return { status: result.status, payload: result.body };
 	}
 
 	const stored = (id: string) => config.providers.deepseek.models.find((model) => model.id === id);

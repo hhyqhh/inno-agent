@@ -1,35 +1,18 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { TerminalSessionManager } from "../../terminal/terminal-session-manager.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { handlePracticeRoutes } from "./practice.js";
+import { registerPracticeRoutes } from "./practice.js";
 
 const indexPageByPath = vi.fn(async () => {});
 
 vi.mock("../../memory/l2/l2-memory.js", () => ({
 	getL2Memory: () => ({ indexPageByPath }),
 }));
-
-function makeReq(body: unknown): IncomingMessage {
-	const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-	req.headers = {};
-	return req;
-}
-
-function makeRes() {
-	let status = 0;
-	let body = "";
-	const res = {
-		writeHead: vi.fn((code: number) => { status = code; }),
-		end: vi.fn((chunk?: string) => { body = chunk ?? ""; }),
-	} as unknown as ServerResponse;
-	return { res, getStatus: () => status, getJson: () => (body ? JSON.parse(body) : null) };
-}
 
 describe("POST /api/runs/:id/archive L2 indexing", () => {
 	let l2DataDir: string;
@@ -41,6 +24,24 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 
 	afterEach(() => {
 		rmSync(l2DataDir, { recursive: true, force: true });
+	});
+
+	it("requires a session query and decodes terminal and run IDs only once", async () => {
+		const close = vi.fn();
+		const get = vi.fn().mockReturnValue(null);
+		const app = routeTestApp((router) => registerPracticeRoutes(router, {
+			l2DataDir,
+			terminalManager: { close } as unknown as TerminalSessionManager,
+			runRecordStore: { get } as unknown as RunRecordStore,
+			workspaceRegistry: {} as WorkspaceRegistry,
+		}));
+		expect(await requestJson(app, "GET", "/api/runs")).toEqual({ status: 400, body: { error: "Missing sessionId" } });
+		expect((await requestJson(app, "POST", "/api/terminal/sessions/a%252Fb/close")).status).toBe(200);
+		expect(close).toHaveBeenCalledExactlyOnceWith("a%2Fb");
+		await requestJson(app, "GET", "/api/runs/a%252Fb?lines=5");
+		await requestJson(app, "POST", "/api/runs/a%252Fb/archive");
+		expect((await requestJson(app, "GET", "/api/runs/bad%")).status).toBe(400);
+		expect(get.mock.calls).toEqual([["a%2Fb"], ["a%2Fb"]]);
 	});
 
 	it("writes the archived run markdown, indexes it in L2 memory, and rebuilds wiki/index.md", async () => {
@@ -56,7 +57,7 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 			exitCode: 0,
 		};
 		const ctx = {
-			workspaceRegistry: { getWorkspace: () => ({ id: "ws-1", name: "Physics" }) } as unknown as WorkspaceRegistry,
+			workspaceRegistry: { getWorkspaceAsync: async () => ({ id: "ws-1", name: "Physics" }) } as unknown as WorkspaceRegistry,
 			l2DataDir,
 			terminalManager: {} as TerminalSessionManager,
 			runRecordStore: {
@@ -65,16 +66,10 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 			} as unknown as RunRecordStore,
 		};
 
-		const first = makeRes();
-		expect(await handlePracticeRoutes(
-			makeReq({ title: "Gravity Check", note: "verified" }),
-			first.res,
-			"POST",
-			"/api/runs/run-abc/archive",
-			ctx,
-		)).toBe(true);
-		expect(first.getStatus()).toBe(201);
-		expect(first.getJson()).toEqual({
+		const app = routeTestApp((router) => registerPracticeRoutes(router, ctx));
+		const first = await requestJson(app, "POST", "/api/runs/run-abc/archive", { title: "Gravity Check", note: "verified" });
+		expect(first.status).toBe(201);
+		expect(first.body).toEqual({
 			path: "wiki/analysis/run-run-abc.md",
 			title: "Gravity Check",
 			runId: "run-abc",
@@ -90,9 +85,8 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 		expect(wikiIndex).toContain("[[analysis/run-run-abc]]");
 
 		// Archiving the same run a second time returns 409 without re-indexing.
-		const duplicate = makeRes();
-		await handlePracticeRoutes(makeReq({}), duplicate.res, "POST", "/api/runs/run-abc/archive", ctx);
-		expect(duplicate.getStatus()).toBe(409);
+		const duplicate = await requestJson(app, "POST", "/api/runs/run-abc/archive", {});
+		expect(duplicate.status).toBe(409);
 		expect(indexPageByPath).toHaveBeenCalledTimes(1);
 	});
 });

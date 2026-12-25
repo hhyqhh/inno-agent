@@ -1,3 +1,6 @@
+import { readdir } from "node:fs/promises";
+import { readTextAsync } from "../storage/file-store.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { RuntimePaths } from "../runtime.js";
@@ -94,15 +97,22 @@ function readPresetMeta(dir: string, id: string): PresetMeta | null {
 	return parsePresetMeta(readFileSync(metaPath, "utf-8"), id);
 }
 
-function listPresetsFromRoots(roots: string[]): PresetMeta[] {
+async function listPresetsFromRoots(roots: string[]): Promise<PresetMeta[]> {
 	const byId = new Map<string, PresetMeta>();
 	for (const root of roots) {
-		if (!existsSync(root)) continue;
-		for (const entry of readdirSync(root, { withFileTypes: true })) {
+		const entries = await readdir(root, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+			if (err.code === "ENOENT") return [];
+			throw err;
+		});
+		for (const entry of entries) {
 			if (!entry.isDirectory()) continue;
 			if (entry.name === "__MACOSX" || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
 			if (!isValidPresetId(entry.name)) continue;
-			const meta = readPresetMeta(join(root, entry.name), entry.name);
+			const file = await resolveContainedPathAsync(root, entry.name + "/preset.json");
+			if (!file) continue;
+			const text = await readTextAsync(file);
+			if (!text) continue;
+			const meta = parsePresetMeta(text, entry.name);
 			if (meta) byId.set(meta.id, meta);
 		}
 	}
@@ -110,7 +120,7 @@ function listPresetsFromRoots(roots: string[]): PresetMeta[] {
 }
 
 /** List only the presets shipped with the app. */
-export function listBundledPresets(paths: RuntimePaths): PresetMeta[] {
+export function listBundledPresets(paths: RuntimePaths): Promise<PresetMeta[]> {
 	return listPresetsFromRoots([bundledPresetsDir(paths)]);
 }
 
@@ -119,7 +129,7 @@ export function listBundledPresets(paths: RuntimePaths): PresetMeta[] {
  * bundled with the app (cache wins on id collision). Best-effort — invalid
  * presets are skipped. Used as a fallback when the remote hub is unreachable.
  */
-export function listPresets(paths: RuntimePaths): PresetMeta[] {
+export function listPresets(paths: RuntimePaths): Promise<PresetMeta[]> {
 	// Bundled first, then cache overrides (a downloaded preset is fresher).
 	return listPresetsFromRoots([bundledPresetsDir(paths), presetsDir(paths)]);
 }

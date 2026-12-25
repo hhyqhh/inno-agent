@@ -1,43 +1,19 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { PassThrough } from "node:stream";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getCurrentSessionId } from "../../agent/pi-runner.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "../workspace-activity-store.js";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 vi.mock("../../agent/pi-runner.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../agent/pi-runner.js")>();
-	return { ...original, getCurrentSessionId: () => "other-session.jsonl" };
+	return { ...original, getCurrentSessionId: vi.fn(() => "other-session.jsonl") };
 });
-
-function fakeReq(payload: unknown): HttpReq & PassThrough {
-	const stream = new PassThrough() as HttpReq & PassThrough;
-	stream.headers = {};
-	stream.end(JSON.stringify(payload));
-	return stream;
-}
-
-function fakeRes(): ServerResponse & { statusCode: number; body: () => unknown } {
-	let body = "";
-	const res = {
-		statusCode: 0,
-		writeHead(status: number) {
-			res.statusCode = status;
-			return res;
-		},
-		end(chunk?: string) {
-			body = chunk ?? "";
-			return res;
-		},
-		body: () => (body ? JSON.parse(body) : undefined),
-	} as unknown as ServerResponse & { statusCode: number; body: () => unknown };
-	return res;
-}
 
 let dir: string;
 let dataDir: string;
@@ -97,37 +73,28 @@ describe("session workspace switch routes", () => {
 			access: "read_write",
 		});
 
-		const previewResponse = fakeRes();
-		await handleWorkspacesRoutes(
-			fakeReq({}),
-			previewResponse,
-			"GET",
+		const previewResponse = await requestJson(routeTestApp((app) => registerWorkspacesRoutes(app, ctx)), "GET",
 			`/api/sessions/${encodeURIComponent(sessionId)}/workspace/switch-preview?targetWorkspaceId=${encodeURIComponent(targetId)}`,
-			ctx,
 		);
-		expect(previewResponse.statusCode).toBe(200);
-		expect(previewResponse.body()).toMatchObject({
+		expect(previewResponse.status).toBe(200);
+		expect(previewResponse.body).toMatchObject({
 			sourceWorkspace: { name: "源工作区" },
 			targetWorkspace: { name: "目标工作区" },
 		});
-		const previewBody = previewResponse.body() as { files: unknown[] };
+		const previewBody = previewResponse.body as { files: unknown[] };
 		expect(previewBody.files).toEqual(expect.arrayContaining([
 			expect.objectContaining({ path: "notes.md", access: "read_write", exists: true, selectable: true }),
 			expect.objectContaining({ path: "move.md", access: "read_write", exists: true, selectable: true }),
 		]));
 		expect(registry.getSessionWorkspaceId(sessionId)).not.toBe(targetId);
 
-		const switchResponse = fakeRes();
-		await handleWorkspacesRoutes(
-			fakeReq({ targetWorkspaceId: targetId, fileActions: { "notes.md": "copy", "move.md": "move" } }),
-			switchResponse,
-			"POST",
+		const switchResponse = await requestJson(routeTestApp((app) => registerWorkspacesRoutes(app, ctx)), "POST",
 			`/api/sessions/${encodeURIComponent(sessionId)}/workspace/switch`,
-			ctx,
+			{ targetWorkspaceId: targetId, fileActions: { "notes.md": "copy", "move.md": "move" } },
 		);
-		expect(switchResponse.statusCode).toBe(200);
-		expect(switchResponse.body()).toMatchObject({ switched: true, statistics: { success: 2, selected: 2 } });
-		const switchBody = switchResponse.body() as { files: unknown[] };
+		expect(switchResponse.status).toBe(200);
+		expect(switchResponse.body).toMatchObject({ switched: true, statistics: { success: 2, selected: 2 } });
+		const switchBody = switchResponse.body as { files: unknown[] };
 		expect(switchBody.files).toEqual(expect.arrayContaining([
 			expect.objectContaining({ path: "notes.md", action: "copy", status: "copied" }),
 			expect.objectContaining({ path: "move.md", action: "move", status: "moved" }),
@@ -137,6 +104,17 @@ describe("session workspace switch routes", () => {
 		expect(() => readFileSync(`${sourceRoot}/move.md`, "utf8")).toThrow();
 		expect(readFileSync(`${registry.resolveWorkspaceDir(targetId)}/notes.md`, "utf8")).toBe("keep me");
 		expect(readFileSync(`${registry.resolveWorkspaceDir(targetId)}/move.md`, "utf8")).toBe("move me");
+	});
+
+	it("restores the original binding before returning 409 when a queued switch times out", async () => {
+		vi.mocked(getCurrentSessionId).mockReturnValueOnce(sessionId);
+		const sourceId = registry.getSessionWorkspaceId(sessionId);
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, ctx));
+		const result = await requestJson(app, "POST", "/api/sessions/" + sessionId + "/workspace/switch", {
+			targetWorkspaceId: targetId, fileActions: {},
+		});
+		expect(result).toEqual({ status: 409, body: { error: "session_busy" } });
+		expect(registry.getSessionWorkspaceId(sessionId)).toBe(sourceId);
 	});
 
 	it("rejects active sessions before preview or file mutation", async () => {
@@ -149,16 +127,11 @@ describe("session workspace switch routes", () => {
 			baselineMessageCount: 0,
 			baselineSessionRevision: "initial",
 		});
-		const response = fakeRes();
-		await handleWorkspacesRoutes(
-			fakeReq({}),
-			response,
-			"GET",
+		const response = await requestJson(routeTestApp((app) => registerWorkspacesRoutes(app, ctx)), "GET",
 			`/api/sessions/${encodeURIComponent(sessionId)}/workspace/switch-preview?targetWorkspaceId=${encodeURIComponent(targetId)}`,
-			ctx,
 		);
-		expect(response.statusCode).toBe(409);
-		expect(response.body()).toMatchObject({ error: "Cannot rebind a session with an active chat turn" });
+		expect(response.status).toBe(409);
+		expect(response.body).toMatchObject({ error: "Cannot rebind a session with an active chat turn" });
 		streamRegistry.finishTurn(active, "aborted", { type: "aborted", reason: "test" }, { persisted: false });
 		streamRegistry.cleanupExpiredTurns(Date.now(), 0);
 	});

@@ -1,13 +1,12 @@
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { describe, expect, it, vi } from "vitest";
 import { ChannelRegistry } from "../../channels/channel.js";
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { createMemoryConfigStore } from "../config-store.js";
-import { handleChannelsRoutes } from "./channels.js";
-import { handleSettingsRoutes } from "./settings.js";
+import { registerChannelsRoutes } from "./channels.js";
+import { registerSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	getSessionIfInitialized: () => null,
@@ -20,22 +19,6 @@ vi.mock("../../config.js", async (original) => ({
 	...await original<typeof import("../../config.js")>(),
 	saveConfig: vi.fn((_path, config) => config),
 }));
-
-function makeReq(body: unknown, headers: Record<string, string> = {}): IncomingMessage {
-	const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-	req.headers = headers;
-	return req;
-}
-
-function makeRes() {
-	let status = 0;
-	let payload = "";
-	const res = {
-		writeHead: vi.fn((code: number) => { status = code; }),
-		end: vi.fn((chunk?: string) => { payload = chunk ?? ""; }),
-	} as unknown as ServerResponse;
-	return { res, getStatus: () => status, getJson: () => (payload ? JSON.parse(payload) : null) };
-}
 
 describe("channels live bridge token & settings hot-reload", () => {
 	it("reads bridgeToken dynamically so rotated tokens take effect immediately", async () => {
@@ -55,48 +38,47 @@ describe("channels live bridge token & settings hot-reload", () => {
 			setWechatChannel: vi.fn(),
 		};
 
+		const app = routeTestApp((router) => registerChannelsRoutes(router, ctx));
 		const payload = { channel: "qq", messageId: "m1", chatId: "c1", text: "hi" };
 
+		for (const name of ["wechat", "feishu"]) {
+			const path = "/api/channels/" + name + "/qr-status";
+			expect((await app.request(path)).status).toBe(400);
+			expect((await app.request(path + "-extra")).status).toBe(404);
+			expect((await app.request(path + "/other")).status).toBe(404);
+		}
+
 		// v1 accepted -> passes auth (400 because qq isn't registered yet)
-		const r1 = makeRes();
-		await handleChannelsRoutes(makeReq(payload, { authorization: "Bearer token-v1" }), r1.res, "POST", "/api/bridge/messages", ctx);
-		expect(r1.getStatus()).toBe(400);
+		const r1 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v1" });
+		expect(r1.status).toBe(400);
 
 		// Rotate token to v2 -> old v1 is rejected with 401, new v2 passes auth (400 not registered)
 		currentToken = "token-v2";
-		const r2 = makeRes();
-		await handleChannelsRoutes(makeReq(payload, { authorization: "Bearer token-v1" }), r2.res, "POST", "/api/bridge/messages", ctx);
-		expect(r2.getStatus()).toBe(401);
+		const r2 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v1" });
+		expect(r2.status).toBe(401);
 
-		const r3 = makeRes();
-		await handleChannelsRoutes(makeReq(payload, { authorization: "Bearer token-v2" }), r3.res, "POST", "/api/bridge/messages", ctx);
-		expect(r3.getStatus()).toBe(400);
+		const r3 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v2" });
+		expect(r3.status).toBe(400);
 	});
 
 	it("invokes reloadChannels when provided on PUT /api/settings/channels", async () => {
 		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const reloadFeishuChannel = vi.fn(async () => {});
 		const reloadChannels = vi.fn(async () => {});
-		const res = makeRes();
-		await handleSettingsRoutes(
-			makeReq({
-				bridge: { token: "bridge-secret" },
-				channels: { qq: { enabled: true, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:9999" } },
-			}),
-			res.res,
-			"PUT",
-			"/api/settings/channels",
-			{
-				paths: { configPath: "/tmp/inno-config.json" } as RuntimePaths,
-				configStore,
-				reloadFeishuChannel,
-				reloadChannels,
-				scheduleSkillsReload: vi.fn(),
-				invalidateContentSource: vi.fn(),
-			},
-		);
+		const app = routeTestApp((router) => registerSettingsRoutes(router, {
+			paths: { configPath: "/tmp/inno-config.json" } as RuntimePaths,
+			configStore,
+			reloadFeishuChannel,
+			reloadChannels,
+			scheduleSkillsReload: vi.fn(),
+			invalidateContentSource: vi.fn(),
+		}));
+		const res = await requestJson(app, "PUT", "/api/settings/channels", {
+			bridge: { token: "bridge-secret" },
+			channels: { qq: { enabled: true, mode: "bridge", sidecarBaseUrl: "http://127.0.0.1:9999" } },
+		});
 
-		expect(res.getStatus()).toBe(200);
+		expect(res.status).toBe(200);
 		expect(reloadChannels).toHaveBeenCalledOnce();
 		expect(reloadFeishuChannel).not.toHaveBeenCalled();
 	});
@@ -114,26 +96,13 @@ describe("channels live bridge token & settings hot-reload", () => {
 			invalidateContentSource: vi.fn(),
 		};
 
-		const keepRes = makeRes();
-		await handleSettingsRoutes(
-			makeReq({ feishu: { appId: "cli_123", appSecret: "****" } }),
-			keepRes.res,
-			"PUT",
-			"/api/settings/channels",
-			ctx,
-		);
-		expect(keepRes.getStatus()).toBe(200);
+		const app = routeTestApp((router) => registerSettingsRoutes(router, ctx));
+		const keepRes = await requestJson(app, "PUT", "/api/settings/channels", { feishu: { appId: "cli_123", appSecret: "****" } });
+		expect(keepRes.status).toBe(200);
 		expect(configStore.get().feishu?.appSecret).toBe("real-feishu-secret");
 
-		const updateRes = makeRes();
-		await handleSettingsRoutes(
-			makeReq({ feishu: { appId: "cli_123", appSecret: "new-feishu-secret" } }),
-			updateRes.res,
-			"PUT",
-			"/api/settings/channels",
-			ctx,
-		);
-		expect(updateRes.getStatus()).toBe(200);
+		const updateRes = await requestJson(app, "PUT", "/api/settings/channels", { feishu: { appId: "cli_123", appSecret: "new-feishu-secret" } });
+		expect(updateRes.status).toBe(200);
 		expect(configStore.get().feishu?.appSecret).toBe("new-feishu-secret");
 	});
 });

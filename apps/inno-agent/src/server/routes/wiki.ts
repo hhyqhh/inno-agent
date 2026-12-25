@@ -1,4 +1,3 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
@@ -16,10 +15,14 @@ import {
 	writeContainedFileAsync,
 } from "../../utils/path-safety.js";
 import {
-	isBinaryUploadRequest,
-	json,
-	readBody,
-	rejectBinaryUpload,
+	binaryBodyStream,
+	honoJson,
+	isBinaryUpload,
+	parseHonoJsonBody,
+	rejectEarlyUpload,
+	type HttpApp,
+} from "../hono-helpers.js";
+import {
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -110,17 +113,8 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
 	}
 }
 
-export async function handleWikiRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: WikiRouteContext,
-): Promise<boolean> {
-	const { l2DataDir } = ctx;
-
-	// --- Wiki API ---
-	if (method === "GET" && url === "/api/wiki/pages") {
+export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext) {
+	app.get("/api/wiki/pages", async (c) => {
 		try {
 			const sourceIds = manifestSourceIdByWikiPath(l2DataDir);
 			const pages: unknown[] = [];
@@ -137,152 +131,108 @@ export async function handleWikiRoutes(
 					});
 				}
 			}
-			json(res, 200, pages);
+			return honoJson(c, 200, pages);
 		} catch (err) {
 			logger.warn({ err }, "failed to list wiki pages");
-			json(res, 200, []);
+			return honoJson(c, 200, []);
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url.startsWith("/api/wiki/page?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const path = params.get("path");
-		if (!path) {
-			json(res, 400, { error: "Missing path parameter" });
-			return true;
-		}
+	app.get("/api/wiki/page", async (c) => {
+		const path = c.req.query("path");
+		if (!path) return honoJson(c, 400, { error: "Missing path parameter" });
 		const target = await resolveWikiPageTargetAsync(l2DataDir, path);
-		if (!target) {
-			json(res, 400, { error: "Invalid wiki path" });
-			return true;
-		}
-		if (!(await fileExistsAsync(target.wikiRoot))) {
-			json(res, 404, { error: "Wiki page not found" });
-			return true;
-		}
+		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
+		if (!(await fileExistsAsync(target.wikiRoot))) return honoJson(c, 404, { error: "Wiki page not found" });
 		try {
 			const opened = await openContainedFileAsync(target.wikiRoot, target.relUnderWiki, "read");
 			try {
 				const info = await opened.handle.stat();
-				if (!info.isFile()) {
-					json(res, 404, { error: "Wiki page not found" });
-					return true;
-				}
+				if (!info.isFile()) return honoJson(c, 404, { error: "Wiki page not found" });
 				if (info.size > MAX_WIKI_PAGE_BYTES) {
-					json(res, 413, { error: "Wiki page exceeds maximum allowed size" });
-					return true;
+					return honoJson(c, 413, { error: "Wiki page exceeds maximum allowed size" });
 				}
 				const content = await opened.handle.readFile({ encoding: "utf-8" });
-				json(res, 200, { path, content });
+				return honoJson(c, 200, { path, content });
 			} finally {
 				await opened.handle.close();
 			}
 		} catch (err) {
-			if (err instanceof ContainedFileEscapeError) {
-				json(res, 400, { error: "Invalid wiki path" });
-			} else if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-				json(res, 404, { error: "Wiki page not found" });
-			} else {
-				logger.warn({ err }, "failed to read wiki page");
-				json(res, 500, { error: "Failed to read wiki page" });
-			}
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid wiki path" });
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") return honoJson(c, 404, { error: "Wiki page not found" });
+			logger.warn({ err }, "failed to read wiki page");
+			return honoJson(c, 500, { error: "Failed to read wiki page" });
 		}
-		return true;
-	}
+	});
 
-	if (method === "PUT" && url === "/api/wiki/page") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/wiki/page", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const path = body.path as string | undefined;
 		const content = body.content as string | undefined;
-		if (!path || content === undefined) {
-			json(res, 400, { error: "Missing path or content" });
-			return true;
-		}
+		if (!path || content === undefined) return honoJson(c, 400, { error: "Missing path or content" });
 		const target = await resolveWikiPageTargetAsync(l2DataDir, path);
-		if (!target) {
-			json(res, 400, { error: "Invalid wiki path" });
-			return true;
-		}
+		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
 		if (Buffer.byteLength(content, "utf-8") > MAX_WIKI_PAGE_BYTES) {
-			json(res, 413, { error: "Wiki page exceeds maximum allowed size" });
-			return true;
+			return honoJson(c, 413, { error: "Wiki page exceeds maximum allowed size" });
 		}
 		try {
 			await writeContainedFileAsync(target.wikiRoot, target.relUnderWiki, content, { createParents: true });
 		} catch (err) {
-			if (err instanceof ContainedFileEscapeError) {
-				json(res, 400, { error: "Invalid wiki path" });
-				return true;
-			}
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid wiki path" });
 			throw err;
 		}
 		await getL2Memory(l2DataDir).indexPageByPath(path);
 		try {
-			rebuildIndex(l2DataDir, readManifest(l2DataDir));
+			await rebuildIndex(l2DataDir);
 		} catch (err) {
 			logger.warn({ err, path }, "failed to rebuild wiki index after page update");
 		}
-		json(res, 200, { path, saved: true });
-		return true;
-	}
+		return honoJson(c, 200, { path, saved: true });
+	});
 
-	if (method === "DELETE" && url.startsWith("/api/wiki/page?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const path = params.get("path");
-		if (!path) {
-			json(res, 400, { error: "Missing path parameter" });
-			return true;
-		}
+	app.delete("/api/wiki/page", async (c) => {
+		const path = c.req.query("path");
+		if (!path) return honoJson(c, 400, { error: "Missing path parameter" });
 		const target = await resolveWikiPageTargetAsync(l2DataDir, path);
-		if (!target) {
-			json(res, 400, { error: "Invalid wiki path" });
-			return true;
-		}
-		if (!(await fileExistsAsync(target.fullPath))) {
-			json(res, 404, { error: "Wiki page not found" });
-			return true;
-		}
+		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
+		if (!(await fileExistsAsync(target.fullPath))) return honoJson(c, 404, { error: "Wiki page not found" });
 		try {
 			await rm(target.fullPath);
 			await removeWikiPathFromManifestAsync(l2DataDir, path);
 			await getL2Memory(l2DataDir).removePage(path);
 			try {
-				rebuildIndex(l2DataDir, readManifest(l2DataDir));
+				await rebuildIndex(l2DataDir);
 			} catch (err) {
 				logger.warn({ err, path }, "failed to rebuild wiki index after page deletion");
 			}
-			json(res, 200, { path, deleted: true });
+			return honoJson(c, 200, { path, deleted: true });
 		} catch (err) {
 			logger.warn({ err }, "failed to delete wiki page");
-			json(res, 500, { error: "Failed to delete wiki page" });
+			return honoJson(c, 500, { error: "Failed to delete wiki page" });
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url === "/api/wiki/reviews") {
+	app.get("/api/wiki/reviews", async (c) => {
 		try {
 			const reviews = (await readJsonlAsync<WikiIngestReview>(join(l2DataDir, "reviews.jsonl")))
 				.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
-			json(res, 200, reviews);
+			return honoJson(c, 200, reviews);
 		} catch (err) {
 			logger.warn({ err }, "failed to list wiki reviews");
-			json(res, 200, []);
+			return honoJson(c, 200, []);
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url === "/api/wiki/graph") {
+	app.get("/api/wiki/graph", (c) => {
 		try {
-			json(res, 200, buildWikiGraph(l2DataDir));
+			return honoJson(c, 200, buildWikiGraph(l2DataDir));
 		} catch (err) {
 			logger.warn({ err }, "failed to build wiki graph");
-			json(res, 200, { nodes: [], edges: [] });
+			return honoJson(c, 200, { nodes: [], edges: [] });
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url === "/api/wiki/stats") {
+	app.get("/api/wiki/stats", async (c) => {
 		try {
 			const entries = readManifest(l2DataDir);
 			let totalSize = 0;
@@ -297,34 +247,28 @@ export async function handleWikiRoutes(
 					// file vanished between listing and stat
 				}
 			}
-			json(res, 200, { pageCount, totalSize, entryCount: entries.length });
+			return honoJson(c, 200, { pageCount, totalSize, entryCount: entries.length });
 		} catch (err) {
 			logger.warn({ err }, "failed to compute wiki stats");
-			json(res, 200, { pageCount: 0, totalSize: 0, entryCount: 0 });
+			return honoJson(c, 200, { pageCount: 0, totalSize: 0, entryCount: 0 });
 		}
-		return true;
-	}
+	});
 
-	// --- L2 Raw Upload API ---
-	if (method === "POST" && url.split("?")[0] === "/api/l2/raw/upload") {
+	app.post("/api/l2/raw/upload", async (c) => {
 		const dir = join(l2DataDir, "raw", "uploads");
 		await mkdir(dir, { recursive: true });
 		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
-		if (isBinaryUploadRequest(req)) {
-			const params = new URL(url, "http://localhost").searchParams;
-			const fileName = (params.get("fileName") ?? "").trim();
-			const mimeType = (params.get("mimeType") ?? "").trim() || "application/octet-stream";
-			if (!fileName) {
-				rejectBinaryUpload(req, res, 400, { error: "Missing fileName" });
-				return true;
-			}
+		if (isBinaryUpload(c)) {
+			const fileName = (c.req.query("fileName") ?? "").trim();
+			const mimeType = (c.req.query("mimeType") ?? "").trim() || "application/octet-stream";
+			if (!fileName) return rejectEarlyUpload(c, 400, { error: "Missing fileName" });
 			const safeName = sanitizeUploadName(fileName);
 			const ext = uploadExtension(safeName, mimeType);
 			const base = basename(safeName, ext).slice(0, 80) || "upload";
 			const outputName = `${timestamp}-${base}${ext}`;
 			const outputPath = join(dir, outputName);
-			const streamed = await streamBodyToTempFile(req, {
+			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				dir,
 				prefix: ".l2-upload-",
@@ -335,23 +279,19 @@ export async function handleWikiRoutes(
 				await streamed.cleanup();
 				throw err;
 			}
-			json(res, 201, {
+			return honoJson(c, 201, {
 				fileName,
 				mimeType,
 				size: streamed.size,
 				rawPath: join("raw", "uploads", outputName),
 			});
-			return true;
 		}
 
-		const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 		const fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const mimeType = typeof body.mimeType === "string" ? body.mimeType : "application/octet-stream";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
-		if (!fileName || !dataBase64) {
-			json(res, 400, { error: "Missing fileName or dataBase64" });
-			return true;
-		}
+		if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
 
 		const safeName = sanitizeUploadName(fileName);
 		const ext = uploadExtension(safeName, mimeType);
@@ -360,15 +300,11 @@ export async function handleWikiRoutes(
 		const outputPath = join(dir, outputName);
 		const data = Buffer.from(dataBase64, "base64");
 		await writeFile(outputPath, data);
-		const rawPath = join("raw", "uploads", outputName);
-		json(res, 201, {
+		return honoJson(c, 201, {
 			fileName,
 			mimeType,
 			size: data.length,
-			rawPath,
+			rawPath: join("raw", "uploads", outputName),
 		});
-		return true;
-	}
-
-	return false;
+	});
 }

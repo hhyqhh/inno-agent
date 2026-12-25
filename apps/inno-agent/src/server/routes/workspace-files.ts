@@ -1,8 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, constants as fsConstants } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
+import {
+	binaryBodyStream,
+	honoJson,
+	isBinaryUpload,
+	parseHonoJsonBody,
+	parseHonoValidatedBody,
+	rejectEarlyUpload,
+	type HttpApp,
+} from "../hono-helpers.js";
 import { logger } from "../../logger.js";
 import { normalizeWorkspaceRelativePath } from "../../utils/file-helpers.js";
 import {
@@ -18,11 +26,6 @@ import {
 } from "../../workspace/workspace-fs.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
-	isBinaryUploadRequest,
-	json,
-	parseValidatedBody,
-	readBody,
-	rejectBinaryUpload,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -42,21 +45,12 @@ export interface WorkspaceFilesRouteContext {
 	scheduleSkillsReload: () => void;
 	workspaceIdFromBody: (body: Record<string, unknown>) => string;
 	safeWorkspacePath: (workspaceId: string | null | undefined, userPath: string) => Promise<string | null>;
+	resolveWorkspaceRoot: (id: string) => Promise<string | null>;
 	pathExistsAsync: (filePath: string) => Promise<boolean>;
+	resolveWorkspacePath: (root: string, userPath: string) => Promise<string | null>;
 }
 
-/**
- * Workspace file mutation and upload endpoints:
- * `PUT /api/workspace/file`, `/create`, `/rename`, `/delete`, `/move`,
- * `/upload`, and `/skills/upload`.
- */
-export async function handleWorkspaceFileRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: WorkspaceFilesRouteContext,
-): Promise<boolean> {
+export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRouteContext) {
 	const {
 		workspaceRegistry,
 		installSkillZip,
@@ -64,11 +58,13 @@ export async function handleWorkspaceFileRoutes(
 		scheduleSkillsReload,
 		workspaceIdFromBody,
 		safeWorkspacePath,
+		resolveWorkspaceRoot,
+		resolveWorkspacePath,
 		pathExistsAsync,
 	} = ctx;
 
-	if (method === "PUT" && url.split("?")[0] === "/api/workspace/file") {
-		const binaryUpload = isBinaryUploadRequest(req);
+	app.put("/api/workspace/file", async (c) => {
+		const binaryUpload = isBinaryUpload(c);
 		let wsId: string;
 		let filePath: string;
 		let contentBase64: string | null = null;
@@ -80,20 +76,19 @@ export async function handleWorkspaceFileRoutes(
 		let backupOriginal = true;
 
 		if (binaryUpload) {
-			const params = new URL(url, "http://localhost").searchParams;
-			const rawWsId = params.get("workspaceId")?.trim();
+			const rawWsId = c.req.query("workspaceId")?.trim();
 			wsId = rawWsId || TEMP_WORKSPACE_ID;
-			filePath = (params.get("path") ?? "").trim();
-			createOnly = params.get("createOnly") === "1" || params.get("createOnly") === "true";
-			expectedContentHash = params.get("expectedContentHash") ?? undefined;
-			expectedUpdatedAt = params.get("expectedUpdatedAt") ?? undefined;
-			confirmOverwrite = params.get("confirmOverwrite") === "1" || params.get("confirmOverwrite") === "true";
-			backupOriginal = params.get("backupOriginal") !== "0" && params.get("backupOriginal") !== "false";
+			filePath = (c.req.query("path") ?? "").trim();
+			createOnly = c.req.query("createOnly") === "1" || c.req.query("createOnly") === "true";
+			expectedContentHash = c.req.query("expectedContentHash") ?? undefined;
+			expectedUpdatedAt = c.req.query("expectedUpdatedAt") ?? undefined;
+			confirmOverwrite = c.req.query("confirmOverwrite") === "1" || c.req.query("confirmOverwrite") === "true";
+			backupOriginal = c.req.query("backupOriginal") !== "0" && c.req.query("backupOriginal") !== "false";
 		} else {
 			// contentBase64 writes carry office-editor exports; base64 inflates by
 			// 4/3, so this endpoint shares the upload cap (192 MB wire ≈ 144 MB
 			// binary) instead of the chat/CRUD default.
-			const body = (await readBody(req, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+			const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
 			wsId = workspaceIdFromBody(body);
 			filePath = typeof body.path === "string" ? body.path.trim() : "";
 			// Binary writes (WYSIWYG office editors) send base64; text edits send content.
@@ -105,11 +100,9 @@ export async function handleWorkspaceFileRoutes(
 			confirmOverwrite = body.confirmOverwrite === true;
 			backupOriginal = body.backupOriginal !== false;
 		}
-		const failEarly = (status: number, payload: unknown) => {
-			if (binaryUpload) rejectBinaryUpload(req, res, status, payload);
-			else json(res, status, payload);
-		};
-		if (!filePath) { failEarly(400, { error: "Missing path" }); return true; }
+		const failEarly = (status: number, payload: unknown) =>
+			binaryUpload ? rejectEarlyUpload(c, status, payload) : honoJson(c, status, payload);
+		if (!filePath) return failEarly(400, { error: "Missing path" });
 		// Large Office saves must not block streaming requests. Resolve the same
 		// contained path as reads, validate base64 before opening without truncation.
 		const meta = (await workspaceRegistry.listWorkspacesAsync()).find((workspace) => workspace.id === wsId);
@@ -117,7 +110,7 @@ export async function handleWorkspaceFileRoutes(
 		const normalized = normalizeWorkspaceRelativePath(filePath);
 		const fullPath = root && !normalized.startsWith("/") && !/^[A-Za-z]:/.test(normalized)
 			? await resolveContainedPathAsync(root, normalized) : null;
-		if (!fullPath) { failEarly(403, { error: "Path outside workspace" }); return true; }
+		if (!fullPath) return failEarly(403, { error: "Path outside workspace" });
 		if (contentBase64 !== null) {
 			// Repeating a four-character regex group exhausted V8's stack on
 			// valid 8 MB Office exports (HTTP 500). Scan characters without
@@ -126,47 +119,43 @@ export async function handleWorkspaceFileRoutes(
 			const validPadding = paddingStart === -1 || paddingStart === contentBase64.length - 1
 				|| (paddingStart === contentBase64.length - 2 && contentBase64.endsWith("=="));
 			if (contentBase64.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(contentBase64) || !validPadding) {
-				json(res, 400, { error: "Invalid base64 content" }); return true;
+				return honoJson(c, 400, { error: "Invalid base64 content" });
 			}
 		}
 		if (expectedContentHash !== undefined && (typeof expectedContentHash !== "string" || !/^[a-f0-9]{64}$/.test(expectedContentHash))) {
-			failEarly(400, { error: "Invalid source content hash" }); return true;
+			return failEarly(400, { error: "Invalid source content hash" });
 		}
 		const isBinaryWrite = binaryUpload || contentBase64 !== null;
 		const needsOfficeBackup = !createOnly && isBinaryWrite && [".xlsx", ".pptx"].includes(extname(fullPath).toLowerCase());
 		if (needsOfficeBackup && !confirmOverwrite) {
-			failEarly(409, { error: "Confirm before overwriting the original file", code: "OFFICE_OVERWRITE_CONFIRMATION_REQUIRED" }); return true;
+			return failEarly(409, { error: "Confirm before overwriting the original file", code: "OFFICE_OVERWRITE_CONFIRMATION_REQUIRED" });
 		}
 		let streamed: StreamedTempFile | null = null;
 		if (binaryUpload) {
-			streamed = await streamBodyToTempFile(req, {
+			streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				computeSha256: true,
 				prefix: "inno-save-",
 			});
 		}
 		try {
+			let outcome: { status: number; payload: unknown } = { status: 500, payload: { error: "Internal server error" } };
 			await serializeFileSave(fullPath, async () => {
 				let output;
 				try {
 					const opened = await openContainedFileAsync(root!, normalized, createOnly ? "create" : "readwrite");
 					output = opened.handle;
 				} catch (error) {
-					if (error instanceof ContainedFileEscapeError) { json(res, 403, { error: "Path outside workspace" }); return; }
+					if (error instanceof ContainedFileEscapeError) { outcome = { status: 403, payload: { error: "Path outside workspace" } }; return; }
 					// Exclusive creation makes Save copy incapable of replacing an existing file,
 					// including concurrent saves choosing the same destination.
-					if (createOnly && (error as NodeJS.ErrnoException).code === "EEXIST") { json(res, 409, { error: "File already exists", code: "FILE_EXISTS" }); return; }
-					if (["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) { json(res, 404, { error: "File not found" }); return; }
+					if (createOnly && (error as NodeJS.ErrnoException).code === "EEXIST") { outcome = { status: 409, payload: { error: "File already exists", code: "FILE_EXISTS" } }; return; }
+					if (["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) { outcome = { status: 404, payload: { error: "File not found" } }; return; }
 					throw error;
 				}
 				try {
 					const originalInfo = await output.stat();
-					if (!originalInfo.isFile()) { json(res, 404, { error: "File not found" }); return; }
-					// The preserving export is based on the imported source. A newer
-					// external edit must be reloaded, not replaced by that old package.
-					// Preview metadata can predate the bytes imported by an editor (also
-					// after our own previous save). Compare those actual bytes, not mtime:
-					// touching an unchanged file must not strand a valid Office draft.
+					if (!originalInfo.isFile()) { outcome = { status: 404, payload: { error: "File not found" } }; return; }
 					let contentChanged = false;
 					if (!createOnly && typeof expectedContentHash === "string") {
 						const hash = createHash("sha256");
@@ -177,7 +166,8 @@ export async function handleWorkspaceFileRoutes(
 						contentChanged = expectedUpdatedAt !== originalInfo.mtime.toISOString();
 					}
 					if (contentChanged) {
-						json(res, 409, { error: "原文件已被其他操作修改，请保存副本或重新打开。 / Original changed; save a copy or reopen.", code: "FILE_CHANGED" }); return;
+						outcome = { status: 409, payload: { error: "原文件已被其他操作修改，请保存副本或重新打开。 / Original changed; save a copy or reopen.", code: "FILE_CHANGED" } };
+						return;
 					}
 					let backupPath: string | undefined;
 					if (needsOfficeBackup && backupOriginal) {
@@ -186,15 +176,14 @@ export async function handleWorkspaceFileRoutes(
 						// save route remains the only owner of backups and source writes.
 						backupPath = `.office-backups/${normalized.slice(0, -extension.length)}.backup-${Date.now()}-${randomUUID()}${extension}`;
 						const backupFile = await resolveContainedPathAsync(root!, backupPath);
-						// An overwrite still needs a recovery point. A unique,
-						// exclusive byte-for-byte backup must succeed before any write.
 						try {
 							if (!backupFile) throw new Error("Invalid backup path");
 							await mkdir(dirname(backupFile), { recursive: true });
 							await copyFile(fullPath, backupFile, fsConstants.COPYFILE_EXCL);
 						} catch {
 							logger.warn("Office backup failed; overwrite cancelled");
-							json(res, 500, { error: "Backup failed. The original file was not overwritten.", code: "OFFICE_BACKUP_FAILED" }); return;
+							outcome = { status: 500, payload: { error: "Backup failed. The original file was not overwritten.", code: "OFFICE_BACKUP_FAILED" } };
+							return;
 						}
 					}
 					let savedHash: string | undefined;
@@ -220,142 +209,40 @@ export async function handleWorkspaceFileRoutes(
 						}
 					}
 					const info = await output.stat();
-					json(res, 200, { path: filePath, saved: true, size: info.size, updatedAt: info.mtime.toISOString(), ...(savedHash ? { contentHash: savedHash } : {}), ...(backupPath ? { backupPath } : {}) });
+					outcome = {
+						status: 200,
+						payload: {
+							path: filePath,
+							saved: true,
+							size: info.size,
+							updatedAt: info.mtime.toISOString(),
+							...(savedHash ? { contentHash: savedHash } : {}),
+							...(backupPath ? { backupPath } : {}),
+						},
+					};
 				} finally { await output.close(); }
 			});
+			return honoJson(c, outcome.status, outcome.payload);
 		} finally {
 			await streamed?.cleanup();
 		}
-		return true;
-	}
+	});
 
-	if (method === "POST" && url === "/api/workspace/create") {
-		const body = await parseValidatedBody(req, res, WorkspaceCreateItemSchema);
-		if (!body) return true;
-		const wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		const itemPath = (body.path ?? "").trim();
-		const itemType = body.type === "directory" ? "directory" : "file";
-		if (!itemPath) { json(res, 400, { error: "Missing path" }); return true; }
-		const fullPath = await safeWorkspacePath(wsId, itemPath);
-		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (await pathExistsAsync(fullPath)) { json(res, 409, { error: "Already exists" }); return true; }
-		if (itemType === "directory") {
-			await mkdir(fullPath, { recursive: true });
-		} else {
-			try {
-				const opened = await openContainedFileAsync(root, normalizeWorkspaceRelativePath(itemPath), "create", { createParents: true });
-				await opened.handle.close();
-			} catch (err) {
-				if (err instanceof ContainedFileEscapeError) { json(res, 400, { error: "Invalid path" }); return true; }
-				if ((err as NodeJS.ErrnoException).code === "EEXIST") { json(res, 409, { error: "Already exists" }); return true; }
-				throw err;
-			}
-		}
-		const itemStat = await stat(fullPath);
-		json(res, 201, {
-			name: basename(fullPath),
-			path: workspaceRelativePath(root, fullPath),
-			type: itemType,
-			size: itemStat.size,
-			updatedAt: itemStat.mtime.toISOString(),
-		});
-		return true;
-	}
-
-	if (method === "POST" && url === "/api/workspace/rename") {
-		const body = await parseValidatedBody(req, res, WorkspaceRenameItemSchema);
-		if (!body) return true;
-		const wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		const oldPath = (body.oldPath ?? "").trim();
-		const newPath = (body.newPath ?? "").trim();
-		if (!oldPath || !newPath) { json(res, 400, { error: "Missing oldPath or newPath" }); return true; }
-		if (oldPath === newPath) { json(res, 400, { error: "Paths are identical" }); return true; }
-		const fullOld = await safeWorkspacePath(wsId, oldPath);
-		const fullNew = await safeWorkspacePath(wsId, newPath);
-		if (!fullOld || !fullNew) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (!(await pathExistsAsync(fullOld))) { json(res, 404, { error: "Source not found" }); return true; }
-		if (await pathExistsAsync(fullNew)) { json(res, 409, { error: "Target already exists" }); return true; }
-		await mkdir(dirname(fullNew), { recursive: true });
-		await rename(fullOld, fullNew);
-		const newStat = await stat(fullNew);
-		json(res, 200, {
-			name: basename(fullNew),
-			path: workspaceRelativePath(root, fullNew),
-			type: newStat.isDirectory() ? "directory" : "file",
-			size: newStat.size,
-			updatedAt: newStat.mtime.toISOString(),
-		});
-		return true;
-	}
-
-	if (method === "POST" && url === "/api/workspace/delete") {
-		const body = await parseValidatedBody(req, res, WorkspaceDeleteItemSchema);
-		if (!body) return true;
-		const wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		const rawPath = (body.path ?? "").trim();
-		const itemPath = normalizeWorkspaceRelativePath(rawPath);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		if (!itemPath || itemPath === ".") { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
-		const fullPath = await safeWorkspacePath(wsId, rawPath);
-		if (!fullPath) { json(res, 400, { error: "Invalid path" }); return true; }
-		// Reject `.` / `./` / redundant segments that still resolve to the workspace root itself.
-		if (fullPath === resolve(root)) { json(res, 400, { error: "Cannot delete workspace root" }); return true; }
-		if (!(await pathExistsAsync(fullPath))) { json(res, 404, { error: "Not found" }); return true; }
-		await rm(fullPath, { recursive: true, force: true });
-		json(res, 200, { deleted: true, path: itemPath });
-		return true;
-	}
-
-	if (method === "POST" && url === "/api/workspace/move") {
-		const body = await parseValidatedBody(req, res, WorkspaceMoveItemSchema);
-		if (!body) return true;
-		const wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		const sourcePath = (body.sourcePath ?? "").trim();
-		const targetDir = (body.targetDir ?? "").trim();
-		const normalizedSource = normalizeWorkspaceRelativePath(sourcePath);
-		if (!normalizedSource || normalizedSource === ".") { json(res, 400, { error: "Missing sourcePath" }); return true; }
-		const fullSource = await safeWorkspacePath(wsId, sourcePath);
-		const fullTargetDir = targetDir ? await safeWorkspacePath(wsId, targetDir) : root;
-		if (!fullSource || !fullTargetDir || fullSource === resolve(root)) { json(res, 400, { error: "Invalid path" }); return true; }
-		if (!(await pathExistsAsync(fullSource))) { json(res, 404, { error: "Source not found" }); return true; }
-		const newFullPath = join(fullTargetDir, basename(fullSource));
-		if (await pathExistsAsync(newFullPath)) { json(res, 409, { error: "Target already exists" }); return true; }
-		await mkdir(fullTargetDir, { recursive: true });
-		await rename(fullSource, newFullPath);
-		const movedStat = await stat(newFullPath);
-		json(res, 200, {
-			name: basename(newFullPath),
-			path: workspaceRelativePath(root, newFullPath),
-			type: movedStat.isDirectory() ? "directory" : "file",
-			size: movedStat.size,
-			updatedAt: movedStat.mtime.toISOString(),
-		});
-		return true;
-	}
-
-	if (method === "POST" && url.split("?")[0] === "/api/workspace/upload") {
-		if (isBinaryUploadRequest(req)) {
-			const params = new URL(url, "http://localhost").searchParams;
-			const rawWsId = params.get("workspaceId")?.trim();
+	app.post("/api/workspace/upload", async (c) => {
+		if (isBinaryUpload(c)) {
+			const rawWsId = c.req.query("workspaceId")?.trim();
 			const wsId = rawWsId || TEMP_WORKSPACE_ID;
-			const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-			if (!root) { rejectBinaryUpload(req, res, 404, { error: "Workspace not found" }); return true; }
-			const filePath = (params.get("path") ?? "").trim();
-			if (!filePath) { rejectBinaryUpload(req, res, 400, { error: "Missing path" }); return true; }
+			const root = await resolveWorkspaceRoot(wsId);
+			if (!root) return rejectEarlyUpload(c, 404, { error: "Workspace not found" });
+			const filePath = (c.req.query("path") ?? "").trim();
+			if (!filePath) return rejectEarlyUpload(c, 400, { error: "Missing path" });
 			const fullPath = await safeWorkspacePath(wsId, filePath);
-			if (!fullPath) { rejectBinaryUpload(req, res, 403, { error: "Path outside workspace" }); return true; }
+			if (!fullPath) return rejectEarlyUpload(c, 403, { error: "Path outside workspace" });
 			const ext = extname(filePath).toLowerCase();
 			if (filePath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
 				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
-				if (!skillsRoot) { rejectBinaryUpload(req, res, 400, { error: "Invalid skills directory" }); return true; }
-				const streamed = await streamBodyToTempFile(req, {
+				if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
+				const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 					maxBytes: UPLOAD_MAX_BINARY_BYTES,
 					prefix: "inno-ws-skill-",
 				});
@@ -365,18 +252,17 @@ export async function handleWorkspaceFileRoutes(
 						? await installSkillZip(basename(filePath), data, skillsRoot)
 						: await installSkillMarkdown(basename(filePath), data, skillsRoot);
 					scheduleSkillsReload();
-					json(res, 201, { uploaded: [await workspaceSkillNode(root, skill.name)] });
+					return honoJson(c, 201, { uploaded: [await workspaceSkillNode(root, skill.name)] });
 				} catch (err) {
 					logger.error({ err }, "failed to install skill package during upload");
-					json(res, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
+					return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
 				} finally {
 					await streamed.cleanup();
 				}
-				return true;
 			}
 			const targetDir = dirname(fullPath);
 			await mkdir(targetDir, { recursive: true });
-			const streamed = await streamBodyToTempFile(req, {
+			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				dir: targetDir,
 				prefix: ".upload-",
@@ -388,7 +274,7 @@ export async function handleWorkspaceFileRoutes(
 				throw err;
 			}
 			const fileStat = await stat(fullPath);
-			json(res, 201, {
+			return honoJson(c, 201, {
 				uploaded: [{
 					name: basename(fullPath),
 					path: workspaceRelativePath(root, fullPath),
@@ -397,15 +283,14 @@ export async function handleWorkspaceFileRoutes(
 					updatedAt: fileStat.mtime.toISOString(),
 				}],
 			});
-			return true;
 		}
 
-		const body = (await readBody(req)) as Record<string, unknown>;
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		const files = Array.isArray(body.files) ? body.files : [];
-		if (!files.length) { json(res, 400, { error: "No files provided" }); return true; }
+		if (!files.length) return honoJson(c, 400, { error: "No files provided" });
 		const uploaded: Array<{ name: string; path: string; type: string; size: number; updatedAt: string }> = [];
 		let installedSkill = false;
 		for (const entry of files) {
@@ -424,7 +309,7 @@ export async function handleWorkspaceFileRoutes(
 				// planted at `.skills` would make the installer delete/overwrite
 				// a directory outside the workspace.
 				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
-				if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
+				if (!skillsRoot) return honoJson(c, 400, { error: "Invalid skills directory" });
 				try {
 					const skill = ext === ".zip"
 						? await installSkillZip(basename(filePath), data, skillsRoot)
@@ -434,8 +319,7 @@ export async function handleWorkspaceFileRoutes(
 					continue;
 				} catch (err) {
 					logger.error({ err }, "failed to install skill package during upload");
-					json(res, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
-					return true;
+					return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
 				}
 			}
 
@@ -451,72 +335,170 @@ export async function handleWorkspaceFileRoutes(
 			});
 		}
 		if (installedSkill) scheduleSkillsReload();
-		json(res, 201, { uploaded });
-		return true;
-	}
+		return honoJson(c, 201, { uploaded });
+	});
 
 	// Install a skill package (.zip / .md) into the workspace's private .skills dir.
-	if (method === "POST" && url.split("?")[0] === "/api/workspace/skills/upload") {
+	app.post("/api/workspace/skills/upload", async (c) => {
 		let wsId: string;
 		let fileName: string;
 		let data: Buffer;
-		if (isBinaryUploadRequest(req)) {
-			const params = new URL(url, "http://localhost").searchParams;
-			wsId = params.get("workspaceId")?.trim() || TEMP_WORKSPACE_ID;
-			const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-			if (!root) { rejectBinaryUpload(req, res, 404, { error: "Workspace not found" }); return true; }
-			fileName = (params.get("fileName") ?? "").trim();
-			if (!fileName) { rejectBinaryUpload(req, res, 400, { error: "Missing fileName" }); return true; }
+		if (isBinaryUpload(c)) {
+			wsId = c.req.query("workspaceId")?.trim() || TEMP_WORKSPACE_ID;
+			const root = await resolveWorkspaceRoot(wsId);
+			if (!root) return rejectEarlyUpload(c, 404, { error: "Workspace not found" });
+			fileName = (c.req.query("fileName") ?? "").trim();
+			if (!fileName) return rejectEarlyUpload(c, 400, { error: "Missing fileName" });
 			const ext = extname(fileName).toLowerCase();
-			if (ext !== ".zip" && ext !== ".md") { rejectBinaryUpload(req, res, 400, { error: "Only .zip or .md skill packages are supported" }); return true; }
+			if (ext !== ".zip" && ext !== ".md") return rejectEarlyUpload(c, 400, { error: "Only .zip or .md skill packages are supported" });
 			const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
-			if (!skillsRoot) { rejectBinaryUpload(req, res, 400, { error: "Invalid skills directory" }); return true; }
-			const streamed = await streamBodyToTempFile(req, {
+			if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
+			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				prefix: "inno-ws-skill-",
 			});
 			try {
-				if (streamed.size === 0) { json(res, 400, { error: "Empty skill upload" }); return true; }
+				if (streamed.size === 0) return honoJson(c, 400, { error: "Empty skill upload" });
 				data = await readFile(streamed.tempPath);
 				const skill = ext === ".zip"
 					? await installSkillZip(fileName, data, skillsRoot)
 					: await installSkillMarkdown(fileName, data, skillsRoot);
 				scheduleSkillsReload();
-				json(res, 201, await workspaceSkillNode(root, skill.name));
+				return honoJson(c, 201, await workspaceSkillNode(root, skill.name));
 			} catch (err) {
 				logger.error({ err }, "failed to install workspace skill package");
-				json(res, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
+				return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
 			} finally {
 				await streamed.cleanup();
 			}
-			return true;
 		}
-		const body = (await readBody(req)) as Record<string, unknown>;
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		wsId = workspaceIdFromBody(body);
-		const root = workspaceRegistry.resolveWorkspaceDir(wsId);
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
 		fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
-		if (!fileName || !dataBase64) { json(res, 400, { error: "Missing fileName or dataBase64" }); return true; }
+		if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
 		const ext = extname(fileName).toLowerCase();
-		if (ext !== ".zip" && ext !== ".md") { json(res, 400, { error: "Only .zip or .md skill packages are supported" }); return true; }
+		if (ext !== ".zip" && ext !== ".md") return honoJson(c, 400, { error: "Only .zip or .md skill packages are supported" });
 		data = Buffer.from(dataBase64, "base64");
 		// Guard the install target: a symlink planted at `.skills` would make the
 		// installer delete/overwrite a directory outside the workspace.
 		const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
-		if (!skillsRoot) { json(res, 400, { error: "Invalid skills directory" }); return true; }
+		if (!skillsRoot) return honoJson(c, 400, { error: "Invalid skills directory" });
 		try {
 			const skill = ext === ".zip"
 				? await installSkillZip(fileName, data, skillsRoot)
 				: await installSkillMarkdown(fileName, data, skillsRoot);
 			scheduleSkillsReload();
-			json(res, 201, await workspaceSkillNode(root, skill.name));
+			return honoJson(c, 201, await workspaceSkillNode(root, skill.name));
 		} catch (err) {
 			logger.error({ err }, "failed to install workspace skill package");
-			json(res, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to install skill package" });
 		}
-		return true;
-	}
+	});
 
-	return false;
+	app.post("/api/workspace/create", async (c) => {
+		const body = await parseHonoValidatedBody(c, WorkspaceCreateItemSchema);
+		const wsId = workspaceIdFromBody(body);
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
+		const itemPath = (body.path ?? "").trim();
+		const itemType = body.type === "directory" ? "directory" : "file";
+		if (!itemPath) return honoJson(c, 400, { error: "Missing path" });
+		const fullPath = await resolveWorkspacePath(root, itemPath);
+		if (!fullPath) return honoJson(c, 400, { error: "Invalid path" });
+		if (await pathExistsAsync(fullPath)) return honoJson(c, 409, { error: "Already exists" });
+		if (itemType === "directory") {
+			await mkdir(fullPath, { recursive: true });
+		} else {
+			try {
+				const opened = await openContainedFileAsync(root, normalizeWorkspaceRelativePath(itemPath), "create", { createParents: true });
+				await opened.handle.close();
+			} catch (err) {
+				if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid path" });
+				if ((err as NodeJS.ErrnoException).code === "EEXIST") return honoJson(c, 409, { error: "Already exists" });
+				throw err;
+			}
+		}
+		const itemStat = await stat(fullPath);
+		return honoJson(c, 201, {
+			name: basename(fullPath),
+			path: workspaceRelativePath(root, fullPath),
+			type: itemType,
+			size: itemStat.size,
+			updatedAt: itemStat.mtime.toISOString(),
+		});
+	});
+
+	app.post("/api/workspace/rename", async (c) => {
+		const body = await parseHonoValidatedBody(c, WorkspaceRenameItemSchema);
+		const wsId = workspaceIdFromBody(body);
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
+		const oldPath = (body.oldPath ?? "").trim();
+		const newPath = (body.newPath ?? "").trim();
+		if (!oldPath || !newPath) return honoJson(c, 400, { error: "Missing oldPath or newPath" });
+		if (oldPath === newPath) return honoJson(c, 400, { error: "Paths are identical" });
+		const fullOld = await resolveWorkspacePath(root, oldPath);
+		const fullNew = await resolveWorkspacePath(root, newPath);
+		if (!fullOld || !fullNew) return honoJson(c, 400, { error: "Invalid path" });
+		if (!(await pathExistsAsync(fullOld))) return honoJson(c, 404, { error: "Source not found" });
+		if (await pathExistsAsync(fullNew)) return honoJson(c, 409, { error: "Target already exists" });
+		await mkdir(dirname(fullNew), { recursive: true });
+		await rename(fullOld, fullNew);
+		const newStat = await stat(fullNew);
+		return honoJson(c, 200, {
+			name: basename(fullNew),
+			path: workspaceRelativePath(root, fullNew),
+			type: newStat.isDirectory() ? "directory" : "file",
+			size: newStat.size,
+			updatedAt: newStat.mtime.toISOString(),
+		});
+	});
+
+	app.post("/api/workspace/delete", async (c) => {
+		const body = await parseHonoValidatedBody(c, WorkspaceDeleteItemSchema);
+		const wsId = workspaceIdFromBody(body);
+		const root = await resolveWorkspaceRoot(wsId);
+		const rawPath = (body.path ?? "").trim();
+		const itemPath = normalizeWorkspaceRelativePath(rawPath);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
+		if (!itemPath || itemPath === ".") return honoJson(c, 400, { error: "Cannot delete workspace root" });
+		const fullPath = await resolveWorkspacePath(root, rawPath);
+		if (!fullPath) return honoJson(c, 400, { error: "Invalid path" });
+		// Reject `.` / `./` / redundant segments that still resolve to the workspace root itself.
+		if (fullPath === resolve(root)) return honoJson(c, 400, { error: "Cannot delete workspace root" });
+		if (!(await pathExistsAsync(fullPath))) return honoJson(c, 404, { error: "Not found" });
+		await rm(fullPath, { recursive: true, force: true });
+		return honoJson(c, 200, { deleted: true, path: itemPath });
+	});
+
+	app.post("/api/workspace/move", async (c) => {
+		const body = await parseHonoValidatedBody(c, WorkspaceMoveItemSchema);
+		const wsId = workspaceIdFromBody(body);
+		const root = await resolveWorkspaceRoot(wsId);
+		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
+		const sourcePath = (body.sourcePath ?? "").trim();
+		const targetDir = (body.targetDir ?? "").trim();
+		const normalizedSource = normalizeWorkspaceRelativePath(sourcePath);
+		if (!normalizedSource || normalizedSource === ".") return honoJson(c, 400, { error: "Missing sourcePath" });
+		const fullSource = await resolveWorkspacePath(root, sourcePath);
+		const fullTargetDir = targetDir ? await resolveWorkspacePath(root, targetDir) : root;
+		if (!fullSource || !fullTargetDir || fullSource === resolve(root)) return honoJson(c, 400, { error: "Invalid path" });
+		if (!(await pathExistsAsync(fullSource))) return honoJson(c, 404, { error: "Source not found" });
+		const newFullPath = await resolveContainedPathAsync(fullTargetDir, basename(fullSource));
+		if (!newFullPath) return honoJson(c, 400, { error: "Invalid path" });
+		if (await pathExistsAsync(newFullPath)) return honoJson(c, 409, { error: "Target already exists" });
+		await mkdir(fullTargetDir, { recursive: true });
+		await rename(fullSource, newFullPath);
+		const movedStat = await stat(newFullPath);
+		return honoJson(c, 200, {
+			name: basename(newFullPath),
+			path: workspaceRelativePath(root, newFullPath),
+			type: movedStat.isDirectory() ? "directory" : "file",
+			size: movedStat.size,
+			updatedAt: movedStat.mtime.toISOString(),
+		});
+	});
 }

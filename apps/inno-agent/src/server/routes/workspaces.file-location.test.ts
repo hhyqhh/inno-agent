@@ -1,16 +1,15 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 vi.mock("../../agent/pi-runner.js", () => ({ applyWorkspaceCwd: vi.fn(), getCurrentSessionId: vi.fn() }));
 let root: string;
 let context: WorkspacesRouteContext;
 async function locate(path: string, workspaceId = "owner") {
-	const result = { status: 0, body: "", writeHead(status: number) { this.status = status; }, end(value: string) { this.body = value; } };
-	await handleWorkspacesRoutes({} as IncomingMessage, result as unknown as ServerResponse, "GET", `/api/workspace/file-location?${new URLSearchParams({ path, workspaceId })}`, context);
-	return { status: result.status, body: JSON.parse(result.body) };
+	const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+	return requestJson(app, "GET", `/api/workspace/file-location?${new URLSearchParams({ path, workspaceId })}`);
 }
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "workspace-open-"));

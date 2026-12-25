@@ -1,9 +1,9 @@
+import { routeTestApp } from "../http-test-helpers.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
+import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 import { getSession, getCurrentSessionId } from "../../agent/pi-runner.js";
 import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 vi.mock("../../agent/pi-runner.js", () => ({
@@ -31,28 +31,26 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 async function request(id: string) {
-	let body = "";
-	const res = { statusCode: 0, setHeader: vi.fn(), writeHead(code: number) { this.statusCode = code; }, end(chunk: string) { body = chunk; } };
-	const handled = await handleSessionsRoutes({} as IncomingMessage, res as unknown as ServerResponse, "GET", `/api/sessions/${id}/context-usage`, ctx);
-	return { ...res, handled, data: JSON.parse(body) };
+	const app = routeTestApp((router) => registerSessionsRoutes(router, ctx));
+	const res = await app.request(`/api/sessions/${id}/context-usage`);
+	return { status: res.status, headers: res.headers, body: await res.json() as { tokens: number | null; status: string } };
 }
 describe("GET session context usage", () => {
 	it("returns a no-store, session-scoped payload", async () => {
 		const res = await request("s1.jsonl");
-		expect(res.handled).toBe(true);
-		expect(res.statusCode).toBe(200);
-		expect(res.data).toMatchObject({ sessionId: "s1.jsonl", status: "pending", tokens: null });
-		expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
+		expect(res.status).toBe(200);
+		expect(res.body).toMatchObject({ sessionId: "s1.jsonl", status: "pending", tokens: null });
+		expect(res.headers.get("cache-control")).toBe("no-store");
 	});
 	it("never reads another session's live runtime", async () => {
 		vi.mocked(getCurrentSessionId).mockReturnValue("other.jsonl");
 		const res = await request("s1.jsonl");
-		expect(res.data.status).toBe("inactive");
-		expect(res.data.tokens).toBeNull();
+		expect(res.body.status).toBe("inactive");
+		expect(res.body.tokens).toBeNull();
 		expect(getSession).not.toHaveBeenCalled();
 	});
 	it("rejects nonexistent sessions", async () => {
-		expect((await request("missing.jsonl")).statusCode).toBe(404);
+		expect((await request("missing.jsonl")).status).toBe(404);
 		expect(getSession).not.toHaveBeenCalled();
 	});
 

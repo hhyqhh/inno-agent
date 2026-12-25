@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { serveStatic } from "./static-serve.js";
+import { serveStatic, serveWeb } from "./static-serve.js";
 
 function fakeReq(acceptEncoding?: string | string[], method = "GET"): HttpReq & PassThrough {
 	const stream = new PassThrough() as HttpReq & PassThrough;
@@ -185,5 +185,14 @@ describe("serveStatic", () => {
 		expect(res.ended).toBe(false);
 		expect(await pending).toBe(true);
 		expect(res.body()).toEqual(source);
+	});
+});
+
+describe("static fallback boundaries", () => {
+	it.each(["/Z:/foo", "/Z%3A/foo", "/assets", "/assets/missing", "/api", "/api/missing"])("never serves the SPA for %s", async (path) => {
+		writeFileSync(join(staticRoot, "index.html"), "SPA");
+		const res = fakeRes();
+		expect(await serveWeb(fakeReq(), res, staticRoot, decodeURIComponent(path))).toBe(false);
+		expect(res.ended).toBe(false);
 	});
 });

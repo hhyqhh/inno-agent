@@ -3,10 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 vi.mock("node:fs/promises", async (original) => {
     const actual = await original<typeof import("node:fs/promises")>();
@@ -16,15 +15,17 @@ vi.mock("../../agent/pi-runner.js", () => ({ applyWorkspaceCwd: vi.fn(), getCurr
 let root: string;
 let context: WorkspacesRouteContext;
 async function put(body: Record<string, unknown>) {
-	const req = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage;
-	req.headers = {};
-	const result = { status: 0, body: "", writeHead(status: number) { this.status = status; }, end(value: string) { this.body = value; } };
-	await handleWorkspacesRoutes(req, result as unknown as ServerResponse, "PUT", "/api/workspace/file", context);
-	return result;
+	const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+	const res = await app.request("/api/workspace/file", {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	return { status: res.status, body: await res.text() };
 }
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "office-save-"));
-	context = { workspaceRegistry: { listWorkspacesAsync: async () => [{ id: "tmp" }], resolveWorkspaceDirAsync: async () => root } } as unknown as WorkspacesRouteContext;
+	context = { workspaceRegistry: { listWorkspacesAsync: async () => [{ id: "tmp" }], resolveWorkspaceDirAsync: async () => root, resolveWorkspaceDirByIdAsync: async () => root } } as unknown as WorkspacesRouteContext;
 });
 afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
 describe("workspace in-place saves", () => {

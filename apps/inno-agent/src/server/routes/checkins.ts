@@ -1,58 +1,48 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import { computeNextRunAt } from "../../scheduler/cron-utils.js";
 import { cancelDeferredRun, listDeferredRuns } from "../../scheduler/deferred-runs.js";
 import { resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
-import { json, readBody } from "../http-helpers.js";
+import { honoJson, parseHonoJsonBody, type HttpApp, type HttpContext } from "../hono-helpers.js";
 
 export interface CheckInsRouteContext {
 	checkInStore: CheckInStore;
 	jobStore?: JobStore;
 }
 
-/** /api/checkins* route domain for the personal learning check-in MVP. */
-export async function handleCheckInsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: CheckInsRouteContext,
-): Promise<boolean> {
+export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) {
 	// Read-only by design: check-in state is derived server-side from job runs;
 	// clients cannot create or forge a check-in.
-	if (method === "GET" && (url === "/api/checkins" || url === "/api/checkins/today")) {
-		json(res, 200, await ctx.checkInStore.statusAsync());
-		return true;
-	}
+	const today = async (c: HttpContext) => {
+		return honoJson(c, 200, await ctx.checkInStore.statusAsync());
+	};
+	app.get("/api/checkins", today);
+	app.get("/api/checkins/today", today);
 
-	if (method === "GET" && url === "/api/checkins/history") {
-		json(res, 200, await ctx.checkInStore.historyAsync());
-		return true;
-	}
+	app.get("/api/checkins/history", async (c) => {
+		return honoJson(c, 200, await ctx.checkInStore.historyAsync());
+	});
 
 	// Fired-but-not-yet-started interactive slots, for the in-app reminder banner.
 	// Pass run.scheduledAt so post-midnight follow-ups still check the original day's slot.
-	if (method === "GET" && url === "/api/checkins/pending-runs") {
+	app.get("/api/checkins/pending-runs", async (c) => {
 		const pending = listDeferredRuns();
 		const runs = (await Promise.all(pending.map(async (run) => {
 			if (!ctx.checkInStore) return run;
 			const occurrence = await ctx.checkInStore.getOccurrenceAsync(run.jobId, run.occurrenceId, new Date(run.scheduledAt));
 			return !occurrence || (occurrence.status !== "success" && occurrence.status !== "skipped") ? run : null;
 		}))).filter((run): run is NonNullable<typeof run> => run !== null);
-		json(res, 200, runs);
-		return true;
-	}
+		return honoJson(c, 200, runs);
+	});
 
 	// 「立即执行」/ countdown takeover: the client cancels the deferred timer
 	// and runs the slot itself in a fresh conversation (visible streaming).
-	if (method === "POST" && url === "/api/checkins/claim") {
-		const body = await readBody(req) as Record<string, unknown>;
+	app.post("/api/checkins/claim", async (c) => {
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
 		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		if (!occurrenceId) {
-			json(res, 400, { error: "occurrenceId is required" });
-			return true;
+			return honoJson(c, 400, { error: "occurrenceId is required" });
 		}
 		const cancelled = cancelDeferredRun(occurrenceId);
 		if (!cancelled) {
@@ -62,11 +52,9 @@ export async function handleCheckInsRoutes(
 			// of surfacing a spurious failure.
 			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
 			if (occurrence?.status === "skipped") {
-				json(res, 200, { skipped: true, alreadySkipped: true });
-				return true;
+				return honoJson(c, 200, { skipped: true, alreadySkipped: true });
 			}
-			json(res, 409, { error: "This slot is no longer pending." });
-			return true;
+			return honoJson(c, 409, { error: "This slot is no longer pending." });
 		}
 		// Hold a short-lived cross-process handoff reservation so neither the 5s
 		// scheduler tick nor a sibling process can re-arm/execute the slot before
@@ -75,21 +63,18 @@ export async function handleCheckInsRoutes(
 			? await ctx.checkInStore.reserveOccurrenceAsync(occurrenceId)
 			: ctx.checkInStore.reserveOccurrence(occurrenceId);
 		if (!reserved) {
-			json(res, 409, { error: "This slot is already being handled." });
-			return true;
+			return honoJson(c, 409, { error: "This slot is already being handled." });
 		}
-		json(res, 200, { claimed: true });
-		return true;
-	}
+		return honoJson(c, 200, { claimed: true });
+	});
 
 	// 「不执行」: cancel the pending auto-execution and mark the slot skipped.
-	if (method === "POST" && url === "/api/checkins/skip") {
-		const body = await readBody(req) as Record<string, unknown>;
+	app.post("/api/checkins/skip", async (c) => {
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
 		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		const manual = body.manual === true;
 		if (!occurrenceId) {
-			json(res, 400, { error: "occurrenceId is required" });
-			return true;
+			return honoJson(c, 400, { error: "occurrenceId is required" });
 		}
 		const cancelled = cancelDeferredRun(occurrenceId);
 		let targetJobId = cancelled?.jobId;
@@ -101,8 +86,7 @@ export async function handleCheckInsRoutes(
 			// retrying (a plain 409 would look like "auto-execution won").
 			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
 			if (occurrence?.status === "skipped") {
-				json(res, 200, { skipped: true, alreadySkipped: true });
-				return true;
+				return honoJson(c, 200, { skipped: true, alreadySkipped: true });
 			}
 			// Manual skip from the check-in list allows skipping any today's
 			// pending/error slot even before its scheduled fire time.
@@ -110,8 +94,7 @@ export async function handleCheckInsRoutes(
 				targetJobId = occurrence.jobId;
 				targetScheduledAt = occurrence.scheduledAt;
 			} else {
-				json(res, 409, { error: "This slot is no longer pending." });
-				return true;
+				return honoJson(c, 409, { error: "This slot is no longer pending." });
 			}
 		}
 		if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
@@ -155,9 +138,6 @@ export async function handleCheckInsRoutes(
 				});
 			}
 		}
-		json(res, 200, { skipped: true });
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, { skipped: true });
+	});
 }

@@ -1,16 +1,15 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { access, mkdir } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import { dirname, extname } from "node:path";
 import { wikiPathJoin } from "../../memory/l2/wiki-paths.js";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
-import { readManifest } from "../../memory/l2/manifest-store.js";
 import { rebuildIndex, serializeFrontmatter } from "../../memory/l2/wiki-maintainer.js";
 import { writeTextAsync } from "../../storage/file-store.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { TerminalSessionManager } from "../../terminal/terminal-session-manager.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
 
 /**
  * Practice-lab dependencies owned by server.ts. `terminalManager` and
@@ -24,87 +23,67 @@ export interface PracticeRouteContext {
 	runRecordStore: RunRecordStore;
 }
 
-/**
- * /api/terminal/sessions* and /api/runs* route domain (Practice Lab REST
- * side; the PTY WebSocket upgrade stays in server.ts). Returns true when the
- * request was handled. Extracted verbatim from server.ts during the P2 route
- * split — behavior unchanged.
- */
-export async function handlePracticeRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: PracticeRouteContext,
-): Promise<boolean> {
-	const { workspaceRegistry, l2DataDir, terminalManager, runRecordStore } = ctx;
+export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) {
+	const { l2DataDir } = ctx;
 
 	// --- Terminal sessions ---
-	if (method === "POST" && url === "/api/terminal/sessions") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.post("/api/terminal/sessions", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-		if (!sessionId) { json(res, 400, { error: "Missing sessionId" }); return true; }
+		if (!sessionId) return honoJson(c, 400, { error: "Missing sessionId" });
 		const requestedWs = typeof body.workspaceId === "string" && body.workspaceId.trim()
 			? body.workspaceId.trim()
-			: workspaceRegistry.getSessionWorkspaceId(sessionId);
+			: await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
 		const clientTabId = typeof body.clientTabId === "string" && body.clientTabId.trim()
 			? body.clientTabId.trim()
 			: undefined;
 		const cols = typeof body.cols === "number" ? body.cols : 100;
 		const rows = typeof body.rows === "number" ? body.rows : 24;
 		try {
-			const ts = terminalManager.create({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
-			json(res, 201, { id: ts.id, sessionId: ts.sessionId, workspaceId: ts.workspaceId, cwd: ts.cwd, status: "ready" });
+			const ts = ctx.terminalManager.create({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
+			return honoJson(c, 201, { id: ts.id, sessionId: ts.sessionId, workspaceId: ts.workspaceId, cwd: ts.cwd, status: "ready" });
 		} catch (err) {
 			logger.error({ err }, "failed to create terminal session");
-			json(res, 400, { error: err instanceof Error ? err.message : "Failed to create terminal" });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : "Failed to create terminal" });
 		}
-		return true;
-	}
+	});
 
-	const terminalCloseMatch = matchRoute("POST", method, url, "/api/terminal/sessions/:id/close");
-	if (terminalCloseMatch) {
-		terminalManager.close(decodeURIComponent(terminalCloseMatch.id));
-		json(res, 200, { closed: true });
-		return true;
-	}
+	app.post("/api/terminal/sessions/:id/close", async (c) => {
+		ctx.terminalManager.close(c.req.param("id"));
+		return honoJson(c, 200, { closed: true });
+	});
 
 	// --- Runs ---
-	if (method === "GET" && url.startsWith("/api/runs?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const sessionId = params.get("sessionId") ?? "";
-		const limit = Math.min(Number.parseInt(params.get("limit") ?? "20", 10) || 20, 100);
-		if (!sessionId) { json(res, 400, { error: "Missing sessionId" }); return true; }
-		json(res, 200, runRecordStore.listForSession(sessionId, limit));
-		return true;
-	}
+	app.get("/api/runs", async (c) => {
+		const sessionId = c.req.query("sessionId") ?? "";
+		const limit = Math.min(Number.parseInt(c.req.query("limit") ?? "20", 10) || 20, 100);
+		if (!sessionId) return honoJson(c, 400, { error: "Missing sessionId" });
+		return honoJson(c, 200, await ctx.runRecordStore.listForSession(sessionId, limit));
+	});
 
-	const runDetailMatch = matchRoute("GET", method, url.split("?")[0], "/api/runs/:id");
-	if (runDetailMatch) {
-		const record = runRecordStore.get(decodeURIComponent(runDetailMatch.id));
-		if (!record) { json(res, 404, { error: "Run not found" }); return true; }
-		const params = new URL(url, "http://localhost").searchParams;
-		const lines = Math.min(Number.parseInt(params.get("lines") ?? "200", 10) || 200, 2000);
-		const tail = runRecordStore.getOutputTail(record, lines);
-		json(res, 200, { ...record, outputTail: tail });
-		return true;
-	}
+	app.get("/api/runs/:id", async (c) => {
+		const record = await ctx.runRecordStore.get(c.req.param("id"));
+		if (!record) return honoJson(c, 404, { error: "Run not found" });
+		const lines = Math.min(Number.parseInt(c.req.query("lines") ?? "200", 10) || 200, 2000);
+		const tail = await ctx.runRecordStore.getOutputTail(record, lines);
+		return honoJson(c, 200, { ...record, outputTail: tail });
+	});
 
-	const runArchiveMatch = matchRoute("POST", method, url, "/api/runs/:id/archive");
-	if (runArchiveMatch) {
-		const record = runRecordStore.get(decodeURIComponent(runArchiveMatch.id));
-		if (!record) { json(res, 404, { error: "Run not found" }); return true; }
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.post("/api/runs/:id/archive", async (c) => {
+		const record = await ctx.runRecordStore.get(c.req.param("id"));
+		if (!record) return honoJson(c, 404, { error: "Run not found" });
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const title = typeof body.title === "string" && body.title.trim()
 			? body.title.trim()
 			: `Run: ${record.command.slice(0, 40)}`;
 		const note = typeof body.note === "string" ? body.note.trim() : "";
-		const outputTail = runRecordStore.getOutputTail(record, 500);
-		const ws = workspaceRegistry.getWorkspace(record.workspaceId);
+		const outputTail = await ctx.runRecordStore.getOutputTail(record, 500);
+		const ws = await ctx.workspaceRegistry.getWorkspaceAsync(record.workspaceId);
 
 		const now = new Date().toISOString();
 		const wikiRelPath = wikiPathJoin("wiki", "analysis", `run-${record.id}.md`);
-		const fullPath = join(l2DataDir, wikiRelPath);
+		const fullPath = await resolveContainedPathAsync(l2DataDir, wikiRelPath);
+		if (!fullPath) return honoJson(c, 403, { error: "Invalid archive path" });
 		let alreadyExists = false;
 		try {
 			await access(fullPath);
@@ -113,8 +92,7 @@ export async function handlePracticeRoutes(
 			alreadyExists = false;
 		}
 		if (alreadyExists) {
-			json(res, 409, { error: "Run already archived", path: wikiRelPath });
-			return true;
+			return honoJson(c, 409, { error: "Run already archived", path: wikiRelPath });
 		}
 		await mkdir(dirname(fullPath), { recursive: true });
 
@@ -171,13 +149,10 @@ export async function handlePracticeRoutes(
 			logger.warn({ err, path: wikiRelPath }, "failed to index archived run page in L2");
 		}
 		try {
-			rebuildIndex(l2DataDir, readManifest(l2DataDir));
+			await rebuildIndex(l2DataDir);
 		} catch (err) {
 			logger.warn({ err, path: wikiRelPath }, "failed to rebuild wiki index after run archive");
 		}
-		json(res, 201, { path: wikiRelPath, title, runId: record.id });
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 201, { path: wikiRelPath, title, runId: record.id });
+	});
 }

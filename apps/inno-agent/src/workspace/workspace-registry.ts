@@ -271,12 +271,12 @@ export class WorkspaceRegistry {
 	}
 
 	/** Search reads the existing registry asynchronously; persistence keeps its single owner. */
-	async listWorkspacesAsync(): Promise<WorkspaceWithSessions[]> {
+	async listWorkspacesAsync(allSessionIds?: string[]): Promise<WorkspaceWithSessions[]> {
 		const [registry, sessionMap] = await Promise.all([
 			this.loadRegistryAsync(),
 			this.loadSessionMapAsync(),
 		]);
-		return this.enrichWorkspaces(registry, sessionMap);
+		return this.enrichWorkspaces(registry, sessionMap, allSessionIds);
 	}
 
 	private enrichWorkspaces(reg: RegistryFile, map: SessionWorkspaceMap, allSessionIds?: string[]): WorkspaceWithSessions[] {

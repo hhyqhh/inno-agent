@@ -1,4 +1,3 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { BridgeChannel } from "../../channels/bridge/bridge-channel.js";
 import { handleBridgeMessage } from "../../channels/bridge/bridge-server.js";
 import type { ChannelRegistry } from "../../channels/channel.js";
@@ -9,7 +8,7 @@ import { WeChatChannel } from "../../channels/wechat/wechat-channel.js";
 import type { InnoConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import type { ConfigStore } from "../config-store.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
 
 /**
  * Mutable server state the channels routes touch. Config mutations go through
@@ -28,116 +27,92 @@ export interface ChannelsRouteContext {
 	setWechatChannel: (channel: WeChatChannel) => void;
 }
 
-/**
- * /api/channels* and /api/bridge/* route domain. Returns true when the
- * request was handled. Extracted verbatim from server.ts during the P2
- * route split — behavior unchanged.
- */
-export async function handleChannelsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: ChannelsRouteContext,
-): Promise<boolean> {
-	const { channelRegistry } = ctx;
-
-	if (method === "GET" && url === "/api/channels") {
-		json(res, 200, channelRegistry.all().map((channel) => {
+export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) {
+	app.get("/api/channels", (c) => {
+		return honoJson(c, 200, ctx.channelRegistry.all().map((channel) => {
 			const isBridge = channel instanceof BridgeChannel;
 			return {
 				name: channel.name,
 				mode: isBridge ? "bridge" : "native",
 				enabled: true,
-				hasDefaultTarget: Boolean(channelRegistry.getDefaultTarget(channel.name)),
+				hasDefaultTarget: Boolean(ctx.channelRegistry.getDefaultTarget(channel.name)),
 			};
 		}));
-		return true;
-	}
+	});
 
-	const defaultTargetMatch = matchRoute("POST", method, url, "/api/channels/:name/default-target");
-	if (defaultTargetMatch) {
-		const body = await readBody(req) as Record<string, unknown>;
-		const channel = channelRegistry.get(defaultTargetMatch.name);
+	app.post("/api/channels/:name/default-target", async (c) => {
+		const name = c.req.param("name");
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const channel = ctx.channelRegistry.get(name);
 		const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
 		if (!channel) {
-			json(res, 404, { error: "Channel not found" });
-			return true;
+			return honoJson(c, 404, { error: "Channel not found" });
 		}
 		if (!chatId) {
-			json(res, 400, { error: "Missing chatId" });
-			return true;
+			return honoJson(c, 400, { error: "Missing chatId" });
 		}
-		channelRegistry.setDefaultTarget({
-			channel: defaultTargetMatch.name as ChannelName,
+		ctx.channelRegistry.setDefaultTarget({
+			channel: name as ChannelName,
 			chatId,
 		});
-		json(res, 200, { channel: defaultTargetMatch.name, chatId });
-		return true;
-	}
+		return honoJson(c, 200, { channel: name, chatId });
+	});
 
-	const channelTestMatch = matchRoute("POST", method, url, "/api/channels/:name/test");
-	if (channelTestMatch) {
-		const body = await readBody(req) as Record<string, unknown>;
-		const channel = channelRegistry.get(channelTestMatch.name);
-		const target = channelRegistry.getDefaultTarget(channelTestMatch.name);
+	app.post("/api/channels/:name/test", async (c) => {
+		const name = c.req.param("name");
+		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const channel = ctx.channelRegistry.get(name);
+		const target = ctx.channelRegistry.getDefaultTarget(name);
 		const text = typeof body.text === "string" && body.text.trim()
 			? body.text.trim()
 			: "Inno Agent 飞书主动推送测试。";
 		if (!channel) {
-			json(res, 404, { error: "Channel not found" });
-			return true;
+			return honoJson(c, 404, { error: "Channel not found" });
 		}
 		if (!target) {
-			json(res, 400, { error: "No default target configured" });
-			return true;
+			return honoJson(c, 400, { error: "No default target configured" });
 		}
 		await channel.push(target, text);
-		json(res, 200, { channel: channelTestMatch.name, chatId: target.chatId, pushed: true });
-		return true;
-	}
+		return honoJson(c, 200, { channel: name, chatId: target.chatId, pushed: true });
+	});
 
 	// Bridge message endpoint
-	if (method === "POST" && url === "/api/bridge/messages") {
+	app.post("/api/bridge/messages", async (c) => {
 		const bridgeToken = ctx.getBridgeToken();
 		const dispatcher = ctx.getDispatcher();
 		if (!bridgeToken || !dispatcher) {
-			json(res, 404, { error: "Bridge not configured" });
-			return true;
+			return honoJson(c, 404, { error: "Bridge not configured" });
 		}
-		const body = await readBody(req);
-		const authHeader = req.headers.authorization;
+		const body = await parseHonoJsonBody(c);
+		const authHeader = c.req.header("authorization");
 		const result = handleBridgeMessage(
-			{ token: bridgeToken, channelRegistry, dispatcher },
+			{ token: bridgeToken, channelRegistry: ctx.channelRegistry, dispatcher },
 			authHeader,
 			body,
 		);
-		json(res, result.status, result.body);
-		return true;
-	}
+		return honoJson(c, result.status, result.body);
+	});
 
 	// Channel health endpoint
-	const channelHealthMatch = matchRoute("GET", method, url, "/api/channels/:name/health");
-	if (channelHealthMatch) {
-		const channel = channelRegistry.get(channelHealthMatch.name);
+	app.get("/api/channels/:name/health", async (c) => {
+		const name = c.req.param("name");
+		const channel = ctx.channelRegistry.get(name);
 		if (!channel) {
-			json(res, 404, { error: "Channel not found" });
-			return true;
+			return honoJson(c, 404, { error: "Channel not found" });
 		}
 		if (channel instanceof BridgeChannel) {
 			const health = await channel.checkHealth();
-			json(res, 200, health);
+			return honoJson(c, 200, health);
 		} else {
-			json(res, 200, { channel: channel.name, mode: "native", healthy: true, checkedAt: new Date().toISOString() });
+			return honoJson(c, 200, { channel: channel.name, mode: "native", healthy: true, checkedAt: new Date().toISOString() });
 		}
-		return true;
-	}
+	});
 
 	// Feishu QR device-flow registration
-	if (method === "POST" && url === "/api/channels/feishu/qr-register") {
+	app.post("/api/channels/feishu/qr-register", async (c) => {
 		try {
 			const result = await feishuRegistrationBegin();
-			json(res, 200, {
+			return honoJson(c, 200, {
 				deviceCode: result.deviceCode,
 				qrUrl: result.verificationUri,
 				expiresIn: result.expiresIn,
@@ -145,16 +120,14 @@ export async function handleChannelsRoutes(
 			});
 		} catch (err) {
 			logger.error({ err }, "[feishu] QR registration begin failed");
-			json(res, 502, { error: err instanceof Error ? err.message : "Failed to start Feishu registration" });
+			return honoJson(c, 502, { error: err instanceof Error ? err.message : "Failed to start Feishu registration" });
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url.startsWith("/api/channels/feishu/qr-status")) {
-		const deviceCode = new URL(url, "http://localhost").searchParams.get("deviceCode");
+	app.get("/api/channels/feishu/qr-status", async (c) => {
+		const deviceCode = c.req.query("deviceCode");
 		if (!deviceCode) {
-			json(res, 400, { error: "Missing deviceCode" });
-			return true;
+			return honoJson(c, 400, { error: "Missing deviceCode" });
 		}
 		try {
 			const result = await feishuRegistrationPoll(deviceCode);
@@ -176,21 +149,20 @@ export async function handleChannelsRoutes(
 				await ctx.configStore.mutate(applyFeishu);
 				await ctx.reloadFeishuChannel();
 			}
-			json(res, 200, { status: result.status });
+			return honoJson(c, 200, { status: result.status });
 		} catch (err) {
 			logger.error({ err }, "[feishu] QR registration poll failed");
-			json(res, 502, { error: err instanceof Error ? err.message : "Failed to poll Feishu registration" });
+			return honoJson(c, 502, { error: err instanceof Error ? err.message : "Failed to poll Feishu registration" });
 		}
-		return true;
-	}
+	});
 
 	// WeChat iLink QR login
-	if (method === "POST" && url === "/api/channels/wechat/qr-login") {
+	app.post("/api/channels/wechat/qr-login", async (c) => {
 		// Lazily create the WeChat channel if not yet instantiated
 		let wechatChannel = ctx.getWechatChannel();
 		if (!wechatChannel) {
 			wechatChannel = new WeChatChannel(ctx.dataDir, ctx.configStore.get().channels?.wechat);
-			channelRegistry.register(wechatChannel);
+			ctx.channelRegistry.register(wechatChannel);
 			ctx.setWechatChannel(wechatChannel);
 		}
 		try {
@@ -202,24 +174,21 @@ export async function handleChannelsRoutes(
 			if (qrUrl && !qrUrl.startsWith("data:") && !qrUrl.startsWith("http")) {
 				qrUrl = `data:image/png;base64,${qrUrl}`;
 			}
-			json(res, 200, { qrId: qr.qrcode, qrUrl });
+			return honoJson(c, 200, { qrId: qr.qrcode, qrUrl });
 		} catch (err) {
 			logger.error({ err }, "WeChat QR login failed");
-			json(res, 500, { error: err instanceof Error ? err.message : "Failed to get QR code" });
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to get QR code" });
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url.startsWith("/api/channels/wechat/qr-status")) {
-		const qrId = new URL(url, "http://localhost").searchParams.get("qrId");
+	app.get("/api/channels/wechat/qr-status", async (c) => {
+		const qrId = c.req.query("qrId");
 		if (!qrId) {
-			json(res, 400, { error: "Missing qrId" });
-			return true;
+			return honoJson(c, 400, { error: "Missing qrId" });
 		}
 		const wechatChannel = ctx.getWechatChannel();
 		if (!wechatChannel) {
-			json(res, 400, { error: "WeChat channel not initialized" });
-			return true;
+			return honoJson(c, 400, { error: "WeChat channel not initialized" });
 		}
 		try {
 			const status = await wechatChannel.getClient().getQrCodeStatus(qrId);
@@ -232,39 +201,33 @@ export async function handleChannelsRoutes(
 					wechatChannel.start();
 				}
 			}
-			json(res, 200, { status: status.status, botId: status.ilink_bot_id });
+			return honoJson(c, 200, { status: status.status, botId: status.ilink_bot_id });
 		} catch (err) {
 			logger.error({ err }, "WeChat QR status check failed");
-			json(res, 500, { error: err instanceof Error ? err.message : "Failed to check QR status" });
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to check QR status" });
 		}
-		return true;
-	}
+	});
 
-	if (method === "GET" && url === "/api/channels/wechat/status") {
+	app.get("/api/channels/wechat/status", (c) => {
 		const wechatChannel = ctx.getWechatChannel();
 		if (!wechatChannel) {
-			json(res, 200, { configured: false, connected: false });
-			return true;
+			return honoJson(c, 200, { configured: false, connected: false });
 		}
-		json(res, 200, {
+		return honoJson(c, 200, {
 			configured: true,
 			connected: wechatChannel.isConnected,
 			botId: wechatChannel.botId || undefined,
 			loggedIn: wechatChannel.getClient().isLoggedIn,
 		});
-		return true;
-	}
+	});
 
 	// Channel runs log
-	if (method === "GET" && url === "/api/channels/runs") {
+	app.get("/api/channels/runs", (c) => {
 		const dispatcher = ctx.getDispatcher();
 		if (dispatcher) {
-			json(res, 200, dispatcher.getRunLog().list());
+			return honoJson(c, 200, dispatcher.getRunLog().list());
 		} else {
-			json(res, 200, []);
+			return honoJson(c, 200, []);
 		}
-		return true;
-	}
-
-	return false;
+	});
 }

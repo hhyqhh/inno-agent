@@ -1,6 +1,3 @@
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
@@ -8,7 +5,8 @@ import { streamRegistry } from "../../chat/stream-registry.js";
 import type { ChannelRegistry } from "../../channels/channel.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import { executeJob, type JobExecutionOptions, type JobRunResult } from "../../scheduler/job-runner.js";
-import { handleJobsRoutes, jobStreamEventFromAgent } from "./jobs.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { jobStreamEventFromAgent, registerJobsRoutes } from "./jobs.js";
 
 vi.mock("../../scheduler/job-runner.js", () => ({
 	executeJob: vi.fn(),
@@ -74,33 +72,6 @@ describe("jobStreamEventFromAgent", () => {
 	});
 });
 
-class MockSseResponse extends EventEmitter {
-	statusCode = 0;
-	body = "";
-	writableEnded = false;
-	destroyed = false;
-
-	writeHead(status: number): void {
-		this.statusCode = status;
-	}
-
-	write(chunk: string): boolean {
-		this.body += chunk;
-		return true;
-	}
-
-	end(chunk?: string): void {
-		if (chunk) this.body += chunk;
-		this.writableEnded = true;
-	}
-}
-
-function makeReq(body: unknown): IncomingMessage {
-	const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-	req.headers = {};
-	return req;
-}
-
 describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 	afterEach(() => {
 		vi.clearAllMocks();
@@ -111,20 +82,17 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 		const acquired = streamRegistry.acquireSessionRun(sessionId, "existing-run");
 		expect(acquired).toBe(true);
 		try {
-			const res = new MockSseResponse();
-			const handled = await handleJobsRoutes(
-				makeReq({ sessionId }),
-				res as unknown as ServerResponse,
-				"POST",
-				"/api/jobs/job-1/run/stream",
-				{
-					jobStore: { get: () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", prompt: "hi", enabled: true }) } as unknown as JobStore,
-					channelRegistry: {} as ChannelRegistry,
-					resolveSessionPath: () => `/tmp/${sessionId}`,
-				},
-			);
-			expect(handled).toBe(true);
-			expect(res.statusCode).toBe(409);
+			const app = routeTestApp((router) => registerJobsRoutes(router, {
+				jobStore: { getAsync: async () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", prompt: "hi", enabled: true }) } as unknown as JobStore,
+				channelRegistry: {} as ChannelRegistry,
+				resolveSessionPath: () => `/tmp/${sessionId}`,
+			}));
+			const res = await app.request("/api/jobs/job-1/run/stream", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sessionId }),
+			});
+			expect(res.status).toBe(409);
 			expect(executeJob).not.toHaveBeenCalled();
 		} finally {
 			streamRegistry.releaseSessionRun(sessionId, "existing-run");
@@ -157,27 +125,37 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 			});
 		});
 
-		const res = new MockSseResponse();
-		const routePromise = handleJobsRoutes(
-			makeReq({ sessionId: jobSessionId }),
-			res as unknown as ServerResponse,
-			"POST",
-			"/api/jobs/job-2/run/stream",
-			{
-				jobStore: { get: () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
-				channelRegistry: {} as ChannelRegistry,
-				resolveSessionPath: () => `/tmp/${jobSessionId}`,
-			},
-		);
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			resolveSessionPath: () => `/tmp/${jobSessionId}`,
+		}));
+		const res = await app.request("/api/jobs/job-2/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: jobSessionId }),
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("text/event-stream");
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		let output = "";
+		const drain = (async () => {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				output += decoder.decode(value, { stream: true });
+			}
+			output += decoder.decode();
+		})();
 
 		await vi.waitFor(() => expect(capturedOpts).toBeDefined());
 
 		// While the job is queued (before onStart), the active chat question must NOT be superseded.
-		await Promise.resolve();
+		await vi.waitFor(() => expect(output).toContain('"status":"queued"'));
 		expect(chatQuestionSettled).toBe(false);
 		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(true);
-		expect(res.body).toContain('"status":"queued"');
-		expect(res.body).not.toContain('"status":"running"');
+		expect(output).not.toContain('"status":"running"');
 
 		// Chat turn completes cleanly before the job acquires the pi-runner queue slot.
 		questionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
@@ -186,12 +164,12 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 
 		// Now pi-runner starts the job turn.
 		capturedOpts!.onStart?.();
-		expect(res.body).toContain('"status":"running"');
+		await vi.waitFor(() => expect(output).toContain('"status":"running"'));
 
 		// Questions raised during the running job must stream onto the job SSE response with turnToken.
 		const jobQuestion = questionBridge.ask({ title: "Approve job step?" });
-		expect(res.body).toContain('"type":"question"');
-		expect(res.body).toContain(capturedOpts!.turnToken!);
+		await vi.waitFor(() => expect(output).toContain('"type":"question"'));
+		expect(output).toContain(capturedOpts!.turnToken!);
 		expect(permissionBridge).toBeDefined();
 
 		capturedOpts!.onFinish?.();
@@ -205,9 +183,9 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 			output: "done",
 		});
 
-		expect(await routePromise).toBe(true);
+		await drain;
 		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(false);
-		expect(res.body).toContain('"type":"job_result"');
-		expect(res.body).toContain("data: [DONE]");
+		expect(output).toContain('"type":"job_result"');
+		expect(output).toContain("data: [DONE]");
 	});
 });

@@ -1,4 +1,4 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { RuntimePaths } from "../../runtime.js";
@@ -9,7 +9,7 @@ import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js"
 import { WORKSPACE_IGNORES } from "../../utils/file-helpers.js";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../shared/search.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { json } from "../http-helpers.js";
+import { honoJson, type HttpApp } from "../hono-helpers.js";
 import { parseSessionFileAsync } from "../../shared/session-parser.js";
 
 const CATEGORY_ORDER = ["conversation", "workspace", "file", "knowledge"] as const;
@@ -401,58 +401,39 @@ async function searchCategory(
 	}
 }
 
-export async function handleSearchRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: SearchRouteContext,
-): Promise<boolean> {
-	if (method !== "GET" || url.split("?")[0] !== "/api/search") return false;
-	const params = new URL(url, "http://localhost").searchParams;
-	const query = (params.get("query") ?? "").trim().slice(0, 200);
-	const requestedCategory = params.get("category") ?? "all";
-	const category: SearchCategory = ["all", ...CATEGORY_ORDER].includes(requestedCategory as SearchCategory)
-		? requestedCategory as SearchCategory
-		: "all";
-	const requestedOffset = Number(params.get("offset") ?? 0);
-	const offset = category !== "all" && Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
-	if (!query) {
-		json(res, 200, { results: [], total: 0, counts: {} } satisfies SearchResponse);
-		return true;
-	}
-	// Cancel in-flight disk scans as soon as the client aborts/disconnects
-	// (e.g. rapid typing in the search bar).
-	const abortController = new AbortController();
-	const onClientClose = () => {
-		if (!res.writableEnded) abortController.abort();
-	};
-	const canListenReq = typeof (req as { on?: unknown })?.on === "function";
-	if (canListenReq) {
-		req.once("close", onClientClose);
-	}
-	try {
-		const categories = category === "all" ? CATEGORY_ORDER : [category];
-		const execOptions: SearchExecutionOptions = { signal: abortController.signal };
-		const groups = await Promise.all(
-			categories.map(async (item) => ({ category: item, results: await searchCategory(ctx, query, item, execOptions) })),
-		);
-		if (abortController.signal.aborted || res.destroyed) return true;
-		const total = groups.reduce((sum, group) => sum + group.results.length, 0);
-		json(res, 200, {
-			results: groups.flatMap((group) => group.results.slice(offset, offset + RESULTS_PER_CATEGORY)),
-			total,
-			counts: Object.fromEntries(groups.map((group) => [group.category, group.results.length])),
-			nextOffset: category !== "all" && offset + RESULTS_PER_CATEGORY < total ? offset + RESULTS_PER_CATEGORY : undefined,
-		} satisfies SearchResponse);
-	} catch (err) {
-		if (!abortController.signal.aborted && !res.destroyed) {
-			json(res, 500, { error: err instanceof Error ? err.message : "Search failed" });
+export function registerSearchRoutes(app: HttpApp, ctx: SearchRouteContext) {
+	app.get("/api/search", async (c) => {
+		const query = (c.req.query("query") ?? "").trim().slice(0, 200);
+		const requestedCategory = c.req.query("category") ?? "all";
+		const category: SearchCategory = ["all", ...CATEGORY_ORDER].includes(requestedCategory as SearchCategory)
+			? requestedCategory as SearchCategory
+			: "all";
+		const requestedOffset = Number(c.req.query("offset") ?? 0);
+		const offset = category !== "all" && Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
+		if (!query) {
+			return honoJson(c, 200, { results: [], total: 0, counts: {} } satisfies SearchResponse);
 		}
-	} finally {
-		if (canListenReq && typeof req.off === "function") {
-			req.off("close", onClientClose);
+		// IncomingMessage.close can signal a completed request. The adapter signal
+		// tracks the response socket and only aborts on premature disconnection.
+		const { signal } = c.req.raw;
+		if (signal.aborted) return RESPONSE_ALREADY_SENT;
+		try {
+			const categories = category === "all" ? CATEGORY_ORDER : [category];
+			const execOptions: SearchExecutionOptions = { signal };
+			const groups = await Promise.all(
+				categories.map(async (item) => ({ category: item, results: await searchCategory(ctx, query, item, execOptions) })),
+			);
+			if (signal.aborted) return RESPONSE_ALREADY_SENT;
+			const total = groups.reduce((sum, group) => sum + group.results.length, 0);
+			return honoJson(c, 200, {
+				results: groups.flatMap((group) => group.results.slice(offset, offset + RESULTS_PER_CATEGORY)),
+				total,
+				counts: Object.fromEntries(groups.map((group) => [group.category, group.results.length])),
+				nextOffset: category !== "all" && offset + RESULTS_PER_CATEGORY < total ? offset + RESULTS_PER_CATEGORY : undefined,
+			} satisfies SearchResponse);
+		} catch (err) {
+			if (signal.aborted) return RESPONSE_ALREADY_SENT;
+			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Search failed" });
 		}
-	}
-	return true;
+	});
 }

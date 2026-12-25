@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { WebSocketServer } from "ws";
@@ -33,25 +33,23 @@ import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import type { McpHub } from "./mcp/mcp-hub.js";
 import type { CronScheduler } from "./scheduler/cron-scheduler.js";
-import { HttpError, json, readBody } from "./server/http-helpers.js";
-import { isLoopbackHost, validateApiToken, validateHttpRequestSecurity } from "./server/http-security.js";
-import { serveStatic } from "./server/static-serve.js";
-import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
+import { getRequestListener } from "@hono/node-server";
+import { createHttpApp } from "./server/http-app.js";
+import { isLoopbackHost } from "./server/http-security.js";
 import {
 	buildDiagnosticsSnapshot,
 	EventLoopDelayMonitor,
 	type DiagnosticsSnapshot,
 	type ReadinessSnapshot,
 } from "./server/diagnostics.js";
-import { buildDiagnosticsBundle } from "./server/diagnostics-bundle.js";
 import { initializeAgentRuntime } from "./server/agent-runtime-bootstrap.js";
 import {
 	createPermissionBridgePersistence,
 	createQuestionBridgePersistence,
 	createTurnLedgerAdapter,
 } from "./server/state-bridges.js";
-import { incCounter, observeMs, renderPrometheus } from "./utils/metrics.js";
-import { ContainedFileEscapeError } from "./utils/path-safety.js";
+import { incCounter, observeMs } from "./utils/metrics.js";
+import { resolveContainedPathAsync } from "./utils/path-safety.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
 import {
 	importWorkspaceZip as importWorkspaceZipArchive,
@@ -64,25 +62,30 @@ import { getQueueBlocker, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTim
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
-import { handleChannelsRoutes } from "./server/routes/channels.js";
-import { handleJobsRoutes } from "./server/routes/jobs.js";
-import { handleCheckInsRoutes } from "./server/routes/checkins.js";
-import { handleMcpRoutes } from "./server/routes/mcp.js";
-import { handleSettingsRoutes } from "./server/routes/settings.js";
-import { handleSkillsRoutes } from "./server/routes/skills.js";
-import { capturePluginRuntimeBaseline, handlePluginsRoutes } from "./server/routes/plugins.js";
+import { registerChannelsRoutes } from "./server/routes/channels.js";
+import { fileExistsAsync } from "./server/chat-helpers.js";
+import { registerJobsRoutes, type JobsRouteContext } from "./server/routes/jobs.js";
+import { registerCheckInsRoutes } from "./server/routes/checkins.js";
+import { registerMcpRoutes } from "./server/routes/mcp.js";
+import { registerFontRoutes } from "./server/routes/fonts.js";
+import { registerSettingsProviderRoutes } from "./server/routes/settings-providers.js";
+import { registerSettingsUiRoutes } from "./server/routes/settings-ui.js";
+import { buildSafeSettings, registerSettingsRoutes } from "./server/routes/settings.js";
+import { registerSkillsRoutes } from "./server/routes/skills.js";
+import { capturePluginRuntimeBaseline, registerPluginsRoutes } from "./server/routes/plugins.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
-import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
-import { handleSessionsRoutes } from "./server/routes/sessions.js";
-import { handleSearchRoutes } from "./server/routes/search.js";
-import { handleLearnerRoutes } from "./server/routes/learner.js";
-import { handleWikiRoutes } from "./server/routes/wiki.js";
-import { handlePresetsRoutes } from "./server/routes/presets.js";
-import { handlePracticeRoutes } from "./server/routes/practice.js";
-import { handleChatRoutes } from "./server/routes/chat.js";
-import { handleCommandsRoutes } from "./server/routes/commands.js";
-import { handleBtwRoutes } from "./server/routes/btw.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./server/routes/workspaces.js";
+import { registerSessionsRoutes } from "./server/routes/sessions.js";
+import { registerSearchRoutes } from "./server/routes/search.js";
+import { registerLearnerRoutes } from "./server/routes/learner.js";
+import { registerWikiRoutes } from "./server/routes/wiki.js";
+import { registerPresetsRoutes } from "./server/routes/presets.js";
+import { registerPracticeRoutes } from "./server/routes/practice.js";
+import { registerChatRoutes, type ChatRouteContext } from "./server/routes/chat.js";
+import { registerChatStreamRoutes } from "./server/routes/chat-stream.js";
+import { registerCommandsRoutes } from "./server/routes/commands.js";
+import { registerBtwRoutes, type BtwRouteContext } from "./server/routes/btw.js";
 import { SkillDisplayCopyService } from "./server/skill-display-copy.js";
 import {
 	parseSessionContent,
@@ -133,22 +136,6 @@ export interface ServerApp {
 	/** Full graceful close for tests and programmatic callers (does not call `process.exit`). */
 	close(): Promise<void>;
 }
-
-const PPTIST_CSP = [
-	"default-src 'self'",
-	"script-src 'self'",
-	"style-src 'self' 'unsafe-inline'",
-	"img-src 'self' data: blob:",
-	"font-src 'self' data:",
-	"connect-src 'self' data: blob:",
-	"worker-src 'self' blob:",
-	"object-src 'none'",
-	"base-uri 'none'",
-	"form-action 'none'",
-	"frame-ancestors 'self'",
-].join("; ");
-
-const requestIdSymbol = Symbol("requestId");
 
 /**
  * Side-effect-free HTTP/WS server factory.
@@ -211,6 +198,11 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		const fileName = basename(id);
 		if (fileName !== id || !fileName.endsWith(".jsonl")) return null;
 		return safeJoinReal(sessionDir, fileName);
+	}
+
+	async function sessionFileFromIdAsync(sessionDir: string, id: string): Promise<string | null> {
+		if (basename(id) !== id || !id.endsWith(".jsonl")) return null;
+		return resolveContainedPathAsync(sessionDir, id);
 	}
 
 	function parseSessionFile(filePath: string): ParsedSession | null {
@@ -535,153 +527,177 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const importWorkspaceZip = (fileName: string, data: Buffer, name?: string) =>
 		importWorkspaceZipArchive(workspaceRegistry, fileName, data, name);
 
-	const { dispatch: dispatchRoutes } = createRouteDispatcher({
-		checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore, jobStore }),
-		jobs: (req, res, method, url) => handleJobsRoutes(req, res, method, url, {
-			jobStore,
-			channelRegistry,
-			checkInStore,
-			resolveSessionPath: (sessionId) => {
-				const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-				return sessionPath && existsSync(sessionPath) ? sessionPath : null;
-			},
-			workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
-			recordJobRunSession: sessionMetaStore.recordJobRunSession,
-			abortJobRun: async (sessionId) => {
-				const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-				if (!sessionPath || !existsSync(sessionPath)) return false;
-				return getAgentExecutor().abortJobPromptInSession(sessionPath);
-			},
-		}),
-		channels: (req, res, method, url) => handleChannelsRoutes(req, res, method, url, {
-			channelRegistry,
-			dataDir,
-			configPath: paths.configPath,
-			configStore,
-			getDispatcher: channelLifecycle.getDispatcher,
-			getBridgeToken: () => configStore.get().bridge?.token,
-			reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-			getWechatChannel: channelLifecycle.getWechatChannel,
-			setWechatChannel: channelLifecycle.setWechatChannel,
-		}),
-		skills: (req, res, method, url) => handleSkillsRoutes(req, res, method, url, {
-			skillsDir,
-			scheduleSkillsReload,
-			listProjectSkills: skillRegistry.listProjectSkills,
-			setSkillEnabled: skillRegistry.setSkillEnabled,
-			installSkillZip,
-			installSkillMarkdown,
-			listSkillLibrary: (forceRefresh?: boolean) => {
-				if (forceRefresh) skillRegistry.invalidateLibraryContentCache();
-				return contentHubCatalog.listSkillLibrary(forceRefresh);
-			},
-			getSkillLibraryContent: skillRegistry.getSkillLibraryContent,
-			importSkillFromLibrary: skillRegistry.importSkillFromLibrary,
-			polishSkills: (items) => skillDisplayCopyService.getCopies(items),
-		}),
-		sessions: (req, res, method, url) => handleSessionsRoutes(req, res, method, url, {
-			workspaceRegistry, dataDir, paths,
-			getContentSource: () => contentHubCatalog.getSource(),
-			getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
-			parseSessionFile,
-			parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-			parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
-			sessionRevision,
-			sessionRevisionAsync,
-			readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
-			readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
-			sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
-			deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
-			readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
-			readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
-			sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
-			writeSessionTopic: sessionMetaStore.writeSessionTopic,
-			deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
-			readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
-			updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
-			readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
-			setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
-			deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
-			deleteSessionOperations: (sessionId) => {
-				try {
-					if (stateDb && !stateDb.isClosed()) {
-						stateDb.deleteOperationsForSession(sessionId);
-					}
-				} catch (err) {
-					logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
-				}
-			},
-			readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
-			deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
-			getCurrentModelKey: () => {
-				const cfg = configStore.get();
-				return cfg.defaultProvider && cfg.defaultModel ? `${cfg.defaultProvider}:${cfg.defaultModel}` : undefined;
-			},
-			recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
-			generateSessionTopic: sessionMetaStore.generateSessionTopic,
-			sessionFileFromId,
-			releaseQueueFromQuestionBlockedTurn,
-			runQueueOpWithTimeout,
-		}),
-		search: (req, res, method, url) => handleSearchRoutes(req, res, method, url, { dataDir, paths, workspaceRegistry }),
-		wiki: (req, res, method, url) => handleWikiRoutes(req, res, method, url, { l2DataDir }),
-		learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { paths, completePromptOnce }),
-		workspaces: (req, res, method, url) => handleWorkspacesRoutes(req, res, method, url, {
-			workspaceRegistry, dataDir, paths,
-			installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
-			listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
-			sessionFileFromId,
-			releaseQueueFromQuestionBlockedTurn,
-			runQueueOpWithTimeout,
-		}),
-		presets: (req, res, method, url) => handlePresetsRoutes(req, res, method, url, {
-			paths,
-			listPresetLibrary: (forceRefresh) => contentHubCatalog.listPresetLibrary(forceRefresh),
-		}),
-		practice: (req, res, method, url) => handlePracticeRoutes(req, res, method, url, {
-			workspaceRegistry, l2DataDir, terminalManager, runRecordStore,
-		}),
-		plugins: (req, res, method, url) => handlePluginsRoutes(req, res, method, url, {
-			paths, configStore, scheduleSkillsReload,
-		}),
-		settings: (req, res, method, url) => handleSettingsRoutes(req, res, method, url, {
-			paths,
-			configStore,
-			reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-			reloadChannels: channelLifecycle.reloadChannels,
-			scheduleSkillsReload,
-			invalidateContentSource: () => {
-				contentHubCatalog.invalidate();
-				skillRegistry.invalidateLibraryContentCache();
-			},
-		}),
-		mcp: (req, res, method, url) => handleMcpRoutes(req, res, method, url, {
-			paths, configStore, scheduleSkillsReload,
-		}),
-		commands: (_req, res, method, url) => handleCommandsRoutes(res, method, url),
-		btw: (req, res, method, url) => handleBtwRoutes(req, res, method, url, {
-			dataDir, paths, workspaceRegistry, sessionFileFromId, parseSessionFile,
-			parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-		}),
-		chat: (req, res, method, url) => handleChatRoutes(req, res, method, url, {
-			workspaceRegistry, dataDir, paths,
-			sessionFileFromId, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
-			updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
-			recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
-			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
-			parseSessionFile,
-			parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-			parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
-			sessionRevision,
-			sessionRevisionAsync,
-		}),
-	});
+	const workspaceRoutes: WorkspacesRouteContext = {
+		get workspaceRegistry() { return workspaceRegistry; },
+		dataDir, paths,
+		installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
+		listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
+		sessionFileFromId: sessionFileFromIdAsync,
+		releaseQueueFromQuestionBlockedTurn,
+		runQueueOpWithTimeout,
+	};
+	const jobsCtx: JobsRouteContext = {
+		get jobStore() { return jobStore; },
+		get channelRegistry() { return channelRegistry; },
+		get checkInStore() { return checkInStore; },
+		resolveSessionPath: async (sessionId) => {
+			const sessionPath = await sessionFileFromIdAsync(paths.sessionDir, sessionId);
+			return sessionPath && await fileExistsAsync(sessionPath) ? sessionPath : null;
+		},
+		workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
+		recordJobRunSession: sessionMetaStore.recordJobRunSession,
+		abortJobRun: async (sessionId) => {
+			const sessionPath = await sessionFileFromIdAsync(paths.sessionDir, sessionId);
+			if (!sessionPath || !await fileExistsAsync(sessionPath)) return false;
+			return getAgentExecutor().abortJobPromptInSession(sessionPath);
+		},
+	};
+	const btwCtx: BtwRouteContext = {
+		dataDir, paths,
+		get workspaceRegistry() { return workspaceRegistry; },
+		sessionFileFromId: sessionFileFromIdAsync, parseSessionFile,
+		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+	};
+	const chatCtx: ChatRouteContext = {
+		get workspaceRegistry() { return workspaceRegistry; },
+		dataDir, paths,
+		sessionFileFromId: sessionFileFromIdAsync, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
+		updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
+		recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
+		maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
+		parseSessionFile,
+		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+		parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+		sessionRevision,
+		sessionRevisionAsync,
+	};
+	const skillsCtx = {
+		skillsDir,
+		scheduleSkillsReload,
+		listProjectSkills: skillRegistry.listProjectSkills,
+		setSkillEnabled: skillRegistry.setSkillEnabled,
+		installSkillZip,
+		installSkillMarkdown,
+		listSkillLibrary: (forceRefresh?: boolean) => {
+			if (forceRefresh) skillRegistry.invalidateLibraryContentCache();
+			return contentHubCatalog.listSkillLibrary(forceRefresh);
+		},
+		getSkillLibraryContent: skillRegistry.getSkillLibraryContent,
+		importSkillFromLibrary: skillRegistry.importSkillFromLibrary,
+		polishSkills: (items: Parameters<typeof skillDisplayCopyService.getCopies>[0]) => skillDisplayCopyService.getCopies(items),
+	};
+	const wikiCtx = { l2DataDir };
 
-	const server = createServer((req, response) => {
+	const httpApp = createHttpApp({
+		loopbackOnly, apiToken, webDistDir, logDir: join(dataDir, "log"),
+		getReadiness, getDiagnostics, getConfig: () => configStore.get(),
+		ensureBootstrapped, ensureAgentReady,
+		registerRoutes(app) {
+			registerFontRoutes(app);
+			registerCommandsRoutes(app);
+			registerPresetsRoutes(app, {
+				paths, listPresetLibrary: (refresh) => contentHubCatalog.listPresetLibrary(refresh),
+			});
+			registerMcpRoutes(app, { paths, configStore, scheduleSkillsReload });
+			registerSettingsUiRoutes(app, { configStore, buildSafeSettings });
+			registerSettingsProviderRoutes(app, { configStore, buildSafeSettings });
+			registerSettingsRoutes(app, {
+				paths,
+				configStore,
+				reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
+				reloadChannels: channelLifecycle.reloadChannels,
+				scheduleSkillsReload,
+				invalidateContentSource: () => {
+					contentHubCatalog.invalidate();
+					skillRegistry.invalidateLibraryContentCache();
+				},
+			});
+			registerSessionsRoutes(app, {
+				get workspaceRegistry() { return workspaceRegistry; },
+				dataDir, paths,
+				getContentSource: () => contentHubCatalog.getSource(),
+				getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
+				parseSessionFile,
+				parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+				parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+				sessionRevision,
+				sessionRevisionAsync,
+				readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
+				readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
+				sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
+				deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
+				readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
+				readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
+				sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
+				writeSessionTopic: sessionMetaStore.writeSessionTopic,
+				deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
+				readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
+				updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
+				readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
+				setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
+				deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
+				deleteSessionOperations: (sessionId) => {
+					try {
+						if (stateDb && !stateDb.isClosed()) {
+							stateDb.deleteOperationsForSession(sessionId);
+						}
+					} catch (err) {
+						logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
+					}
+				},
+				readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
+				deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
+				getCurrentModelKey: () => {
+					const cfg = configStore.get();
+					return cfg.defaultProvider && cfg.defaultModel ? `${cfg.defaultProvider}:${cfg.defaultModel}` : undefined;
+				},
+				recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
+				generateSessionTopic: sessionMetaStore.generateSessionTopic,
+				sessionFileFromId: sessionFileFromIdAsync,
+				releaseQueueFromQuestionBlockedTurn,
+				runQueueOpWithTimeout,
+			});
+			registerWorkspacesRoutes(app, workspaceRoutes);
+			registerPracticeRoutes(app, {
+				l2DataDir,
+				get workspaceRegistry() { return workspaceRegistry; },
+				get terminalManager() { return terminalManager; },
+				get runRecordStore() { return runRecordStore; },
+			});
+			registerLearnerRoutes(app, { paths, completePromptOnce });
+			// The stores are created on first authenticated request, after route registration.
+			registerCheckInsRoutes(app, {
+				get checkInStore() { return checkInStore; },
+				get jobStore() { return jobStore; },
+			});
+			registerChannelsRoutes(app, {
+				get channelRegistry() { return channelRegistry; },
+				dataDir, configPath: paths.configPath, configStore,
+				getDispatcher: channelLifecycle.getDispatcher,
+				getBridgeToken: () => configStore.get().bridge?.token,
+				reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
+				getWechatChannel: channelLifecycle.getWechatChannel,
+				setWechatChannel: channelLifecycle.setWechatChannel,
+			});
+			registerSearchRoutes(app, {
+				dataDir, paths,
+				get workspaceRegistry() { return workspaceRegistry; },
+			});
+			registerJobsRoutes(app, jobsCtx);
+			registerPluginsRoutes(app, { paths, configStore, scheduleSkillsReload });
+			registerBtwRoutes(app, btwCtx);
+			registerChatRoutes(app, chatCtx);
+			registerChatStreamRoutes(app, chatCtx);
+			registerSkillsRoutes(app, skillsCtx);
+			registerWikiRoutes(app, wikiCtx);
+		},
+	});
+	// The adapter defaults to patching global fetch constructors, also used by the Agent SDK.
+	const listener = getRequestListener(httpApp.fetch, { overrideGlobalObjects: false });
+	const server = createServer((req, res) => {
 		const startedAt = performance.now();
 		const requestId = randomUUID();
-		return runWithLogContext({ requestId }, async () => {
-			const res = Object.assign(response, { [requestIdSymbol]: requestId });
+		return runWithLogContext({ requestId }, () => {
 			res.setHeader("x-request-id", requestId);
 			const url = req.url ?? "/";
 			const method = req.method ?? "GET";
@@ -714,117 +730,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			res.once("finish", logAccess);
 			res.once("close", logAccess);
 
-			try {
-				// Liveness probes: zero-blocking, zero auth, never trigger bootstrap.
-				if (method === "GET" && (path === "/health" || path === "/healthz")) {
-					json(res, 200, { status: "ok" });
-					return;
-				}
-
-				const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
-				if (!securityCheck.ok) {
-					json(res, securityCheck.statusCode ?? 403, { error: securityCheck.error ?? "Forbidden" });
-					return;
-				}
-
-				// Readiness probe: pure read-only status check without forcing cold boot,
-				// kept after host/origin security checks so untrusted cross-origin pages
-				// cannot probe readiness error details while local/container probes pass.
-				if (method === "GET" && path === "/readyz") {
-					const strict = new URL(url, "http://localhost").searchParams.get("strict") === "1";
-					const snapshot = getReadiness(strict);
-					json(res, snapshot.ready ? 200 : 503, snapshot);
-					return;
-				}
-
-				if (method === "GET" && path === "/api/health") {
-					json(res, 200, { status: "ok" });
-					return;
-				}
-
-				if (url.startsWith("/api/")) {
-					const authCheck = validateApiToken(req, apiToken);
-					if (!authCheck.ok) {
-						json(res, authCheck.statusCode ?? 401, { error: authCheck.error ?? "Unauthorized" });
-						return;
-					}
-					// Diagnostics endpoint stays reachable even before bootstrap or when
-					// agent initialization fails, without triggering cold startup.
-					if (method === "GET" && path === "/api/diagnostics") {
-						const format = new URL(url, "http://localhost").searchParams.get("format");
-						if (format === "prometheus") {
-							const body = renderPrometheus();
-							res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
-							res.end(body);
-							return;
-						}
-						json(res, 200, getDiagnostics());
-						return;
-					}
-					if ((method === "GET" || method === "POST") && path === "/api/diagnostics/bundle") {
-						const params = new URL(url, "http://localhost").searchParams;
-						const rawDays = Number.parseInt(params.get("days") ?? "", 10);
-						let clientLogs: unknown[] | undefined;
-						if (method === "POST") {
-							const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
-							if (Array.isArray(body.clientLogs)) clientLogs = body.clientLogs;
-						}
-						await flushAllLoggers();
-						const { fileName, jsonText } = await buildDiagnosticsBundle({
-							logDir: join(dataDir, "log"),
-							diagnostics: getDiagnostics(),
-							config: configStore?.get?.() ?? null,
-							clientLogs,
-							days: Number.isFinite(rawDays) ? rawDays : undefined,
-						});
-						res.writeHead(200, {
-							"Content-Type": "application/json; charset=utf-8",
-							"Content-Disposition": `attachment; filename="${fileName}"`,
-							"Cache-Control": "no-store",
-						});
-						res.end(jsonText);
-						return;
-					}
-					await ensureBootstrapped();
-					if (requiresAgent(method, url)) await ensureAgentReady();
-					if (res.destroyed) return;
-				}
-
-				if (await dispatchRoutes(req, res, method, url)) return;
-
-				if (method === "GET" || method === "HEAD") {
-					const urlPath = decodeURIComponent(url.split("?")[0]);
-					const staticPath = safeJoinReal(webDistDir, urlPath.replace(/^\/+/, ""));
-					const sendBody = method === "GET";
-					const pptistHeaders = urlPath.startsWith("/pptist/") && urlPath.endsWith(".html")
-						? { "Content-Security-Policy": PPTIST_CSP, "X-Content-Type-Options": "nosniff" }
-						: undefined;
-					if (staticPath && await serveStatic(req, res, staticPath, sendBody, webDistDir, pptistHeaders)) return;
-					const isAssetRequest = urlPath === "/assets" || urlPath.startsWith("/assets/");
-					if (!isAssetRequest && urlPath !== "/api" && !urlPath.startsWith("/api/") && await serveStatic(req, res, join(webDistDir, "index.html"), sendBody, webDistDir)) return;
-				}
-
-				json(res, 404, { error: "Not found" });
-			} catch (err) {
-				if (err instanceof ContainedFileEscapeError) {
-					logger.warn({ err, requestId }, "blocked TOCTOU path containment escape");
-					if (!res.headersSent) {
-						json(res, 403, { error: "Path outside allowed directory" });
-					}
-					return;
-				}
-				logger.error({ err, requestId }, "unhandled error in HTTP handler");
-				if (res.headersSent) {
-					try { res.end(); } catch { /* best effort */ }
-					return;
-				}
-				if (err instanceof HttpError) {
-					if (err.statusCode === 413) res.setHeader("Connection", "close");
-					json(res, err.statusCode, { error: err.message });
-					return;
-				}
-				json(res, 500, { error: "Internal server error" });
-			}
+			return listener(req, res);
 		});
 	});
 

@@ -1,4 +1,4 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { getAgentExecutor } from "../agent/executor.js";
 import { permissionBridge } from "../agent/permission-bridge.js";
 import {
@@ -9,7 +9,7 @@ import {
 import { questionBridge } from "../agent/question-bridge.js";
 import { streamRegistry } from "../chat/stream-registry.js";
 import { logger } from "../logger.js";
-import { json } from "./http-helpers.js";
+import { honoJson, type HttpContext } from "./hono-helpers.js";
 
 /**
  * The prompt currently holding the shared serial queue, if any. Only prompts
@@ -55,25 +55,26 @@ export function releaseQueueFromQuestionBlockedTurn(targetSessionId: string): vo
  * hanging for minutes; a client disconnect cancels the still-queued task.
  */
 export async function runQueueOpWithTimeout<T>(
-	_req: HttpReq,
-	res: ServerResponse,
+	clientSignal: AbortSignal,
 	op: (signal: AbortSignal) => Promise<T>,
 	timeoutMs = 8_000,
 ): Promise<T | null> {
+	if (clientSignal.aborted) return null;
 	const aborter = new AbortController();
-	res.on("close", () => { if (!res.writableFinished) aborter.abort(); });
 	const timer = setTimeout(() => aborter.abort(), timeoutMs);
+	timer.unref();
 	try {
-		return await op(aborter.signal);
+		return await op(AbortSignal.any([clientSignal, aborter.signal]));
 	} catch (err) {
-		if (isQueueTaskCancelled(err)) {
-			if (!res.writableFinished && !res.destroyed) {
-				json(res, 409, { error: "session_busy", blocking: getQueueBlocker() ?? undefined });
-			}
-			return null;
-		}
+		if (isQueueTaskCancelled(err)) return null;
 		throw err;
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+// Call only after the route has rolled back any provisional session changes.
+export function queueBusyResponse(c: HttpContext) {
+	if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+	return honoJson(c, 409, { error: "session_busy", blocking: getQueueBlocker() ?? undefined });
 }

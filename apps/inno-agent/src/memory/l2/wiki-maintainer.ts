@@ -1,8 +1,9 @@
+import { access } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 import { currentWikiDate } from "./wiki-date.js";
 import { parse as parseYaml, Document as YamlDocument } from "yaml";
-import { ensureDir, writeText, readText, appendText, fileExists } from "../../storage/file-store.js";
+import { ensureDir, writeText, readText, appendText, fileExists, readTextAsync, withFileLockAsync, writeTextAsync } from "../../storage/file-store.js";
 import type {
 	WikiPageFrontmatter,
 	WikiPageType,
@@ -12,7 +13,9 @@ import type {
 	WikiPrerequisite,
 } from "./types.js";
 import { logger } from "../../logger.js";
-import { listWikiPagePaths } from "./wiki-page-files.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import { readManifestAsync } from "./manifest-store.js";
+import { listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 // ============================================================================
 // Frontmatter serialization — backed by the `yaml` library
@@ -400,13 +403,13 @@ export function createSourcePage(
 // Index maintenance
 // ============================================================================
 
-function readWikiPageIndexItem(
+async function readWikiPageIndexItem(
 	l2DataDir: string,
 	fallbackTitle: string,
 	wikiPath: string,
-): { type: WikiPageType; title: string; path: string } {
-	const fullPath = join(l2DataDir, wikiPath);
-	const content = fileExists(fullPath) ? readText(fullPath) : "";
+): Promise<{ type: WikiPageType; title: string; path: string }> {
+	const fullPath = await resolveContainedPathAsync(l2DataDir, wikiPath);
+	const content = fullPath ? await readTextAsync(fullPath) : "";
 	const { frontmatter } = parseFrontmatter(content);
 	if (frontmatter) {
 		return { type: frontmatter.type, title: frontmatter.title || fallbackTitle, path: wikiPath };
@@ -423,10 +426,25 @@ function readWikiPageIndexItem(
 /**
  * Rebuild wiki/index.md from all manifest entries, grouped by page frontmatter type.
  */
-export function rebuildIndex(l2DataDir: string, entries: ManifestEntry[]): void {
-	ensureDir(join(l2DataDir, "wiki"));
-	ensureSchema(l2DataDir);
-	const allPages = listWikiPagesForIndex(l2DataDir, entries);
+export async function rebuildIndex(l2DataDir: string, entries?: ManifestEntry[]): Promise<void> {
+	const indexPath = await resolveContainedPathAsync(l2DataDir, "wiki/index.md");
+	const schemaPath = await resolveContainedPathAsync(l2DataDir, "wiki/SCHEMA.md");
+	if (!indexPath || !schemaPath) throw new Error("Invalid wiki directory");
+	// Concurrent archives and page edits must not publish an older snapshot last.
+	await withFileLockAsync(indexPath, async () => {
+		try {
+			await access(schemaPath);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			await writeTextAsync(schemaPath, defaultSchemaContent());
+		}
+		const manifest = entries ?? await readManifestAsync(l2DataDir);
+		const pages = await listWikiPagesForIndex(l2DataDir, manifest);
+		await writeTextAsync(indexPath, renderIndex(manifest, pages));
+	});
+}
+
+function renderIndex(entries: ManifestEntry[], allPages: Awaited<ReturnType<typeof listWikiPagesForIndex>>): string {
 	const byPath = new Map(allPages.map((item) => [item.path, item]));
 	const orderedPaths: string[] = [];
 	const seen = new Set<string>();
@@ -452,7 +470,7 @@ export function rebuildIndex(l2DataDir: string, entries: ManifestEntry[]): void 
 		lines.push(`- [[${target}]] — ${item.title}`);
 	}
 	lines.push("");
-	writeText(join(l2DataDir, "wiki", "index.md"), lines.join("\n"));
+	return lines.join("\n");
 }
 
 function normalizeIndexTarget(target: string): string {
@@ -577,10 +595,10 @@ function mergeUniqueTags(...tagGroups: string[][]): string[] {
 	return tags;
 }
 
-function listWikiPagesForIndex(
+async function listWikiPagesForIndex(
 	l2DataDir: string,
 	entries: ManifestEntry[],
-): { type: WikiPageType; title: string; path: string }[] {
+): Promise<{ type: WikiPageType; title: string; path: string }[]> {
 	const items: { type: WikiPageType; title: string; path: string }[] = [];
 	const fallbackTitleByPath = new Map<string, string>();
 	for (const entry of entries) {
@@ -588,9 +606,9 @@ function listWikiPagesForIndex(
 			fallbackTitleByPath.set(wikiPath, entry.title);
 		}
 	}
-	for (const wikiPath of listWikiPagePaths(l2DataDir)) {
+	for (const wikiPath of await listWikiPagePathsAsync(l2DataDir)) {
 		const file = basename(wikiPath);
-		items.push(readWikiPageIndexItem(l2DataDir, fallbackTitleByPath.get(wikiPath) ?? file.replace(/\.md$/, ""), wikiPath));
+		items.push(await readWikiPageIndexItem(l2DataDir, fallbackTitleByPath.get(wikiPath) ?? file.replace(/\.md$/, ""), wikiPath));
 	}
 	return items;
 }

@@ -1,9 +1,9 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
+import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 import { detachActiveSession, getCurrentSessionId } from "../../agent/pi-runner.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
@@ -29,7 +29,7 @@ beforeEach(() => {
 		dataDir: dir,
 		sessionFileFromId: (_sessionDir: string, id: string) => join(dir, "sessions", id),
 		releaseQueueFromQuestionBlockedTurn: vi.fn(),
-		runQueueOpWithTimeout: vi.fn(async (_req, _res, op) => op(new AbortController().signal)),
+		runQueueOpWithTimeout: vi.fn(async (signal, op) => op(signal)),
 		deleteSessionTopic: vi.fn(),
 		deleteSessionChannel: vi.fn(),
 		updateSessionQuestionMetadata: vi.fn(async () => {}),
@@ -37,7 +37,7 @@ beforeEach(() => {
 			getSessionWorkspaceId: vi.fn(() => null),
 			isOnlyTempSessionOwner: vi.fn(() => false),
 			unbindSession: vi.fn(),
-			deleteWorkspace: vi.fn(),
+			deleteWorkspaceAsync: vi.fn(),
 		},
 	} as unknown as SessionsRouteContext;
 });
@@ -45,32 +45,26 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 async function deleteSessionRequest(id: string) {
-	let body = "";
-	const res = {
-		statusCode: 0,
-		setHeader: vi.fn(),
-		writeHead(code: number) { this.statusCode = code; },
-		end(chunk: string) { body = chunk; },
-	};
-	const handled = await handleSessionsRoutes(
-		{} as IncomingMessage,
-		res as unknown as ServerResponse,
-		"DELETE",
-		`/api/sessions/${id}`,
-		ctx,
-	);
-	return { ...res, handled, data: body ? JSON.parse(body) : null };
+	const app = routeTestApp((router) => registerSessionsRoutes(router, ctx));
+	return requestJson(app, "DELETE", `/api/sessions/${id}`);
 }
 
 describe("DELETE /api/sessions/:id", () => {
+	it("preserves the active session file when the queue times out", async () => {
+		vi.mocked(getCurrentSessionId).mockReturnValue("s1.jsonl");
+		ctx.runQueueOpWithTimeout = async () => null;
+		expect(await deleteSessionRequest("s1.jsonl")).toEqual({ status: 409, body: { error: "session_busy" } });
+		expect(existsSync(join(dir, "sessions", "s1.jsonl"))).toBe(true);
+		expect(ctx.workspaceRegistry.unbindSession).not.toHaveBeenCalled();
+	});
+
 	it("detaches the active runtime without creating a replacement session file and returns newActiveId: null", async () => {
 		vi.mocked(getCurrentSessionId).mockReturnValue("s1.jsonl");
 
 		const res = await deleteSessionRequest("s1.jsonl");
 
-		expect(res.handled).toBe(true);
-		expect(res.statusCode).toBe(200);
-		expect(res.data).toEqual({ id: "s1.jsonl", deleted: true, newActiveId: null });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ id: "s1.jsonl", deleted: true, newActiveId: null });
 		expect(detachActiveSession).toHaveBeenCalledTimes(1);
 		expect(existsSync(join(dir, "sessions", "s1.jsonl"))).toBe(false);
 		expect(readdirSync(join(dir, "sessions")).filter((f) => f.endsWith(".jsonl"))).toEqual([]);
@@ -81,9 +75,8 @@ describe("DELETE /api/sessions/:id", () => {
 
 		const res = await deleteSessionRequest("s1.jsonl");
 
-		expect(res.handled).toBe(true);
-		expect(res.statusCode).toBe(200);
-		expect(res.data).toEqual({ id: "s1.jsonl", deleted: true, newActiveId: null });
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ id: "s1.jsonl", deleted: true, newActiveId: null });
 		expect(detachActiveSession).not.toHaveBeenCalled();
 		expect(existsSync(join(dir, "sessions", "s1.jsonl"))).toBe(false);
 	});

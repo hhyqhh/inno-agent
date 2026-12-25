@@ -109,13 +109,13 @@ export async function buildWorkspaceSwitchPreview(input: {
 	workspaceRegistry: WorkspaceRegistry;
 	targetWorkspaceId: string;
 }): Promise<WorkspaceSwitchPreview> {
-	const sourceWorkspaceId = input.workspaceRegistry.getSessionWorkspaceId(input.sessionId);
-	const sourceWorkspace = input.workspaceRegistry.getWorkspace(sourceWorkspaceId);
-	const targetWorkspace = input.workspaceRegistry.getWorkspace(input.targetWorkspaceId);
+	const sourceWorkspaceId = await input.workspaceRegistry.getSessionWorkspaceIdAsync(input.sessionId);
+	const sourceWorkspace = await input.workspaceRegistry.getWorkspaceAsync(sourceWorkspaceId);
+	const targetWorkspace = await input.workspaceRegistry.getWorkspaceAsync(input.targetWorkspaceId);
 	if (!sourceWorkspace) throw new Error("Source workspace not found");
 	if (!isSwitchableWorkspace(targetWorkspace)) throw new Error("Target workspace is not available for conversation switching");
-	const sourceRoot = input.workspaceRegistry.resolveWorkspaceDir(sourceWorkspace.id);
-	const targetRoot = input.workspaceRegistry.resolveWorkspaceDir(targetWorkspace.id);
+	const sourceRoot = await input.workspaceRegistry.resolveWorkspaceDirAsync(sourceWorkspace);
+	const targetRoot = await input.workspaceRegistry.resolveWorkspaceDirAsync(targetWorkspace);
 	if (!sourceRoot || !targetRoot || !(await isSafeWorkspaceRoot(sourceRoot)) || !(await isSafeWorkspaceRoot(targetRoot))) {
 		throw new Error("Workspace path is not available or safe");
 	}

@@ -1,8 +1,8 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TEMP_WORKSPACE_ID } from "../../workspace/workspace-registry.js";
 import { listWorkspaceWriteActivity } from "../workspace-activity-store.js";
-import { handleWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
+import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({ applyWorkspaceCwd: vi.fn(), getCurrentSessionId: vi.fn() }));
 vi.mock("../workspace-activity-store.js", () => ({ listWorkspaceWriteActivity: vi.fn() }));
@@ -10,9 +10,8 @@ vi.mock("../workspace-activity-store.js", () => ({ listWorkspaceWriteActivity: v
 const listWorkspacesAsync = vi.fn();
 const context = { dataDir: "/data", workspaceRegistry: { listWorkspacesAsync } } as unknown as WorkspacesRouteContext;
 async function get(url: string) {
-	const res = { writeHead: vi.fn(), end: vi.fn() };
-	expect(await handleWorkspacesRoutes({} as IncomingMessage, res as unknown as ServerResponse, "GET", url, context)).toBe(true);
-	return { status: res.writeHead.mock.calls[0][0], body: JSON.parse(res.end.mock.calls[0][0]) };
+	const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+	return requestJson(app, "GET", url);
 }
 
 beforeEach(() => {

@@ -1,11 +1,11 @@
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
-import { buildBtwContextDigest, handleBtwRoutes, type BtwRouteContext } from "./btw.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { buildBtwContextDigest, registerBtwRoutes, type BtwRouteContext } from "./btw.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { resetBtwStoreForTests } from "../btw-store.js";
 import { completeSideQuestion, streamSideQuestion, appendAssistantNotificationInSession } from "../../agent/pi-runner.js";
@@ -24,28 +24,20 @@ const mockedComplete = vi.mocked(completeSideQuestion);
 const mockedStream = vi.mocked(streamSideQuestion);
 const mockedAppend = vi.mocked(appendAssistantNotificationInSession);
 
-function fakeReq(payload: unknown): HttpReq & PassThrough {
-	const stream = new PassThrough() as HttpReq & PassThrough;
-	stream.headers = {};
-	stream.end(JSON.stringify(payload));
-	return stream;
+function createApp() {
+	return routeTestApp((router) => registerBtwRoutes(router, ctx));
 }
 
-function fakeRes(): ServerResponse & { statusCode: number; body: () => unknown } {
-	let body = "";
-	const res = {
-		statusCode: 0,
-		writeHead(status: number) {
-			res.statusCode = status;
-			return res;
-		},
-		end(chunk?: string) {
-			body = chunk ?? "";
-			return res;
-		},
-		body: () => (body ? JSON.parse(body) : undefined),
-	} as unknown as ServerResponse & { statusCode: number; body: () => unknown };
-	return res;
+async function reqJson(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+	const res = await createApp().request(path, {
+		method,
+		signal,
+		...(body !== undefined ? {
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		} : {}),
+	});
+	return { res, status: res.status, body: async () => res.json() };
 }
 
 let dataDir: string;
@@ -127,12 +119,11 @@ describe("buildBtwContextDigest", () => {
 	});
 });
 
-describe("handleBtwRoutes /api/btw/ask", () => {
+describe("registerBtwRoutes /api/btw/ask", () => {
 	it("loads and saves per-session side-question state", async () => {
-		const initial = fakeRes();
-		await handleBtwRoutes(fakeReq({}), initial as ServerResponse, "GET", "/api/btw/state/sess-1", ctx);
-		expect(initial.statusCode).toBe(200);
-		expect(initial.body()).toMatchObject({ session: { tabs: [] } });
+		const initial = await reqJson("GET", "/api/btw/state/sess-1");
+		expect(initial.status).toBe(200);
+		expect(await initial.body()).toMatchObject({ session: { tabs: [] } });
 
 		const state = {
 			session: {
@@ -144,33 +135,28 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 			windowInitialized: true,
 			minimized: false,
 		};
-		const saved = fakeRes();
-		await handleBtwRoutes(fakeReq(state), saved as ServerResponse, "PUT", "/api/btw/state/sess-1", ctx);
-		expect(saved.statusCode).toBe(200);
-		expect(saved.body()).toEqual(state);
+		const saved = await reqJson("PUT", "/api/btw/state/sess-1", state);
+		expect(saved.status).toBe(200);
+		expect(await saved.body()).toEqual(state);
 
-		const loaded = fakeRes();
-		await handleBtwRoutes(fakeReq({}), loaded as ServerResponse, "GET", "/api/btw/state/sess-1", ctx);
-		expect(loaded.body()).toEqual(state);
+		const loaded = await reqJson("GET", "/api/btw/state/sess-1");
+		expect(await loaded.body()).toEqual(state);
 	});
 
 	it("rejects malformed state payloads", async () => {
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({ session: {}, window: {} }), res as ServerResponse, "PUT", "/api/btw/state/sess-1", ctx);
-		expect(res.statusCode).toBe(400);
+		const res = await reqJson("PUT", "/api/btw/state/sess-1", { session: {}, window: {} });
+		expect(res.status).toBe(400);
 	});
 
 	it("answers a side question with the digest and thread", async () => {
 		mockedComplete.mockResolvedValue("词法作用域决定的。");
-		const res = fakeRes();
-		const handled = await handleBtwRoutes(fakeReq({
+		const res = await reqJson("POST", "/api/btw/ask", {
 			sessionId: "sess-1",
 			question: "那自由变量呢？",
 			thread: [{ question: "什么是闭包？", answer: "闭包是…" }],
-		}), res as ServerResponse, "POST", "/api/btw/ask", ctx);
-		expect(handled).toBe(true);
-		expect(res.statusCode).toBe(200);
-		expect(res.body()).toEqual({ answer: "词法作用域决定的。" });
+		});
+		expect(res.status).toBe(200);
+		expect(await res.body()).toEqual({ answer: "词法作用域决定的。" });
 		const input = mockedComplete.mock.calls[0][0];
 		expect(input.question).toBe("那自由变量呢？");
 		expect(input.thread).toEqual([{ question: "什么是闭包？", answer: "闭包是…" }]);
@@ -182,13 +168,16 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 		mockedComplete.mockImplementation(({ signal }) => new Promise<string>((resolve) => {
 			signal?.addEventListener("abort", () => resolve(""), { once: true });
 		}));
-		const req = fakeReq({ sessionId: "sess-1", question: "q" });
-		const res = fakeRes();
-		const handled = handleBtwRoutes(req, res as ServerResponse, "POST", "/api/btw/ask", ctx);
+		const ac = new AbortController();
+		const pending = createApp().request("/api/btw/ask", {
+			method: "POST",
+			signal: ac.signal,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: "sess-1", question: "q" }),
+		});
 		await vi.waitFor(() => expect(mockedComplete).toHaveBeenCalled());
-		req.emit("aborted");
-		await expect(handled).resolves.toBe(true);
-		expect(res.statusCode).toBe(0);
+		ac.abort();
+		await expect(pending).resolves.toBe(RESPONSE_ALREADY_SENT);
 	});
 
 	it("rejects malformed bodies with 400", async () => {
@@ -200,25 +189,22 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 			{ sessionId: "sess-1", question: "q", thread: [{ question: "q" }] },
 			{ sessionId: "sess-1", question: "x".repeat(4001) },
 		]) {
-			const res = fakeRes();
-			await handleBtwRoutes(fakeReq(payload), res as ServerResponse, "POST", "/api/btw/ask", ctx);
-			expect(res.statusCode).toBe(400);
+			const res = await reqJson("POST", "/api/btw/ask", payload);
+			expect(res.status).toBe(400);
 		}
 		expect(mockedComplete).not.toHaveBeenCalled();
 	});
 
 	it("returns 404 for an unknown session", async () => {
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({ sessionId: "missing", question: "q" }), res as ServerResponse, "POST", "/api/btw/ask", ctx);
-		expect(res.statusCode).toBe(404);
+		const res = await reqJson("POST", "/api/btw/ask", { sessionId: "missing", question: "q" });
+		expect(res.status).toBe(404);
 		expect(mockedComplete).not.toHaveBeenCalled();
 	});
 
 	it("returns 502 when the side completion fails", async () => {
 		mockedComplete.mockResolvedValue("");
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "q" }), res as ServerResponse, "POST", "/api/btw/ask", ctx);
-		expect(res.statusCode).toBe(502);
+		const res = await reqJson("POST", "/api/btw/ask", { sessionId: "sess-1", question: "q" });
+		expect(res.status).toBe(502);
 	});
 
 	it("supports __global__ side questions with local model and thinking level overrides", async () => {
@@ -227,21 +213,19 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 			startedAt: "2026-12-02T00:00:00Z",
 			finishedAt: "2026-12-02T00:00:01Z",
 		});
-		const stateRes = fakeRes();
-		await handleBtwRoutes(fakeReq({}), stateRes as ServerResponse, "GET", "/api/btw/state/__global__", ctx);
-		expect(stateRes.statusCode).toBe(200);
+		const stateRes = await reqJson("GET", "/api/btw/state/__global__");
+		expect(stateRes.status).toBe(200);
 
-		const askRes = fakeRes();
-		await handleBtwRoutes(fakeReq({
+		const askRes = await reqJson("POST", "/api/btw/ask", {
 			sessionId: "__global__",
 			question: "你好",
 			thread: [],
 			investigate: true,
 			modelOverride: { provider: "google", id: "gemini-2.5-pro" },
 			thinkingLevelOverride: "high",
-		}), askRes as ServerResponse, "POST", "/api/btw/ask", ctx);
-		expect(askRes.statusCode).toBe(200);
-		expect(askRes.body()).toMatchObject({ answer: "全局回答" });
+		});
+		expect(askRes.status).toBe(200);
+		expect(await askRes.body()).toMatchObject({ answer: "全局回答" });
 		expect(mockedComplete).toHaveBeenCalledWith(expect.objectContaining({
 			question: "你好",
 			modelOverride: { provider: "google", id: "gemini-2.5-pro" },
@@ -250,61 +234,20 @@ describe("handleBtwRoutes /api/btw/ask", () => {
 	});
 });
 
-describe("handleBtwRoutes /api/btw/ask/stream", () => {
-	function fakeSseRes(): ServerResponse & {
-		statusCode: number;
-		headers: Record<string, string>;
-		chunks: string[];
-		events: Array<Record<string, unknown>>;
-		writableEnded: boolean;
-	} {
-		const chunks: string[] = [];
-		const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-		const res = {
-			statusCode: 0,
-			headers: {} as Record<string, string>,
-			chunks,
-			writableEnded: false,
-			writeHead(status: number, headers?: Record<string, string>) {
-				res.statusCode = status;
-				if (headers) res.headers = headers;
-				return res;
-			},
-			write(chunk: string) {
-				chunks.push(chunk);
-				return true;
-			},
-			end(chunk?: string) {
-				if (chunk) chunks.push(chunk);
-				res.writableEnded = true;
-				return res;
-			},
-			on(event: string, fn: (...args: unknown[]) => void) {
-				listeners.set(event, [...(listeners.get(event) ?? []), fn]);
-				return res;
-			},
-			once(event: string, fn: (...args: unknown[]) => void) {
-				return res.on(event, fn);
-			},
-			removeListener(event: string, fn: (...args: unknown[]) => void) {
-				listeners.set(event, (listeners.get(event) ?? []).filter((f) => f !== fn));
-				return res;
-			},
-			get events() {
-				return chunks
-					.join("")
-					.split("\n")
-					.filter((line) => line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]")
-					.map((line) => JSON.parse(line.slice(6).trim()) as Record<string, unknown>);
-			},
-		} as unknown as ServerResponse & {
-			statusCode: number;
-			headers: Record<string, string>;
-			chunks: string[];
-			events: Array<Record<string, unknown>>;
-			writableEnded: boolean;
-		};
-		return res;
+describe("registerBtwRoutes /api/btw/ask/stream", () => {
+	function parseSseEvents(raw: string): Array<Record<string, unknown>> {
+		return raw
+			.split("\n")
+			.filter((line) => line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]")
+			.map((line) => JSON.parse(line.slice(6).trim()) as Record<string, unknown>);
+	}
+
+	async function postStream(payload: unknown) {
+		return createApp().request("/api/btw/ask/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(payload),
+		});
 	}
 
 	it("streams thinking and text deltas as SSE events and ends with done + [DONE]", async () => {
@@ -319,25 +262,27 @@ describe("handleBtwRoutes /api/btw/ask/stream", () => {
 				finishedAt: "2026-12-03T00:00:01Z",
 			};
 		});
-		const res = fakeSseRes();
-		await handleBtwRoutes(fakeReq({
+		const res = await postStream({
 			sessionId: "sess-1",
 			question: "什么是闭包？",
 			thread: [],
-		}), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
+		});
+		const raw = await res.text();
+		const events = parseSseEvents(raw);
 
-		expect(res.statusCode).toBe(200);
-		expect(res.headers["Content-Type"]).toBe("text/event-stream");
-		expect(res.writableEnded).toBe(true);
-		expect(res.chunks.join("")).toContain("data: [DONE]\n\n");
-		expect(res.events.map((e) => e.type)).toEqual([
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("text/event-stream");
+		expect(res.headers.get("cache-control")).toBe("no-cache");
+		expect(res.headers.get("x-accel-buffering")).toBe("no");
+		expect(raw).toContain("data: [DONE]\n\n");
+		expect(events.map((e) => e.type)).toEqual([
 			"start",
 			"thinking_delta",
 			"text_delta",
 			"text_delta",
 			"done",
 		]);
-		expect(res.events.at(-1)).toMatchObject({
+		expect(events.at(-1)).toMatchObject({
 			type: "done",
 			answer: "闭包是函数。",
 			thinking: "先想一下",
@@ -345,9 +290,8 @@ describe("handleBtwRoutes /api/btw/ask/stream", () => {
 	});
 
 	it("returns JSON 400 before opening SSE when payload is invalid", async () => {
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "   " }), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
-		expect(res.statusCode).toBe(400);
+		const res = await postStream({ sessionId: "sess-1", question: "   " });
+		expect(res.status).toBe(400);
 		expect(mockedStream).not.toHaveBeenCalled();
 	});
 
@@ -357,30 +301,30 @@ describe("handleBtwRoutes /api/btw/ask/stream", () => {
 			startedAt: "2026-12-03T00:00:00Z",
 			finishedAt: "2026-12-03T00:00:01Z",
 		});
-		const res = fakeSseRes();
-		await handleBtwRoutes(fakeReq({
+		const res = await postStream({
 			sessionId: "sess-1",
 			question: "测试失败",
 			thread: [],
-		}), res as ServerResponse, "POST", "/api/btw/ask/stream", ctx);
+		});
+		const raw = await res.text();
+		const events = parseSseEvents(raw);
 
-		expect(res.statusCode).toBe(200);
-		expect(res.events.at(-1)).toMatchObject({ type: "error" });
-		expect(res.chunks.join("")).toContain("data: [DONE]\n\n");
+		expect(res.status).toBe(200);
+		expect(events.at(-1)).toMatchObject({ type: "error" });
+		expect(raw).toContain("data: [DONE]\n\n");
 	});
 });
 
-describe("handleBtwRoutes /api/btw/bring-back", () => {
+describe("registerBtwRoutes /api/btw/bring-back", () => {
 	it("appends the confirmed Q/A as a session notification", async () => {
 		mockedAppend.mockResolvedValue(undefined);
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({
+		const res = await reqJson("POST", "/api/btw/bring-back", {
 			sessionId: "sess-1",
 			question: "什么是闭包？",
 			answer: "闭包是…",
-		}), res as ServerResponse, "POST", "/api/btw/bring-back", ctx);
-		expect(res.statusCode).toBe(200);
-		expect(res.body()).toEqual({ ok: true });
+		});
+		expect(res.status).toBe(200);
+		expect(await res.body()).toEqual({ ok: true });
 		const [path, text] = mockedAppend.mock.calls[0];
 		expect(path).toBe(sessionFile);
 		expect(text).toContain("📌 旁注问答");
@@ -390,9 +334,8 @@ describe("handleBtwRoutes /api/btw/bring-back", () => {
 
 	it("returns 500 when the append fails", async () => {
 		mockedAppend.mockRejectedValue(new Error("queue busy"));
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({ sessionId: "sess-1", question: "q", answer: "a" }), res as ServerResponse, "POST", "/api/btw/bring-back", ctx);
-		expect(res.statusCode).toBe(500);
+		const res = await reqJson("POST", "/api/btw/bring-back", { sessionId: "sess-1", question: "q", answer: "a" });
+		expect(res.status).toBe(500);
 	});
 
 	it("uses session-scoped investigation prompt and anchorEntryId on /api/btw/ask", async () => {
@@ -404,16 +347,15 @@ describe("handleBtwRoutes /api/btw/bring-back", () => {
 				{ role: "user", entryId: "u2", content: "后面讨论的线性代数" } as never,
 			],
 		});
-		const res = fakeRes();
-		await handleBtwRoutes(fakeReq({
+		const res = await reqJson("POST", "/api/btw/ask", {
 			sessionId: "sess-1",
 			question: "为什么需要共轭先验？",
 			thread: [],
 			investigate: true,
 			anchorEntryId: "a1",
-		}), res as ServerResponse, "POST", "/api/btw/ask", ctx);
+		});
 
-		expect(res.statusCode).toBe(200);
+		expect(res.status).toBe(200);
 		const input = mockedComplete.mock.calls[0][0];
 		expect(input.contextDigest).toContain("先验概率是观测前的信念");
 		expect(input.contextDigest).not.toContain("线性代数");
@@ -431,13 +373,12 @@ describe("handleBtwRoutes /api/btw/bring-back", () => {
 		} as unknown as AgentExecutor;
 		setAgentExecutor(fakeWorkerExecutor);
 		try {
-			const res = fakeRes();
-			await handleBtwRoutes(fakeReq({
+			const res = await reqJson("POST", "/api/btw/bring-back", {
 				sessionId: "sess-1",
 				question: "Worker 模式测试",
 				answer: "通过 Executor 写入",
-			}), res as ServerResponse, "POST", "/api/btw/bring-back", ctx);
-			expect(res.statusCode).toBe(200);
+			});
+			expect(res.status).toBe(200);
 			expect(appendViaExecutor).toHaveBeenCalledWith(
 				sessionFile,
 				expect.stringContaining("Worker 模式测试"),
@@ -450,8 +391,7 @@ describe("handleBtwRoutes /api/btw/bring-back", () => {
 	});
 
 	it("ignores unrelated routes", async () => {
-		const res = fakeRes();
-		expect(await handleBtwRoutes(fakeReq({}), res as ServerResponse, "GET", "/api/btw/ask", ctx)).toBe(false);
-		expect(await handleBtwRoutes(fakeReq({}), res as ServerResponse, "POST", "/api/other", ctx)).toBe(false);
+		expect((await reqJson("GET", "/api/btw/ask")).status).toBe(404);
+		expect((await reqJson("POST", "/api/other")).status).toBe(404);
 	});
 });

@@ -669,7 +669,8 @@ describe("server smoke", () => {
 		["GET", "/api/jobs/unknown/deeper"],
 		["GET", "/api/sessions/missing.jsonl/unknown"],
 		["GET", "/api/skill-library-extra"],
-		["GET", "/api/jobs?query=1"],
+		// Hono matches query-free paths (required for `?token=...` auth); probe an unknown subpath instead.
+		["GET", "/api/jobs/unknown?query=1"],
 		["GET", "/api"],
 	])("unknown %s %s returns a JSON 404 (not the SPA index.html)", async (method, path) => {
 		const res = await fetch(`http://127.0.0.1:${port}${path}`, { method });
@@ -686,7 +687,7 @@ describe("server smoke", () => {
 		["GET", "/api/chat/status/%"],
 		["GET", "/api/sessions/%/workspace"],
 		["DELETE", "/api/workspaces/%F4%90%80%80"],
-	])("%s %s returns the matchRoute HttpError as JSON 400", async (method, path) => {
+	])("%s %s rejects malformed URL encoding as JSON 400", async (method, path) => {
 		const res = await fetch(`http://127.0.0.1:${port}${path}`, { method });
 		expect(res.status).toBe(400);
 		expect(await res.json()).toEqual({ error: "Malformed URL encoding" });
@@ -809,7 +810,7 @@ describe("server smoke", () => {
 		["/api/jobs", 200, 30],
 		["/api/request-logging-missing?request-log-secret=do-not-log", 404, 30],
 		["/assets/request-logging-missing.js", 404, 20],
-		["/%ZZ", 500, 20],
+		["/%ZZ", 400, 20],
 	] as const)("correlates %s with exactly one access log at the expected level", async (path, statusCode, level) => {
 		const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { "x-request-id": "client-supplied-id" } });
 		expect(res.status).toBe(statusCode);
@@ -830,8 +831,8 @@ describe("server smoke", () => {
 		});
 		expect(access[0].durationMs).toBeGreaterThanOrEqual(0);
 		expect(JSON.stringify(logs)).not.toContain("request-log-secret");
-		if (statusCode === 500) {
-			expect(logs.filter((entry) => entry.msg === "unhandled error in HTTP handler")).toMatchObject([{ level: 50, requestId }]);
+		if (statusCode === 400) {
+			expect(logs.filter((entry) => entry.msg === "unhandled error in HTTP handler")).toHaveLength(0);
 		}
 	});
 

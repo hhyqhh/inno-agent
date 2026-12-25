@@ -1,14 +1,13 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { getSmartCompactSettingsPath, SMART_COMPACT_PRESETS } from "../../agent/smart-compact-extension.js";
 import { createMemoryConfigStore, type ConfigStore } from "../config-store.js";
-import { handleSettingsRoutes } from "./settings.js";
+import { registerSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	getSessionIfInitialized: () => null,
@@ -41,14 +40,6 @@ describe("Smart Compact settings routes", () => {
 	});
 
 	async function request(body: unknown): Promise<{ status: number; payload: any }> {
-		const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-		req.headers = {};
-		let status = 0;
-		let responseBody = "";
-		const res = {
-			writeHead: vi.fn((code: number) => { status = code; }),
-			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
-		} as unknown as ServerResponse;
 		const ctx = {
 			paths: { configPath: join(home, "config.json") } as RuntimePaths,
 			configStore,
@@ -56,8 +47,9 @@ describe("Smart Compact settings routes", () => {
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
 		};
-		expect(await handleSettingsRoutes(req, res, "PUT", "/api/settings/smart-compact", ctx)).toBe(true);
-		return { status, payload: responseBody ? JSON.parse(responseBody) : {} };
+		const app = routeTestApp((router) => registerSettingsRoutes(router, ctx));
+		const result = await requestJson(app, "PUT", "/api/settings/smart-compact", body);
+		return { status: result.status, payload: result.body };
 	}
 
 	it("persists the enable switch in Inno config and returns restartable desired state", async () => {

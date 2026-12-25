@@ -1,6 +1,6 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
 import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
@@ -32,10 +32,6 @@ import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
 import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
 import type { ConfigStore } from "../config-store.js";
-import { json, readBody } from "../http-helpers.js";
-import { handleFontRoutes } from "./fonts.js";
-import { handleSettingsProviderRoutes } from "./settings-providers.js";
-import { handleSettingsUiRoutes } from "./settings-ui.js";
 
 /**
  * Server state the settings routes touch. All config reads and serialized writes
@@ -208,34 +204,16 @@ export async function buildSafeSettings(config: InnoConfig) {
 	};
 }
 
-/**
- * /api/settings* and /api/version* route domain. Delegates fonts, provider/model
- * management, and UI preferences to dedicated sub-route modules while owning
- * general settings, channels, memory, plugins/permissions, and integrations.
- */
-export async function handleSettingsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: SettingsRouteContext,
-): Promise<boolean> {
-	if (await handleFontRoutes(res, method, url)) return true;
-
+export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) {
 	const { paths, configStore } = ctx;
-	const subRouteDeps = { configStore, buildSafeSettings };
 
-	if (method === "GET" && url === "/api/settings") {
-		json(res, 200, await buildSafeSettings(configStore.get()));
-		return true;
-	}
-
-	if (await handleSettingsProviderRoutes(req, res, method, url, subRouteDeps)) return true;
-	if (await handleSettingsUiRoutes(req, res, method, url, subRouteDeps)) return true;
+	app.get("/api/settings", async (c) => {
+		return honoJson(c, 200, await buildSafeSettings(configStore.get()));
+	});
 
 	// --- Channels Settings ---
-	if (method === "PUT" && url === "/api/settings/channels") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/channels", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => {
@@ -283,8 +261,7 @@ export async function handleSettingsRoutes(
 			});
 		} catch (err) {
 			logger.warn({ err }, "failed to update channel settings");
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
-			return true;
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
 
 		// Hot-reload all channels (Feishu, QQ, WeChat, bridge token) so
@@ -299,22 +276,19 @@ export async function handleSettingsRoutes(
 			logger.warn({ err }, "channels hot-reload failed");
 		}
 
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
 	// --- Memory Settings (L3 cross-conversation recall toggle) ---
-	if (method === "PUT" && url === "/api/settings/memory") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/memory", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const keys = ["l1Enabled", "l2Enabled", "l3Enabled"] as const;
 		if (keys.every((k) => typeof body[k] !== "boolean")) {
-			json(res, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
-			return true;
+			return honoJson(c, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
 		}
 		for (const k of keys) {
 			if (body[k] !== undefined && typeof body[k] !== "boolean") {
-				json(res, 400, { error: `${k} must be a boolean` });
-				return true;
+				return honoJson(c, 400, { error: `${k} must be a boolean` });
 			}
 		}
 		const updatedConfig = await configStore.mutate((current) => {
@@ -328,51 +302,43 @@ export async function handleSettingsRoutes(
 				},
 			};
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/computer-use") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/computer-use", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
 			plugins: { ...current.plugins, computerUse: { enabled: body.enabled as boolean } },
 		}));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/codemode") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/codemode", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
 			plugins: { ...current.plugins, codemode: { enabled: body.enabled as boolean } },
 		}));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/smart-compact") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/smart-compact", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (body.enabled === undefined && body.preset === undefined) {
-			json(res, 400, { error: "Provide enabled (boolean) or preset (150k, 300k, 500k)" });
-			return true;
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or preset (150k, 300k, 500k)" });
 		}
 		if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		if (body.preset !== undefined && !isSmartCompactPreset(body.preset)) {
-			json(res, 400, { error: "preset must be one of: 150k, 300k, 500k" });
-			return true;
+			return honoJson(c, 400, { error: "preset must be one of: 150k, 300k, 500k" });
 		}
 		let updatedConfig = configStore.get();
 		try {
@@ -388,19 +354,16 @@ export async function handleSettingsRoutes(
 			}
 		} catch (err) {
 			logger.warn({ err }, "failed to update Smart Compact settings");
-			json(res, 500, { error: "Failed to update Smart Compact settings" });
-			return true;
+			return honoJson(c, 500, { error: "Failed to update Smart Compact settings" });
 		}
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/permissions") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/permissions", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const mode = body.mode;
 		if (mode !== "default" && mode !== "auto" && mode !== "yolo") {
-			json(res, 400, { error: "mode must be one of: default, auto, yolo" });
-			return true;
+			return honoJson(c, 400, { error: "mode must be one of: default, auto, yolo" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
@@ -413,38 +376,32 @@ export async function handleSettingsRoutes(
 			await writePermissionPolicyConfigAsync(paths.configDir, mode);
 		} catch (err) {
 			logger.warn({ err }, "failed to write permission policy config");
-			json(res, 500, { error: "Failed to write permission policy config" });
-			return true;
+			return honoJson(c, 500, { error: "Failed to write permission policy config" });
 		}
 		ctx.scheduleSkillsReload();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/smart-input") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/smart-input", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, smartInput: next }));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/mcp") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/mcp", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, mcp: { enabled: body.enabled as boolean } }));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/github") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/github", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.token !== "string") {
-			json(res, 400, { error: "Missing token (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
 		const incoming = body.token.trim();
 		const updatedConfig = await configStore.mutate((current) => {
@@ -452,15 +409,13 @@ export async function handleSettingsRoutes(
 			return { ...current, github: token ? { token } : undefined };
 		});
 		ctx.invalidateContentSource();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/ocr") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/ocr", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.token !== "string") {
-			json(res, 400, { error: "Missing token (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
 		const incoming = body.token.trim();
 		const updatedConfig = await configStore.mutate((current) => {
@@ -474,74 +429,65 @@ export async function handleSettingsRoutes(
 					: { token, model: model || undefined, baseUrl: baseUrl || undefined },
 			};
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/tavily") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/tavily", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (typeof body.apiKey !== "string") {
-			json(res, 400, { error: "Missing apiKey (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing apiKey (string)" });
 		}
 		const incoming = body.apiKey.trim();
 		const updatedConfig = await configStore.mutate((current) => {
 			const apiKey = incoming.startsWith("****") ? (current.tavily?.apiKey ?? "") : incoming;
 			return { ...current, tavily: apiKey ? { apiKey } : undefined };
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
 	// --- Literature review settings. Extension registration is restart-scoped;
 	// model and embedding changes therefore take effect on the next restart. ---
-	if (method === "POST" && url === "/api/settings/literature-review/test") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+	app.post("/api/settings/literature-review/test", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as LiteratureReviewSettingsPatch;
 		try {
-			json(res, 200, await probeLiteratureReviewConnections(configStore.get(), body));
+			return honoJson(c, 200, await probeLiteratureReviewConnections(configStore.get(), body));
 		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
-	if (method === "PUT" && url === "/api/settings/literature-review") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+	app.put("/api/settings/literature-review", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as LiteratureReviewSettingsPatch;
 		try {
 			const updatedConfig = await configStore.mutate((current) => applyLiteratureReviewSettingsPatch(current, body));
-			json(res, 200, getLiteratureReviewSettingsView(updatedConfig));
+			return honoJson(c, 200, getLiteratureReviewSettingsView(updatedConfig));
 		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
 	// --- Web research settings (pi-web-access providers: web_research / source_check / fetch_content) ---
-	if (method === "GET" && url === "/api/settings/web-access") {
-		json(res, 200, await getWebAccessSettingsViewAsync(paths.configDir));
-		return true;
-	}
+	app.get("/api/settings/web-access", async (c) => {
+		return honoJson(c, 200, await getWebAccessSettingsViewAsync(paths.configDir));
+	});
 
-	if (method === "PUT" && url === "/api/settings/web-access") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/web-access", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		if (body.provider !== undefined && typeof body.provider !== "string") {
-			json(res, 400, { error: "provider must be a string" });
-			return true;
+			return honoJson(c, 400, { error: "provider must be a string" });
 		}
 		if (body.values !== undefined && (typeof body.values !== "object" || body.values === null || Array.isArray(body.values))) {
-			json(res, 400, { error: "values must be an object keyed by provider id" });
-			return true;
+			return honoJson(c, 400, { error: "values must be an object keyed by provider id" });
 		}
 		const view = await updateWebAccessSettingsAsync(paths.configDir, {
 			provider: body.provider as string | undefined,
 			values: body.values as Record<string, string> | undefined,
 		});
-		json(res, 200, view);
-		return true;
-	}
+		return honoJson(c, 200, view);
+	});
 
-	if (method === "PUT" && url === "/api/settings/content-hub") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/content-hub", async (c) => {
+		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
 		const updatedConfig = await configStore.mutate((current) => {
 			const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
 			const str = (key: string, fallback: string): string =>
@@ -563,9 +509,6 @@ export async function handleSettingsRoutes(
 			};
 		});
 		ctx.invalidateContentSource();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 }

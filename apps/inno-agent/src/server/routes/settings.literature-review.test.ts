@@ -1,13 +1,12 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { ConfigStore } from "../config-store.js";
-import { handleSettingsRoutes } from "./settings.js";
+import { registerSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	getSessionIfInitialized: () => null,
@@ -53,14 +52,6 @@ describe("literature review settings routes", () => {
 	});
 
 	async function request(method: string, url: string, body?: unknown): Promise<{ status: number; payload: any }> {
-		const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-		req.headers = {};
-		let status = 0;
-		let responseBody = "";
-		const res = {
-			writeHead: vi.fn((code: number) => { status = code; }),
-			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
-		} as unknown as ServerResponse;
 		const configStore = {
 			get: () => config,
 			mutate: mutateMock,
@@ -72,8 +63,9 @@ describe("literature review settings routes", () => {
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
 		};
-		expect(await handleSettingsRoutes(req, res, method, url, ctx)).toBe(true);
-		return { status, payload: responseBody ? JSON.parse(responseBody) : {} };
+		const app = routeTestApp((router) => registerSettingsRoutes(router, ctx));
+		const result = await requestJson(app, method, url, body);
+		return { status: result.status, payload: result.body };
 	}
 
 	it("never exposes literature credentials through the general settings response", async () => {

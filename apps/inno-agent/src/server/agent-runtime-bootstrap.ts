@@ -45,6 +45,7 @@ import { CronScheduler } from "../scheduler/cron-scheduler.js";
 import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
 import type { JobStore } from "../scheduler/job-store.js";
 import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel } from "../shared/session-model.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
@@ -69,6 +70,8 @@ export interface AgentRuntimeBootstrapDeps {
 			options?: { setOriginIfEmpty?: boolean },
 		) => void;
 		maybeAutoGenerateTopic: (sessionPath: string) => void;
+		writeSessionContextUsage?: (usage: SessionContextUsage, modelKey?: string) => void;
+		deleteSessionContextUsage?: (id: string) => void;
 	};
 	channelLifecycle: {
 		attachDispatcher: (dispatcher: PersonalChannelDispatcher) => void;
@@ -251,6 +254,12 @@ export async function initializeAgentRuntime(
 						}
 						throw new Error(`Unknown skills HostRpc method: ${method}`);
 					},
+				},
+				onContextUsageUpdated: (_sessionId, usage, modelKey) => {
+					sessionMetaStore.writeSessionContextUsage?.(usage, modelKey);
+				},
+				onContextUsageInvalidated: (sessionId) => {
+					sessionMetaStore.deleteSessionContextUsage?.(sessionId);
 				},
 				onTurnFinished: async (sessionId) => {
 					if (configStore.get().memory?.l3Enabled === false) return;

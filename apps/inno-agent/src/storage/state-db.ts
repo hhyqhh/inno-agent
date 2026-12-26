@@ -33,6 +33,7 @@ import {
 	parseJsonSafe,
 	SCHEMA_V1,
 	SCHEMA_V2,
+	SCHEMA_V3,
 	STATE_DB_FILENAME,
 	STATE_DB_SCHEMA_VERSION,
 	type DatabaseSyncCtor,
@@ -42,6 +43,7 @@ import {
 	type OperationLedgerUpsertInput,
 	type OperationStatus,
 	type SessionChannelRow,
+	type SessionContextUsageRow,
 	type SessionQuestionRow,
 	type SessionTopicRow,
 	type SqliteDatabase,
@@ -66,6 +68,7 @@ export {
 	type OperationLedgerUpsertInput,
 	type OperationStatus,
 	type SessionChannelRow,
+	type SessionContextUsageRow,
 	type SessionQuestionRow,
 	type SessionTopicRow,
 	type SqliteDatabase,
@@ -136,18 +139,18 @@ export class StateDb {
 		);
 		this.db.exec(SCHEMA_V1);
 		this.db.exec(SCHEMA_V2);
+		this.db.exec(SCHEMA_V3);
 		const applied = this.db
 			.prepare("SELECT version FROM schema_migrations WHERE version = ?")
 			.get(STATE_DB_SCHEMA_VERSION);
 		if (!applied) {
 			this.runInWriteTransaction(() => {
 				const now = new Date().toISOString();
-				this.db
-					.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)")
-					.run(1, now);
-				this.db
-					.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)")
-					.run(STATE_DB_SCHEMA_VERSION, now);
+				for (let v = 1; v <= STATE_DB_SCHEMA_VERSION; v++) {
+					this.db
+						.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)")
+						.run(v, now);
+				}
 			});
 		}
 	}
@@ -630,6 +633,44 @@ export class StateDb {
 			} else {
 				this.db.prepare("DELETE FROM session_archives WHERE session_id = ?").run(sessionId);
 			}
+		});
+	}
+
+	getSessionContextUsage(sessionId: string): SessionContextUsageRow | null {
+		const row = this.db
+			.prepare("SELECT model_key, payload_json, updated_at FROM session_context_usage WHERE session_id = ?")
+			.get(sessionId);
+		if (!row || typeof row.payload_json !== "string") return null;
+		return {
+			...(typeof row.model_key === "string" && row.model_key ? { modelKey: row.model_key } : {}),
+			payloadJson: row.payload_json,
+			updatedAt: String(row.updated_at),
+		};
+	}
+
+	upsertSessionContextUsage(
+		sessionId: string,
+		payloadJson: string,
+		modelKey?: string | null,
+		updatedAt = new Date().toISOString(),
+	): void {
+		this.runInWriteTransaction(() => {
+			this.db
+				.prepare(`
+					INSERT INTO session_context_usage(session_id, model_key, payload_json, updated_at)
+					VALUES (?, ?, ?, ?)
+					ON CONFLICT(session_id) DO UPDATE SET
+						model_key = excluded.model_key,
+						payload_json = excluded.payload_json,
+						updated_at = excluded.updated_at
+				`)
+				.run(sessionId, modelKey ?? null, payloadJson, updatedAt);
+		});
+	}
+
+	deleteSessionContextUsage(sessionId: string): void {
+		this.runInWriteTransaction(() => {
+			this.db.prepare("DELETE FROM session_context_usage WHERE session_id = ?").run(sessionId);
 		});
 	}
 

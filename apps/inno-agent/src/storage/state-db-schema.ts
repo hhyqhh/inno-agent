@@ -22,7 +22,7 @@ export interface SqliteDatabase {
 export type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
 export const STATE_DB_FILENAME = "state.db";
-export const STATE_DB_SCHEMA_VERSION = 2;
+export const STATE_DB_SCHEMA_VERSION = 3;
 export const DEFAULT_INTERRUPTED_REASON = "Server restarted before turn completed";
 
 export type StateDbWarnHandler = (message: string, err?: unknown) => void;
@@ -83,6 +83,12 @@ export interface SessionChannelRow {
 export interface SessionQuestionRow {
 	pending?: unknown;
 	archived?: unknown;
+}
+
+export interface SessionContextUsageRow {
+	modelKey?: string;
+	payloadJson: string;
+	updatedAt: string;
 }
 
 export type WorkspaceFileAccessKind = "read" | "write" | "read_write";
@@ -240,6 +246,15 @@ CREATE INDEX IF NOT EXISTS idx_operation_ledger_session
 	ON operation_ledger(session_id, kind);
 CREATE INDEX IF NOT EXISTS idx_operation_ledger_completed
 	ON operation_ledger(status, completed_at);
+`;
+
+export const SCHEMA_V3 = `
+CREATE TABLE IF NOT EXISTS session_context_usage (
+	session_id TEXT PRIMARY KEY,
+	model_key TEXT,
+	payload_json TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 `;
 
 export function hashOperationId(operationId: string): string {

@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import type { PersistedQuestion } from "../agent/question-bridge.js";
 import { logger } from "../logger.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
 import {
 	mergeChannels,
 	TOPIC_UPGRADE_MESSAGE_THRESHOLD,
@@ -81,6 +82,54 @@ function normalizeQuestionMetadata(
 	return Object.fromEntries(Object.entries(stored).map(([id, question]) => [
 		id, "questionId" in question ? { pending: question } : question,
 	]));
+}
+
+const VALID_CONTEXT_BREAKDOWN_IDS = new Set(["system", "tools", "messages", "mcp", "skills"]);
+
+function parsePersistedContextUsage(raw: string, expectedSessionId: string): SessionContextUsage | null {
+	try {
+		const parsed = JSON.parse(raw) as Partial<SessionContextUsage> | null;
+		if (!parsed || typeof parsed !== "object") return null;
+		if (parsed.sessionId !== expectedSessionId) return null;
+		if (parsed.status !== "ready" && parsed.status !== "pending") return null;
+		if (parsed.source !== "sdk" && parsed.source !== "estimated") return null;
+		if (!Array.isArray(parsed.breakdown)) return null;
+		const contextWindow = parsed.contextWindow;
+		if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) return null;
+		if (parsed.status === "ready") {
+			if (
+				typeof parsed.tokens !== "number" || !Number.isFinite(parsed.tokens) || parsed.tokens < 0
+				|| typeof parsed.percent !== "number" || !Number.isFinite(parsed.percent)
+			) {
+				return null;
+			}
+		} else if (parsed.tokens !== null || parsed.percent !== null) {
+			return null;
+		}
+		const breakdown: SessionContextUsage["breakdown"] = [];
+		for (const part of parsed.breakdown) {
+			if (
+				!part || typeof part !== "object"
+				|| !VALID_CONTEXT_BREAKDOWN_IDS.has(part.id)
+				|| typeof part.tokens !== "number" || !Number.isFinite(part.tokens) || part.tokens < 0
+				|| typeof part.percent !== "number" || !Number.isFinite(part.percent)
+			) {
+				return null;
+			}
+			breakdown.push({ id: part.id, tokens: part.tokens, percent: part.percent });
+		}
+		return {
+			sessionId: expectedSessionId,
+			status: parsed.status,
+			source: parsed.source,
+			tokens: parsed.status === "ready" ? parsed.tokens! : null,
+			contextWindow,
+			percent: parsed.status === "ready" ? parsed.percent! : null,
+			breakdown,
+		};
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -465,6 +514,41 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		await setSessionArchivedAsync(id, false);
 	}
 
+	// --- Context usage snapshot persistence (session_context_usage in state.db) ---
+	function readSessionContextUsage(id: string, expectedModelKey?: string): SessionContextUsage | null {
+		if (!id) return null;
+		const db = resolveDbForReadSync();
+		if (!db) return null;
+		const row = db.getSessionContextUsage(id);
+		if (!row) return null;
+		// When the active model changed after the snapshot was taken, force a live
+		// recomputation so percentages use the new model's context window.
+		if (expectedModelKey && row.modelKey && row.modelKey !== expectedModelKey) return null;
+		return parsePersistedContextUsage(row.payloadJson, id);
+	}
+
+	function writeSessionContextUsage(usage: SessionContextUsage, modelKey?: string): void {
+		if (!usage.sessionId || (usage.status !== "ready" && usage.status !== "pending")) return;
+		const db = resolveDbForWriteSync();
+		if (!db) return;
+		try {
+			db.upsertSessionContextUsage(usage.sessionId, JSON.stringify(usage), modelKey ?? null);
+		} catch (err) {
+			logger.warn({ err, sessionId: usage.sessionId }, "failed to persist session context usage");
+		}
+	}
+
+	function deleteSessionContextUsage(id: string): void {
+		if (!id) return;
+		const db = resolveDbForReadSync();
+		if (!db) return;
+		try {
+			db.deleteSessionContextUsage(id);
+		} catch (err) {
+			logger.warn({ err, sessionId: id }, "failed to delete session context usage");
+		}
+	}
+
 	// --- Topic generation ---
 	async function generateSessionTopic(summary: SessionSummary, messages: SessionMessageSummary[]): Promise<string> {
 		const excerpt = buildTopicExcerpt(messages);
@@ -548,6 +632,9 @@ ${excerpt}
 		readSessionArchiveMetadataAsync,
 		setSessionArchivedAsync,
 		deleteSessionArchiveAsync,
+		readSessionContextUsage,
+		writeSessionContextUsage,
+		deleteSessionContextUsage,
 		generateSessionTopic,
 		maybeAutoGenerateTopic,
 	};

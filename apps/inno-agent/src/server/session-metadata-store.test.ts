@@ -99,4 +99,47 @@ describe("SessionMetadataStore", () => {
 		expect(loaded["a.jsonl"]?.pending?.questionId).toBe("q1");
 		expect(loaded["b.jsonl"]?.pending?.questionId).toBe("q2");
 	});
+
+	it("persists session context usage across restarts, invalidates on model mismatch, and skips inactive payloads", () => {
+		const createStore = () => createSessionMetadataStore({
+			dataDir,
+			getActiveSessionFile: () => null,
+			resolveSessionFile: () => null,
+			completePromptOnce: vi.fn(async () => ""),
+		});
+		const store = createStore();
+		const snapshot = {
+			sessionId: "s1.jsonl",
+			status: "ready" as const,
+			source: "sdk" as const,
+			tokens: 4200,
+			contextWindow: 128000,
+			percent: 3.28125,
+			breakdown: [
+				{ id: "system" as const, tokens: 1200, percent: 0.9375 },
+				{ id: "messages" as const, tokens: 3000, percent: 2.34375 },
+			],
+		};
+
+		store.writeSessionContextUsage(snapshot, "deepseek:v4");
+		// Non-ready/non-pending status must never clobber a saved snapshot.
+		store.writeSessionContextUsage({
+			sessionId: "s1.jsonl",
+			status: "inactive",
+			source: "sdk",
+			tokens: null,
+			contextWindow: null,
+			percent: null,
+			breakdown: [],
+		}, "deepseek:v4");
+
+		closeStateDb(dataDir);
+		const reloaded = createStore();
+		expect(reloaded.readSessionContextUsage("s1.jsonl", "deepseek:v4")).toEqual(snapshot);
+		// Model mismatch forces caller to recompute with the new model's context window.
+		expect(reloaded.readSessionContextUsage("s1.jsonl", "openai:gpt-5")).toBeNull();
+
+		reloaded.deleteSessionContextUsage("s1.jsonl");
+		expect(reloaded.readSessionContextUsage("s1.jsonl", "deepseek:v4")).toBeNull();
+	});
 });

@@ -45,6 +45,13 @@ export interface AgentExecutor {
 	setMaxWorkers?(limit: number): void;
 	isTurnQueued?(token: string): boolean;
 	getSessionContextUsage?(sessionId: string): SessionContextUsage | null;
+	seedSessionContextUsage?(sessionId: string, usage: SessionContextUsage, modelKey?: string): void;
+	inspectSessionContextUsage?(
+		sessionId: string,
+		sessionPath: string,
+		opts?: { signal?: AbortSignal },
+	): Promise<SessionContextUsage | null>;
+	clearSessionContextUsage?(sessionId: string): void;
 	runPromptInSession(
 		sessionPath: string,
 		prompt: string,

@@ -213,4 +213,26 @@ describe("StateDb (node:sqlite)", () => {
 		expect(db.deleteOperationsForSession("s1.jsonl")).toBe(1);
 		expect(db.listOperationsBySession("s1.jsonl")).toEqual([]);
 	});
+
+	it("persists, updates, and deletes session context usage snapshots", async () => {
+		const db = await openStateDb(dataDir);
+		expect(db).not.toBeNull();
+		if (!db) return;
+
+		expect(db.getSessionContextUsage("s1.jsonl")).toBeNull();
+		db.upsertSessionContextUsage("s1.jsonl", JSON.stringify({ status: "ready", tokens: 1200 }), "deepseek:flash");
+		expect(db.getSessionContextUsage("s1.jsonl")).toMatchObject({
+			modelKey: "deepseek:flash",
+			payloadJson: JSON.stringify({ status: "ready", tokens: 1200 }),
+		});
+
+		db.upsertSessionContextUsage("s1.jsonl", JSON.stringify({ status: "ready", tokens: 2400 }), "openai:gpt-5");
+		expect(db.getSessionContextUsage("s1.jsonl")).toMatchObject({
+			modelKey: "openai:gpt-5",
+			payloadJson: JSON.stringify({ status: "ready", tokens: 2400 }),
+		});
+
+		db.deleteSessionContextUsage("s1.jsonl");
+		expect(db.getSessionContextUsage("s1.jsonl")).toBeNull();
+	});
 });

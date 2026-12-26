@@ -250,6 +250,40 @@ process.on("message", async (msg) => {
     });
     return;
   }
+  if (msg.type === "session:op") {
+    if (msg.op === "context_usage") {
+      await new Promise((r) => setTimeout(r, 40));
+      const sid = String(msg.payload?.sessionId ?? "");
+      const modelId = msg.payload?.targetModel?.modelId ?? "default";
+      const contextWindow = modelId === "big-model" ? 200000 : 100000;
+      process.send({
+        type: "session:op_result",
+        reqId: msg.reqId,
+        ok: true,
+        data: {
+          sessionId: sid,
+          status: "ready",
+          source: "sdk",
+          tokens: 5000,
+          contextWindow,
+          percent: (5000 / contextWindow) * 100,
+          breakdown: [{ id: "messages", tokens: 5000, percent: (5000 / contextWindow) * 100 }],
+        },
+      });
+      return;
+    }
+    if (msg.op === "branch") {
+      process.send({
+        type: "session:op_result",
+        reqId: msg.reqId,
+        ok: true,
+        data: { replacedEntryId: String(msg.payload?.entryId ?? ""), branchMarkerId: "bm-1" },
+      });
+      return;
+    }
+    process.send({ type: "session:op_result", reqId: msg.reqId, ok: true, data: null });
+    return;
+  }
   if (msg.type === "worker:shutdown") {
     process.exit(0);
   }
@@ -683,5 +717,58 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		const [res1, res2] = await Promise.all([slow, queuedToRun]);
 		expect(res1).toContain("first:pid=");
 		expect(res2).toContain("second:pid=");
+	});
+
+	it("inspects contextUsage on demand, deduplicates concurrent calls, skips when workers are busy, and invalidates on model switch or branch", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		let activeModel = "test-model";
+		const persistedUpdates: Array<{ sessionId: string; tokens: number | null; modelKey?: string }> = [];
+		const invalidatedSessions: string[] = [];
+
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => ({ ...minimalConfig, defaultProvider: "test", defaultModel: activeModel }),
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath,
+			onContextUsageUpdated: (sessionId, usage, modelKey) => {
+				persistedUpdates.push({ sessionId, tokens: usage.tokens, modelKey });
+			},
+			onContextUsageInvalidated: (sessionId) => {
+				invalidatedSessions.push(sessionId);
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		// Concurrent inspections for the same session share one in-flight RPC.
+		const [u1, u2] = await Promise.all([
+			pool.inspectSessionContextUsage("legacy.jsonl", "/tmp/legacy.jsonl"),
+			pool.inspectSessionContextUsage("legacy.jsonl", "/tmp/legacy.jsonl"),
+		]);
+		expect(u1).toMatchObject({ sessionId: "legacy.jsonl", status: "ready", tokens: 5000, contextWindow: 100000, percent: 5 });
+		expect(u2).toEqual(u1);
+		expect(persistedUpdates).toHaveLength(1);
+		expect(persistedUpdates[0]).toEqual({ sessionId: "legacy.jsonl", tokens: 5000, modelKey: "test:test-model" });
+		expect(pool.getSessionContextUsage("legacy.jsonl")).toEqual(u1);
+
+		// Switching default model invalidates memory hit and recomputes with the new contextWindow.
+		activeModel = "big-model";
+		expect(pool.getSessionContextUsage("legacy.jsonl")).toBeNull();
+		const uBig = await pool.inspectSessionContextUsage("legacy.jsonl", "/tmp/legacy.jsonl");
+		expect(uBig).toMatchObject({ sessionId: "legacy.jsonl", contextWindow: 200000, percent: 2.5 });
+		expect(persistedUpdates.at(-1)).toEqual({ sessionId: "legacy.jsonl", tokens: 5000, modelKey: "test:big-model" });
+
+		// Branching a session invalidates both memory cache and persisted snapshot.
+		await pool.branchSessionBeforeUserMessage("/tmp/legacy.jsonl", "entry-1");
+		expect(pool.getSessionContextUsage("legacy.jsonl")).toBeNull();
+		expect(invalidatedSessions).toContain("legacy.jsonl");
+
+		// When the single worker is busy with a real turn, on-demand inspection returns null without queueing.
+		const busyTurn = pool.runPromptInSession("/tmp/busy.jsonl", "SLEEP:200:work");
+		await vi.waitFor(() => expect(pool.stats().busy).toBe(1), { timeout: 3_000 });
+		const skipped = await pool.inspectSessionContextUsage("legacy.jsonl", "/tmp/legacy.jsonl");
+		expect(skipped).toBeNull();
+		expect(pool.stats().queuedWaiters).toBe(0);
+		await busyTurn;
 	});
 });

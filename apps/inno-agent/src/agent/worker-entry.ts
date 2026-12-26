@@ -28,6 +28,7 @@ import {
 	runPromptStreamingInSession,
 	steerPromptForTurnToken,
 	switchModel,
+	switchSessionFile,
 	syncConfig,
 } from "./pi-runner.js";
 import { buildContextUsage } from "./context-usage.js";
@@ -388,6 +389,24 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					data = persistCancelledQueuedTurn(prompt, expectedSessionId, images);
 				} else if (msg.op === "reload") {
 					await reloadResources();
+				} else if (msg.op === "context_usage") {
+					const sessionId = typeof msg.payload?.sessionId === "string" ? msg.payload.sessionId : "";
+					const targetModel = msg.payload?.targetModel as TurnTargetModel | undefined;
+					if (msg.sessionPath) {
+						await switchSessionFile(msg.sessionPath);
+					}
+					if (targetModel) {
+						try {
+							await alignWorkerModel(targetModel);
+						} catch (err) {
+							logger.warn(
+								{ err, workerId, provider: targetModel.provider, model: targetModel.modelId },
+								"worker context_usage failed to align target model",
+							);
+						}
+					}
+					const session = getSessionIfInitialized();
+					data = session && sessionId ? buildContextUsage(sessionId, session) : null;
 				}
 				sendToMaster({ type: "session:op_result", reqId: msg.reqId, ok: true, data });
 			} catch (err) {

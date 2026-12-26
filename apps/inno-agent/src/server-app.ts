@@ -611,6 +611,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
 				}
 			},
+			readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
+			deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
+			getCurrentModelKey: () => {
+				const cfg = configStore.get();
+				return cfg.defaultProvider && cfg.defaultModel ? `${cfg.defaultProvider}:${cfg.defaultModel}` : undefined;
+			},
 			recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
 			generateSessionTopic: sessionMetaStore.generateSessionTopic,
 			sessionFileFromId,

@@ -52,7 +52,8 @@ export type SessionOpKind =
 	| "append_notification"
 	| "persist_pending"
 	| "persist_cancelled"
-	| "reload";
+	| "reload"
+	| "context_usage";
 
 export type MasterToWorkerMessage =
 	| {

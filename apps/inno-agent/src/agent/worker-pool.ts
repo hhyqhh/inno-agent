@@ -88,6 +88,10 @@ export interface WorkerPoolOptions {
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	/** Master-side callback invoked after a turn finishes (e.g. serialized L3 indexing). */
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
+	/** Master-side callback invoked whenever a fresh context usage snapshot is captured. */
+	onContextUsageUpdated?: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void;
+	/** Master-side callback invoked when a session's cached context usage is invalidated (e.g. branch edit). */
+	onContextUsageInvalidated?: (sessionId: string) => void;
 	/** Multi-slot interactive bridges (defaults to module singletons). */
 	questionBridge?: QuestionBridge;
 	permissionBridge?: PermissionBridge;
@@ -100,6 +104,7 @@ interface ActiveTurnHandle {
 	turnId: string;
 	sessionId: string;
 	sessionPath: string;
+	modelKey?: string;
 	onEvent: StreamEventCallback;
 	abortController: AbortController;
 	resolve: (result: { status: "completed" | "aborted" | "error"; fullText: string; errorMessage?: string; reason?: string }) => void;
@@ -226,6 +231,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly onRefreshMasterProviders?: (config: InnoConfig) => Promise<void> | void;
 	private readonly onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
+	private readonly onContextUsageUpdated?: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void;
+	private readonly onContextUsageInvalidated?: (sessionId: string) => void;
 	private readonly qBridge: QuestionBridge;
 	private readonly pBridge: PermissionBridge;
 	private readonly hostRpc: HostRpcDispatchFn;
@@ -235,7 +242,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
 	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
 	private readonly quiescedSessions = new Set<string>();
-	private readonly sessionContextUsage = new Map<string, SessionContextUsage>();
+	private readonly sessionContextUsage = new Map<string, { usage: SessionContextUsage; modelKey?: string }>();
+	private readonly pendingContextInspections = new Map<string, Promise<SessionContextUsage | null>>();
 	private readonly waiters: Array<{
 		sessionId: string;
 		turnId?: string;
@@ -269,6 +277,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.onRefreshMasterProviders = options.onRefreshMasterProviders;
 		this.onPromptEvent = options.onPromptEvent;
 		this.onTurnFinished = options.onTurnFinished;
+		this.onContextUsageUpdated = options.onContextUsageUpdated;
+		this.onContextUsageInvalidated = options.onContextUsageInvalidated;
 		this.qBridge = options.questionBridge ?? defaultQuestionBridge;
 		this.pBridge = options.permissionBridge ?? defaultPermissionBridge;
 		this.hostRpc = options.hostRpcDispatcher ?? createMasterHostRpcDispatcher(options.hostRpcDeps);
@@ -345,8 +355,144 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return count;
 	}
 
+	private resolveTargetModelForSession(sessionId: string): TurnTargetModel | undefined {
+		const currentConfig = this.getConfig();
+		return this.resolveTargetModel
+			? (this.resolveTargetModel(sessionId, currentConfig) ?? undefined)
+			: defaultTargetModelFromConfig(currentConfig);
+	}
+
+	private modelKeyFromTarget(target?: TurnTargetModel): string | undefined {
+		return target?.provider && target?.modelId ? `${target.provider}:${target.modelId}` : undefined;
+	}
+
+	private cacheSessionContextUsage(
+		sessionId: string,
+		usage: SessionContextUsage,
+		modelKey?: string,
+		persist = true,
+	): void {
+		if (usage.status !== "ready" && usage.status !== "pending") return;
+		this.sessionContextUsage.set(sessionId, { usage, modelKey });
+		if (this.sessionContextUsage.size > 500) {
+			const oldestKey = this.sessionContextUsage.keys().next().value;
+			if (oldestKey) this.sessionContextUsage.delete(oldestKey);
+		}
+		if (persist && this.onContextUsageUpdated) {
+			try {
+				this.onContextUsageUpdated(sessionId, usage, modelKey);
+			} catch (err) {
+				logger.warn({ err, sessionId }, "onContextUsageUpdated callback failed (non-fatal)");
+			}
+		}
+	}
+
 	getSessionContextUsage(sessionId: string): SessionContextUsage | null {
-		return this.sessionContextUsage.get(sessionId) ?? null;
+		const entry = this.sessionContextUsage.get(sessionId);
+		if (!entry) return null;
+		const currentModelKey = this.modelKeyFromTarget(this.resolveTargetModelForSession(sessionId));
+		if (currentModelKey && entry.modelKey && entry.modelKey !== currentModelKey) {
+			return null;
+		}
+		return entry.usage;
+	}
+
+	seedSessionContextUsage(sessionId: string, usage: SessionContextUsage, modelKey?: string): void {
+		const resolvedModelKey = modelKey ?? this.modelKeyFromTarget(this.resolveTargetModelForSession(sessionId));
+		this.cacheSessionContextUsage(sessionId, usage, resolvedModelKey, false);
+	}
+
+	clearSessionContextUsage(sessionId: string): void {
+		this.sessionContextUsage.delete(sessionId);
+	}
+
+	/**
+	 * On-demand fallback for worker-pool sessions without a live or persisted
+	 * snapshot (e.g. legacy sessions created before snapshot persistence, or
+	 * after switching models / editing history). Uses only an immediately
+	 * available worker so HTTP polling never queues behind or interrupts turns.
+	 */
+	inspectSessionContextUsage(
+		sessionId: string,
+		sessionPath: string,
+		opts?: { signal?: AbortSignal },
+	): Promise<SessionContextUsage | null> {
+		if (this.shuttingDown || this.quiescedSessions.has(sessionId) || opts?.signal?.aborted) {
+			return Promise.resolve(null);
+		}
+		const cached = this.getSessionContextUsage(sessionId);
+		if (cached) return Promise.resolve(cached);
+
+		const existing = this.pendingContextInspections.get(sessionId);
+		if (existing) return existing;
+
+		// Never race with an active turn or queued session op on the same session.
+		if (this.inFlightBySession.has(sessionId)) return Promise.resolve(null);
+		for (const w of this.workers.values()) {
+			if (w.activeTurn?.sessionId === sessionId) return Promise.resolve(null);
+		}
+
+		// Pick an immediately available worker without queueing in `this.waiters`.
+		let chosen: WorkerRecord | null = null;
+		if (this.busyWorkerCount() < this.maxWorkers) {
+			for (const w of this.workers.values()) {
+				if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) {
+					chosen = w;
+					break;
+				}
+			}
+			if (!chosen) {
+				for (const w of this.workers.values()) {
+					if (!w.busy && !w.exited && !w.stale) {
+						chosen = w;
+						break;
+					}
+				}
+			}
+			if (!chosen && this.workers.size < this.maxWorkers) {
+				chosen = this.spawnWorker();
+			}
+		}
+		if (!chosen) return Promise.resolve(null);
+
+		const worker = chosen;
+		this.markBusy(worker, sessionId);
+		const targetModel = this.resolveTargetModelForSession(sessionId);
+		const modelKey = this.modelKeyFromTarget(targetModel);
+
+		const task = (async (): Promise<SessionContextUsage | null> => {
+			try {
+				await worker.readyPromise;
+				if (this.shuttingDown || worker.exited) return null;
+				const usage = await this.sendDirectSessionOp<SessionContextUsage | null>(
+					worker,
+					"context_usage",
+					{ sessionId, ...(targetModel ? { targetModel } : {}) },
+					8_000,
+					sessionPath,
+				);
+				if (usage && usage.sessionId === sessionId && (usage.status === "ready" || usage.status === "pending")) {
+					this.cacheSessionContextUsage(sessionId, usage, modelKey, true);
+					return usage;
+				}
+				return null;
+			} catch (err) {
+				logger.debug({ err, sessionId, workerId: worker.id }, "worker context_usage inspection failed");
+				return null;
+			} finally {
+				this.releaseWorker(worker);
+			}
+		})();
+
+		this.pendingContextInspections.set(sessionId, task);
+		const tracked = this.trackSessionFlight(sessionId, task);
+		const cleanup = () => {
+			if (this.pendingContextInspections.get(sessionId) === task) {
+				this.pendingContextInspections.delete(sessionId);
+			}
+		};
+		tracked.then(cleanup, cleanup);
+		return tracked;
 	}
 
 	/**
@@ -525,11 +671,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				worker.activeTurn = null;
 				this.activeTurnToWorker.delete(msg.turnId);
 				if (msg.contextUsage) {
-					this.sessionContextUsage.set(msg.sessionId, msg.contextUsage);
-					if (this.sessionContextUsage.size > 500) {
-						const oldestKey = this.sessionContextUsage.keys().next().value;
-						if (oldestKey) this.sessionContextUsage.delete(oldestKey);
-					}
+					this.cacheSessionContextUsage(msg.sessionId, msg.contextUsage, handle.modelKey, true);
 				}
 				if (!handle.abortController.signal.aborted) {
 					handle.abortController.abort("turn_finished");
@@ -865,10 +1007,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 								? await this.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
 								: null;
 							const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? this.resolveCwd?.(sessionPath) ?? undefined;
-							const currentConfig = this.getConfig();
-							const targetModel = this.resolveTargetModel
-								? (this.resolveTargetModel(sessionId, currentConfig) ?? undefined)
-								: defaultTargetModelFromConfig(currentConfig);
+							const targetModel = this.resolveTargetModelForSession(sessionId);
+							const modelKey = this.modelKeyFromTarget(targetModel);
 							const result = await new Promise<{
 								status: "completed" | "aborted" | "error";
 								fullText: string;
@@ -879,6 +1019,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 									turnId,
 									sessionId,
 									sessionPath,
+									modelKey,
 									onEvent,
 									abortController: new AbortController(),
 									resolve,
@@ -1110,12 +1251,25 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return this.trackSessionFlight(sessionId, task);
 	}
 
-	branchSessionBeforeUserMessage(
+	async branchSessionBeforeUserMessage(
 		sessionPath: string,
 		entryId: string,
 		opts?: { signal?: AbortSignal },
 	): Promise<{ replacedEntryId: string; branchMarkerId: string }> {
-		return this.runSessionOp(sessionPath, "branch", { entryId }, opts);
+		const result = await this.runSessionOp<{ replacedEntryId: string; branchMarkerId: string }>(
+			sessionPath,
+			"branch",
+			{ entryId },
+			opts,
+		);
+		const sessionId = sessionIdFromPath(sessionPath);
+		this.sessionContextUsage.delete(sessionId);
+		try {
+			this.onContextUsageInvalidated?.(sessionId);
+		} catch (err) {
+			logger.warn({ err, sessionId }, "onContextUsageInvalidated callback failed (non-fatal)");
+		}
+		return result;
 	}
 
 	async appendAssistantNotificationInSession(sessionPath: string, text: string, model = "scheduler"): Promise<void> {

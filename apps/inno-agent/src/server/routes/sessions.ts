@@ -22,6 +22,7 @@ import {
 	instantiatePreset,
 } from "../../presets/preset-store.js";
 import type { RuntimePaths } from "../../runtime.js";
+import type { SessionContextUsage } from "../../shared/context-usage.js";
 import {
 	buildPathRewrites,
 	deriveCaseId,
@@ -95,6 +96,9 @@ export interface SessionsRouteContext {
 	setSessionArchivedAsync?: (id: string, archived: boolean) => Promise<void>;
 	deleteSessionArchiveAsync?: (id: string) => Promise<void>;
 	deleteSessionOperations?: (id: string) => void;
+	readSessionContextUsage?: (id: string, expectedModelKey?: string) => SessionContextUsage | null;
+	deleteSessionContextUsage?: (id: string) => void;
+	getCurrentModelKey?: () => string | undefined;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	generateSessionTopic: (summary: SessionSummary, messages: SessionMessageSummary[]) => Promise<string>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
@@ -383,6 +387,9 @@ export async function handleSessionsRoutes(
 		setSessionArchivedAsync: setSessionArchivedOverride,
 		deleteSessionArchiveAsync: deleteSessionArchiveOverride,
 		deleteSessionOperations,
+		readSessionContextUsage,
+		deleteSessionContextUsage,
+		getCurrentModelKey,
 		recordCurrentSessionChannel,
 		generateSessionTopic,
 		sessionFileFromId,
@@ -417,7 +424,42 @@ export async function handleSessionsRoutes(
 		}
 		const executor = getAgentExecutor();
 		if (executor.mode === "worker-pool") {
-			json(res, 200, executor.getSessionContextUsage?.(id) ?? unavailableContextUsage(id, "inactive"));
+			// 1. Hot path: in-memory worker-pool cache (already model-key checked).
+			const cached = executor.getSessionContextUsage?.(id);
+			if (cached) {
+				json(res, 200, cached);
+				return true;
+			}
+			// 2. Durable snapshot in state.db: survives restarts without waking a worker.
+			const currentModelKey = getCurrentModelKey?.();
+			const persisted = readSessionContextUsage?.(id, currentModelKey);
+			if (persisted) {
+				executor.seedSessionContextUsage?.(id, persisted, currentModelKey);
+				json(res, 200, persisted);
+				return true;
+			}
+			// 3. On-demand fallback for legacy sessions, post-model-switch, or post-branch:
+			//    uses only an immediately available worker and persists the computed snapshot.
+			if (executor.inspectSessionContextUsage) {
+				const controller = new AbortController();
+				const onResClose = () => {
+					if (!res.writableEnded) controller.abort();
+				};
+				if (typeof res.once === "function") res.once("close", onResClose);
+				try {
+					const inspected = await executor.inspectSessionContextUsage(id, sessionPath, {
+						signal: controller.signal,
+					});
+					if (res.writableEnded || controller.signal.aborted) return true;
+					if (inspected) {
+						json(res, 200, inspected);
+						return true;
+					}
+				} finally {
+					if (typeof res.off === "function") res.off("close", onResClose);
+				}
+			}
+			json(res, 200, unavailableContextUsage(id, "inactive"));
 			return true;
 		}
 		if (getCurrentSessionId() !== id) {
@@ -926,6 +968,8 @@ export async function handleSessionsRoutes(
 			clearSessionAgentCommands(dataDir, sessionId);
 			clearWorkspaceActivity(dataDir, sessionId);
 			deleteSessionOperations?.(sessionId);
+			executor.clearSessionContextUsage?.(sessionId);
+			deleteSessionContextUsage?.(sessionId);
 			workspaceRegistry.unbindSession(sessionId);
 			if (shouldDropTempWorkspace) {
 				workspaceRegistry.deleteWorkspace(boundWorkspaceId, { removeFiles: true });

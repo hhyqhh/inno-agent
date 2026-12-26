@@ -30,9 +30,9 @@ const NAVIGATION_KEYS = new Set(["Home", "End", "ArrowLeft", "ArrowRight", "Arro
 const THUMB_TRAVEL_SPAN = 22;
 const THUMB_HALF_SPAN = THUMB_TRAVEL_SPAN / 2;
 
-// Exact timing sync with CSS `inno-ui-slider-arrow-flight` (3.0s cycle):
-// release at 10% (0.300s) -> cap impact at 24% (0.720s) => flight = 0.420s.
-// Pillar sparkle & cap core peak at 2.6% (0.078s) => hitDelay = 0.222s + progress * 0.420s.
+// Exact timing sync with CSS `inno-ui-slider-arrow-flight` (1.8s cycle):
+// release at 16.67% (0.300s) -> cap impact at 40% (0.720s) => flight = 0.420s.
+// Pillar sparkle & cap core peak at 4.33% (0.078s) => hitDelay = 0.222s + progress * 0.420s.
 const ARROW_RELEASE_OFFSET_SEC = 0.222;
 const ARROW_FLIGHT_SEC = 0.42;
 

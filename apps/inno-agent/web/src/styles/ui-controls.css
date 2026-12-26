@@ -894,7 +894,9 @@
    minimal piercing light arrow ignites each pillar's concave 4-point star and
    charges the cap's vertical core (strictly transform + opacity, 0 paint). */
 .inno-ui-slider {
-	--inno-slider-cycle: 3.0s;
+	/* 1.8s total cycle keeps the 0.30s draw + 0.42s flight + ~0.64s cap-settle cadence
+	   while trimming the trailing idle gap from ~1.64s to ~0.44s. */
+	--inno-slider-cycle: 1.8s;
 	--inno-slider-detent-ease: cubic-bezier(0.18, 1.2, 0.32, 1);
 	position: relative;
 	width: 100%;
@@ -1051,13 +1053,13 @@
 }
 
 @keyframes inno-ui-slider-string-taut {
-	0%, 40%, 100% {
+	0%, 66.67%, 100% {
 		opacity: 0.42;
 	}
-	9.5% {
+	15.83% {
 		opacity: 0.92;
 	}
-	25% {
+	41.67% {
 		opacity: 1;
 	}
 }
@@ -1077,10 +1079,10 @@
 }
 
 @keyframes inno-ui-slider-arrow-flight {
-	0%, 10% {
+	0%, 16.67% {
 		transform: translate3d(0%, 0, 0);
 	}
-	24%, 100% {
+	40%, 100% {
 		transform: translate3d(100%, 0, 0);
 	}
 }
@@ -1103,27 +1105,27 @@
 		opacity: 0;
 		transform: translate3d(-1px, 0, 0) scaleX(0.35);
 	}
-	4% {
+	6.67% {
 		opacity: 0.85;
 		transform: translate3d(0px, 0, 0) scaleX(0.6);
 	}
-	9% {
+	15% {
 		opacity: 1;
 		transform: translate3d(-4px, 0, 0) scaleX(0.76);
 	}
-	10.5% {
+	17.5% {
 		opacity: 1;
 		transform: translate3d(0px, 0, 0) scaleX(1.18);
 	}
-	23.5% {
+	39.17% {
 		opacity: 1;
 		transform: translate3d(0px, 0, 0) scaleX(1.14);
 	}
-	25% {
+	41.67% {
 		opacity: 0.9;
 		transform: translate3d(2px, 0, 0) scaleX(0.45);
 	}
-	28.5%, 100% {
+	47.5%, 100% {
 		opacity: 0;
 		transform: translate3d(3px, 0, 0) scaleX(0.06);
 	}
@@ -1201,19 +1203,19 @@
 }
 
 @keyframes inno-ui-slider-pierce-star {
-	0%, 0.4% {
+	0%, 0.67% {
 		opacity: 0;
 		transform: scale(0.14) rotate(-20deg);
 	}
-	2.6% {
+	4.33% {
 		opacity: 1;
 		transform: scale(1.12) rotate(0deg);
 	}
-	9% {
+	15% {
 		opacity: 0.85;
 		transform: scale(0.88) rotate(8deg);
 	}
-	17%, 100% {
+	28.33%, 100% {
 		opacity: 0;
 		transform: scale(0.14) rotate(20deg);
 	}
@@ -1318,15 +1320,15 @@
 }
 
 @keyframes inno-ui-slider-seat-charge {
-	0%, 0.5% {
+	0%, 0.83% {
 		opacity: 0;
 		transform: scaleY(0.35);
 	}
-	3% {
+	5% {
 		opacity: 1;
 		transform: scaleY(1.08);
 	}
-	19%, 100% {
+	31.67%, 100% {
 		opacity: 0;
 		transform: scaleY(0.5);
 	}
@@ -1379,27 +1381,27 @@
 }
 
 @keyframes inno-ui-slider-core-charge {
-	0%, 24%, 100% {
+	0%, 40%, 100% {
 		transform: scaleY(0.92);
 	}
-	2.8% {
+	4.67% {
 		transform: scaleY(1.22);
 	}
-	14% {
+	23.33% {
 		transform: scaleY(1);
 	}
 }
 
 @keyframes inno-ui-slider-core-incandesce {
-	0%, 0.4% {
+	0%, 0.67% {
 		opacity: 0;
 		transform: scaleY(0.2);
 	}
-	2.8% {
+	4.67% {
 		opacity: 0.96;
 		transform: scaleY(1.05);
 	}
-	16%, 100% {
+	26.67%, 100% {
 		opacity: 0;
 		transform: scaleY(0.35);
 	}

@@ -201,33 +201,68 @@ export function LearnerBodySkeleton() {
 	);
 }
 
-export function CheckInCardBodySkeleton() {
+const HEATMAP_SKELETON_COLS = Array.from({ length: 52 }, (_, i) => i);
+const HEATMAP_SKELETON_ROWS = Array.from({ length: 7 }, (_, i) => i);
+
+export function CheckInCardBodySkeleton({ shimmer = true }: { shimmer?: boolean } = {}) {
 	return (
-		<div className="space-y-4" role="status" aria-busy="true">
-			{/* Heatmap area */}
-			<div className="space-y-2">
-				<Skeleton className="h-24 w-full rounded-lg" />
-				<div className="flex items-center justify-between gap-2">
-					<Skeleton className="h-3 w-28" />
-					<Skeleton className="h-3 w-24" />
+		<div role="status" aria-busy="true">
+			{/* Heatmap area matching CheckInHeatmap's 52x7 grid geometry and calm muted fill */}
+			<div className="overflow-x-auto pb-1">
+				<div className="flex min-w-[700px] w-full flex-col gap-2">
+					<div
+						className="grid w-full gap-[3px]"
+						style={{ gridTemplateColumns: "repeat(52, minmax(11px, 1fr))" }}
+					>
+						{HEATMAP_SKELETON_COLS.map((col) => (
+							<div key={col} className="flex flex-col gap-[3px]">
+								{HEATMAP_SKELETON_ROWS.map((row) => (
+									<span
+										key={row}
+										aria-hidden="true"
+										className="aspect-square w-full rounded-[3px] bg-[var(--inno-surface-muted)]"
+									/>
+								))}
+							</div>
+						))}
+					</div>
+					<div className="flex h-4 items-center justify-between gap-4">
+						{shimmer ? (
+							<>
+								<Skeleton className="h-3 w-28" />
+								<Skeleton className="hidden h-3 w-20 sm:block" />
+							</>
+						) : null}
+					</div>
 				</div>
 			</div>
 
-			{/* Selected day detail list */}
-			<div className="space-y-2.5 border-t border-[var(--inno-border)] pt-3.5">
-				<div className="flex items-center justify-between gap-2">
-					<Skeleton className="h-3.5 w-32" />
-					<Skeleton className="h-3 w-16" />
+			{/* Selected day detail list matching CheckInDayDetail single-row layout */}
+			<div className="mt-4 border-t border-[var(--inno-border)] pt-4">
+				<div className="mb-2.5 flex items-center justify-between gap-3">
+					{shimmer ? (
+						<>
+							<Skeleton className="h-4 w-36" />
+							<Skeleton className="h-4 w-12 rounded-full" />
+						</>
+					) : (
+						<span aria-hidden="true" className="h-4 w-36" />
+					)}
 				</div>
-				{Array.from({ length: 2 }).map((_, index) => (
-					<div key={index} className="flex items-center justify-between gap-3 py-1">
-						<div className="flex min-w-0 flex-1 items-center gap-2">
-							<Skeleton className="h-2 w-2 shrink-0 rounded-full" />
-							<Skeleton className="h-3.5 w-44" />
-						</div>
-						<Skeleton className="h-6 w-14 shrink-0 rounded-full" />
-					</div>
-				))}
+				<div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--inno-surface-muted)] px-2.5 py-2">
+					{shimmer ? (
+						<>
+							<div className="flex min-w-0 flex-1 items-center gap-2.5">
+								<Skeleton className="h-3.5 w-3.5 shrink-0 rounded-full" />
+								<Skeleton className="h-3 w-10 shrink-0" />
+								<Skeleton className="h-3.5 w-28" />
+							</div>
+							<Skeleton className="h-5 w-14 shrink-0 rounded-full" />
+						</>
+					) : (
+						<span aria-hidden="true" className="h-5 w-full" />
+					)}
+				</div>
 			</div>
 		</div>
 	);

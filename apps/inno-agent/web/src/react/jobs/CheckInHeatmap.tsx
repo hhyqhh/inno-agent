@@ -257,6 +257,7 @@ export function CheckInHeatmap({
 	}
 
 	let lastMonth = -1;
+	let lastLabelIdx = -3;
 	const yearGridStyle = { gridTemplateColumns: "repeat(52, minmax(11px, 1fr))" } as const;
 	return (
 		<div className="overflow-x-auto pb-1">
@@ -299,8 +300,15 @@ export function CheckInHeatmap({
 					<div className="grid flex-1 gap-[3px] text-xs text-[var(--inno-text-subtle)] select-none" style={yearGridStyle}>
 						{yearWeeks.map((col, wIdx) => {
 							const m = col[0].date.getMonth();
-							const show = m !== lastMonth && wIdx < 50;
-							if (show) lastMonth = m;
+							const isMonthStart = m !== lastMonth;
+							if (isMonthStart) lastMonth = m;
+							// Skip a leading partial month label when the next month begins within
+							// 3 columns so wide labels like "12月" cannot overlap the adjacent "1月".
+							const crowdedLeadingMonth = wIdx === 0 && (
+								yearWeeks[1]?.[0].date.getMonth() !== m || yearWeeks[2]?.[0].date.getMonth() !== m
+							);
+							const show = isMonthStart && !crowdedLeadingMonth && wIdx < 50 && wIdx - lastLabelIdx >= 3;
+							if (show) lastLabelIdx = wIdx;
 							return (
 								<div key={wIdx} className="overflow-visible whitespace-nowrap">
 									{show ? `${m + 1}月` : ""}

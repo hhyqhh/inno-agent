@@ -61,4 +61,11 @@ describe("Skeleton & PageSkeletons", () => {
 			unmount();
 		}
 	});
+
+	it("renders CheckInCardBodySkeleton without shimmer bars when shimmer is false", () => {
+		const { container } = render(<CheckInCardBodySkeleton shimmer={false} />);
+		expect(container.querySelector("[role='status'][aria-busy='true']")).toBeTruthy();
+		expect(container.querySelectorAll(".inno-skeleton[data-skeleton='true']")).toHaveLength(0);
+		expect(container.querySelectorAll(".aspect-square")).toHaveLength(52 * 7);
+	});
 });

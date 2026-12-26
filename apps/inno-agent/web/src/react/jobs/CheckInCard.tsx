@@ -24,6 +24,19 @@ const MODE_OPTIONS: Array<{ value: CheckInFilterMode; labelKey: string; defaultL
 	{ value: "checkin", labelKey: "jobs.checkIn.modeCheckIn", defaultLabel: "仅打卡" },
 ];
 
+const SKELETON_DELAY_MS = 150;
+
+// Module-level SWR cache so revisiting the Jobs page renders the last known
+// heatmap and streak counts immediately instead of flashing a skeleton / 0 days.
+let cachedStatus: CheckInStatus | null = null;
+let cachedHistory: CheckInHistoryDay[] = [];
+
+/** Test helper to clear the module-level check-in card cache. */
+export function resetCheckInCardCache(): void {
+	cachedStatus = null;
+	cachedHistory = [];
+}
+
 function localTodayKey(): string {
 	const now = new Date();
 	const y = now.getFullYear();
@@ -34,17 +47,18 @@ function localTodayKey(): string {
 
 export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps) {
 	const { t } = useTranslation();
-	const [status, setStatus] = useState<CheckInStatus | null>(null);
-	const [history, setHistory] = useState<CheckInHistoryDay[]>([]);
-	const [isLoading, setIsLoading] = useState(true);
+	const [status, setStatus] = useState<CheckInStatus | null>(() => cachedStatus);
+	const [history, setHistory] = useState<CheckInHistoryDay[]>(() => cachedHistory);
+	const [isLoading, setIsLoading] = useState(() => cachedStatus === null);
+	const [showSkeleton, setShowSkeleton] = useState(false);
 	const [range, setRange] = useState<CheckInRange>("1y");
 	const [mode, setMode] = useState<CheckInFilterMode>("all");
-	const [selectedDate, setSelectedDate] = useState<string>(localTodayKey);
+	const [selectedDate, setSelectedDate] = useState<string>(() => cachedStatus?.today ?? localTodayKey());
 	const [runningOccurrenceId, setRunningOccurrenceId] = useState<string | null>(null);
 	const [skippingOccurrenceId, setSkippingOccurrenceId] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const lastDayStatus = useRef<CheckInStatus["dayStatus"] | null>(null);
-	const lastTodayRef = useRef<string>(localTodayKey());
+	const lastDayStatus = useRef<CheckInStatus["dayStatus"] | null>(cachedStatus?.dayStatus ?? null);
+	const lastTodayRef = useRef<string>(cachedStatus?.today ?? localTodayKey());
 
 	const applyStatus = useCallback((next: CheckInStatus): void => {
 		if (lastDayStatus.current !== null && lastDayStatus.current !== "completed" && next.dayStatus === "completed") {
@@ -55,6 +69,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 				duration: 3800,
 			});
 		}
+		cachedStatus = next;
 		lastDayStatus.current = next.dayStatus;
 		const prevToday = lastTodayRef.current;
 		lastTodayRef.current = next.today;
@@ -67,9 +82,10 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 		try {
 			const [nextStatus, nextHistory] = await Promise.all([
 				getCheckInStatus(),
-				getCheckInHistory().catch(() => [] as CheckInHistoryDay[]),
+				getCheckInHistory().catch(() => cachedHistory),
 			]);
 			applyStatus(nextStatus);
+			cachedHistory = nextHistory;
 			setHistory(nextHistory);
 			setError(null);
 		} catch (err) {
@@ -78,6 +94,19 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			setIsLoading(false);
 		}
 	}, [applyStatus]);
+
+	useEffect(() => {
+		if (cachedStatus) onStatusChange?.(cachedStatus);
+	}, [onStatusChange]);
+
+	useEffect(() => {
+		if (!isLoading || status !== null) {
+			setShowSkeleton(false);
+			return;
+		}
+		const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
+		return () => clearTimeout(timer);
+	}, [isLoading, status]);
 
 	useEffect(() => {
 		void refresh();
@@ -188,13 +217,13 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 
 				<div className="flex flex-wrap items-center gap-3 text-xs text-[var(--inno-text-subtle)]">
 					<span>
-						{t("jobs.checkIn.currentStreakPrefix", "当前连续")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
+						{t("jobs.checkIn.currentStreakPrefix", "当前连续")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? "—"}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span>
-						{t("jobs.checkIn.totalCountPrefix", "累计")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
+						{t("jobs.checkIn.totalCountPrefix", "累计")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? "—"}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span>
-						{t("jobs.checkIn.longestStreakPrefix", "最长")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit", "天")}
+						{t("jobs.checkIn.longestStreakPrefix", "最长")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? "—"}</strong> {t("jobs.checkIn.daysUnit", "天")}
 					</span>
 					<span className="h-3 w-px bg-[var(--inno-border)]" />
 
@@ -219,7 +248,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			</div>
 
 			{isLoading && !status ? (
-				<CheckInCardBodySkeleton />
+				<CheckInCardBodySkeleton shimmer={showSkeleton} />
 			) : (
 				<>
 					<CheckInHeatmap

@@ -83,16 +83,26 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		// Show the job prompt as the user turn immediately, like a normal chat.
 		chatStore.appendJobUserMessage(targetSessionId, job.prompt);
 		if (!chatStore.jobStreaming) throw new Error(t("jobs.errors.sessionUnavailable"));
-		// The server re-tags the session as scheduler-born right before the
-		// stream starts; the sidebar snapshot still says "Web" from creation,
-		// so refresh once the first event proves the tag has been written.
+		const sessionId = targetSessionId;
+		// Surface the new conversation in the sidebar right away (matching normal
+		// composer sends) instead of leaving it hidden while waiting on a question.
+		sessionsStore.showPendingSession(sessionId, job.prompt);
+		// The server sends { type: "job_state", status: "queued" } before executeJob()
+		// persists the first message. Wait for the first non-state event before
+		// refreshing, and keep the optimistic row visible if the disk file is still empty.
 		let sessionTagRefreshed = false;
 		const signal = chatStore.jobStreamSignal;
-		const result = await jobsStore.runStreaming(job.id, targetSessionId, (event) => {
+		const result = await jobsStore.runStreaming(job.id, sessionId, (event) => {
 			chatStore.applyJobStreamEvent(event);
-			if (!sessionTagRefreshed) {
+			if (!sessionTagRefreshed && event.type !== "job_state") {
 				sessionTagRefreshed = true;
-				void sessionsStore.refresh();
+				void sessionsStore.refresh().then(() => {
+					const entry = sessionsStore.sessions.find((session) => session.id === sessionId);
+					const fallbackName = sessionId.replace(/\.jsonl$/, "");
+					if (!entry || (!entry.hasTopic && entry.messageCount === 0 && (entry.name.trim() === entry.id || entry.name.trim() === fallbackName))) {
+						sessionsStore.showPendingSession(sessionId, job.prompt);
+					}
+				});
 			}
 		}, signal ?? undefined, occurrenceId).catch((err: unknown) => {
 			if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
@@ -104,7 +114,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			// Keep the process timeline (tool rows + partial answer) as the
 			// visible record instead of collapsing it into plain text.
 			chatStore.settleJobStreamStopped(job.id, t("jobs.chat.stopped"));
-			void sessionsStore.refresh();
+			void sessionsStore.refreshUntilTopic(sessionId);
 			return;
 		}
 		const content = result.success
@@ -117,7 +127,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 				error: result.error?.trim() || t("jobs.chat.unknownError"),
 			});
 		chatStore.settleJobStream(job.id, content);
-		void sessionsStore.refresh();
+		void sessionsStore.refreshUntilTopic(sessionId);
 	} catch (err) {
 		const raw = err instanceof Error ? err.message : String(err);
 		// Lost the race or workspace deleted server-side: roll back the optimistic

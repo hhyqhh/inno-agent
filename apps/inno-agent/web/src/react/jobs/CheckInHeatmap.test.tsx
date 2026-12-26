@@ -38,4 +38,19 @@ describe("CheckInHeatmap weekday labels", () => {
 		fireEvent.click(screen.getByRole("button", { name: /周三/ }));
 		expect(onSelectDate).toHaveBeenCalledWith("2026-09-09");
 	});
+
+	it("skips a leading partial December label when January begins in the next column", () => {
+		render(
+			<CheckInHeatmap
+				today="2026-12-24"
+				range="1y"
+				mode="all"
+				selectedDate="2026-12-24"
+				historyByDate={new Map()}
+				onSelectDate={vi.fn()}
+			/>,
+		);
+		expect(screen.getAllByText("12月")).toHaveLength(1);
+		expect(screen.getAllByText("1月")).toHaveLength(1);
+	});
 });

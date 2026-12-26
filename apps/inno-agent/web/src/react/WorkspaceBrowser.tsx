@@ -4,10 +4,12 @@ import { Tree, type TreeApi, type CreateHandler, type RenameHandler, type Delete
 import { AlertTriangle, RefreshCw, FolderOpen, Folder, Save, PanelLeftClose, Sparkles, ListChecks, Trash2, Search, X } from "lucide-react";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { appStore } from "../stores/app-store.js";
-import { getSessionWorkspace } from "../api/workspaces.js";
+import { getSessionWorkspace, type WorkspaceMeta } from "../api/workspaces.js";
+
+const EMPTY_WORKSPACES: WorkspaceMeta[] = [];
 import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, toArboristNodes } from "../types/workspace.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
@@ -101,9 +103,8 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
 			activePreviewPath: workspaceStore.activePreviewPath,
 		}));
-	const wsState = useStoreSnapshot(workspacesStore, () => ({
-		list: workspacesStore.workspaces,
-	}), !isPreview);
+	const wsList = useWorkspacesStore((s) => (isPreview ? EMPTY_WORKSPACES : s.workspaces));
+	const wsState = { list: wsList };
 	const sessState = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
 	}), !isPreview);
@@ -263,7 +264,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		// Both sidebar and workspace browsers share this store and its current load.
 		if (!workspaceStore.tree && !workspaceStore.isLoadingTree) void workspaceStore.loadTree();
 		if (wsState.list.length === 0) {
-			void workspacesStore.load();
+			void useWorkspacesStore.getState().load();
 		}
 	}, [isPreview]);
 

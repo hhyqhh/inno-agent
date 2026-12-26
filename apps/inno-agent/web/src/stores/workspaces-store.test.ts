@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { listWorkspaces, updateWorkspace } from "../api/workspaces.js";
-import { workspacesStore } from "./workspaces-store.js";
+import { useWorkspacesStore } from "./workspaces-store.js";
 
 vi.mock("../api/workspaces.js", () => ({
 	listWorkspaces: vi.fn(),
@@ -8,6 +8,7 @@ vi.mock("../api/workspaces.js", () => ({
 }));
 
 it("keeps list metadata when saving a workspace configuration", async () => {
+	useWorkspacesStore.setState(useWorkspacesStore.getInitialState(), true);
 	const workspace = {
 		id: "lesson-plan",
 		name: "Lesson plan",
@@ -22,9 +23,9 @@ it("keeps list metadata when saving a workspace configuration", async () => {
 	vi.mocked(listWorkspaces).mockResolvedValue([{ ...workspace, ...listMetadata, skillNames: ["lesson"] }]);
 	vi.mocked(updateWorkspace).mockResolvedValue(saved);
 
-	await workspacesStore.load();
-	await workspacesStore.update(workspace.id, changes);
+	await useWorkspacesStore.getState().load();
+	await useWorkspacesStore.getState().update(workspace.id, changes);
 
 	expect(updateWorkspace).toHaveBeenCalledWith(workspace.id, changes);
-	expect(workspacesStore.getById(workspace.id)).toEqual({ ...saved, ...listMetadata });
+	expect(useWorkspacesStore.getState().getById(workspace.id)).toEqual({ ...saved, ...listMetadata });
 });

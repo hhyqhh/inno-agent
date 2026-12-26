@@ -1,7 +1,7 @@
 import { EventEmitter } from "@inno-web/stores/event-emitter.js";
 import { appStore } from "@inno-web/stores/app-store.js";
 import { chatStore } from "@inno-web/stores/chat-store.js";
-import { learnerStore } from "@inno-web/stores/learner-store.js";
+import { useLearnerStore } from "@inno-web/stores/learner-store.js";
 import { sessionsStore } from "@inno-web/stores/sessions-store.js";
 import type { CaseDoc } from "../cases.js";
 import { fetchCase } from "../cases.js";
@@ -163,7 +163,7 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		if (profileVisible !== this.lastProfileVisible) {
 			this.lastProfileVisible = profileVisible;
 			if (profileVisible) {
-				void learnerStore.load();
+				void useLearnerStore.getState().load();
 				this.autoOpenPanel("profile");
 			}
 		}

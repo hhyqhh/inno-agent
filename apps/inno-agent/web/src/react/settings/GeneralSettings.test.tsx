@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { GeneralSettings } from "./GeneralSettings.js";
-import { themeStore } from "../../stores/theme-store.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { SIDEBAR_ROW_MODE_STORAGE_KEY, writeSidebarRowMode } from "../sidebar/sidebar-prefs.js";
 
@@ -12,7 +12,8 @@ vi.mock("../../api/settings.js", () => ({ saveThemeSettings: vi.fn(async () => (
 
 afterEach(() => {
 	cleanup();
-	themeStore.apply("light");
+	useThemeStore.setState(useThemeStore.getInitialState(), true);
+	useThemeStore.getState().apply("light");
 	settingsStore.settings = null;
 	settingsStore.error = null;
 	window.localStorage.removeItem(SIDEBAR_ROW_MODE_STORAGE_KEY);
@@ -21,10 +22,11 @@ afterEach(() => {
 
 describe("GeneralSettings", () => {
 	it.each(["light", "dark"] as const)("keeps the resolved %s appearance when turning following off, then allows manual selection", (theme) => {
-		themeStore.apply(theme);
-		const save = vi.spyOn(themeStore, "save").mockImplementation(async (preference) => {
-			themeStore.apply(preference);
+		useThemeStore.getState().apply(theme);
+		const save = vi.fn(async (preference: "light" | "dark" | "system") => {
+			useThemeStore.getState().apply(preference);
 		});
+		useThemeStore.setState({ save });
 		render(<GeneralSettings />);
 		const toggle = screen.getByRole("switch", { name: "settings.followSystem" });
 		fireEvent.click(toggle);
@@ -34,7 +36,7 @@ describe("GeneralSettings", () => {
 		// A native system update resolves to either palette without changing
 		// the preference. Turning following off preserves that resolved value.
 		act(() => {
-			themeStore.current = theme;
+			useThemeStore.setState({ current: theme });
 		});
 		fireEvent.click(toggle);
 		expect(save).toHaveBeenLastCalledWith(theme);

@@ -6,11 +6,11 @@ import { useTranslation } from "react-i18next";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { appStore, pageFromSearch, type AppPage, type WorkspaceMode } from "../stores/app-store.js";
 import { settingsStore } from "../stores/settings-store.js";
-import { themeStore } from "../stores/theme-store.js";
+import { useThemeStore } from "../stores/theme-store.js";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
 import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
 import { sessionsStore } from "../stores/sessions-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
@@ -59,7 +59,7 @@ let initializationPromise: Promise<void> | null = null;
 function initializeApp(): Promise<void> {
 	if (initializationPromise) return initializationPromise;
 	initializationPromise = (async () => {
-		await Promise.all([sessionsStore.load(), workspacesStore.load()]);
+		await Promise.all([sessionsStore.load(), useWorkspacesStore.getState().load()]);
 		const requestedSession = new URL(window.location.href).searchParams.get("session");
 		if (requestedSession) await sessionsStore.openSession(requestedSession, { historyMode: "none" });
 	})();
@@ -235,8 +235,8 @@ function MainApp() {
 		// theme consistent across devices.
 		const unsubscribe = settingsStore.on("change", () => {
 			const remote = settingsStore.settings?.ui?.theme;
-			if (remote && remote !== themeStore.preference) {
-				themeStore.apply(remote);
+			if (remote && remote !== useThemeStore.getState().preference) {
+				useThemeStore.getState().apply(remote);
 			}
 		});
 		return unsubscribe;
@@ -526,7 +526,7 @@ function MainApp() {
 		sessionsStore.setSearchQuery("");
 		const desktop = getDesktopBridge();
 		if (desktop) {
-			void desktop.openSearchWindow(themeStore.current);
+			void desktop.openSearchWindow(useThemeStore.getState().current);
 			return;
 		}
 		setSearchOpen(true);

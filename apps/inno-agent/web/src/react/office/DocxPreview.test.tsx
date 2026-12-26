@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -84,12 +84,13 @@ const pdfResponse = () => ({ ok: true, json: async () => ({ url: previewUrl, siz
 const rawDocxResponse = () => ({ ok: true, arrayBuffer: async () => new Uint8Array([80, 75, 3, 4]).buffer });
 
 function setOfficePluginStatus(status: "available" | "missing") {
-	pluginsStore.hasLoaded = true;
-	pluginsStore.isLoading = false;
-	pluginsStore.officeInstallProgress = null;
-	pluginsStore.pendingFocusPluginId = null;
-	pluginsStore.pendingAutoInstallOffice = false;
-	pluginsStore.plugins = [
+	usePluginsStore.setState({
+		hasLoaded: true,
+		isLoading: false,
+		officeInstallProgress: null,
+		pendingFocusPluginId: null,
+		pendingAutoInstallOffice: false,
+		plugins: [
 		{
 			id: "office-engine",
 			category: "office",
@@ -106,7 +107,8 @@ function setOfficePluginStatus(status: "available" | "missing") {
 				},
 			},
 		} as unknown as PluginDescriptor,
-	];
+	],
+	});
 }
 
 beforeEach(() => {
@@ -169,8 +171,8 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordSwitchToPdf" }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
 		expect(appStore.page).toBe("plugins");
-		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
-		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
+		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
+		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 	});
 
 	it("shows retry and PDF fallback when .docx Canvas rendering fails", async () => {
@@ -196,8 +198,8 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		expect((await screen.findByRole("alert")).textContent).toContain("preview.wordEngineMissing");
 		fireEvent.click(screen.getByRole("button", { name: /preview.wordInstallEngine/ }));
 		expect(appStore.page).toBe("plugins");
-		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
-		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
+		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
+		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: /preview.wordRetry/ }));
 		await screen.findByTitle(legacyDocFile.name);
 	});

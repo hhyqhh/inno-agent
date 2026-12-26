@@ -23,7 +23,8 @@ import {
 	Trash2,
 	X,
 } from "lucide-react";
-import { skillsStore } from "../../stores/skills-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSkillsStore } from "../../stores/skills-store.js";
 import { skillRawUrl } from "../../api/skills.js";
 import type { SkillDisplayCopy, SkillInfo } from "../../types/skills.js";
 import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceTreeNode } from "../../types/workspace.js";
@@ -35,7 +36,6 @@ import {
 	formatSkillWorkspaceUsageLabel,
 	type SkillWorkspaceUsage,
 } from "../../utils/workspace-skills.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	DropdownMenu,
 	DropdownMenuActionItem,
@@ -245,7 +245,7 @@ function SkillFileBody({
 		return {
 			resolve: (href) => resolveSkillRelativePath(file.path, href, skillTree),
 			onOpen: (resolvedPath) => {
-				void skillsStore.selectFile(resolvedPath);
+				void useSkillsStore.getState().selectFile(resolvedPath);
 			},
 		};
 	}, [file.kind, file.path, skillTree]);
@@ -301,7 +301,7 @@ function SkillFileBody({
 			<div className="sd-loading">
 				<div className="text-sm font-medium text-[var(--sd-ink)]">{file.name}</div>
 				<div>{t("preview.binaryFile", "二进制文件")} · {formatSize(file.size)}</div>
-				<button type="button" className="sd-sheet-btn sd-sheet-btn--outlined mt-1" onClick={() => void skillsStore.openAsText()}>
+				<button type="button" className="sd-sheet-btn sd-sheet-btn--outlined mt-1" onClick={() => void useSkillsStore.getState().openAsText()}>
 					<FileCode2 size={13} />
 					{t("preview.openAsText", "以文本打开")}
 				</button>
@@ -346,15 +346,17 @@ export function SkillDetailView({
 	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language, displayCopy) || t("skills.noDescription");
 	const category = skill.category ?? "";
 
-	const state = useStoreSnapshot(skillsStore, () => ({
-		skillTree: skillsStore.skillTree,
-		isLoadingTree: skillsStore.isLoadingTree,
-		file: skillsStore.currentFile,
-		isLoadingFile: skillsStore.isLoadingFile,
-		isEditing: skillsStore.isEditing,
-		editBuffer: skillsStore.editBuffer,
-		isSaving: skillsStore.isSaving,
-	}));
+	const state = useSkillsStore(
+		useShallow((s) => ({
+			skillTree: s.skillTree,
+			isLoadingTree: s.isLoadingTree,
+			file: s.currentFile,
+			isLoadingFile: s.isLoadingFile,
+			isEditing: s.isEditing,
+			editBuffer: s.editBuffer,
+			isSaving: s.isSaving,
+		})),
+	);
 
 	const [navOverride, setNavOverride] = useState<boolean | null>(null);
 	const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set());
@@ -366,10 +368,10 @@ export function SkillDetailView({
 
 	useEffect(() => {
 		let cancelled = false;
-		void skillsStore.selectSkill(skill.name).then(async () => {
-			if (cancelled || skillsStore.selectedSkill !== skill.name) return;
-			const readme = findSkillReadme(skillsStore.skillTree ?? []);
-			if (readme) await skillsStore.selectFile(readme.path);
+		void useSkillsStore.getState().selectSkill(skill.name).then(async () => {
+			if (cancelled || useSkillsStore.getState().selectedSkill !== skill.name) return;
+			const readme = findSkillReadme(useSkillsStore.getState().skillTree ?? []);
+			if (readme) await useSkillsStore.getState().selectFile(readme.path);
 		});
 		return () => {
 			cancelled = true;
@@ -409,7 +411,7 @@ export function SkillDetailView({
 		const onKeyDown = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault();
-				if (!skillsStore.isSaving) void skillsStore.saveFile();
+				if (!useSkillsStore.getState().isSaving) void useSkillsStore.getState().saveFile();
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -474,7 +476,7 @@ export function SkillDetailView({
 							<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已停用")}</span>
 							<Switch
 								checked={skill.enabled}
-								onChange={(checked) => void skillsStore.setEnabled(skill.name, checked)}
+								onChange={(checked) => void useSkillsStore.getState().setEnabled(skill.name, checked)}
 								aria-label={t("skills.toggleEnable", "启用或停用技能")}
 							/>
 						</label>
@@ -510,7 +512,7 @@ export function SkillDetailView({
 								<DropdownMenuActionItem
 									icon={<RefreshCw size={14} />}
 									label={t("preview.refresh", "刷新")}
-									onSelect={() => void skillsStore.refreshTree()}
+									onSelect={() => void useSkillsStore.getState().refreshTree()}
 								/>
 								<DropdownMenuSeparator />
 								<DropdownMenuActionItem
@@ -609,7 +611,7 @@ export function SkillDetailView({
 											activePath={state.file?.path ?? null}
 											openDirs={openDirs}
 											onToggleDir={toggleDir}
-											onSelectFile={(path) => void skillsStore.selectFile(path)}
+											onSelectFile={(path) => void useSkillsStore.getState().selectFile(path)}
 										/>
 									)}
 								</div>
@@ -660,7 +662,7 @@ export function SkillDetailView({
 											type="button"
 											className="sd-sheet-btn"
 											disabled={state.isSaving}
-											onClick={() => skillsStore.cancelEditing()}
+											onClick={() => useSkillsStore.getState().cancelEditing()}
 										>
 											<X size={13} />
 											<span>{t("common.cancel", "取消")}</span>
@@ -669,7 +671,7 @@ export function SkillDetailView({
 											type="button"
 											className="sd-sheet-btn sd-sheet-btn--primary"
 											disabled={state.isSaving}
-											onClick={() => void skillsStore.saveFile()}
+											onClick={() => void useSkillsStore.getState().saveFile()}
 										>
 											<Save size={13} />
 											<span>{t("common.save", "保存")}</span>
@@ -687,7 +689,7 @@ export function SkillDetailView({
 											<button
 												type="button"
 												className="sd-sheet-btn sd-sheet-btn--outlined"
-												onClick={() => skillsStore.startEditing()}
+												onClick={() => useSkillsStore.getState().startEditing()}
 											>
 												<Pencil size={12} />
 												<span>{t("common.edit", "编辑")}</span>
@@ -701,12 +703,12 @@ export function SkillDetailView({
 						{state.isEditing && state.file ? (
 							<div className="sd-viewport">
 								{state.file.kind === "markdown" ? (
-									<LazyMarkdownEditor value={state.editBuffer} onChange={(v) => skillsStore.updateEditBuffer(v)} />
+									<LazyMarkdownEditor value={state.editBuffer} onChange={(v) => useSkillsStore.getState().updateEditBuffer(v)} />
 								) : (
 									<LazyCodeEditor
 										value={state.editBuffer}
 										lang={langFromName(state.file.name)}
-										onChange={(v) => skillsStore.updateEditBuffer(v)}
+										onChange={(v) => useSkillsStore.getState().updateEditBuffer(v)}
 									/>
 								)}
 							</div>

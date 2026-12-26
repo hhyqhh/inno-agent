@@ -38,8 +38,8 @@ import { appStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
-import { skillsStore } from "../stores/skills-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useSkillsStore } from "../stores/skills-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
@@ -143,9 +143,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		}, 2_500);
 		return () => clearInterval(timer);
 	}, [chatLive.isSending, chatLive.chatQueue.length, chatLive.queueBlocker]);
-	const wsState = useStoreSnapshot(workspacesStore, () => ({
-		list: workspacesStore.workspaces,
-	}));
+	const wsList = useWorkspacesStore((s) => s.workspaces);
+	const wsState = { list: wsList };
 	const wsActive = useStoreSnapshot(workspaceStore, () => ({
 		activeWorkspaceId: workspaceStore.activeWorkspaceId,
 		activeSurface: workspaceStore.activeSurface,
@@ -427,8 +426,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		// Clicking the Skills nav icon always returns to the Skills Warehouse root
 		// rather than sticking on a previously opened file-tree source view.
 		if (destination === "skills") {
-			if (skillsStore.selectedSkill !== null) skillsStore.deselectSkill();
-			skillsStore.clearSkillPreview();
+			if (useSkillsStore.getState().selectedSkill !== null) useSkillsStore.getState().deselectSkill();
+			useSkillsStore.getState().clearSkillPreview();
 		}
 		appStore.setPage(destination);
 		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
@@ -475,7 +474,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const newChatIn = useCallback((workspaceId: string | null) => {
 		appStore.setPage("chat");
 		sessionsStore.beginNewSessionIn(workspaceId);
-		const previewWorkspaceId = workspaceId ?? workspacesStore.workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
+		const previewWorkspaceId = workspaceId ?? useWorkspacesStore.getState().workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
 		void workspaceStore.setActiveWorkspace(previewWorkspaceId);
 		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
 		onDismissOverlay?.();
@@ -551,10 +550,10 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		const name = editingWsName.trim();
 		setEditingWsId(null);
 		if (!name) return;
-		void workspacesStore.rename(id, name);
+		void useWorkspacesStore.getState().rename(id, name);
 	}, [editingWsName]);
 	const handleDeleteWorkspace = useCallback((group: WsGroup) => {
-		const wsMeta = workspacesStore.getById(group.id);
+		const wsMeta = useWorkspacesStore.getState().getById(group.id);
 		const baseDetail = group.sessions.length > 0
 			? t("sidebar.deleteWsWithSessions", { count: group.sessions.length })
 			: t("sidebar.deleteWsEmpty");
@@ -569,8 +568,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			});
 			if (!confirmed) return;
 			if (groupState.pinnedWorkspaceIds.includes(group.id)) groupState.togglePinnedWorkspace(group.id);
-			await workspacesStore.remove(group.id);
-			await Promise.all([workspacesStore.load(), sessionsStore.refresh()]);
+			await useWorkspacesStore.getState().remove(group.id);
+			await Promise.all([useWorkspacesStore.getState().load(), sessionsStore.refresh()]);
 		})();
 	}, [groupState.pinnedWorkspaceIds, groupState.togglePinnedWorkspace, t]);
 

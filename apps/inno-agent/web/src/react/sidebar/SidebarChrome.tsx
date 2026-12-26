@@ -16,7 +16,7 @@ import { checkAppVersion } from "../../api/settings.js";
 import { setLocale } from "../../i18n/index.js";
 import { appStore } from "../../stores/app-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
-import { themeStore } from "../../stores/theme-store.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import type { UiScale } from "../../types/settings.js";
 import packageJson from "../../../package.json";
 import { useStoreSnapshot } from "../hooks.js";
@@ -155,7 +155,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 		window.addEventListener("resize", updateViewport);
 		return () => window.removeEventListener("resize", updateViewport);
 	}, [open]);
-	const theme = useStoreSnapshot(themeStore, () => themeStore.preference);
+	const theme = useThemeStore((s) => s.preference);
 	const uiState = useStoreSnapshot(settingsStore, () => ({
 		uiScale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
 		isSavingUiScale: settingsStore.isSavingUiScale,
@@ -185,7 +185,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 			label: t("nav.theme"),
 			value: t(`settings.themeOptions.${theme}`),
 			radioValue: theme,
-			onValueChange: (value: string) => void themeStore.save(value as "light" | "dark" | "system"),
+			onValueChange: (value: string) => void useThemeStore.getState().save(value as "light" | "dark" | "system"),
 			options: (["light", "dark", "system"] as const).map((id) => ({
 				value: id,
 				label: t(`settings.themeOptions.${id}`),

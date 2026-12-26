@@ -17,8 +17,8 @@ vi.mock("../../api/workspaces.js", () => ({
 	generateWorkspaceDraft: mocks.generateWorkspaceDraft,
 	getWorkspaceLocation: mocks.getWorkspaceLocation,
 }));
-vi.mock("../../stores/skills-store.js", () => ({ skillsStore: { importFromLibrary: mocks.importFromLibrary } }));
-vi.mock("../../stores/workspaces-store.js", () => ({ workspacesStore: { create: mocks.createWorkspace, update: mocks.updateWorkspace } }));
+vi.mock("../../stores/skills-store.js", () => ({ useSkillsStore: { getState: () => ({ importFromLibrary: mocks.importFromLibrary }) } }));
+vi.mock("../../stores/workspaces-store.js", () => ({ useWorkspacesStore: { getState: () => ({ create: mocks.createWorkspace, update: mocks.updateWorkspace }) } }));
 
 const localSkill = { name: "local-lesson", description: "Lesson", enabled: true, loaded: true };
 const librarySkill = { name: "Exam2Knowledge", description: "Prepare exam lessons", installed: false };

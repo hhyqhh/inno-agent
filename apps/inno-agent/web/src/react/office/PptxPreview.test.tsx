@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -112,12 +112,13 @@ const pptxFile: WorkspaceFileDetail = {
 const pdfStreamUrl = "/api/workspace/word-preview?path=deck.pptx&v=v1";
 
 function setOfficePluginStatus(status: "available" | "missing") {
-	pluginsStore.hasLoaded = true;
-	pluginsStore.isLoading = false;
-	pluginsStore.officeInstallProgress = null;
-	pluginsStore.pendingFocusPluginId = null;
-	pluginsStore.pendingAutoInstallOffice = false;
-	pluginsStore.plugins = [
+	usePluginsStore.setState({
+		hasLoaded: true,
+		isLoading: false,
+		officeInstallProgress: null,
+		pendingFocusPluginId: null,
+		pendingAutoInstallOffice: false,
+		plugins: [
 		{
 			id: "office-engine",
 			category: "office",
@@ -134,7 +135,8 @@ function setOfficePluginStatus(status: "available" | "missing") {
 				},
 			},
 		} as unknown as PluginDescriptor,
-	];
+	],
+	});
 }
 
 beforeEach(() => {
@@ -214,8 +216,8 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
 		expect(appStore.page).toBe("plugins");
-		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
-		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
+		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
+		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 	});
 
 	it("falls back to legacy Python SVG endpoint on user action when Canvas rendering fails", async () => {

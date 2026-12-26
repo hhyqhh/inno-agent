@@ -4,7 +4,7 @@ import { btwStore } from "../stores/btw-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, isStartTab, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 
@@ -15,10 +15,12 @@ beforeEach(() => {
 	vi.spyOn(workspaceStore, "loadActivity").mockResolvedValue();
 	workspaceStore.activity = { files: [], trackingIncomplete: false };
 	workspaceStore.activityError = "";
-	workspacesStore.workspaces = [
-		{ id: "current", name: "Current project" },
-		{ id: "other", name: "Other project" },
-	] as typeof workspacesStore.workspaces;
+	useWorkspacesStore.setState({
+		workspaces: [
+			{ id: "current", name: "Current project" },
+			{ id: "other", name: "Other project" },
+		] as ReturnType<typeof useWorkspacesStore.getState>["workspaces"],
+	});
 	sessionsStore.sessions = [
 		{ id: "s-notes", name: "整理 Python 笔记", createdAt: "", updatedAt: "", messageCount: 2, preview: "", channels: [] },
 	];

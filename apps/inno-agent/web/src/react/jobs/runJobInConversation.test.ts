@@ -45,7 +45,7 @@ vi.mock("../../stores/chat-store.js", () => ({
 	},
 }));
 vi.mock("../../stores/jobs-store.js", () => ({
-	jobsStore: { jobs: [], load: vi.fn(), runStreaming: mocks.runStreaming },
+	useJobsStore: { getState: () => ({ jobs: [], load: vi.fn(), runStreaming: mocks.runStreaming }) },
 }));
 vi.mock("../../stores/sessions-store.js", () => ({
 	sessionsStore: {
@@ -65,7 +65,7 @@ vi.mock("../../stores/workspace-store.js", () => ({
 	workspaceStore: { activeWorkspaceId: "ws-1" },
 }));
 vi.mock("../../stores/workspaces-store.js", () => ({
-	workspacesStore: { hasLoaded: true, load: mocks.workspacesLoad, getById: mocks.getById },
+	useWorkspacesStore: { getState: () => ({ hasLoaded: true, load: mocks.workspacesLoad, getById: mocks.getById }) },
 }));
 vi.mock("../../api/checkins.js", () => ({
 	getCheckInStatus: mocks.getCheckInStatus,

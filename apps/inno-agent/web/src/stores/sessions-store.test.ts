@@ -47,7 +47,10 @@ vi.mock("./chat-store.js", () => ({
 	},
 }));
 vi.mock("./workspace-store.js", () => ({ workspaceStore: { setActiveWorkspace: vi.fn() } }));
-vi.mock("./workspaces-store.js", () => ({ workspacesStore: { load: vi.fn() } }));
+vi.mock("./workspaces-store.js", () => {
+	const load = vi.fn();
+	return { useWorkspacesStore: { getState: () => ({ load }) } };
+});
 vi.mock("./terminal-store.js", () => ({ terminalStore: { disconnect: vi.fn() } }));
 vi.mock("../utils/mermaid-runtime.js", () => ({
 	hasMermaidFence: (content: string) => /```mermaid\b/i.test(content),
@@ -342,8 +345,8 @@ describe("SessionsStore navigation", () => {
 
 		expect(createdId).toBeNull();
 		expect(store.currentSessionId).toBe("existing.jsonl");
-		const { workspacesStore } = await import("./workspaces-store.js");
-		expect(workspacesStore.load).toHaveBeenCalledTimes(1);
+		const { useWorkspacesStore } = await import("./workspaces-store.js");
+		expect(useWorkspacesStore.getState().load).toHaveBeenCalledTimes(1);
 		expect(mocks.listSessions).toHaveBeenCalledTimes(1);
 	});
 

@@ -4,8 +4,7 @@ import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
 import { SegmentedControl } from "../ui/index.js";
-import { themeStore } from "../../stores/theme-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import {
 	downloadBlob,
@@ -349,7 +348,7 @@ function MermaidSurface({
 
 export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererProps) {
 	const { t } = useTranslation();
-	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
+	const colorMode = useThemeStore((s) => s.current);
 	const streamdownContext = useContext(StreamdownContext);
 	const toolbarEnabled = markdownToolbarEnabled(streamdownContext.controls, "mermaid");
 	const copyEnabled = markdownControlEnabled(streamdownContext.controls, "mermaid", "copy");

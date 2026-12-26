@@ -3,7 +3,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginsPanel } from "./PluginsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { pluginsStore } from "../stores/plugins-store.js";
+import { usePluginsStore } from "../stores/plugins-store.js";
 import type { PluginDescriptor } from "../types/plugins.js";
 
 vi.mock("react-i18next", () => ({
@@ -106,18 +106,22 @@ const SAMPLE_PLUGINS: PluginDescriptor[] = [
 ];
 
 beforeEach(() => {
-	pluginsStore.plugins = SAMPLE_PLUGINS;
-	pluginsStore.platform = "darwin";
-	pluginsStore.hasLoaded = true;
-	pluginsStore.isLoading = false;
-	pluginsStore.error = "";
-	pluginsStore.savingIds.clear();
-	pluginsStore.officeInstallProgress = null;
-	vi.spyOn(pluginsStore, "load").mockResolvedValue(undefined);
+	usePluginsStore.setState(usePluginsStore.getInitialState(), true);
+	usePluginsStore.setState({
+		plugins: SAMPLE_PLUGINS,
+		platform: "darwin",
+		hasLoaded: true,
+		isLoading: false,
+		error: "",
+		savingIds: new Set(),
+		officeInstallProgress: null,
+		load: vi.fn(async () => undefined),
+	});
 });
 
 afterEach(() => {
 	cleanup();
+	usePluginsStore.setState(usePluginsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
@@ -157,7 +161,8 @@ describe("PluginsPanel", () => {
 	});
 
 	it("renders live progress bar on card and triggers one-click install", async () => {
-		const installSpy = vi.spyOn(pluginsStore, "startOfficeInstall").mockResolvedValue(undefined);
+		const installSpy = vi.fn(async () => undefined);
+		usePluginsStore.setState({ startOfficeInstall: installSpy });
 		const first = render(<PluginsPanel />);
 
 		fireEvent.click(first.getByText("一键安装"));
@@ -166,13 +171,15 @@ describe("PluginsPanel", () => {
 		});
 		first.unmount();
 
-		pluginsStore.officeInstallProgress = {
-			stage: "downloading",
-			percent: 42,
-			receivedBytes: 120 * 1024 * 1024,
-			totalBytes: 300 * 1024 * 1024,
-			version: "26.8.3",
-		};
+		usePluginsStore.setState({
+			officeInstallProgress: {
+				stage: "downloading",
+				percent: 42,
+				receivedBytes: 120 * 1024 * 1024,
+				totalBytes: 300 * 1024 * 1024,
+				version: "26.8.3",
+			},
+		});
 		const second = render(<PluginsPanel />);
 
 		expect(second.getByText("42%")).toBeTruthy();
@@ -181,7 +188,8 @@ describe("PluginsPanel", () => {
 	});
 
 	it("toggles plugin via pill action button without navigating to detail view", async () => {
-		const updateSpy = vi.spyOn(pluginsStore, "update").mockResolvedValue(undefined);
+		const updateSpy = vi.fn(async () => undefined);
+		usePluginsStore.setState({ update: updateSpy });
 		const { getByText, queryByText } = render(<PluginsPanel />);
 
 		fireEvent.click(getByText("停用"));
@@ -193,15 +201,16 @@ describe("PluginsPanel", () => {
 	});
 
 	it("auto-focuses office-engine detail view and starts install when requested from preview", async () => {
-		const installSpy = vi.spyOn(pluginsStore, "startOfficeInstall").mockResolvedValue(undefined);
-		pluginsStore.requestOfficeEngineInstall();
+		const installSpy = vi.fn(async () => undefined);
+		usePluginsStore.setState({ startOfficeInstall: installSpy });
+		usePluginsStore.getState().requestOfficeEngineInstall();
 		const { getByText } = render(<PluginsPanel />);
 
 		await waitFor(() => {
 			expect(getByText("返回插件市场")).toBeTruthy();
 			expect(installSpy).toHaveBeenCalledOnce();
 		});
-		expect(pluginsStore.pendingFocusPluginId).toBeNull();
-		expect(pluginsStore.pendingAutoInstallOffice).toBe(false);
+		expect(usePluginsStore.getState().pendingFocusPluginId).toBeNull();
+		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(false);
 	});
 });

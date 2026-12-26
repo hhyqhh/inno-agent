@@ -23,7 +23,7 @@ import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import type { WorkspaceTreeNode } from "../types/workspace.js";
 import { FileTypeIcon } from "./FileTypeIcon.js";
 import { extensionOf, kindFromName } from "./chat/smart-input/kinds.js";
@@ -151,7 +151,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		activity: workspaceStore.activity,
 		activityError: workspaceStore.activityError,
 	}));
-	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
+	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const sessionSnapshot = useStoreSnapshot(sessionsStore, () => ({
 		currentId: sessionsStore.currentSessionId,
 		isWelcome: sessionsStore.isWelcomeView,

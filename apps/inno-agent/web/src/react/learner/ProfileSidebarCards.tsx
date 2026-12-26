@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronDown, Plus, X } from "lucide-react";
 import { generateLearnerSummary } from "../../api/learner.js";
-import { learnerStore } from "../../stores/learner-store.js";
+import { useLearnerStore } from "../../stores/learner-store.js";
 import type { KnowledgeState, LearnerPreferences, Misconception, MisconceptionStatus } from "../../types/learner.js";
 import {
 	Button,
@@ -46,7 +46,7 @@ export function BioCard({
 	async function saveText(text: string) {
 		// 保存简介时保留原有的「最近记录：」行，避免丢失自动沉淀的历史记录
 		const merged = [text.trim(), ...rawRecordLines].filter(Boolean).join("\n");
-		await learnerStore.patchSummary(merged);
+		await useLearnerStore.getState().patchSummary(merged);
 	}
 
 	async function save() {
@@ -213,7 +213,7 @@ export function MisconceptionsCard({
 	}, [items, filter]);
 
 	async function updateStatus(id: string, status: MisconceptionStatus) {
-		await learnerStore.patchMisconception(id, { status });
+		await useLearnerStore.getState().patchMisconception(id, { status });
 	}
 
 	async function handleRepair(m: Misconception, conceptLabel?: string) {
@@ -395,7 +395,7 @@ export function PreferencesCard({
 	}
 
 	async function save() {
-		await learnerStore.patchPreferences(draft);
+		await useLearnerStore.getState().patchPreferences(draft);
 		setDirty(false);
 	}
 

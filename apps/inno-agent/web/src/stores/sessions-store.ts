@@ -21,7 +21,7 @@ import { ApiError, withTimeout } from "../api/client.js";
 import { chatStore } from "./chat-store.js";
 import type { ChatMessage, PendingQuestion } from "../types/chat.js";
 import { workspaceStore } from "./workspace-store.js";
-import { workspacesStore } from "./workspaces-store.js";
+import { useWorkspacesStore } from "./workspaces-store.js";
 import { terminalStore } from "./terminal-store.js";
 import { hasMermaidFence, preloadMermaidMarkdownRuntime } from "../utils/mermaid-runtime.js";
 import { syncNavigationHistory } from "./navigation-history.js";
@@ -440,7 +440,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			// (first-time preset downloads can legitimately take a while).
 			const created = await withTimeout(createSession(input), 45_000, "创建会话超时，请重试");
 			// Refresh side panels so the new session/workspace shows up even if the user switched away.
-			void workspacesStore.load();
+			void useWorkspacesStore.getState().load();
 			// If the user switched away or started another navigation while
 			// creation was in flight, do not clobber the active session.
 			if (requestId !== this._openRequestId) {

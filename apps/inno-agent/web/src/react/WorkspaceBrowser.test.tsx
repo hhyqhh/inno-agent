@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ARBORIST_INTERNAL_ROOT_ID, toArboristNodes } from "../types/workspace.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
@@ -69,7 +69,7 @@ describe("Sidebar workspace browser", () => {
 		sessionsStore.currentSessionId = null;
 		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
-		vi.spyOn(workspacesStore, "load").mockResolvedValue();
+		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	});
 
 	afterEach(() => {

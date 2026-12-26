@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore } from "../stores/app-store.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
@@ -64,7 +64,7 @@ describe("Inline Word editor workspace ownership", () => {
 		sessionsStore.currentSessionId = null;
 		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
-		vi.spyOn(workspacesStore, "load").mockResolvedValue();
+		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	});
 	afterEach(() => {
 		cleanup();

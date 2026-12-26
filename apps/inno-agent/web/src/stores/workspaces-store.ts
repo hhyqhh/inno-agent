@@ -1,4 +1,4 @@
-import { EventEmitter } from "./event-emitter.js";
+import { create } from "zustand";
 import {
 	createWorkspace,
 	deleteWorkspace,
@@ -13,80 +13,89 @@ import {
 	type WorkspaceMigrationResult,
 } from "../api/workspaces.js";
 
-interface WorkspacesStoreEvents {
-	change: void;
+export interface WorkspacesState {
+	workspaces: WorkspaceMeta[];
+	isLoading: boolean;
+	hasLoaded: boolean;
+	error: string;
+	getNonTemp: () => WorkspaceMeta[];
+	getById: (id: string) => WorkspaceMeta | undefined;
+	load: () => Promise<void>;
+	create: (input: CreateWorkspaceInput) => Promise<WorkspaceMeta>;
+	importFromZip: (file: File) => Promise<WorkspaceMeta>;
+	rename: (id: string, name: string) => Promise<void>;
+	update: (id: string, configuration: WorkspaceConfiguration & { name?: string }) => Promise<WorkspaceMeta>;
+	updateLocation: (
+		id: string,
+		input: UpdateWorkspaceLocationInput,
+	) => Promise<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }>;
+	remove: (id: string, removeFiles?: boolean) => Promise<void>;
 }
 
-class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
-	workspaces: WorkspaceMeta[] = [];
-	isLoading = false;
-	hasLoaded = false;
-	error = "";
+export const useWorkspacesStore = create<WorkspacesState>()((set, get) => ({
+	workspaces: [],
+	isLoading: false,
+	hasLoaded: false,
+	error: "",
 
-	get nonTemp(): WorkspaceMeta[] {
-		return this.workspaces.filter((w) => !w.isTemp);
-	}
+	getNonTemp(): WorkspaceMeta[] {
+		return get().workspaces.filter((w) => !w.isTemp);
+	},
 
 	getById(id: string): WorkspaceMeta | undefined {
-		return this.workspaces.find((w) => w.id === id);
-	}
+		return get().workspaces.find((w) => w.id === id);
+	},
 
 	async load(): Promise<void> {
-		this.isLoading = true;
-		this.error = "";
-		this.emit("change", undefined);
+		set({ isLoading: true, error: "" });
 		try {
-			this.workspaces = await listWorkspaces();
+			const workspaces = await listWorkspaces();
+			set({ workspaces });
 		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to load workspaces";
+			set({ error: err instanceof Error ? err.message : "Failed to load workspaces" });
 		} finally {
-			this.isLoading = false;
-			this.hasLoaded = true;
-			this.emit("change", undefined);
+			set({ isLoading: false, hasLoaded: true });
 		}
-	}
+	},
 
 	async create(input: CreateWorkspaceInput): Promise<WorkspaceMeta> {
 		const ws = await createWorkspace(input);
-		this.workspaces = [...this.workspaces.filter((item) => item.id !== ws.id), ws];
-		this.emit("change", undefined);
+		set((state) => ({ workspaces: [...state.workspaces.filter((item) => item.id !== ws.id), ws] }));
 		return ws;
-	}
+	},
 
 	async importFromZip(file: File): Promise<WorkspaceMeta> {
 		const ws = await importWorkspaceZip(file);
-		this.workspaces = [...this.workspaces, ws];
-		this.emit("change", undefined);
+		set((state) => ({ workspaces: [...state.workspaces, ws] }));
 		return ws;
-	}
+	},
 
 	async rename(id: string, name: string): Promise<void> {
-		await this.update(id, { name });
-	}
+		await get().update(id, { name });
+	},
 
 	async update(id: string, configuration: WorkspaceConfiguration & { name?: string }): Promise<WorkspaceMeta> {
 		const updated = await updateWorkspace(id, configuration);
 		// PATCH returns registry metadata. Session IDs and private skills come from the list endpoint.
-		this.workspaces = this.workspaces.map((workspace) => workspace.id === id ? { ...workspace, ...updated } : workspace);
-		this.emit("change", undefined);
+		set((state) => ({
+			workspaces: state.workspaces.map((workspace) => (workspace.id === id ? { ...workspace, ...updated } : workspace)),
+		}));
 		return updated;
-	}
+	},
 
 	async updateLocation(
 		id: string,
 		input: UpdateWorkspaceLocationInput,
 	): Promise<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }> {
 		const result = await updateWorkspaceLocation(id, input);
-		this.workspaces = this.workspaces.map((workspace) => workspace.id === id ? { ...workspace, ...result.workspace } : workspace);
-		this.emit("change", undefined);
+		set((state) => ({
+			workspaces: state.workspaces.map((workspace) => (workspace.id === id ? { ...workspace, ...result.workspace } : workspace)),
+		}));
 		return result;
-	}
+	},
 
 	async remove(id: string, removeFiles = false): Promise<void> {
 		await deleteWorkspace(id, removeFiles);
-		this.workspaces = this.workspaces.filter((w) => w.id !== id);
-		this.emit("change", undefined);
-	}
-}
-
-export const workspacesStore = new WorkspacesStoreImpl();
+		set((state) => ({ workspaces: state.workspaces.filter((w) => w.id !== id) }));
+	},
+}));

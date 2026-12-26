@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { themeStore } from "../stores/theme-store.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { useThemeStore } from "../stores/theme-store.js";
 import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyMarkdownEditorProps {
@@ -39,7 +38,7 @@ function MarkdownEditorFallback() {
 }
 
 export function LazyMarkdownEditor({ value, onChange }: LazyMarkdownEditorProps) {
-	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
+	const colorMode = useThemeStore((s) => s.current);
 	// The side-by-side "live" preview is unusable at phone widths; narrow
 	// screens default to the edit-only view (the toolbar can still toggle it).
 	const [narrow, setNarrow] = useState(

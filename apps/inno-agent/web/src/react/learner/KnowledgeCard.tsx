@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Check, Pencil, Search, X } from "lucide-react";
-import { learnerStore } from "../../stores/learner-store.js";
+import { useLearnerStore } from "../../stores/learner-store.js";
 import type { KnowledgeState } from "../../types/learner.js";
 import { Button, Input, Spinner, Textarea, Tooltip } from "../ui/index.js";
 import { startConceptReviewInChat } from "./learner-chat-actions.js";
@@ -342,7 +342,7 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 		if (!target || tier === curTier) return;
 		setSaving(true);
 		try {
-			await learnerStore.patchKnowledge(item.concept_id, { mastery: target.value });
+			await useLearnerStore.getState().patchKnowledge(item.concept_id, { mastery: target.value });
 		} finally {
 			setSaving(false);
 		}
@@ -351,7 +351,7 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 	async function handleSaveNotes() {
 		setSaving(true);
 		try {
-			await learnerStore.patchKnowledge(item.concept_id, {
+			await useLearnerStore.getState().patchKnowledge(item.concept_id, {
 				diagnosis,
 				next_actions: nextActions
 					.split("\n")

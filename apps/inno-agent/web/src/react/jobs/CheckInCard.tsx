@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCheckInHistory, getCheckInStatus, skipOccurrence } from "../../api/checkins.js";
 import type { CheckInHistoryDay, CheckInOccurrence, CheckInStatus } from "../../../../src/shared/checkin-contract.js";
-import { jobsStore } from "../../stores/jobs-store.js";
+import { useJobsStore } from "../../stores/jobs-store.js";
 import { findJobById, runJobInConversation } from "./runJobInConversation.js";
 import { CheckInCardBodySkeleton, pushNotice, SegmentedControl } from "../ui/index.js";
 import { CheckInHeatmap, type CheckInFilterMode, type CheckInRange } from "./CheckInHeatmap.js";
@@ -111,10 +111,10 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 	useEffect(() => {
 		void refresh();
 		const timer = setInterval(() => void refresh(), 15_000);
-		const unsubscribe = jobsStore.on("change", () => {
+		const unsubscribe = useJobsStore.subscribe((state) => {
 			// Skip the transient loading-start emission so a single jobsStore.load()
 			// does not trigger two redundant check-in fetches.
-			if (jobsStore.isLoading) return;
+			if (state.isLoading) return;
 			void refresh();
 		});
 		return () => {

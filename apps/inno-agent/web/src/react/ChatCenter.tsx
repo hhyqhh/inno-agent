@@ -4,11 +4,12 @@ import { MessageCircleQuestion } from "lucide-react";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { btwStore } from "../stores/btw-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { appStore } from "../stores/app-store.js";
-import { skillsStore } from "../stores/skills-store.js";
-import { homeShortcutsStore } from "../stores/home-shortcuts-store.js";
+import { useSkillsStore } from "../stores/skills-store.js";
+import { useHomeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -78,10 +79,12 @@ export const ChatCenter = memo(function ChatCenter({
 		isWelcome: sessionsStore.isWelcomeView,
 		list: sessionsStore.sessions,
 	}));
-	const workspaces = useStoreSnapshot(workspacesStore, () => ({
-		list: workspacesStore.workspaces,
-		hasLoaded: workspacesStore.hasLoaded,
-	}));
+	const workspaces = useWorkspacesStore(
+		useShallow((s) => ({
+			list: s.workspaces,
+			hasLoaded: s.hasLoaded,
+		})),
+	);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const btwPanelOpen = useStoreSnapshot(btwStore, () => btwStore.isVisible);
 	const appLayout = useStoreSnapshot(appStore, () => ({
@@ -170,7 +173,7 @@ export const ChatCenter = memo(function ChatCenter({
 	const openSkillPanel = useCallback((skillName: string) => {
 		// Land on the Skills Warehouse with the lightweight detail modal open
 		// instead of dropping straight into the file-tree source editor.
-		skillsStore.openSkillPreview(skillName);
+		useSkillsStore.getState().openSkillPreview(skillName);
 		appStore.setPage("skills");
 	}, []);
 
@@ -367,7 +370,7 @@ export const ChatCenter = memo(function ChatCenter({
 						workspaces={workspaces.list}
 						onClose={() => setConfigurationWorkspace(null)}
 						onSaved={(workspace, pin) => {
-							if (pin) homeShortcutsStore.add(`workspace:${workspace.id}`);
+							if (pin) useHomeShortcutsStore.getState().add(`workspace:${workspace.id}`);
 							if (configurationWorkspace === "new") {
 								void handleWorkspaceChange({ kind: "workspace", workspaceId: workspace.id });
 								rememberWsChoice("existing", workspace.id);

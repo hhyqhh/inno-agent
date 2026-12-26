@@ -3,7 +3,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkillsPanel } from "./SkillsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { skillsStore } from "../stores/skills-store.js";
+import { useSkillsStore } from "../stores/skills-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { appStore } from "../stores/app-store.js";
@@ -53,22 +53,25 @@ vi.mock("react-i18next", () => ({
 
 afterEach(() => {
 	cleanup();
+	useSkillsStore.setState(useSkillsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
 describe("SkillsPanel generator entry", () => {
 	it("starts the guided skill-generator command in the current chat", async () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [],
+			selectedSkill: null,
+			isLoading: false,
+		});
 		const send = vi.spyOn(chatStore, "send").mockResolvedValue();
 		const previousSession = sessionsStore.currentSessionId;
 		const previousPage = appStore.page;
 		sessionsStore.currentSessionId = "current.jsonl";
 		chatStore.isSending = false;
-		skillsStore.skills = [];
-		skillsStore.selectedSkill = null;
-		skillsStore.isLoading = false;
 
 		try {
 			const { getByRole, findByText } = render(<SkillsPanel />);
@@ -98,32 +101,26 @@ describe("SkillsPanel friendly descriptions", () => {
 	const friendlyDescription = "创建、读取和编辑 Word 文档，轻松处理报告与正式文稿。";
 
 	it("shows the polished introduction on cards instead of the raw description", () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		const previousSkills = skillsStore.skills;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousLoading = skillsStore.isLoading;
-		skillsStore.skills = [docxSkill];
-		skillsStore.selectedSkill = null;
-		skillsStore.isLoading = false;
+		const selectSkill = vi.fn(async () => undefined);
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill,
+			skills: [docxSkill],
+			selectedSkill: null,
+			isLoading: false,
+		});
 
-		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
-			expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
-			fireEvent.click(getByRole("tab", { name: /我的技能/ }));
-			expect(getByText("Word 文档")).toBeTruthy();
-			expect(getByText(friendlyDescription)).toBeTruthy();
-			expect(queryByText(docxSkill.name)).toBeNull();
-			expect(queryByText(docxSkill.description)).toBeNull();
+		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
+		fireEvent.click(getByRole("tab", { name: /我的技能/ }));
+		expect(getByText("Word 文档")).toBeTruthy();
+		expect(getByText(friendlyDescription)).toBeTruthy();
+		expect(queryByText(docxSkill.name)).toBeNull();
+		expect(queryByText(docxSkill.description)).toBeNull();
 
-			const selectSkill = vi.spyOn(skillsStore, "selectSkill").mockResolvedValue();
-			fireEvent.click(getByText("Word 文档"));
-			expect(selectSkill).toHaveBeenCalledWith("docx");
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.isLoading = previousLoading;
-		}
+		fireEvent.click(getByText("Word 文档"));
+		expect(selectSkill).toHaveBeenCalledWith("docx");
 	});
 
 	it("shows the complete introduction in the skill detail view", async () => {
@@ -136,184 +133,137 @@ describe("SkillsPanel friendly descriptions", () => {
 			addEventListener: vi.fn(),
 			removeEventListener: vi.fn(),
 		})));
-		const selectSkill = vi.spyOn(skillsStore, "selectSkill").mockResolvedValue();
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		const previousSkills = skillsStore.skills;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousTree = skillsStore.skillTree;
-		const previousLoadingTree = skillsStore.isLoadingTree;
-		skillsStore.skills = [docxSkill];
-		skillsStore.selectedSkill = "docx";
-		skillsStore.skillTree = [];
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingTree = false;
+		const selectSkill = vi.fn(async () => undefined);
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill,
+			skills: [docxSkill],
+			selectedSkill: "docx",
+			skillTree: [],
+			isLoading: false,
+			isLoadingTree: false,
+		});
 
-		try {
-			const { getByText, queryByText } = render(<SkillsPanel />);
-			expect(getByText("Word 文档")).toBeTruthy();
-			expect(getByText(friendlyDescription)).toBeTruthy();
-			expect(queryByText(docxSkill.name)).toBeNull();
-			expect(queryByText(docxSkill.description)).toBeNull();
-			await waitFor(() => expect(selectSkill).toHaveBeenCalledWith("docx"));
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.skillTree = previousTree;
-			skillsStore.isLoading = false;
-			skillsStore.isLoadingTree = previousLoadingTree;
-		}
+		const { getByText, queryByText } = render(<SkillsPanel />);
+		expect(getByText("Word 文档")).toBeTruthy();
+		expect(getByText(friendlyDescription)).toBeTruthy();
+		expect(queryByText(docxSkill.name)).toBeNull();
+		expect(queryByText(docxSkill.description)).toBeNull();
+		await waitFor(() => expect(selectSkill).toHaveBeenCalledWith("docx"));
 	});
 });
 
 describe("SkillsPanel library enhancements", () => {
 	it("shows category counts and supports hiding installed library items", () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		const previousSkills = skillsStore.skills;
-		const previousLibrary = skillsStore.library;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousLoading = skillsStore.isLoading;
-		const previousLoadingLibrary = skillsStore.isLoadingLibrary;
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [
+				{
+					name: "docx",
+					description: "docx",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/docx/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "文档处理",
+				},
+			],
+			library: [
+				{ name: "docx", description: "docx", installed: true, category: "文档处理" },
+				{ name: "edu-solid-geometry", description: "3d", installed: false, category: "教学辅导" },
+			],
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
 
-		skillsStore.skills = [
-			{
-				name: "docx",
-				description: "docx",
-				enabled: true,
-				loaded: true,
-				filePath: "/skills/docx/SKILL.md",
-				size: 1024,
-				updatedAt: "2026-01-01T00:00:00.000Z",
-				diagnostics: [],
-				category: "文档处理",
-			},
-		];
-		skillsStore.library = [
-			{ name: "docx", description: "docx", installed: true, category: "文档处理" },
-			{ name: "edu-solid-geometry", description: "3d", installed: false, category: "教学辅导" },
-		];
-		skillsStore.selectedSkill = null;
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingLibrary = false;
+		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
 
-		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
-			expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
+		expect(getByText("Word 文档")).toBeTruthy();
+		expect(getByText("立体几何互动课堂")).toBeTruthy();
 
-			expect(getByText("Word 文档")).toBeTruthy();
-			expect(getByText("立体几何互动课堂")).toBeTruthy();
+		const hideToggle = getByRole("button", { name: /隐藏已安装/ });
+		expect(hideToggle.getAttribute("aria-pressed")).toBe("false");
+		fireEvent.click(hideToggle);
+		expect(hideToggle.getAttribute("aria-pressed")).toBe("true");
 
-			const hideToggle = getByRole("button", { name: /隐藏已安装/ });
-			expect(hideToggle.getAttribute("aria-pressed")).toBe("false");
-			fireEvent.click(hideToggle);
-			expect(hideToggle.getAttribute("aria-pressed")).toBe("true");
-
-			expect(queryByText("Word 文档")).toBeNull();
-			expect(getByText("立体几何互动课堂")).toBeTruthy();
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.library = previousLibrary;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.isLoading = previousLoading;
-			skillsStore.isLoadingLibrary = previousLoadingLibrary;
-		}
+		expect(queryByText("Word 文档")).toBeNull();
+		expect(getByText("立体几何互动课堂")).toBeTruthy();
 	});
 
 	it("renders featured picks and collapses large categories in All view", () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		const previousSkills = skillsStore.skills;
-		const previousLibrary = skillsStore.library;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousLoading = skillsStore.isLoading;
-		const previousLoadingLibrary = skillsStore.isLoadingLibrary;
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [],
+			library: [
+				{ name: "edu-solid-geometry", description: "s1", installed: false, category: "教学辅导" },
+				{ name: "class-exam-review", description: "s2", installed: false, category: "教学辅导" },
+				{ name: "comment-on-docx", description: "s3", installed: false, category: "教学辅导" },
+				{ name: "skill-4", description: "s4", installed: false, category: "教学辅导" },
+				{ name: "skill-5", description: "s5", installed: false, category: "教学辅导" },
+				{ name: "skill-6", description: "s6", installed: false, category: "教学辅导" },
+				{ name: "skill-7", description: "s7", installed: false, category: "教学辅导" },
+				{ name: "docx", description: "d1", installed: false, category: "文档处理" },
+			],
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
 
-		skillsStore.skills = [];
-		skillsStore.library = [
-			{ name: "edu-solid-geometry", description: "s1", installed: false, category: "教学辅导" },
-			{ name: "class-exam-review", description: "s2", installed: false, category: "教学辅导" },
-			{ name: "comment-on-docx", description: "s3", installed: false, category: "教学辅导" },
-			{ name: "skill-4", description: "s4", installed: false, category: "教学辅导" },
-			{ name: "skill-5", description: "s5", installed: false, category: "教学辅导" },
-			{ name: "skill-6", description: "s6", installed: false, category: "教学辅导" },
-			{ name: "skill-7", description: "s7", installed: false, category: "教学辅导" },
-			{ name: "docx", description: "d1", installed: false, category: "文档处理" },
-		];
-		skillsStore.selectedSkill = null;
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingLibrary = false;
+		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
 
-		try {
-			const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		expect(getByText("精选推荐")).toBeTruthy();
+		expect(queryByText("skill-7")).toBeNull();
 
-			expect(getByText("精选推荐")).toBeTruthy();
-			expect(queryByText("skill-7")).toBeNull();
+		// Shuffling replaces the current featured batch with new items from the library.
+		const showcase = getByRole("region", { name: "精选推荐" });
+		const beforeText = showcase.textContent;
+		fireEvent.click(getByRole("button", { name: /换一批/ }));
+		expect(showcase.textContent).not.toBe(beforeText);
 
-			// Shuffling replaces the current featured batch with new items from the library.
-			const showcase = getByRole("region", { name: "精选推荐" });
-			const beforeText = showcase.textContent;
-			fireEvent.click(getByRole("button", { name: /换一批/ }));
-			expect(showcase.textContent).not.toBe(beforeText);
-
-			fireEvent.click(getByRole("button", { name: /查看全部 7 项/ }));
-			expect(queryByText("精选推荐")).toBeNull();
-			expect(getByText("skill-7")).toBeTruthy();
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.library = previousLibrary;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.isLoading = previousLoading;
-			skillsStore.isLoadingLibrary = previousLoadingLibrary;
-		}
+		fireEvent.click(getByRole("button", { name: /查看全部 7 项/ }));
+		expect(queryByText("精选推荐")).toBeNull();
+		expect(getByText("skill-7")).toBeTruthy();
 	});
 
 	it("shows a progress bar while importing and keeps installed badge separate from use button", () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		const previousSkills = skillsStore.skills;
-		const previousLibrary = skillsStore.library;
-		const previousImporting = new Set(skillsStore.importing);
-		const previousSelected = skillsStore.selectedSkill;
-		const previousLoading = skillsStore.isLoading;
-		const previousLoadingLibrary = skillsStore.isLoadingLibrary;
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [
+				{
+					name: "docx",
+					description: "docx",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/docx/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "文档处理",
+				},
+			],
+			library: [
+				{ name: "docx", description: "docx", installed: true, category: "文档处理" },
+				{ name: "edu-solid-geometry", description: "3d", installed: false, category: "教学辅导" },
+			],
+			importing: new Set(["edu-solid-geometry"]),
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
 
-		skillsStore.skills = [
-			{
-				name: "docx",
-				description: "docx",
-				enabled: true,
-				loaded: true,
-				filePath: "/skills/docx/SKILL.md",
-				size: 1024,
-				updatedAt: "2026-01-01T00:00:00.000Z",
-				diagnostics: [],
-				category: "文档处理",
-			},
-		];
-		skillsStore.library = [
-			{ name: "docx", description: "docx", installed: true, category: "文档处理" },
-			{ name: "edu-solid-geometry", description: "3d", installed: false, category: "教学辅导" },
-		];
-		skillsStore.importing = new Set(["edu-solid-geometry"]);
-		skillsStore.selectedSkill = null;
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingLibrary = false;
+		const { getByRole, getByText } = render(<SkillsPanel />);
 
-		try {
-			const { getByRole, getByText } = render(<SkillsPanel />);
-
-			expect(getByRole("progressbar")).toBeTruthy();
-			expect(getByText("已安装")).toBeTruthy();
-			expect(getByRole("button", { name: "使用" })).toBeTruthy();
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.library = previousLibrary;
-			skillsStore.importing = previousImporting;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.isLoading = previousLoading;
-			skillsStore.isLoadingLibrary = previousLoadingLibrary;
-		}
+		expect(getByRole("progressbar")).toBeTruthy();
+		expect(getByText("已安装")).toBeTruthy();
+		expect(getByRole("button", { name: "使用" })).toBeTruthy();
 	});
 });
 
@@ -340,148 +290,114 @@ describe("SkillsPanel detail preview, relative links, and modal entry", () => {
 			addEventListener: vi.fn(),
 			removeEventListener: vi.fn(),
 		})));
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		vi.spyOn(skillsStore, "selectSkill").mockResolvedValue();
-		const selectFile = vi.spyOn(skillsStore, "selectFile").mockResolvedValue();
-
-		const previousSkills = skillsStore.skills;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousTree = skillsStore.skillTree;
-		const previousFile = skillsStore.currentFile;
-		const previousLoading = skillsStore.isLoading;
-		const previousLoadingTree = skillsStore.isLoadingTree;
-		const previousLoadingFile = skillsStore.isLoadingFile;
-
-		skillsStore.skills = [examSkill];
-		skillsStore.selectedSkill = "class-exam-review";
-		skillsStore.skillTree = [
-			{
-				name: "references",
-				path: "references",
-				type: "directory",
-				children: [
-					{ name: "input-schema.md", path: "references/input-schema.md", type: "file", size: 2560 },
-				],
+		const selectFile = vi.fn(async () => undefined);
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill: vi.fn(async () => undefined),
+			selectFile,
+			skills: [examSkill],
+			selectedSkill: "class-exam-review",
+			skillTree: [
+				{
+					name: "references",
+					path: "references",
+					type: "directory",
+					children: [
+						{ name: "input-schema.md", path: "references/input-schema.md", type: "file", size: 2560 },
+					],
+				},
+				{ name: "SKILL.md", path: "SKILL.md", type: "file", size: 5837 },
+			],
+			currentFile: {
+				path: "SKILL.md",
+				name: "SKILL.md",
+				kind: "markdown",
+				mimeType: "text/markdown",
+				size: 5837,
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				content: "# 班级试卷讲评\n\n格式见 [输入格式](references/input-schema.md)。",
 			},
-			{ name: "SKILL.md", path: "SKILL.md", type: "file", size: 5837 },
-		];
-		skillsStore.currentFile = {
-			path: "SKILL.md",
-			name: "SKILL.md",
-			kind: "markdown",
-			mimeType: "text/markdown",
-			size: 5837,
-			updatedAt: "2026-01-01T00:00:00.000Z",
-			content: "# 班级试卷讲评\n\n格式见 [输入格式](references/input-schema.md)。",
-		};
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingTree = false;
-		skillsStore.isLoadingFile = false;
+			isLoading: false,
+			isLoadingTree: false,
+			isLoadingFile: false,
+		});
 
-		try {
-			const { container, getByRole } = render(<SkillsPanel />);
-			// Uses React MarkdownArtifact (.inno-markdown) instead of legacy <markdown-artifact>
-			expect(container.querySelector("markdown-artifact")).toBeNull();
-			expect(container.querySelector(".inno-markdown")).not.toBeNull();
-			// Single outer studio canvas with editorial document sheet
-			expect(container.querySelector(".sd-canvas")).not.toBeNull();
-			expect(container.querySelector(".sd-sheet")).not.toBeNull();
-			// Multi-file skill renders the floating file directory with active selection,
-			// and toggling it keeps the outer shell width steady so the header never jumps.
-			const nav = container.querySelector("aside.sd-nav");
-			expect(nav).not.toBeNull();
-			expect(nav?.querySelector('button[data-selected="true"]')?.textContent).toContain("SKILL.md");
-			expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("true");
-			fireEvent.click(getByRole("button", { name: "折叠侧边栏" }));
-			expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("false");
-			fireEvent.click(getByRole("button", { name: "展开侧边栏" }));
-			expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("true");
-			// Relative link navigates inside the skill file tree without `[blocked]`
-			expect(container.textContent).not.toContain("[blocked]");
-			const link = getByRole("link", { name: "输入格式" });
-			fireEvent.click(link);
-			expect(selectFile).toHaveBeenCalledWith("references/input-schema.md");
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.skillTree = previousTree;
-			skillsStore.currentFile = previousFile;
-			skillsStore.isLoading = previousLoading;
-			skillsStore.isLoadingTree = previousLoadingTree;
-			skillsStore.isLoadingFile = previousLoadingFile;
-		}
+		const { container, getByRole } = render(<SkillsPanel />);
+		// Uses React MarkdownArtifact (.inno-markdown) instead of legacy <markdown-artifact>
+		expect(container.querySelector("markdown-artifact")).toBeNull();
+		expect(container.querySelector(".inno-markdown")).not.toBeNull();
+		// Single outer studio canvas with editorial document sheet
+		expect(container.querySelector(".sd-canvas")).not.toBeNull();
+		expect(container.querySelector(".sd-sheet")).not.toBeNull();
+		// Multi-file skill renders the floating file directory with active selection,
+		// and toggling it keeps the outer shell width steady so the header never jumps.
+		const nav = container.querySelector("aside.sd-nav");
+		expect(nav).not.toBeNull();
+		expect(nav?.querySelector('button[data-selected="true"]')?.textContent).toContain("SKILL.md");
+		expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("true");
+		fireEvent.click(getByRole("button", { name: "折叠侧边栏" }));
+		expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("false");
+		fireEvent.click(getByRole("button", { name: "展开侧边栏" }));
+		expect(container.querySelector(".sd-body")?.getAttribute("data-nav-open")).toBe("true");
+		// Relative link navigates inside the skill file tree without `[blocked]`
+		expect(container.textContent).not.toContain("[blocked]");
+		const link = getByRole("link", { name: "输入格式" });
+		fireEvent.click(link);
+		expect(selectFile).toHaveBeenCalledWith("references/input-schema.md");
 	});
 
 	it("centers single-file skills cleanly without a sidebar and toggles enabled status from the top switch", () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
-		vi.spyOn(skillsStore, "selectSkill").mockResolvedValue();
-		const setEnabled = vi.spyOn(skillsStore, "setEnabled").mockResolvedValue();
+		const setEnabled = vi.fn(async () => undefined);
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill: vi.fn(async () => undefined),
+			setEnabled,
+			skills: [examSkill],
+			selectedSkill: "class-exam-review",
+			skillTree: [
+				{ name: "SKILL.md", path: "SKILL.md", type: "file", size: 1024 },
+			],
+			currentFile: {
+				path: "SKILL.md",
+				name: "SKILL.md",
+				kind: "markdown",
+				mimeType: "text/markdown",
+				size: 1024,
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				content: "# 单文件技能\n\n干净的居中正文。",
+			},
+			isLoading: false,
+			isLoadingTree: false,
+			isLoadingFile: false,
+		});
 
-		const previousSkills = skillsStore.skills;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousTree = skillsStore.skillTree;
-		const previousFile = skillsStore.currentFile;
-		const previousLoading = skillsStore.isLoading;
-		const previousLoadingTree = skillsStore.isLoadingTree;
-		const previousLoadingFile = skillsStore.isLoadingFile;
+		const { container, getByRole } = render(<SkillsPanel />);
+		// Single-file skill omits the empty sidebar completely while sharing the unified 1080px shell
+		expect(container.querySelector("aside.sd-nav")).toBeNull();
+		expect(container.querySelector(".sd-container")).not.toBeNull();
 
-		skillsStore.skills = [examSkill];
-		skillsStore.selectedSkill = "class-exam-review";
-		skillsStore.skillTree = [
-			{ name: "SKILL.md", path: "SKILL.md", type: "file", size: 1024 },
-		];
-		skillsStore.currentFile = {
-			path: "SKILL.md",
-			name: "SKILL.md",
-			kind: "markdown",
-			mimeType: "text/markdown",
-			size: 1024,
-			updatedAt: "2026-01-01T00:00:00.000Z",
-			content: "# 单文件技能\n\n干净的居中正文。",
-		};
-		skillsStore.isLoading = false;
-		skillsStore.isLoadingTree = false;
-		skillsStore.isLoadingFile = false;
-
-		try {
-			const { container, getByRole } = render(<SkillsPanel />);
-			// Single-file skill omits the empty sidebar completely while sharing the unified 1080px shell
-			expect(container.querySelector("aside.sd-nav")).toBeNull();
-			expect(container.querySelector(".sd-container")).not.toBeNull();
-
-			const statusSwitch = getByRole("switch", { name: "启用或停用技能" });
-			fireEvent.click(statusSwitch);
-			expect(setEnabled).toHaveBeenCalledWith("class-exam-review", false);
-		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.skillTree = previousTree;
-			skillsStore.currentFile = previousFile;
-			skillsStore.isLoading = previousLoading;
-			skillsStore.isLoadingTree = previousLoadingTree;
-			skillsStore.isLoadingFile = previousLoadingFile;
-		}
+		const statusSwitch = getByRole("switch", { name: "启用或停用技能" });
+		fireEvent.click(statusSwitch);
+		expect(setEnabled).toHaveBeenCalledWith("class-exam-review", false);
 	});
 
 	it("opens the lightweight detail modal when previewSkill is requested and clears sticky state on leaving the skills page", async () => {
-		vi.spyOn(skillsStore, "load").mockResolvedValue();
-		vi.spyOn(skillsStore, "loadLibrary").mockResolvedValue();
 		vi.spyOn(skillsApi, "getSkillContent").mockResolvedValue({ name: "class-exam-review", content: "# 班级试卷讲评\n正文内容" });
-		const selectSkill = vi.spyOn(skillsStore, "selectSkill").mockResolvedValue();
-
-		const previousSkills = skillsStore.skills;
-		const previousSelected = skillsStore.selectedSkill;
-		const previousPreview = skillsStore.previewSkill;
-		const previousLoading = skillsStore.isLoading;
+		const selectSkill = vi.fn(async () => undefined);
 		const previousPage = appStore.page;
 
 		appStore.setPage("skills", "none");
-		skillsStore.skills = [examSkill];
-		skillsStore.selectedSkill = null;
-		skillsStore.previewSkill = "class-exam-review";
-		skillsStore.isLoading = false;
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill,
+			skills: [examSkill],
+			selectedSkill: null,
+			previewSkill: "class-exam-review",
+			isLoading: false,
+		});
 
 		try {
 			const { getByRole, unmount } = render(<SkillsPanel />);
@@ -490,18 +406,14 @@ describe("SkillsPanel detail preview, relative links, and modal entry", () => {
 
 			fireEvent.click(openFilesBtn);
 			expect(selectSkill).toHaveBeenCalledWith("class-exam-review");
-			expect(skillsStore.previewSkill).toBeNull();
+			expect(useSkillsStore.getState().previewSkill).toBeNull();
 
 			// Simulate navigating away from the skills page before unmount
-			skillsStore.selectedSkill = "class-exam-review";
+			useSkillsStore.setState({ selectedSkill: "class-exam-review" });
 			appStore.setPage("chat", "none");
 			unmount();
-			expect(skillsStore.selectedSkill).toBeNull();
+			expect(useSkillsStore.getState().selectedSkill).toBeNull();
 		} finally {
-			skillsStore.skills = previousSkills;
-			skillsStore.selectedSkill = previousSelected;
-			skillsStore.previewSkill = previousPreview;
-			skillsStore.isLoading = previousLoading;
 			appStore.setPage(previousPage, "none");
 		}
 	});

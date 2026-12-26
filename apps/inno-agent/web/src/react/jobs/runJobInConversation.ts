@@ -1,9 +1,9 @@
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { jobsStore } from "../../stores/jobs-store.js";
+import { useJobsStore } from "../../stores/jobs-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { pushNotice } from "../ui/index.js";
 import type { TFunction } from "i18next";
 import { getCheckInStatus } from "../../api/checkins.js";
@@ -26,10 +26,10 @@ async function isSlotSettled(jobId: string, occurrenceId: string): Promise<boole
 
 /** Resolve a job's full definition (prompt included), loading the list once if needed. */
 export async function findJobById(jobId: string): Promise<ScheduledJob | undefined> {
-	const known = jobsStore.jobs.find((candidate) => candidate.id === jobId);
+	const known = useJobsStore.getState().jobs.find((candidate) => candidate.id === jobId);
 	if (known) return known;
-	await jobsStore.load();
-	return jobsStore.jobs.find((candidate) => candidate.id === jobId);
+	await useJobsStore.getState().load();
+	return useJobsStore.getState().jobs.find((candidate) => candidate.id === jobId);
 }
 
 /**
@@ -45,10 +45,10 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		// switching pages so a deleted workspace surfaces a clear error toast.
 		const configuredWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
 		if (configuredWorkspaceId) {
-			if (!workspacesStore.hasLoaded) {
-				await workspacesStore.load();
+			if (!useWorkspacesStore.getState().hasLoaded) {
+				await useWorkspacesStore.getState().load();
 			}
-			if (!workspacesStore.getById(configuredWorkspaceId)) {
+			if (!useWorkspacesStore.getState().getById(configuredWorkspaceId)) {
 				pushNotice({
 					id: `job-missing-workspace:${job.id}`,
 					tone: "danger",
@@ -92,7 +92,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		// refreshing, and keep the optimistic row visible if the disk file is still empty.
 		let sessionTagRefreshed = false;
 		const signal = chatStore.jobStreamSignal;
-		const result = await jobsStore.runStreaming(job.id, sessionId, (event) => {
+		const result = await useJobsStore.getState().runStreaming(job.id, sessionId, (event) => {
 			chatStore.applyJobStreamEvent(event);
 			if (!sessionTagRefreshed && event.type !== "job_state") {
 				sessionTagRefreshed = true;

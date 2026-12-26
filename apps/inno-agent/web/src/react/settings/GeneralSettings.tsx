@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopApp } from "../../platform/desktop-bridge.js";
-import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useThemeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
@@ -17,7 +18,7 @@ import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch
 
 function ThemePicker() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(themeStore, () => ({ current: themeStore.current, preference: themeStore.preference }));
+	const state = useThemeStore(useShallow((s) => ({ current: s.current, preference: s.preference })));
 	return (
 		<div className="flex flex-wrap gap-2">
 			{THEME_IDS.map((id) => {
@@ -31,7 +32,7 @@ function ThemePicker() {
 						aria-label={t(`settings.themeOptions.${id}`)}
 						aria-pressed={active}
 						disabled={state.preference === "system"}
-						onClick={() => void themeStore.save(id)}
+						onClick={() => void useThemeStore.getState().save(id)}
 					>
 						<span className="h-3.5 w-3.5 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
 						{t(`settings.themeOptions.${id}`)}
@@ -44,12 +45,12 @@ function ThemePicker() {
 
 function FollowSystemToggle() {
 	const { t } = useTranslation();
-	const followsSystem = useStoreSnapshot(themeStore, () => themeStore.preference === "system");
+	const followsSystem = useThemeStore((s) => s.preference === "system");
 	return (
 		<Switch
 			checked={followsSystem}
 			aria-label={t("settings.followSystem")}
-			onChange={(enabled) => void themeStore.save(enabled ? "system" : themeStore.current)}
+			onChange={(enabled) => void useThemeStore.getState().save(enabled ? "system" : useThemeStore.getState().current)}
 		/>
 	);
 }

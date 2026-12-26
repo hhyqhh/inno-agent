@@ -5,8 +5,7 @@ import { darkThemeVariables, init as initWorkbookWasm, IronCalc } from "@ironcal
 import "@ironcalc/workbook/style.css";
 import initXlsxWasm, { Model as XlsxModel } from "@ironcalc/wasm-xlsx";
 import { apiRawFetch } from "../../api/client.js";
-import { themeStore } from "../../stores/theme-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 let wasmReadyPromise: Promise<void> | null = null;
@@ -25,7 +24,7 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 	const { t } = useTranslation();
 	const tRef = useRef(t);
 	tRef.current = t;
-	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
+	const theme = useThemeStore((s) => s.current);
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const modelRef = useRef<XlsxModel | null>(null);
 	const sourceRef = useRef<Uint8Array | null>(null);

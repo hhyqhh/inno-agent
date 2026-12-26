@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Puzzle, RefreshCw, Search, X } from "lucide-react";
-import { pluginsStore } from "../stores/plugins-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { usePluginsStore } from "../stores/plugins-store.js";
 import type { PluginCategory, PluginDescriptor, PluginId } from "../types/plugins.js";
-import { useStoreSnapshot } from "./hooks.js";
 import { PluginDetailView } from "./plugins/PluginDetailView.js";
 import { PluginRowCard } from "./plugins/PluginRowCard.js";
 import { UninstallPluginDialog } from "./plugins/UninstallPluginDialog.js";
@@ -35,28 +35,30 @@ export function PluginsPanel() {
 	const autoInstallQueuedRef = useRef(false);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
-	const state = useStoreSnapshot(pluginsStore, () => ({
-		plugins: pluginsStore.plugins,
-		platform: pluginsStore.platform,
-		isLoading: pluginsStore.isLoading,
-		hasLoaded: pluginsStore.hasLoaded,
-		error: pluginsStore.error,
-		isCheckingOffice: pluginsStore.isCheckingOffice,
-		officeInstallProgress: pluginsStore.officeInstallProgress,
-		pendingFocusPluginId: pluginsStore.pendingFocusPluginId,
-		pendingAutoInstallOffice: pluginsStore.pendingAutoInstallOffice,
-		savingVersion: pluginsStore.savingIds.size,
-	}));
+	const state = usePluginsStore(
+		useShallow((s) => ({
+			plugins: s.plugins,
+			platform: s.platform,
+			isLoading: s.isLoading,
+			hasLoaded: s.hasLoaded,
+			error: s.error,
+			isCheckingOffice: s.isCheckingOffice,
+			officeInstallProgress: s.officeInstallProgress,
+			pendingFocusPluginId: s.pendingFocusPluginId,
+			pendingAutoInstallOffice: s.pendingAutoInstallOffice,
+			savingIds: s.savingIds,
+		})),
+	);
 
 	useEffect(() => {
-		void pluginsStore.load();
+		void usePluginsStore.getState().load();
 	}, []);
 
 	// Consume cross-page deep links (e.g. "Install LibreOffice" from document preview):
 	// focus the target plugin detail view and trigger managed installation once loaded.
 	useEffect(() => {
 		if (state.pendingFocusPluginId || state.pendingAutoInstallOffice) {
-			const { focusPluginId, autoInstallOffice } = pluginsStore.consumePendingNavigation();
+			const { focusPluginId, autoInstallOffice } = usePluginsStore.getState().consumePendingNavigation();
 			if (focusPluginId) setSelectedId(focusPluginId);
 			if (autoInstallOffice) autoInstallQueuedRef.current = true;
 		}
@@ -65,7 +67,7 @@ export function PluginsPanel() {
 		const officePlugin = state.plugins.find((p) => p.id === "office-engine");
 		const status = officePlugin?.config?.officeEngine?.status;
 		const supported = officePlugin?.config?.officeInstallSupported !== false;
-		if (officePlugin && status !== "available" && supported && !pluginsStore.isOfficeInstalling()) {
+		if (officePlugin && status !== "available" && supported && !usePluginsStore.getState().isOfficeInstalling()) {
 			void handleStartOfficeInstall();
 		}
 	}, [state.pendingFocusPluginId, state.pendingAutoInstallOffice, state.hasLoaded, state.plugins]);
@@ -110,7 +112,7 @@ export function PluginsPanel() {
 
 	async function handleToggle(plugin: PluginDescriptor, enabled: boolean) {
 		try {
-			const updated = await pluginsStore.update(plugin.id, { enabled });
+			const updated = await usePluginsStore.getState().update(plugin.id, { enabled });
 			if (updated?.restartRequired) {
 				pushNotice({
 					tone: "neutral",
@@ -127,7 +129,7 @@ export function PluginsPanel() {
 
 	async function handleStartOfficeInstall() {
 		try {
-			await pluginsStore.startOfficeInstall();
+			await usePluginsStore.getState().startOfficeInstall();
 		} catch (err) {
 			pushNotice({
 				tone: "danger",
@@ -138,7 +140,7 @@ export function PluginsPanel() {
 
 	async function handleCancelOfficeInstall() {
 		try {
-			await pluginsStore.cancelOfficeInstall();
+			await usePluginsStore.getState().cancelOfficeInstall();
 			pushNotice({
 				tone: "neutral",
 				title: t("plugins.officeEngine.cancelledToast", "已取消安装"),
@@ -155,12 +157,12 @@ export function PluginsPanel() {
 		<UninstallPluginDialog
 			plugin={uninstallTarget}
 			platform={state.platform}
-			isSaving={pluginsStore.isSaving(uninstallTarget.id)}
+			isSaving={usePluginsStore.getState().isSaving(uninstallTarget.id)}
 			onClose={() => setUninstallTargetId(null)}
 			onDisable={() => handleToggle(uninstallTarget, false)}
 			onRemoveOfficePathAndDisable={async () => {
 				try {
-					await pluginsStore.update("office-engine", { path: null, enabled: false });
+					await usePluginsStore.getState().update("office-engine", { path: null, enabled: false });
 					pushNotice({
 						tone: "neutral",
 						title: t("plugins.uninstall.officeRemovedToast", "已移除自定义路径并停用插件"),
@@ -174,7 +176,7 @@ export function PluginsPanel() {
 			}}
 			onUninstallManagedOffice={async () => {
 				try {
-					await pluginsStore.uninstallManagedOffice();
+					await usePluginsStore.getState().uninstallManagedOffice();
 					pushNotice({
 						tone: "neutral",
 						title: t("plugins.uninstall.officeManagedRemovedToast", "已卸载应用内 LibreOffice"),
@@ -195,7 +197,7 @@ export function PluginsPanel() {
 				<PluginDetailView
 					plugin={selectedPlugin}
 					platform={state.platform}
-					isSaving={pluginsStore.isSaving(selectedPlugin.id)}
+					isSaving={usePluginsStore.getState().isSaving(selectedPlugin.id)}
 					isCheckingOffice={state.isCheckingOffice}
 					officeInstallProgress={state.officeInstallProgress}
 					needsRestart={selectedPlugin.restartRequired}
@@ -203,10 +205,10 @@ export function PluginsPanel() {
 					onToggle={(enabled) => handleToggle(selectedPlugin, enabled)}
 					onRequestUninstall={() => setUninstallTargetId(selectedPlugin.id)}
 					onUpdate={async (payload) => {
-						await pluginsStore.update(selectedPlugin.id, payload);
+						await usePluginsStore.getState().update(selectedPlugin.id, payload);
 					}}
 					onCheckOffice={async () => {
-						await pluginsStore.checkOffice();
+						await usePluginsStore.getState().checkOffice();
 					}}
 					onStartOfficeInstall={handleStartOfficeInstall}
 					onCancelOfficeInstall={handleCancelOfficeInstall}
@@ -276,7 +278,7 @@ export function PluginsPanel() {
 							aria-label={t("plugins.refresh", "刷新插件状态")}
 							title={t("plugins.refresh", "刷新插件状态")}
 							disabled={state.isLoading}
-							onClick={() => void pluginsStore.load(true)}
+							onClick={() => void usePluginsStore.getState().load(true)}
 						>
 							<RefreshCw size={14} className={state.isLoading ? "animate-spin" : ""} />
 						</IconButton>
@@ -287,7 +289,7 @@ export function PluginsPanel() {
 				{state.error ? (
 					<div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-4 py-3 text-sm text-[var(--inno-danger)]">
 						<span>{state.error}</span>
-						<Button variant="secondary" size="xs" shape="pill" onClick={() => void pluginsStore.load(true)}>
+						<Button variant="secondary" size="xs" shape="pill" onClick={() => void usePluginsStore.getState().load(true)}>
 							{t("common.retry", "重试")}
 						</Button>
 					</div>
@@ -327,7 +329,7 @@ export function PluginsPanel() {
 										<PluginRowCard
 											key={plugin.id}
 											plugin={plugin}
-											isSaving={pluginsStore.isSaving(plugin.id)}
+											isSaving={usePluginsStore.getState().isSaving(plugin.id)}
 											needsRestart={plugin.restartRequired}
 											installProgress={plugin.id === "office-engine" ? state.officeInstallProgress : null}
 											onOpen={() => setSelectedId(plugin.id)}

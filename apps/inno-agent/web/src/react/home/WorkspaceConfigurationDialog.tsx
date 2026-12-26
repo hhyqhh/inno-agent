@@ -19,9 +19,9 @@ import { getSkillContent, getSkillLibraryContent, listSkillLibrary, listSkills }
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import type { SkillDisplayCopies, SkillInfo } from "../../types/skills.js";
 import { stripSkillFrontmatter } from "../../utils/skill-markdown.js";
-import { skillsStore } from "../../stores/skills-store.js";
+import { useSkillsStore } from "../../stores/skills-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
 import {
 	Button,
@@ -97,7 +97,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 }) {
 	const { t, i18n } = useTranslation();
 	const language = i18n?.language ?? "zh-CN";
-	const [displayCopies, setDisplayCopies] = useState<SkillDisplayCopies>(() => skillsStore.displayCopies ?? {});
+	const [displayCopies, setDisplayCopies] = useState<SkillDisplayCopies>(() => useSkillsStore.getState?.()?.displayCopies ?? {});
 
 	// Create mode starts on AI one-line description by default; edit mode opens directly on General.
 	const [section, setSection] = useState<NavSection>(workspace ? "general" : "ai");
@@ -167,11 +167,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	const activeFilter: SkillFilter = skillFilter === "recommended" && !hasRecommendations ? "all" : skillFilter;
 
 	useEffect(() => {
-		const syncCopies = () => setDisplayCopies({ ...(skillsStore.displayCopies ?? {}) });
+		const syncCopies = () => setDisplayCopies({ ...(useSkillsStore.getState?.()?.displayCopies ?? {}) });
 		syncCopies();
-		const unsubscribe = typeof skillsStore.on === "function" ? skillsStore.on("change", syncCopies) : undefined;
-		if (typeof skillsStore.load === "function" && Object.keys(skillsStore.displayCopies ?? {}).length === 0) {
-			void skillsStore.load();
+		const unsubscribe = typeof useSkillsStore.subscribe === "function" ? useSkillsStore.subscribe(syncCopies) : undefined;
+		const currentSkills = useSkillsStore.getState?.();
+		if (typeof currentSkills?.load === "function" && Object.keys(currentSkills.displayCopies ?? {}).length === 0) {
+			void currentSkills.load();
 		}
 		return () => { unsubscribe?.(); };
 	}, []);
@@ -406,7 +407,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			const payload = pendingLocationChange.kind === "external"
 				? { externalPath: pendingLocationChange.path, grantToken: pendingLocationChange.grantToken, migrateFiles }
 				: { externalPath: null };
-			const result = await workspacesStore.updateLocation(workspace.id, payload);
+			const result = await useWorkspacesStore.getState().updateLocation(workspace.id, payload);
 			const refreshed = await getWorkspaceLocation(workspace.id).catch(() => ({
 				id: workspace.id,
 				absolutePath: result.workspace.externalPath ?? "",
@@ -459,8 +460,8 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			const validLinks = new Set(availableLinks.map((item) => item.id));
 			const baseInput = { name: name.trim(), purpose, skillNames, skillScope, linkedWorkspaceIds: links.filter((id) => validLinks.has(id)) };
 			const saved = workspace
-				? await workspacesStore.update(workspace.id, baseInput)
-				: await workspacesStore.create(
+				? await useWorkspacesStore.getState().update(workspace.id, baseInput)
+				: await useWorkspacesStore.getState().create(
 					canPickFolder && locationMode === "external" && pickedDirectory
 						? { ...baseInput, externalPath: pickedDirectory.path, grantToken: pickedDirectory.grantToken }
 						: baseInput,
@@ -487,7 +488,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 		setImporting(skill.name);
 		setError("");
 		try {
-			const installed = await skillsStore.importFromLibrary(skill.name);
+			const installed = await useSkillsStore.getState().importFromLibrary(skill.name);
 			if (!installed?.enabled) throw new Error("Imported skill unavailable");
 			setSkills((previous) => [
 				...previous.filter((item) => item.name !== skill.name && item.name !== installed.name),

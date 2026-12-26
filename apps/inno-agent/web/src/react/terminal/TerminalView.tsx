@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { terminalStore } from "../../stores/terminal-store.js";
-import { themeStore, type ThemeId } from "../../stores/theme-store.js";
+import { useThemeStore, type ThemeId } from "../../stores/theme-store.js";
 
 interface TerminalViewProps {
 	tabId: string;
@@ -103,7 +103,7 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 			cursorWidth: 2,
 			cursorBlink: true,
 			convertEol: true,
-			theme: resolveTerminalTheme(themeStore.current),
+			theme: resolveTerminalTheme(useThemeStore.getState().current),
 			scrollback: 5000,
 		});
 		const fit = new FitAddon();
@@ -166,8 +166,10 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		ro.observe(host);
 
 		// React to theme switches live.
-		const offTheme = themeStore.on("change", () => {
-			term.options.theme = resolveTerminalTheme(themeStore.current);
+		const offTheme = useThemeStore.subscribe((state, prev) => {
+			if (state.current !== prev.current) {
+				term.options.theme = resolveTerminalTheme(state.current);
+			}
 		});
 
 		return () => {

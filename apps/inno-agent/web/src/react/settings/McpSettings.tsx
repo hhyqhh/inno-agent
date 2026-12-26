@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { settingsStore } from "../../stores/settings-store.js";
-import { mcpStore } from "../../stores/mcp-store.js";
+import { useMcpStore } from "../../stores/mcp-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import type { InnoSettings } from "../../types/settings.js";
 import type { McpServerEntry, McpServerView, McpServerRuntimeStatus } from "../../types/mcp.js";
@@ -16,9 +17,7 @@ function McpMasterCard({ settings }: { settings: InnoSettings }) {
 	const { isSavingMcp } = useStoreSnapshot(settingsStore, () => ({
 		isSavingMcp: settingsStore.isSavingMcp,
 	}));
-	const { adapterLoaded } = useStoreSnapshot(mcpStore, () => ({
-		adapterLoaded: mcpStore.overview?.adapterLoaded ?? false,
-	}));
+	const adapterLoaded = useMcpStore((s) => s.overview?.adapterLoaded ?? false);
 	const enabled = settings.mcp?.enabled === true;
 	// Config and runtime disagree → the toggle was flipped after boot and the
 	// extension set only changes on restart.
@@ -172,7 +171,7 @@ function ServerForm({
 		setError(null);
 		try {
 			const entry = buildEntry();
-			await mcpStore.upsertServer(form.name.trim(), entry);
+			await useMcpStore.getState().upsertServer(form.name.trim(), entry);
 			onDone();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
@@ -386,7 +385,7 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 	async function handleToggle(next: boolean) {
 		setBusy(true);
 		try {
-			await mcpStore.setDisabled(view.name, !next);
+			await useMcpStore.getState().setDisabled(view.name, !next);
 		} catch {
 			// error surfaced via store
 		} finally {
@@ -397,7 +396,7 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 	async function handleDelete() {
 		setBusy(true);
 		try {
-			await mcpStore.deleteServer(view.name);
+			await useMcpStore.getState().deleteServer(view.name);
 		} catch {
 			// error surfaced via store
 		} finally {
@@ -493,15 +492,17 @@ function ServerRow({ view, onEdit }: { view: McpServerView; onEdit: () => void }
 
 function McpServersCard() {
 	const { t } = useTranslation();
-	const { overview, isLoading, error } = useStoreSnapshot(mcpStore, () => ({
-		overview: mcpStore.overview,
-		isLoading: mcpStore.isLoading,
-		error: mcpStore.error,
-	}));
+	const { overview, isLoading, error } = useMcpStore(
+		useShallow((s) => ({
+			overview: s.overview,
+			isLoading: s.isLoading,
+			error: s.error,
+		})),
+	);
 	const [formOpen, setFormOpen] = useState<null | FormState>(null);
 
 	useEffect(() => {
-		void mcpStore.load();
+		void useMcpStore.getState().load();
 	}, []);
 
 	const servers = overview?.servers ?? [];

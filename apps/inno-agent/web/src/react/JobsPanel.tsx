@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
-import { jobsStore } from "../stores/jobs-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useJobsStore } from "../stores/jobs-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { listJobRuns, runJob } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
 import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	IconButton,
@@ -83,13 +83,17 @@ export function JobsPanel() {
 	const [isLoadingRuns, setIsLoadingRuns] = useState(false);
 	const [refreshSignal, setRefreshSignal] = useState(0);
 
-	const state = useStoreSnapshot(jobsStore, () => ({
-		jobs: jobsStore.jobs,
-		isLoading: jobsStore.isLoading,
-		runningJobId: jobsStore.runningJobId,
-	}));
+	const state = useJobsStore(
+		useShallow((s) => ({
+			jobs: s.jobs,
+			isLoading: s.isLoading,
+			runningJobId: s.runningJobId,
+		})),
+	);
 
-	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.nonTemp);
+	const allWorkspaces = useWorkspacesStore((s) => s.workspaces);
+	const workspacesHasLoaded = useWorkspacesStore((s) => s.hasLoaded);
+	const workspaces = useMemo(() => allWorkspaces.filter((w) => !w.isTemp), [allWorkspaces]);
 	const workspaceNameById = useMemo(
 		() => new Map(workspaces.map((ws) => [ws.id, ws.name])),
 		[workspaces],
@@ -121,14 +125,14 @@ export function JobsPanel() {
 	}, []);
 
 	useEffect(() => {
-		void jobsStore.load();
-		if (!workspacesStore.hasLoaded) void workspacesStore.load();
+		void useJobsStore.getState().load();
+		if (!useWorkspacesStore.getState().hasLoaded) void useWorkspacesStore.getState().load();
 		void loadRuns();
-		const intent = jobsStore.takeReminderEditor();
+		const intent = useJobsStore.getState().takeReminderEditor();
 		if (!intent) return;
 		if (intent.id === null) openNewForm(true);
 		else {
-			const job = jobsStore.jobs.find((item) => item.id === intent.id);
+			const job = useJobsStore.getState().jobs.find((item) => item.id === intent.id);
 			if (job) openEditForm(job);
 		}
 	}, [loadRuns]);
@@ -141,7 +145,7 @@ export function JobsPanel() {
 		setEditingJob(null);
 		setNewReminder(reminder);
 		const activeWsId = workspaceStore.activeWorkspaceId ?? "";
-		const defaultWorkspaceId = !reminder && workspacesStore.nonTemp.some((ws) => ws.id === activeWsId)
+		const defaultWorkspaceId = !reminder && useWorkspacesStore.getState().getNonTemp().some((ws) => ws.id === activeWsId)
 			? activeWsId
 			: "";
 		setForm(
@@ -203,7 +207,7 @@ export function JobsPanel() {
 		setIsSaving(true);
 		try {
 			if (editingJob) {
-				await jobsStore.update(editingJob.id, {
+				await useJobsStore.getState().update(editingJob.id, {
 					name: form.name,
 					cron,
 					taskType: form.taskType,
@@ -224,7 +228,7 @@ export function JobsPanel() {
 					prompt: form.prompt || (isReminder ? form.name : ""),
 					enabled: form.enabled,
 				};
-				await jobsStore.create(input);
+				await useJobsStore.getState().create(input);
 			}
 			setShowForm(false);
 		} catch (err) {
@@ -239,7 +243,7 @@ export function JobsPanel() {
 		if (!requiresCheckIn(job.taskType)) {
 			try {
 				const result = await runJob(job.id);
-				void jobsStore.load();
+				void useJobsStore.getState().load();
 				void loadRuns();
 				refreshInAppReminders();
 				if (!result.success) {
@@ -277,11 +281,11 @@ export function JobsPanel() {
 			danger: true,
 		});
 		if (!confirmed) return;
-		await jobsStore.remove(job.id);
+		await useJobsStore.getState().remove(job.id);
 	}
 
 	function handleRefreshAll() {
-		void jobsStore.load();
+		void useJobsStore.getState().load();
 		void loadRuns();
 		setRefreshSignal((n) => n + 1);
 	}
@@ -441,7 +445,7 @@ export function JobsPanel() {
 											? checkInStatus?.jobs.find((entry) => entry.jobId === job.id)
 											: undefined;
 										const workspaceLabel = job.workspaceId ? workspaceNameById.get(job.workspaceId) : undefined;
-										const workspaceMissing = Boolean(job.workspaceId) && workspacesStore.hasLoaded && !workspaceLabel;
+										const workspaceMissing = Boolean(job.workspaceId) && workspacesHasLoaded && !workspaceLabel;
 										return (
 											<JobListItem
 												key={job.id}
@@ -453,7 +457,7 @@ export function JobsPanel() {
 												isRunning={state.runningJobId === job.id}
 												onRun={(target) => void handleRunJob(target)}
 												onEdit={openEditForm}
-												onToggle={(target, enabled) => void jobsStore.update(target.id, { enabled })}
+												onToggle={(target, enabled) => void useJobsStore.getState().update(target.id, { enabled })}
 												onDelete={(target) => void handleDeleteJob(target)}
 											/>
 										);

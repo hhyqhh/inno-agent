@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { appStore } from "../stores/app-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { previewTabKey, workspaceStore } from "../stores/workspace-store.js";
 import * as workspaceApi from "../api/workspace.js";
 import { settingsStore } from "../stores/settings-store.js";
@@ -77,7 +77,7 @@ const previousWorkspace = { previewTabs: workspaceStore.previewTabs, activePrevi
 
 beforeEach(() => {
 	vi.spyOn(sessionsStore, "load").mockResolvedValue(undefined);
-	vi.spyOn(workspacesStore, "load").mockResolvedValue(undefined);
+	useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
 	vi.stubGlobal("innerWidth", 612);
 	vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));

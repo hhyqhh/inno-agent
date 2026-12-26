@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { homeShortcutsStore } from "../../stores/home-shortcuts-store.js";
+import { useHomeShortcutsStore } from "../../stores/home-shortcuts-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { TooltipProvider } from "../ui/index.js";
 import { HomeShortcuts } from "./HomeShortcuts.js";
@@ -22,7 +22,7 @@ beforeAll(() => {
 
 afterEach(() => {
 	cleanup();
-	homeShortcutsStore.update([]);
+	useHomeShortcutsStore.getState().update([]);
 	sessionsStore.sessions = [];
 });
 
@@ -43,7 +43,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("renders skeleton cards instead of flashing empty state while workspaces are loading on cold start", () => {
-		homeShortcutsStore.update([
+		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-1", size: "standard" },
 			{ key: "workspace:ws-2", size: "wide" },
 		]);
@@ -101,7 +101,7 @@ describe("chat welcome shortcuts", () => {
 				channels: ["web"],
 			},
 		];
-		homeShortcutsStore.update([
+		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-1", size: "standard" },
 			{ key: "workspace:ws-2", size: "standard" },
 		]);
@@ -130,7 +130,7 @@ describe("chat welcome shortcuts", () => {
 
 	it("closes the card options popover after performing an action", () => {
 		const onEdit = vi.fn();
-		homeShortcutsStore.update([{ key: "workspace:ws-1", size: "standard" }]);
+		useHomeShortcutsStore.getState().update([{ key: "workspace:ws-1", size: "standard" }]);
 		const workspaces = [
 			{ id: "ws-1", name: "AI4Math", relPath: "ai4math", createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z", isTemp: false },
 		];
@@ -141,7 +141,7 @@ describe("chat welcome shortcuts", () => {
 
 		fireEvent.click(screen.getByRole("radio", { name: "home.wide" }));
 		expect(screen.queryByRole("button", { name: "home.editWorkspace" })).toBeNull();
-		expect(homeShortcutsStore.cards[0]?.size).toBe("wide");
+		expect(useHomeShortcutsStore.getState().cards[0]?.size).toBe("wide");
 
 		fireEvent.click(screen.getByRole("button", { name: "home.cardOptions" }));
 		fireEvent.click(screen.getByRole("button", { name: "home.editWorkspace" }));
@@ -150,7 +150,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("shows a tooltip with the workspace purpose when present", () => {
-		homeShortcutsStore.update([
+		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-with-purpose", size: "standard" },
 			{ key: "workspace:ws-plain", size: "standard" },
 		]);
@@ -189,7 +189,7 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("merges privateSkillNames onto wide workspace cards", () => {
-		homeShortcutsStore.update([{ key: "workspace:ws-priv", size: "wide" }]);
+		useHomeShortcutsStore.getState().update([{ key: "workspace:ws-priv", size: "wide" }]);
 		const workspaces = [
 			{
 				id: "ws-priv",
@@ -218,7 +218,7 @@ describe("chat welcome shortcuts", () => {
 				channels: ["web"],
 			},
 		];
-		homeShortcutsStore.update([
+		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-wide", size: "wide" },
 		]);
 		const workspaces = [
@@ -394,7 +394,7 @@ describe("chat welcome shortcuts", () => {
 		}));
 
 		try {
-			homeShortcutsStore.update([
+			useHomeShortcutsStore.getState().update([
 				{ key: "workspace:ws-1", size: "standard" },
 				{ key: "workspace:ws-2", size: "standard" },
 			]);

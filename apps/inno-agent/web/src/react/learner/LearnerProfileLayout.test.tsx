@@ -3,7 +3,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import * as learnerApi from "../../api/learner.js";
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { learnerStore } from "../../stores/learner-store.js";
+import { useLearnerStore } from "../../stores/learner-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { TooltipProvider } from "../ui/index.js";
 import { LearnerProfilePanel } from "../LearnerProfilePanel.js";
@@ -32,13 +32,14 @@ beforeAll(() => {
 
 afterEach(() => {
 	cleanup();
-	learnerStore.profile = null;
+	useLearnerStore.setState(useLearnerStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
 function seedProfile() {
-	vi.spyOn(learnerStore, "load").mockResolvedValue();
-	learnerStore.profile = {
+	useLearnerStore.setState({
+		load: vi.fn(async () => undefined),
+		profile: {
 		learner_id: "test",
 		version: 12,
 		updated_at: "2026-12-01T14:42:00.000Z",
@@ -100,7 +101,8 @@ function seedProfile() {
 			avoid: ["dry_syntax_drills"],
 		},
 		profile_summary: "",
-	};
+	},
+	});
 }
 
 function renderPanel() {
@@ -186,7 +188,8 @@ it("launches a 1-click AI review chat session from today's action queue", async 
 it("generates learner bio with AI from the compact empty state", async () => {
 	seedProfile();
 	const genSpy = vi.spyOn(learnerApi, "generateLearnerSummary").mockResolvedValue("我正在系统夯实 Python 基础并同步积累四级词汇。");
-	const patchSpy = vi.spyOn(learnerStore, "patchSummary").mockResolvedValue();
+	const patchSpy = vi.fn(async () => undefined);
+	useLearnerStore.setState({ patchSummary: patchSpy });
 
 	renderPanel();
 	fireEvent.click(screen.getByRole("tab", { name: /profile\.tabs\.profile/ }));

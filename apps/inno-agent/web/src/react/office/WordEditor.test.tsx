@@ -3,7 +3,7 @@ import { createRef, forwardRef, useEffect, useImperativeHandle, type ReactElemen
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocxEditorProps } from "@docx-editor.dev/react";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { themeStore } from "../../stores/theme-store.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import { WordEditor, type WordEditorHandle } from "./WordEditor.js";
 import { TooltipProvider } from "../ui/index.js";
 
@@ -55,7 +55,7 @@ beforeEach(() => {
 		close: { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } },
 	});
 });
-afterEach(() => { cleanup(); themeStore.apply("light"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); useThemeStore.getState().apply("light"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("EigenPal inline Word editor", () => {
 	it("loads original DOCX bytes directly, ignores load events, and does not export on each edit", async () => {
@@ -103,7 +103,7 @@ describe("EigenPal inline Word editor", () => {
 		const { rerender, onClose } = await open();
 		const original = engine.props?.document;
 		fireEvent.click(screen.getByRole("button", { name: "Type character" }));
-		act(() => themeStore.apply("dark"));
+		act(() => useThemeStore.getState().apply("dark"));
 		expect(engine.props?.colorMode).toBe("dark");
 		rerender(<WordEditor file={{ ...file }} workspaceId="owner" active={false} onClose={onClose} />);
 		expect(engine.props?.document).toBe(original);

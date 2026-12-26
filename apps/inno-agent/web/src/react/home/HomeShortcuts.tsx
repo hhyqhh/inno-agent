@@ -5,8 +5,9 @@ import { DragDropProvider } from "@dnd-kit/react";
 import { isSortable, useSortable } from "@dnd-kit/react/sortable";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
-import { homeShortcutsStore, type ShortcutCard, type ShortcutKey } from "../../stores/home-shortcuts-store.js";
-import { jobsStore } from "../../stores/jobs-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useHomeShortcutsStore, type ShortcutCard, type ShortcutKey } from "../../stores/home-shortcuts-store.js";
+import { useJobsStore } from "../../stores/jobs-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
@@ -52,8 +53,8 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	disabled?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
-	const cards = useStoreSnapshot(homeShortcutsStore, () => homeShortcutsStore.cards);
-	const jobsState = useStoreSnapshot(jobsStore, () => ({ jobs: jobsStore.jobs, hasLoaded: jobsStore.hasLoaded }));
+	const cards = useHomeShortcutsStore((s) => s.cards);
+	const jobsState = useJobsStore(useShallow((s) => ({ jobs: s.jobs, hasLoaded: s.hasLoaded })));
 	const jobs = jobsState.jobs;
 	const jobsLoading = !jobsState.hasLoaded;
 	const sessions = useStoreSnapshot(sessionsStore, () => sessionsStore.sessions);
@@ -114,8 +115,8 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 	const showAddSlot = arranged.length > 0 && !hasPending && columns > 1 && usedSlots % columns !== 0;
 
 	useEffect(() => {
-		void jobsStore.load();
-		const refresh = () => { if (!document.hidden) void jobsStore.load(); };
+		void useJobsStore.getState().load();
+		const refresh = () => { if (!document.hidden) void useJobsStore.getState().load(); };
 		const timer = window.setInterval(refresh, 30_000);
 		window.addEventListener("focus", refresh);
 		return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
@@ -249,11 +250,11 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 		const shown = new Set(next.map((card) => card.key));
 		let index = 0;
 		pendingFocus.current = focus;
-		homeShortcutsStore.update(cards.map((card) => shown.has(card.key) ? next[index++] : card));
+		useHomeShortcutsStore.getState().update(cards.map((card) => shown.has(card.key) ? next[index++] : card));
 	}
 
 	function openJobs(id?: string | null) {
-		jobsStore.requestReminderEditor(id);
+		useJobsStore.getState().requestReminderEditor(id);
 		appStore.setPage("jobs");
 	}
 
@@ -391,13 +392,13 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 								{workspace || reminder ? <Button variant="ghost" size="xs" onClick={() => { setOpenMenu(undefined); workspace ? onEdit(workspace) : openJobs(reminder!.id); }}>{t(workspace ? "home.editWorkspace" : "home.editReminder")}</Button> : null}
 								<div className="inno-home-options-row"><span>{t("home.width")}</span>
 									<SegmentedControl<ShortcutCard["size"]> shape="pill" size="compact" value={card.size} ariaLabel={t("home.width")} items={[{ value: "standard", label: t("home.standard") }, { value: "wide", label: t("home.wide") }]}
-										onValueChange={(size) => { setOpenMenu(undefined); homeShortcutsStore.update(cards.map((item) => item.key === card.key ? { ...item, size } : item)); }} />
+										onValueChange={(size) => { setOpenMenu(undefined); useHomeShortcutsStore.getState().update(cards.map((item) => item.key === card.key ? { ...item, size } : item)); }} />
 								</div>
 								<div className="inno-home-options-row"><span>{t("home.order")}</span><div className="flex">
 									<IconButton size="xs" aria-label={t("home.moveBack")} disabled={!back} onClick={() => { setOpenMenu(undefined); if (back) reorder(back, card.key); }}><ArrowLeft size={14} /></IconButton>
 									<IconButton size="xs" aria-label={t("home.moveForward")} disabled={!forward} onClick={() => { setOpenMenu(undefined); if (forward) reorder(forward, card.key); }}><ArrowRight size={14} /></IconButton>
 								</div></div>
-								<Button variant="ghost" size="xs" className="text-[var(--inno-danger)]" onClick={() => { setOpenMenu(undefined); homeShortcutsStore.update(cards.filter((item) => item.key !== card.key)); addButton.current?.focus(); }}><X size={14} />{t("home.remove")}</Button>
+								<Button variant="ghost" size="xs" className="text-[var(--inno-danger)]" onClick={() => { setOpenMenu(undefined); useHomeShortcutsStore.getState().update(cards.filter((item) => item.key !== card.key)); addButton.current?.focus(); }}><X size={14} />{t("home.remove")}</Button>
 							</PopoverContent>
 						</Popover>
 					</div>
@@ -522,7 +523,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 							{group.items.map((item) => {
 								const added = cards.some((card) => card.key === item.key);
 								return <MenuOption key={item.key} className="inno-home-picker-item" data-added={added || undefined} disabled={added}
-									onClick={() => homeShortcutsStore.add(item.key)}>
+									onClick={() => useHomeShortcutsStore.getState().add(item.key)}>
 									<span className="inno-home-picker-icon" data-kind={item.kind} aria-hidden="true">
 										{item.kind === "workspace" ? <WorkspaceFolderIcon size={20} /> : <Clock size={16} strokeWidth={1.5} />}
 									</span>

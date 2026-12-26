@@ -7,7 +7,8 @@ import { appStore, type AppPage } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
+function setTestWorkspaces(workspaces: unknown[]) { useWorkspacesStore.setState({ workspaces: workspaces as ReturnType<typeof useWorkspacesStore.getState>["workspaces"] }); }
 import { SessionSidebar } from "./SessionSidebar.js";
 import {
 	WELCOME_COMPOSER_SCOPE,
@@ -72,7 +73,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		sessionsStore.sessions = [];
 		sessionsStore.isLoading = false;
 		sessionsStore.currentSessionId = null;
-		workspacesStore.workspaces = [];
+		setTestWorkspaces([]);
 	});
 
 	afterEach(() => {
@@ -401,14 +402,14 @@ describe("Desktop sidebar message/file navigation", () => {
 		vi.stubGlobal("innerWidth", 900);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		const openSessionSpy = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
-		workspacesStore.workspaces = [{
+		setTestWorkspaces([{
 			id: "ws-1",
 			name: "Demo Workspace",
 			path: "/tmp/demo",
 			kind: "directory",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
-		} as any];
+		} as any]);
 		sessionsStore.sessions = [{
 			id: "sess-1",
 			name: "Workspace Chat",
@@ -430,14 +431,14 @@ describe("Desktop sidebar message/file navigation", () => {
 	it("does not auto-open the right file sidebar when opening a workspace conversation in a wide desktop window", () => {
 		vi.stubGlobal("innerWidth", 1600);
 		const openSessionSpy = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
-		workspacesStore.workspaces = [{
+		setTestWorkspaces([{
 			id: "ws-1",
 			name: "Demo Workspace",
 			path: "/tmp/demo",
 			kind: "directory",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
-		} as any];
+		} as any]);
 		sessionsStore.sessions = [{
 			id: "sess-1",
 			name: "Workspace Chat",
@@ -460,14 +461,14 @@ describe("Desktop sidebar message/file navigation", () => {
 		vi.stubGlobal("innerWidth", 900);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		const beginNewSessionSpy = vi.spyOn(sessionsStore, "beginNewSessionIn").mockImplementation(() => {});
-		workspacesStore.workspaces = [{
+		setTestWorkspaces([{
 			id: "ws-1",
 			name: "Demo Workspace",
 			path: "/tmp/demo",
 			kind: "directory",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
-		} as any];
+		} as any]);
 		sessionsStore.sessions = [];
 
 		render(<Layout />);
@@ -510,7 +511,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		sessionsStore.searchQuery = "";
 		sessionsStore.pendingNewSession = false;
 		sessionsStore.preselectedWorkspaceId = undefined;
-		workspacesStore.workspaces = [];
+		setTestWorkspaces([]);
 		workspaceStore.activeWorkspaceId = null;
 	});
 
@@ -531,7 +532,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const activeWorkspaceId = currentSessionId ? "ws-temp" : null;
 		workspaceStore.activeWorkspaceId = activeWorkspaceId;
 		sessionsStore.sessions = hasSessions ? [makeSession("chat", "Workspace Chat", timestamp)] : [];
-		workspacesStore.workspaces = [{
+		setTestWorkspaces([{
 			id: "ws-target",
 			name: "Target Workspace",
 			relPath: "target",
@@ -539,7 +540,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			sessionIds: hasSessions ? ["chat"] : [],
 			createdAt: timestamp,
 			updatedAt: timestamp,
-		}];
+		}]);
 		render(<Layout />);
 		const title = screen.getByText("Target Workspace", { ignore: '[aria-hidden="true"]' });
 		const button = title.closest("button")!;
@@ -563,12 +564,12 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("toggles all pinned, regular, and temporary conversation lists without closing the active chat", async () => {
 		const timestamp = "2026-01-01T00:00:00.000Z";
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{ id: "pinned", name: "Pinned Workspace" },
 			{ id: "regular", name: "Regular Workspace" },
 		].map(({ id, name }) => ({
 			id, name, relPath: id, isTemp: false, sessionIds: [`${id}-chat`], createdAt: timestamp, updatedAt: timestamp,
-		}));
+		})));
 		localStorage.setItem("inno.sidebarPinnedWorkspaces", JSON.stringify(["pinned"]));
 		sessionsStore.sessions = [
 			makeSession("pinned-chat", "Pinned Chat", timestamp),
@@ -736,7 +737,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		];
 		sessionsStore.currentSessionId = "web-chat";
 		workspaceStore.activeWorkspaceId = "ws-1";
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{
 				id: "ws-1",
 				name: "Alpha",
@@ -746,7 +747,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 				createdAt: date,
 				updatedAt: date,
 			},
-		];
+		]);
 
 		render(<Layout />);
 
@@ -802,7 +803,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 	});
 
 	it("switches between workspace grouping and flat conversation list with workspace badges and bottom archived group", () => {
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{
 				id: "ws-alpha",
 				name: "Alpha Space",
@@ -813,7 +814,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 				createdAt: "2026-01-01T00:00:00.000Z",
 				updatedAt: "2026-01-01T00:00:00.000Z",
 			} as any,
-		];
+		]);
 		sessionsStore.sessions = [
 			makeSession("s-1", "Alpha Discussion", "2026-01-10T10:00:00.000Z"),
 			makeSession("s-2", "Quick Question", "2026-01-11T10:00:00.000Z"),
@@ -859,7 +860,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const wsBSessions = Array.from({ length: 7 }, (_, index) =>
 			makeSession(`wsb-${index + 1}`, `WSB Chat ${index + 1}`, new Date(Date.UTC(2026, 0, 15 - index)).toISOString()),
 		);
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{
 				id: "ws-a",
 				name: "Workspace A",
@@ -880,7 +881,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 				createdAt: "2026-01-01T00:00:00.000Z",
 				updatedAt: "2026-01-01T00:00:00.000Z",
 			} as any,
-		];
+		]);
 		sessionsStore.sessions = [
 			makeSession("wsa-1", "WSA Chat 1", "2026-01-20T00:00:00.000Z"),
 			...wsBSessions,
@@ -940,9 +941,9 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("indents workspace group sessions while keeping temporary chats and flat sessions view unindented", () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{ id: "ws-1", name: "Math", relPath: "ws-1", isTemp: false, sessionIds: ["s-ws"], createdAt: timestamp, updatedAt: timestamp },
-		];
+		]);
 		workspaceStore.activeWorkspaceId = "ws-1";
 		sessionsStore.sessions = [
 			makeSession("s-ws", "Workspace chat", timestamp, { workspaceId: "ws-1" }),
@@ -963,10 +964,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("restores previous workspace and section collapse state on remount instead of collapsing all workspaces", () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{ id: "ws-a", name: "Alpha", relPath: "ws-a", isTemp: false, sessionIds: ["s-a"], createdAt: timestamp, updatedAt: timestamp },
 			{ id: "ws-b", name: "Beta", relPath: "ws-b", isTemp: false, sessionIds: ["s-b"], createdAt: timestamp, updatedAt: timestamp },
-		];
+		]);
 		workspaceStore.activeWorkspaceId = "ws-a";
 		sessionsStore.currentSessionId = "s-a";
 		sessionsStore.sessions = [
@@ -1002,10 +1003,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("keeps pinned workspace drag handles inside hover actions rather than permanently visible at rest", () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{ id: "pin-1", name: "Pinned One", relPath: "pin-1", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp },
 			{ id: "pin-2", name: "Pinned Two", relPath: "pin-2", isTemp: false, sessionIds: ["s-2"], createdAt: timestamp, updatedAt: timestamp },
-		];
+		]);
 		localStorage.setItem("inno.sidebarPinnedWorkspaces", JSON.stringify(["pin-1", "pin-2"]));
 		sessionsStore.sessions = [
 			makeSession("s-1", "Chat 1", timestamp, { workspaceId: "pin-1" }),
@@ -1241,10 +1242,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 	it("hides zero workspace counts and swaps non-zero trailing counts out on hover", () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
 		sessionsStore.sessions = [makeSession("s-1", "Topic", timestamp)];
-		workspacesStore.workspaces = [
+		setTestWorkspaces([
 			{ id: "filled", name: "Filled", relPath: "filled", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp },
 			{ id: "empty", name: "Empty", relPath: "empty", isTemp: false, sessionIds: [], createdAt: timestamp, updatedAt: timestamp },
-		];
+		]);
 		const { container } = render(<Layout />);
 		const filledHeader = container.querySelector('[data-workspace-id="filled"]')!;
 		const emptyHeader = container.querySelector('[data-workspace-id="empty"]')!;
@@ -1265,10 +1266,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		localStorage.setItem("inno.sidebarCollapsedGroups", "[]");
 		const timestamp = "2026-12-01T10:00:00.000Z";
 		sessionsStore.sessions = Array.from({ length: 12 }, (_, i) => makeSession(String(i), "Topic " + i, timestamp));
-		workspacesStore.workspaces = [{
+		setTestWorkspaces([{
 			id: "group", name: "Group", isTemp: false, sessionIds: sessionsStore.sessions.map((item) => item.id),
 			path: "/tmp/group", kind: "directory", createdAt: timestamp, updatedAt: timestamp,
-		} as any];
+		} as any]);
 		const { container } = render(<Layout />);
 		const rows = () => container.querySelectorAll(".inno-sidebar-group-sessions [data-session-id]");
 		expect(rows()).toHaveLength(5);
@@ -1321,7 +1322,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("toggles workspace and session More menus closed when clicking the same trigger twice", async () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
-		workspacesStore.workspaces = [{ id: "ws-1", name: "Teaching Webpage", relPath: "ws-1", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp }];
+		setTestWorkspaces([{ id: "ws-1", name: "Teaching Webpage", relPath: "ws-1", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp }]);
 		sessionsStore.sessions = [makeSession("s-1", "制作课堂互动网页", timestamp)];
 		render(<Layout />);
 
@@ -1355,7 +1356,7 @@ describe("Web sidebar message and file navigation", () => {
 		appStore.page = "chat";
 		appStore.sidebarCollapsed = true;
 		sessionsStore.sessions = [];
-		workspacesStore.workspaces = [];
+		setTestWorkspaces([]);
 	});
 
 	afterEach(() => {
@@ -1417,7 +1418,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		localStorage.clear();
 		sessionsStore.sessions = [];
 		sessionsStore.currentSessionId = null;
-		workspacesStore.workspaces = [];
+		setTestWorkspaces([]);
 		chatStore.chatQueue = [];
 	});
 

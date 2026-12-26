@@ -1,4 +1,4 @@
-import { EventEmitter } from "./event-emitter.js";
+import { create } from "zustand";
 import {
 	cancelOfficeEngineInstall,
 	checkOfficeEngine,
@@ -17,10 +17,6 @@ import type {
 } from "../types/plugins.js";
 import { settingsStore } from "./settings-store.js";
 
-interface PluginsStoreEvents {
-	change: void;
-}
-
 function isInstallRunning(progress: LibreOfficeInstallProgress | null): boolean {
 	if (!progress) return false;
 	return progress.stage === "downloading"
@@ -29,183 +25,209 @@ function isInstallRunning(progress: LibreOfficeInstallProgress | null): boolean 
 		|| progress.stage === "verifying";
 }
 
-class PluginsStoreImpl extends EventEmitter<PluginsStoreEvents> {
-	plugins: PluginDescriptor[] = [];
-	platform = "";
-	isLoading = false;
-	hasLoaded = false;
-	error = "";
-	savingIds = new Set<PluginId>();
-	isCheckingOffice = false;
-	officeInstallProgress: LibreOfficeInstallProgress | null = null;
-	pendingFocusPluginId: PluginId | null = null;
-	pendingAutoInstallOffice = false;
-	private unsubscribeInstall: (() => void) | null = null;
+export interface PluginsState {
+	plugins: PluginDescriptor[];
+	platform: string;
+	isLoading: boolean;
+	hasLoaded: boolean;
+	error: string;
+	savingIds: ReadonlySet<PluginId>;
+	isCheckingOffice: boolean;
+	officeInstallProgress: LibreOfficeInstallProgress | null;
+	pendingFocusPluginId: PluginId | null;
+	pendingAutoInstallOffice: boolean;
+	requestOfficeEngineInstall: () => void;
+	consumePendingNavigation: () => { focusPluginId: PluginId | null; autoInstallOffice: boolean };
+	isOfficeAvailable: () => boolean;
+	isOfficeInstalling: () => boolean;
+	isSaving: (id: PluginId) => boolean;
+	load: (force?: boolean) => Promise<void>;
+	startOfficeInstall: () => Promise<void>;
+	cancelOfficeInstall: () => Promise<void>;
+	uninstallManagedOffice: () => Promise<void>;
+	update: (id: PluginId, payload: UpdatePluginPayload) => Promise<PluginDescriptor | undefined>;
+	checkOffice: (path?: string) => Promise<OfficeEngineInspection>;
+}
 
-	/**
-	 * Queue navigation into the Plugins page focused on `office-engine` and
-	 * automatically kick off the managed LibreOffice install when needed.
-	 */
-	requestOfficeEngineInstall(): void {
-		this.pendingFocusPluginId = "office-engine";
-		this.pendingAutoInstallOffice = true;
-		this.emit("change", undefined);
-	}
+let unsubscribeInstall: (() => void) | null = null;
 
-	consumePendingNavigation(): { focusPluginId: PluginId | null; autoInstallOffice: boolean } {
-		const result = {
-			focusPluginId: this.pendingFocusPluginId,
-			autoInstallOffice: this.pendingAutoInstallOffice,
-		};
-		if (result.focusPluginId !== null || result.autoInstallOffice) {
-			this.pendingFocusPluginId = null;
-			this.pendingAutoInstallOffice = false;
-		}
-		return result;
-	}
-
-	isOfficeAvailable(): boolean {
-		const officePlugin = (this.plugins ?? []).find((p) => p.id === "office-engine");
-		return officePlugin?.config?.officeEngine?.status === "available";
-	}
-
-	private attachInstallStream(): void {
-		if (this.unsubscribeInstall) return;
-		this.unsubscribeInstall = subscribeOfficeEngineInstall({
+export const usePluginsStore = create<PluginsState>()((set, get) => {
+	const attachInstallStream = (): void => {
+		if (unsubscribeInstall) return;
+		unsubscribeInstall = subscribeOfficeEngineInstall({
 			onProgress: (progress) => {
-				this.officeInstallProgress = progress;
-				this.emit("change", undefined);
+				set({ officeInstallProgress: progress });
 			},
 			onComplete: ({ progress, overview }) => {
-				this.unsubscribeInstall = null;
-				this.officeInstallProgress = progress;
-				if (overview) {
-					this.plugins = overview.plugins;
-					this.platform = overview.platform;
-				}
+				unsubscribeInstall = null;
+				set((state) => ({
+					officeInstallProgress: progress,
+					plugins: overview ? overview.plugins : state.plugins,
+					platform: overview ? overview.platform : state.platform,
+				}));
 				if (progress.stage === "done") {
 					void settingsStore.load();
 				}
-				this.emit("change", undefined);
 			},
 			onError: () => {
-				this.unsubscribeInstall = null;
-				this.emit("change", undefined);
+				unsubscribeInstall = null;
 			},
 		});
-	}
+	};
 
-	async load(force = false): Promise<void> {
-		if (this.isLoading) return;
-		if (this.hasLoaded && !force) return;
-		this.isLoading = true;
-		this.error = "";
-		this.emit("change", undefined);
-		try {
-			const data = await getPluginsOverview();
-			this.plugins = Array.isArray(data?.plugins) ? data.plugins : [];
-			this.platform = data?.platform ?? "";
-			this.hasLoaded = true;
-			const officePlugin = this.plugins.find((p) => p.id === "office-engine");
-			const remoteProgress = officePlugin?.config?.officeInstallProgress ?? null;
-			if (remoteProgress && remoteProgress.stage !== "idle") {
-				this.officeInstallProgress = remoteProgress;
-				if (isInstallRunning(remoteProgress)) {
-					this.attachInstallStream();
+	const withSaving = (id: PluginId, active: boolean): void => {
+		set((state) => {
+			const next = new Set(state.savingIds);
+			if (active) next.add(id);
+			else next.delete(id);
+			return { savingIds: next };
+		});
+	};
+
+	return {
+		plugins: [],
+		platform: "",
+		isLoading: false,
+		hasLoaded: false,
+		error: "",
+		savingIds: new Set<PluginId>(),
+		isCheckingOffice: false,
+		officeInstallProgress: null,
+		pendingFocusPluginId: null,
+		pendingAutoInstallOffice: false,
+
+		/**
+		 * Queue navigation into the Plugins page focused on `office-engine` and
+		 * automatically kick off the managed LibreOffice install when needed.
+		 */
+		requestOfficeEngineInstall(): void {
+			set({ pendingFocusPluginId: "office-engine", pendingAutoInstallOffice: true });
+		},
+
+		consumePendingNavigation(): { focusPluginId: PluginId | null; autoInstallOffice: boolean } {
+			const { pendingFocusPluginId, pendingAutoInstallOffice } = get();
+			const result = {
+				focusPluginId: pendingFocusPluginId,
+				autoInstallOffice: pendingAutoInstallOffice,
+			};
+			if (result.focusPluginId !== null || result.autoInstallOffice) {
+				set({ pendingFocusPluginId: null, pendingAutoInstallOffice: false });
+			}
+			return result;
+		},
+
+		isOfficeAvailable(): boolean {
+			const officePlugin = (get().plugins ?? []).find((p) => p.id === "office-engine");
+			return officePlugin?.config?.officeEngine?.status === "available";
+		},
+
+		isOfficeInstalling(): boolean {
+			return isInstallRunning(get().officeInstallProgress);
+		},
+
+		isSaving(id: PluginId): boolean {
+			return get().savingIds.has(id);
+		},
+
+		async load(force = false): Promise<void> {
+			if (get().isLoading) return;
+			if (get().hasLoaded && !force) return;
+			set({ isLoading: true, error: "" });
+			try {
+				const data = await getPluginsOverview();
+				const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
+				const platform = data?.platform ?? "";
+				const officePlugin = plugins.find((p) => p.id === "office-engine");
+				const remoteProgress = officePlugin?.config?.officeInstallProgress ?? null;
+				const hasRemoteProgress = Boolean(remoteProgress && remoteProgress.stage !== "idle");
+				set((state) => ({
+					plugins,
+					platform,
+					hasLoaded: true,
+					officeInstallProgress: hasRemoteProgress ? remoteProgress : state.officeInstallProgress,
+				}));
+				if (hasRemoteProgress && isInstallRunning(remoteProgress)) {
+					attachInstallStream();
 				}
+			} catch (err) {
+				set({ error: err instanceof Error ? err.message : "Failed to load plugins" });
+			} finally {
+				set({ isLoading: false });
 			}
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to load plugins";
-		} finally {
-			this.isLoading = false;
-			this.emit("change", undefined);
-		}
-	}
+		},
 
-	async startOfficeInstall(): Promise<void> {
-		this.error = "";
-		const { progress } = await startOfficeEngineInstall();
-		this.officeInstallProgress = progress;
-		this.emit("change", undefined);
-		this.attachInstallStream();
-	}
+		async startOfficeInstall(): Promise<void> {
+			set({ error: "" });
+			const { progress } = await startOfficeEngineInstall();
+			set({ officeInstallProgress: progress });
+			attachInstallStream();
+		},
 
-	async cancelOfficeInstall(): Promise<void> {
-		const { progress } = await cancelOfficeEngineInstall();
-		this.officeInstallProgress = progress;
-		this.unsubscribeInstall?.();
-		this.unsubscribeInstall = null;
-		this.emit("change", undefined);
-	}
+		async cancelOfficeInstall(): Promise<void> {
+			const { progress } = await cancelOfficeEngineInstall();
+			unsubscribeInstall?.();
+			unsubscribeInstall = null;
+			set({ officeInstallProgress: progress });
+		},
 
-	async uninstallManagedOffice(): Promise<void> {
-		this.savingIds.add("office-engine");
-		this.error = "";
-		this.emit("change", undefined);
-		try {
-			const { overview } = await uninstallManagedOfficeEngine();
-			this.plugins = overview.plugins;
-			this.platform = overview.platform;
-			this.officeInstallProgress = null;
-			void settingsStore.load();
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to uninstall LibreOffice";
-			throw err;
-		} finally {
-			this.savingIds.delete("office-engine");
-			this.emit("change", undefined);
-		}
-	}
-
-	isOfficeInstalling(): boolean {
-		return isInstallRunning(this.officeInstallProgress);
-	}
-
-	async update(id: PluginId, payload: UpdatePluginPayload): Promise<PluginDescriptor | undefined> {
-		this.savingIds.add(id);
-		this.error = "";
-		this.emit("change", undefined);
-		try {
-			const result = await updatePlugin(id, payload);
-			this.plugins = result.overview.plugins;
-			this.platform = result.overview.platform;
-			this.hasLoaded = true;
-			// Keep settingsStore in sync so WorkspaceBrowser (office editors) and
-			// Settings -> Lab reflect plugin changes immediately without reload.
-			void settingsStore.load();
-			return result.plugin;
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to update plugin";
-			throw err;
-		} finally {
-			this.savingIds.delete(id);
-			this.emit("change", undefined);
-		}
-	}
-
-	async checkOffice(path?: string): Promise<OfficeEngineInspection> {
-		this.isCheckingOffice = true;
-		this.error = "";
-		this.emit("change", undefined);
-		try {
-			const { inspection } = await checkOfficeEngine(path);
-			if (!path) {
-				this.plugins = this.plugins.map((plugin) =>
-					plugin.id === "office-engine"
-						? { ...plugin, config: { ...plugin.config, officeEngine: inspection } }
-						: plugin,
-				);
+		async uninstallManagedOffice(): Promise<void> {
+			withSaving("office-engine", true);
+			set({ error: "" });
+			try {
+				const { overview } = await uninstallManagedOfficeEngine();
+				set({
+					plugins: overview.plugins,
+					platform: overview.platform,
+					officeInstallProgress: null,
+				});
+				void settingsStore.load();
+			} catch (err) {
+				set({ error: err instanceof Error ? err.message : "Failed to uninstall LibreOffice" });
+				throw err;
+			} finally {
+				withSaving("office-engine", false);
 			}
-			return inspection;
-		} finally {
-			this.isCheckingOffice = false;
-			this.emit("change", undefined);
-		}
-	}
+		},
 
-	isSaving(id: PluginId): boolean {
-		return this.savingIds.has(id);
-	}
-}
+		async update(id: PluginId, payload: UpdatePluginPayload): Promise<PluginDescriptor | undefined> {
+			withSaving(id, true);
+			set({ error: "" });
+			try {
+				const result = await updatePlugin(id, payload);
+				set({
+					plugins: result.overview.plugins,
+					platform: result.overview.platform,
+					hasLoaded: true,
+				});
+				// Keep settingsStore in sync so WorkspaceBrowser (office editors) and
+				// Settings -> Lab reflect plugin changes immediately without reload.
+				void settingsStore.load();
+				return result.plugin;
+			} catch (err) {
+				set({ error: err instanceof Error ? err.message : "Failed to update plugin" });
+				throw err;
+			} finally {
+				withSaving(id, false);
+			}
+		},
 
-export const pluginsStore = new PluginsStoreImpl();
+		async checkOffice(path?: string): Promise<OfficeEngineInspection> {
+			set({ isCheckingOffice: true, error: "" });
+			try {
+				const { inspection } = await checkOfficeEngine(path);
+				if (!path) {
+					set((state) => ({
+						plugins: state.plugins.map((plugin) =>
+							plugin.id === "office-engine"
+								? { ...plugin, config: { ...plugin.config, officeEngine: inspection } }
+								: plugin,
+						),
+					}));
+				}
+				return inspection;
+			} finally {
+				set({ isCheckingOffice: false });
+			}
+		},
+	};
+});

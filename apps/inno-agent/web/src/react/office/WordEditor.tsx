@@ -12,8 +12,7 @@ import zhCN from "@docx-editor.dev/i18n/zh-CN";
 import "@docx-editor.dev/core/styles/editor.css";
 import { loadWordEditorFonts } from "./word-editor-fonts.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { useStoreSnapshot } from "../hooks.js";
-import { themeStore } from "../../stores/theme-store.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import {
 	Button,
 	ConfirmCard,
@@ -55,7 +54,7 @@ interface WordEditorProps {
 /** Inline DOCX editor for the workspace preview pane; the pane owns the chrome. */
 export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
 	const { t, i18n } = useTranslation();
-	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
+	const theme = useThemeStore((s) => s.current);
 	const editorRef = useRef<DocxEditorRef | null>(null);
 	const [documentBytes, setDocumentBytes] = useState<Uint8Array>();
 	const [fonts, setFonts] = useState<FontResolver>();

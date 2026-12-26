@@ -4,7 +4,7 @@ import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
 import { appStore } from "../../stores/app-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
-import { themeStore } from "../../stores/theme-store.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { checkAppVersion } from "../../api/settings.js";
 import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
@@ -32,7 +32,8 @@ afterEach(() => {
 	cleanup();
 	document.documentElement.removeAttribute("data-theme");
 	Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
-	themeStore.apply("light");
+	useThemeStore.setState(useThemeStore.getInitialState(), true);
+	useThemeStore.getState().apply("light");
 	settingsStore.settings = null;
 	settingsStore.isSavingUiScale = false;
 	vi.clearAllMocks();
@@ -81,7 +82,8 @@ describe("SidebarUserMenu", () => {
 		settingsStore.settings = {
 			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
 		} as typeof settingsStore.settings;
-		const saveTheme = vi.spyOn(themeStore, "save").mockResolvedValue();
+		const saveTheme = vi.fn(async () => {});
+		useThemeStore.setState({ save: saveTheme });
 		const saveUiScale = vi.spyOn(settingsStore, "saveUiScale").mockResolvedValue();
 
 		openRootMenu();

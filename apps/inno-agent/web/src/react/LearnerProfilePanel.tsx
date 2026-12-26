@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { History, Plus, RefreshCw } from "lucide-react";
-import { learnerStore } from "../stores/learner-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useLearnerStore } from "../stores/learner-store.js";
 import type { GoalType } from "../types/learner.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	IconButton,
@@ -26,12 +26,14 @@ type LearnerTab = "today" | "profile";
 
 export function LearnerProfilePanel() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(learnerStore, () => ({
-		profile: learnerStore.profile,
-		isLoading: learnerStore.isLoading,
-		isSaving: learnerStore.isSaving,
-		error: learnerStore.error,
-	}));
+	const state = useLearnerStore(
+		useShallow((s) => ({
+			profile: s.profile,
+			isLoading: s.isLoading,
+			isSaving: s.isSaving,
+			error: s.error,
+		})),
+	);
 
 	const [activeTab, setActiveTab] = useState<LearnerTab>("today");
 	const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function LearnerProfilePanel() {
 	const [showRecordsDialog, setShowRecordsDialog] = useState(false);
 
 	useEffect(() => {
-		void learnerStore.load();
+		void useLearnerStore.getState().load();
 	}, []);
 
 	const { bio, records, rawRecordLines } = useMemo(
@@ -97,7 +99,7 @@ export function LearnerProfilePanel() {
 		priority: number;
 		success_criteria: string[];
 	}) {
-		await learnerStore.addGoal({
+		await useLearnerStore.getState().addGoal({
 			title: input.title,
 			type: input.type,
 			status: "active",
@@ -154,7 +156,7 @@ export function LearnerProfilePanel() {
 							shape="pill"
 							aria-label={t("profile.refresh")}
 							title={t("profile.refresh")}
-							onClick={() => void learnerStore.load()}
+							onClick={() => void useLearnerStore.getState().load()}
 						>
 							<RefreshCw size={15} />
 						</IconButton>

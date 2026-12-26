@@ -5,12 +5,12 @@ import type { SessionMeta } from "../../../api/sessions.js";
 import type { WorkspaceMeta } from "../../../api/workspaces.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n/skill-descriptions.js";
 import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../../../stores/app-store.js";
 import { sessionsStore } from "../../../stores/sessions-store.js";
-import { skillsStore } from "../../../stores/skills-store.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
 import { workspaceStore } from "../../../stores/workspace-store.js";
 import type { InteractionBehavior } from "../../../types/settings.js";
-import { useStoreSnapshot } from "../../hooks.js";
 import {
 	buildContextMentionEntries,
 	buildPlusMenuEntries,
@@ -94,11 +94,13 @@ export function useComposerMenus({
 	const [inlineDismissedKey, setInlineDismissedKey] = useState<string | null>(null);
 	const [actionMenuActiveIndex, setActionMenuActiveIndex] = useState(0);
 
-	const skillsState = useStoreSnapshot(skillsStore, () => ({
-		skills: skillsStore.skills,
-		displayCopies: skillsStore.displayCopies,
-		hasLoaded: skillsStore.hasLoaded,
-	}));
+	const skillsState = useSkillsStore(
+		useShallow((s) => ({
+			skills: s.skills,
+			displayCopies: s.displayCopies,
+			hasLoaded: s.hasLoaded,
+		})),
+	);
 
 	const slashQuery = slashQueryFromDraft(draftValue);
 	const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !isUploading;
@@ -108,7 +110,7 @@ export function useComposerMenus({
 
 	useEffect(() => {
 		if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) {
-			void skillsStore.load();
+			void useSkillsStore.getState().load();
 		}
 	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
 

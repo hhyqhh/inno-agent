@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { appStore, type AppPage, type WorkspaceMode } from "@inno-web/stores/app-store.js";
 import { sessionsStore } from "@inno-web/stores/sessions-store.js";
 import { settingsStore } from "@inno-web/stores/settings-store.js";
-import { workspacesStore } from "@inno-web/stores/workspaces-store.js";
+import { useWorkspacesStore } from "@inno-web/stores/workspaces-store.js";
 import { useStoreSnapshot } from "@inno-web/react/hooks.js";
 import { ChatCenter } from "@inno-web/react/ChatCenter.js";
 import { FeaturePage } from "@inno-web/react/FeaturePage.js";
@@ -32,7 +32,7 @@ function initializeShowcase(): Promise<void> {
 				mockBackend.registerDoc(await fetchCase(c.id));
 			}),
 		);
-		await Promise.all([sessionsStore.load(), workspacesStore.load()]);
+		await Promise.all([sessionsStore.load(), useWorkspacesStore.getState().load()]);
 		void settingsStore.load();
 		const hashMatch = /^#\/case\/([^/]+)$/.exec(window.location.hash);
 		const initialId = hashMatch ? decodeURIComponent(hashMatch[1]) : cases[0]?.id;

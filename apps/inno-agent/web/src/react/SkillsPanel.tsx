@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Upload, ChevronRight, X, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, EyeOff } from "lucide-react";
-import { skillsStore } from "../stores/skills-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSkillsStore } from "../stores/skills-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import {
@@ -17,7 +18,6 @@ import { sessionsStore } from "../stores/sessions-store.js";
 import type { SkillInfo, SkillLibraryItem } from "../types/skills.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	Dialog,
@@ -100,21 +100,23 @@ export function SkillsPanel() {
 	const { t, i18n } = useTranslation();
 	const uploadRef = useRef<HTMLInputElement | null>(null);
 	const searchInputRef = useRef<HTMLInputElement | null>(null);
-	const state = useStoreSnapshot(skillsStore, () => ({
-		skills: skillsStore.skills,
-		displayCopies: skillsStore.displayCopies,
-		selectedSkill: skillsStore.selectedSkill,
-		previewSkill: skillsStore.previewSkill,
-		isLoading: skillsStore.isLoading,
-		isUploading: skillsStore.isUploading,
-		error: skillsStore.error,
-		library: skillsStore.library,
-		isLoadingLibrary: skillsStore.isLoadingLibrary,
-		libraryError: skillsStore.libraryError,
-		importing: skillsStore.importing,
-		notice: skillsStore.notice,
-	}));
-	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
+	const state = useSkillsStore(
+		useShallow((s) => ({
+			skills: s.skills,
+			displayCopies: s.displayCopies,
+			selectedSkill: s.selectedSkill,
+			previewSkill: s.previewSkill,
+			isLoading: s.isLoading,
+			isUploading: s.isUploading,
+			error: s.error,
+			library: s.library,
+			isLoadingLibrary: s.isLoadingLibrary,
+			libraryError: s.libraryError,
+			importing: s.importing,
+			notice: s.notice,
+		})),
+	);
+	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const [savingWorkspaceKeys, setSavingWorkspaceKeys] = useState<Set<string>>(() => new Set());
 
 	const assignableWorkspaces = useMemo(
@@ -123,8 +125,8 @@ export function SkillsPanel() {
 	);
 
 	useEffect(() => {
-		if (workspacesStore.workspaces.length === 0) {
-			void workspacesStore.load();
+		if (useWorkspacesStore.getState().workspaces.length === 0) {
+			void useWorkspacesStore.getState().load();
 		}
 	}, []);
 
@@ -132,7 +134,7 @@ export function SkillsPanel() {
 		const key = `${skillName}:${workspace.id}`;
 		setSavingWorkspaceKeys((prev) => new Set(prev).add(key));
 		try {
-			await workspacesStore.update(workspace.id, buildWorkspaceSkillToggleUpdate(workspace, skillName, assign));
+			await useWorkspacesStore.getState().update(workspace.id, buildWorkspaceSkillToggleUpdate(workspace, skillName, assign));
 		} catch (err) {
 			pushNotice({
 				id: `skills-workspace-toggle-error:${key}`,
@@ -165,7 +167,7 @@ export function SkillsPanel() {
 	const [pendingDeleteName, setPendingDeleteName] = useState<string | null>(null);
 
 	useEffect(() => {
-		void skillsStore.load();
+		void useSkillsStore.getState().load();
 	}, []);
 
 	useEffect(() => {
@@ -174,14 +176,14 @@ export function SkillsPanel() {
 		const mountedOnSkillsPage = appStore.page === "skills";
 		return () => {
 			if (mountedOnSkillsPage && appStore.page !== "skills") {
-				if (skillsStore.selectedSkill !== null) skillsStore.deselectSkill();
-				skillsStore.clearSkillPreview();
+				if (useSkillsStore.getState().selectedSkill !== null) useSkillsStore.getState().deselectSkill();
+				useSkillsStore.getState().clearSkillPreview();
 			}
 		};
 	}, []);
 
 	useEffect(() => {
-		if (tab === "library") void skillsStore.loadLibrary();
+		if (tab === "library") void useSkillsStore.getState().loadLibrary();
 	}, [tab]);
 
 	useEffect(() => {
@@ -215,7 +217,7 @@ export function SkillsPanel() {
 	function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
 		const file = event.target.files?.[0];
 		if (!file) return;
-		void skillsStore.upload(file);
+		void useSkillsStore.getState().upload(file);
 		event.target.value = "";
 	}
 
@@ -242,7 +244,7 @@ export function SkillsPanel() {
 			resolveEffectiveWorkspaceSkillScope(targetWorkspace) === "selected"
 		) {
 			try {
-				await workspacesStore.update(
+				await useWorkspacesStore.getState().update(
 					targetWorkspace.id,
 					buildWorkspaceSkillToggleUpdate(targetWorkspace, skillName, true),
 				);
@@ -290,7 +292,7 @@ export function SkillsPanel() {
 			setPendingUpdateSkillName(skillName);
 			return;
 		}
-		void skillsStore.importFromLibrary(skillName);
+		void useSkillsStore.getState().importFromLibrary(skillName);
 	}, [libraryByName]);
 
 	useEffect(() => {
@@ -424,7 +426,7 @@ export function SkillsPanel() {
 							onClick={() => {
 								const name = pendingUpdateSkill.name;
 								setPendingUpdateSkillName(null);
-								void skillsStore.importFromLibrary(name);
+								void useSkillsStore.getState().importFromLibrary(name);
 							}}
 						>
 							{t("skills.confirmUpdate", "覆盖更新")}
@@ -459,8 +461,8 @@ export function SkillsPanel() {
 							onClick={() => {
 								const name = pendingDeleteSkill.name;
 								setPendingDeleteName(null);
-								void skillsStore.remove(name);
-								if (activeSkill?.name === name) skillsStore.deselectSkill();
+								void useSkillsStore.getState().remove(name);
+								if (activeSkill?.name === name) useSkillsStore.getState().deselectSkill();
 							}}
 						>
 							{t("common.delete", "删除")}
@@ -485,7 +487,7 @@ export function SkillsPanel() {
 						workspaceUsages={getSkillWorkspaceUsages(activeSkill.name, workspaces)}
 						onManageWorkspaces={() => setManagingWorkspacesSkillName(activeSkill.name)}
 						onUpdate={() => requestSkillUpdate(activeSkill.name)}
-						onBack={() => skillsStore.deselectSkill()}
+						onBack={() => useSkillsStore.getState().deselectSkill()}
 						onUse={() => setScenarioSkillName(activeSkill.name)}
 						onRequestDelete={() => setPendingDeleteName(activeSkill.name)}
 					/>
@@ -592,7 +594,7 @@ export function SkillsPanel() {
 							shape="pill"
 							aria-label={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
 							title={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
-							onClick={() => void (isLibraryTab ? skillsStore.loadLibrary(true) : skillsStore.reload())}
+							onClick={() => void (isLibraryTab ? useSkillsStore.getState().loadLibrary(true) : useSkillsStore.getState().reload())}
 						>
 							<RefreshCw size={15} />
 						</IconButton>
@@ -750,7 +752,7 @@ export function SkillsPanel() {
 									canShuffle={state.library.length > FEATURED_COUNT}
 									onShuffle={handleShuffleFeatured}
 									onOpen={(name) => setPreviewLibraryName(name)}
-									onImport={(name) => void skillsStore.importFromLibrary(name)}
+									onImport={(name) => void useSkillsStore.getState().importFromLibrary(name)}
 									onUse={(name) => setScenarioSkillName(name)}
 								/>
 							) : null}
@@ -792,7 +794,7 @@ export function SkillsPanel() {
 															workspaceUsages={getSkillWorkspaceUsages(item.name, workspaces)}
 															onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
 															onOpen={() => setPreviewLibraryName(item.name)}
-															onImport={() => void skillsStore.importFromLibrary(item.name)}
+															onImport={() => void useSkillsStore.getState().importFromLibrary(item.name)}
 															onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
 														/>
 													))
@@ -805,7 +807,7 @@ export function SkillsPanel() {
 															hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
 															workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
 															onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
-															onOpen={() => void skillsStore.selectSkill(skill.name)}
+															onOpen={() => void useSkillsStore.getState().selectSkill(skill.name)}
 															onUse={() => setScenarioSkillName(skill.name)}
 															onRemove={() => setPendingDeleteName(skill.name)}
 														/>
@@ -841,18 +843,18 @@ export function SkillsPanel() {
 						? () => {
 								const name = previewInstalledSkill.name;
 								setPreviewLibraryName(null);
-								skillsStore.clearSkillPreview();
+								useSkillsStore.getState().clearSkillPreview();
 								setManagingWorkspacesSkillName(name);
 							}
 						: undefined
 				}
 				onClose={() => {
 					setPreviewLibraryName(null);
-					skillsStore.clearSkillPreview();
+					useSkillsStore.getState().clearSkillPreview();
 				}}
 				onToggleEnabled={
 					previewInstalledSkill
-						? (enabled) => void skillsStore.setEnabled(previewInstalledSkill.name, enabled)
+						? (enabled) => void useSkillsStore.getState().setEnabled(previewInstalledSkill.name, enabled)
 						: undefined
 				}
 				onUse={
@@ -860,14 +862,14 @@ export function SkillsPanel() {
 						? () => {
 								const name = previewInstalledSkill.name;
 								setPreviewLibraryName(null);
-								skillsStore.clearSkillPreview();
+								useSkillsStore.getState().clearSkillPreview();
 								setScenarioSkillName(name);
 							}
 						: undefined
 				}
 				onImport={
 					previewLibraryItem
-						? () => void skillsStore.importFromLibrary(previewLibraryItem.name)
+						? () => void useSkillsStore.getState().importFromLibrary(previewLibraryItem.name)
 						: undefined
 				}
 				onOpenFiles={
@@ -875,8 +877,8 @@ export function SkillsPanel() {
 						? () => {
 								const name = previewInstalledSkill.name;
 								setPreviewLibraryName(null);
-								skillsStore.clearSkillPreview();
-								void skillsStore.selectSkill(name);
+								useSkillsStore.getState().clearSkillPreview();
+								void useSkillsStore.getState().selectSkill(name);
 							}
 						: undefined
 				}

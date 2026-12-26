@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { SidebarIcon } from "./SidebarIcon.js";
 import { Check } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { WorkspaceConfigurationDialog } from "../home/WorkspaceConfigurationDialog.js";
 import {
 	IconButton,
@@ -52,7 +52,7 @@ export function ProjectCreatePopover({ disabled = false }: ProjectCreatePopoverP
 						if (!name || creating) return;
 						setCreating(true);
 						setError("");
-						void workspacesStore.create({ name, isTemp: false }).then((created) => {
+						void useWorkspacesStore.getState().create({ name, isTemp: false }).then((created) => {
 							pushNotice({
 								tone: "success",
 								title: t("workspace.createdNotice", { name: created.name || name }),

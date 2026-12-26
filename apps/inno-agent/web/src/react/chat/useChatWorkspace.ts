@@ -11,7 +11,7 @@ import {
 } from "../../api/workspaces.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { pushNotice } from "../ui/index.js";
 import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
 
@@ -87,7 +87,7 @@ export function useChatWorkspace({
 		: activeWorkspaceId;
 
 	useEffect(() => {
-		if (isWelcome && workspaces.length === 0) void workspacesStore.load();
+		if (isWelcome && workspaces.length === 0) void useWorkspacesStore.getState().load();
 	}, [isWelcome, workspaces.length]);
 
 	useEffect(() => {
@@ -203,7 +203,7 @@ export function useChatWorkspace({
 			setWorkspaceSwitchResult(result);
 			if (result.switched) {
 				await workspaceStore.setActiveWorkspace(result.targetWorkspace.id);
-				await workspacesStore.load();
+				await useWorkspacesStore.getState().load();
 			}
 		} catch (error) {
 			if (workspaceSwitchRequestRef.current === requestId) setWsError(error instanceof Error ? error.message : t("chat.workspaceSwitchFailed"));
@@ -224,7 +224,7 @@ export function useChatWorkspace({
 		}
 		setIsSwitchingWorkspace(true);
 		try {
-			const ws = await workspacesStore.importFromZip(file);
+			const ws = await useWorkspacesStore.getState().importFromZip(file);
 			await handleWorkspaceChange({ kind: "workspace", workspaceId: ws.id });
 			pushNotice({
 				tone: "success",

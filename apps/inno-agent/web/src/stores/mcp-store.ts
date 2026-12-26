@@ -1,58 +1,60 @@
-import { EventEmitter } from "./event-emitter.js";
+import { create } from "zustand";
 import { deleteMcpServer, getMcpOverview, setMcpServerDisabled, upsertMcpServer } from "../api/mcp.js";
 import type { McpOverview, McpServerEntry } from "../types/mcp.js";
 
-interface McpStoreEvents {
-	change: void;
+export interface McpState {
+	overview: McpOverview | null;
+	isLoading: boolean;
+	isSaving: boolean;
+	error: string | null;
+	load: () => Promise<void>;
+	upsertServer: (name: string, entry: McpServerEntry) => Promise<void>;
+	setDisabled: (name: string, disabled: boolean) => Promise<void>;
+	deleteServer: (name: string) => Promise<void>;
 }
 
-class McpStoreImpl extends EventEmitter<McpStoreEvents> {
-	overview: McpOverview | null = null;
-	isLoading = false;
-	isSaving = false;
-	error: string | null = null;
-
-	async load(): Promise<void> {
-		this.isLoading = true;
-		this.error = null;
-		this.emit("change", undefined);
+export const useMcpStore = create<McpState>()((set) => {
+	const run = async (action: () => Promise<McpOverview>): Promise<void> => {
+		set({ isSaving: true, error: null });
 		try {
-			this.overview = await getMcpOverview();
+			const overview = await action();
+			set({ overview });
 		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to load MCP overview";
-		} finally {
-			this.isLoading = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	private async run(action: () => Promise<McpOverview>): Promise<void> {
-		this.isSaving = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			this.overview = await action();
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "MCP operation failed";
-			this.emit("change", undefined);
+			set({ error: err instanceof Error ? err.message : "MCP operation failed" });
 			throw err;
 		} finally {
-			this.isSaving = false;
-			this.emit("change", undefined);
+			set({ isSaving: false });
 		}
-	}
+	};
 
-	async upsertServer(name: string, entry: McpServerEntry): Promise<void> {
-		await this.run(() => upsertMcpServer(name, entry));
-	}
+	return {
+		overview: null,
+		isLoading: false,
+		isSaving: false,
+		error: null,
 
-	async setDisabled(name: string, disabled: boolean): Promise<void> {
-		await this.run(() => setMcpServerDisabled(name, disabled));
-	}
+		async load(): Promise<void> {
+			set({ isLoading: true, error: null });
+			try {
+				const overview = await getMcpOverview();
+				set({ overview });
+			} catch (err) {
+				set({ error: err instanceof Error ? err.message : "Failed to load MCP overview" });
+			} finally {
+				set({ isLoading: false });
+			}
+		},
 
-	async deleteServer(name: string): Promise<void> {
-		await this.run(() => deleteMcpServer(name));
-	}
-}
+		async upsertServer(name: string, entry: McpServerEntry): Promise<void> {
+			await run(() => upsertMcpServer(name, entry));
+		},
 
-export const mcpStore = new McpStoreImpl();
+		async setDisabled(name: string, disabled: boolean): Promise<void> {
+			await run(() => setMcpServerDisabled(name, disabled));
+		},
+
+		async deleteServer(name: string): Promise<void> {
+			await run(() => deleteMcpServer(name));
+		},
+	};
+});

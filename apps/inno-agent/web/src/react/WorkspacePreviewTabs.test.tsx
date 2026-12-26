@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceStore, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
 import { btwStore, GLOBAL_BTW_SESSION_ID } from "../stores/btw-store.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
@@ -91,7 +91,7 @@ describe("Workspace preview tab activation", () => {
 		expect(workspaceStore.selectFile).toHaveBeenCalledWith("b.ts", undefined, null);
 	});
 	it("keeps same-path tabs from different workspaces separate and closes only the chosen owner", () => {
-		workspacesStore.workspaces = [{ id: "one", name: "First" }, { id: "two", name: "Second" }] as typeof workspacesStore.workspaces;
+		useWorkspacesStore.setState({ workspaces: [{ id: "one", name: "First" }, { id: "two", name: "Second" }] as ReturnType<typeof useWorkspacesStore.getState>["workspaces"] });
 		workspaceStore.previewTabs = ["one", "two"].map((workspaceId) => ({ ...workspaceStore.previewTabs[0], workspaceId }));
 		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
 		render(<WorkspacePreviewTabs />);

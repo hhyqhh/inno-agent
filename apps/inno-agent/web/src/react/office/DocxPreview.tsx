@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, FileText, Maximize, Minus, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { DocxScrollViewer } from "@silurus/ooxml/docx";
 import { math } from "@silurus/ooxml/math";
+import { useShallow } from "zustand/react/shallow";
 import { apiRawFetch } from "../../api/client.js";
 import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	DropdownMenu,
@@ -25,7 +25,7 @@ import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-pr
 import PdfPreview from "./PdfPreview.js";
 
 function jumpToOfficeEngineInstall(): void {
-	pluginsStore.requestOfficeEngineInstall();
+	usePluginsStore.getState().requestOfficeEngineInstall();
 	appStore.setPage("plugins");
 }
 
@@ -54,16 +54,19 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const [pdfModeKey, setPdfModeKey] = useState<string | null>(null);
 	const usePdfMode = legacyDoc || !file.url || pdfModeKey === fileKey;
 
-	const pluginState = useStoreSnapshot(pluginsStore, () => ({
-		hasLoaded: pluginsStore.hasLoaded,
-		officeAvailable: pluginsStore.isOfficeAvailable(),
-		installing: pluginsStore.isOfficeInstalling(),
-		installPercent: pluginsStore.officeInstallProgress?.percent ?? 0,
-	}));
+	const pluginState = usePluginsStore(
+		useShallow((s) => ({
+			hasLoaded: s.hasLoaded,
+			officeAvailable: s.isOfficeAvailable(),
+			installing: s.isOfficeInstalling(),
+			installPercent: s.officeInstallProgress?.percent ?? 0,
+		})),
+	);
 
 	useEffect(() => {
-		if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
-			void pluginsStore.load().catch(() => undefined);
+		const plugins = usePluginsStore.getState();
+		if (!plugins.hasLoaded && !plugins.isLoading) {
+			void plugins.load().catch(() => undefined);
 		}
 	}, []);
 

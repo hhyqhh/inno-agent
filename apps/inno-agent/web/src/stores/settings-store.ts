@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { homeShortcutsStore } from "./home-shortcuts-store.js";
+import { useHomeShortcutsStore } from "./home-shortcuts-store.js";
 import { workspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
 import { getSettings, switchBackendModel, setModelThinkingLevel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, savePermissionMode as savePermissionModeApi, saveComputerUseSettings, saveCodemodeSettings, saveSmartCompactSettings, saveSmartInputSettings, saveMcpSettings, saveCloseBehavior, saveNarrowWindowPanelMode, saveUiScale, saveTaskProcessDisplay, saveInteractionBehavior, saveMaxConcurrentSessions, saveMarkdownSettings, saveUpdatePreferences, saveOcrSettings, saveTavilySettings, saveContentHubSettings, type MemorySettingsPatch, type ContentHubPayload, type OcrSettingsPayload } from "../api/settings.js";
@@ -72,7 +72,7 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 		try {
 			this.settings = await getSettings();
 			applyUiScale(this.settings?.ui?.uiScale);
-			homeShortcutsStore.hydrate(this.settings?.ui?.homeShortcuts);
+			useHomeShortcutsStore.getState().hydrate(this.settings?.ui?.homeShortcuts);
 			workspaceStore.hydrateRecentFiles(this.settings?.ui?.recentFiles);
 			hydrateSidebarState(this.settings?.ui?.sidebarState);
 		} catch (err) {

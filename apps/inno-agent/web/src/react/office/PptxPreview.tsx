@@ -3,13 +3,13 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, Download, FileText, GalleryVertical, Maximize, Minus, Plus, Presentation, RotateCcw, Sparkles } from "lucide-react";
 import { PptxScrollViewer, PptxViewer } from "@silurus/ooxml/pptx";
 import { math } from "@silurus/ooxml/math";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PptxPreviewResult, PptxSlide, WorkspaceFileDetail } from "../../types/workspace.js";
 import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	DropdownMenu,
@@ -31,7 +31,7 @@ type PptxFastViewMode = "scroll" | "single";
 type PptxViewMode = PptxFastViewMode | "pdf";
 
 function jumpToOfficeEngineInstall(): void {
-	pluginsStore.requestOfficeEngineInstall();
+	usePluginsStore.getState().requestOfficeEngineInstall();
 	appStore.setPage("plugins");
 }
 
@@ -69,16 +69,19 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	const scrollViewerRef = useRef<PptxScrollViewer | null>(null);
 	const singleViewerRef = useRef<PptxViewer | null>(null);
 
-	const pluginState = useStoreSnapshot(pluginsStore, () => ({
-		hasLoaded: pluginsStore.hasLoaded,
-		officeAvailable: pluginsStore.isOfficeAvailable(),
-		installing: pluginsStore.isOfficeInstalling(),
-		installPercent: pluginsStore.officeInstallProgress?.percent ?? 0,
-	}));
+	const pluginState = usePluginsStore(
+		useShallow((s) => ({
+			hasLoaded: s.hasLoaded,
+			officeAvailable: s.isOfficeAvailable(),
+			installing: s.isOfficeInstalling(),
+			installPercent: s.officeInstallProgress?.percent ?? 0,
+		})),
+	);
 
 	useEffect(() => {
-		if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
-			void pluginsStore.load().catch(() => undefined);
+		const plugins = usePluginsStore.getState();
+		if (!plugins.hasLoaded && !plugins.isLoading) {
+			void plugins.load().catch(() => undefined);
 		}
 	}, []);
 

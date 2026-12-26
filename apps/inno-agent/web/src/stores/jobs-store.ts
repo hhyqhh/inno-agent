@@ -1,62 +1,73 @@
-import { EventEmitter } from "./event-emitter.js";
+import { create } from "zustand";
 import { listJobs, createJob, updateJob, deleteJob, streamJobRun } from "../api/jobs.js";
 import type { CreateJobInput, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
-interface JobsStoreEvents {
-	change: void;
+export interface JobsState {
+	jobs: ScheduledJob[];
+	isLoading: boolean;
+	hasLoaded: boolean;
+	runningJobId: string | null;
+	requestReminderEditor: (id?: string | null) => void;
+	takeReminderEditor: () => { id: string | null } | undefined;
+	load: () => Promise<void>;
+	create: (input: CreateJobInput) => Promise<ScheduledJob>;
+	update: (id: string, patch: UpdateJobInput) => Promise<void>;
+	remove: (id: string) => Promise<void>;
+	runStreaming: (
+		id: string,
+		sessionId: string,
+		onEvent: (event: JobRunStreamEvent) => void,
+		signal?: AbortSignal,
+		occurrenceId?: string,
+	) => Promise<JobRunResult>;
 }
 
-class JobsStoreImpl extends EventEmitter<JobsStoreEvents> {
-	jobs: ScheduledJob[] = [];
-	isLoading = false;
-	hasLoaded = false;
-	runningJobId: string | null = null;
+let reminderEditor: { id: string | null } | undefined;
 
-	private reminderEditor: { id: string | null } | undefined;
+export const useJobsStore = create<JobsState>()((set, get) => ({
+	jobs: [],
+	isLoading: false,
+	hasLoaded: false,
+	runningJobId: null,
 
 	requestReminderEditor(id?: string | null) {
-		this.reminderEditor = id === undefined ? undefined : { id };
-	}
+		reminderEditor = id === undefined ? undefined : { id };
+	},
 
 	takeReminderEditor() {
-		const intent = this.reminderEditor;
-		this.reminderEditor = undefined;
+		const intent = reminderEditor;
+		reminderEditor = undefined;
 		return intent;
-	}
+	},
 
 	async load(): Promise<void> {
-		if (this.isLoading) return;
-		this.isLoading = true;
-		this.emit("change", undefined);
+		if (get().isLoading) return;
+		set({ isLoading: true });
 		try {
-			this.jobs = await listJobs();
+			const jobs = await listJobs();
+			set({ jobs });
 		} catch {
 			// Retain the last successful list during transient failures.
 		} finally {
-			this.isLoading = false;
-			this.hasLoaded = true;
-			this.emit("change", undefined);
+			set({ isLoading: false, hasLoaded: true });
 		}
-	}
+	},
 
 	async create(input: CreateJobInput): Promise<ScheduledJob> {
 		const job = await createJob(input);
-		this.jobs = [...this.jobs, job];
-		this.emit("change", undefined);
+		set((state) => ({ jobs: [...state.jobs, job] }));
 		return job;
-	}
+	},
 
 	async update(id: string, patch: UpdateJobInput): Promise<void> {
 		const updated = await updateJob(id, patch);
-		this.jobs = this.jobs.map((j) => (j.id === id ? updated : j));
-		this.emit("change", undefined);
-	}
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? updated : j)) }));
+	},
 
 	async remove(id: string): Promise<void> {
 		await deleteJob(id);
-		this.jobs = this.jobs.filter((j) => (j.id !== id));
-		this.emit("change", undefined);
-	}
+		set((state) => ({ jobs: state.jobs.filter((j) => j.id !== id) }));
+	},
 
 	async runStreaming(
 		id: string,
@@ -65,8 +76,7 @@ class JobsStoreImpl extends EventEmitter<JobsStoreEvents> {
 		signal?: AbortSignal,
 		occurrenceId?: string,
 	): Promise<JobRunResult> {
-		this.runningJobId = id;
-		this.emit("change", undefined);
+		set({ runningJobId: id });
 		try {
 			let result: JobRunResult | null = null;
 			for await (const event of streamJobRun(id, sessionId, signal, occurrenceId)) {
@@ -81,13 +91,10 @@ class JobsStoreImpl extends EventEmitter<JobsStoreEvents> {
 				}
 				throw new Error("任务流提前结束，未收到执行结果");
 			}
-			await this.load();
+			await get().load();
 			return result;
 		} finally {
-			this.runningJobId = null;
-			this.emit("change", undefined);
+			set({ runningJobId: null });
 		}
-	}
-}
-
-export const jobsStore = new JobsStoreImpl();
+	},
+}));

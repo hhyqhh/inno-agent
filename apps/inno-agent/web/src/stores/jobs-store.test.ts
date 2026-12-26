@@ -17,7 +17,7 @@ vi.mock("../api/jobs.js", () => ({
 	streamJobRun: mocks.streamJobRun,
 }));
 
-import { jobsStore } from "./jobs-store.js";
+import { useJobsStore } from "./jobs-store.js";
 
 function job(id: string): ScheduledJob {
 	return {
@@ -33,14 +33,15 @@ function job(id: string): ScheduledJob {
 	};
 }
 
-describe("jobsStore", () => {
+describe("useJobsStore", () => {
 	beforeEach(() => {
-		jobsStore.jobs = [job("a"), job("b"), job("c")];
+		useJobsStore.setState(useJobsStore.getInitialState(), true);
+		useJobsStore.setState({ jobs: [job("a"), job("b"), job("c")] });
 		mocks.deleteJob.mockReset().mockResolvedValue(undefined);
 	});
 
 	it("remove drops the deleted job and keeps the rest", async () => {
-		await jobsStore.remove("b");
-		expect(jobsStore.jobs.map((j) => j.id)).toEqual(["a", "c"]);
+		await useJobsStore.getState().remove("b");
+		expect(useJobsStore.getState().jobs.map((j) => j.id)).toEqual(["a", "c"]);
 	});
 });

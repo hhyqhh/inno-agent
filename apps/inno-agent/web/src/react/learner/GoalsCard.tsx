@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, MoreHorizontal, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import { suggestGoalCriteria } from "../../api/learner.js";
-import { learnerStore } from "../../stores/learner-store.js";
+import { useLearnerStore } from "../../stores/learner-store.js";
 import type { GoalType, LearningGoal } from "../../types/learner.js";
 import {
 	Button,
@@ -57,19 +57,19 @@ export function GoalsCard({
 	);
 
 	async function toggleDone(goal: LearningGoal) {
-		await learnerStore.patchGoal(goal.goal_id, {
+		await useLearnerStore.getState().patchGoal(goal.goal_id, {
 			status: goal.status === "completed" ? "active" : "completed",
 		});
 	}
 
 	async function togglePaused(goal: LearningGoal) {
-		await learnerStore.patchGoal(goal.goal_id, {
+		await useLearnerStore.getState().patchGoal(goal.goal_id, {
 			status: goal.status === "paused" ? "active" : "paused",
 		});
 	}
 
 	async function removeGoal(goalId: string) {
-		await learnerStore.deleteGoal(goalId);
+		await useLearnerStore.getState().deleteGoal(goalId);
 	}
 
 	return (
@@ -231,7 +231,7 @@ export function GoalsCard({
 					initialGoal={editingGoal}
 					onClose={() => setEditingGoal(null)}
 					onSubmit={async (input) => {
-						await learnerStore.patchGoal(editingGoal.goal_id, input);
+						await useLearnerStore.getState().patchGoal(editingGoal.goal_id, input);
 					}}
 				/>
 			) : null}

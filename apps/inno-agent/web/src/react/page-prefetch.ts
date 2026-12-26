@@ -1,9 +1,9 @@
 import type { AppPage } from "../stores/app-store.js";
-import { jobsStore } from "../stores/jobs-store.js";
-import { learnerStore } from "../stores/learner-store.js";
+import { useJobsStore } from "../stores/jobs-store.js";
+import { useLearnerStore } from "../stores/learner-store.js";
 import { notebookStore } from "../stores/notebook-store.js";
-import { pluginsStore } from "../stores/plugins-store.js";
-import { skillsStore } from "../stores/skills-store.js";
+import { usePluginsStore } from "../stores/plugins-store.js";
+import { useSkillsStore } from "../stores/skills-store.js";
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
 export type PreloadableModuleId = FeaturePageId | "settings" | "search";
@@ -46,26 +46,34 @@ export function prefetchPage(page: FeaturePageId): void {
 				void notebookStore.loadAll();
 			}
 			break;
-		case "skills":
-			if (!skillsStore.hasLoaded && !skillsStore.isLoading) {
-				void skillsStore.load();
+		case "skills": {
+			const skills = useSkillsStore.getState();
+			if (!skills.hasLoaded && !skills.isLoading) {
+				void skills.load();
 			}
 			break;
-		case "plugins":
-			if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
-				void pluginsStore.load();
+		}
+		case "plugins": {
+			const plugins = usePluginsStore.getState();
+			if (!plugins.hasLoaded && !plugins.isLoading) {
+				void plugins.load();
 			}
 			break;
-		case "learner":
-			if (!learnerStore.hasLoaded && !learnerStore.isLoading) {
-				void learnerStore.load();
+		}
+		case "learner": {
+			const learner = useLearnerStore.getState();
+			if (!learner.hasLoaded && !learner.isLoading) {
+				void learner.load();
 			}
 			break;
-		case "jobs":
-			if (!jobsStore.hasLoaded && !jobsStore.isLoading) {
-				void jobsStore.load();
+		}
+		case "jobs": {
+			const jobs = useJobsStore.getState();
+			if (!jobs.hasLoaded && !jobs.isLoading) {
+				void jobs.load();
 			}
 			break;
+		}
 	}
 }
 

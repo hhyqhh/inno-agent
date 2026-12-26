@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { FileCode2, FileText, FolderOpen, Image, List, LoaderCircle, MessageCircleQuestion, MessageSquare, Plus, Search, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
 import { workspaceStore, btwTabKey, isBtwTabKey, btwTabIdFromKey, terminalTabKey, isTerminalTabKey, terminalTabIdFromKey, WORKSPACE_CONVERSATION_TAB, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { activateWorkspaceTabKey, getOrderedWorkspaceTabKeys, pickNeighborWorkspaceTabKey, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
 import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
@@ -34,7 +34,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const [scrollFade, setScrollFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 	const state = useStoreSnapshot(workspaceStore, () => ({ tabs: workspaceStore.previewTabs, active: workspaceStore.activePreviewPath, stream: workspaceStore.streamingPreview, surface: workspaceStore.activeSurface }));
 	const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
-	const workspaces = useStoreSnapshot(workspacesStore, () => workspacesStore.workspaces);
+	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const session = useStoreSnapshot(sessionsStore, () => ({ id: sessionsStore.currentSessionId, welcome: sessionsStore.isWelcomeView, meta: sessionsStore.sessions.find((item) => item.id === sessionsStore.currentSessionId), opening: sessionsStore.openingSessionId }));
 	const btwState = useStoreSnapshot(btwStore, () => {
 		const btwSessionId = resolveBtwSessionId(sessionsStore.currentSessionId, sessionsStore.isWelcomeView);

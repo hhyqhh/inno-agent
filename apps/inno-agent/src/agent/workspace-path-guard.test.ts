@@ -63,17 +63,20 @@ describe("workspace-path-guard & sensitive workspace mutation approval", () => {
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: reqId1, decision: "deny", reason: "禁止修改 MCP 配置" });
 		await expect(denyPromise).resolves.toMatchObject({ block: true, reason: "禁止修改 MCP 配置" });
 
+		// Writing Git metadata is blocked outright (no approval card): repository config can
+		// execute commands on `git status` / `git diff`, so an allow would never be safe.
+		await expect(guard({ toolName: "write", input: { path: ".git/hooks/pre-commit" } })).resolves.toMatchObject({
+			block: true,
+			reason: expect.stringContaining(".git"),
+		});
+		// No new approval card (the earlier deny only added a permission_resolved event).
+		expect(events.filter((e) => e.type === "permission_request")).toHaveLength(1);
+
 		// Writing .vscode/tasks.json allows when explicitly approved.
 		const allowPromise = guard({ toolName: "write", input: { path: ".vscode/tasks.json" } });
 		const reqEvent = events.find((e) => e.type === "permission_request" && e.path === ".vscode/tasks.json")!;
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: String(reqEvent.requestId), decision: "allow_once" });
 		await expect(allowPromise).resolves.toBeUndefined();
-
-		// Writing .git metadata is always hard-blocked without prompting.
-		await expect(guard({ toolName: "write", input: { path: ".git/hooks/pre-commit" } })).resolves.toMatchObject({
-			block: true,
-			reason: expect.stringContaining(".git"),
-		});
 	});
 });
 

@@ -94,6 +94,9 @@ export function registerWorkspaceGuards(
 			);
 			return {
 				block: true,
+				// Git metadata (`.git`, `.gitmodules`, `.gitattributes`) is blocked outright rather
+				// than routed to an approval card: repository config can execute commands on
+				// `git status` / `git diff`, so a one-click allow is never safe (upstream #269).
 				reason: check.reason === "git_metadata"
 					? "为保护仓库安全，不允许修改 .git、.gitmodules 或 .gitattributes。Git 元数据可能触发命令执行，请让用户自行处理。"
 					: `文件路径不在当前工作区内。当前工作区是 ${workspaceDir}，请改用相对路径后重试。`,

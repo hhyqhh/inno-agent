@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ChannelRegistry } from "../channel.js";
 import type { PersonalChannelDispatcher } from "../personal-dispatcher.js";
-import { handleBridgeMessage, type BridgeServerOptions } from "./bridge-server.js";
+import {
+	extractBridgeToken,
+	handleBridgeMessage,
+	verifyBridgeToken,
+	type BridgeServerOptions,
+} from "./bridge-server.js";
 
 /**
  * Auth tests for the bridge message endpoint (issue #162: the bearer token
@@ -44,5 +49,29 @@ describe("handleBridgeMessage auth", () => {
 		// 400 "not registered" proves the request passed authentication.
 		expect(result.status).toBe(400);
 		expect(result.body.error).toContain("not registered");
+	});
+
+	it("prefers X-Inno-Bridge-Token without falling back to Authorization", () => {
+		expect(extractBridgeToken({
+			bridgeTokenHeader: "dedicated-token",
+			authorizationHeader: "Bearer other-token",
+			allowBearerFallback: true,
+		})).toBe("dedicated-token");
+		expect(extractBridgeToken({
+			bridgeTokenHeader: "",
+			authorizationHeader: "Bearer secret-token",
+			allowBearerFallback: true,
+		})).toBeNull();
+		expect(extractBridgeToken({
+			authorizationHeader: "Bearer secret-token",
+			allowBearerFallback: false,
+		})).toBeNull();
+		expect(extractBridgeToken({
+			authorizationHeader: "Bearer secret-token",
+			allowBearerFallback: true,
+		})).toBe("secret-token");
+		expect(verifyBridgeToken("secret-token", "secret-token")).toBe(true);
+		expect(verifyBridgeToken("secret-toke", "secret-token")).toBe(false);
+		expect(verifyBridgeToken(null, "secret-token")).toBe(false);
 	});
 });

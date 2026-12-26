@@ -62,30 +62,16 @@ import { getQueueBlocker, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTim
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
-import { registerChannelsRoutes } from "./server/routes/channels.js";
 import { fileExistsAsync } from "./server/chat-helpers.js";
-import { registerJobsRoutes, type JobsRouteContext } from "./server/routes/jobs.js";
-import { registerCheckInsRoutes } from "./server/routes/checkins.js";
-import { registerMcpRoutes } from "./server/routes/mcp.js";
-import { registerFontRoutes } from "./server/routes/fonts.js";
-import { registerSettingsProviderRoutes } from "./server/routes/settings-providers.js";
-import { registerSettingsUiRoutes } from "./server/routes/settings-ui.js";
-import { buildSafeSettings, registerSettingsRoutes } from "./server/routes/settings.js";
-import { registerSkillsRoutes } from "./server/routes/skills.js";
-import { capturePluginRuntimeBaseline, registerPluginsRoutes } from "./server/routes/plugins.js";
+import type { JobsRouteContext } from "./server/routes/jobs.js";
+import { buildSafeSettings } from "./server/routes/settings.js";
+import { capturePluginRuntimeBaseline } from "./server/routes/plugins.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
-import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./server/routes/workspaces.js";
-import { registerSessionsRoutes } from "./server/routes/sessions.js";
-import { registerSearchRoutes } from "./server/routes/search.js";
-import { registerLearnerRoutes } from "./server/routes/learner.js";
-import { registerWikiRoutes } from "./server/routes/wiki.js";
-import { registerPresetsRoutes } from "./server/routes/presets.js";
-import { registerPracticeRoutes } from "./server/routes/practice.js";
-import { registerChatRoutes, type ChatRouteContext } from "./server/routes/chat.js";
-import { registerChatStreamRoutes } from "./server/routes/chat-stream.js";
-import { registerCommandsRoutes } from "./server/routes/commands.js";
-import { registerBtwRoutes, type BtwRouteContext } from "./server/routes/btw.js";
+import type { WorkspacesRouteContext } from "./server/routes/workspaces.js";
+import type { ChatRouteContext } from "./server/routes/chat.js";
+import type { BtwRouteContext } from "./server/routes/btw.js";
+import { registerRoutes } from "./server/routes/index.js";
 import { SkillDisplayCopyService } from "./server/skill-display-copy.js";
 import {
 	parseSessionContent,
@@ -624,103 +610,103 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		getReadiness, getDiagnostics, getConfig: () => configStore.get(),
 		ensureBootstrapped, ensureAgentReady,
 		registerRoutes(app) {
-			registerFontRoutes(app);
-			registerCommandsRoutes(app);
-			registerPresetsRoutes(app, {
-				paths, listPresetLibrary: (refresh) => contentHubCatalog.listPresetLibrary(refresh),
-			});
-			registerMcpRoutes(app, { paths, configStore, scheduleSkillsReload });
-			registerSettingsUiRoutes(app, { configStore, buildSafeSettings });
-			registerSettingsProviderRoutes(app, { configStore, buildSafeSettings });
-			registerSettingsRoutes(app, {
-				paths,
-				configStore,
-				reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-				reloadChannels: channelLifecycle.reloadChannels,
-				scheduleSkillsReload,
-				invalidateContentSource: () => {
-					contentHubCatalog.invalidate();
-					skillRegistry.invalidateLibraryContentCache();
+			// Lazy getters defer store access until after `ensureBootstrapped()` runs on first request.
+			registerRoutes(app, {
+				presets: {
+					paths,
+					listPresetLibrary: (refresh) => contentHubCatalog.listPresetLibrary(refresh),
 				},
-			});
-			registerSessionsRoutes(app, {
-				get workspaceRegistry() { return workspaceRegistry; },
-				dataDir, paths,
-				getContentSource: () => contentHubCatalog.getSource(),
-				getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
-				parseSessionFile,
-				parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-				parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
-				sessionRevision,
-				sessionRevisionAsync,
-				readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
-				readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
-				sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
-				deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
-				readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
-				readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
-				sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
-				writeSessionTopic: sessionMetaStore.writeSessionTopic,
-				deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
-				readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
-				updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
-				readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
-				setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
-				deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
-				deleteSessionOperations: (sessionId) => {
-					try {
-						if (stateDb && !stateDb.isClosed()) {
-							stateDb.deleteOperationsForSession(sessionId);
+				mcp: { paths, configStore, scheduleSkillsReload },
+				settingsUi: { configStore, buildSafeSettings },
+				settingsProviders: { configStore, buildSafeSettings },
+				settings: {
+					paths,
+					configStore,
+					reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
+					reloadChannels: channelLifecycle.reloadChannels,
+					scheduleSkillsReload,
+					invalidateContentSource: () => {
+						contentHubCatalog.invalidate();
+						skillRegistry.invalidateLibraryContentCache();
+					},
+				},
+				sessions: {
+					get workspaceRegistry() { return workspaceRegistry; },
+					dataDir, paths,
+					getContentSource: () => contentHubCatalog.getSource(),
+					getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
+					parseSessionFile,
+					parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+					parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+					sessionRevision,
+					sessionRevisionAsync,
+					readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
+					readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
+					sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
+					deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
+					readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
+					readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
+					sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
+					writeSessionTopic: sessionMetaStore.writeSessionTopic,
+					deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
+					readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
+					updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
+					readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
+					setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
+					deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
+					deleteSessionOperations: (sessionId) => {
+						try {
+							if (stateDb && !stateDb.isClosed()) {
+								stateDb.deleteOperationsForSession(sessionId);
+							}
+						} catch (err) {
+							logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
 						}
-					} catch (err) {
-						logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
-					}
+					},
+					readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
+					deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
+					getCurrentModelKey: () => {
+						const cfg = configStore.get();
+						return cfg.defaultProvider && cfg.defaultModel ? `${cfg.defaultProvider}:${cfg.defaultModel}` : undefined;
+					},
+					recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
+					generateSessionTopic: sessionMetaStore.generateSessionTopic,
+					sessionFileFromId: sessionFileFromIdAsync,
+					releaseQueueFromQuestionBlockedTurn,
+					runQueueOpWithTimeout,
 				},
-				readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
-				deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
-				getCurrentModelKey: () => {
-					const cfg = configStore.get();
-					return cfg.defaultProvider && cfg.defaultModel ? `${cfg.defaultProvider}:${cfg.defaultModel}` : undefined;
+				workspaces: workspaceRoutes,
+				practice: {
+					l2DataDir,
+					get workspaceRegistry() { return workspaceRegistry; },
+					get terminalManager() { return terminalManager; },
+					get runRecordStore() { return runRecordStore; },
 				},
-				recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
-				generateSessionTopic: sessionMetaStore.generateSessionTopic,
-				sessionFileFromId: sessionFileFromIdAsync,
-				releaseQueueFromQuestionBlockedTurn,
-				runQueueOpWithTimeout,
+				learner: { paths, completePromptOnce },
+				checkIns: {
+					get checkInStore() { return checkInStore; },
+					get jobStore() { return jobStore; },
+				},
+				channels: {
+					get channelRegistry() { return channelRegistry; },
+					dataDir, configPath: paths.configPath, configStore,
+					getDispatcher: channelLifecycle.getDispatcher,
+					getBridgeToken: () => configStore.get().bridge?.token,
+					reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
+					getWechatChannel: channelLifecycle.getWechatChannel,
+					setWechatChannel: channelLifecycle.setWechatChannel,
+				},
+				search: {
+					dataDir, paths,
+					get workspaceRegistry() { return workspaceRegistry; },
+				},
+				jobs: jobsCtx,
+				plugins: { paths, configStore, scheduleSkillsReload },
+				btw: btwCtx,
+				chat: chatCtx,
+				skills: skillsCtx,
+				wiki: wikiCtx,
 			});
-			registerWorkspacesRoutes(app, workspaceRoutes);
-			registerPracticeRoutes(app, {
-				l2DataDir,
-				get workspaceRegistry() { return workspaceRegistry; },
-				get terminalManager() { return terminalManager; },
-				get runRecordStore() { return runRecordStore; },
-			});
-			registerLearnerRoutes(app, { paths, completePromptOnce });
-			// The stores are created on first authenticated request, after route registration.
-			registerCheckInsRoutes(app, {
-				get checkInStore() { return checkInStore; },
-				get jobStore() { return jobStore; },
-			});
-			registerChannelsRoutes(app, {
-				get channelRegistry() { return channelRegistry; },
-				dataDir, configPath: paths.configPath, configStore,
-				getDispatcher: channelLifecycle.getDispatcher,
-				getBridgeToken: () => configStore.get().bridge?.token,
-				reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-				getWechatChannel: channelLifecycle.getWechatChannel,
-				setWechatChannel: channelLifecycle.setWechatChannel,
-			});
-			registerSearchRoutes(app, {
-				dataDir, paths,
-				get workspaceRegistry() { return workspaceRegistry; },
-			});
-			registerJobsRoutes(app, jobsCtx);
-			registerPluginsRoutes(app, { paths, configStore, scheduleSkillsReload });
-			registerBtwRoutes(app, btwCtx);
-			registerChatRoutes(app, chatCtx);
-			registerChatStreamRoutes(app, chatCtx);
-			registerSkillsRoutes(app, skillsCtx);
-			registerWikiRoutes(app, wikiCtx);
 		},
 	});
 	// The adapter defaults to patching global fetch constructors, also used by the Agent SDK.

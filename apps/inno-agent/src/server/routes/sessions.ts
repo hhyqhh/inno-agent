@@ -1,7 +1,7 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { HttpError } from "../http-helpers.js";
 import { queueBusyResponse, type runQueueOpWithTimeout } from "../queue-guard.js";
 import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
@@ -664,7 +664,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		return honoJson(c, 200, summary);
 	});
 
-	app.post("/api/sessions/:id/branch-before-message", async (c) => {
+	app.post("/api/sessions/:id/branch-before-message", requireAgent, async (c) => {
 		const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), c.req.param("id"));
 		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			return honoJson(c, 404, { error: "Session not found" });
@@ -707,7 +707,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		}
 	});
 
-	app.post("/api/sessions/:id/generate-topic", async (c) => {
+	app.post("/api/sessions/:id/generate-topic", requireAgent, async (c) => {
 		const id = c.req.param("id");
 		const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), id);
 		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
@@ -730,7 +730,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		return honoJson(c, 200, summary);
 	});
 
-	app.post("/api/sessions/:id/activate", async (c) => {
+	app.post("/api/sessions/:id/activate", requireAgent, async (c) => {
 		const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), c.req.param("id"));
 		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			return honoJson(c, 404, { error: "Session not found" });
@@ -746,7 +746,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		return honoJson(c, 200, { id: basename(sessionPath), active: getCurrentSessionId() === basename(sessionPath) });
 	});
 
-	app.post("/api/sessions", async (c) => {
+	app.post("/api/sessions", requireAgent, async (c) => {
 		const body = await parseHonoJsonBody(c).catch((err: unknown) => {
 			// Only missing/malformed JSON is treated as {}; preserve 413 and unexpected errors.
 			if (err instanceof HttpError && err.statusCode === 400) return {};

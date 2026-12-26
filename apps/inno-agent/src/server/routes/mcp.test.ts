@@ -65,6 +65,20 @@ describe("MCP routes", () => {
 		expect(rDel.status).toBe(404);
 	});
 
+	it("rejects malformed JSON structures and invalid field types with 400", async () => {
+		const ctx = {
+			paths,
+			configStore: createMemoryConfigStore({ providers: {} } as InnoConfig),
+			scheduleSkillsReload: vi.fn(),
+		};
+		const app = routeTestApp((router) => registerMcpRoutes(router, ctx));
+
+		expect((await app.request("/api/mcp/servers/demo", { method: "PUT", body: "null" })).status).toBe(400);
+		expect((await app.request("/api/mcp/servers/demo", { method: "PUT", body: "[]" })).status).toBe(400);
+		expect((await requestJson(app, "PUT", "/api/mcp/servers/demo", { command: "npx", args: "not-an-array" })).status).toBe(400);
+		expect((await requestJson(app, "PATCH", "/api/mcp/servers/demo", { disabled: "yes" })).status).toBe(400);
+	});
+
 	it("serializes concurrent server upserts without losing entries", async () => {
 		const ctx = {
 			paths,

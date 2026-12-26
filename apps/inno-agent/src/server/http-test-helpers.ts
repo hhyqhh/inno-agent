@@ -1,7 +1,16 @@
 import { createRouter, type HttpApp } from "./hono-helpers.js";
 
-export function routeTestApp(register: (app: HttpApp) => void) {
+export interface RouteTestAppOptions {
+	ensureAgentReady?: () => Promise<void>;
+}
+
+export function routeTestApp(register: (app: HttpApp) => void, options?: RouteTestAppOptions) {
 	const app = createRouter();
+	const ensureAgentReady = options?.ensureAgentReady ?? (async () => {});
+	app.use("*", async (c, next) => {
+		c.set("ensureAgentReady", ensureAgentReady);
+		await next();
+	});
 	register(app);
 	return app;
 }

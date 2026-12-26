@@ -8,7 +8,8 @@ import type {
 	Misconception,
 } from "../../memory/learner/types.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 
 export interface LearnerRouteContext {
 	paths: RuntimePaths;
@@ -54,7 +55,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	});
 
 	app.patch("/api/learner/profile", async (c) => {
-		const body = await parseHonoJsonBody(c) as Partial<LearnerProfile>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<LearnerProfile>;
 		const profile = await updateProfileLockedAsync(paths.learnerDataDir, (current) => {
 			if (typeof body.profile_summary === "string") {
 				current.profile_summary = body.profile_summary;
@@ -123,7 +124,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	});
 
 	app.post("/api/learner/profile/goals/suggest-criteria", async (c) => {
-		const body = await parseHonoJsonBody(c) as { title?: unknown; type?: unknown };
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const title = typeof body.title === "string" ? body.title.trim() : "";
 		if (!title) {
 			return honoJson(c, 400, { error: "请先填写学习目标名称" });
@@ -154,7 +155,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	});
 
 	app.post("/api/learner/profile/goals", async (c) => {
-		const body = await parseHonoJsonBody(c) as Partial<LearningGoal>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<LearningGoal>;
 		const goal: LearningGoal = {
 			goal_id: `goal_${randomUUID().slice(0, 8)}`,
 			title: typeof body.title === "string" ? body.title : "新目标",
@@ -174,7 +175,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 
 	app.patch("/api/learner/profile/goals/:goalId", async (c) => {
 		const goalId = c.req.param("goalId");
-		const body = await parseHonoJsonBody(c) as Partial<LearningGoal>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<LearningGoal>;
 		let updatedGoal: LearningGoal | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
 			const index = profile.goals.findIndex((g) => g.goal_id === goalId);
@@ -218,7 +219,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 
 	app.patch("/api/learner/profile/knowledge/:conceptId", async (c) => {
 		const conceptId = c.req.param("conceptId");
-		const body = await parseHonoJsonBody(c) as Partial<KnowledgeState>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<KnowledgeState>;
 		let updatedKnowledge: KnowledgeState | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
 			const index = profile.knowledge_states.findIndex((k) => k.concept_id === conceptId);
@@ -245,7 +246,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 
 	app.patch("/api/learner/profile/misconceptions/:miscId", async (c) => {
 		const miscId = c.req.param("miscId");
-		const body = await parseHonoJsonBody(c) as Partial<Misconception>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<Misconception>;
 		let updatedMisconception: Misconception | undefined;
 		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
 			const index = profile.misconceptions.findIndex((m) => m.misconception_id === miscId);

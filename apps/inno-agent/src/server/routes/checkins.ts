@@ -4,7 +4,8 @@ import type { JobStore } from "../../scheduler/job-store.js";
 import { computeNextRunAt } from "../../scheduler/cron-utils.js";
 import { cancelDeferredRun, listDeferredRuns } from "../../scheduler/deferred-runs.js";
 import { resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
-import { honoJson, parseHonoJsonBody, type HttpApp, type HttpContext } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, type HttpApp, type HttpContext } from "../hono-helpers.js";
+import { CheckInClaimSchema, CheckInSkipSchema } from "../route-schemas.js";
 
 export interface CheckInsRouteContext {
 	checkInStore: CheckInStore;
@@ -39,7 +40,7 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 	// 「立即执行」/ countdown takeover: the client cancels the deferred timer
 	// and runs the slot itself in a fresh conversation (visible streaming).
 	app.post("/api/checkins/claim", async (c) => {
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, CheckInClaimSchema);
 		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		if (!occurrenceId) {
 			return honoJson(c, 400, { error: "occurrenceId is required" });
@@ -70,7 +71,7 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 
 	// 「不执行」: cancel the pending auto-execution and mark the slot skipped.
 	app.post("/api/checkins/skip", async (c) => {
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, CheckInSkipSchema);
 		const occurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		const manual = body.manual === true;
 		if (!occurrenceId) {

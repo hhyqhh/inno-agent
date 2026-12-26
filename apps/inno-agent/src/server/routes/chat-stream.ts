@@ -34,7 +34,7 @@ import {
 	recordAgentCommandIfPresent,
 } from "../chat-helpers.js";
 import { HttpError } from "../http-helpers.js";
-import { honoJson, type HttpApp, type HttpContext, parseHonoValidatedBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, type HttpContext, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { openSse, type SseStream } from "../sse.js";
 import { ChatStreamRequestSchema } from "../route-schemas.js";
 import { recordSessionTrace } from "../trace-store.js";
@@ -46,7 +46,7 @@ import {
 import type { ChatRouteContext } from "./chat.js";
 
 export function registerChatStreamRoutes(app: HttpApp, ctx: ChatRouteContext) {
-	app.post("/api/chat/stream", (c) => startChatStream(c, ctx));
+	app.post("/api/chat/stream", requireAgent, (c) => startChatStream(c, ctx));
 	app.get("/api/chat/events/:id", (c) => {
 		const turnId = c.req.query("turnId");
 		const after = Number.parseInt(c.req.query("after") ?? "0", 10);

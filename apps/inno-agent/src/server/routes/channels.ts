@@ -1,5 +1,10 @@
 import { BridgeChannel } from "../../channels/bridge/bridge-channel.js";
-import { handleBridgeMessage } from "../../channels/bridge/bridge-server.js";
+import {
+	BRIDGE_TOKEN_HEADER,
+	dispatchBridgeMessage,
+	extractBridgeToken,
+	verifyBridgeToken,
+} from "../../channels/bridge/bridge-server.js";
 import type { ChannelRegistry } from "../../channels/channel.js";
 import { feishuRegistrationBegin, feishuRegistrationPoll } from "../../channels/feishu/feishu-registration.js";
 import type { PersonalChannelDispatcher } from "../../channels/personal-dispatcher.js";
@@ -8,7 +13,12 @@ import { WeChatChannel } from "../../channels/wechat/wechat-channel.js";
 import type { InnoConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import type { ConfigStore } from "../config-store.js";
-import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, requireAgent, type HttpApp, type HttpMiddleware } from "../hono-helpers.js";
+import {
+	BridgeMessageRequestSchema,
+	ChannelDefaultTargetSchema,
+	ChannelTestPushSchema,
+} from "../route-schemas.js";
 
 /**
  * Mutable server state the channels routes touch. Config mutations go through
@@ -42,7 +52,7 @@ export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) 
 
 	app.post("/api/channels/:name/default-target", async (c) => {
 		const name = c.req.param("name");
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, ChannelDefaultTargetSchema);
 		const channel = ctx.channelRegistry.get(name);
 		const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
 		if (!channel) {
@@ -60,7 +70,7 @@ export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) 
 
 	app.post("/api/channels/:name/test", async (c) => {
 		const name = c.req.param("name");
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, ChannelTestPushSchema);
 		const channel = ctx.channelRegistry.get(name);
 		const target = ctx.channelRegistry.getDefaultTarget(name);
 		const text = typeof body.text === "string" && body.text.trim()
@@ -76,18 +86,33 @@ export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) 
 		return honoJson(c, 200, { channel: name, chatId: target.chatId, pushed: true });
 	});
 
-	// Bridge message endpoint
-	app.post("/api/bridge/messages", async (c) => {
+	// Bridge message endpoint: authenticate bridge credentials before `requireAgent`
+	// so unconfigured or unauthorized bridge requests never wake the Agent runtime.
+	const requireBridgeAuth: HttpMiddleware = async (c, next) => {
 		const bridgeToken = ctx.getBridgeToken();
 		const dispatcher = ctx.getDispatcher();
 		if (!bridgeToken || !dispatcher) {
 			return honoJson(c, 404, { error: "Bridge not configured" });
 		}
-		const body = await parseHonoJsonBody(c);
-		const authHeader = c.req.header("authorization");
-		const result = handleBridgeMessage(
-			{ token: bridgeToken, channelRegistry: ctx.channelRegistry, dispatcher },
-			authHeader,
+		const candidate = extractBridgeToken({
+			bridgeTokenHeader: c.req.header(BRIDGE_TOKEN_HEADER),
+			authorizationHeader: c.req.header("authorization"),
+			allowBearerFallback: !c.get("apiTokenConfigured"),
+		});
+		if (!verifyBridgeToken(candidate, bridgeToken)) {
+			return honoJson(c, 401, { ok: false, error: "Unauthorized" });
+		}
+		await next();
+	};
+
+	app.post("/api/bridge/messages", requireBridgeAuth, requireAgent, async (c) => {
+		const dispatcher = ctx.getDispatcher();
+		if (!dispatcher) {
+			return honoJson(c, 404, { error: "Bridge not configured" });
+		}
+		const body = await parseHonoValidatedBody(c, BridgeMessageRequestSchema);
+		const result = dispatchBridgeMessage(
+			{ channelRegistry: ctx.channelRegistry, dispatcher },
 			body,
 		);
 		return honoJson(c, result.status, result.body);

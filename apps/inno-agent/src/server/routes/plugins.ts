@@ -20,7 +20,8 @@ import {
 } from "../../office/libreoffice-installer.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoJsonBody, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse } from "../sse.js";
 import { HttpError } from "../http-helpers.js";
 
@@ -328,7 +329,7 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 	app.put("/api/plugins/:id", async (c) => {
 		const id = c.req.param("id");
 		if (!isPluginId(id)) return honoJson(c, 404, { error: "Unknown plugin" });
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const hasEnabled = body.enabled !== undefined;
 		if (hasEnabled && typeof body.enabled !== "boolean") {
 			return honoJson(c, 400, { error: "enabled must be a boolean" });

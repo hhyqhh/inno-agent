@@ -49,8 +49,17 @@ describe("wiki routes", () => {
 		42,
 	])("returns 400 on PUT /api/wiki/page for invalid payload %j", async (payload) => {
 		const app = routeTestApp((router) => registerWikiRoutes(router, { l2DataDir }));
-		const res = await requestJson(app, "PUT", "/api/wiki/page", payload);
-		expect(res).toEqual({ status: 400, body: { error: "Missing path or content" } });
+		const res = await requestJson<{ error?: string }>(app, "PUT", "/api/wiki/page", payload);
+		expect(res.status).toBe(400);
+		expect(res.body.error).toContain("Invalid request body");
+	});
+
+	it("returns 400 on PUT /api/wiki/page when path or content is missing", async () => {
+		const app = routeTestApp((router) => registerWikiRoutes(router, { l2DataDir }));
+		expect(await requestJson(app, "PUT", "/api/wiki/page", {})).toEqual({
+			status: 400,
+			body: { error: "Missing path or content" },
+		});
 	});
 
 	it("loads manifest asynchronously for GET /api/wiki/pages and GET /api/wiki/stats", async () => {

@@ -38,7 +38,8 @@ describe("channels live bridge token & settings hot-reload", () => {
 			setWechatChannel: vi.fn(),
 		};
 
-		const app = routeTestApp((router) => registerChannelsRoutes(router, ctx));
+		const ensureAgentReady = vi.fn(async () => {});
+		const app = routeTestApp((router) => registerChannelsRoutes(router, ctx), { ensureAgentReady });
 		const payload = { channel: "qq", messageId: "m1", chatId: "c1", text: "hi" };
 
 		for (const name of ["wechat", "feishu"]) {
@@ -51,14 +52,18 @@ describe("channels live bridge token & settings hot-reload", () => {
 		// v1 accepted -> passes auth (400 because qq isn't registered yet)
 		const r1 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v1" });
 		expect(r1.status).toBe(400);
+		expect(ensureAgentReady).toHaveBeenCalledTimes(1);
 
-		// Rotate token to v2 -> old v1 is rejected with 401, new v2 passes auth (400 not registered)
+		// Rotate token to v2 -> old v1 is rejected with 401 before requireAgent runs.
 		currentToken = "token-v2";
 		const r2 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v1" });
 		expect(r2.status).toBe(401);
+		expect(ensureAgentReady).toHaveBeenCalledTimes(1);
 
-		const r3 = await requestJson(app, "POST", "/api/bridge/messages", payload, { authorization: "Bearer token-v2" });
+		// Dedicated X-Inno-Bridge-Token also picks up the rotated token.
+		const r3 = await requestJson(app, "POST", "/api/bridge/messages", payload, { "x-inno-bridge-token": "token-v2" });
 		expect(r3.status).toBe(400);
+		expect(ensureAgentReady).toHaveBeenCalledTimes(2);
 	});
 
 	it("invokes reloadChannels when provided on PUT /api/settings/channels", async () => {

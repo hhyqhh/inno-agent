@@ -6,7 +6,8 @@ import { getAgentExecutor } from "../../agent/executor.js";
 import { completeSideQuestion, streamSideQuestion } from "../../agent/pi-runner.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
+import { BtwAskRequestSchema, BtwBringBackSchema, JsonObjectSchema } from "../route-schemas.js";
 import { openSse, type SseStream } from "../sse.js";
 import { logger } from "../../logger.js";
 import type { SessionMessageSummary } from "../../shared/session-model.js";
@@ -338,14 +339,14 @@ export function registerBtwRoutes(app: HttpApp, ctx: BtwRouteContext) {
 		if (sessionId !== GLOBAL_BTW_SESSION_ID && !(await sessionPathFor(ctx, sessionId))) {
 			return honoJson(c, 404, { error: "Session not found" });
 		}
-		const body = await parseHonoJsonBody(c);
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const parsed = parseStatePayload(body);
 		if (!parsed) return honoJson(c, 400, { error: "Malformed btw state" });
 		return honoJson(c, 200, await writeBtwStateAsync(ctx.dataDir, sessionId, parsed));
 	});
 
-	app.post("/api/btw/ask", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+	app.post("/api/btw/ask", requireAgent, async (c) => {
+		const body = await parseHonoValidatedBody(c, BtwAskRequestSchema);
 		const reqParsed = await parseBtwAskRequest(body, ctx);
 		if (!reqParsed.ok) return honoJson(c, reqParsed.status, { error: reqParsed.error });
 		const {
@@ -403,8 +404,8 @@ export function registerBtwRoutes(app: HttpApp, ctx: BtwRouteContext) {
 		});
 	});
 
-	app.post("/api/btw/bring-back", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+	app.post("/api/btw/bring-back", requireAgent, async (c) => {
+		const body = await parseHonoValidatedBody(c, BtwBringBackSchema);
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
 		const question = typeof body.question === "string" ? body.question.trim() : "";
 		const answer = typeof body.answer === "string" ? body.answer.trim() : "";
@@ -428,8 +429,8 @@ export function registerBtwRoutes(app: HttpApp, ctx: BtwRouteContext) {
 		return honoJson(c, 200, { ok: true });
 	});
 
-	app.post("/api/btw/ask/stream", async (c) => {
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+	app.post("/api/btw/ask/stream", requireAgent, async (c) => {
+		const body = await parseHonoValidatedBody(c, BtwAskRequestSchema);
 		const parsed = await parseBtwAskRequest(body, ctx);
 		if (!parsed.ok) return honoJson(c, parsed.status, { error: parsed.error });
 		if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;

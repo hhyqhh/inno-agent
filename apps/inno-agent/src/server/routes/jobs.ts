@@ -5,7 +5,8 @@ import type { JobStore } from "../../scheduler/job-store.js";
 import type { ScheduledJob } from "../../scheduler/types.js";
 import { executeJob, type JobRunResult } from "../../scheduler/job-runner.js";
 import { resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
-import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse, type SseStream } from "../sse.js";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { isLearningJob, resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
@@ -149,7 +150,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 
 	app.post("/api/jobs", async (c) => {
 		const { jobStore, channelRegistry } = ctx;
-		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoJsonBody(c) as Parameters<JobStore["create"]>[0] & { scheduledDate?: unknown };
+		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoValidatedBody(c, JsonObjectSchema) as Parameters<JobStore["create"]>[0] & { scheduledDate?: unknown };
 		void ignoredRunAt;
 		if (typeof body.cron !== "string") return honoJson(c, 400, { error: "cron is required" });
 		const cronCheck = validateCron(body.cron, typeof body.timezone === "string" ? body.timezone : undefined);
@@ -170,7 +171,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 	});
 
 	app.post("/api/jobs/run/stop", async (c) => {
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		if (!sessionId) return honoJson(c, 400, { error: "sessionId is required" });
 		const stopped = ctx.abortJobRun ? await ctx.abortJobRun(sessionId) : false;
@@ -181,14 +182,14 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 
 	app.get("/api/jobs/:id/runs", async (c) => honoJson(c, 200, await ctx.jobStore.listRunsAsync(c.req.param("id"))));
 
-	app.post("/api/jobs/:id/run", async (c) => {
+	app.post("/api/jobs/:id/run", requireAgent, async (c) => {
 		const { jobStore, channelRegistry } = ctx;
 		const job = await jobStore.getAsync(c.req.param("id"));
 		if (!job) return honoJson(c, 404, { error: "Job not found" });
 		if (job.workspaceId && ctx.workspaceExists && !await ctx.workspaceExists(job.workspaceId)) {
 			return honoJson(c, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
 		}
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		const sessionPath = sessionId ? await ctx.resolveSessionPath?.(sessionId) : undefined;
@@ -262,7 +263,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		}
 	});
 
-	app.post("/api/jobs/:id/run/stream", async (c) => {
+	app.post("/api/jobs/:id/run/stream", requireAgent, async (c) => {
 		const { jobStore, channelRegistry } = ctx;
 		const job = await jobStore.getAsync(c.req.param("id"));
 		if (!job) {
@@ -271,7 +272,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		if (job.workspaceId && ctx.workspaceExists && !await ctx.workspaceExists(job.workspaceId)) {
 			return honoJson(c, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
 		}
-		const body = await parseHonoJsonBody(c) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		if (!sessionId) {
 			return honoJson(c, 400, { error: "sessionId is required for streaming job runs" });
@@ -433,7 +434,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 	app.patch("/api/jobs/:id", async (c) => {
 		const { jobStore, channelRegistry } = ctx;
 		const id = c.req.param("id");
-		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoJsonBody(c) as Partial<ScheduledJob> & { scheduledDate?: unknown };
+		const { scheduledDate, runAt: ignoredRunAt, ...body } = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<ScheduledJob> & { scheduledDate?: unknown };
 		void ignoredRunAt;
 		const patch: Partial<ScheduledJob> = body;
 		const current = await jobStore.getAsync(id);

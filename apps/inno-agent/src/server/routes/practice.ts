@@ -1,5 +1,6 @@
 import { access, mkdir } from "node:fs/promises";
-import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
+import { ArchiveRunRequestSchema, CreateTerminalSessionSchema } from "../route-schemas.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { dirname, extname } from "node:path";
 import { wikiPathJoin } from "../../memory/l2/wiki-paths.js";
@@ -28,7 +29,7 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 
 	// --- Terminal sessions ---
 	app.post("/api/terminal/sessions", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, CreateTerminalSessionSchema);
 		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 		if (!sessionId) return honoJson(c, 400, { error: "Missing sessionId" });
 		const requestedWs = typeof body.workspaceId === "string" && body.workspaceId.trim()
@@ -72,7 +73,7 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 	app.post("/api/runs/:id/archive", async (c) => {
 		const record = await ctx.runRecordStore.get(c.req.param("id"));
 		if (!record) return honoJson(c, 404, { error: "Run not found" });
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, ArchiveRunRequestSchema);
 		const title = typeof body.title === "string" && body.title.trim()
 			? body.title.trim()
 			: `Run: ${record.command.slice(0, 40)}`;

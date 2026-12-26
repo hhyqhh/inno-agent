@@ -7,7 +7,8 @@ import {
 } from "../../mcp/mcp-config-store.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { ConfigStore } from "../config-store.js";
-import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { PatchMcpServerSchema, UpdateMcpServerSchema } from "../route-schemas.js";
 
 export interface McpRouteContext {
 	paths: RuntimePaths;
@@ -24,7 +25,7 @@ export function registerMcpRoutes(app: HttpApp, ctx: McpRouteContext) {
 
 	app.put("/api/mcp/servers/:name", async (c) => {
 		const name = c.req.param("name");
-		const body = (await parseHonoJsonBody(c)) as McpServerEntry;
+		const body = await parseHonoValidatedBody(c, UpdateMcpServerSchema) as McpServerEntry;
 		try {
 			await upsertManagedServer(paths, name, body);
 		} catch (err) {
@@ -38,7 +39,7 @@ export function registerMcpRoutes(app: HttpApp, ctx: McpRouteContext) {
 
 	app.patch("/api/mcp/servers/:name", async (c) => {
 		const name = c.req.param("name");
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, PatchMcpServerSchema);
 		if (typeof body.disabled !== "boolean") {
 			return honoJson(c, 400, { error: "disabled must be a boolean" });
 		}

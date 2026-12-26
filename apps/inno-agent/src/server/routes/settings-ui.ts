@@ -9,7 +9,8 @@ import {
 	type MaxConcurrentSessions,
 } from "../../config.js";
 import type { ConfigStore } from "../config-store.js";
-import { honoJson, parseHonoJsonBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 import { checkLatestVersion } from "../version-check.js";
 
 export interface SettingsUiDeps {
@@ -22,7 +23,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/theme — persist UI theme preference
 	app.put("/api/settings/theme", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const theme = typeof body.theme === "string" ? body.theme.trim() : "";
 		// Legacy values (warm/ocean/innospark) stay accepted so older clients do
 		// not break; the web UI normalizes them to "light" on read.
@@ -39,7 +40,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/close-behavior — persist the cross-platform window-close preference
 	app.put("/api/settings/close-behavior", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const closeBehavior = body.closeBehavior;
 		if (closeBehavior !== "ask" && closeBehavior !== "hide" && closeBehavior !== "quit") {
 			return honoJson(c, 400, { error: "closeBehavior must be one of ask, hide, quit" });
@@ -53,7 +54,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/narrow-window-panel-mode — persist desktop narrow-window panel opening behavior
 	app.put("/api/settings/narrow-window-panel-mode", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const mode = body.narrowWindowPanelMode;
 		if (mode !== "expand" && mode !== "direct") {
 			return honoJson(c, 400, { error: "narrowWindowPanelMode must be one of expand, direct" });
@@ -67,7 +68,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/ui-scale — persist UI typography scale preference
 	app.put("/api/settings/ui-scale", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const uiScale = body.uiScale;
 		if (uiScale !== "comfortable" && uiScale !== "compact") {
 			return honoJson(c, 400, { error: "uiScale must be one of comfortable, compact" });
@@ -81,7 +82,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/task-process-display — persist chat task process timeline expansion preference
 	app.put("/api/settings/task-process-display", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const taskProcessDisplay = body.taskProcessDisplay;
 		if (taskProcessDisplay !== "summary" && taskProcessDisplay !== "expanded") {
 			return honoJson(c, 400, { error: "taskProcessDisplay must be one of summary, expanded" });
@@ -95,7 +96,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/interaction-behavior — persist mid-turn composer submission behavior
 	app.put("/api/settings/interaction-behavior", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const interactionBehavior = body.interactionBehavior;
 		if (interactionBehavior !== "queue" && interactionBehavior !== "steer") {
 			return honoJson(c, 400, { error: "interactionBehavior must be one of queue, steer" });
@@ -109,7 +110,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/markdown — persist user-facing Markdown parsing preferences
 	app.put("/api/settings/markdown", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.mathSingleDollar !== "boolean") {
 			return honoJson(c, 400, { error: "mathSingleDollar must be a boolean" });
 		}
@@ -122,7 +123,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/update-preferences — persist developer skip-update-check preference
 	app.put("/api/settings/update-preferences", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.skipUpdateCheck !== "boolean") {
 			return honoJson(c, 400, { error: "skipUpdateCheck must be a boolean" });
 		}
@@ -142,7 +143,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/home-shortcuts — persist pinned home shortcut cards across Electron/web restarts
 	app.put("/api/settings/home-shortcuts", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (!Array.isArray(body.cards)) {
 			return honoJson(c, 400, { error: "cards must be an array" });
 		}
@@ -156,7 +157,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/recent-files — persist workspace start-page recent file history
 	app.put("/api/settings/recent-files", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (!Array.isArray(body.recentFiles)) {
 			return honoJson(c, 400, { error: "recentFiles must be an array" });
 		}
@@ -170,7 +171,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/sidebar-state — persist session sidebar expand/collapse state
 	app.put("/api/settings/sidebar-state", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const patch = normalizeSidebarState(body);
 		if (!patch) {
 			return honoJson(c, 400, { error: "sidebarState patch must include collapsedGroups or collapsedSections" });
@@ -190,7 +191,7 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 
 	// PUT /api/settings/max-concurrent-sessions — persist and hot-apply max concurrent chat sessions
 	app.put("/api/settings/max-concurrent-sessions", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const value = body.maxConcurrentSessions;
 		if (value !== 1 && value !== 3 && value !== 5 && value !== "unlimited") {
 			return honoJson(c, 400, { error: "maxConcurrentSessions must be one of 1, 3, 5, unlimited" });

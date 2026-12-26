@@ -1,6 +1,7 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { honoJson, type HttpApp, parseHonoJsonBody } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
 import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
@@ -213,7 +214,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 
 	// --- Channels Settings ---
 	app.put("/api/settings/channels", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => {
@@ -281,7 +282,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 
 	// --- Memory Settings (L3 cross-conversation recall toggle) ---
 	app.put("/api/settings/memory", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const keys = ["l1Enabled", "l2Enabled", "l3Enabled"] as const;
 		if (keys.every((k) => typeof body[k] !== "boolean")) {
 			return honoJson(c, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
@@ -306,7 +307,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/computer-use", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
 			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
@@ -318,7 +319,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/codemode", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
 			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
@@ -330,7 +331,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/smart-compact", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (body.enabled === undefined && body.preset === undefined) {
 			return honoJson(c, 400, { error: "Provide enabled (boolean) or preset (150k, 300k, 500k)" });
 		}
@@ -360,7 +361,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/permissions", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const mode = body.mode;
 		if (mode !== "default" && mode !== "auto" && mode !== "yolo") {
 			return honoJson(c, 400, { error: "mode must be one of: default, auto, yolo" });
@@ -383,14 +384,14 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/smart-input", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, smartInput: next }));
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
 	app.put("/api/settings/mcp", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
 			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
@@ -399,7 +400,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/github", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.token !== "string") {
 			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
@@ -413,7 +414,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/ocr", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.token !== "string") {
 			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
@@ -433,7 +434,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/tavily", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.apiKey !== "string") {
 			return honoJson(c, 400, { error: "Missing apiKey (string)" });
 		}
@@ -448,7 +449,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	// --- Literature review settings. Extension registration is restart-scoped;
 	// model and embedding changes therefore take effect on the next restart. ---
 	app.post("/api/settings/literature-review/test", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as LiteratureReviewSettingsPatch;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as LiteratureReviewSettingsPatch;
 		try {
 			return honoJson(c, 200, await probeLiteratureReviewConnections(configStore.get(), body));
 		} catch (err) {
@@ -457,7 +458,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/literature-review", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as LiteratureReviewSettingsPatch;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as LiteratureReviewSettingsPatch;
 		try {
 			const updatedConfig = await configStore.mutate((current) => applyLiteratureReviewSettingsPatch(current, body));
 			return honoJson(c, 200, getLiteratureReviewSettingsView(updatedConfig));
@@ -472,7 +473,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/web-access", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (body.provider !== undefined && typeof body.provider !== "string") {
 			return honoJson(c, 400, { error: "provider must be a string" });
 		}
@@ -487,7 +488,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 	});
 
 	app.put("/api/settings/content-hub", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const updatedConfig = await configStore.mutate((current) => {
 			const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
 			const str = (key: string, fallback: string): string =>

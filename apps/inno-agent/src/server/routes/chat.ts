@@ -21,7 +21,7 @@ import {
 	recordWorkspaceAttachmentActivity,
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
-import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, requireAgent, type HttpApp } from "../hono-helpers.js";
 import {
 	ChatRequestSchema,
 	ChatSteerRequestSchema,
@@ -84,7 +84,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		maybeAutoGenerateTopic,
 	} = ctx;
 
-	app.post("/api/chat", async (c) => {
+	app.post("/api/chat", requireAgent, async (c) => {
 		const body = await parseHonoValidatedBody(c, ChatRequestSchema);
 		const prompt = body.prompt;
 		if (!prompt) return honoJson(c, 400, { error: "Missing prompt" });

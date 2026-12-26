@@ -16,6 +16,7 @@ import type { JobStore } from "../scheduler/job-store.js";
 import { TEMP_WORKSPACE_ID } from "../workspace/workspace-registry.js";
 import { createMemoryConfigStore } from "./config-store.js";
 import { createRouter, type HttpApp } from "./hono-helpers.js";
+import { routeTestApp } from "./http-test-helpers.js";
 import { openSse, type SseStream } from "./sse.js";
 import { registerBtwRoutes, type BtwRouteContext } from "./routes/btw.js";
 import type { ChatRouteContext } from "./routes/chat.js";
@@ -33,8 +34,7 @@ vi.mock("../scheduler/job-runner.js", () => ({
 }));
 
 async function listen(register: (app: HttpApp) => void) {
-	const app = createRouter();
-	register(app);
+	const app = routeTestApp(register);
 	const listener = getRequestListener(app.fetch, { overrideGlobalObjects: false });
 	const server = createServer((req, res) => {
 		res.setHeader("x-request-id", "sse-test-id");

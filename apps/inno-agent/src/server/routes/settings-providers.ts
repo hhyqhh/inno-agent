@@ -1,5 +1,5 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, type HttpContext } from "../hono-helpers.js";
+import { honoJson, type HttpApp, parseHonoValidatedBody, type HttpContext } from "../hono-helpers.js";
 import { probeProviderModels } from "../../agent/model-probe.js";
 import { getAgentExecutor } from "../../agent/executor.js";
 import {
@@ -24,6 +24,7 @@ import { parseThinkingLevel } from "../../shared/thinking-settings.js";
 import { applyProviderProxyBypass } from "../../utils/proxy-bypass.js";
 import type { ConfigStore } from "../config-store.js";
 import {
+	JsonObjectSchema,
 	ProbeModelsRequestSchema,
 	SwitchModelRequestSchema,
 	ThinkingLevelRequestSchema,
@@ -174,7 +175,7 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 	});
 
 	const saveProvider = async (c: HttpContext) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		let payload: ReturnType<typeof parseProviderPayload>;
 		try { payload = parseProviderPayload(body); } catch (err) {
 			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });

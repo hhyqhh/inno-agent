@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, unlink } from "node:fs/promises";
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Transform } from "node:stream";
+import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
@@ -78,6 +78,14 @@ export function ifNoneMatchMatches(header: string | undefined, etag: string): bo
 	});
 }
 
+/**
+ * Minimal readable stream contract shared by Node `IncomingMessage` (production)
+ * and Web-to-Node adapted streams (Fetch tests).
+ */
+export type RequestBodyStream = Readable & {
+	headers: Pick<IncomingHttpHeaders, "content-length"> & Record<string, string | string[] | undefined>;
+};
+
 export interface StreamedTempFile {
 	tempPath: string;
 	size: number;
@@ -93,7 +101,7 @@ export interface StreamedTempFile {
  * temp-file cleanup on any error or client abort.
  */
 export async function streamBodyToTempFile(
-	req: HttpReq,
+	req: RequestBodyStream,
 	options?: {
 		maxBytes?: number;
 		computeSha256?: boolean;
@@ -102,7 +110,8 @@ export async function streamBodyToTempFile(
 	},
 ): Promise<StreamedTempFile> {
 	const maxBytes = options?.maxBytes ?? UPLOAD_MAX_BINARY_BYTES;
-	const declared = Number.parseInt(req.headers["content-length"] ?? "", 10);
+	const rawLength = req.headers["content-length"];
+	const declared = Number.parseInt(Array.isArray(rawLength) ? rawLength[0] ?? "" : rawLength ?? "", 10);
 	if (Number.isFinite(declared) && declared > maxBytes) {
 		req.pause();
 		throw new HttpError(413, `Request body too large (limit ${maxBytes} bytes)`);
@@ -172,8 +181,8 @@ export async function streamBodyToTempFile(
 	}
 }
 
-// Fetch-only app.request() tests feed a Readable through the same bounded parser.
-type BodyStream = Pick<HttpReq, "headers" | "on" | "removeListener" | "pause">;
+// Both Node IncomingMessage and Fetch-adapted streams satisfy this minimal surface.
+type BodyStream = Pick<RequestBodyStream, "headers" | "on" | "removeListener" | "pause">;
 
 export function readBody(req: BodyStream, options?: { maxBytes?: number }): Promise<unknown> {
 	const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -237,7 +246,8 @@ export function readBody(req: BodyStream, options?: { maxBytes?: number }): Prom
 		};
 
 		// Reject early when the declared size already exceeds the cap.
-		const declared = Number.parseInt(req.headers["content-length"] ?? "", 10);
+		const rawLength = req.headers["content-length"];
+		const declared = Number.parseInt(Array.isArray(rawLength) ? rawLength[0] ?? "" : rawLength ?? "", 10);
 		if (Number.isFinite(declared) && declared > maxBytes) {
 			tooLarge();
 			return;

@@ -29,6 +29,7 @@ import {
 import {
 	AuthorizeDirectoryRequestSchema,
 	CreateWorkspaceRequestSchema,
+	JsonObjectSchema,
 	UpdateWorkspaceLocationRequestSchema,
 	WorkspaceDraftRequestSchema,
 } from "../route-schemas.js";
@@ -41,10 +42,9 @@ import {
 	type WorkspaceSwitchFileAction,
 } from "../workspace-switch.js";
 import {
-	binaryBodyStream,
+	requestBodyStream,
 	honoJson,
 	isBinaryUpload,
-	parseHonoJsonBody,
 	parseHonoValidatedBody,
 	rejectEarlyUpload,
 	type HttpApp,
@@ -156,7 +156,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 			if (extname(fileName).toLowerCase() !== ".zip") {
 				return rejectEarlyUpload(c, 400, { error: "Only .zip workspace archives are supported" });
 			}
-			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				prefix: "inno-ws-import-",
 			});
@@ -171,7 +171,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 				await streamed.cleanup();
 			}
 		}
-		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
 		const fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 		const name = typeof body.name === "string" ? body.name : undefined;
@@ -432,7 +432,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 	// Import a workspace from a zip archive (e.g. an exported preset workspace
 	// bundle): extracts the archive and seeds a fresh workspace with its files.
 	app.patch("/api/workspaces/:id", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		try {
 			const settings = readWorkspaceConfiguration(body);
 			const name = body.name;
@@ -490,7 +490,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 	app.post("/api/sessions/:id/workspace/switch", async (c) => {
 		const sessionId = c.req.param("id");
 		const sessionPath = await sessionPathForSwitch(sessionId);
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const targetWorkspaceId = typeof body.targetWorkspaceId === "string" ? body.targetWorkspaceId.trim() : "";
 		if (!targetWorkspaceId) {
 			return honoJson(c, 400, { error: "targetWorkspaceId is required" });
@@ -572,7 +572,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		if (streamRegistry.hasActiveSessionWork(sessionId)) {
 			return honoJson(c, 409, { error: "Cannot rebind a session with an active chat turn" });
 		}
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
 		if (!workspaceId) return honoJson(c, 400, { error: "Missing workspaceId" });
 		const ok = ctx.workspaceRegistry.bindSession(sessionId, workspaceId);

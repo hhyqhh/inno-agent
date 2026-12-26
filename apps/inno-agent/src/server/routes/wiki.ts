@@ -16,13 +16,14 @@ import {
 	writeContainedFileAsync,
 } from "../../utils/path-safety.js";
 import {
-	binaryBodyStream,
+	requestBodyStream,
 	honoJson,
 	isBinaryUpload,
-	parseHonoJsonBody,
+	parseHonoValidatedBody,
 	rejectEarlyUpload,
 	type HttpApp,
 } from "../hono-helpers.js";
+import { JsonObjectSchema, WikiPageWriteSchema } from "../route-schemas.js";
 import {
 	isValidBase64,
 	streamBodyToTempFile,
@@ -168,10 +169,9 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 	});
 
 	app.put("/api/wiki/page", async (c) => {
-		const body = await parseHonoJsonBody(c);
-		const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
-		const path = typeof record?.path === "string" ? record.path : "";
-		const content = typeof record?.content === "string" ? record.content : undefined;
+		const body = await parseHonoValidatedBody(c, WikiPageWriteSchema);
+		const path = typeof body.path === "string" ? body.path : "";
+		const content = typeof body.content === "string" ? body.content : undefined;
 		if (!path || content === undefined) return honoJson(c, 400, { error: "Missing path or content" });
 		const target = await resolveWikiPageTargetAsync(l2DataDir, path);
 		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
@@ -272,7 +272,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			const outputName = `${timestamp}-${randomUUID().slice(0, 8)}-${base}${ext}`;
 			const outputPath = await resolveContainedPathAsync(dir, outputName);
 			if (!outputPath) return rejectEarlyUpload(c, 400, { error: "Invalid upload filename" });
-			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				dir,
 				prefix: ".l2-upload-",
@@ -291,7 +291,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			});
 		}
 
-		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
 		const fileName = typeof body.fileName === "string" ? body.fileName : "";
 		const mimeType = typeof body.mimeType === "string" ? body.mimeType : "application/octet-stream";
 		const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";

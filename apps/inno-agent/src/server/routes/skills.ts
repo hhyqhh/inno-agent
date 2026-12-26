@@ -19,13 +19,14 @@ import {
 	type WorkspaceTreeNode,
 } from "../../utils/file-helpers.js";
 import {
-	binaryBodyStream,
+	requestBodyStream,
 	honoJson,
 	isBinaryUpload,
-	parseHonoJsonBody,
+	parseHonoValidatedBody,
 	rejectEarlyUpload,
 	type HttpApp,
 } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
 import {
 	isValidBase64,
 	streamBodyToTempFile,
@@ -87,7 +88,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 	});
 
 	app.post("/api/skills/display-copy", async (c) => {
-		const body = (await parseHonoJsonBody(c, { maxBytes: 256 * 1024 })) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: 256 * 1024 });
 		if (!Array.isArray(body.skills) || body.skills.length === 0 || body.skills.length > 20) {
 			return honoJson(c, 400, { error: "skills must contain between 1 and 20 items" });
 		}
@@ -113,7 +114,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 		if (isBinaryUpload(c)) {
 			fileName = (c.req.query("fileName") ?? "").trim();
 			if (!fileName) return rejectEarlyUpload(c, 400, { error: "Missing fileName" });
-			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				prefix: "inno-skill-",
 			});
@@ -124,7 +125,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 				await streamed.cleanup();
 			}
 		} else {
-			const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+			const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
 			fileName = typeof body.fileName === "string" ? body.fileName : "";
 			const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 			if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
@@ -164,7 +165,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 	});
 
 	app.post("/api/skill-library/import", async (c) => {
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const skillName = typeof body.name === "string" ? body.name.trim() : "";
 		if (!skillName) return honoJson(c, 400, { error: "Missing skill name" });
 		try {
@@ -195,7 +196,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 		const name = slugifySkillName(c.req.param("name"));
 		const skillFile = join(skillsDir, name, "SKILL.md");
 		if (!(await pathExistsAsync(skillFile))) return honoJson(c, 404, { error: "Skill not found" });
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled === "boolean") await ctx.setSkillEnabled(name, body.enabled);
 		ctx.scheduleSkillsReload();
 		return honoJson(c, 200, (await ctx.listProjectSkills()).find((entry) => (entry as { name: string }).name === name));
@@ -222,7 +223,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 		const name = slugifySkillName(c.req.param("name"));
 		const filePath = join(skillsDir, name, "SKILL.md");
 		if (!(await pathExistsAsync(filePath))) return honoJson(c, 404, { error: "Skill not found" });
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const content = typeof body.content === "string" ? body.content : "";
 		await writeFile(filePath, content, "utf-8");
 		ctx.scheduleSkillsReload();
@@ -323,7 +324,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 		const name = slugifySkillName(c.req.param("name"));
 		const skillDir = join(skillsDir, name);
 		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!relPath) return honoJson(c, 400, { error: "Missing path" });

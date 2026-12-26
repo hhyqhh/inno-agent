@@ -2,10 +2,12 @@ import type { BridgeMessageBody, BridgeMessageResponse } from "./types.js";
 import type { IncomingMessage, ChannelName } from "../types.js";
 import type { PersonalChannelDispatcher } from "../personal-dispatcher.js";
 import type { ChannelRegistry } from "../channel.js";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { channelsLogger as logger } from "../../logger.js";
 
 const VALID_BRIDGE_CHANNELS = new Set<string>(["qq", "wechat"]);
+
+export const BRIDGE_TOKEN_HEADER = "x-inno-bridge-token";
 
 export interface BridgeServerOptions {
 	token: string;
@@ -13,24 +15,45 @@ export interface BridgeServerOptions {
 	dispatcher: PersonalChannelDispatcher;
 }
 
-/** Constant-time bearer-token check (the token guards message injection). */
-function bearerTokenMatches(authHeader: string | undefined, token: string): boolean {
-	if (!authHeader) return false;
-	const expected = Buffer.from(`Bearer ${token}`, "utf-8");
-	const actual = Buffer.from(authHeader, "utf-8");
-	return actual.length === expected.length && timingSafeEqual(actual, expected);
+export interface BridgeAuthHeaders {
+	bridgeTokenHeader?: string;
+	authorizationHeader?: string;
+	/**
+	 * Allow legacy `Authorization: Bearer <bridgeToken>` only when no global API
+	 * token is configured and the dedicated bridge header is absent.
+	 */
+	allowBearerFallback?: boolean;
 }
 
-export function handleBridgeMessage(
-	opts: BridgeServerOptions,
-	authHeader: string | undefined,
+/** Constant-time token comparison via SHA-256 digests to avoid length leaks. */
+export function verifyBridgeToken(candidate: string | null | undefined, expectedToken: string): boolean {
+	if (!candidate || !expectedToken) return false;
+	const hashA = createHash("sha256").update(candidate, "utf-8").digest();
+	const hashB = createHash("sha256").update(expectedToken, "utf-8").digest();
+	return timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Extract the bridge token from request headers.
+ * When `X-Inno-Bridge-Token` is present, never silently fall back to `Authorization`.
+ */
+export function extractBridgeToken(headers: BridgeAuthHeaders): string | null {
+	if (headers.bridgeTokenHeader !== undefined) {
+		const dedicated = headers.bridgeTokenHeader.trim();
+		return dedicated || null;
+	}
+	if (!headers.allowBearerFallback) return null;
+	const authHeader = headers.authorizationHeader;
+	if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+	const bearer = authHeader.slice("Bearer ".length);
+	return bearer || null;
+}
+
+export function dispatchBridgeMessage(
+	opts: Pick<BridgeServerOptions, "channelRegistry" | "dispatcher">,
 	body: unknown,
 ): { status: number; body: BridgeMessageResponse } {
-	if (!bearerTokenMatches(authHeader, opts.token)) {
-		return { status: 401, body: { ok: false, error: "Unauthorized" } };
-	}
-
-	const msg = body as BridgeMessageBody;
+	const msg = (body && typeof body === "object" ? body : {}) as BridgeMessageBody;
 	if (!msg.channel || !msg.messageId || !msg.text) {
 		return { status: 400, body: { ok: false, error: "Missing required fields: channel, messageId, text" } };
 	}
@@ -59,4 +82,18 @@ export function handleBridgeMessage(
 	});
 
 	return { status: 200, body: { ok: true } };
+}
+
+export function handleBridgeMessage(
+	opts: BridgeServerOptions,
+	authHeader: string | BridgeAuthHeaders | undefined,
+	body: unknown,
+): { status: number; body: BridgeMessageResponse } {
+	const candidate = typeof authHeader === "object" && authHeader !== null
+		? extractBridgeToken(authHeader)
+		: extractBridgeToken({ authorizationHeader: authHeader, allowBearerFallback: true });
+	if (!verifyBridgeToken(candidate, opts.token)) {
+		return { status: 401, body: { ok: false, error: "Unauthorized" } };
+	}
+	return dispatchBridgeMessage(opts, body);
 }

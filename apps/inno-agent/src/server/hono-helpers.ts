@@ -1,18 +1,48 @@
 import type { HttpBindings } from "@hono/node-server";
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
-import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
-import { Hono, type Context } from "hono";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { TSchema } from "typebox";
 import { createLogger } from "../logger.js";
 import { ContainedFileEscapeError } from "../utils/path-safety.js";
-import { HttpError, readBody, readValidatedBody, rejectBinaryUpload } from "./http-helpers.js";
+import { HttpError, readBody, readValidatedBody, rejectBinaryUpload, type RequestBodyStream } from "./http-helpers.js";
 
 const log = createLogger("http");
-type HttpEnv = { Bindings: HttpBindings; Variables: { decodedPath: string } };
+type HttpEnv = {
+	Bindings: HttpBindings;
+	Variables: {
+		decodedPath: string;
+		ensureAgentReady?: () => Promise<void>;
+		apiTokenConfigured?: boolean;
+		bodyConsumed?: boolean;
+	};
+};
 export type HttpApp = Hono<HttpEnv>;
 export type HttpContext = Context<HttpEnv>;
+export type HttpMiddleware = MiddlewareHandler<HttpEnv>;
+
+/**
+ * Route-level middleware that waits for Agent runtime initialization before
+ * dispatching. Attaching it directly to each route definition eliminates the
+ * separate prefix/regex table that could drift from Hono registrations.
+ *
+ * Missing `ensureAgentReady` fails closed with 500 so production miswiring
+ * surfaces immediately; unit tests inject a stub via `routeTestApp()`.
+ */
+export const requireAgent: HttpMiddleware = async (c, next) => {
+	const ensureAgentReady = c.get("ensureAgentReady");
+	if (!ensureAgentReady) {
+		log.error("requireAgent missing bootstrap dependency");
+		throw new HttpError(500, "Internal server error");
+	}
+	await ensureAgentReady();
+	if (c.env?.outgoing.destroyed) {
+		return RESPONSE_ALREADY_SENT;
+	}
+	await next();
+};
 
 export function honoJson(c: HttpContext, status: number, data: unknown) {
 	// Fetch forbids non-null bodies for 204 No Content responses.
@@ -31,9 +61,26 @@ export function honoJson(c: HttpContext, status: number, data: unknown) {
 	});
 }
 
-function bodyStream(c: HttpContext) {
-	// Only called by the matched endpoint. Never disturb the legacy upload stream.
-	return c.env?.incoming ?? Object.assign(Readable.from(c.req.raw.body ?? []), {
+/**
+ * Single adapter from Hono Context to a Node `RequestBodyStream`.
+ *
+ * - Production (Node server): returns `c.env.incoming` directly so native
+ *   backpressure, `pause()`, and `aborted` semantics remain intact.
+ * - Tests (Fetch `app.request()`): adapts `c.req.raw.body` once via `Readable.fromWeb`.
+ * - Guarded against duplicate consumption within the same request context.
+ */
+export function requestBodyStream(c: HttpContext): RequestBodyStream {
+	if (c.get("bodyConsumed")) {
+		throw new Error("Request body stream has already been consumed");
+	}
+	c.set("bodyConsumed", true);
+	if (c.env?.incoming) {
+		return c.env.incoming;
+	}
+	const readable = c.req.raw.body
+		? Readable.fromWeb(c.req.raw.body as unknown as NodeWebReadableStream)
+		: Readable.from([]);
+	return Object.assign(readable, {
 		headers: { "content-length": c.req.header("content-length") },
 	});
 }
@@ -42,11 +89,6 @@ export function isBinaryUpload(c: HttpContext): boolean {
 	const contentType = c.req.header("content-type");
 	if (!contentType) return false;
 	return contentType.split(";")[0].trim().toLowerCase() === "application/octet-stream";
-}
-
-export function binaryBodyStream(c: HttpContext): IncomingMessage {
-	// Keep the real IncomingMessage in production so pause/backpressure stay intact.
-	return bodyStream(c) as unknown as IncomingMessage;
 }
 
 export function rejectEarlyUpload(c: HttpContext, status: number, data: unknown) {
@@ -59,11 +101,11 @@ export function rejectEarlyUpload(c: HttpContext, status: number, data: unknown)
 }
 
 export function parseHonoJsonBody(c: HttpContext, options?: { maxBytes?: number }) {
-	return readBody(bodyStream(c), options);
+	return readBody(requestBodyStream(c), options);
 }
 
 export function parseHonoValidatedBody<T extends TSchema>(c: HttpContext, schema: T, options?: { maxBytes?: number }) {
-	return readValidatedBody(bodyStream(c), schema, options);
+	return readValidatedBody(requestBodyStream(c), schema, options);
 }
 
 export function honoError(err: Error, c: HttpContext) {

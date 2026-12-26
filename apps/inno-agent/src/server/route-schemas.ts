@@ -7,6 +7,13 @@
  */
 import { Type } from "typebox";
 
+/**
+ * Shared plain-object guard for dynamic or loosely-typed JSON endpoints.
+ * Rejects `null`, arrays, and primitives with 400 while preserving `{}` for
+ * empty request bodies and keeping existing route-level business validation.
+ */
+export const JsonObjectSchema = Type.Record(Type.String(), Type.Unknown());
+
 const InlineImageSchema = Type.Object({
 	data: Type.String(),
 	mimeType: Type.String(),
@@ -133,4 +140,95 @@ export const UpdateWorkspaceLocationRequestSchema = Type.Object({
 	externalPath: Type.Union([Type.String(), Type.Null()]),
 	grantToken: Type.Optional(Type.String()),
 	migrateFiles: Type.Optional(Type.Boolean()),
+});
+
+// --- MCP routes ---
+
+export const UpdateMcpServerSchema = Type.Object({
+	command: Type.Optional(Type.String()),
+	args: Type.Optional(Type.Array(Type.String())),
+	socket: Type.Optional(Type.String()),
+	env: Type.Optional(Type.Record(Type.String(), Type.String())),
+	cwd: Type.Optional(Type.String()),
+	url: Type.Optional(Type.String()),
+	headers: Type.Optional(Type.Record(Type.String(), Type.String())),
+	auth: Type.Optional(Type.Union([Type.Literal("oauth"), Type.Literal("bearer"), Type.Literal(false)])),
+	bearerToken: Type.Optional(Type.String()),
+	bearerTokenEnv: Type.Optional(Type.String()),
+	disabled: Type.Optional(Type.Boolean()),
+});
+
+export const PatchMcpServerSchema = Type.Object({
+	disabled: Type.Optional(Type.Boolean()),
+});
+
+// --- Channel & bridge routes ---
+
+export const ChannelDefaultTargetSchema = Type.Object({
+	chatId: Type.Optional(Type.String()),
+});
+
+export const ChannelTestPushSchema = Type.Object({
+	text: Type.Optional(Type.String()),
+});
+
+export const BridgeMessageRequestSchema = Type.Object({
+	channel: Type.Optional(Type.String()),
+	messageId: Type.Optional(Type.String()),
+	chatId: Type.Optional(Type.String()),
+	userId: Type.Optional(Type.String()),
+	text: Type.Optional(Type.String()),
+	attachments: Type.Optional(Type.Array(Type.Unknown())),
+	raw: Type.Optional(Type.Unknown()),
+});
+
+// --- Check-in routes ---
+
+export const CheckInClaimSchema = Type.Object({
+	occurrenceId: Type.Optional(Type.String()),
+});
+
+export const CheckInSkipSchema = Type.Object({
+	occurrenceId: Type.Optional(Type.String()),
+	manual: Type.Optional(Type.Boolean()),
+});
+
+// --- Side-question (btw) routes ---
+
+export const BtwAskRequestSchema = Type.Object({
+	sessionId: Type.Optional(Type.String()),
+	question: Type.Optional(Type.String()),
+	thread: Type.Optional(Type.Array(Type.Unknown())),
+	investigate: Type.Optional(Type.Boolean()),
+	activeWorkspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	scopedWorkspaceIds: Type.Optional(Type.Array(Type.Unknown())),
+	modelOverride: Type.Optional(Type.Unknown()),
+	thinkingLevelOverride: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	systemPromptOverride: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+});
+
+export const BtwBringBackSchema = Type.Object({
+	sessionId: Type.Optional(Type.String()),
+	question: Type.Optional(Type.String()),
+	answer: Type.Optional(Type.String()),
+});
+
+// --- Practice / terminal / wiki routes ---
+
+export const CreateTerminalSessionSchema = Type.Object({
+	sessionId: Type.Optional(Type.String()),
+	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	clientTabId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	cols: Type.Optional(Type.Number()),
+	rows: Type.Optional(Type.Number()),
+});
+
+export const ArchiveRunRequestSchema = Type.Object({
+	title: Type.Optional(Type.String()),
+	note: Type.Optional(Type.String()),
+});
+
+export const WikiPageWriteSchema = Type.Object({
+	path: Type.Optional(Type.String()),
+	content: Type.Optional(Type.String()),
 });

@@ -3,10 +3,9 @@ import { createReadStream, constants as fsConstants } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
 import {
-	binaryBodyStream,
+	requestBodyStream,
 	honoJson,
 	isBinaryUpload,
-	parseHonoJsonBody,
 	parseHonoValidatedBody,
 	rejectEarlyUpload,
 	type HttpApp,
@@ -33,6 +32,7 @@ import {
 	type StreamedTempFile,
 } from "../http-helpers.js";
 import {
+	JsonObjectSchema,
 	WorkspaceCreateItemSchema,
 	WorkspaceDeleteItemSchema,
 	WorkspaceMoveItemSchema,
@@ -52,8 +52,9 @@ export interface WorkspaceFilesRouteContext {
 }
 
 export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRouteContext) {
+	// Keep `ctx.workspaceRegistry` lazy because `createServerApp()` creates it
+	// during bootstrap after route registration.
 	const {
-		workspaceRegistry,
 		installSkillZip,
 		installSkillMarkdown,
 		scheduleSkillsReload,
@@ -89,7 +90,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			// contentBase64 writes carry office-editor exports; base64 inflates by
 			// 4/3, so this endpoint shares the upload cap (192 MB wire ≈ 144 MB
 			// binary) instead of the chat/CRUD default.
-			const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+			const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
 			wsId = workspaceIdFromBody(body);
 			filePath = typeof body.path === "string" ? body.path.trim() : "";
 			// Binary writes (WYSIWYG office editors) send base64; text edits send content.
@@ -106,8 +107,8 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		if (!filePath) return failEarly(400, { error: "Missing path" });
 		// Large Office saves must not block streaming requests. Resolve the same
 		// contained path as reads, validate base64 before opening without truncation.
-		const meta = (await workspaceRegistry.listWorkspacesAsync()).find((workspace) => workspace.id === wsId);
-		const root = meta ? await workspaceRegistry.resolveWorkspaceDirAsync(meta) : null;
+		const meta = (await ctx.workspaceRegistry.listWorkspacesAsync()).find((workspace) => workspace.id === wsId);
+		const root = meta ? await ctx.workspaceRegistry.resolveWorkspaceDirAsync(meta) : null;
 		const normalized = normalizeWorkspaceRelativePath(filePath);
 		const fullPath = root && !normalized.startsWith("/") && !/^[A-Za-z]:/.test(normalized)
 			? await resolveContainedPathAsync(root, normalized) : null;
@@ -125,7 +126,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		}
 		let streamed: StreamedTempFile | null = null;
 		if (binaryUpload) {
-			streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				computeSha256: true,
 				prefix: "inno-save-",
@@ -235,7 +236,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			if (filePath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
 				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 				if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
-				const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+				const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 					maxBytes: UPLOAD_MAX_BINARY_BYTES,
 					prefix: "inno-ws-skill-",
 				});
@@ -255,7 +256,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			}
 			const targetDir = dirname(fullPath);
 			await mkdir(targetDir, { recursive: true });
-			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				dir: targetDir,
 				prefix: ".upload-",
@@ -278,7 +279,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			});
 		}
 
-		const body = (await parseHonoJsonBody(c)) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const wsId = workspaceIdFromBody(body);
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
@@ -347,7 +348,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			if (ext !== ".zip" && ext !== ".md") return rejectEarlyUpload(c, 400, { error: "Only .zip or .md skill packages are supported" });
 			const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 			if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
-			const streamed = await streamBodyToTempFile(binaryBodyStream(c), {
+			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
 				prefix: "inno-ws-skill-",
 			});
@@ -366,7 +367,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 				await streamed.cleanup();
 			}
 		}
-		const body = (await parseHonoJsonBody(c, { maxBytes: UPLOAD_MAX_BODY_BYTES })) as Record<string, unknown>;
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
 		wsId = workspaceIdFromBody(body);
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });

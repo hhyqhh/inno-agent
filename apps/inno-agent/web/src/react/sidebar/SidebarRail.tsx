@@ -23,6 +23,7 @@ export interface SidebarRailProps {
 	page: AppPage;
 	collapsed: boolean;
 	isHomePage: boolean;
+	hasWelcomeDraft?: boolean;
 	railExpanded: boolean;
 	visibleSidebarView: SidebarView;
 	chatPreviewOpen: boolean;
@@ -53,6 +54,7 @@ export function SidebarRail({
 	page,
 	collapsed,
 	isHomePage,
+	hasWelcomeDraft = false,
 	railExpanded,
 	visibleSidebarView,
 	chatPreviewOpen,
@@ -75,6 +77,7 @@ export function SidebarRail({
 	onNavigateTo,
 }: SidebarRailProps) {
 	const { t } = useTranslation();
+	const showWelcomeDraftDot = hasWelcomeDraft && !isHomePage;
 
 	const expandFromCollapsed = () => {
 		if (!collapsed) return;
@@ -93,6 +96,7 @@ export function SidebarRail({
 					className="inno-desktop-sidebar-segment"
 					data-rail-active={page === "chat" ? "true" : undefined}
 					data-rail-preview={chatPreviewOpen ? "true" : undefined}
+					data-has-welcome-draft={showWelcomeDraftDot ? "true" : undefined}
 					onPointerEnter={onOpenChatPreview}
 					onPointerLeave={(event) => {
 						// Keep the chat/files segment expanded while the pointer moves
@@ -124,12 +128,17 @@ export function SidebarRail({
 						items={[
 							{
 								value: "messages",
-								label: <MessageSquareText size={18} strokeWidth={1.85} />,
+								label: (
+									<span className="inno-rail-icon-wrap">
+										<MessageSquareText size={18} strokeWidth={1.85} />
+										{showWelcomeDraftDot ? <span className="inno-rail-draft-dot" aria-hidden="true" /> : null}
+									</span>
+								),
 								longPressLabel: <Home size={18} strokeWidth={1.85} />,
 								showLongPressLabel: isHomePage,
 								title: isHomePage ? t("nav.chat") : t("nav.chatLongPressHome"),
 								longPressHintTitle: returnHomeHint,
-								ariaLabel: t("nav.chat"),
+								ariaLabel: showWelcomeDraftDot ? `${t("nav.chat")} · ${t("sidebar.statusDraft")}` : t("nav.chat"),
 								onLongPress: isHomePage ? undefined : onForceReturnHome,
 							},
 							{ value: "files", label: <Folder size={18} strokeWidth={1.85} />, title: t("nav.files"), ariaLabel: t("nav.files") },

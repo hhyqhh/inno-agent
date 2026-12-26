@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-	channelClass,
+	channelLabel,
+	readSidebarRowMode,
 	formatFullTime,
 	formatTime,
 	readCollapsedGroups,
@@ -51,10 +52,14 @@ describe("sidebar-prefs", () => {
 		expect(formatFullTime("invalid-iso", "zh-CN")).toBe("invalid-iso");
 	});
 
-	it("preserves web pill background and non-web badges", () => {
-		expect(channelClass("web")).toContain("bg-[var(--inno-surface-muted)]");
-		expect(channelClass("feishu")).toContain("bg-[var(--inno-success-bg)]");
-		expect(channelClass("cli")).toContain("bg-[var(--inno-accent-soft)]");
+	it("keeps readable channel names for screen readers and previews", () => {
+		expect(channelLabel("scheduler", (key) => key)).toBe("sidebar.channelScheduler");
+		expect(channelLabel("feishu", (key) => key)).toBe("Feishu");
+		expect(channelLabel("cli", (key) => key)).toBe("CLI");
+	});
+
+	it("defaults to two lines when there is no saved row mode", () => {
+		expect(readSidebarRowMode()).toBe("double");
 	});
 
 	it("persists and restores collapsed workspace groups and sections", () => {

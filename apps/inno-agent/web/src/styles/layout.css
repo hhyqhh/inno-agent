@@ -551,7 +551,7 @@ inno-app-shell {
 	inset: 0 auto 0 var(--sidebar-rail-w, 52px);
 	z-index: 1;
 	box-sizing: border-box;
-	width: var(--sidebar-content-w, 246px);
+	width: var(--sidebar-content-w, 320px);
 	/* Keep outer overflow visible so the outward-offset ResizeHandle stays hittable
 	   without overlapping the sidebar scrollbar; .inno-sidebar-scope clips content. */
 	overflow: visible;
@@ -579,9 +579,9 @@ inno-app-shell {
 	box-sizing: border-box;
 	border-radius: inherit;
 	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
-	flex: 0 0 calc(var(--sidebar-content-w, 246px) - 2px);
-	width: calc(var(--sidebar-content-w, 246px) - 2px);
-	min-width: calc(var(--sidebar-content-w, 246px) - 2px);
+	flex: 0 0 calc(var(--sidebar-content-w, 320px) - 2px);
+	width: calc(var(--sidebar-content-w, 320px) - 2px);
+	min-width: calc(var(--sidebar-content-w, 320px) - 2px);
 	transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
 }
 
@@ -600,7 +600,7 @@ inno-app-shell {
 	top: calc(var(--inno-windows-titlebar-height, 0px) + var(--inno-window-chrome-height) + 3px);
 	bottom: 3px;
 	left: calc(var(--sidebar-rail-w, 52px) + 1px);
-	width: var(--sidebar-content-w, 246px);
+	width: var(--sidebar-content-w, 320px);
 	border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;
 	border-width: 1px;
 	border-bottom-color: var(--inno-desktop-card-border, var(--inno-border));
@@ -617,6 +617,12 @@ inno-app-shell {
 		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		opacity var(--inno-dur-modal) ease,
 		visibility 0s linear var(--inno-dur-modal);
+}
+
+/* Avoid a double divider beside the chat panel's own border-left; notebook
+   content has no left border, so keep the sidebar's right divider there. */
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned {
+	border-right-color: transparent;
 }
 
 .app-layout--desktop.app-layout--notebook.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible,
@@ -997,7 +1003,7 @@ inno-app-shell {
 	pointer-events: none;
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="left"] .inno-desktop-sidebar-panel.is-pinned {
-	width: var(--sidebar-content-w, 246px);
+	width: var(--sidebar-content-w, 320px);
 	overflow: hidden;
 	transition: none !important;
 }
@@ -1837,8 +1843,7 @@ inno-app-shell {
 	background: transparent !important;
 	color: var(--inno-text-subtle);
 	font-size: var(--inno-font-size-body-xs);
-	font-weight: 400;
-	letter-spacing: -0.005em;
+	font-weight: 500;
 	padding: 0 24px 0 9px;
 	box-shadow: none !important;
 	transition: background-color 140ms ease, color 140ms ease;
@@ -1856,7 +1861,6 @@ inno-app-shell {
 .inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"] {
 	background: color-mix(in srgb, var(--inno-text) 8%, transparent) !important;
 	color: var(--inno-text);
-	font-weight: 500;
 }
 
 .inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
@@ -1970,7 +1974,7 @@ inno-app-shell {
 
 .inno-btw-composer--floating .inno-btw-composer-input {
 	min-height: 22px;
-	font-size: var(--inno-font-size-body-xs);
+	font-size: var(--inno-font-size-caption);
 	line-height: 1.5;
 }
 
@@ -1993,7 +1997,7 @@ inno-app-shell {
 	background: transparent;
 	padding: 0;
 	font-size: var(--text-sm);
-	line-height: 1.55;
+	line-height: 1.5;
 	color: var(--inno-text);
 	outline: none;
 }
@@ -2003,7 +2007,7 @@ inno-app-shell {
 	max-height: 160px;
 	padding: 8px;
 	font-size: var(--text-sm);
-	line-height: 1.25rem;
+	line-height: 1.5;
 }
 
 .inno-btw-composer-input::placeholder {
@@ -2117,7 +2121,7 @@ inno-app-shell {
 	border-radius: 7px;
 	padding: 0 8px 0 10px;
 	font-size: var(--inno-font-size-caption);
-	font-weight: 400;
+	font-weight: 500;
 	color: var(--inno-text-muted);
 	cursor: pointer;
 	transition: background-color 120ms ease, color 120ms ease;
@@ -2131,7 +2135,6 @@ inno-app-shell {
 .inno-workspace-vertical-item.is-active {
 	background: color-mix(in srgb, var(--inno-text) 7%, transparent);
 	color: var(--inno-text);
-	font-weight: 500;
 }
 
 .inno-workspace-vertical-close {

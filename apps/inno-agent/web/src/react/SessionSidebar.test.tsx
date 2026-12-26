@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as chatApi from "../api/chat.js";
@@ -7,9 +9,18 @@ import { sessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { SessionSidebar } from "./SessionSidebar.js";
+import {
+	WELCOME_COMPOSER_SCOPE,
+	clearAllComposerRuntimes,
+	composerDraftStore,
+	composerScopeKey,
+	getComposerRuntime,
+	syncComposerDraftState,
+} from "./chat/composer/composer-runtime.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
+import { PromptHost } from "./ui/index.js";
 import { SIDEBAR_PREVIEW_CLOSE_DELAY } from "./use-sidebar-preview.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }) }));
@@ -606,7 +617,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		}
 	});
 
-	it("breathes for live queue states and leaves a cold-start pending question static", () => {
+	it("shows the queue position and distinguishes streaming from live and restored questions", () => {
 		const timestamp = "2026-01-20T00:00:00.000Z";
 		const previousQueue = chatStore.chatQueue;
 		sessionsStore.sessions = [
@@ -622,13 +633,64 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		];
 		try {
 			const { container } = render(<Layout />);
-			for (const id of ["running", "live-question", "queued"]) {
-				expect(container.querySelector(`[data-session-id="${id}"] .inno-sidebar-live-dot`)).toBeTruthy();
+			expect(container.querySelector('[data-session-id="running"] [data-sidebar-icon="running"]')).toBeTruthy();
+			for (const id of ["live-question", "restored"]) {
+				const row = container.querySelector(`[data-session-id="${id}"]`)!;
+				const indicator = row.querySelector('[data-live="waiting_answer"]');
+				expect(indicator?.querySelector('[data-sidebar-icon="waiting_answer"]')).toBeTruthy();
+				expect(indicator?.getAttribute("data-live-restored")).toBe(id === "restored" ? "true" : null);
+				expect(row.textContent).toContain(
+					id === "restored" ? "sidebar.statusWaitingAnswerInterrupted" : "sidebar.statusWaitingAnswer",
+				);
 			}
-			const restored = container.querySelector('[data-session-id="restored"]');
-			expect(restored?.textContent).toContain("sidebar.statusWaitingAnswer");
-			expect(restored?.querySelector(".inno-sidebar-live-dot")).toBeNull();
+			expect(container.querySelector('[data-session-id="queued"] [data-sidebar-icon="queued"] text')?.textContent).toBe("1");
 		} finally {
+			chatStore.chatQueue = previousQueue;
+		}
+	});
+
+	it("dims the active session waiting icon when its pending question was restored after restart", () => {
+		const timestamp = "2026-01-20T00:00:00.000Z";
+		const previousPending = chatStore.pendingQuestion;
+		const previousQueue = chatStore.chatQueue;
+		const previousOpening = sessionsStore.openingSessionId;
+		sessionsStore.sessions = [{ ...makeSession("cur", "Current", timestamp), hasPendingQuestion: true }];
+		sessionsStore.currentSessionId = "cur";
+		chatStore.chatQueue = [];
+		try {
+			// While openSession() awaits history after detach() cleared pendingQuestion,
+			// keep showing the restored badge instead of flashing it away.
+			sessionsStore.openingSessionId = "cur";
+			chatStore.pendingQuestion = null;
+			const opening = render(<Layout />);
+			const openingIndicator = opening.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]');
+			expect(openingIndicator?.getAttribute("data-live-restored")).toBe("true");
+			expect(openingIndicator?.textContent).toContain("sidebar.statusWaitingAnswerInterrupted");
+			expect(opening.container.querySelector('[data-session-id="cur"] .inno-sidebar-session-actions .animate-spin')).toBeNull();
+			opening.unmount();
+
+			sessionsStore.openingSessionId = null;
+			chatStore.pendingQuestion = {
+				questionId: "q-restored",
+				sessionId: "cur",
+				turnId: "old-turn",
+				restored: true,
+				params: { questions: [] } as any,
+			};
+			const first = render(<Layout />);
+			expect(first.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]')?.getAttribute("data-live-restored")).toBe("true");
+			first.unmount();
+			chatStore.pendingQuestion = {
+				questionId: "q-live",
+				sessionId: "cur",
+				turnId: "live-turn",
+				params: { questions: [] } as any,
+			};
+			const second = render(<Layout />);
+			expect(second.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]')?.getAttribute("data-live-restored")).toBeNull();
+		} finally {
+			sessionsStore.openingSessionId = previousOpening;
+			chatStore.pendingQuestion = previousPending;
 			chatStore.chatQueue = previousQueue;
 		}
 	});
@@ -650,7 +712,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			await act(() => chatStore.refreshQueue());
 			const badge = screen.getByText("sidebar.statusCompleted");
 			expect(badge.closest("[data-session-id]")?.getAttribute("data-session-id")).toBe("finished");
-			expect(badge.parentElement?.querySelector(".inno-sidebar-live-dot")).toBeNull();
+			expect(badge.parentElement?.querySelector('[data-sidebar-icon="completed"]')).toBeTruthy();
 
 			act(() => sessionsStore.selectSession("finished"));
 			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
@@ -772,7 +834,8 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 		const cards = Array.from(sessionsView.querySelectorAll<HTMLElement>("[data-session-id]"));
 		expect(cards.map((el) => el.getAttribute("data-session-id"))).toEqual(["s-2", "s-1"]);
-		expect(cards[0].querySelector(".inno-sidebar-session-workspace-badge")?.textContent).toContain("sidebar.recent");
+		expect(cards[0].querySelector(".inno-sidebar-session-workspace-badge")).toBeNull();
+		expect(cards[0].textContent).toContain("Preview for Quick Question");
 		expect(cards[1].querySelector(".inno-sidebar-session-workspace-badge")?.textContent).toContain("Alpha Space");
 		expect(cards[1].textContent).not.toContain("Preview for Alpha Discussion");
 
@@ -965,7 +1028,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		expect(firstActions.classList.contains("inno-sidebar-workspace-actions--compact-flow")).toBe(true);
 	});
 
-	it("renders session card titles at regular weight (400) by default and medium weight (500) when active", () => {
+	it("renders session card titles at steady regular weight (400) and distinguishes active rows via data-active color without idle fade", () => {
 		const timestamp = "2026-12-01T10:00:00.000Z";
 		sessionsStore.sessions = [
 			makeSession("s-active", "Active chat", timestamp),
@@ -976,33 +1039,311 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const { container } = render(<Layout />);
 		const activeCard = container.querySelector('[data-session-id="s-active"]')!;
 		const idleCard = container.querySelector('[data-session-id="s-idle"]')!;
-		const activeTitles = Array.from(activeCard.querySelectorAll(".inno-sidebar-title"));
-		const idleTitles = Array.from(idleCard.querySelectorAll(".inno-sidebar-title"));
+		const activeTitle = activeCard.querySelector(".inno-sidebar-title")!;
+		const idleTitle = idleCard.querySelector(".inno-sidebar-title")!;
 
-		// At rest, only the visible title renders (no hidden measure span or mask-image fade).
-		expect(activeTitles).toHaveLength(1);
-		expect(activeCard.querySelector(".inno-sidebar-title-fade")).toBeNull();
-		expect(activeTitles[0].classList.contains("font-medium")).toBe(true);
-		expect(activeTitles[0].classList.contains("font-normal")).toBe(false);
-		expect(idleTitles).toHaveLength(1);
-		expect(idleTitles[0].classList.contains("font-normal")).toBe(true);
-		expect(idleTitles[0].classList.contains("font-medium")).toBe(false);
+		expect(activeCard.querySelectorAll(".inno-sidebar-title")).toHaveLength(1);
+		expect(activeCard.querySelector(".inno-session-overflow-fade")).toBeNull();
+		expect(activeCard.querySelector('[data-session-title-copy="duplicate"]')).toBeNull();
+		expect(activeCard.getAttribute("data-active")).toBe("true");
+		expect(idleCard.getAttribute("data-active")).toBeNull();
+		expect(activeTitle.classList.contains("font-normal")).toBe(true);
+		expect(activeTitle.classList.contains("font-medium")).toBe(false);
+		expect(idleCard.querySelectorAll(".inno-sidebar-title")).toHaveLength(1);
+		expect(idleCard.querySelector(".inno-session-overflow-fade")).toBeNull();
+		expect(idleTitle.classList.contains("font-normal")).toBe(true);
+		expect(idleTitle.classList.contains("font-medium")).toBe(false);
+	});
 
-		// On hover, the hidden measure span mounts with matching weight for marquee measurement.
-		fireEvent.mouseEnter(activeCard);
-		const hoveredActiveTitles = Array.from(activeCard.querySelectorAll(".inno-sidebar-title"));
-		expect(hoveredActiveTitles).toHaveLength(2);
-		for (const el of hoveredActiveTitles) {
-			expect(el.classList.contains("font-medium")).toBe(true);
-			expect(el.classList.contains("font-normal")).toBe(false);
+	it("applies ZCode-style fade on overflowing titles and subtitles and starts seamless marquee after 1s hover", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.sessions = [
+			makeSession("s-long", "A very long session title that overflows the sidebar width", timestamp, {
+				preview: "A very long session subtitle preview that also overflows the sidebar width",
+			}),
+		];
+		vi.useFakeTimers();
+		const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+		const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
+		const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+		const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+		const animateCalls: Array<{ target: Element; keyframes: Keyframe[]; options: KeyframeAnimationOptions }> = [];
+		const cancelSpies: Array<ReturnType<typeof vi.fn>> = [];
+
+		Object.defineProperty(HTMLElement.prototype, "animate", {
+			configurable: true,
+			value(this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+				const cancel = vi.fn();
+				animateCalls.push({ target: this, keyframes, options });
+				cancelSpies.push(cancel);
+				return { cancel } as unknown as Animation;
+			},
+		});
+		Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+			configurable: true,
+			get(this: Element) {
+				if (this.closest(".inno-sidebar-session-subrow") && this.tagName === "SPAN") return 220;
+				return 0;
+			},
+		});
+		Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+			configurable: true,
+			get(this: Element) {
+				if (this.closest(".inno-sidebar-session-subrow") && this.tagName === "SPAN") return 100;
+				return 0;
+			},
+		});
+		const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			if (this.getAttribute("data-session-title-copy") === "original") {
+				return { width: 260, height: 18, top: 0, left: 0, right: 260, bottom: 18, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+			}
+			if (this.classList.contains("inno-sidebar-title")) {
+				return { width: 120, height: 18, top: 0, left: 0, right: 120, bottom: 18, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+			}
+			return originalGetBoundingClientRect.call(this);
+		});
+		try {
+			const { container } = render(<Layout />);
+			const card = container.querySelector('[data-session-id="s-long"]')!;
+			const title = card.querySelector<HTMLElement>(".inno-sidebar-title")!;
+			const subtitle = card.querySelector<HTMLElement>(".inno-sidebar-session-subrow > span")!;
+			expect(title.classList.contains("inno-session-overflow-fade")).toBe(true);
+			// Duplicate copy stays unmounted while idle so widening the sidebar never exposes repeated text.
+			expect(card.querySelector('[data-session-title-copy="duplicate"]')).toBeNull();
+			expect(subtitle.classList.contains("inno-session-overflow-fade")).toBe(true);
+			expect(subtitle.classList.contains("truncate")).toBe(false);
+
+			// Brief hover under 1s must not start marquee animations or mount the duplicate copy.
+			fireEvent.mouseEnter(card);
+			act(() => {
+				vi.advanceTimersByTime(999);
+			});
+			expect(animateCalls).toHaveLength(0);
+			expect(card.querySelector('[data-session-title-copy="duplicate"]')).toBeNull();
+			fireEvent.mouseLeave(card);
+			act(() => {
+				vi.advanceTimersByTime(100);
+			});
+			expect(animateCalls).toHaveLength(0);
+			expect(card.querySelector('[data-session-title-copy="duplicate"]')).toBeNull();
+
+			// Sustained 1s hover mounts the duplicate copy and starts synced track + dynamic mask Web Animations.
+			fireEvent.mouseEnter(card);
+			act(() => {
+				vi.advanceTimersByTime(1000);
+			});
+			expect(card.querySelector('[data-session-title-copy="duplicate"]')).toBeTruthy();
+			expect(animateCalls).toHaveLength(2);
+			const [trackCall, maskCall] = animateCalls;
+			expect(trackCall.target.getAttribute("data-session-title-marquee-track")).toBe("true");
+			expect(trackCall.keyframes[1].transform).toBe("translate3d(-284px, 0, 0)");
+			expect(trackCall.options.duration).toBe(9100);
+			expect(trackCall.options.iterations).toBe(Infinity);
+			expect(maskCall.target).toBe(title);
+			expect(maskCall.keyframes).toHaveLength(5);
+			expect(maskCall.keyframes[0].maskImage).toContain("calc(100% - 24px)");
+			expect(maskCall.keyframes[1].maskImage).toContain("transparent 0, #000 24px");
+			expect(maskCall.keyframes[3].maskImage).toBe(maskCall.keyframes[0].maskImage);
+
+			fireEvent.mouseLeave(card);
+			expect(cancelSpies[0]).toHaveBeenCalledTimes(1);
+			expect(cancelSpies[1]).toHaveBeenCalledTimes(1);
+			expect(card.querySelector('[data-session-title-copy="duplicate"]')).toBeNull();
+		} finally {
+			rectSpy.mockRestore();
+			if (originalScrollWidth) Object.defineProperty(HTMLElement.prototype, "scrollWidth", originalScrollWidth);
+			if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", originalClientWidth);
+			if (originalAnimate) Object.defineProperty(HTMLElement.prototype, "animate", originalAnimate);
+			else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+			vi.useRealTimers();
 		}
-		fireEvent.mouseEnter(idleCard);
-		const hoveredIdleTitles = Array.from(idleCard.querySelectorAll(".inno-sidebar-title"));
-		expect(hoveredIdleTitles).toHaveLength(2);
-		for (const el of hoveredIdleTitles) {
-			expect(el.classList.contains("font-normal")).toBe(true);
-			expect(el.classList.contains("font-medium")).toBe(false);
+	});
+
+	it("remembers line count and puts temporary chat icons on the title row while moving time to the double-line subtitle", async () => {
+		sessionsStore.sessions = [makeSession("temp", "Question", "2026-12-01T10:00:00.000Z", { origin: "wechat" })];
+		const { container, unmount } = render(<Layout />);
+		const card = container.querySelector('[data-session-id="temp"]')!;
+		expect(card.querySelector('.inno-session-head [data-sidebar-icon="wechat"]')).toBeTruthy();
+		expect(card.querySelector(".inno-session-head .inno-session-time")).toBeNull();
+		expect(card.querySelector(".inno-sidebar-session-subrow .inno-session-time")).toBeTruthy();
+		expect(card.querySelector('.inno-sidebar-session-subrow [data-sidebar-icon="wechat"]')).toBeNull();
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+		fireEvent.click(await screen.findByText("sidebar.singleLine"));
+		expect(card.querySelector(".inno-sidebar-session-subrow")).toBeNull();
+		expect(card.querySelector(".inno-sidebar-channel-badge + .inno-session-time")).toBeTruthy();
+		expect(localStorage.getItem("inno.sidebarRowMode")).toBe("single");
+		unmount();
+		const next = render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.switchToSessions" }));
+		const flat = next.container.querySelector('[data-sidebar-list-view="sessions"]')!;
+		expect(flat.querySelector(".inno-sidebar-channel-badge + .inno-session-time")).toBeTruthy();
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+		fireEvent.click(await screen.findByText("sidebar.doubleLine"));
+		expect(flat.querySelector(".inno-sidebar-session-subrow")?.textContent).toContain("Preview for Question");
+		expect(flat.querySelector('.inno-session-head [data-sidebar-icon="wechat"]')).toBeTruthy();
+		expect(flat.querySelector(".inno-sidebar-session-subrow .inno-session-time")).toBeTruthy();
+		expect(flat.querySelector('.inno-sidebar-session-subrow [data-sidebar-icon="wechat"]')).toBeNull();
+	});
+
+	it("shows pin and more quick actions only on double-line rows without opening the session", async () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.sessions = [makeSession("s-quick", "Quick actions chat", timestamp)];
+		const openSpy = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined as never);
+		try {
+			const { container } = render(<Layout />);
+			const card = container.querySelector('[data-session-id="s-quick"]')!;
+			const actions = card.querySelector(".inno-sidebar-session-subrow .inno-sidebar-session-actions")!;
+			const pinButton = actions.querySelector<HTMLButtonElement>('button[aria-label="sidebar.pin"]')!;
+			expect(pinButton).toBeTruthy();
+			expect(actions.querySelector('button[aria-label="sidebar.archive"]')).toBeNull();
+			expect(actions.querySelector('button[aria-label="sidebar.sessionActions"]')).toBeTruthy();
+			expect(pinButton.getAttribute("aria-pressed")).toBe("false");
+
+			fireEvent.click(pinButton);
+			const unpinButton = actions.querySelector<HTMLButtonElement>('button[aria-label="sidebar.unpin"]')!;
+			expect(unpinButton).toBeTruthy();
+			expect(unpinButton.getAttribute("aria-pressed")).toBe("true");
+			expect(openSpy).not.toHaveBeenCalled();
+
+			fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.actions" }), { key: "Enter" });
+			fireEvent.click(await screen.findByText("sidebar.singleLine"));
+			expect(card.querySelector(".inno-sidebar-session-quick-action")).toBeNull();
+			expect(card.querySelector('button[aria-label="sidebar.sessionActions"]')).toBeTruthy();
+		} finally {
+			openSpy.mockRestore();
 		}
+	});
+
+	it("sorts and folds recent chats independently of workspace order and keeps pinned chats first", async () => {
+		localStorage.setItem("inno.sidebarPinnedSessions", JSON.stringify(["pinned"]));
+		localStorage.setItem("inno.sidebarListMode", "sessions");
+		sessionsStore.sessions = [
+			makeSession("z", "Zebra", "2026-12-03T10:00:00.000Z"),
+			makeSession("a", "Alpha", "2026-12-02T10:00:00.000Z"),
+			makeSession("pinned", "Notes", "2026-12-01T10:00:00.000Z"),
+		];
+		const { container } = render(<Layout />);
+		const list = container.querySelector('[data-sidebar-list-view="sessions"]')!;
+		const ids = () => Array.from(list.querySelectorAll("[data-session-id]"), (row) => row.getAttribute("data-session-id"));
+		expect(ids()).toEqual(["pinned", "z", "a"]);
+		fireEvent.keyDown(screen.getByRole("button", { name: "sidebar.sortSessions" }), { key: "Enter" });
+		fireEvent.click(await screen.findByText("sidebar.sortNameAsc"));
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+		expect(ids()).toEqual(["pinned", "a", "z"]);
+		expect(localStorage.getItem("inno.sidebarWorkspaceSort")).toBeNull();
+		const toggle = screen.getByRole("button", { name: "sidebar.recentSessions" });
+		fireEvent.click(toggle);
+		await waitFor(() => expect(ids()).toEqual([]));
+		fireEvent.click(toggle);
+		expect(ids()).toEqual(["pinned", "a", "z"]);
+	});
+
+	it("hides zero workspace counts and swaps non-zero trailing counts out on hover", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.sessions = [makeSession("s-1", "Topic", timestamp)];
+		workspacesStore.workspaces = [
+			{ id: "filled", name: "Filled", relPath: "filled", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp },
+			{ id: "empty", name: "Empty", relPath: "empty", isTemp: false, sessionIds: [], createdAt: timestamp, updatedAt: timestamp },
+		];
+		const { container } = render(<Layout />);
+		const filledHeader = container.querySelector('[data-workspace-id="filled"]')!;
+		const emptyHeader = container.querySelector('[data-workspace-id="empty"]')!;
+		expect(emptyHeader.querySelector(".inno-sidebar-count")).toBeNull();
+		const count = filledHeader.querySelector(".inno-sidebar-workspace-trailing .inno-sidebar-count");
+		expect(count?.textContent).toBe("1");
+		expect(count?.classList.contains("inno-sidebar-count--hidden")).toBe(false);
+		expect(filledHeader.querySelector(".inno-sidebar-workspace-actions")?.className).not.toContain("group-focus-within/wsh:opacity-100");
+		fireEvent.mouseEnter(filledHeader);
+		expect(count?.classList.contains("inno-sidebar-count--hidden")).toBe(true);
+		fireEvent.mouseLeave(filledHeader);
+		expect(count?.classList.contains("inno-sidebar-count--hidden")).toBe(false);
+		fireEvent.click(filledHeader.querySelector('button[aria-label="sidebar.workspaceActions"]')!);
+		expect(filledHeader.getAttribute("data-menu-open")).toBe("true");
+	});
+
+	it("expands all remaining chats in a workspace and restores its first five", () => {
+		localStorage.setItem("inno.sidebarCollapsedGroups", "[]");
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.sessions = Array.from({ length: 12 }, (_, i) => makeSession(String(i), "Topic " + i, timestamp));
+		workspacesStore.workspaces = [{
+			id: "group", name: "Group", isTemp: false, sessionIds: sessionsStore.sessions.map((item) => item.id),
+			path: "/tmp/group", kind: "directory", createdAt: timestamp, updatedAt: timestamp,
+		} as any];
+		const { container } = render(<Layout />);
+		const rows = () => container.querySelectorAll(".inno-sidebar-group-sessions [data-session-id]");
+		expect(rows()).toHaveLength(5);
+		expect(container.querySelector(".inno-sidebar-count")?.textContent).toBe("12");
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.expandRemaining" }));
+		expect(rows()).toHaveLength(12);
+		fireEvent.click(screen.getByRole("button", { name: "sidebar.showLess" }));
+		expect(rows()).toHaveLength(5);
+	});
+
+	it("shows a single status icon and keeps the source and missing workspace in the focus preview", async () => {
+		sessionsStore.sessions = [makeSession("temp", "Question", "2026-12-01T10:00:00.000Z", { origin: "scheduler", hasPendingQuestion: true })];
+		const { container } = render(<Layout />);
+		const card = container.querySelector<HTMLElement>('[data-session-id="temp"]')!;
+		expect(card.querySelector('[data-sidebar-icon="waiting_answer"]')).toBeTruthy();
+		expect(card.querySelector('[data-sidebar-icon="scheduler"]')).toBeNull();
+		fireEvent.focus(window);
+		fireEvent.keyDown(document, { key: "Tab" });
+		fireEvent.focus(card);
+		const preview = await screen.findByRole("tooltip");
+		expect(preview.textContent).toContain("sidebar.noWorkspace");
+		expect(preview.textContent).toContain("sidebar.statusWaitingAnswerInterrupted");
+		expect(preview.textContent).toContain("sidebar.channelScheduler");
+		fireEvent.keyDown(card, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+	});
+
+	it("summarizes restored questionnaire JSON previews instead of dumping raw payload in sidebar and tooltip", async () => {
+		const rawPayload = `Continue the conversation using this submitted questionnaire: ${JSON.stringify({
+			questionId: "q-1",
+			params: {
+				questions: [{ question: "Q1?", header: "H1", options: [{ label: "A", description: "desc" }] }],
+			},
+			result: {
+				answers: [{ questionIndex: 0, question: "Q1?", kind: "option", answer: "加讨论引导问题" }],
+				cancelled: false,
+			},
+		})}`;
+		sessionsStore.sessions = [makeSession("q-session", "试卷讲解", "2026-12-01T10:00:00.000Z", { preview: rawPayload })];
+		const { container } = render(<Layout />);
+		const card = container.querySelector('[data-session-id="q-session"]') as HTMLElement;
+		expect(card.textContent).toContain("sidebar.submittedQuestionnaireSummary");
+		expect(card.textContent).not.toContain("questionId");
+		fireEvent.keyDown(document, { key: "Tab" });
+		fireEvent.focus(card);
+		const preview = await screen.findByRole("tooltip");
+		expect(preview.textContent).toContain("sidebar.submittedQuestionnaireSummary");
+		expect(preview.textContent).not.toContain("questionId");
+	});
+
+	it("toggles workspace and session More menus closed when clicking the same trigger twice", async () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		workspacesStore.workspaces = [{ id: "ws-1", name: "Teaching Webpage", relPath: "ws-1", isTemp: false, sessionIds: ["s-1"], createdAt: timestamp, updatedAt: timestamp }];
+		sessionsStore.sessions = [makeSession("s-1", "制作课堂互动网页", timestamp)];
+		render(<Layout />);
+
+		const wsMore = screen.getByRole("button", { name: "sidebar.workspaceActions" });
+		fireEvent.pointerDown(wsMore);
+		fireEvent.click(wsMore);
+		expect(await screen.findByRole("menu")).toBeTruthy();
+		expect(wsMore.getAttribute("aria-expanded")).toBe("true");
+		fireEvent.pointerDown(wsMore);
+		fireEvent.click(wsMore);
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+		expect(wsMore.getAttribute("aria-expanded")).toBe("false");
+
+		const sessionMore = screen.getByRole("button", { name: "sidebar.sessionActions" });
+		fireEvent.pointerDown(sessionMore);
+		fireEvent.click(sessionMore);
+		expect(await screen.findByRole("menu")).toBeTruthy();
+		expect(sessionMore.getAttribute("aria-expanded")).toBe("true");
+		fireEvent.pointerDown(sessionMore);
+		fireEvent.click(sessionMore);
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+		expect(sessionMore.getAttribute("aria-expanded")).toBe("false");
 	});
 });
 
@@ -1062,5 +1403,209 @@ describe("Web sidebar message and file navigation", () => {
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "globalSearch.open" }));
 		expect(search).toHaveBeenCalledOnce();
+	});
+});
+
+describe("Sidebar & Search typography and hover-height regression guards", () => {
+	beforeEach(() => {
+		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+		localStorage.clear();
+		sessionsStore.sessions = [];
+		sessionsStore.currentSessionId = null;
+		workspacesStore.workspaces = [];
+		chatStore.chatQueue = [];
+	});
+
+	it("keeps double-row hover height locked, avoids compact overflow, and preserves AA subtitle ink", () => {
+		const sidebarCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/session-sidebar.css"), "utf8");
+		const searchCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/search.css"), "utf8");
+
+		// S1: timestamp, subrow, and double-row actions share exact 18px (comfy) / 16px (compact) line boxes.
+		expect(sidebarCss).toMatch(/\.inno-session-time\s*\{[^}]*line-height:\s*18px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-session-time\s*\{[^}]*line-height:\s*16px;/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-subrow\s*\{[^}]*min-height:\s*18px;[^}]*line-height:\s*18px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-subrow\s*\{[^}]*min-height:\s*16px;\s*line-height:\s*16px;/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\{[^}]*height:\s*18px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\{[^}]*height:\s*16px;/);
+
+		// Exact double-row budgets: comfy 5+18+2+18+5=48px, compact 4+16+2+16+4=42px.
+		expect(sidebarCss).toContain("--session-double-height: 48px;");
+		expect(sidebarCss).toContain("--session-double-height: 42px;");
+		// S3: hover action buttons overhang exactly 2px (= gap: 2px).
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\.inno-ui-icon-button\s*\{[^}]*width:\s*22px;\s*min-height:\s*22px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\.inno-ui-icon-button\s*\{[^}]*width:\s*20px;\s*min-height:\s*20px;/);
+		// S5: compact section header accommodates 28px size="xs" buttons.
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-section-header\s*\{[^}]*height:\s*28px;\s*min-height:\s*28px;/);
+		// AA contrast: 80% alpha color-mix removed from subtitle row.
+		expect(sidebarCss).not.toContain("color-mix(in srgb, var(--inno-text-subtle) 80%, transparent)");
+		// Queued badge wrapper matches 18px SVG.
+		expect(sidebarCss).toMatch(/\.inno-sidebar-activity\[data-live="queued"\]\s*\{[^}]*width:\s*18px;\s*height:\s*18px;/);
+		// Session opening no longer swaps actions/spinner in place via [aria-busy].
+		expect(sidebarCss).not.toContain("[aria-busy]");
+		// Preview card clamps long copy to 4 lines and wraps unbroken tokens.
+		expect(sidebarCss).toMatch(/\.inno-session-preview\s+p\s*\{[^}]*-webkit-line-clamp:\s*4;[^}]*overflow:\s*hidden;[^}]*overflow-wrap:\s*anywhere;/);
+		// Expand-remaining chevron centers on --session-guide (16px) and label aligns with titles (32px).
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*button\.inno-sidebar-more\s*\{[^}]*margin-left:\s*0;[^}]*padding-inline:\s*calc\(var\(--session-guide\)\s*-\s*6px\)\s*8px;[^}]*gap:\s*10px;/);
+
+		// Nav & session titles use monochrome ink tokens (--inno-sidebar-title-rest → --inno-sidebar-title-active) with steady weight 400.
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\s*\{[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*line-height:\s*18px;[^}]*color:\s*var\(--inno-sidebar-title-rest\);/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\s*\{[^}]*line-height:\s*16px;/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button:hover:not\(:disabled\)\s*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\[aria-current="page"\][^{]*\{[^}]*background:\s*var\(--inno-sidebar-active\);[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarCss).not.toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\[aria-current="page"\][^{]*\{[^}]*font-weight:\s*500;/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\.inno-sidebar-new-chat-button[^{]*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*:hover[^)]*\)\s*\{[^}]*color-mix\(in srgb,\s*var\(--inno-sidebar-active\)\s*50%,\s*var\(--inno-sidebar-bg\)\);/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-active="true"\]\s*\{[^}]*background:\s*var\(--inno-sidebar-active\);/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\s*\.inno-sidebar-title\s*\{[^}]*color:\s*var\(--inno-sidebar-title-rest\);[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*line-height:\s*18px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\s*\{[^}]*line-height:\s*16px;/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*\[data-active="true"\][^)]*\)\s*\.inno-sidebar-title[^{]*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarCss).not.toMatch(/\.inno-sidebar-(?:nav-button|title)[^}]*var\(--inno-accent\)/);
+
+		// Nav items, workspace titles, and session titles share var(--inno-font-size-caption) (13/18 comfy, 12/16 compact).
+		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-workspace-title\s*\{[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*font-weight:\s*500;[^}]*line-height:\s*18px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-workspace-title\s*\{[^}]*line-height:\s*16px;/);
+		// Single-row mode lifts all three together to body-sm (14/20 comfy, 13/18 compact).
+		expect(sidebarCss).toMatch(/\.inno-session-view\[data-sidebar-row-mode="single"\]\s*:is\(\.inno-sidebar-nav-button,\s*\.inno-sidebar-workspace-title,\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\)\s*\{[^}]*font-size:\s*var\(--inno-font-size-body-sm\);[^}]*line-height:\s*20px;/);
+		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-session-view\[data-sidebar-row-mode="single"\]\s*:is\(\.inno-sidebar-nav-button,\s*\.inno-sidebar-workspace-title,\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\)\s*\{[^}]*line-height:\s*18px;/);
+
+		// SearchPanel: explicit line-heights and exact 2-line min-heights (60px comfy / 56px compact).
+		expect(searchCss).toMatch(/\.inno-search-group-title\s*\{[^}]*line-height:\s*18px;/);
+		expect(searchCss).toMatch(/\.inno-search-result\s*\{[^}]*min-height:\s*60px;/);
+		expect(searchCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-search-result\s*\{[^}]*min-height:\s*56px;/);
+		expect(searchCss).toMatch(/\.inno-search-result-title\s*\{[^}]*line-height:\s*22px;/);
+		expect(searchCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-search-result-title\s*\{[^}]*line-height:\s*20px;/);
+		expect(searchCss).toMatch(/\.inno-search-footer\s*\{[^}]*line-height:\s*18px;/);
+	});
+
+	it("keeps steady font-normal on active and resting titles, standard QueueMarker weight 600, and aligned sidebar classes", () => {
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		sessionsStore.currentSessionId = "s-active";
+		sessionsStore.sessions = [
+			{ id: "s-active", name: "Active Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Active", channels: ["web"], archived: false },
+			{ id: "s-queued", name: "Queued Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Queued", channels: ["web"], archived: false },
+		];
+		chatStore.chatQueue = [{ id: "q-1", sessionId: "s-queued", status: "queued", enqueuedAt: timestamp } as never];
+
+		const { container } = render(
+			<InnoDndProvider>
+				<SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
+			</InnoDndProvider>,
+		);
+
+		expect(container.querySelector("h1.inno-sidebar-app-title")).toBeTruthy();
+		const activeCard = container.querySelector('[data-session-id="s-active"]')!;
+		const activeTitle = activeCard.querySelector(".inno-sidebar-title")!;
+		const queuedTitle = container.querySelector('[data-session-id="s-queued"] .inno-sidebar-title')!;
+		expect(activeCard.getAttribute("data-active")).toBe("true");
+		expect(activeTitle.classList.contains("font-normal")).toBe(true);
+		expect(activeTitle.classList.contains("font-medium")).toBe(false);
+		expect(queuedTitle.classList.contains("font-normal")).toBe(true);
+
+		const rankText = container.querySelector('[data-session-id="s-queued"] [data-sidebar-icon="queued"] text')!;
+		expect(rankText.getAttribute("font-weight")).toBe("600");
+	});
+
+	it("shows draft icon only when no higher-priority status is present, flags welcome drafts, and clears draft on delete", async () => {
+		clearAllComposerRuntimes();
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		const draftOnlyId = "s-draft";
+		const runningId = "s-running";
+		const waitingId = "s-waiting";
+		sessionsStore.currentSessionId = runningId;
+		sessionsStore.pendingNewSession = false;
+		sessionsStore.sessions = [
+			{ id: draftOnlyId, name: "Draft Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Draft", channels: ["web"], archived: false },
+			{ id: runningId, name: "Running Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Running", channels: ["web"], archived: false },
+			{ id: waitingId, name: "Waiting Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Waiting", channels: ["web"], archived: false },
+		];
+		chatStore.isSending = true;
+		chatStore.chatQueue = [{ id: "q-wait", sessionId: waitingId, status: "running", questionPending: true, enqueuedAt: timestamp } as never];
+
+		const welcomeRuntime = getComposerRuntime(WELCOME_COMPOSER_SCOPE);
+		welcomeRuntime.draftRef.current = "home unsent";
+		syncComposerDraftState(welcomeRuntime);
+		for (const id of [draftOnlyId, runningId, waitingId]) {
+			const runtime = getComposerRuntime(composerScopeKey(false, id));
+			runtime.draftRef.current = `draft-${id}`;
+			syncComposerDraftState(runtime);
+		}
+
+		const { container, rerender } = render(
+			<InnoDndProvider>
+				<SessionSidebar collapsed isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
+				<PromptHost />
+			</InnoDndProvider>,
+		);
+
+		try {
+			const draftCard = container.querySelector(`[data-session-id="${draftOnlyId}"]`);
+			expect(draftCard?.querySelector('[data-live="draft"] [data-sidebar-icon="draft"]')).toBeTruthy();
+
+			// Regression guard: mutating draftScopes after mount must re-render the sidebar.
+			act(() => {
+				const rt = getComposerRuntime(composerScopeKey(false, draftOnlyId));
+				rt.draftRef.current = "";
+				syncComposerDraftState(rt);
+			});
+			expect(draftCard?.querySelector('[data-live="draft"]')).toBeNull();
+			act(() => {
+				const rt = getComposerRuntime(composerScopeKey(false, draftOnlyId));
+				rt.draftRef.current = `draft-${draftOnlyId}`;
+				syncComposerDraftState(rt);
+			});
+			expect(draftCard?.querySelector('[data-live="draft"] [data-sidebar-icon="draft"]')).toBeTruthy();
+
+			const runningCard = container.querySelector(`[data-session-id="${runningId}"]`);
+			expect(runningCard?.querySelector('[data-live="running"]')).toBeTruthy();
+			expect(runningCard?.querySelector('[data-live="draft"]')).toBeNull();
+
+			const waitingCard = container.querySelector(`[data-session-id="${waitingId}"]`);
+			expect(waitingCard?.querySelector('[data-live="waiting_answer"]')).toBeTruthy();
+			expect(waitingCard?.querySelector('[data-live="draft"]')).toBeNull();
+
+			const newChatButton = container.querySelector(".inno-sidebar-new-chat-button");
+			expect(newChatButton?.querySelector('.inno-sidebar-draft-badge[data-live="draft"] [data-sidebar-icon="draft"]')).toBeTruthy();
+
+			// Collapsed rail shows the welcome draft dot when viewing a session, and hides it on the home page.
+			expect(container.querySelector(".inno-desktop-sidebar-segment")?.getAttribute("data-has-welcome-draft")).toBe("true");
+			expect(container.querySelector(".inno-rail-draft-dot")).toBeTruthy();
+
+			act(() => {
+				sessionsStore.beginNewSession();
+			});
+			rerender(
+				<InnoDndProvider>
+					<SessionSidebar collapsed isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
+					<PromptHost />
+				</InnoDndProvider>,
+			);
+			expect(container.querySelector(".inno-desktop-sidebar-segment")?.getAttribute("data-has-welcome-draft")).toBeNull();
+			expect(container.querySelector(".inno-rail-draft-dot")).toBeNull();
+
+			const themesCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/themes.css"), "utf8");
+			expect(themesCss).toMatch(/:root\s+:is\([^)]*\.inno-desktop-sidebar-rail[^)]*\)\s*\{[^}]*--inno-session-draft:/);
+			expect(themesCss).toMatch(/:root\[data-theme="dark"\]\s*:is\([^)]*\.inno-desktop-sidebar-rail[^)]*\)\s*\{[^}]*--inno-session-draft:/);
+
+			// Confirming delete removes the session's composer runtime after delete resolves.
+			const deleteSpy = vi.spyOn(sessionsStore, "deleteSession").mockResolvedValue(undefined);
+			fireEvent.contextMenu(draftCard!);
+			fireEvent.click(await screen.findByText("common.delete"));
+			fireEvent.click(await screen.findByRole("button", { name: "common.delete" }));
+			await waitFor(() => {
+				expect(deleteSpy).toHaveBeenCalledWith(draftOnlyId);
+				expect(composerDraftStore.hasDraft(composerScopeKey(false, draftOnlyId))).toBe(false);
+			});
+			deleteSpy.mockRestore();
+		} finally {
+			chatStore.isSending = false;
+			chatStore.chatQueue = [];
+			sessionsStore.pendingNewSession = false;
+			clearAllComposerRuntimes();
+		}
 	});
 });

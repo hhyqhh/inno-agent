@@ -4,16 +4,18 @@ import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { themeStore } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
+import { SIDEBAR_ROW_MODE_STORAGE_KEY, writeSidebarRowMode } from "../sidebar/sidebar-prefs.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
 vi.mock("../../i18n/index.js", () => ({ setLocale: vi.fn() }));
-vi.mock("../../api/settings.js", () => ({ saveThemeSettings: vi.fn(async () => ({})) }));
+vi.mock("../../api/settings.js", () => ({ saveThemeSettings: vi.fn(async () => ({})), saveSidebarState: vi.fn(async () => ({})) }));
 
 afterEach(() => {
 	cleanup();
 	themeStore.apply("light");
 	settingsStore.settings = null;
 	settingsStore.error = null;
+	window.localStorage.removeItem(SIDEBAR_ROW_MODE_STORAGE_KEY);
 	vi.restoreAllMocks();
 });
 
@@ -86,5 +88,19 @@ describe("GeneralSettings", () => {
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.steer");
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.unlimited");
+	});
+
+	it("persists and syncs sidebar single/double line row mode via shared sidebar prefs", async () => {
+		render(<GeneralSettings />);
+		const trigger = screen.getByRole("combobox", { name: "settings.sidebarRowMode.title" });
+		expect(trigger.textContent).toContain("sidebar.doubleLine");
+		fireEvent.click(trigger);
+		fireEvent.click(await screen.findByRole("option", { name: "sidebar.singleLine" }));
+		expect(window.localStorage.getItem(SIDEBAR_ROW_MODE_STORAGE_KEY)).toBe("single");
+		expect(trigger.textContent).toContain("sidebar.singleLine");
+		act(() => {
+			writeSidebarRowMode("double");
+		});
+		expect(trigger.textContent).toContain("sidebar.doubleLine");
 	});
 });

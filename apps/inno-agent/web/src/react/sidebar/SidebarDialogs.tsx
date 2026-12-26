@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Plus } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon.js";
+import { Check } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { workspacesStore } from "../../stores/workspaces-store.js";
 import { WorkspaceConfigurationDialog } from "../home/WorkspaceConfigurationDialog.js";
@@ -39,7 +40,7 @@ export function ProjectCreatePopover({ disabled = false }: ProjectCreatePopoverP
 		>
 			<PopoverTrigger asChild title={t("sidebar.newProject")}>
 				<IconButton size="xs" aria-label={t("sidebar.newProject")} disabled={disabled}>
-					<Plus size={13} />
+					<SidebarIcon name="createFolder" size={16} />
 				</IconButton>
 			</PopoverTrigger>
 			<PopoverContent align="end" side="bottom" sideOffset={4} className="inno-sidebar-project-create-popover">

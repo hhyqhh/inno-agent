@@ -2,6 +2,7 @@ import type { SessionChannel, SessionMeta } from "../../api/sessions.js";
 import { saveSidebarState } from "../../api/settings.js";
 
 export const SIDEBAR_STATE_HYDRATED_EVENT = "inno:sidebar-state-hydrated";
+export const SIDEBAR_ROW_MODE_CHANGED_EVENT = "inno:sidebar-row-mode-changed";
 
 /**
  * Sidebar persistence keys, localStorage readers, formatting helpers, and
@@ -12,6 +13,7 @@ export const WORKSPACE_SORT_STORAGE_KEY = "inno.sidebarWorkspaceSort";
 export const WORKSPACE_CUSTOM_ORDER_STORAGE_KEY = "inno.sidebarWorkspaceCustomOrder";
 export const PINNED_SESSIONS_STORAGE_KEY = "inno.sidebarPinnedSessions";
 export const PINNED_WORKSPACES_STORAGE_KEY = "inno.sidebarPinnedWorkspaces";
+export const SIDEBAR_ROW_MODE_STORAGE_KEY = "inno.sidebarRowMode";
 export const SIDEBAR_LIST_MODE_STORAGE_KEY = "inno.sidebarListMode";
 export const SIDEBAR_COLLAPSED_GROUPS_STORAGE_KEY = "inno.sidebarCollapsedGroups";
 export const SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY = "inno.sidebarCollapsedSections";
@@ -24,8 +26,9 @@ export interface SidebarCollapsedSections {
 }
 
 export type WorkspaceSort = "recent" | "oldest" | "nameAsc" | "nameDesc" | "custom";
+export type SidebarRowMode = "single" | "double";
 export type SidebarListMode = "workspaces" | "sessions";
-export type SessionLiveStatus = "running" | "completed" | "queued" | "waiting_answer" | "pending_takeover";
+export type SessionLiveStatus = "running" | "completed" | "queued" | "waiting_answer" | "pending_takeover" | "draft";
 
 export interface SessionWorkspaceBadge {
 	name: string;
@@ -45,6 +48,24 @@ export interface WsGroup {
 	/** Whether a new chat can be started directly in this workspace (false for synthetic groups). */
 	canCreate: boolean;
 	sessions: SessionMeta[];
+}
+
+export function readSidebarRowMode(): SidebarRowMode {
+	try {
+		return typeof window !== "undefined" && window.localStorage.getItem(SIDEBAR_ROW_MODE_STORAGE_KEY) === "single" ? "single" : "double";
+	} catch {
+		return "double";
+	}
+}
+
+export function writeSidebarRowMode(mode: SidebarRowMode): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(SIDEBAR_ROW_MODE_STORAGE_KEY, mode);
+	} catch {
+		// Keep the in-memory choice when storage is unavailable.
+	}
+	window.dispatchEvent(new CustomEvent<SidebarRowMode>(SIDEBAR_ROW_MODE_CHANGED_EVENT, { detail: mode }));
 }
 
 export function readSidebarListMode(): SidebarListMode {
@@ -227,6 +248,7 @@ export function formatFullTime(iso: string, locale = "zh-CN"): string {
 			day: "2-digit",
 			hour: "2-digit",
 			minute: "2-digit",
+			second: "2-digit",
 		});
 	} catch {
 		return iso;
@@ -243,19 +265,6 @@ export function channelLabel(channel: SessionChannel, t: (key: string) => string
 		unknown: "?",
 	};
 	return channel === "scheduler" ? t("sidebar.channelScheduler") : labels[channel] ?? channel;
-}
-
-export function channelClass(channel: SessionChannel): string {
-	const classes: Record<string, string> = {
-		cli: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
-		web: "bg-[var(--inno-surface-muted)] text-[var(--inno-text)]",
-		feishu: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
-		scheduler: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)] ring-1 ring-[var(--inno-warning-border)]/60",
-		qq: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
-		wechat: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
-		unknown: "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]",
-	};
-	return classes[channel] ?? classes.unknown;
 }
 
 export function menuPosition(element: HTMLElement): { x: number; y: number } {

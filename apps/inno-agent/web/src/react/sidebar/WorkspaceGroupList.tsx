@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, type RefObject } from "react";
 import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { motion } from "motion/react";
-import { ArrowUpDown, ChevronDown, Plus } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon.js";
 import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
@@ -25,7 +25,7 @@ import { panelDragSensors } from "../ui/PanelDrag.js";
 import { ProjectCreatePopover } from "./SidebarDialogs.js";
 import { GroupHeader } from "./SidebarItems.js";
 import { VirtualFlatSessionList } from "./VirtualFlatSessionList.js";
-import { SESSIONS_PAGE_SIZE, type SidebarListMode, type WorkspaceSort, type WsGroup } from "./sidebar-prefs.js";
+import { SESSIONS_PAGE_SIZE, type SidebarListMode, type SidebarRowMode, type WorkspaceSort, type WsGroup } from "./sidebar-prefs.js";
 
 function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
 	id: string;
@@ -42,6 +42,7 @@ export interface WorkspaceGroupListProps {
 	page: AppPage;
 	isLoading: boolean;
 	sidebarListMode: SidebarListMode;
+	rowMode: SidebarRowMode;
 	hasOpenedFlatSessions: boolean;
 	sidebarDndVisible: boolean;
 	workspaceFiltering: boolean;
@@ -53,6 +54,10 @@ export interface WorkspaceGroupListProps {
 	recentVisibleSessions: SessionMeta[];
 	recentVisibleCount: number;
 	flatSessions: SessionMeta[];
+	flatCollapsed: boolean;
+	onToggleFlat: () => void;
+	flatSortByName: boolean;
+	onFlatSortChange: (byName: boolean) => void;
 	scrollContainerRef: RefObject<HTMLDivElement | null>;
 	collapsedGroups: Set<string>;
 	visibleSessionCounts: Record<string, number>;
@@ -115,6 +120,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		recentVisibleSessions,
 		recentVisibleCount,
 		flatSessions,
+		flatCollapsed,
+		onToggleFlat,
+		flatSortByName,
+		onFlatSortChange,
 		scrollContainerRef,
 		collapsedGroups,
 		visibleSessionCounts,
@@ -211,17 +220,20 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						: onMoveCustomWorkspace(group.id, customIndex + 1)}
 				/>
 				<Collapsible open={!isGroupCollapsed} duration="ui">
-					<div className="inno-sidebar-group-sessions relative pl-[20px]">
+					<div className="inno-sidebar-group-sessions relative mt-0.5">
 						{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
 					</div>
-					{group.section === "projects" && group.sessions.length > visibleCount ? (
-						<button
-							type="button"
-							className="pl-[28px] pr-2 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-							onClick={() => onShowMoreGroupSessions(group.id, Math.min(group.sessions.length, visibleCount + SESSIONS_PAGE_SIZE))}
+					{group.sessions.length > SESSIONS_PAGE_SIZE ? (
+						<Button
+							variant="ghost"
+							size="xs"
+							className="inno-sidebar-more"
+							aria-expanded={visibleCount >= group.sessions.length}
+							onClick={() => onShowMoreGroupSessions(group.id, visibleCount >= group.sessions.length ? SESSIONS_PAGE_SIZE : group.sessions.length)}
 						>
-							{t("sidebar.showMore")}
-						</button>
+							<SidebarIcon name="arrow" size={12} />
+							{visibleCount >= group.sessions.length ? t("sidebar.showLess") : t("sidebar.expandRemaining", { count: group.sessions.length - visibleCount })}
+						</Button>
 					) : null}
 				</Collapsible>
 			</>
@@ -242,10 +254,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const workspaceSortControl = isCustomSorting ? (
 		<div className="flex shrink-0 items-center gap-0.5">
-			<Button variant="ghost" size="xs" shape="pill" className="inno-sidebar-meta" onClick={onCancelCustomSort}>
+			<Button variant="ghost" size="xs" shape="pill" className="inno-sidebar-sort-action" onClick={onCancelCustomSort}>
 				{t("common.cancel")}
 			</Button>
-			<Button variant="primary" size="xs" shape="pill" className="inno-sidebar-meta" onClick={onFinishCustomSort}>
+			<Button variant="primary" size="xs" shape="pill" className="inno-sidebar-sort-action" onClick={onFinishCustomSort}>
 				{t("common.done")}
 			</Button>
 		</div>
@@ -253,7 +265,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		<DropdownMenu open={sortMenuOpen} onOpenChange={onSortMenuOpenChange}>
 			<DropdownMenuTrigger asChild>
 				<IconButton size="xs" aria-label={t("sidebar.sortWorkspaces")} title={t("sidebar.sortWorkspaces")}>
-					<ArrowUpDown size={13} />
+					<SidebarIcon name="sort" />
 				</IconButton>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" side="bottom" sideOffset={4} aria-label={t("sidebar.sortWorkspaces")} className="inno-workspace-sort-menu">
@@ -291,10 +303,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const projectSection = (
 		<section aria-label={t("sidebar.projects")}>
-			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
 				<button
 					type="button"
-					className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+					className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
 					aria-expanded={!projectSectionCollapsed}
 					onClick={onToggleProjectSection}
 				>
@@ -304,7 +316,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						animate={{ rotate: projectSectionCollapsed ? -90 : 0 }}
 						transition={uiTransition}
 					>
-						<ChevronDown size={13} aria-hidden="true" />
+						<SidebarIcon name="arrow" size={12} />
 					</motion.span>
 				</button>
 				<div className="flex shrink-0 items-center gap-0.5">
@@ -334,10 +346,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 				{([
 					pinnedGroups.length > 0 ? (
 						<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
 								<button
 									type="button"
-									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
 									aria-expanded={!pinnedSectionCollapsed}
 									onClick={onTogglePinnedSection}
 								>
@@ -347,7 +359,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 										animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
 										transition={uiTransition}
 									>
-										<ChevronDown size={13} aria-hidden="true" />
+										<SidebarIcon name="arrow" size={12} />
 									</motion.span>
 								</button>
 							</div>
@@ -368,11 +380,11 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					) : null,
 					<Fragment key="projects">{projectSection}</Fragment>,
 					<section key="recent" aria-label={t("sidebar.recent")}>
-						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
 							{recentSessions.length > 0 ? (
 								<button
 									type="button"
-									className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
 									aria-expanded={!recentSectionCollapsed}
 									onClick={onToggleRecentSection}
 								>
@@ -382,7 +394,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 										animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
 										transition={uiTransition}
 									>
-										<ChevronDown size={13} aria-hidden="true" />
+										<SidebarIcon name="arrow" size={12} />
 									</motion.span>
 								</button>
 							) : <span className="text-xs">{t("sidebar.recent")}</span>}
@@ -392,7 +404,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 								aria-label={t("sidebar.newTemporaryChat")}
 								onClick={() => onNewChatIn(null)}
 							>
-								<Plus size={13} aria-hidden="true" />
+								<SidebarIcon name="addChat" />
 							</IconButton>
 						</div>
 						<Collapsible open={!recentSectionCollapsed} duration="modal">
@@ -400,7 +412,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 							{recentSessions.length > recentVisibleCount ? (
 								<button
 									type="button"
-									className="mb-1 pl-1.5 pr-3.5 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									className="inno-sidebar-recent-more mb-1 pl-2 pr-3 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
 									onClick={onShowMoreRecent}
 								>
 									{t("sidebar.showMore")}
@@ -410,7 +422,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					</section>,
 					groups.some((group) => group.section === "channels") ? (
 						<section key="channels" aria-label={t("sidebar.channels")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-1.5 pr-1 text-xs font-medium text-[var(--inno-text-subtle)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
 								<span className="text-xs">{t("sidebar.channels")}</span>
 							</div>
 							<div className="mt-0.5 flex flex-col gap-0.5">
@@ -430,7 +442,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 							{index > 0 ? (
 								<div
 									aria-hidden="true"
-									className="mx-1.5 my-2 h-px bg-[var(--inno-border)]/70"
+									className="mx-2 my-2 h-px bg-[var(--inno-border)]/70"
 								/>
 							) : null}
 							{section}
@@ -450,12 +462,36 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						</div>
 					) : (
 						<>
-							<VirtualFlatSessionList
-								sessions={flatSessions}
-								active={sidebarListMode === "sessions"}
-								scrollContainerRef={scrollContainerRef}
-								renderSession={renderSession}
-							/>
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pr-0 text-[var(--inno-text-subtle)]">
+								<Button variant="ghost" size="xs" aria-expanded={!flatCollapsed} onClick={onToggleFlat}>
+									<span className="text-xs">{t("sidebar.recentSessions")}</span>
+									<motion.span className="inline-flex" animate={{ rotate: flatCollapsed ? -90 : 0 }} transition={uiTransition}>
+										<SidebarIcon name="arrow" size={12} />
+									</motion.span>
+								</Button>
+								<DropdownMenu>
+									<DropdownMenuTrigger asChild>
+										<IconButton size="xs" aria-label={t("sidebar.sortSessions")} title={t("sidebar.sortSessions")}>
+											<SidebarIcon name="sort" />
+										</IconButton>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="end" aria-label={t("sidebar.sortSessions")}>
+										<DropdownMenuRadioGroup value={flatSortByName ? "name" : "recent"} onValueChange={(value) => onFlatSortChange(value === "name")}>
+											<DropdownMenuOptionItem value="recent" label={t("sidebar.sortRecent")} />
+											<DropdownMenuOptionItem value="name" label={t("sidebar.sortNameAsc")} />
+										</DropdownMenuRadioGroup>
+									</DropdownMenuContent>
+								</DropdownMenu>
+							</div>
+							<Collapsible open={!flatCollapsed} duration="ui">
+								<VirtualFlatSessionList
+									sessions={flatSessions}
+									rowMode={props.rowMode}
+									active={sidebarListMode === "sessions" && !flatCollapsed}
+									scrollContainerRef={scrollContainerRef}
+									renderSession={renderSession}
+								/>
+							</Collapsible>
 							{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-2", true))}
 						</>
 					)}

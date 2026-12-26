@@ -39,23 +39,28 @@ export function NavItem({
 	icon,
 	label,
 	active,
+	className,
+	trailing,
 	onClick,
 }: {
 	icon: ReactNode;
 	label: string;
 	active: boolean;
+	className?: string;
+	trailing?: ReactNode;
 	onClick: () => void;
 }) {
 	return (
 		<Button
 			variant="ghost"
 			size="sm"
-			className="inno-sidebar-nav-button"
+			className={className ? `inno-sidebar-nav-button ${className}` : "inno-sidebar-nav-button"}
 			aria-current={active ? "page" : undefined}
 			onClick={onClick}
 		>
 			<span className="shrink-0 text-[var(--inno-text-muted)]">{icon}</span>
-			<span className="min-w-0 truncate text-sm">{label}</span>
+			<span className="min-w-0 truncate">{label}</span>
+			{trailing}
 		</Button>
 	);
 }

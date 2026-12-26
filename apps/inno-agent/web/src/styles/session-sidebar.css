@@ -1,0 +1,713 @@
+.inno-session-view {
+	background: var(--inno-sidebar-bg);
+	color: var(--inno-text);
+}
+
+/* Single owner for shared sidebar navigation and workspace header rules so
+   desktop, hover-preview, notebook, and drawer sidebars share one rhythm. */
+.inno-sidebar-app-title {
+	font-size: calc(var(--inno-ui-font-size) + 1px);
+	line-height: 22px;
+}
+
+.inno-sidebar-scope .inno-sidebar-nav-button {
+	width: 100%;
+	min-height: 32px;
+	justify-content: flex-start;
+	gap: 8px;
+	border-radius: 8px;
+	padding: 6px 8px;
+	text-align: left;
+	font-size: var(--inno-font-size-caption);
+	font-weight: 400;
+	line-height: 18px;
+	color: var(--inno-sidebar-title-rest);
+}
+
+.inno-sidebar-scope .inno-sidebar-nav-button:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-sidebar-title-active);
+}
+
+.inno-sidebar-scope .inno-sidebar-nav-button[aria-current="page"],
+.inno-sidebar-scope .inno-sidebar-nav-button[aria-current="page"]:hover:not(:disabled) {
+	background: var(--inno-sidebar-active);
+	color: var(--inno-sidebar-title-active);
+}
+
+.inno-sidebar-scope .inno-sidebar-nav-button:is(:hover:not(:disabled), [aria-current="page"]) > span:first-child {
+	color: currentColor;
+}
+
+/* Keep the "New Chat" entry at full active ink (black in light / white in dark)
+   on both rest and hover, unaffected by the resting navigation dim step. */
+.inno-sidebar-scope .inno-sidebar-nav-button.inno-sidebar-new-chat-button,
+.inno-sidebar-scope .inno-sidebar-nav-button.inno-sidebar-new-chat-button:hover:not(:disabled) {
+	color: var(--inno-sidebar-title-active);
+}
+
+.inno-sidebar-scope .inno-sidebar-nav-button.inno-sidebar-new-chat-button > span:first-child {
+	color: currentColor;
+}
+
+/* Workspace group titles are transparent at rest; the row surface only
+   appears on hover. Remove the native button face from the title control. */
+.inno-sidebar-scope button.inno-sidebar-workspace-button {
+	-webkit-appearance: none;
+	appearance: none;
+	align-self: stretch;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	text-align: left;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header {
+	min-height: 32px;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 32px;
+	min-height: 32px;
+}
+
+.inno-sidebar-scope .inno-sidebar-workspace-title {
+	font-size: var(--inno-font-size-caption);
+	font-weight: 500;
+	line-height: 18px;
+	color: var(--inno-text-subtle);
+}
+
+/* Keep workspace inline rename at the exact same size/line-height as read mode
+   while using regular weight for editable text. */
+.inno-sidebar-scope input.inno-sidebar-workspace-title {
+	font-weight: 400;
+	color: var(--inno-text);
+}
+
+/* Keep expanded and collapsed workspace titles visually uniform; only
+   brighten on hover/focus instead of darkening expanded groups like bold. */
+.inno-sidebar-workspace-button:is(:hover, :focus-visible) .inno-sidebar-workspace-title {
+	color: var(--inno-text);
+}
+
+/* Inherit the global integer typography tokens from base.css (14px comfortable /
+   13px compact) rather than introducing sub-pixel per-panel font overrides. */
+.inno-session-view .sidebar-scroll {
+	--session-indent: 26px;
+	--session-guide: 16px;
+	--session-single-height: 32px;
+	--session-double-height: 48px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-app-title {
+	line-height: 20px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-nav-button {
+	min-height: 28px;
+	padding-block: 4px;
+	line-height: 16px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header {
+	height: 28px;
+	min-height: 28px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header .text-xs,
+:root[data-ui-scale="compact"] .inno-sidebar-scope button.inno-sidebar-more,
+:root[data-ui-scale="compact"] .inno-sidebar-scope button.inno-sidebar-recent-more {
+	line-height: 16px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header,
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
+	height: 28px;
+	min-height: 28px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-title {
+	line-height: 16px;
+}
+
+:root[data-ui-scale="compact"] .inno-session-view .sidebar-scroll {
+	--session-single-height: 28px;
+	--session-double-height: 42px;
+}
+
+/* Lift nav, workspace, and session titles together by 1px in single-row mode
+   (14/20 comfortable, 13/18 compact) so scanning feels comfortable without
+   making session titles larger than workspace titles. */
+.inno-session-view[data-sidebar-row-mode="single"] :is(.inno-sidebar-nav-button, .inno-sidebar-workspace-title, .inno-sidebar-session-card .inno-sidebar-title) {
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 20px;
+}
+
+:root[data-ui-scale="compact"] .inno-session-view[data-sidebar-row-mode="single"] :is(.inno-sidebar-nav-button, .inno-sidebar-workspace-title, .inno-sidebar-session-card .inno-sidebar-title) {
+	line-height: 18px;
+}
+
+.inno-session-view [data-sidebar-icon],
+.inno-session-preview [data-sidebar-icon] {
+	flex: none;
+}
+
+.inno-session-view .inno-sidebar-section-header {
+	min-height: 28px;
+	padding-left: 8px;
+	padding-right: 0;
+}
+
+.inno-sidebar-section-header .text-xs {
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 18px;
+}
+
+.inno-sidebar-scope button.inno-sidebar-more,
+.inno-sidebar-scope button.inno-sidebar-recent-more {
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 400;
+	line-height: 18px;
+}
+
+.inno-sidebar-scope button.inno-sidebar-sort-action {
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	line-height: 16px;
+}
+
+.inno-sidebar-workspace-button > [data-sidebar-icon="arrow"],
+.inno-sidebar-workspace-button:is(:hover, :focus-visible) > svg:first-child {
+	display: none;
+}
+
+.inno-sidebar-workspace-button:is(:hover, :focus-visible) > [data-sidebar-icon="arrow"] {
+	display: block;
+}
+
+.inno-sidebar-workspace-button[aria-expanded="false"] > [data-sidebar-icon="arrow"] {
+	transform: rotate(-90deg);
+}
+
+/* Lock timestamp & count line-height to the subrow and double-row actions box
+   (18px comfortable / 16px compact) so hiding the timestamp span on hover never
+   collapses the card vertically. */
+.inno-sidebar-count,
+.inno-session-time {
+	flex: none;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-micro);
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+	line-height: 18px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-count,
+:root[data-ui-scale="compact"] .inno-session-time {
+	line-height: 16px;
+}
+
+/* Align trailing workspace counts with the session timestamp column. */
+.inno-sidebar-count {
+	min-width: 18px;
+	padding-right: 4px;
+	text-align: right;
+}
+
+.inno-sidebar-count--hidden {
+	display: none;
+}
+
+/* Tie count hiding, action visibility, and compact action flow to the same
+   selectors so pointer-click :focus-within or :hover timing can never render
+   action buttons over the trailing count after collapsing/expanding. */
+.inno-sidebar-workspace-header:is(:hover, [data-menu-open="true"]) .inno-sidebar-count,
+.inno-sidebar-workspace-header:has(.inno-sidebar-workspace-actions:focus-within) .inno-sidebar-count,
+:root:not([data-inno-input-modality="pointer"]) .inno-sidebar-workspace-header:focus-within .inno-sidebar-count {
+	display: none;
+}
+
+.inno-sidebar-workspace-header:is(:hover, [data-menu-open="true"]) .inno-sidebar-workspace-actions,
+.inno-sidebar-workspace-header:has(.inno-sidebar-workspace-actions:focus-within) .inno-sidebar-workspace-actions,
+:root:not([data-inno-input-modality="pointer"]) .inno-sidebar-workspace-header:focus-within .inno-sidebar-workspace-actions {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+/* Switch count and compact actions atomically so a fading "..." never ghosts
+   over the trailing count when the pointer leaves. */
+.inno-sidebar-workspace-actions--compact {
+	transition: none;
+}
+
+.inno-sidebar-workspace-header:is(:hover, [data-menu-open="true"]) .inno-sidebar-workspace-actions--compact,
+.inno-sidebar-workspace-header:has(.inno-sidebar-workspace-actions:focus-within) .inno-sidebar-workspace-actions--compact,
+:root:not([data-inno-input-modality="pointer"]) .inno-sidebar-workspace-header:focus-within .inno-sidebar-workspace-actions--compact {
+	position: relative;
+	top: auto;
+	right: auto;
+	transform: none;
+}
+
+.inno-sidebar-workspace-actions .inno-sidebar-workspace-action {
+	width: 26px;
+	min-height: 26px;
+}
+
+.inno-sidebar-session-actions .inno-ui-icon-button {
+	width: 24px;
+	min-height: 24px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-actions .inno-ui-icon-button {
+	width: 22px;
+	min-height: 22px;
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions {
+	padding-left: var(--session-indent);
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more)) {
+	padding-bottom: 8px;
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty)::before {
+	content: "";
+	position: absolute;
+	left: calc(var(--session-guide) - 0.5px);
+	top: 2px;
+	bottom: 3px;
+	width: 1px;
+	background: color-mix(in srgb, var(--inno-border-strong) 65%, var(--inno-sidebar-bg));
+	pointer-events: none;
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more))::before {
+	bottom: 10px;
+}
+
+/* Keep grouped session titles aligned with workspace titles (8px row inset +
+   16px folder icon + 8px gap = 32px), while keeping the 26px card edge clear
+   of the 20px indicator centered on the 16px guide line. */
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card {
+	padding-left: 6px;
+}
+
+/* Align the 12px chevron directly on the 16px icon guide (10..22px) and keep
+   the label starting at 32px flush with workspace and session titles. */
+.inno-sidebar-scope button.inno-sidebar-more {
+	margin-left: 0;
+	padding-inline: calc(var(--session-guide) - 6px) 8px;
+	gap: 10px;
+	color: var(--inno-text-subtle);
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-more {
+	margin-bottom: 6px;
+}
+
+[data-sidebar-list-view="sessions"] .inno-sidebar-section-header > button,
+.inno-sidebar-scope [data-sidebar-list-view="sessions"] button.inno-sidebar-more {
+	margin-left: 0;
+	padding-left: 0;
+	gap: 6px;
+}
+
+.inno-sidebar-more[aria-expanded="true"] svg {
+	transform: rotate(180deg);
+}
+
+.inno-sidebar-session-card {
+	/* Paint containment would clip the indicator over the workspace guide. */
+	contain: layout style;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 2px;
+	min-height: var(--session-single-height);
+	padding: 6px 8px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-card {
+	padding: 5px 8px;
+}
+
+/* Exact vertical budget prevents rest/hover jitter:
+   comfortable 5 + 18 + 2 + 18 + 5 = 48px; compact 4 + 16 + 2 + 16 + 4 = 42px. */
+.inno-sidebar-session-card[data-row-mode="double"] {
+	gap: 2px;
+	min-height: var(--session-double-height);
+	padding: 5px 8px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-card[data-row-mode="double"] {
+	padding: 4px 8px;
+}
+
+/* Keep hover softer than active so both states stay distinguishable in dark
+   theme (where global --inno-surface-muted matches --inno-sidebar-active). */
+.inno-sidebar-session-card:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) {
+	--sidebar-icon-cutout: color-mix(in srgb, var(--inno-sidebar-active) 50%, var(--inno-sidebar-bg));
+	--beacon-cutout: var(--sidebar-icon-cutout);
+	background: var(--sidebar-icon-cutout);
+}
+
+.inno-sidebar-session-card[data-active="true"] {
+	--sidebar-icon-cutout: var(--inno-sidebar-active);
+	--beacon-cutout: var(--inno-sidebar-active);
+	background: var(--inno-sidebar-active);
+}
+
+/* Keep steady weight 400 (zero blue, zero width shift); pair the neutral
+   --inno-sidebar-active pill with monochrome title ink tokens:
+   light #3c4043 → #000000, dark #b8b8b8 → #ffffff. */
+.inno-sidebar-session-card .inno-sidebar-title {
+	color: var(--inno-sidebar-title-rest);
+	font-size: var(--inno-font-size-caption);
+	line-height: 18px;
+}
+
+.inno-sidebar-session-card:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"], [data-active="true"]) .inno-sidebar-title,
+.inno-sidebar-session-card input.inno-sidebar-title {
+	color: var(--inno-sidebar-title-active);
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-card .inno-sidebar-title {
+	line-height: 16px;
+}
+
+/* Match ZCode's 24px right-edge overflow fade without ellipsis on both the
+   session title and the double-line subtitle. */
+.inno-session-overflow-fade {
+	-webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+	mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+
+/* Use plain --inno-text-subtle instead of 80% color-mix: mixing alpha dropped
+   WCAG contrast below AA (3.04:1–4.07:1 across light/dark active states). */
+.inno-sidebar-session-subrow {
+	min-height: 18px;
+	font-size: var(--inno-font-size-body-xs);
+	line-height: 18px;
+	color: var(--inno-text-subtle);
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-subrow {
+	min-height: 16px;
+	line-height: 16px;
+}
+
+.inno-session-time {
+	min-width: 26px;
+	white-space: nowrap;
+}
+
+.inno-sidebar-session-actions {
+	position: absolute;
+	right: -4px;
+	top: 50%;
+	transform: translateY(-50%);
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+/* Double-row subtitle actions switch atomically into flow layout so pin and
+   more push the subtitle's 24px fade left instead of covering text, while
+   locking height to the subtitle/timestamp line box to avoid row jump. */
+.inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions {
+	height: 18px;
+	transition: none;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions {
+	height: 16px;
+}
+
+/* Keep button overhang equal to the 2px row gap so hover targets never overlap
+   the title line in either density mode. */
+.inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions .inno-ui-icon-button {
+	width: 22px;
+	min-height: 22px;
+}
+
+:root[data-ui-scale="compact"] .inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions .inno-ui-icon-button {
+	width: 20px;
+	min-height: 20px;
+}
+
+.inno-sidebar-session-card:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-sidebar-session-actions {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.inno-sidebar-session-card:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {
+	opacity: 0;
+}
+
+.inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-sidebar-session-actions {
+	position: static;
+	transform: none;
+	margin-right: -4px;
+}
+
+.inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {
+	display: none;
+}
+
+.inno-sidebar-activity,
+.inno-sidebar-channel-badge {
+	position: relative;
+	isolation: isolate;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--inno-text-subtle);
+}
+
+/* Queued marker SVG renders at 18px; match its box in flat/recent lists so it
+   never overflows a 16px wrapper while still fitting inside compact 18px rows. */
+.inno-sidebar-activity[data-live="queued"] {
+	width: 18px;
+	height: 18px;
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions :is(.inno-sidebar-activity, .inno-sidebar-channel-badge) {
+	--sidebar-icon-cutout: var(--inno-sidebar-bg);
+	--beacon-cutout: var(--inno-sidebar-bg);
+	position: absolute;
+	left: calc(var(--session-guide) - var(--session-indent));
+	top: 50%;
+	transform: translate(-50%, -50%);
+	width: 20px;
+	height: 20px;
+	border-radius: 6px;
+	background: var(--inno-sidebar-bg);
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-activity svg:not([data-sidebar-icon="queued"]) {
+	width: 16px;
+	height: 16px;
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"]) svg {
+	width: 18px;
+	height: 18px;
+}
+
+[data-sidebar-icon="pin"] { color: var(--inno-text-subtle); }
+[data-sidebar-icon="scheduler"] { color: color-mix(in srgb, var(--inno-warning) 78%, var(--inno-text-subtle)); }
+[data-sidebar-icon="wechat"] { color: var(--inno-wechat-icon); }
+[data-sidebar-icon="feishu"] { color: var(--inno-accent); }
+[data-sidebar-icon="qq"] { color: var(--inno-text); }
+
+:is(.inno-session-view, .inno-session-preview) [data-live="running"] { --session-ink: var(--inno-session-running); }
+:is(.inno-session-view, .inno-session-preview) [data-live="completed"] { --session-ink: var(--inno-session-completed); }
+:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"] { --session-ink: var(--inno-session-waiting); }
+/* Questions restored from disk after an app restart are no longer backed by
+   a live server turn, so use a softer gray icon than live cyan while keeping
+   preview card text legible at subtle ink. */
+:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"][data-live-restored="true"] { --session-ink: var(--inno-text-subtle); }
+.inno-session-view [data-live="waiting_answer"][data-live-restored="true"],
+.inno-session-preview [data-live="waiting_answer"][data-live-restored="true"] svg { color: var(--inno-session-waiting-restored); }
+:is(.inno-session-view, .inno-session-preview) [data-live="queued"] { --session-ink: var(--inno-session-queued); }
+:is(.inno-session-view, .inno-session-preview) [data-live="pending_takeover"] { --session-ink: var(--inno-session-pending); }
+:is(.inno-session-view, .inno-session-preview) [data-live="draft"] { --session-ink: var(--inno-session-draft); }
+
+.inno-sidebar-draft-badge {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--inno-session-draft);
+}
+
+.inno-rail-icon-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-rail-draft-dot {
+	position: absolute;
+	top: -2px;
+	right: -3px;
+	width: 7px;
+	height: 7px;
+	border: 1.5px solid var(--inno-sidebar-rail-bg, var(--inno-sidebar-bg));
+	border-radius: 9999px;
+	background: var(--inno-session-draft);
+	pointer-events: none;
+}
+
+.inno-sidebar-activity,
+.inno-session-preview [data-live] :is(svg, dd) {
+	color: var(--session-ink);
+}
+
+/* Live waiting_answer only: a crisp coral beacon dot pinned to the top-right
+   corner of the bubble so it stands out immediately in peripheral vision, with
+   zero glyph jitter. Interrupted rows stay dot-free, gray, and still. */
+.inno-session-view .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] {
+	--beacon-cutout: var(--inno-sidebar-active);
+}
+
+[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] {
+	--beacon-cutout: var(--inno-sidebar-bg);
+}
+
+.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::before {
+	content: "";
+	position: absolute;
+	top: 2.5px;
+	right: 2.5px;
+	z-index: 2;
+	width: 9px;
+	height: 9px;
+	border: 1.5px solid var(--beacon-cutout, var(--inno-sidebar-bg));
+	border-radius: 9999px;
+	background: var(--inno-session-waiting-beacon);
+	pointer-events: none;
+	transform: translate(50%, -50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-sidebar-icon="running"] circle { animation: inno-session-typing 1.26s ease-in-out infinite; }
+	[data-sidebar-icon="running"] circle:nth-child(2) { animation-delay: 150ms; }
+	[data-sidebar-icon="running"] circle:nth-child(3) { animation-delay: 300ms; }
+
+	.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::after {
+		content: "";
+		position: absolute;
+		top: 2.5px;
+		right: 2.5px;
+		z-index: 1;
+		width: 6px;
+		height: 6px;
+		border-radius: 9999px;
+		background: var(--inno-session-waiting-beacon);
+		pointer-events: none;
+		transform: translate(50%, -50%) scale(1);
+		opacity: 0;
+		animation: inno-waiting-beacon 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+	}
+}
+
+@keyframes inno-session-typing {
+	0%, 54%, 100% { opacity: 0.68; transform: translateY(0); }
+	24% { opacity: 1; transform: translateY(-2.2px); }
+}
+
+@keyframes inno-waiting-beacon {
+	0% { opacity: 0.78; transform: translate(50%, -50%) scale(1); }
+	72%, 100% { opacity: 0; transform: translate(50%, -50%) scale(2.8); }
+}
+
+.inno-tooltip-content.inno-session-preview {
+	--sidebar-icon-cutout: var(--inno-surface);
+	display: block;
+	width: 292px;
+	max-height: var(--radix-tooltip-content-available-height);
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+	padding: 16px;
+	border-radius: 15px;
+	background: var(--inno-surface);
+	font-variant-numeric: tabular-nums;
+	user-select: text;
+}
+
+.inno-session-preview .inno-tooltip-content__label {
+	font-weight: 400;
+}
+
+.inno-session-preview strong {
+	display: block;
+	font-size: var(--inno-font-size-body-md);
+	line-height: 22px;
+	font-weight: 600;
+}
+
+.inno-session-preview p {
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	margin-top: 6px;
+	line-height: 19px;
+	color: var(--inno-text-subtle);
+}
+
+.inno-session-preview dl {
+	display: grid;
+	gap: 8px;
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--inno-border);
+	line-height: 18px;
+}
+
+.inno-session-preview dl > div {
+	display: grid;
+	grid-template-columns: 72px minmax(0, 1fr);
+	gap: 8px;
+}
+
+.inno-session-preview dt {
+	display: flex;
+	align-items: center;
+	align-self: start;
+	gap: 7px;
+	color: var(--inno-text-subtle);
+}
+
+@media (hover: none), (pointer: coarse) {
+	.inno-session-view .inno-sidebar-session-card {
+		min-height: max(44px, var(--session-single-height));
+		padding-right: 44px;
+	}
+	.inno-session-view .inno-sidebar-session-card[data-row-mode="double"] {
+		min-height: max(44px, var(--session-double-height));
+	}
+	.inno-sidebar-count {
+		display: none;
+	}
+	.inno-session-time { position: static; }
+	.inno-sidebar-session-card .inno-sidebar-session-quick-action { display: none; }
+	.inno-sidebar-session-card .inno-sidebar-session-actions,
+	.inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-sidebar-session-actions {
+		position: absolute;
+		right: 0;
+		top: 50%;
+		transform: translateY(-50%);
+		height: auto;
+		margin-right: 0;
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.inno-session-view .inno-sidebar-session-card .inno-session-time > span,
+	.inno-session-view .inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {
+		display: inline;
+		opacity: 1;
+	}
+	.inno-sidebar-session-actions .inno-ui-icon-button,
+	.inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions .inno-ui-icon-button,
+	.inno-sidebar-workspace-actions .inno-sidebar-workspace-action {
+		width: 44px;
+		min-height: 44px;
+	}
+}

@@ -4,7 +4,7 @@ import { isSortable } from "@dnd-kit/react/sortable";
 import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
-import { DEFAULT_FLAT_SESSION_ROW_HEIGHT } from "./VirtualFlatSessionList.js";
+import { DEFAULT_FLAT_SESSION_ROW_HEIGHT, measureFlatSessionRow } from "./VirtualFlatSessionList.js";
 import {
 	escapeAttrValue,
 	PINNED_SESSIONS_STORAGE_KEY,
@@ -14,6 +14,9 @@ import {
 	readPinnedSessionIds,
 	readPinnedWorkspaceIds,
 	readSidebarListMode,
+	readSidebarRowMode,
+	SIDEBAR_ROW_MODE_CHANGED_EVENT,
+	writeSidebarRowMode,
 	readWorkspaceCustomOrder,
 	readWorkspaceSort,
 	SESSIONS_PAGE_SIZE,
@@ -82,8 +85,16 @@ export function useSidebarGroups({
 	const [customOrderDraft, setCustomOrderDraft] = useState<string[]>([]);
 	const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(readPinnedSessionIds);
 	const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[]>(readPinnedWorkspaceIds);
+	const [rowMode, setRowMode] = useState(readSidebarRowMode);
+	const changeRowMode = (value: string) => {
+		if (value !== "single" && value !== "double") return;
+		setRowMode(value);
+		writeSidebarRowMode(value);
+	};
 	const [sidebarListMode, setSidebarListMode] = useState<SidebarListMode>(readSidebarListMode);
 	const [hasOpenedFlatSessions, setHasOpenedFlatSessions] = useState(() => readSidebarListMode() === "sessions");
+	const [flatCollapsed, setFlatCollapsed] = useState(false);
+	const [flatSortByName, setFlatSortByName] = useState(false);
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const lastRevealedKeyRef = useRef<string | null>(null);
@@ -101,7 +112,15 @@ export function useSidebarGroups({
 			setRecentSectionCollapsed(sections.recent);
 		};
 		window.addEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
-		return () => window.removeEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+		const onRowModeChanged = (event: Event) => {
+			const detail = (event as CustomEvent<unknown>).detail;
+			if (detail === "single" || detail === "double") setRowMode(detail);
+		};
+		window.addEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+		return () => {
+			window.removeEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+			window.removeEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -117,9 +136,10 @@ export function useSidebarGroups({
 		const sortSessions = (sessions: SessionMeta[]) => sessions.slice().sort((a, b) => (
 			Number(pinnedSessionIds.has(b.id)) - Number(pinnedSessionIds.has(a.id))
 		));
-		const sortRecentSessions = (sessions: SessionMeta[]) => sessions.slice().sort((a, b) => {
+		const sortRecentSessions = (sessions: SessionMeta[], byName = false) => sessions.slice().sort((a, b) => {
 			const pinnedOrder = Number(pinnedSessionIds.has(b.id)) - Number(pinnedSessionIds.has(a.id));
 			if (pinnedOrder !== 0) return pinnedOrder;
+			if (byName) return a.name.localeCompare(b.name);
 			return (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
 		});
 		const sessionToWs = new Map<string, WorkspaceMeta>();
@@ -144,7 +164,7 @@ export function useSidebarGroups({
 			byWs.get(w.id)!.push(s);
 		}
 		const visibleRecentSessions = sortRecentSessions(recent);
-		const visibleFlatSessions = sortRecentSessions(activeFlat);
+		const visibleFlatSessions = sortRecentSessions(activeFlat, flatSortByName);
 		const result: WsGroup[] = [];
 		const CHANNEL_WS_ORDER = ["channel-feishu", "channel-wechat", "channel-cli"];
 		const channelGroups = new Map<string, WsGroup>();
@@ -214,7 +234,7 @@ export function useSidebarGroups({
 			flatSessions: visibleFlatSessions,
 			sessionWorkspaceBadges: badges,
 		};
-	}, [workspaces, filteredSessions, workspaceFiltering, t, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
+	}, [workspaces, filteredSessions, workspaceFiltering, t, flatSortByName, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
 
 	const allWorkspaceGroups = useMemo(() => [...pinnedGroups, ...groups], [pinnedGroups, groups]);
 	const hasExpandedConversations = (!recentSectionCollapsed && recentSessions.length > 0)
@@ -322,6 +342,7 @@ export function useSidebarGroups({
 						setVisibleSessionCounts((current) => ({ ...current, [archivedGroup.id]: Math.max(current[archivedGroup.id] ?? SESSIONS_PAGE_SIZE, nextVisible) }));
 					}
 				} else if (ctx.flatSessions.some((session) => session.id === sessionId)) {
+					setFlatCollapsed(false);
 					foundTarget = true;
 					targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
 				}
@@ -416,9 +437,11 @@ export function useSidebarGroups({
 				if (sidebarListMode === "sessions" && sessionId) {
 					const flatIndex = ctx.flatSessions.findIndex((session) => session.id === sessionId);
 					if (flatIndex >= 0) {
+						const card = container.querySelector<HTMLElement>('[data-sidebar-list-view="sessions"] [data-session-id]');
+						const rowHeight = measureFlatSessionRow(card) ?? DEFAULT_FLAT_SESSION_ROW_HEIGHT;
 						const approxTop = Math.max(
 							0,
-							flatIndex * DEFAULT_FLAT_SESSION_ROW_HEIGHT - Math.max(0, (container.clientHeight - DEFAULT_FLAT_SESSION_ROW_HEIGHT) / 2),
+							flatIndex * rowHeight - Math.max(0, (container.clientHeight - rowHeight) / 2),
 						);
 						if (typeof container.scrollTo === "function") {
 							container.scrollTo({ top: approxTop, behavior: "auto" });
@@ -652,6 +675,12 @@ export function useSidebarGroups({
 		pinnedSessionIds,
 		pinnedWorkspaceIds,
 		sidebarListMode,
+		rowMode,
+		changeRowMode,
+		flatCollapsed,
+		setFlatCollapsed,
+		flatSortByName,
+		setFlatSortByName,
 		hasOpenedFlatSessions,
 		recentVisibleCount,
 		setRecentVisibleCount,

@@ -19,10 +19,10 @@ import {
 
 describe("fitPanelLayout", () => {
 	it("lets the desktop center shrink to 428px while both side panels stay open", () => {
-		expect(fitPanelLayout(1046, false, "half", 520, true)).toEqual({
+		expect(fitPanelLayout(1120, false, "half", 520, true)).toEqual({
 			sidebarCollapsed: false, workspaceMode: "half", workspaceWidth: 323,
 		});
-		expect(getMaximumWorkspaceWidth(1046, false, "half", true)).toBe(320);
+		expect(getMaximumWorkspaceWidth(1120, false, "half", true)).toBe(320);
 		// One pixel below the quarter-panel boundary still cannot fit a split.
 		expect(fitPanelLayout(716, true, "quarter", 240, true)).toBeNull();
 	});
@@ -32,7 +32,7 @@ describe("fitPanelLayout", () => {
 		expect(getSidebarLayoutWidth(true)).toBe(0);
 		expect(getSidebarLayoutWidth(false, true)).toBe(DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH);
 		expect(getSidebarLayoutWidth(true, true)).toBe(DESKTOP_SIDEBAR_RAIL_WIDTH);
-		expect(DESKTOP_SIDEBAR_WIDTH).toBe(298);
+		expect(DESKTOP_SIDEBAR_WIDTH).toBe(372);
 		expect(DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH).toBe(CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH);
 	});
 
@@ -64,7 +64,7 @@ describe("fitPanelLayout", () => {
 	it("bounds sidebar sizing and gives a floating preview its own viewport space", () => {
 		expect(getEffectiveSidebarWidth(100)).toBe(220);
 		expect(getEffectiveSidebarWidth(900)).toBe(480);
-		expect(getEffectiveSidebarWidth(Number.NaN)).toBe(246);
+		expect(getEffectiveSidebarWidth(Number.NaN)).toBe(320);
 		expect(getMaximumSidebarWidth(1228, 400)).toBe(348);
 		expect(getMaximumSidebarWidth(728, 0)).toBe(248);
 		expect(getMaximumSidebarWidth(728, 400, true)).toBe(480);

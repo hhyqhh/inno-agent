@@ -41,6 +41,28 @@ export function readRestoredQuestionPrompt(prompt: string): { questionId: string
 	return null;
 }
 
+/**
+ * Extract a concise human-readable summary from a persisted questionnaire
+ * continuation prompt so sidebar subtitles and hover cards never dump raw JSON.
+ * Returns `null` for ordinary messages, `""` for truncated/unparseable payloads.
+ */
+export function formatRestoredQuestionPreview(text: string): string | null {
+	const trimmed = text.trim();
+	const prefix = RESTORED_QUESTION_PROMPT.trimEnd();
+	if (!trimmed.startsWith(prefix)) return null;
+	const payloadText = trimmed.slice(prefix.length).trimStart();
+	const parsed = readRestoredQuestionPrompt(`${RESTORED_QUESTION_PROMPT}${payloadText}`);
+	if (!parsed) return "";
+	return parsed.questionnaire.result.answers
+		.map((entry) => {
+			if (entry.answer?.trim()) return entry.answer.trim();
+			if (entry.selected?.length) return entry.selected.join("、");
+			return "";
+		})
+		.filter(Boolean)
+		.join("；");
+}
+
 /** Split merged assistant text at the original positions of completed
  * questionnaires. Older API responses did not expose an offset, so those
  * cards safely fall back to the end of the message instead of jumping above

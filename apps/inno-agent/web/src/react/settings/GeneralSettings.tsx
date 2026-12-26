@@ -1,8 +1,15 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
+import {
+	readSidebarRowMode,
+	SIDEBAR_ROW_MODE_CHANGED_EVENT,
+	writeSidebarRowMode,
+	type SidebarRowMode,
+} from "../sidebar/sidebar-prefs.js";
 import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
@@ -142,6 +149,36 @@ function UiScaleSelect() {
 			<SelectContent align="end">
 				<SelectOption value="comfortable" label={t("settings.uiScale.options.comfortable")} />
 				<SelectOption value="compact" label={t("settings.uiScale.options.compact")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function SidebarRowModeSelect() {
+	const { t } = useTranslation();
+	const [rowMode, setRowMode] = useState<SidebarRowMode>(readSidebarRowMode);
+
+	useEffect(() => {
+		const onRowModeChanged = (event: Event) => {
+			const detail = (event as CustomEvent<unknown>).detail;
+			if (detail === "single" || detail === "double") setRowMode(detail);
+		};
+		window.addEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+		return () => window.removeEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+	}, []);
+
+	function handleChange(value: string) {
+		if (value !== "single" && value !== "double") return;
+		setRowMode(value);
+		writeSidebarRowMode(value);
+	}
+
+	return (
+		<Select value={rowMode} onValueChange={handleChange}>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.sidebarRowMode.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="single" label={t("sidebar.singleLine")} />
+				<SelectOption value="double" label={t("sidebar.doubleLine")} />
 			</SelectContent>
 		</Select>
 	);
@@ -288,6 +325,11 @@ export function GeneralSettings() {
 						label={t("settings.uiScale.title")}
 						description={t("settings.sections.general.uiScaleDesc", "调整页面使用的基础字号和元素尺寸")}
 						control={<UiScaleSelect />}
+					/>
+					<SettingsRow
+						label={t("settings.sidebarRowMode.title", "会话列表显示")}
+						description={t("settings.sections.general.sidebarRowModeDesc", "选择侧边栏会话以单行或双行显示")}
+						control={<SidebarRowModeSelect />}
 					/>
 				</SettingsCard>
 			</SettingsGroup>

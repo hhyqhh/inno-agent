@@ -1,11 +1,40 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { SessionMeta } from "../../api/sessions.js";
+import type { SidebarRowMode } from "./sidebar-prefs.js";
 import { isLiveLayoutResizing } from "../hooks.js";
 
-export const DEFAULT_FLAT_SESSION_ROW_HEIGHT = 48;
+export const DEFAULT_FLAT_SESSION_ROW_HEIGHT = 50;
 export const FLAT_SESSION_VIRTUALIZE_THRESHOLD = 24;
 const DEFAULT_VIEWPORT_HEIGHT = 640;
 const DEFAULT_OVERSCAN = 6;
+
+/** Include the gap between sessions in both virtual spacers and off-screen jumps. */
+export function measureFlatSessionRow(card: HTMLElement | null): number | null {
+	if (!card) return null;
+	const height = card.getBoundingClientRect().height;
+	if (height < 24) return null;
+	return Math.round(height + (Number.parseFloat(window.getComputedStyle(card).marginBottom) || 0));
+}
+
+const TRANSIENT_ROW_SELECTOR = ":hover, :focus-within, [data-menu-open], [aria-busy], [data-state$='-open']";
+
+/** Prefer a resting row so transient hover, menu, busy, or inline-rename heights
+ *  never shift the virtual spacer across the whole session list. */
+function findStableFlatSessionRow(list: HTMLElement | null): HTMLElement | null {
+	if (!list) return null;
+	for (const child of Array.from(list.children)) {
+		if (!(child instanceof HTMLElement)) continue;
+		if (child.querySelector("input")) continue;
+		let isTransient = false;
+		try {
+			isTransient = child.matches(TRANSIENT_ROW_SELECTOR);
+		} catch {
+			isTransient = false;
+		}
+		if (!isTransient) return child;
+	}
+	return null;
+}
 
 export interface VirtualWindow {
 	startIndex: number;
@@ -52,11 +81,13 @@ export function computeVirtualWindow({
  */
 export function VirtualFlatSessionList({
 	sessions,
+	rowMode,
 	active,
 	scrollContainerRef,
 	renderSession,
 }: {
 	sessions: SessionMeta[];
+	rowMode?: SidebarRowMode;
 	active: boolean;
 	scrollContainerRef: RefObject<HTMLDivElement | null>;
 	renderSession: (session: SessionMeta, showWorkspaceBadge?: boolean) => ReactNode;
@@ -107,23 +138,8 @@ export function VirtualFlatSessionList({
 		));
 	}, [active, shouldVirtualize, sessions.length, rowHeight, scrollContainerRef]);
 
-	// Calibrate row height once from the first rendered session card so both
-	// comfortable and compact UI scales keep scroll geometry accurate.
-	useLayoutEffect(() => {
-		if (!active || !shouldVirtualize || isLiveLayoutResizing()) return;
-		const listEl = listRef.current;
-		const firstCard = listEl?.firstElementChild as HTMLElement | null;
-		if (!firstCard) return;
-		const rectHeight = firstCard.getBoundingClientRect().height;
-		if (rectHeight < 24) return;
-		const marginBottom = Number.parseFloat(window.getComputedStyle(firstCard).marginBottom) || 0;
-		const measured = Math.round(rectHeight + marginBottom);
-		if (measured >= 24 && Math.abs(measured - rowHeightRef.current) >= 1) {
-			rowHeightRef.current = measured;
-			setRowHeight(measured);
-		}
-	}, [active, shouldVirtualize, sessions.length]);
-
+	// The scroll container belongs to the parent. Its ref is only guaranteed
+	// to be attached after all layout effects have run on the initial mount.
 	useEffect(() => {
 		if (!active || !shouldVirtualize) return;
 		const container = scrollContainerRef.current;
@@ -165,27 +181,33 @@ export function VirtualFlatSessionList({
 			}
 		};
 
+		// Changing line count or UI scale resizes the rows without resizing the
+		// scroll viewport. Stale row heights leave blank space at the end of the list.
 		const handleResize = () => {
-			if (isLiveLayoutResizing()) {
+			if (isLiveLayoutResizing() || container.closest("[data-window-expanding]")) {
 				if (resizeDeferTimer !== null) clearTimeout(resizeDeferTimer);
-				resizeDeferTimer = setTimeout(() => {
-					resizeDeferTimer = null;
-					updateWindow();
-				}, 150);
+				resizeDeferTimer = setTimeout(handleResize, 150);
 				return;
 			}
 			if (resizeDeferTimer !== null) {
 				clearTimeout(resizeDeferTimer);
 				resizeDeferTimer = null;
 			}
+			const measured = measureFlatSessionRow(findStableFlatSessionRow(listRef.current));
+			if (measured && measured !== rowHeightRef.current) {
+				rowHeightRef.current = measured;
+				setRowHeight(measured);
+			}
 			updateWindow();
 		};
 
+		handleResize();
 		container.addEventListener("scroll", handleScroll, { passive: true });
 		const resizeObserver = typeof ResizeObserver !== "undefined"
 			? new ResizeObserver(handleResize)
 			: null;
 		resizeObserver?.observe(container);
+		if (listRef.current) resizeObserver?.observe(listRef.current);
 
 		return () => {
 			container.removeEventListener("scroll", handleScroll);
@@ -195,7 +217,7 @@ export function VirtualFlatSessionList({
 			}
 			if (resizeDeferTimer !== null) clearTimeout(resizeDeferTimer);
 		};
-	}, [active, shouldVirtualize, scrollContainerRef]);
+	}, [active, shouldVirtualize, scrollContainerRef, rowMode]);
 
 	if (!shouldVirtualize) {
 		return (

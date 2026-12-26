@@ -4,9 +4,13 @@ import {
 	DropdownMenu,
 	DropdownMenuActionItem,
 	DropdownMenuContent,
+	DropdownMenuOptionItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	SegmentedControl,
 	ResizeHandle,
+	Tooltip,
 	promptAlert,
 	promptConfirm,
 	type ResizePoint,
@@ -16,19 +20,18 @@ import { useTranslation } from "react-i18next";
 import {
 	Home,
 	RefreshCw,
-	FolderClosed,
-	MoreHorizontal,
 	Search,
 	PanelLeftClose,
 	ChevronUp,
 	ChevronDown,
+	Minus,
+	Equal,
 	SquarePen,
 	NotebookText,
 	WandSparkles,
 	Puzzle,
 	CircleUserRound,
 	Clock,
-	MessageSquare,
 } from "lucide-react";
 import { appStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
@@ -48,12 +51,19 @@ import {
 	type SessionLiveStatus,
 	type WsGroup,
 } from "./sidebar/sidebar-prefs.js";
+import { SidebarIcon } from "./sidebar/SidebarIcon.js";
 import { DesktopSidebarPreview, SessionCard } from "./sidebar/SidebarItems.js";
 import { NavItem, SidebarUserMenu } from "./sidebar/SidebarChrome.js";
 import { SidebarDialogs } from "./sidebar/SidebarDialogs.js";
 import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js";
 import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
 import { WorkspaceGroupList } from "./sidebar/WorkspaceGroupList.js";
+import {
+	WELCOME_COMPOSER_SCOPE,
+	composerDraftStore,
+	composerScopeKey,
+	deleteComposerRuntime,
+} from "./chat/composer/composer-runtime.js";
 
 const SidebarWorkspaceBrowser = lazy(() => import("./WorkspaceBrowser.js").then((module) => ({ default: module.WorkspaceBrowser })));
 const DesktopNotebookSidebar = lazy(() => import("./notebook/NotebookSidebar.js").then((module) => ({ default: module.NotebookSidebar })));
@@ -121,6 +131,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		completedSessions: chatStore.backgroundCompletedSessionIds,
 		isSending: chatStore.isSending,
 		pendingQuestionSessionId: chatStore.pendingQuestion?.sessionId ?? null,
+		pendingQuestionRestored: chatStore.pendingQuestion?.restored === true,
 		pendingPermissionSessionId: chatStore.pendingPermission?.sessionId ?? null,
 		queueBlocker: chatStore.queueBlocker,
 	}));
@@ -143,6 +154,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		sidebarWidth: appStore.sidebarWidth,
 		workspaceMode: appStore.workspaceMode,
 	}));
+	const draftScopes = useStoreSnapshot(composerDraftStore, () => composerDraftStore.draftScopes);
+	const hasWelcomeDraft = draftScopes.has(WELCOME_COMPOSER_SCOPE);
 	const { page } = layout;
 
 	const groupState = useSidebarGroups({
@@ -527,7 +540,9 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			});
 			if (!confirmed) return;
 			groupState.unpinSession(session.id);
-			void sessionsStore.deleteSession(session.id);
+			void sessionsStore.deleteSession(session.id).then(() => {
+				deleteComposerRuntime(composerScopeKey(false, session.id));
+			});
 		})();
 	}, [groupState.unpinSession, t]);
 
@@ -564,14 +579,27 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			? chatLive.chatQueue.filter((item) => item.status === "queued").findIndex((item) => item.sessionId === session.id) + 1
 			: 0;
 		const isCurrent = state.currentSessionId === session.id;
+		const isOpening = state.openingSessionId === session.id;
 		const isCompleted = !isCurrent && chatLive.completedSessions.has(session.id);
 		let liveStatus: SessionLiveStatus | undefined;
-		if (
+		let waitingRestored = false;
+		const hasLiveWaitingAnswer = Boolean(
 			queueItem?.questionPending
-			|| (isCurrent && (chatLive.pendingQuestionSessionId === session.id || chatLive.pendingPermissionSessionId === session.id))
-			|| (!isCurrent && session.hasPendingQuestion && !isCompleted)
-		) {
+			|| (isCurrent && chatLive.pendingPermissionSessionId === session.id)
+			|| (isCurrent && chatLive.pendingQuestionSessionId === session.id && !chatLive.pendingQuestionRestored),
+		);
+		if (hasLiveWaitingAnswer) {
 			liveStatus = "waiting_answer";
+		} else if (
+			(isCurrent && chatLive.pendingQuestionSessionId === session.id && chatLive.pendingQuestionRestored)
+			|| ((!isCurrent || isOpening) && session.hasPendingQuestion && !isCompleted)
+		) {
+			// Without a live server turn (queueItem.questionPending) or active
+			// card, this pending question was restored after restarting the app.
+			// Keep showing the restored badge while opening so detach() clearing
+			// pendingQuestion before restorePendingQuestion() runs doesn't flash it.
+			liveStatus = "waiting_answer";
+			waitingRestored = true;
 		} else if (queueItem?.status === "running") {
 			liveStatus = "running";
 		} else if (queueItem?.status === "queued") {
@@ -582,8 +610,9 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			liveStatus = "pending_takeover";
 		} else if (isCompleted) {
 			liveStatus = "completed";
+		} else if (draftScopes.has(composerScopeKey(false, session.id))) {
+			liveStatus = "draft";
 		}
-		const isRuntimeActive = Boolean(queueItem) || (isCurrent && chatLive.isSending);
 		return (
 			<SessionCard
 				key={session.id}
@@ -591,10 +620,12 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				active={isCurrent}
 				opening={state.openingSessionId === session.id}
 				liveStatus={liveStatus}
-				highlightActiveSurface={isRuntimeActive}
+				waitingRestored={waitingRestored || undefined}
+				rowMode={groupState.rowMode}
 				queueIndex={queuedRank > 0 ? queuedRank : undefined}
 				pinned={groupState.pinnedSessionIds.has(session.id)}
-				workspaceBadge={showWorkspaceBadge ? groupState.sessionWorkspaceBadges.get(session.id) : undefined}
+				workspaceBadge={groupState.sessionWorkspaceBadges.get(session.id)}
+				showWorkspaceBadge={showWorkspaceBadge}
 				editing={editingId === session.id}
 				editingName={editingId === session.id ? editingName : ""}
 				generating={generatingId === session.id}
@@ -621,7 +652,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			title={viewModeToggleLabel}
 			onClick={() => groupState.changeSidebarListMode(groupState.sidebarListMode === "workspaces" ? "sessions" : "workspaces")}
 		>
-			{groupState.sidebarListMode === "workspaces" ? <FolderClosed size={14} /> : <MessageSquare size={14} />}
+			<SidebarIcon name={groupState.sidebarListMode === "workspaces" ? "messages" : "workspaces"} />
 		</IconButton>
 	);
 
@@ -675,7 +706,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 
 	const sidebarContent = (
 		<>
-			<div className={`inno-sidebar-header px-3 pt-2.5 ${compactNewChatSectionSpacing ? "pb-1" : "pb-2.5"}`}>
+			<div className={`inno-sidebar-header pl-4 pr-3 pt-2.5 ${compactNewChatSectionSpacing ? "pb-1" : "pb-2.5"}`}>
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex items-center gap-2 min-w-0">
 						{!workbenchSidebar ? (
@@ -684,7 +715,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 							</div>
 						) : null}
 						<div className="min-w-0">
-							<h1 className="truncate text-base font-semibold tracking-tight text-[var(--inno-text)]">
+							<h1 className="inno-sidebar-app-title truncate font-semibold text-[var(--inno-text)]">
 								Inno Agent
 							</h1>
 						</div>
@@ -692,14 +723,14 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 					<div className="flex items-center gap-1">
 						{workbenchSidebar ? (
 							<IconButton size="xs" title={t("globalSearch.open")} aria-label={t("globalSearch.open")} onClick={onOpenSearch}>
-								<Search size={14} />
+								<SidebarIcon name="search" />
 							</IconButton>
 						) : null}
 						{viewModeToggleControl}
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
 								<IconButton size="xs" title={t("sidebar.actions")} aria-label={t("sidebar.actions")}>
-									<MoreHorizontal size={14} aria-hidden="true" />
+									<SidebarIcon name="more" />
 								</IconButton>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end">
@@ -714,17 +745,31 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 									disabled={groupState.sidebarListMode !== "workspaces" || groupState.isCustomSorting}
 									onSelect={groupState.toggleAllConversations}
 								/>
+								<DropdownMenuSeparator />
+								<DropdownMenuRadioGroup value={groupState.rowMode} onValueChange={groupState.changeRowMode}>
+									<DropdownMenuOptionItem icon={<Minus size={14} />} value="single" label={t("sidebar.singleLine")} />
+									<DropdownMenuOptionItem icon={<Equal size={14} />} value="double" label={t("sidebar.doubleLine")} />
+								</DropdownMenuRadioGroup>
 							</DropdownMenuContent>
 						</DropdownMenu>
 					</div>
 				</div>
 			</div>
 
-			<nav className={`space-y-0.5 px-2 ${compactNewChatSectionSpacing ? "pt-1 pb-1" : "py-1.5"}`}>
+			<nav className={`space-y-0.5 pl-2 pr-3 ${compactNewChatSectionSpacing ? "pt-1 pb-1" : "py-1.5"}`}>
 				<NavItem
-					icon={<SquarePen size={16} />}
+					icon={<SquarePen size={16} strokeWidth={1.65} />}
 					label={t("nav.newChat")}
 					active={false}
+					className="inno-sidebar-new-chat-button"
+					trailing={hasWelcomeDraft ? (
+						<Tooltip label={t("sidebar.statusDraft")} side="right">
+							<span className="inno-sidebar-draft-badge" data-live="draft">
+								<SidebarIcon name="draft" size={14} />
+								<span className="sr-only">{t("sidebar.statusDraft")}</span>
+							</span>
+						</Tooltip>
+					) : undefined}
 					onClick={startNewChat}
 				/>
 				{!workbenchSidebar ? <>
@@ -743,13 +788,14 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				) : null}
 				<div
 					ref={sessionListScrollRef}
-					className="h-full overflow-y-auto pl-1.5 pr-2 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
+					className="h-full overflow-y-auto pl-2 pr-1.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
 					onScroll={(event) => setSessionListScrolled(event.currentTarget.scrollTop > 0)}
 				>
 					<WorkspaceGroupList
 						page={page}
 						isLoading={state.isLoading}
 						sidebarListMode={groupState.sidebarListMode}
+						rowMode={groupState.rowMode}
 						hasOpenedFlatSessions={groupState.hasOpenedFlatSessions}
 						sidebarDndVisible={sidebarDndVisible}
 						workspaceFiltering={groupState.workspaceFiltering}
@@ -761,6 +807,10 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						recentVisibleSessions={groupState.recentVisibleSessions}
 						recentVisibleCount={groupState.recentVisibleCount}
 						flatSessions={groupState.flatSessions}
+						flatCollapsed={groupState.flatCollapsed}
+						onToggleFlat={() => groupState.setFlatCollapsed((value) => !value)}
+						flatSortByName={groupState.flatSortByName}
+						onFlatSortChange={groupState.setFlatSortByName}
 						scrollContainerRef={sessionListScrollRef}
 						collapsedGroups={groupState.collapsedGroups}
 						visibleSessionCounts={groupState.visibleSessionCounts}
@@ -875,7 +925,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						/>
 					) : null}
 				>
-					<div className="inno-sidebar-view" hidden={visibleSidebarView !== "messages"}>
+					<div className="inno-sidebar-view inno-session-view" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
 						{sidebarContent}
 					</div>
 					{hasOpenedFiles ? (
@@ -944,6 +994,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						page={page}
 						collapsed={collapsed}
 						isHomePage={isHomePage}
+						hasWelcomeDraft={hasWelcomeDraft}
 						railExpanded={railExpanded}
 						visibleSidebarView={visibleSidebarView}
 						chatPreviewOpen={chatPreviewOpen}
@@ -986,7 +1037,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						</IconButton>
 					</div>
 				</div>
-				<div className="inno-sidebar-view" hidden={sidebarView !== "messages"}>{sidebarContent}</div>
+				<div className="inno-sidebar-view inno-session-view" data-sidebar-row-mode={groupState.rowMode} hidden={sidebarView !== "messages"}>{sidebarContent}</div>
 				{hasOpenedFiles ? <div className="inno-sidebar-view" hidden={sidebarView !== "files"}>{sidebarFiles}</div> : null}
 			</aside>
 			{workbenchContent}

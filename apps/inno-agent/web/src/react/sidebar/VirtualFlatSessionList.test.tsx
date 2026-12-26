@@ -54,6 +54,32 @@ describe("VirtualFlatSessionList", () => {
 		});
 	});
 
+	it("recalculates virtual spacers when the line count changes without a viewport resize", () => {
+		const sessions = Array.from({ length: 100 }, (_, i) => makeSession(i));
+		const scrollRef = createRef<HTMLDivElement>();
+		const list = (rowMode: "single" | "double") => (
+			<div ref={scrollRef}>
+				<VirtualFlatSessionList
+					sessions={sessions}
+					active
+					rowMode={rowMode}
+					scrollContainerRef={scrollRef}
+					renderSession={(session) => (
+						<div key={session.id} style={{ marginBottom: 2 }} ref={(node) => {
+							if (node) node.getBoundingClientRect = () => new DOMRect(0, 0, 320, rowMode === "single" ? 34 : 50);
+						}}>{session.name}</div>
+					)}
+				/>
+			</div>
+		);
+		const { rerender, unmount } = render(list("double"));
+		const rows = scrollRef.current!.firstElementChild as HTMLElement;
+		expect(rows.style.paddingBottom).toBe((100 - rows.childElementCount) * 52 + "px");
+		rerender(list("single"));
+		expect(rows.style.paddingBottom).toBe((100 - rows.childElementCount) * 36 + "px");
+		unmount();
+	});
+
 	it("mounts only the visible slice for long flat session lists and updates on scroll", () => {
 		vi.useFakeTimers();
 		try {
@@ -95,5 +121,40 @@ describe("VirtualFlatSessionList", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("skips transiently interactive rows when measuring stable virtual row height", () => {
+		const sessions = Array.from({ length: 40 }, (_, i) => makeSession(i));
+		const scrollRef = createRef<HTMLDivElement>();
+		const { container } = render(
+			<div ref={scrollRef}>
+				<VirtualFlatSessionList
+					sessions={sessions}
+					active
+					rowMode="double"
+					scrollContainerRef={scrollRef}
+					renderSession={(session) => {
+						const isFirst = session.id === "s-0";
+						return (
+							<div
+								key={session.id}
+								data-session-id={session.id}
+								data-menu-open={isFirst ? "true" : undefined}
+								style={{ marginBottom: 2 }}
+								ref={(node) => {
+									if (node) node.getBoundingClientRect = () => new DOMRect(0, 0, 320, isFirst ? 45 : 44);
+								}}
+							>
+								{session.name}
+							</div>
+						);
+					}}
+				/>
+			</div>,
+		);
+		const rows = scrollRef.current!.firstElementChild as HTMLElement;
+		const visibleCount = container.querySelectorAll("[data-session-id]").length;
+		// Uses resting row (44 + 2 = 46px), NOT transient menu-open row (45 + 2 = 47px).
+		expect(rows.style.paddingBottom).toBe(`${(40 - visibleCount) * 46}px`);
 	});
 });

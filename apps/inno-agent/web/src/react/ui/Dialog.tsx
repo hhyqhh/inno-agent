@@ -68,7 +68,11 @@ function GlobalDialog({ children, label, className, onClose, role }: {
 				<DialogPrimitive.Overlay
 					className={overlayClassName}
 					onPointerDown={(event) => {
-						backdropPointerDownRef.current = event.target === event.currentTarget;
+						// Ignore backdrop presses while a higher Radix DismissableLayer (e.g. an open Select
+						// inside the dialog) has disabled pointer events on DialogContent, so clicking outside
+						// dismisses the inner layer first instead of closing both the layer and the dialog.
+						backdropPointerDownRef.current =
+							event.target === event.currentTarget && contentRef.current?.style.pointerEvents !== "none";
 					}}
 					onClick={(event) => {
 						// Require pointerdown on the backdrop too so dragging text selection out of an input never dismisses the dialog.

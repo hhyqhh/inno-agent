@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "./Dialog.js";
+import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "./Select.js";
 import { Tooltip } from "./Tooltip.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 
@@ -54,6 +56,64 @@ describe("Dialog", () => {
   );
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Primary input" }));
   expect(screen.queryByRole("tooltip")).toBeNull();
+ });
+ it("shares DismissableLayer with nested Select: disables dialog pointer events, restores body pointer-events on unmount, and keeps Escape/backdrop scoped to the open Select", async () => {
+  const onClose = vi.fn();
+  function Harness({ open }: { open: boolean }) {
+   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
+   if (!open) return null;
+   return (
+    <Dialog label="Goal modal" onClose={onClose}>
+     <div ref={setDialogContainer}>
+      <Select defaultValue="skill">
+       <SelectTrigger aria-label="Goal type"><SelectValue /></SelectTrigger>
+       <SelectContent container={dialogContainer}>
+        <SelectOption value="skill" label="Skill" />
+        <SelectOption value="concept" label="Concept" />
+       </SelectContent>
+      </Select>
+     </div>
+    </Dialog>
+   );
+  }
+
+  const { rerender } = render(<Harness open />);
+  const dialog = screen.getByRole("dialog", { name: "Goal modal" });
+  const overlay = document.querySelector(".inno-dialog-overlay") as HTMLElement;
+  expect(document.body.style.pointerEvents).toBe("none");
+  expect(dialog.style.pointerEvents).toBe("auto");
+
+  // Open the nested Select. Because Dialog and Select share one DismissableLayer
+  // instance, DialogContent drops to pointer-events: none while the listbox takes over.
+  const trigger = screen.getByRole("combobox", { name: "Goal type" });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const listbox = screen.getByRole("listbox");
+  expect(dialog.style.pointerEvents).toBe("none");
+  expect(listbox.style.pointerEvents).toBe("auto");
+
+  // Escape must only dismiss the top-layer Select, never the underlying Dialog.
+  fireEvent.keyDown(listbox, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(dialog.style.pointerEvents).toBe("auto");
+
+  // Re-open the Select and click the dialog backdrop: only the Select closes.
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  expect(dialog.style.pointerEvents).toBe("none");
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse" });
+  fireEvent.click(overlay, { detail: 1 });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(dialog.style.pointerEvents).toBe("auto");
+
+  // Re-open the Select and unmount the Dialog directly while Select is still open.
+  // Regression guard: body pointer-events must never get stuck at "none".
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  rerender(<Harness open={false} />);
+  expect(document.body.style.pointerEvents).not.toBe("none");
  });
 });
 describe("scoped Dialog", () => {

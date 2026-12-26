@@ -266,6 +266,7 @@ interface ProbeStyleMetrics {
 }
 
 interface HitLayerProbeCache {
+	uiScale: string;
 	chipStyle?: ProbeStyleMetrics;
 	taStyle?: ProbeStyleMetrics;
 	widths: Map<string, number>;
@@ -274,6 +275,17 @@ interface HitLayerProbeCache {
 const PROBE_CACHE_LIMIT = 512;
 const probeCaches = new WeakMap<HTMLElement, HitLayerProbeCache>();
 let measureCanvasCtx: CanvasRenderingContext2D | null | undefined;
+
+function getHitLayerProbeCache(hitLayer: HTMLElement): HitLayerProbeCache {
+	// Key cached metrics on uiScale (matching composer-utils.ts) so toggling
+	// comfortable <-> compact refreshes chip and textarea measurements in place.
+	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const existing = probeCaches.get(hitLayer);
+	if (existing && existing.uiScale === uiScale) return existing;
+	const fresh: HitLayerProbeCache = { uiScale, widths: new Map() };
+	probeCaches.set(hitLayer, fresh);
+	return fresh;
+}
 
 function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
 	if (measureCanvasCtx !== undefined) return measureCanvasCtx;
@@ -291,11 +303,7 @@ function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
 }
 
 function getProbeStyleMetrics(hitLayer: HTMLElement, chip: boolean): ProbeStyleMetrics {
-	let cache = probeCaches.get(hitLayer);
-	if (!cache) {
-		cache = { widths: new Map() };
-		probeCaches.set(hitLayer, cache);
-	}
+	const cache = getHitLayerProbeCache(hitLayer);
 	const existing = chip ? cache.chipStyle : cache.taStyle;
 	if (existing) return existing;
 
@@ -335,11 +343,7 @@ function getProbeStyleMetrics(hitLayer: HTMLElement, chip: boolean): ProbeStyleM
 }
 
 export function probeTextWidth(hitLayer: HTMLElement, text: string, chip: boolean): number {
-	let cache = probeCaches.get(hitLayer);
-	if (!cache) {
-		cache = { widths: new Map() };
-		probeCaches.set(hitLayer, cache);
-	}
+	const cache = getHitLayerProbeCache(hitLayer);
 	const key = `${chip ? "c" : "t"}:${text}`;
 	const cached = cache.widths.get(key);
 	if (cached !== undefined) return cached;

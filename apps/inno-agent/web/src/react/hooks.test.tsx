@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { isLiveLayoutResizing, useHorizontalOverflow, useStoreSnapshot, useTitleMarquee } from "./hooks.js";
+import { flushSharedResizeCallbacks, isLiveLayoutResizing, useHorizontalOverflow, useStoreSnapshot, useTitleMarquee } from "./hooks.js";
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -139,6 +139,51 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 		expect(isLiveLayoutResizing()).toBe(true);
 		delete document.body.dataset.windowResizing;
 		expect(isLiveLayoutResizing()).toBe(false);
+	});
+
+	it("defers overflow updates during column resize and flushes immediately on release", () => {
+		vi.useFakeTimers();
+		try {
+			const { getByTestId } = render(<PreviewProbe text="Long subtitle text that initially overflows" />);
+			const preview = getByTestId("preview");
+			let clientWidth = 100;
+			Object.defineProperty(preview, "scrollWidth", { configurable: true, get: () => 200 });
+			Object.defineProperty(preview, "clientWidth", { configurable: true, get: () => clientWidth });
+
+			act(() => {
+				for (const observer of MockResizeObserver.instances) observer.trigger(preview);
+			});
+			expect(preview.getAttribute("data-overflowing")).toBe("true");
+
+			// Simulate column drag widening: updates stay deferred while body class is active.
+			document.body.classList.add("inno-ui-resizing-columns");
+			clientWidth = 260;
+			act(() => {
+				for (const observer of MockResizeObserver.instances) observer.trigger(preview);
+			});
+			expect(preview.getAttribute("data-overflowing")).toBe("true");
+			act(() => {
+				flushSharedResizeCallbacks();
+			});
+			expect(preview.getAttribute("data-overflowing")).toBe("true");
+
+			// On release, remove class and flush immediately without waiting 150ms.
+			document.body.classList.remove("inno-ui-resizing-columns");
+			act(() => {
+				flushSharedResizeCallbacks();
+			});
+			expect(preview.getAttribute("data-overflowing")).toBe("false");
+
+			// Timer was cleared so advancing 150ms is a no-op.
+			clientWidth = 100;
+			act(() => {
+				vi.advanceTimersByTime(150);
+			});
+			expect(preview.getAttribute("data-overflowing")).toBe("false");
+		} finally {
+			document.body.classList.remove("inno-ui-resizing-columns");
+			vi.useRealTimers();
+		}
 	});
 
 	it("recomputes useStoreSnapshot synchronously when closed-over props change without a store emit", () => {

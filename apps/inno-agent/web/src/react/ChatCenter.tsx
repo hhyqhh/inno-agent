@@ -17,9 +17,9 @@ import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import {
 	ChatComposerSection,
-	createComposerRuntime,
+	composerScopeKey,
+	getComposerRuntime,
 	type ChatComposerSectionHandle,
-	type ComposerRuntime,
 } from "./chat/ChatComposerSection.js";
 import { useChatScroll } from "./chat/useChatScroll.js";
 import { rememberWsChoice, useChatWorkspace } from "./chat/useChatWorkspace.js";
@@ -52,10 +52,6 @@ export const ChatCenter = memo(function ChatCenter({
 }: ChatCenterProps) {
 	const { t } = useTranslation();
 	const composerRef = useRef<ChatComposerSectionHandle | null>(null);
-	const composerRuntimeRef = useRef<ComposerRuntime | null>(null);
-	if (!composerRuntimeRef.current) {
-		composerRuntimeRef.current = createComposerRuntime();
-	}
 	const [isUploading, setIsUploading] = useState(false);
 
 	const chat = useStoreSnapshot(chatStore, () => ({
@@ -99,6 +95,8 @@ export const ChatCenter = memo(function ChatCenter({
 	}, [appLayout.sidebarCollapsed, appLayout.workspaceMode]);
 
 	const isWelcome = sessions.isWelcome;
+	const composerKey = composerScopeKey(isWelcome, sessions.currentSessionId);
+	const composerRuntime = getComposerRuntime(composerKey);
 	useEffect(() => {
 		if (isWelcome) void chatStore.refreshQueue();
 	}, [isWelcome]);
@@ -123,10 +121,6 @@ export const ChatCenter = memo(function ChatCenter({
 			|| chat.chatQueue.some((item) => item.status === "queued"),
 	);
 
-	const clearEditTarget = useCallback(() => {
-		composerRef.current?.clearEditTarget();
-	}, []);
-
 	const {
 		scrollRef,
 		showLatestButton,
@@ -141,7 +135,6 @@ export const ChatCenter = memo(function ChatCenter({
 		isLoadingHistory: chat.isLoadingHistory,
 		messageCount: chat.messages.length,
 		pendingQuestion: chat.pendingQuestion,
-		onSessionChange: clearEditTarget,
 	});
 
 	const {
@@ -308,8 +301,9 @@ export const ChatCenter = memo(function ChatCenter({
 
 	const renderComposer = (placeholder: string) => (
 		<ChatComposerSection
+			key={composerKey}
 			ref={composerRef}
-			runtime={composerRuntimeRef.current!}
+			runtime={composerRuntime}
 			placeholder={placeholder}
 			isWelcome={isWelcome}
 			currentSessionId={sessions.currentSessionId}

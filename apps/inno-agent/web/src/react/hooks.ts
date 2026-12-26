@@ -21,6 +21,15 @@ type ChangeStore = {
 function snapshotEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) return true;
 	if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+	// Object.keys(Set) is always [], so without explicit handling any two Sets
+	// compare equal and suppress re-renders when membership changes.
+	if (a instanceof Set || b instanceof Set) {
+		if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+		for (const value of a) {
+			if (!b.has(value)) return false;
+		}
+		return true;
+	}
 	const aRecord = a as Record<string, unknown>;
 	const bRecord = b as Record<string, unknown>;
 	const aKeys = Object.keys(aRecord);
@@ -117,6 +126,20 @@ function flushPendingResizeCallbacks(): void {
 	for (const cb of batch) cb();
 }
 
+/** Flush deferred ResizeObserver callbacks immediately once a live column resize ends. */
+export function flushSharedResizeCallbacks(): void {
+	if (isLiveLayoutResizing() || pendingResizeCallbacks.size === 0) return;
+	if (resizeDeferTimer !== null) {
+		clearTimeout(resizeDeferTimer);
+		resizeDeferTimer = null;
+	}
+	if (resizeFlushFrame !== null && typeof cancelAnimationFrame === "function") {
+		cancelAnimationFrame(resizeFlushFrame);
+		resizeFlushFrame = null;
+	}
+	flushPendingResizeCallbacks();
+}
+
 /** True while a splitter drag or native window resize is actively running. */
 export function isLiveLayoutResizing(): boolean {
 	if (typeof document === "undefined") return false;
@@ -163,7 +186,7 @@ function getSharedResizeObserver(): ResizeObserver | null {
 	return sharedResizeObserver;
 }
 
-function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
+export function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
 	const observer = getSharedResizeObserver();
 	if (!observer) return () => {};
 	let listeners = sharedResizeListeners.get(el);

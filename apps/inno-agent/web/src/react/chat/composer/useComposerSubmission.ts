@@ -14,7 +14,7 @@ import type { PendingPasteBlock, PendingUpload, PreparedInlineImage } from "../c
 import type { SmartInputEngine } from "../smart-input/engine.js";
 import { kindFromName } from "../smart-input/kinds.js";
 import { rememberWsChoice, type WsMode } from "../useChatWorkspace.js";
-import { notifyRuntime, pendingUploadsFromRefs, type ComposerRuntime } from "./composer-runtime.js";
+import { notifyRuntime, pendingUploadsFromRefs, syncComposerDraftState, type ComposerRuntime } from "./composer-runtime.js";
 
 export interface UseComposerSubmissionOptions {
 	runtime: ComposerRuntime;
@@ -41,6 +41,7 @@ export interface UseComposerSubmissionOptions {
 	setPasteBlocks: (action: SetStateAction<PendingPasteBlock[]>) => void;
 	setIsUploading: (action: SetStateAction<boolean>) => void;
 	setDraftValue: (value: string) => void;
+	setDraftHasContent?: (hasContent: boolean) => void;
 	resizeInput: () => void;
 	showSmartToast: (message: string, error?: boolean) => void;
 }
@@ -70,6 +71,7 @@ export function useComposerSubmission({
 	setPasteBlocks,
 	setIsUploading,
 	setDraftValue,
+	setDraftHasContent,
 	resizeInput,
 	showSmartToast,
 }: UseComposerSubmissionOptions) {
@@ -81,16 +83,18 @@ export function useComposerSubmission({
 	const followUpPaused = useStoreSnapshot(chatStore, () => chatStore.isFollowUpPaused(currentSessionId));
 
 	const clearComposerInput = useCallback(() => {
+		// Return failed uploads from live SmartInput slots before clearing them.
+		engineRef.current?.postSendCleanup();
 		runtime.draftRef.current = "";
 		runtime.pasteBlocks = [];
+		runtime.stashedSlotsRef.current = [];
 		runtime.draftResetEpoch += 1;
-		notifyRuntime(runtime);
 		if (inputRef.current) inputRef.current.value = "";
-		// Sync and clear SmartInput mirror/slots so residual mirror text never
-		// overlaps the empty textarea placeholder.
-		engineRef.current?.postSendCleanup();
+		// Repaint the mirror only after clearing ta.value so same-session clears
+		// never leave residual text or raw PUA slot tokens in the overlay.
 		engineRef.current?.syncNow();
 		setInlineImages([]);
+		notifyRuntime(runtime);
 		resizeInput();
 	}, [engineRef, inputRef, resizeInput, runtime, setInlineImages]);
 
@@ -325,6 +329,9 @@ export function useComposerSubmission({
 		const resetComposer = () => {
 			runtime.draftRef.current = "";
 			runtime.pasteBlocks = [];
+			// Clear stashed slots on the originating runtime even if the composer
+			// unmounted during the welcome -> session transition.
+			runtime.stashedSlotsRef.current = [];
 			runtime.draftResetEpoch += 1;
 			notifyRuntime(runtime);
 		};
@@ -429,8 +436,12 @@ export function useComposerSubmission({
 					editTargetRef.current = null;
 				}
 
+				const activeEngine = runtime.engine ?? engineRef.current ?? engine;
+				activeEngine?.postSendCleanup();
 				resetComposer();
-				(runtime.engine ?? engineRef.current ?? engine)?.postSendCleanup();
+				// Re-sync after resetComposer() clears ta.value via syncFromRuntime;
+				// detached engines (welcome -> session transition) early-return safely.
+				activeEngine?.syncNow();
 				setUploads((current) => current.filter((entry) => entry.status === "failed"));
 				setInlineImages([]);
 				onWsError("");
@@ -476,6 +487,8 @@ export function useComposerSubmission({
 	const setComposerText = useCallback((text: string) => {
 		draftRef.current = text;
 		setDraftValue(text);
+		setDraftHasContent?.(text.trim().length > 0);
+		syncComposerDraftState(runtime);
 		const el = inputRef.current;
 		if (el) {
 			el.value = text;
@@ -483,7 +496,7 @@ export function useComposerSubmission({
 			engineRef.current?.syncNow();
 			resizeInput();
 		}
-	}, [draftRef, engineRef, inputRef, resizeInput, setDraftValue]);
+	}, [draftRef, engineRef, inputRef, resizeInput, runtime, setDraftHasContent, setDraftValue]);
 
 	const loadMessageForEdit = useCallback((message: ChatMessage) => {
 		if (chatStore.isSending || chatStore.pendingQuestion || isUploadingRef.current) return;

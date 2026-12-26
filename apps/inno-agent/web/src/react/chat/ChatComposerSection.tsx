@@ -52,14 +52,18 @@ import { SmartInputOverlay, type SmartPanelState } from "./smart-input/SmartInpu
 import { useSmartInput } from "./smart-input/useSmartInput.js";
 import type { WsMode } from "./useChatWorkspace.js";
 import {
+	cacheSlashCommands,
+	composerScopeKey,
 	createComposerRuntime,
+	getComposerRuntime,
 	notifyRuntime,
+	syncComposerDraftState,
 	type ComposerRuntime,
 } from "./composer/composer-runtime.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
 
-export { createComposerRuntime, type ComposerRuntime };
+export { composerScopeKey, createComposerRuntime, getComposerRuntime, type ComposerRuntime };
 
 const SMART_HOVER_OPEN_MS = 250;
 
@@ -206,6 +210,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			let cancelled = false;
 			fetchSlashCommands()
 				.then((items) => {
+					cacheSlashCommands(items);
 					runtime.slashCommands = items;
 					if (!cancelled) setSlashCommands(items);
 				})
@@ -390,10 +395,11 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			if (!el) return;
 			draftRef.current = el.value;
 			setDraftHasContent(el.value.trim().length > 0);
+			syncComposerDraftState(runtime);
 			if (isComposingRef.current) return;
 			syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 			scheduleResizeInput();
-		}, [draftRef, scheduleResizeInput, syncSlashDraft]);
+		}, [draftRef, runtime, scheduleResizeInput, syncSlashDraft]);
 
 		const handleCompositionStart = useCallback(() => {
 			isComposingRef.current = true;
@@ -405,10 +411,11 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			if (el) {
 				draftRef.current = el.value;
 				setDraftHasContent(el.value.trim().length > 0);
+				syncComposerDraftState(runtime);
 				syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 			}
 			scheduleResizeInput();
-		}, [draftRef, scheduleResizeInput, syncSlashDraft]);
+		}, [draftRef, runtime, scheduleResizeInput, syncSlashDraft]);
 
 		const showSmartToast = useCallback((message: string, error?: boolean) => {
 			pushNotice({
@@ -452,10 +459,11 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			if (!el) return;
 			draftRef.current = el.value;
 			setDraftHasContent(el.value.trim().length > 0);
+			syncComposerDraftState(runtime);
 			if (isComposingRef.current) return;
 			syncSlashDraft(el.value);
 			scheduleResizeInput();
-		}, [draftRef, scheduleResizeInput, syncSlashDraft]);
+		}, [draftRef, runtime, scheduleResizeInput, syncSlashDraft]);
 
 		const rectOfChip = (chip: HTMLElement): SmartPanelState["anchor"] => {
 			const rect = chip.getBoundingClientRect();
@@ -532,7 +540,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 
 		const engineRef = useSmartInput({
 			enabled: smartInputEnabled,
-			remountKey: isWelcome ? "welcome" : "session",
+			remountKey: runtime.scopeKey,
 			stashedSlotsRef: runtime.stashedSlotsRef,
 			textareaRef: inputRef,
 			mirrorRef,
@@ -543,6 +551,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			onChange: handleSmartChange,
 			onSnapshot: (snapshot) => {
 				setSmartHasSlots(snapshot.slotCount > 0);
+				syncComposerDraftState(runtime);
 				if (smartBoundFileCountRef.current !== snapshot.boundFileCount) {
 					smartBoundFileCountRef.current = snapshot.boundFileCount;
 					setSmartPanelRefresh((value) => value + 1);
@@ -638,6 +647,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			setPasteBlocks,
 			setIsUploading,
 			setDraftValue,
+			setDraftHasContent,
 			resizeInput,
 			showSmartToast,
 		});
@@ -758,11 +768,12 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			draftRef.current = el.value;
 			syncSlashDraft(el.value);
 			setDraftHasContent(el.value.trim().length > 0);
+			syncComposerDraftState(runtime);
 			setPasteBlocks((prev) => prev.filter((item) => item.id !== blockId));
 			resizeInput();
 			engineRef.current?.syncNow();
 			el.dispatchEvent(new Event("scroll"));
-		}, [draftRef, engineRef, pasteBlocks, resizeInput, setPasteBlocks, syncSlashDraft]);
+		}, [draftRef, engineRef, pasteBlocks, resizeInput, runtime, setPasteBlocks, syncSlashDraft]);
 
 		const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
 			if (event.defaultPrevented) return;

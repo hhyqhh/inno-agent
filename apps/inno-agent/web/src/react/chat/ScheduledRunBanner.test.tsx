@@ -2,6 +2,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScheduledRunBanner } from "./ScheduledRunBanner.js";
 import * as checkinsApi from "../../api/checkins.js";
+import * as jobsApi from "../../api/jobs.js";
 import * as runJobModule from "../jobs/runJobInConversation.js";
 import * as uiModule from "../ui/index.js";
 
@@ -23,6 +24,15 @@ vi.mock("../../api/checkins.js", async () => {
 		getPendingRuns: vi.fn(),
 		skipOccurrence: vi.fn(),
 		claimOccurrence: vi.fn(),
+	};
+});
+
+vi.mock("../../api/jobs.js", async () => {
+	const actual = await vi.importActual<typeof import("../../api/jobs.js")>("../../api/jobs.js");
+	return {
+		...actual,
+		listInAppReminders: vi.fn(async () => []),
+		dismissInAppReminder: vi.fn(async () => {}),
 	};
 });
 
@@ -55,6 +65,8 @@ describe("ScheduledRunBanner", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-12-25T01:00:00.000Z"));
 		vi.clearAllMocks();
+		vi.mocked(jobsApi.listInAppReminders).mockResolvedValue([]);
+		vi.mocked(jobsApi.dismissInAppReminder).mockResolvedValue();
 	});
 
 	afterEach(() => {
@@ -89,9 +101,9 @@ describe("ScheduledRunBanner", () => {
 		expect(uiModule.upsertNotice).toHaveBeenCalledWith(
 			`scheduled:${occurrenceId}`,
 			expect.objectContaining({
-				title: "定时任务「每日复习」已到时间",
-				description: "60 秒后收起提醒",
-				meta: "未处理将每 15 分钟再提醒",
+				title: "每日复习",
+				description: "60 秒后收起",
+				meta: "如未处理，15 分钟后再次提醒",
 				duration: 60_000,
 			}),
 		);
@@ -132,8 +144,8 @@ describe("ScheduledRunBanner", () => {
 		expect(uiModule.upsertNotice).toHaveBeenCalledWith(
 			`scheduled:${occurrenceId}`,
 			expect.objectContaining({
-				title: "再次提醒：「每日复习」待开始（第 1 次）",
-				meta: "本次为最后一次提醒，未处理将记为未完成",
+				title: "每日复习 · 第 1 次重复提醒",
+				meta: "最后一次提醒，未处理将记为未完成",
 			}),
 		);
 	});
@@ -194,5 +206,51 @@ describe("ScheduledRunBanner", () => {
 			`scheduled:${skipOccurrenceId}`,
 			expect.objectContaining({ title: "已跳过本次学习计划时段" }),
 		);
+	});
+
+	it("syncs persistent in-app reminders without auto-dismiss and calls dismiss API on user close", async () => {
+		vi.mocked(checkinsApi.getPendingRuns).mockResolvedValue([]);
+		vi.mocked(jobsApi.listInAppReminders).mockResolvedValue([
+			{
+				id: "rem_checkin_1",
+				jobId: "job_checkin",
+				jobName: "晚间未打卡提醒",
+				taskType: "check_in_reminder",
+				body: "今日学习打卡尚未完成，记得抽空完成学习计划。",
+				createdAt: "2026-12-25T13:30:00.000Z",
+			},
+		]);
+
+		render(<ScheduledRunBanner />);
+		await flushAsync();
+
+		expect(uiModule.upsertNotice).toHaveBeenCalledWith(
+			"in-app-reminder:rem_checkin_1",
+			expect.objectContaining({
+				kind: "banner",
+				tone: "accent",
+				title: "晚间未打卡提醒",
+				description: "今日学习打卡尚未完成，记得抽空完成学习计划。",
+				duration: 0,
+				dismissible: true,
+				dismissOnEscape: false,
+			}),
+		);
+
+		// Stays open across time without calling dismiss.
+		await act(async () => {
+			vi.advanceTimersByTime(10 * 60_000);
+		});
+		await flushAsync();
+		expect(jobsApi.dismissInAppReminder).not.toHaveBeenCalled();
+
+		// Clicking the close callback persists dismissal.
+		const noticeArgs = vi.mocked(uiModule.upsertNotice).mock.calls
+			.findLast(([id]) => id === "in-app-reminder:rem_checkin_1")?.[1];
+		await act(async () => {
+			noticeArgs?.onDismiss?.(1);
+			await Promise.resolve();
+		});
+		expect(jobsApi.dismissInAppReminder).toHaveBeenCalledWith("rem_checkin_1");
 	});
 });

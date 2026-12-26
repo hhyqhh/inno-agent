@@ -126,6 +126,38 @@ function finiteNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
 }
 
+function parseModelConfig(raw: unknown): BtwExchangeState["modelConfig"] {
+	if (!isRecord(raw)) return undefined;
+	const provider = typeof raw.provider === "string" && raw.provider ? raw.provider : undefined;
+	const modelId = typeof raw.modelId === "string" && raw.modelId ? raw.modelId : undefined;
+	const thinkingLevel = typeof raw.thinkingLevel === "string" && raw.thinkingLevel ? raw.thinkingLevel : undefined;
+	if (!provider && !modelId && !thinkingLevel) return undefined;
+	return {
+		...(provider ? { provider } : {}),
+		...(modelId ? { modelId } : {}),
+		...(thinkingLevel ? { thinkingLevel } : {}),
+	};
+}
+
+function parseModelSwitch(raw: unknown): BtwExchangeState["modelSwitch"] {
+	if (!isRecord(raw)) return undefined;
+	const fromProvider = typeof raw.fromProvider === "string" && raw.fromProvider ? raw.fromProvider : undefined;
+	const fromModelId = typeof raw.fromModelId === "string" && raw.fromModelId ? raw.fromModelId : undefined;
+	const fromThinkingLevel = typeof raw.fromThinkingLevel === "string" && raw.fromThinkingLevel ? raw.fromThinkingLevel : undefined;
+	const toProvider = typeof raw.toProvider === "string" && raw.toProvider ? raw.toProvider : undefined;
+	const toModelId = typeof raw.toModelId === "string" && raw.toModelId ? raw.toModelId : undefined;
+	const toThinkingLevel = typeof raw.toThinkingLevel === "string" && raw.toThinkingLevel ? raw.toThinkingLevel : undefined;
+	if (!fromModelId && !toModelId && !fromThinkingLevel && !toThinkingLevel) return undefined;
+	return {
+		...(fromProvider ? { fromProvider } : {}),
+		...(fromModelId ? { fromModelId } : {}),
+		...(fromThinkingLevel ? { fromThinkingLevel } : {}),
+		...(toProvider ? { toProvider } : {}),
+		...(toModelId ? { toModelId } : {}),
+		...(toThinkingLevel ? { toThinkingLevel } : {}),
+	};
+}
+
 function parseExchange(raw: unknown): BtwExchangeState | null {
 	if (!isRecord(raw)) return null;
 	if (
@@ -134,6 +166,8 @@ function parseExchange(raw: unknown): BtwExchangeState | null {
 		typeof raw.answer !== "string" ||
 		(raw.status !== "pending" && raw.status !== "done" && raw.status !== "error")
 	) return null;
+	const modelConfig = parseModelConfig(raw.modelConfig);
+	const modelSwitch = parseModelSwitch(raw.modelSwitch);
 	return {
 		id: raw.id,
 		question: raw.question,
@@ -146,6 +180,8 @@ function parseExchange(raw: unknown): BtwExchangeState | null {
 		...(raw.broughtBack === true ? { broughtBack: true } : {}),
 		...(Array.isArray(raw.traceSteps) && raw.traceSteps.length > 0 ? { traceSteps: raw.traceSteps as BtwTraceStepState[] } : {}),
 		...(Array.isArray(raw.refs) && raw.refs.length > 0 ? { refs: raw.refs as BtwReference[] } : {}),
+		...(modelConfig ? { modelConfig } : {}),
+		...(modelSwitch ? { modelSwitch } : {}),
 	};
 }
 

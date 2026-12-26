@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowLeft,
@@ -49,6 +50,17 @@ function saveDrawerHeight(height: number): void {
 			localStorage.setItem(DRAWER_HEIGHT_STORAGE_KEY, String(Math.round(height)));
 		}
 	} catch { /* ignore storage errors */ }
+}
+
+type Translate = TFunction | ((key: string, options?: Record<string, unknown>) => string);
+
+/** Omit the numeric suffix when only a single terminal tab exists; number 1..N for multiple tabs. */
+export function formatTerminalTabTitle(
+	tab: Pick<TerminalTabSnapshot, "number">,
+	totalTabCount: number,
+	t: Translate,
+): string {
+	return totalTabCount <= 1 ? t("terminal.title") : t("terminal.tabLabel", { number: tab.number });
 }
 
 /**
@@ -191,6 +203,7 @@ export function TerminalDrawer() {
 	const term = useStoreSnapshot(terminalStore, () => ({
 		isOpen: terminalStore.drawerOpen,
 		tabs: terminalStore.drawerTabs,
+		totalTabCount: terminalStore.tabs.length,
 		activeTab: terminalStore.activeDrawerTab,
 	}));
 	const sess = useStoreSnapshot(sessionsStore, () => ({
@@ -360,7 +373,7 @@ export function TerminalDrawer() {
 						<div className="inno-terminal-tabs" role="tablist" aria-label={t("terminal.title")}>
 							{term.tabs.map((tab) => {
 								const isActive = tab.id === activeTab?.id;
-								const label = t("terminal.tabLabel", { number: tab.number });
+								const label = formatTerminalTabTitle(tab, term.totalTabCount, t);
 								return (
 									<div
 										key={tab.id}
@@ -508,7 +521,11 @@ export function TerminalDockedPanel() {
 		disconnected: t("terminal.status.disconnected"),
 		error: t("terminal.status.error"),
 	};
-	const activeTab = useStoreSnapshot(terminalStore, () => terminalStore.activeDockedTab);
+	const terminalState = useStoreSnapshot(terminalStore, () => ({
+		activeTab: terminalStore.activeDockedTab,
+		totalTabCount: terminalStore.tabs.length,
+	}));
+	const activeTab = terminalState.activeTab;
 	const sess = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
 	}));
@@ -569,7 +586,7 @@ export function TerminalDockedPanel() {
 							</Tooltip>
 						) : null}
 						<span className="font-medium text-[var(--inno-text)]">
-							{activeTab ? t("terminal.tabLabel", { number: activeTab.number }) : t("terminal.title")}
+							{activeTab ? formatTerminalTabTitle(activeTab, terminalState.totalTabCount, t) : t("terminal.title")}
 						</span>
 					</>
 				)}

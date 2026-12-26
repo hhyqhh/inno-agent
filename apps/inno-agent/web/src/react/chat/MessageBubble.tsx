@@ -1,20 +1,22 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { localizedRequestError } from "./trace-format.js";
+import { formatDuration, localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, BellRing, ChevronRight, FileCode2, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw } from "lucide-react";
+import { AlertTriangle, ChevronRight, FileCode2, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw } from "lucide-react";
 import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
+import type { InnoModelInfo } from "../../types/settings.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { hasAnyAttachments } from "../../utils/user-message-segments.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
-import { IconButton, Popover, PopoverContent, PopoverTrigger } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, useCopyText } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
+import { ModelSwitchDivider } from "./ModelSwitchDivider.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
-import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
+import { finalizeTraceSteps, hasVisibleTraceSteps, parseTraceTime, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
 
 export type { AttachmentOpenHandler, AttachmentUrlResolver };
 
@@ -287,12 +289,15 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
 	 *  scheduler-born conversations). Full text stays on hover. */
 	collapseUserToFirstLine?: boolean;
+	/** Configured model list used to resolve display names and thinking labels
+	 *  for persisted modelSwitch dividers without coupling this module to stores. */
+	availableModels?: readonly InnoModelInfo[];
 	/** Optional URL resolver for attachment chips (workspace raw link). Kept as
 	 *  a prop so this module stays store/api-free for showcase replay. */
 	resolveAttachmentUrl?: AttachmentUrlResolver;
@@ -310,6 +315,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	showActions?: boolean;
 	restoredQuestionContext?: boolean;
 	resumedQuestionTurn?: boolean;
+	/** Hide preloaded skill counts ("已预载 N 个技能") on non-first turns of a conversation. */
+	hidePreloadedSkills?: boolean;
 	/** Preceding interruption timestamp when merged from a cold-start question turn. */
 	interruptedAt?: string | number;
 	/** Preceding trace steps merged from an interrupted question turn. */
@@ -346,8 +353,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 }) {
 	const { t, i18n } = useTranslation();
 	const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-	const [copied, setCopied] = useState(false);
-	const copyResetTimerRef = useRef<number | null>(null);
+	const { copied, copyText } = useCopyText();
 	const answeredQuestionnaires = useMemo(() => {
 		if (suppliedQuestionnaires) return suppliedQuestionnaires;
 		if (!message.tools?.length) return EMPTY_QUESTIONNAIRES;
@@ -373,32 +379,16 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				? recordedStream
 				: traceStepsFromLegacy(message.content, message.thinking, message.tools);
 		}
-		return prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
-	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
+		const combined = prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
+		return hidePreloadedSkills
+			? combined.filter((step) => !(step.kind === "skill" && step.skillState === "loaded"))
+			: combined;
+	}, [hidePreloadedSkills, message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
 	// When process records exist, the trace renderer owns the whole assistant
 	// flow so text stays at its original position among thinking/tool rows.
 	const hasTraceTimeline = hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
 	const hasTraceError = traceSteps.some((step) => step.kind === "error");
 	const messageTime = formatMessageTime(message.timestamp, t, i18n?.language);
-
-	useEffect(() => () => {
-		if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-	}, []);
-
-	const copyMessage = async () => {
-		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-		try {
-			await navigator.clipboard.writeText(message.content);
-			setCopied(true);
-			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-			copyResetTimerRef.current = window.setTimeout(() => {
-				copyResetTimerRef.current = null;
-				setCopied(false);
-			}, 1600);
-		} catch {
-			// Clipboard access can be denied by the browser; leave the action quiet.
-		}
-	};
 
 	if (message.role === "user") {
 		const restoredQuestion = readRestoredQuestionPrompt(message.content);
@@ -412,7 +402,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			&& !message.images?.length
 			&& (!message.channel || message.channel === "web"),
 		);
-		return (
+		const userBubble = (
 			<motion.div
 				className="flex justify-end"
 				initial={animateEntry ? { opacity: 0 } : false}
@@ -468,7 +458,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							className="inno-message-action"
 							title={copied ? t("common.copied") : t("common.copy")}
 							aria-label={copied ? t("common.copied") : t("common.copy")}
-							onClick={() => { void copyMessage(); }}
+							onClick={() => { void copyText(message.content); }}
 						>
 							{copied ? <Check size={14} /> : <Copy size={14} />}
 						</IconButton>
@@ -486,6 +476,13 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 					</div>
 				</div>
 			</motion.div>
+		);
+		if (!message.modelSwitch) return userBubble;
+		return (
+			<div className="flex flex-col gap-3">
+				<ModelSwitchDivider notice={message.modelSwitch} models={availableModels} animateEntry={animateEntry} />
+				{userBubble}
+			</div>
 		);
 	}
 
@@ -530,7 +527,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 					className="inno-message-action"
 					title={copied ? t("common.copied") : t("common.copy")}
 					aria-label={copied ? t("common.copied") : t("common.copy")}
-					onClick={() => { void copyMessage(); }}
+					onClick={() => { void copyText(message.content); }}
 				>
 					{copied ? <Check size={14} /> : <Copy size={14} />}
 				</IconButton>
@@ -551,7 +548,20 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	if (!isStreaming && !message.error && !hasCancelledQuestions && (message.notificationKind === "btw" || message.content.startsWith("📌 旁注问答"))) {
 		return <BtwBroughtBackRecord content={message.content} time={messageTime} animateEntry={animateEntry} />;
 	}
-	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+	// Render completed compaction receipts as a centered divider pill even when
+	// legacy traces.json still attaches a trace sidecar to the message (matching btw).
+	if (!isStreaming && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+		let compactionText = message.content;
+		if (!compactionText.includes(" · ")) {
+			const startedMs = parseTraceTime(message.traceStartedAt);
+			const finishedMs = parseTraceTime(message.traceFinishedAt);
+			if (startedMs !== undefined && finishedMs !== undefined && finishedMs >= startedMs) {
+				const durationLabel = formatDuration(finishedMs - startedMs, t);
+				if (durationLabel) {
+					compactionText = `${compactionText.replace(/。$/, "")} · ${durationLabel}`;
+				}
+			}
+		}
 		return (
 			<motion.div
 				className="flex justify-center"
@@ -562,42 +572,16 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				<div className="inno-compaction-divider" role="status">
 					<span className="inno-compaction-pill">
 						<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-success)]" aria-hidden="true" />
-						<span>{message.content}</span>
+						<span>{compactionText}</span>
 					</span>
 				</div>
 			</motion.div>
 		);
 	}
-	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "scheduler") {
-		return (
-			<motion.div
-				className="flex justify-start"
-				initial={animateEntry ? { opacity: 0, y: 6 } : false}
-				animate={{ opacity: 1, y: 0 }}
-				transition={{ duration: 0.22, ease: "easeOut" }}
-			>
-				<div className="inno-reminder-card" role="status">
-					<div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]">
-						<BellRing size={15} aria-hidden="true" />
-					</div>
-					<div className="min-w-0 flex-1">
-						<div className="flex items-center justify-between gap-2">
-							<span className="text-sm font-medium text-[var(--inno-text)]">
-								{t("notice.scheduledReminderTitle", "站内定时提醒")}
-							</span>
-							{messageTime ? (
-								<time className="text-xs text-[var(--inno-text-subtle)]" dateTime={new Date(message.timestamp).toISOString()}>
-									{messageTime}
-								</time>
-							) : null}
-						</div>
-						<div className="mt-1 whitespace-pre-wrap text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text-muted)]">
-							{message.content}
-						</div>
-					</div>
-				</div>
-			</motion.div>
-		);
+	// In-app scheduled reminders now render exclusively in the global NoticeHost
+	// banner rather than inside chat transcripts; hide legacy persisted cards.
+	if (message.notificationKind === "scheduler") {
+		return null;
 	}
 	return (
 		<motion.div

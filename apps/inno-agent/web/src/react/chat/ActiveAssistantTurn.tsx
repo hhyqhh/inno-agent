@@ -26,6 +26,7 @@ export interface ActiveAssistantTurnProps {
 	showRetry?: boolean;
 	showActions?: boolean;
 	resumedQuestionTurn?: boolean;
+	hidePreloadedSkills?: boolean;
 	interruptedAt?: string | number;
 	prependedTraceSteps?: ChatTraceStep[];
 	cancelledQuestions?: CancelledQuestion[];
@@ -65,6 +66,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	showRetry = false,
 	showActions = false,
 	resumedQuestionTurn,
+	hidePreloadedSkills = false,
 	interruptedAt,
 	prependedTraceSteps,
 	cancelledQuestions,
@@ -195,6 +197,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				showActions={!isLive && showActions}
 				restoredQuestionContext={!isLive && Boolean(cancelledQuestions?.length)}
 				resumedQuestionTurn={resumedQuestionTurn}
+				hidePreloadedSkills={hidePreloadedSkills}
 				interruptedAt={useLiveSource ? liveInterruptedAt : interruptedAt}
 				prependedTraceSteps={useLiveSource ? livePrependedTraceSteps : prependedTraceSteps}
 				cancelledQuestions={!isLive ? cancelledQuestions : undefined}

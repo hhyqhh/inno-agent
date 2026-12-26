@@ -103,4 +103,52 @@ describe("parseSessionSummaryCachedAsync", () => {
 			entryId: "m2",
 		});
 	});
+
+	it("records modelSwitch only when model or thinking level actually changed on a subsequent user turn", () => {
+		const raw = [
+			JSON.stringify({ type: "session", version: 3, id: "s1", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "model_change", id: "mc1", parentId: null, provider: "p1", modelId: "model-a", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "thinking_level_change", id: "tc1", parentId: "mc1", thinkingLevel: "medium", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "message", id: "u1", parentId: "tc1", timestamp: "2026-10-01T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "第一轮" }] } }),
+			JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: "2026-10-01T00:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "答1" }] } }),
+			// Switch away and switch back before sending -> no net change
+			JSON.stringify({ type: "model_change", id: "mc2", parentId: "a1", provider: "p2", modelId: "model-b", timestamp: "2026-10-01T00:00:03.000Z" }),
+			JSON.stringify({ type: "model_change", id: "mc3", parentId: "mc2", provider: "p1", modelId: "model-a", timestamp: "2026-10-01T00:00:04.000Z" }),
+			JSON.stringify({ type: "message", id: "u2", parentId: "mc3", timestamp: "2026-10-01T00:00:05.000Z", message: { role: "user", content: [{ type: "text", text: "第二轮" }] } }),
+			JSON.stringify({ type: "message", id: "a2", parentId: "u2", timestamp: "2026-10-01T00:00:06.000Z", message: { role: "assistant", content: [{ type: "text", text: "答2" }] } }),
+			// Change both model and thinking level before third user message
+			JSON.stringify({ type: "model_change", id: "mc4", parentId: "a2", provider: "p2", modelId: "model-b", timestamp: "2026-10-01T00:00:07.000Z" }),
+			JSON.stringify({ type: "thinking_level_change", id: "tc2", parentId: "mc4", thinkingLevel: "high", timestamp: "2026-10-01T00:00:08.000Z" }),
+			JSON.stringify({ type: "message", id: "u3", parentId: "tc2", timestamp: "2026-10-01T00:00:09.000Z", message: { role: "user", content: [{ type: "text", text: "第三轮" }] } }),
+			JSON.stringify({ type: "message", id: "a3", parentId: "u3", timestamp: "2026-10-01T00:00:10.000Z", message: { role: "assistant", content: [{ type: "text", text: "答3" }] } }),
+			// Change only thinking level before fourth user message
+			JSON.stringify({ type: "thinking_level_change", id: "tc3", parentId: "a3", thinkingLevel: "low", timestamp: "2026-10-01T00:00:11.000Z" }),
+			JSON.stringify({ type: "message", id: "u4", parentId: "tc3", timestamp: "2026-10-01T00:00:12.000Z", message: { role: "user", content: [{ type: "text", text: "第四轮" }] } }),
+			// Trailing unsent model change must not produce any extra message
+			JSON.stringify({ type: "model_change", id: "mc5", parentId: "u4", provider: "p3", modelId: "model-c", timestamp: "2026-10-01T00:00:13.000Z" }),
+		].join("\n");
+
+		const parsed = parseSessionContent(sessionPath, raw, "2026-10-01T00:00:13.000Z", (messages) => messages)!;
+		const users = parsed.messages.filter((m) => m.role === "user");
+		expect(users).toHaveLength(4);
+		expect(users[0].modelSwitch).toBeUndefined();
+		expect(users[0].modelConfig).toEqual({ provider: "p1", modelId: "model-a", thinkingLevel: "medium" });
+		expect(users[1].modelSwitch).toBeUndefined();
+		expect(users[2].modelSwitch).toEqual({
+			fromProvider: "p1",
+			fromModelId: "model-a",
+			fromThinkingLevel: "medium",
+			toProvider: "p2",
+			toModelId: "model-b",
+			toThinkingLevel: "high",
+		});
+		expect(users[3].modelSwitch).toEqual({
+			fromProvider: "p2",
+			fromModelId: "model-b",
+			fromThinkingLevel: "high",
+			toProvider: "p2",
+			toModelId: "model-b",
+			toThinkingLevel: "low",
+		});
+	});
 });

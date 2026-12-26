@@ -105,7 +105,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 											{downloadEnabled ? <ToolbarMenuItem label={exporting ? t("markdown.exportingExcel", "正在导出 Excel") : t("markdown.exportExcel", "导出 Excel")} disabled={exporting} onClick={() => void handleExport()}>
 												<FileSpreadsheet size={14} />
 											</ToolbarMenuItem> : null}
-											{fullscreenEnabled ? <ToolbarMenuItem label={t("markdown.tableFullscreen", "全屏查看表格")} onClick={() => setFullscreen(true)}><Maximize2 size={14} /></ToolbarMenuItem> : null}
+											{fullscreenEnabled ? <ToolbarMenuItem label={t("markdown.tableFullscreen", "放大查看表格")} onClick={() => setFullscreen(true)}><Maximize2 size={14} /></ToolbarMenuItem> : null}
 										</ToolbarMenu>
 								) : null}
 							</MarkdownToolbarGroup>
@@ -118,7 +118,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 			<MarkdownFullscreenDialog
 			open={fullscreen}
 			title={t("markdown.tableLabel", "表格")}
-			ariaLabel={t("markdown.tableFullscreenTitle", "表格全屏查看")}
+			ariaLabel={t("markdown.tableFullscreenTitle", "表格放大查看")}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
 				onClose={() => setFullscreen(false)}
 				actions={toolbarEnabled && (copyEnabled || downloadEnabled) ? (

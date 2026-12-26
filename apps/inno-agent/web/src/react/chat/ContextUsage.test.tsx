@@ -198,6 +198,10 @@ describe("ContextUsage", () => {
 		expect(screen.getByRole("tooltip").querySelector(".inno-context-tooltip-perf")).toBeTruthy();
 		fireEvent.click(trigger);
 		const panel = screen.getByRole("dialog");
+		expect(screen.getAllByRole("heading", { level: 3 }).map((el) => el.textContent)).toEqual([
+			"contextUsage.title",
+			"contextUsage.metrics.sectionTitle",
+		]);
 		expect(panel.textContent).toContain("88.4%");
 		expect(panel.textContent).toContain("62.4");
 		expect(panel.textContent).toContain("tok/s");
@@ -230,5 +234,22 @@ describe("ContextUsage", () => {
 		await waitFor(() => {
 			expect(screen.getByRole("tooltip").textContent).toBe("contextUsage.metrics.noCacheReported");
 		});
+	});
+	it("renders post-compaction estimates with tooltip hint and opens the full popover", async () => {
+		fetchUsage.mockResolvedValue({
+			...data,
+			source: "estimated",
+			postCompaction: true,
+			tokens: 18500,
+			percent: 7.1,
+		});
+		renderUsage();
+		const trigger = await screen.findByRole("button", { name: /7.1%/ });
+		fireEvent.mouseEnter(trigger);
+		expect(screen.getByRole("tooltip").textContent).toContain("contextUsage.postCompactionTooltipHint");
+		fireEvent.click(trigger);
+		const panel = screen.getByRole("dialog");
+		expect(panel.textContent).toContain("7.1%");
+		expect(panel.textContent).toContain("contextUsage.postCompactionNote");
 	});
 });

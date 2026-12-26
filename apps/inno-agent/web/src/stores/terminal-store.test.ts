@@ -261,4 +261,28 @@ describe("terminalStore multi-tab & per-tab docking", () => {
 		expect(terminalStore.getBuffer(tab1)).toBe("");
 		expect(terminalStore.getBuffer(tab2)).toBe("hello from tab 2\r\n");
 	});
+
+	it("compacts surviving terminal tab numbers sequentially after closing earlier tabs", async () => {
+		const tab1 = terminalStore.createTab("docked")!;
+		const tab2 = terminalStore.createTab("docked")!;
+		const tab3 = terminalStore.createTab("drawer")!;
+		expect(terminalStore.tabs.map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([
+			{ id: tab1, number: 1 },
+			{ id: tab2, number: 2 },
+			{ id: tab3, number: 3 },
+		]);
+
+		await terminalStore.closeTab(tab1);
+		expect(terminalStore.tabs.map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([
+			{ id: tab2, number: 1 },
+			{ id: tab3, number: 2 },
+		]);
+
+		const tab4 = terminalStore.createTab("docked")!;
+		expect(terminalStore.tabs.map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([
+			{ id: tab2, number: 1 },
+			{ id: tab3, number: 2 },
+			{ id: tab4, number: 3 },
+		]);
+	});
 });

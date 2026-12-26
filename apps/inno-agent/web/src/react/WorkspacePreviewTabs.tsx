@@ -9,7 +9,8 @@ import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
 import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
-import { TERMINAL_STATUS_DOT } from "./terminal/TerminalDrawer.js";
+import { formatTerminalTabTitle, TERMINAL_STATUS_DOT } from "./terminal/TerminalDrawer.js";
+import { formatBtwTabTitle } from "./btw/btw-helpers.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { getConversationTitle } from "./chat/conversation-title.js";
@@ -46,11 +47,13 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			sessionId: btwSessionId,
 			docked: btwStore.docked,
 			tabs: dockedTabs,
+			allTabs: btwStore.tabsFor(btwSessionId),
 			activeTabId: activeDockedId,
 		};
 	});
 	const terminalState = useStoreSnapshot(terminalStore, () => ({
 		tabs: terminalStore.dockedTabs,
+		totalTabCount: terminalStore.tabs.length,
 		activeTabId: terminalStore.activeDockedTab?.id ?? null,
 	}));
 	const messages = useStoreSnapshot(chatStore, () => chatStore.messages);
@@ -71,12 +74,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 				: state.stream
 					? STREAMING_PREVIEW_TAB
 					: state.active ?? "";
-	const btwTabTitle = (tab: (typeof dockedBtwTabs)[number]) => {
-		const firstQ = tab.exchanges[0]?.question?.trim();
-		if (firstQ) return firstQ.length > 14 ? `${firstQ.slice(0, 14)}…` : firstQ;
-		return t("btw.tabLabel", { number: tab.number });
-	};
-	const terminalTabTitle = (tab: (typeof dockedTerminalTabs)[number]) => t("terminal.tabLabel", { number: tab.number });
+	const btwTabTitle = (tab: (typeof dockedBtwTabs)[number]) => formatBtwTabTitle(tab, btwState.allTabs, t, 14);
+	const terminalTabTitle = (tab: (typeof dockedTerminalTabs)[number]) => formatTerminalTabTitle(tab, terminalState.totalTabCount, t);
 	useEffect(() => {
 		if (state.surface === "conversation" && (mode !== "full" || !hasConversation)) {
 			workspaceStore.setActiveSurface("preview");
@@ -399,7 +398,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			return [{
 				value: key,
 				ariaLabel: labelText,
-				title: `${t("btw.title")} · ${labelText}`,
+				// Avoid repeating "随便问问 · 随便问问" on unasked tabs; keep the prefix once titled by a question.
+				title: btwTab.exchanges[0]?.question?.trim() ? `${t("btw.title")} · ${labelText}` : labelText,
 				label: <><MessageCircleQuestion size={14} strokeWidth={1.8} className="shrink-0 text-[var(--inno-accent)]" /><span className="truncate">{labelText}</span></>,
 				close: { label: t("files.closePreview", { name: labelText }), onClose: () => closeBtwTab(btwTab.id) },
 				onContextMenu: (event: MouseEvent) => openMenu(event, key),
@@ -440,7 +440,13 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		return name.toLowerCase().includes(normalizedQuery) || tab.path.toLowerCase().includes(normalizedQuery);
 	});
 	const filteredStreamVisible = Boolean(state.stream) && (!normalizedQuery || state.stream!.title.toLowerCase().includes(normalizedQuery));
-	const totalOpenTabs = orderedTabKeys.length + (state.stream ? 1 : 0);
+	const filteredConversationVisible = conversationTab && (
+		!normalizedQuery
+		|| title.toLowerCase().includes(normalizedQuery)
+		|| t("workspaceTabs.conversation", "会话").toLowerCase().includes(normalizedQuery)
+		|| t("nav.chat").toLowerCase().includes(normalizedQuery)
+	);
+	const totalOpenTabs = orderedTabKeys.length + (state.stream ? 1 : 0) + (conversationTab ? 1 : 0);
 
 	return (
 		<div className="inno-workspace-tabs" ref={root}>
@@ -481,7 +487,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => { workspaceStore.clearStreamingPreview(); reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile); } }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),
 				]}
 			/>
-			<IconButton size="xs" className="shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => workspaceStore.newStartPage()}><Plus size={15} strokeWidth={1.8} /></IconButton>
+			<IconButton size="xs" className="inno-workspace-tabs-add shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => workspaceStore.newStartPage()}><Plus size={15} strokeWidth={1.8} /></IconButton>
 			{typeof document !== "undefined" ? createPortal(
 				<AnimatePresence>
 					{verticalOpen ? (
@@ -509,6 +515,21 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 								<span className="inno-workspace-vertical-count">{totalOpenTabs}</span>
 							</div>
 							<div className="inno-workspace-vertical-list">
+								{filteredConversationVisible ? (
+									<div className="inno-workspace-vertical-group">
+										<div className="inno-workspace-vertical-group-label">{t("workspaceTabs.conversation", "会话")}</div>
+										<div
+											role="button"
+											tabIndex={0}
+											className={`inno-workspace-vertical-item ${value === WORKSPACE_CONVERSATION_TAB ? "is-active" : ""}`}
+											onClick={() => { selectTabValue(WORKSPACE_CONVERSATION_TAB); setVerticalOpen(false); }}
+											onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(WORKSPACE_CONVERSATION_TAB); setVerticalOpen(false); } }}
+										>
+											<MessageSquare size={14} strokeWidth={1.75} className="shrink-0 text-[var(--inno-text-subtle)]" />
+											<span className="min-w-0 flex-1 truncate">{title}</span>
+										</div>
+									</div>
+								) : null}
 								{filteredFileTabs.length > 0 || filteredStreamVisible ? (
 									<div className="inno-workspace-vertical-group">
 										<div className="inno-workspace-vertical-group-label">{t("workspaceTabs.filesAndPages", "文件与页面")}</div>
@@ -626,7 +647,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 										})}
 									</div>
 								) : null}
-								{filteredBtwTabs.length === 0 && filteredTerminalTabs.length === 0 && filteredFileTabs.length === 0 && !filteredStreamVisible ? (
+								{!filteredConversationVisible && filteredBtwTabs.length === 0 && filteredTerminalTabs.length === 0 && filteredFileTabs.length === 0 && !filteredStreamVisible ? (
 									<div className="py-6 text-center text-xs text-[var(--inno-text-subtle)]">{t("workspaceTabs.noMatchingTabs", "没有匹配的标签页")}</div>
 								) : null}
 							</div>

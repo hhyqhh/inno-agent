@@ -1,5 +1,5 @@
 import { apiFetch, streamSSE } from "./client.js";
-import type { CreateJobInput, JobRunRecord, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import type { CreateJobInput, InAppReminder, JobRunRecord, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export async function listJobs(): Promise<ScheduledJob[]> {
 	return apiFetch<ScheduledJob[]>("/api/jobs");
@@ -25,6 +25,24 @@ export async function updateJob(id: string, patch: UpdateJobInput): Promise<Sche
 
 export async function deleteJob(id: string): Promise<void> {
 	await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Run a non-conversational job (such as a reminder) directly without opening a chat session. */
+export async function runJob(id: string): Promise<JobRunResult> {
+	return apiFetch<JobRunResult>(`/api/jobs/${encodeURIComponent(id)}/run`, {
+		method: "POST",
+		body: JSON.stringify({}),
+	});
+}
+
+export async function listInAppReminders(): Promise<InAppReminder[]> {
+	return apiFetch<InAppReminder[]>("/api/jobs/in-app-reminders");
+}
+
+export async function dismissInAppReminder(id: string): Promise<void> {
+	await apiFetch(`/api/jobs/in-app-reminders/${encodeURIComponent(id)}/dismiss`, {
+		method: "POST",
+	});
 }
 
 export function streamJobRun(id: string, sessionId: string, signal?: AbortSignal, occurrenceId?: string): AsyncGenerator<JobRunStreamEvent> {

@@ -1,5 +1,3 @@
-import { isLiveLayoutResizing } from "../hooks.js";
-
 /** Keep the visible text anchored when the chat lane rewraps. No React state or
  * synthetic scroll input is needed; the browser's layout supplies the geometry. */
 export function observeConversationLayout(
@@ -8,12 +6,11 @@ export function observeConversationLayout(
 	shouldFollow: () => boolean,
 	followBottom: () => void,
 ): () => void {
-	let frame: number | null = null;
 	let width = scroll.clientWidth;
 	let height = scroll.clientHeight;
 	let anchor: { node: Node; rect: () => DOMRect | undefined; top: number } | null = null;
 	// Tracks the last scrollTop written by compensateAnchor so its async scroll
-	// event does not re-capture an anchor mid-expand while frame === null.
+	// event does not re-capture an anchor mid-expand or mid-resize.
 	let programmaticScrollTop: number | null = null;
 
 	const captureAnchor = () => {
@@ -84,57 +81,34 @@ export function observeConversationLayout(
 		}
 		// A resize can emit scroll before ResizeObserver; keep the pre-resize
 		// anchor until the new geometry has been reconciled.
-		if (frame === null && width === scroll.clientWidth && height === scroll.clientHeight) captureAnchor();
+		if (width === scroll.clientWidth && height === scroll.clientHeight) captureAnchor();
 	};
 	const observer = new ResizeObserver(() => {
-		// When only content height changed (e.g. trace expand/collapse), update
-		// scrollTop synchronously before paint so neither pinned prose nor an
-		// unpinned reading anchor lags 1 frame behind layout.
-		if (scroll.clientWidth === width && scroll.clientHeight === height) {
-			if (shouldFollow()) {
-				if (frame !== null) {
-					cancelAnimationFrame(frame);
-					frame = null;
-				}
-				followBottom();
-				anchor = null;
-				programmaticScrollTop = null;
-				return;
-			}
-			// After ceiling clamping exits bottom-pinning (or while unpinned),
-			// let an active disclosure expand downward instead of compensating
-			// against a 100px-below-top prose anchor that pushes the clicked
-			// header off the top edge of the viewport.
-			if (scroll.dataset.disclosureAnimating === "true") {
-				if (frame !== null) {
-					cancelAnimationFrame(frame);
-					frame = null;
-				}
-				anchor = null;
-				programmaticScrollTop = null;
-				return;
-			}
-			if (!isLiveLayoutResizing()) {
-				if (frame !== null) {
-					cancelAnimationFrame(frame);
-					frame = null;
-				}
-				compensateAnchor();
-				return;
-			}
+		const viewportChanged = scroll.clientWidth !== width || scroll.clientHeight !== height;
+		width = scroll.clientWidth;
+		height = scroll.clientHeight;
+
+		// ResizeObserver runs after layout and before paint. Always reconcile
+		// scrollTop synchronously here (including during width transitions and
+		// live sidebar/workspace drags): deferring to rAF paints one stale frame
+		// with overflow-anchor: none, causing visible vertical jitter/flashes on
+		// every rewrap frame. Writing scrollTop does not trigger re-layout.
+		if (shouldFollow()) {
+			followBottom();
+			anchor = null;
+			programmaticScrollTop = null;
+			return;
 		}
-		if (frame !== null) return;
-		frame = requestAnimationFrame(() => {
-			frame = null;
-			if (shouldFollow()) {
-				followBottom();
-				anchor = null;
-			} else {
-				compensateAnchor();
-			}
-			width = scroll.clientWidth;
-			height = scroll.clientHeight;
-		});
+		// After ceiling clamping exits bottom-pinning (or while unpinned),
+		// let an active disclosure expand downward instead of compensating
+		// against a 100px-below-top prose anchor that pushes the clicked
+		// header off the top edge of the viewport.
+		if (!viewportChanged && scroll.dataset.disclosureAnimating === "true") {
+			anchor = null;
+			programmaticScrollTop = null;
+			return;
+		}
+		compensateAnchor();
 	});
 	if (!shouldFollow()) captureAnchor();
 	observer.observe(scroll);
@@ -143,6 +117,5 @@ export function observeConversationLayout(
 	return () => {
 		observer.disconnect();
 		scroll.removeEventListener("scroll", onScroll);
-		if (frame !== null) cancelAnimationFrame(frame);
 	};
 }

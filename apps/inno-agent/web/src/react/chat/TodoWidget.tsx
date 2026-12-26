@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, ChevronUp, Circle, Link2, Loader2 } from "lucide-react";
 import type { ChatMessage, ChatToolRecord } from "../../types/chat.js";
-import { useUITransition } from "../ui/index.js";
+import { ProgressRing, useUITransition } from "../ui/index.js";
 
 /* ---------- todo state extraction (from rpiv-todo tool result details) ---------- */
 
@@ -74,33 +74,6 @@ export function extractTodoTasks(chat: {
 		if (tasks) latest = tasks;
 	}
 	return latest;
-}
-
-/* ---------- progress ring ---------- */
-
-function ProgressRing({ ratio, active }: { ratio: number; active: boolean }) {
-	const size = 14;
-	const stroke = 2;
-	const r = (size - stroke) / 2;
-	const circumference = 2 * Math.PI * r;
-	return (
-		<svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
-			<circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--inno-border)" strokeWidth={stroke} />
-			<circle
-				cx={size / 2}
-				cy={size / 2}
-				r={r}
-				fill="none"
-				stroke={active ? "var(--inno-accent)" : "var(--inno-text-subtle)"}
-				strokeWidth={stroke}
-				strokeLinecap="round"
-				strokeDasharray={circumference}
-				strokeDashoffset={circumference * (1 - ratio)}
-				transform={`rotate(-90 ${size / 2} ${size / 2})`}
-				className="transition-all duration-300"
-			/>
-		</svg>
-	);
 }
 
 /* ---------- widget ---------- */

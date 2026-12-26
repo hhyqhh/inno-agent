@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceStore, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
-import { btwStore } from "../stores/btw-store.js";
+import { btwStore, GLOBAL_BTW_SESSION_ID } from "../stores/btw-store.js";
+import { formatBtwTabTitle } from "./btw/btw-helpers.js";
+import { formatTerminalTabTitle } from "./terminal/TerminalDrawer.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { chatStore } from "../stores/chat-store.js";
@@ -34,8 +36,10 @@ describe("Workspace preview tab activation", () => {
 		workspaceStore.previewTabs = [];
 		workspaceStore.activePreviewPath = null;
 		await terminalStore.disconnect();
-		for (const tab of [...btwStore.tabsFor("global")]) btwStore.closeTab("global", tab.id);
-		btwStore.setDocked(false, "global");
+		for (const sessionKey of ["global", GLOBAL_BTW_SESSION_ID]) {
+			for (const tab of [...btwStore.tabsFor(sessionKey)]) btwStore.closeTab(sessionKey, tab.id);
+			btwStore.setDocked(false, sessionKey);
+		}
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -117,7 +121,7 @@ describe("Workspace preview tab activation", () => {
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
 		const labels = screen.getAllByRole("tab").map((tab) => tab.textContent);
-		expect(labels).toEqual(["workspaceStart.tab", "terminal.tabLabel", "workspaceStart.tab"]);
+		expect(labels).toEqual(["workspaceStart.tab", "terminal.title", "workspaceStart.tab"]);
 		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(workspaceStore.activeSurface).toBe("preview");
 	});
@@ -202,6 +206,44 @@ describe("Workspace preview tab activation", () => {
 		// Suppress only restoration; normal subsequent hovering must still work.
 		fireEvent.pointerMove(toggle, { pointerType: "mouse", clientX: 10, clientY: 10 });
 		expect(await screen.findByRole("tooltip")).toBeTruthy();
+	});
+
+	it("includes the active conversation in the vertical tabs popover only in full mode", async () => {
+		sessionsStore.currentSessionId = "s-conv";
+		sessionsStore.pendingNewSession = false;
+		sessionsStore.sessions = [{ id: "s-conv", name: "验证 Python 的 print 误区", hasTopic: true }] as typeof sessionsStore.sessions;
+		appStore.workspaceMode = "full";
+		workspaceStore.activeSurface = "preview";
+
+		try {
+			const { rerender } = render(<WorkspacePreviewTabs />);
+			fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+
+			const dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+			expect(dialog.querySelector(".inno-workspace-vertical-count")?.textContent).toBe("3");
+			const conversationItem = Array.from(dialog.querySelectorAll<HTMLElement>(".inno-workspace-vertical-item"))
+				.find((item) => item.textContent?.includes("验证 Python 的 print 误区"));
+			expect(conversationItem).toBeTruthy();
+
+			const filterInput = screen.getByLabelText("workspaceTabs.filterLabel");
+			fireEvent.change(filterInput, { target: { value: "print" } });
+			expect(dialog.querySelectorAll(".inno-workspace-vertical-item")).toHaveLength(1);
+			fireEvent.change(filterInput, { target: { value: "" } });
+
+			fireEvent.click(conversationItem!);
+			expect(workspaceStore.activeSurface).toBe("conversation");
+			await waitFor(() => expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull());
+
+			appStore.workspaceMode = "half";
+			rerender(<WorkspacePreviewTabs />);
+			fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+			const halfDialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+			expect(halfDialog.querySelector(".inno-workspace-vertical-count")?.textContent).toBe("2");
+			expect(halfDialog.textContent).not.toContain("验证 Python 的 print 误区");
+		} finally {
+			sessionsStore.currentSessionId = null;
+			sessionsStore.sessions = [];
+		}
 	});
 });
 
@@ -323,5 +365,63 @@ describe("Workspace preview tab context menu", () => {
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
 		expect(confirmSpy).toHaveBeenCalledTimes(2);
 		expect(workspaceStore.previewTabs).toEqual([]);
+	});
+
+	it("omits numeric suffixes for a single btw or terminal tab and compacts numbers when tabs close", async () => {
+		const translate = (key: string, options?: Record<string, unknown>) => {
+			if (key === "btw.title") return "随便问问";
+			if (key === "btw.tabLabel") return `随便问问 ${options?.number}`;
+			if (key === "terminal.title") return "终端";
+			if (key === "terminal.tabLabel") return `终端 ${options?.number}`;
+			return key;
+		};
+		const tabA = { id: "b1", number: 1, draft: "", scrollTop: 0, exchanges: [] };
+		const tabB = { id: "b2", number: 2, draft: "", scrollTop: 0, exchanges: [] };
+		const asked = {
+			id: "b0",
+			number: 1,
+			draft: "",
+			scrollTop: 0,
+			exchanges: [{ id: "e1", question: "为什么会变大", answer: "答", status: "done" as const }],
+		};
+
+		expect(formatBtwTabTitle(tabA, [tabA], translate)).toBe("随便问问");
+		expect(formatBtwTabTitle(tabA, [tabA, tabB], translate)).toBe("随便问问 1");
+		expect(formatBtwTabTitle(tabB, [tabA, tabB], translate)).toBe("随便问问 2");
+		// One asked tab + one unasked tab -> the lone unasked tab omits the number.
+		expect(formatBtwTabTitle(tabB, [asked, tabB], translate)).toBe("随便问问");
+		expect(formatBtwTabTitle(asked, [asked, tabB], translate)).toBe("为什么会变大");
+
+		expect(formatTerminalTabTitle({ number: 1 }, 1, translate)).toBe("终端");
+		expect(formatTerminalTabTitle({ number: 1 }, 2, translate)).toBe("终端 1");
+		expect(formatTerminalTabTitle({ number: 2 }, 2, translate)).toBe("终端 2");
+
+		// Verify live WorkspacePreviewTabs transitions for single vs multi docked btw/terminal tabs.
+		workspaceStore.previewTabs = [];
+		workspaceStore.activePreviewPath = null;
+		const btw1 = btwStore.createTab(GLOBAL_BTW_SESSION_ID)!;
+		btwStore.setDocked(true, GLOBAL_BTW_SESSION_ID);
+		const term1 = terminalStore.createTab("docked")!;
+		const { rerender } = render(<WorkspacePreviewTabs />);
+		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["btw.title", "terminal.title"]);
+
+		act(() => {
+			btwStore.createTab(GLOBAL_BTW_SESSION_ID);
+			terminalStore.createTab("docked");
+		});
+		rerender(<WorkspacePreviewTabs />);
+		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+			"btw.tabLabel",
+			"terminal.tabLabel",
+			"btw.tabLabel",
+			"terminal.tabLabel",
+		]);
+
+		await act(async () => {
+			btwStore.closeTab(GLOBAL_BTW_SESSION_ID, btw1);
+			await terminalStore.closeTab(term1);
+		});
+		rerender(<WorkspacePreviewTabs />);
+		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["btw.title", "terminal.title"]);
 	});
 });

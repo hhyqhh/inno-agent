@@ -1,5 +1,7 @@
 import { EventEmitter } from "./event-emitter.js";
+import { settingsStore } from "./settings-store.js";
 import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
+import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import type {
 	BtwExchange,
 	BtwSessionState,
@@ -44,7 +46,11 @@ function defaultWindowGeometry(): BtwWindowGeometry {
 }
 
 function cloneExchange(exchange: BtwExchange): BtwExchange {
-	return { ...exchange };
+	return {
+		...exchange,
+		...(exchange.modelConfig ? { modelConfig: { ...exchange.modelConfig } } : {}),
+		...(exchange.modelSwitch ? { modelSwitch: { ...exchange.modelSwitch } } : {}),
+	};
 }
 
 function cloneTab(tab: BtwTabState): BtwTabState {
@@ -55,25 +61,35 @@ function cloneSession(session: BtwSessionState): BtwSessionState {
 	return { ...session, tabs: session.tabs.map(cloneTab) };
 }
 
+function compactTabNumbers(tabs: BtwTabState[]): BtwTabState[] {
+	// Keep surviving tabs sequentially numbered 1..N so closing earlier tabs
+	// does not leave inflated numbers like "随便问问 5" on a lone tab.
+	return tabs.map((tab, index) => {
+		const number = index + 1;
+		return tab.number === number ? tab : { ...tab, number };
+	});
+}
+
 function normalizeSession(raw: BtwSessionState | undefined): BtwSessionState {
 	if (!raw || !Array.isArray(raw.tabs)) return cloneSession(EMPTY_SESSION);
-	const tabs = raw.tabs
-		.filter((tab) => Boolean(tab) && typeof tab.id === "string" && tab.id.length > 0)
-		.map((tab) => ({
-			...cloneTab(tab),
-			number: Math.max(1, Math.floor(Number(tab.number) || 1)),
-			draft: typeof tab.draft === "string" ? tab.draft : "",
-			scrollTop: Math.max(0, Number.isFinite(tab.scrollTop) ? tab.scrollTop : 0),
+	const tabs = compactTabNumbers(
+		raw.tabs
+			.filter((tab) => Boolean(tab) && typeof tab.id === "string" && tab.id.length > 0)
+			.map((tab) => ({
+				...cloneTab(tab),
+				number: Math.max(1, Math.floor(Number(tab.number) || 1)),
+				draft: typeof tab.draft === "string" ? tab.draft : "",
+				scrollTop: Math.max(0, Number.isFinite(tab.scrollTop) ? tab.scrollTop : 0),
 				exchanges: tab.exchanges
 					.filter((exchange) => Boolean(exchange) && typeof exchange.id === "string")
 					.map((exchange) => exchange.status === "pending"
 						? { ...cloneExchange(exchange), status: "error" as const, error: INTERRUPTED_ERROR }
 						: cloneExchange(exchange)),
-		}));
-	const maxNumber = tabs.reduce((max, tab) => Math.max(max, tab.number), 0);
+			})),
+	);
 	const activeTabId = tabs.some((tab) => tab.id === raw.activeTabId) ? raw.activeTabId : (tabs[0]?.id ?? null);
 	return {
-		nextTabNumber: Math.max(1, Math.floor(Number(raw.nextTabNumber) || 1), maxNumber + 1),
+		nextTabNumber: tabs.length + 1,
 		activeTabId,
 		tabs,
 	};
@@ -301,17 +317,18 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 	createTab(sessionId: string, options?: { scope?: "session" | "global"; investigate?: boolean }): string | null {
 		if (!sessionId) return null;
 		const current = cloneSession(this.sessionFor(sessionId));
+		const existingTabs = compactTabNumbers(current.tabs);
 		const tab: BtwTabState = {
 			id: createId("btw-tab"),
-			number: current.nextTabNumber,
+			number: existingTabs.length + 1,
 			draft: "",
 			scrollTop: 0,
 			exchanges: [],
 			...(options?.scope ? { scope: options.scope } : {}),
 			...(typeof options?.investigate === "boolean" ? { investigate: options.investigate } : {}),
 		};
-		current.nextTabNumber += 1;
-		current.tabs.push(tab);
+		current.tabs = [...existingTabs, tab];
+		current.nextTabNumber = current.tabs.length + 1;
 		current.activeTabId = tab.id;
 		this.sessions.set(sessionId, current);
 		this.activeSessionId = sessionId;
@@ -467,12 +484,20 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		if (!sessionId || !tab || !trimmed || tab.exchanges.some((exchange) => exchange.status === "pending")) return;
 
 		const startedAt = new Date().toISOString();
+		const previousModelConfig = tab.exchanges.at(-1)?.modelConfig;
+		const currentModelConfig = resolveEffectiveModelConfig(settingsStore.settings, {
+			modelOverride: tab.modelOverride,
+			thinkingLevelOverride: tab.thinkingLevelOverride,
+		});
+		const modelSwitch = diffModelConfigs(previousModelConfig, currentModelConfig);
 		const exchange: BtwExchange = {
 			id: createId("btw-exchange"),
 			question: trimmed,
 			answer: "",
 			startedAt,
 			status: "pending",
+			...(currentModelConfig ? { modelConfig: currentModelConfig } : {}),
+			...(modelSwitch ? { modelSwitch } : {}),
 		};
 		this.updateTab(sessionId, tabId, (current) => ({
 			...current,
@@ -668,13 +693,13 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 		if (index < 0) return;
 		const tab = current.tabs[index];
 		for (const exchange of tab.exchanges) this.requestControllers.get(exchange.id)?.abort();
-		const tabs = current.tabs.filter((tabItem) => tabItem.id !== tabId);
+		const tabs = compactTabNumbers(current.tabs.filter((tabItem) => tabItem.id !== tabId));
 		const nextActive = tabs.length === 0
 			? null
 			: (current.activeTabId === tabId
 				? (tabs[index]?.id ?? tabs[index - 1]?.id ?? tabs[0].id)
 				: current.activeTabId);
-		this.sessions.set(sessionId, { ...current, tabs, activeTabId: nextActive });
+		this.sessions.set(sessionId, { ...current, nextTabNumber: tabs.length + 1, tabs, activeTabId: nextActive });
 		if (this.floatingTabId === tabId) {
 			this.floatingTabId = null;
 		}

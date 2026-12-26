@@ -21,14 +21,21 @@ export interface ManualCompactionRunnerDeps {
 	isSmartCompactActive?: (config: InnoConfig | null) => boolean;
 }
 
-export function formatCompactionNotification(result: CompactionResult | undefined): string {
-	if (!result) return "上下文压缩完成。";
-	const before = result.tokensBefore;
-	const after = result.estimatedTokensAfter;
+function formatCompactionDuration(durationMs: number | undefined): string {
+	if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) return "";
+	const seconds = Math.max(1, Math.round(durationMs / 1000));
+	return `${seconds} 秒`;
+}
+
+export function formatCompactionNotification(result: CompactionResult | undefined, durationMs?: number): string {
+	const duration = formatCompactionDuration(durationMs);
+	const before = result?.tokensBefore;
+	const after = result?.estimatedTokensAfter;
 	if (typeof before === "number" && typeof after === "number") {
-		return `上下文压缩完成：约 ${before.toLocaleString("en-US")} → ${after.toLocaleString("en-US")} tokens。`;
+		const summary = `上下文压缩完成：约 ${before.toLocaleString("en-US")} → ${after.toLocaleString("en-US")} tokens`;
+		return duration ? `${summary} · ${duration}` : `${summary}。`;
 	}
-	return "上下文压缩完成。";
+	return duration ? `上下文压缩完成 · ${duration}` : "上下文压缩完成。";
 }
 
 /** Execute one manual compaction and wait until Pi has committed or rejected it. */
@@ -100,11 +107,12 @@ export function runManualCompactionWithDeps(
 				const session = deps.getSession();
 				try {
 					const useSmartCompact = isSmartActive(deps.getConfig());
+					const startedAt = Date.now();
 					const compactionResult = await compactSessionManually(session, useSmartCompact, (event) => {
 						deps.notifyPromptEvent(event);
 						onEvent(event);
 					});
-					fullText = formatCompactionNotification(compactionResult);
+					fullText = formatCompactionNotification(compactionResult, Date.now() - startedAt);
 					// Once Pi commits compaction, cancellation cannot roll it back.
 					deps.appendAssistantNotification(fullText, "compaction");
 					outcome = { type: "completed", fullText };

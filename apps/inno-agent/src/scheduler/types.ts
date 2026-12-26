@@ -10,6 +10,17 @@ export type TaskType =
 	| "push_reminder"
 	| "custom_prompt";
 
+export type InAppReminderTaskType = "check_in_reminder" | "push_reminder";
+
+export interface InAppReminder {
+	id: string;
+	jobId: string;
+	jobName: string;
+	taskType: InAppReminderTaskType;
+	body: string;
+	createdAt: string;
+}
+
 export type JobRunStatus = "running" | "success" | "error" | "skipped";
 
 export interface ScheduledJob {

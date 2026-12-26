@@ -250,7 +250,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 		downloadTable: t("markdown.downloadTable", "下载表格"),
 		openExternalLink: t("markdown.openExternalLink", "打开外部链接"),
 		openLink: t("markdown.openLink", "打开链接"),
-		viewFullscreen: t("markdown.fullscreen", "全屏查看"),
+		viewFullscreen: t("markdown.fullscreen", "放大查看"),
 		exitFullscreen: t("markdown.exitFullscreen", "退出全屏"),
 		zoomIn: t("markdown.zoomIn", "放大"),
 		zoomOut: t("markdown.zoomOut", "缩小"),

@@ -1,3 +1,18 @@
+export interface TurnModelConfig {
+	provider?: string;
+	modelId?: string;
+	thinkingLevel?: string;
+}
+
+export interface ModelSwitchNotice {
+	fromProvider?: string;
+	fromModelId?: string;
+	fromThinkingLevel?: string;
+	toProvider?: string;
+	toModelId?: string;
+	toThinkingLevel?: string;
+}
+
 export interface ChatMessage {
 	role: "user" | "assistant";
 	content: string;
@@ -23,6 +38,8 @@ export interface ChatMessage {
 	cancelledQuestions?: CancelledQuestion[];
 	channel?: string;
 	notificationKind?: "scheduler" | "compaction" | "btw";
+	modelConfig?: TurnModelConfig;
+	modelSwitch?: ModelSwitchNotice;
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured attachments sent with this user turn (keyword-bubble
 	 * bindings + loosely attached files). Renders as inline ref-chips. */

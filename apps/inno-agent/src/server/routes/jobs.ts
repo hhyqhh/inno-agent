@@ -147,6 +147,11 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 	app.get("/api/jobs", async (c) => honoJson(c, 200, await ctx.jobStore.listAsync()));
 	app.get("/api/jobs/status", async (c) => honoJson(c, 200, await ctx.jobStore.getStatusAsync()));
 	app.get("/api/jobs/runs", async (c) => honoJson(c, 200, await ctx.jobStore.listRunsAsync()));
+	app.get("/api/jobs/in-app-reminders", async (c) => honoJson(c, 200, await ctx.jobStore.inAppReminders.listAsync()));
+	app.post("/api/jobs/in-app-reminders/:id/dismiss", async (c) => {
+		const dismissed = await ctx.jobStore.inAppReminders.dismissAsync(c.req.param("id"));
+		return honoJson(c, 200, { dismissed });
+	});
 
 	app.post("/api/jobs", async (c) => {
 		const { jobStore, channelRegistry } = ctx;

@@ -221,6 +221,7 @@ export function MarkdownFullscreenDialog({
 	closeLabel,
 	onClose,
 	actions,
+	size = "wide",
 	children,
 }: {
 	open: boolean;
@@ -229,33 +230,47 @@ export function MarkdownFullscreenDialog({
 	closeLabel: string;
 	onClose: () => void;
 	actions?: ReactNode;
+	size?: "wide" | "content";
 	children: ReactNode;
 }) {
 	useFullscreenDialog(open, onClose);
+	// Require pointerdown on the backdrop itself so dragging text selection
+	// from inside the modal out onto the backdrop does not dismiss it.
+	const backdropPointerDownRef = useRef(false);
 	if (!open || typeof document === "undefined") return null;
 	const hasMacWindowControls = Boolean(
 		window.innoDesktop && /Mac/i.test(window.navigator.platform),
 	);
 	return createPortal(
 		<div
-			role="dialog"
-			aria-modal="true"
-			aria-label={ariaLabel ?? title}
-			className={`inno-markdown-fullscreen${hasMacWindowControls ? " is-macos-window" : ""}`}
+			className={`inno-markdown-fullscreen-backdrop${hasMacWindowControls ? " is-macos-window" : ""}`}
+			onPointerDown={(event) => {
+				backdropPointerDownRef.current = event.target === event.currentTarget;
+			}}
+			onClick={(event) => {
+				if (backdropPointerDownRef.current && event.target === event.currentTarget) {
+					onClose();
+				}
+				backdropPointerDownRef.current = false;
+			}}
 		>
-			{/* A horizontal inset still puts tools in the native traffic-light row.
-			    Reserve the existing window-chrome height for every fullscreen viewer. */}
-			{hasMacWindowControls ? <div className="inno-markdown-fullscreen-titlebar" aria-hidden="true" /> : null}
-			<div className="inno-markdown-fullscreen-header">
-				<span className="inno-markdown-fullscreen-title">{title}</span>
-				<div className="inno-markdown-fullscreen-actions">
+			<div
+				role="dialog"
+				aria-modal="true"
+				aria-label={ariaLabel ?? title}
+				className={`inno-markdown-fullscreen inno-markdown-fullscreen--${size}${hasMacWindowControls ? " is-macos-window" : ""}`}
+			>
+				<div className="inno-markdown-fullscreen-header">
+					<span className="inno-markdown-fullscreen-title">{title}</span>
+					<div className="inno-markdown-fullscreen-actions">
 						{actions}
 						<ToolbarIconButton label={closeLabel} showLabel onClick={onClose}>
-						<X size={14} />
-					</ToolbarIconButton>
+							<X size={14} />
+						</ToolbarIconButton>
+					</div>
 				</div>
+				<div className="inno-markdown-fullscreen-body inno-markdown">{children}</div>
 			</div>
-			<div className="inno-markdown-fullscreen-body inno-markdown">{children}</div>
 		</div>,
 		document.body,
 	);

@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, BellRing, Check, Info, X, XCircle } from "lucide-react";
+import * as Toast from "@radix-ui/react-toast";
+import { motion } from "motion/react";
+import { AlertTriangle, Bell, CalendarCheck, Check, CircleAlert, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isLiveLayoutResizing } from "../hooks.js";
+import { useUITransition } from "./motion.js";
+import { PopoverSurface } from "./PopoverSurface.js";
+import { ProgressRing } from "./ProgressRing.js";
 import { Button, IconButton } from "./Button.js";
 
 export type NoticeTone = "neutral" | "accent" | "success" | "warning" | "danger";
@@ -37,6 +42,10 @@ export interface NoticeOptions {
 	pauseOnHover?: boolean;
 	/** Show close button (default: true for toasts, false for banners). */
 	dismissible?: boolean;
+	/** Allow Escape key to dismiss this notice (default: true for toasts, false for banners). */
+	dismissOnEscape?: boolean;
+	/** Invoked when the user explicitly dismisses the notice via its close button or Escape. */
+	onDismiss?: (uid: number) => void;
 	action?: NoticeAction;
 	secondaryAction?: NoticeAction;
 	onExpire?: (uid: number) => void;
@@ -53,19 +62,21 @@ interface NoticeItem {
 	meta: string;
 	duration: number;
 	remaining: number;
-	progressInitialRemaining: number;
 	deadlineMs?: number;
 	pauseOnHover: boolean;
 	dismissible: boolean;
+	dismissOnEscape: boolean;
 	paused: boolean;
 	count: number;
 	action?: NoticeAction;
 	secondaryAction?: NoticeAction;
+	onDismiss?: (uid: number) => void;
 	onExpire?: (uid: number) => void;
 	leaving: boolean;
 	entering: boolean;
 	bumpSeq: number;
 	morphSeq: number;
+	bannerReceipt: boolean;
 }
 
 const MAX_VISIBLE = 3;
@@ -133,7 +144,7 @@ function startTicker() {
 				if (item.remaining <= 0) expired.push(item);
 			}
 		}
-		// Progress bar animates purely on the CSS compositor thread; only notify
+		// The countdown ring uses CSS; only notify
 		// React when a notice actually expires instead of re-rendering every 100ms.
 		if (expired.length > 0) {
 			for (const item of expired) {
@@ -172,9 +183,11 @@ export function pushNotice(options: NoticeOptions): number {
 			existing.meta = options.meta ?? existing.meta;
 			existing.action = options.action ?? existing.action;
 			existing.secondaryAction = options.secondaryAction ?? existing.secondaryAction;
+			if (options.dismissible !== undefined) existing.dismissible = options.dismissible;
+			if (options.dismissOnEscape !== undefined) existing.dismissOnEscape = options.dismissOnEscape;
+			if (options.onDismiss !== undefined) existing.onDismiss = options.onDismiss;
 			existing.duration = duration;
 			existing.remaining = options.deadlineMs !== undefined ? Math.max(0, options.deadlineMs - Date.now()) : duration;
-			existing.progressInitialRemaining = existing.remaining;
 			existing.deadlineMs = options.deadlineMs;
 			existing.count += 1;
 			existing.bumpSeq += 1;
@@ -199,19 +212,21 @@ export function pushNotice(options: NoticeOptions): number {
 		meta: options.meta ?? "",
 		duration: options.deadlineMs !== undefined ? Math.max(duration, remaining) : duration,
 		remaining,
-		progressInitialRemaining: remaining,
 		deadlineMs: options.deadlineMs,
 		pauseOnHover: options.pauseOnHover ?? (options.deadlineMs === undefined && kind === "toast"),
 		dismissible: options.dismissible ?? (kind === "toast"),
+		dismissOnEscape: options.dismissOnEscape ?? (kind === "toast"),
 		paused: false,
 		count: 1,
 		action: options.action,
 		secondaryAction: options.secondaryAction,
+		onDismiss: options.onDismiss,
 		onExpire: options.onExpire,
 		leaving: false,
 		entering: true,
 		bumpSeq: 0,
 		morphSeq: 0,
+		bannerReceipt: false,
 	};
 	insertOrdered(item);
 	startTicker();
@@ -233,10 +248,16 @@ export function upsertNotice(id: string, options: Omit<NoticeOptions, "id">): nu
 	existing.meta = options.meta ?? "";
 	existing.action = options.action;
 	existing.secondaryAction = options.secondaryAction;
+	existing.dismissible = options.dismissible ?? existing.dismissible;
+	existing.dismissOnEscape = options.dismissOnEscape ?? existing.dismissOnEscape;
+	existing.onDismiss = options.onDismiss;
 	existing.deadlineMs = options.deadlineMs;
 	if (options.deadlineMs !== undefined) {
 		existing.remaining = Math.max(0, options.deadlineMs - Date.now());
 		if (options.duration !== undefined) existing.duration = options.duration;
+	} else if (options.duration !== undefined) {
+		existing.duration = options.duration;
+		existing.remaining = options.duration;
 	}
 	existing.onExpire = options.onExpire;
 	startTicker();
@@ -270,6 +291,7 @@ export function morphNotice(idOrUid: string | number, next: Partial<NoticeOption
 	const tone = next.tone ?? "neutral";
 	const kind = next.kind ?? "toast";
 	const duration = next.duration ?? 2200;
+	existing.bannerReceipt = kind === "toast" && (existing.kind === "banner" || existing.bannerReceipt);
 	existing.dedupeId = next.id ?? null;
 	existing.scope = next.scope ?? existing.scope;
 	existing.kind = kind;
@@ -282,7 +304,6 @@ export function morphNotice(idOrUid: string | number, next: Partial<NoticeOption
 	existing.deadlineMs = next.deadlineMs;
 	existing.duration = duration;
 	existing.remaining = duration;
-	existing.progressInitialRemaining = duration;
 	existing.pauseOnHover = next.pauseOnHover ?? (kind === "toast");
 	existing.dismissible = next.dismissible ?? (kind === "toast");
 	existing.paused = false;
@@ -326,181 +347,168 @@ export function clearNotices(): void {
 	emit();
 }
 
-function NoticeToneIcon({ tone, kind }: { tone: NoticeTone; kind: NoticeKind }) {
-	if (tone === "accent") {
-		return <BellRing size={16} className={kind === "banner" ? "inno-notice-bell-ring" : undefined} aria-hidden="true" />;
-	}
-	if (tone === "success") return <Check size={15} strokeWidth={2.2} aria-hidden="true" />;
-	if (tone === "warning") return <AlertTriangle size={15} aria-hidden="true" />;
-	if (tone === "danger") return <XCircle size={15} aria-hidden="true" />;
-	return <Info size={15} aria-hidden="true" />;
+function NoticeToneIcon({ tone, countdown }: { tone: NoticeTone; countdown: boolean }) {
+	const Icon = countdown ? CalendarCheck : {
+		accent: Bell, neutral: Info, success: Check, warning: AlertTriangle, danger: CircleAlert,
+	}[tone];
+	return <Icon className="inno-notice-icon" size={20} strokeWidth={tone === "success" ? 2.3 : 1.75} aria-hidden="true" />;
 }
 
-function NoticeCard({ item }: { item: NoticeItem }) {
-	const { t } = useTranslation();
-	const [entering, setEntering] = useState(item.entering);
-	const [settledMorphSeq, setSettledMorphSeq] = useState(item.morphSeq);
-	const [bumped, setBumped] = useState(false);
-
-	useEffect(() => {
-		if (item.bumpSeq === 0) return;
-		setBumped(false);
-		const raf = window.requestAnimationFrame(() => setBumped(true));
-		const timer = window.setTimeout(() => setBumped(false), 300);
-		return () => {
-			window.cancelAnimationFrame(raf);
-			window.clearTimeout(timer);
-		};
-	}, [item.bumpSeq]);
-
-	const showProgress = item.duration > 0 && Number.isFinite(item.duration);
-	const progressElapsedMs = showProgress
-		? Math.max(0, Math.min(item.duration, item.duration - item.progressInitialRemaining))
-		: 0;
-	// Use a compositor-only enter animation on morph instead of forcing layout
-	// reflows and animating height, which caused frame drops on banner -> toast.
-	const isMorphing = item.morphSeq > 0 && settledMorphSeq < item.morphSeq;
-
-	useEffect(() => {
-		if (!isMorphing) return;
-		// Fallback cleanup in case animationend does not fire (e.g. prefers-reduced-motion).
-		const timer = window.setTimeout(() => setSettledMorphSeq(item.morphSeq), 240);
-		return () => window.clearTimeout(timer);
-	}, [isMorphing, item.morphSeq]);
-
+function NoticeCountdown({ item }: { item: NoticeItem }) {
+	// The scheduler already supplies localized seconds. Keep a stable animation
+	// origin across its upserts, including reminders mounted partway through.
+	const [initialRemaining] = useState(() => item.remaining);
 	return (
-		<div className={`inno-notice-slot ${item.leaving ? "is-collapsing" : ""}`} data-notice-uid={item.uid}>
-			<div className="inno-notice-slot-inner">
-				<div
-					key={item.morphSeq}
-					role={item.tone === "danger" ? "alert" : "status"}
-					data-tone={item.tone}
-					className={[
-						"inno-notice",
-						item.kind === "banner" ? "is-banner" : "",
-						entering && item.morphSeq === 0 ? "is-entering" : "",
-						isMorphing ? "is-morphing" : "",
-						bumped ? "is-bumped" : "",
-						item.paused ? "is-paused" : "",
-					].filter(Boolean).join(" ")}
-					onAnimationEnd={(event) => {
-						if (event.target !== event.currentTarget) return;
-						if (entering) {
-							item.entering = false;
-							setEntering(false);
-						}
-						if (isMorphing) {
-							setSettledMorphSeq(item.morphSeq);
-						}
-					}}
-					onMouseEnter={() => {
-						if (!item.pauseOnHover || item.leaving) return;
-						item.paused = true;
-						emit();
-					}}
-					onMouseLeave={() => {
-						if (!item.pauseOnHover || item.leaving) return;
-						item.paused = false;
-						emit();
-					}}
-				>
-					<div className="inno-notice-icon">
-						<NoticeToneIcon tone={item.tone} kind={item.kind} />
+		<span className="inno-notice-countdown" role="timer">
+			<ProgressRing
+				active
+				ratio={Math.min(1, item.remaining / item.duration)}
+				valueStyle={{
+					animationDuration: `${item.duration}ms`,
+					animationDelay: `${Math.min(0, initialRemaining - item.duration)}ms`,
+					animationPlayState: item.paused ? "paused" : "running",
+				}}
+			/>
+			{item.description}
+		</span>
+	);
+}
+
+function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
+	const { t } = useTranslation();
+	const banner = item.kind === "banner";
+	const countdown = banner && item.deadlineMs !== undefined && item.duration > 0 && Number.isFinite(item.duration);
+	const transition = useUITransition(item.leaving ? "ui" : "modal");
+	const isMorphing = item.morphSeq > 0;
+	// A banner receipt must keep the same slot, even when another banner is
+	// present. Moving it into Radix's portal would change both focus and order.
+	const inline = banner || item.bannerReceipt;
+	const icon = <NoticeToneIcon tone={item.tone} countdown={countdown} />;
+
+	function close() {
+		if (!item.dismissible || item.leaving) return;
+		item.onDismiss?.(item.uid);
+		dismissNotice(item.uid);
+	}
+
+	function actionButton(action: NoticeAction, secondary = false) {
+		return (
+			<Button
+				size="sm"
+				shape="pill"
+				variant={action.variant ?? (secondary ? "ghost" : banner ? "primary" : "secondary")}
+				disabled={action.disabled}
+				onClick={() => {
+					if (action.dismissOnClick ?? !banner) dismissNotice(item.uid);
+					action.onClick?.(item.uid);
+				}}
+			>
+				{action.label}
+			</Button>
+		);
+	}
+
+	const closeButton = item.dismissible ? (
+		<IconButton
+			size="xs"
+			shape="pill"
+			aria-label={t("common.close", "关闭")}
+			onClick={inline ? close : undefined}
+		>
+			<X size={15} />
+		</IconButton>
+	) : null;
+
+	const card = (
+		<motion.div
+			key={item.morphSeq}
+			className="inno-notice-slot-inner"
+			initial={transition.duration && (item.entering || isMorphing)
+				? { opacity: 0, y: isMorphing ? -4 : -10, scale: 0.98 }
+				: false}
+			animate={item.leaving ? { opacity: 0, y: -6, scale: 0.98 } : { opacity: 1, y: 0, scale: 1 }}
+			transition={transition}
+			onAnimationComplete={() => { item.entering = false; }}
+		>
+			<PopoverSurface
+				className={`inno-notice ${banner ? "is-banner" : "is-toast"}`}
+				data-tone={item.tone}
+				role={inline ? (item.tone === "danger" ? "alert" : "status") : undefined}
+				onMouseEnter={() => {
+					if (!item.pauseOnHover || item.leaving) return;
+					item.paused = true;
+					emit();
+				}}
+				onMouseLeave={() => {
+					if (!item.pauseOnHover || item.leaving) return;
+					item.paused = false;
+					emit();
+				}}
+			>
+				{!banner && icon}
+				<div className="inno-notice-content">
+					<div className="inno-notice-title-row">
+						{banner && icon}
+						{inline ? (
+							<span className="inno-notice-title">{item.title}</span>
+						) : (
+							<Toast.Title className="inno-notice-title">{item.title}</Toast.Title>
+						)}
+						{item.count > 1 && <span key={item.bumpSeq} className="inno-notice-count">×{item.count}</span>}
+						{countdown && <NoticeCountdown key={item.deadlineMs} item={item} />}
+						{banner && closeButton}
 					</div>
-
-					<div className="inno-notice-content">
-						<div className="inno-notice-title-row">
-							<span className="inno-notice-title" title={item.title}>{item.title}</span>
-							{item.count > 1 ? <span className="inno-notice-count">×{item.count}</span> : null}
-							{item.kind === "toast" && item.pauseOnHover ? (
-								<span className="inno-notice-paused-tag">{t("notice.paused", "已暂停")}</span>
-							) : null}
-						</div>
-
-						{item.kind === "banner" && item.description ? (
-							<div className="inno-notice-desc">{item.description}</div>
-						) : null}
-
-						{item.kind === "banner" ? (
-							<div className="inno-notice-footer">
-								<span className="inno-notice-meta">{item.meta}</span>
-								<div className="inno-notice-actions">
-									{item.secondaryAction ? (
-										<Button
-											size="xs"
-											shape="pill"
-											variant={item.secondaryAction.variant ?? "ghost"}
-											disabled={item.secondaryAction.disabled}
-											onClick={() => {
-												if (item.secondaryAction?.dismissOnClick) dismissNotice(item.uid);
-												item.secondaryAction?.onClick?.(item.uid);
-											}}
-										>
-											{item.secondaryAction.label}
-										</Button>
-									) : null}
-									{item.action ? (
-										<Button
-											size="xs"
-											shape="pill"
-											variant={item.action.variant ?? "primary"}
-											disabled={item.action.disabled}
-											onClick={() => {
-												if (item.action?.dismissOnClick) dismissNotice(item.uid);
-												item.action?.onClick?.(item.uid);
-											}}
-										>
-											{item.action.label}
-										</Button>
-									) : null}
-								</div>
-							</div>
-						) : null}
-					</div>
-
-					{item.kind === "toast" ? (
+					{!countdown && item.description && (inline ? (
+						<div className="inno-notice-desc">{item.description}</div>
+					) : (
+						<Toast.Description className="inno-notice-desc">{item.description}</Toast.Description>
+					))}
+					{banner && item.meta && <div className="inno-notice-meta">{item.meta}</div>}
+					{banner && (item.secondaryAction || item.action) && (
 						<div className="inno-notice-actions">
-							{item.action ? (
-								<Button
-									size="compact"
-									shape="pill"
-									variant={item.action.variant ?? "secondary"}
-									disabled={item.action.disabled}
-									onClick={() => {
-										if (item.action?.dismissOnClick !== false) dismissNotice(item.uid);
-										item.action?.onClick?.(item.uid);
-									}}
-								>
-									{item.action.label}
-								</Button>
-							) : null}
-							{item.dismissible ? (
-								<IconButton
-									size="compact"
-									aria-label={t("common.close", "关闭")}
-									onClick={() => dismissNotice(item.uid)}
-								>
-									<X size={13} />
-								</IconButton>
-							) : null}
+							{item.secondaryAction && actionButton(item.secondaryAction, true)}
+							{item.action && actionButton(item.action)}
 						</div>
-					) : null}
-
-					{showProgress ? (
-						<div className="inno-notice-progress" aria-hidden="true">
-							<div
-								key={`${item.morphSeq}-${item.bumpSeq}`}
-								className="inno-notice-progress-bar"
-								style={{
-									animationDuration: `${item.duration}ms`,
-									animationDelay: progressElapsedMs > 0 ? `-${progressElapsedMs}ms` : undefined,
-								}}
-							/>
-						</div>
-					) : null}
+					)}
 				</div>
-			</div>
-		</div>
+				{!banner && (item.action || closeButton) && (
+					<div className="inno-notice-actions">
+						{item.action && actionButton(item.action)}
+						{inline ? closeButton : closeButton && <Toast.Close asChild>{closeButton}</Toast.Close>}
+					</div>
+				)}
+			</PopoverSurface>
+		</motion.div>
+	);
+
+	// Radix appends portals in mount order. Keep the host's ordering for new
+	// toasts and for receipts that replace a banner at its original position.
+	const slotProps = {
+		className: [
+			"inno-notice-slot",
+			banner ? "is-banner-slot" : !item.description ? "is-brief" : "",
+			item.action ? "has-action" : "",
+			item.leaving ? "is-collapsing" : "",
+		].filter(Boolean).join(" "),
+		"data-notice-uid": item.uid,
+	};
+	if (inline) return <div {...slotProps}>{card}</div>;
+	return (
+		<Toast.Root
+			key={`${item.morphSeq}-${item.tone}`}
+			{...slotProps}
+			style={{ order }}
+			open
+			type={item.tone === "danger" ? "foreground" : "background"}
+			onOpenChange={(open) => { if (!open) close(); }}
+			// One global Escape handler respects dismissOnEscape across all scopes.
+			onEscapeKeyDown={(event) => event.preventDefault()}
+			onSwipeStart={(event) => { if (!item.dismissible) event.preventDefault(); }}
+			onSwipeMove={(event) => { if (!item.dismissible) event.preventDefault(); }}
+			onSwipeEnd={(event) => { if (!item.dismissible) event.preventDefault(); }}
+		>
+			{card}
+		</Toast.Root>
 	);
 }
 
@@ -616,7 +624,7 @@ function measureScopeAnchorBox(el: HTMLElement | null): AnchorBox | null {
 	};
 }
 
-function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems: NoticeItem[] }) {
+function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; scopeItems: NoticeItem[]; hotkey: boolean }) {
 	const { t } = useTranslation();
 	const [anchorStyle, setAnchorStyle] = useState<AnchorBox | null>(null);
 
@@ -747,7 +755,6 @@ function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems
 		<div
 			className="inno-notice-host"
 			data-notice-scope={scope}
-			aria-live="polite"
 			style={anchorStyle ? {
 				left: `${anchorStyle.left}px`,
 				right: "auto",
@@ -756,9 +763,19 @@ function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems
 				width: `${anchorStyle.maxWidth}px`,
 			} : undefined}
 		>
-			{visible.map((item) => (
-				<NoticeCard key={item.uid} item={item} />
-			))}
+			{/* NoticeHost alone owns expiry, including dedupe resets and server deadlines. */}
+			<Toast.Provider duration={Infinity} label={t("notice.label", "通知")}>
+				{visible.map((item, order) => (
+					<NoticeCard key={item.uid} item={item} order={order} />
+				))}
+				{/* Radix intercepts Tab inside its viewport. Banner actions must stay
+				    outside it to remain keyboard reachable alongside ordinary toasts. */}
+				<Toast.Viewport
+					className="inno-notice-stack"
+					label={t("notice.label", "通知")}
+					hotkey={hotkey ? ["F8"] : []}
+				/>
+			</Toast.Provider>
 			{hiddenCount > 0 ? (
 				<button
 					type="button"
@@ -790,8 +807,9 @@ export function NoticeHost() {
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape") return;
-			const target = items.find((item) => item.dismissible && !item.leaving);
+			const target = items.find((item) => item.dismissible && item.dismissOnEscape && !item.leaving);
 			if (!target) return;
+			target.onDismiss?.(target.uid);
 			dismissNotice(target.uid);
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -800,6 +818,7 @@ export function NoticeHost() {
 
 	if (items.length === 0 || typeof document === "undefined") return null;
 
+	const hotkeyScope = items.find((item) => item.kind === "toast" && !item.bannerReceipt && !item.leaving)?.scope;
 	const grouped = new Map<NoticeScope, NoticeItem[]>();
 	for (const item of items) {
 		const bucket = grouped.get(item.scope);
@@ -810,7 +829,7 @@ export function NoticeHost() {
 	return createPortal(
 		<>
 			{Array.from(grouped.entries()).map(([scope, scopeItems]) => (
-				<NoticeScopeHost key={scope} scope={scope} scopeItems={scopeItems} />
+				<NoticeScopeHost key={scope} scope={scope} scopeItems={scopeItems} hotkey={scope === hotkeyScope} />
 			))}
 		</>,
 		document.body,

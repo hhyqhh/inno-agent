@@ -6,8 +6,10 @@ import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
+import type { InnoModelInfo } from "../../types/settings.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
 import { chatStore } from "../../stores/chat-store.js";
+import { settingsStore } from "../../stores/settings-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
@@ -178,6 +180,7 @@ interface ChatConversationProps {
 }
 
 const EMPTY_DOCUMENTS: OfficeDeliverable[] = [];
+const EMPTY_MODELS: readonly InnoModelInfo[] = [];
 const HISTORY_TURNS_PER_FRAME = 4;
 const LIVE_HISTORY_TURNS_PER_FRAME = 2;
 const LIVE_HISTORY_INITIAL_DELAY_MS = 120;
@@ -213,6 +216,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	turnIndex,
 	message,
 	collapseUserToFirstLine,
+	availableModels,
 	animateEntry,
 	liveBodies,
 	renderSettledSteers,
@@ -226,6 +230,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	showActions,
 	followedByRestoredAnswer,
 	resumedQuestionTurn,
+	hidePreloadedSkills,
 	interruptedAt,
 	prependedTraceSteps,
 	cancelledQuestions,
@@ -238,6 +243,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	turnIndex?: number;
 	message: ChatMessage;
 	collapseUserToFirstLine: boolean;
+	availableModels?: readonly InnoModelInfo[];
 	animateEntry: boolean;
 	liveBodies: boolean;
 	renderSettledSteers?: boolean;
@@ -251,6 +257,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	showActions: boolean;
 	followedByRestoredAnswer: boolean;
 	resumedQuestionTurn: boolean;
+	hidePreloadedSkills: boolean;
 	interruptedAt?: string | number;
 	prependedTraceSteps?: ChatTraceStep[];
 	cancelledQuestions?: CancelledQuestion[];
@@ -275,6 +282,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 			<MessageBubble
 				message={message}
 				collapseUserToFirstLine={collapseUserToFirstLine}
+				availableModels={availableModels}
 				animateEntry={animateEntry}
 				liveBodies={liveBodies}
 				renderSettledSteers={renderSettledSteers}
@@ -288,6 +296,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 				showActions={showActions}
 				restoredQuestionContext={followedByRestoredAnswer || Boolean(cancelledQuestions?.length)}
 				resumedQuestionTurn={resumedQuestionTurn}
+				hidePreloadedSkills={hidePreloadedSkills}
 				interruptedAt={interruptedAt}
 				prependedTraceSteps={prependedTraceSteps}
 				cancelledQuestions={cancelledQuestions}
@@ -485,7 +494,8 @@ export const ChatConversation = memo(function ChatConversation({
 		const indexes = new Set<number>();
 		for (const turn of conversationTurns) {
 			for (let index = turn.endMessageIndex; index >= turn.startMessageIndex; index -= 1) {
-				if (chat.messages[index]?.role === "assistant") {
+				const candidate = chat.messages[index];
+				if (candidate?.role === "assistant" && candidate.notificationKind !== "scheduler") {
 					indexes.add(index);
 					break;
 				}
@@ -674,7 +684,12 @@ export const ChatConversation = memo(function ChatConversation({
 			}
 			if (owner < 0) {
 				for (let index = turn.endMessageIndex; index >= turn.startMessageIndex; index -= 1) {
-					if (chat.messages[index]?.role === "assistant" && !traceTurnPresentation.coveredAssistantIndexes.has(index)) {
+					const candidate = chat.messages[index];
+					if (
+						candidate?.role === "assistant"
+						&& candidate.notificationKind !== "scheduler"
+						&& !traceTurnPresentation.coveredAssistantIndexes.has(index)
+					) {
 						owner = index;
 						break;
 					}
@@ -739,7 +754,9 @@ export const ChatConversation = memo(function ChatConversation({
 		const lastTurn = conversationTurns.at(-1);
 		if (!lastTurn) return -1;
 		for (let index = lastTurn.endMessageIndex; index >= lastTurn.startMessageIndex; index -= 1) {
-			if (chat.messages[index]?.role !== "assistant") continue;
+			const candidate = chat.messages[index];
+			if (candidate?.role !== "assistant") continue;
+			if (candidate.notificationKind === "scheduler") continue;
 			if (traceTurnPresentation.coveredAssistantIndexes.has(index)) continue;
 			return index;
 		}
@@ -758,6 +775,10 @@ export const ChatConversation = memo(function ChatConversation({
 		return false;
 	}, [chat.messages]);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
+	const availableModels = useStoreSnapshot(
+		settingsStore,
+		() => settingsStore.settings?.availableModels ?? settingsStore.settings?.configuredModels ?? EMPTY_MODELS,
+	);
 	const documentsByOwner = useMemo(() => {
 		const result = new Map<number, OfficeDeliverable[]>();
 		for (const turn of conversationTurns) {
@@ -843,11 +864,14 @@ export const ChatConversation = memo(function ChatConversation({
 								const index = firstVisibleMessage + visibleIndex;
 								const turnIndex = turnIndexByStartMessage.get(index);
 								const turnStart = turnStartByMessageIndex.get(index);
+								const rowTurnIndex = turnStart !== undefined ? turnIndexByStartMessage.get(turnStart) : turnIndex;
+								const hidePreloadedSkills = rowTurnIndex !== undefined && rowTurnIndex > 0;
 								// Prefer message.renderKey (preserved across optimistic -> canonical
 								// handoff) or entryId/timestamp, independent of sessionsStore.currentSessionId
 								// so switching sessions never remounts the outgoing session's messages
 								// during the frame before chatStore loads the target session.
 								const messageKey = `${message.renderKey ?? message.entryId ?? message.timestamp}-${index}`;
+								if (message.notificationKind === "scheduler") return;
 								if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return;
 								if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return;
 								if (settledLiveJobTurn && index === chat.messages.length - 1 && message.role === "assistant") return;
@@ -884,6 +908,7 @@ export const ChatConversation = memo(function ChatConversation({
 											showRetry={canRetry && index === retryOwnerIndex}
 											showActions={showActions}
 											resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+											hidePreloadedSkills={hidePreloadedSkills}
 											interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
 											prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
 											cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
@@ -906,6 +931,7 @@ export const ChatConversation = memo(function ChatConversation({
 										turnIndex={turnIndex}
 										message={message}
 										collapseUserToFirstLine={collapseUserMessages}
+										availableModels={availableModels}
 										animateEntry
 										liveBodies={false}
 										showChannel={multiChannel}
@@ -918,6 +944,7 @@ export const ChatConversation = memo(function ChatConversation({
 										showActions={showActions}
 										followedByRestoredAnswer={traceTurnPresentation.resumedAssistantIndexes.has(index)}
 										resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+										hidePreloadedSkills={hidePreloadedSkills}
 										interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
 										prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
 										cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
@@ -933,10 +960,12 @@ export const ChatConversation = memo(function ChatConversation({
 							// canonical assistant message lands at the same key, React updates
 							// the exact same fiber in place instead of moving across slots.
 							if (liveChatTurn && !renderedLiveTurnInList) {
+								const liveTurnIdx = lastTurnStart !== null ? turnIndexByStartMessage.get(lastTurnStart) : undefined;
 								rows.push(
 									<ActiveAssistantTurn
 										key={`active-turn:${lastTurnStart ?? "pending"}`}
 										isLive
+										hidePreloadedSkills={liveTurnIdx !== undefined && liveTurnIdx > 0}
 										liveInterruptedAt={lastTurnStart !== null ? traceTurnPresentation.interruptedAtByTurnStart.get(lastTurnStart) : undefined}
 										livePrependedTraceSteps={lastTurnStart !== null ? traceTurnPresentation.prependedStepsByTurnStart.get(lastTurnStart) : undefined}
 										liveAnsweredQuestionnaires={lastTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(lastTurnStart) : undefined}

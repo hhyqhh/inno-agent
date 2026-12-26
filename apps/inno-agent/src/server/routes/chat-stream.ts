@@ -280,16 +280,23 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 				}
 			},
 			onRunningStarted: async (runningState) => {
-				const traceSkills = streamLoadedSkills.length > 0
-					? streamLoadedSkills
-					: await loadedSkillsForTraceAsync(streamWorkspaceRoot);
-				streamRegistry.publishStreamEvent(runningState, {
-					type: "skill_loaded",
-					count: traceSkills.length,
-					skills: traceSkills,
-				});
-				for (const skillEvent of explicitSkillEvents(prompt, traceSkills)) {
-					streamRegistry.publishStreamEvent(runningState, skillEvent);
+				// Manual compaction is not a model turn; skip preloaded/invoked skill
+				// events entirely. For normal turns, only surface "已预载 N 个技能" on
+				// a new conversation's first turn (baselineMessageCount === 0).
+				if (!manualCompaction) {
+					const traceSkills = streamLoadedSkills.length > 0
+						? streamLoadedSkills
+						: await loadedSkillsForTraceAsync(streamWorkspaceRoot);
+					if (runningState.baselineMessageCount === 0) {
+						streamRegistry.publishStreamEvent(runningState, {
+							type: "skill_loaded",
+							count: traceSkills.length,
+							skills: traceSkills,
+						});
+					}
+					for (const skillEvent of explicitSkillEvents(prompt, traceSkills)) {
+						streamRegistry.publishStreamEvent(runningState, skillEvent);
+					}
 				}
 				workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
 					const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
@@ -336,7 +343,9 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 				}
 				// Record the trace after the terminal event is published so historical
 				// messages can distinguish a normal completion from an abort or error.
-				if (persistence.persisted && finishingState.history.length > 0) {
+				// Completed manual compaction already embeds its duration in the
+				// centered divider pill and does not need a trace sidecar attached.
+				if (persistence.persisted && finishingState.history.length > 0 && !(manualCompaction && outcome.type === "completed")) {
 					try {
 						const persistedMessages = parsedAfterTurn?.messages ?? [];
 						const assistantIndex = manualCompaction

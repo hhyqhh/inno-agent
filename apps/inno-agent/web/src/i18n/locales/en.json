@@ -184,11 +184,13 @@
 		"used": "Used {{amount}}",
 		"loading": "Loading usage…",
 		"failed": "Could not load usage",
-		"pending": "Awaiting usage after compaction",
+		"pending": "Compacted; updates after next reply",
 		"inactive": "No live usage for this session",
 		"unavailable": "Usage unavailable",
 		"note": "Pi SDK estimates the total from model usage and subsequent messages. Categories are estimates scaled to that total; percentages use the full context window. Tool results count as messages.",
 		"estimatedNote": "No model usage reported yet. Total and categories are estimates including the system prompt, tool definitions and messages. Percentages use the full context window.",
+		"postCompactionNote": "Estimated after compaction from current messages, system prompt and tool definitions; updates to exact usage after the next reply. Percentages use the full context window.",
+		"postCompactionTooltipHint": "Post-compaction estimate · calibrates on next reply",
 		"unknownNote": "Unknown usage is not shown as 0%. Updates automatically after session activation, a model response or reconnection.",
 		"tooltipCache": "Cache {{percent}}",
 		"tooltipSpeed": "{{speed}} tok/s",
@@ -380,6 +382,7 @@
 		"saved": "Saved",
 		"copy": "Copy",
 		"copied": "Copied",
+		"copiedToClipboard": "Copied to clipboard",
 		"remove": "Remove",
 		"open": "Open",
 		"close": "Close",
@@ -1149,7 +1152,7 @@
 			"checkInReminder": {
 				"label": "Check-in reminder",
 				"name": "Evening check-in reminder",
-				"prompt": "Check today's study check-in status and send a gentle reminder if incomplete."
+				"prompt": "You haven't completed today's study check-in yet — remember to wrap up your study plan."
 			}
 		},
 		"frequency": {
@@ -1200,15 +1203,24 @@
 			"once": "Once on {{date}} {{time}}"
 		},
 		"pending": {
-			"title": "Scheduled job \"{{name}}\" is due",
-			"repeatTitle": "Reminder #{{count}}: \"{{name}}\" is still pending",
+			"title": "{{name}}",
+			"repeatTitle": "{{name}} · Follow-up {{count}}",
 			"countdown": "Dismisses in {{seconds}}s",
-			"syncMeta": "Reminds every 15 min if unhandled",
+			"syncMeta": "If you take no action, we’ll remind you again in 15 minutes.",
 			"syncMetaFinal": "Final reminder — unanswered counts as incomplete",
 			"runNow": "Run now",
 			"skip": "Skip",
 			"startedReceipt": "Started \"{{name}}\" in a new conversation",
 			"skippedReceipt": "Skipped this scheduled slot"
+		},
+		"inAppReminder": {
+			"checkInTag": "Check-in reminder",
+			"pushTag": "In-app reminder",
+			"viewCheckIn": "View check-in",
+			"viewJobs": "View jobs",
+			"dismiss": "Got it",
+			"sentToChannel": "Reminder sent to {{channel}}",
+			"runFailed": "Failed to send reminder"
 		}
 	},
 	"plugins": {
@@ -2329,6 +2341,11 @@
 		"attachImageViaOcr": "Attach image (the current model will use OCR)",
 		"selectModel": "Select model",
 		"thinkingLevel": "Thinking level",
+		"modelSwitch": {
+			"modelWithLevel": "{{model}} ({{level}})",
+			"switchedTo": "Switched to {{target}}",
+			"thinkingChanged": "Thinking level: {{from}} → {{to}}"
+		},
 		"modelUnavailable": "No models available",
 		"manageModels": "Manage models",
 		"stopGeneration": "Stop generation",
@@ -2356,7 +2373,7 @@
 		"insertNewline": "New line",
 		"retryLast": "Retry last message",
 		"editAndResend": "Edit and resend",
-		"editLoaded": "Editing this question; sending will regenerate the conversation from this point",
+		"editLoaded": "Resending will regenerate the rest of this conversation.",
 		"editTargetMissing": "The original question could not be located. Refresh the session and try again",
 		"replaceDraftConfirm": "Replace the current draft with this earlier question?",
 		"send": "Send",
@@ -2688,6 +2705,8 @@
 		"generating": "Generating",
 		"generatingChart": "Generating chart…",
 		"loadingPreview": "Loading preview…",
+		"previewLoadFailed": "Failed to load preview; showing source",
+		"retryPreview": "Retry preview",
 		"retryingRender": "Restoring Markdown rendering…",
 		"runCode": "Run code",
 		"collapseCode": "Collapse code",
@@ -2749,6 +2768,7 @@
 		"deny": "Deny"
 	},
 	"notice": {
+		"label": "Notification",
 		"paused": "Paused",
 		"moreCount": "{{count}} more notices · Expand",
 		"scheduledReminderTitle": "Scheduled reminder"
@@ -2762,7 +2782,7 @@
 		"tabLabel": "Quick question {{number}}",
 		"newTab": "New side question",
 		"closeTab": "Close quick question {{number}}",
-		"closeConfirm": "Close “Quick question {{number}}”?",
+		"closeConfirm": "Close “{{name}}”?",
 		"closeConfirmDetail": "All questions, answers, drafts, and unfinished responses in this tab will be permanently deleted and cannot be recovered.",
 		"cancel": "Cancel",
 		"closeAndDelete": "Close and delete",
@@ -2803,6 +2823,7 @@
 		"openTabs": "Open tabs",
 		"searchPlaceholder": "Search open tabs…",
 		"filterLabel": "Filter tabs",
+		"conversation": "Conversation",
 		"filesAndPages": "Files & pages",
 		"noMatchingTabs": "No matching tabs",
 		"newBtw": "New Quick Ask",

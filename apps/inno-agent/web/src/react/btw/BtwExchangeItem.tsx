@@ -5,12 +5,15 @@ import { sessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { AgentTraceTimeline } from "../chat/AgentTraceTimeline.js";
+import { ModelSwitchDivider } from "../chat/ModelSwitchDivider.js";
 import { Button, IconButton } from "../ui/index.js";
 import type { BtwExchange } from "../../types/btw.js";
+import type { InnoModelInfo } from "../../types/settings.js";
 import { buildBtwTraceSteps, formatExchangeTime } from "./btw-helpers.js";
 
 export interface BtwExchangeItemProps {
 	exchange: BtwExchange;
+	availableModels?: readonly InnoModelInfo[];
 	isDocked: boolean;
 	pending: boolean;
 	copiedQuestion: boolean;
@@ -28,6 +31,7 @@ export interface BtwExchangeItemProps {
 
 export const BtwExchangeItem = memo(function BtwExchangeItem({
 	exchange,
+	availableModels,
 	isDocked,
 	pending,
 	copiedQuestion,
@@ -53,6 +57,9 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 	const useTraceShell = exchange.status === "pending" || Boolean(exchange.thinking || exchange.traceSteps?.length);
 	return (
 		<div className="flex flex-col gap-5">
+			{exchange.modelSwitch ? (
+				<ModelSwitchDivider notice={exchange.modelSwitch} models={availableModels} />
+			) : null}
 			<div className="flex justify-end">
 				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] max-md:max-w-[88%]" : "max-w-[85%]"}`}>
 					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.64]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-caption)] leading-[1.62]"}`}>

@@ -169,6 +169,14 @@ describe("PI chat trace reducer", () => {
 		expect(visibleTraceSteps(steps).map((step) => step.title)).toEqual(["Request was aborted"]);
 	});
 
+	it("treats successful compaction_end with aborted:false as hidden bookkeeping", () => {
+		const steps = apply([
+			[{ type: "system_event", eventType: "compaction_start", phase: "start" }, 0],
+			[{ type: "system_event", eventType: "compaction_end", phase: "end", success: true, detail: { aborted: false, willRetry: false } }, 1],
+		]);
+		expect(visibleTraceSteps(steps)).toEqual([]);
+	});
+
 	it.each([false, true])("retains settlement metadata without a live or historical card (aborted=%s)", (aborted) => {
 		const records = [{ event: {
 			type: "system_event" as const, eventType: "agent_settled",

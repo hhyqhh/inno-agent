@@ -571,13 +571,15 @@ describe("Workspace drag to fullscreen", () => {
 		terminal.className = "inno-window-chrome-preview-terminal";
 		const track = document.createElement("div");
 		track.className = "inno-window-chrome-preview-tabs";
-		track.innerHTML = '<div class="inno-workspace-tabs"><div role="tablist"></div><button>+</button></div>';
+		track.innerHTML = '<div class="inno-workspace-tabs"><button class="inno-workspace-vertical-trigger">list</button><div role="tablist"></div><button class="inno-workspace-tabs-add">+</button></div>';
 		layout.append(question, terminal, track);
 		vi.spyOn(layout, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 1380, 800));
 		vi.spyOn(question, "getBoundingClientRect").mockReturnValue(new DOMRect(430, 9, 90, 30));
 		vi.spyOn(terminal, "getBoundingClientRect").mockReturnValue(new DOMRect(530, 10, 28, 28));
 		vi.spyOn(track, "getBoundingClientRect").mockReturnValue(new DOMRect(580, 10, 720, 28));
-		const plus = track.querySelector("button")!;
+		const verticalTrigger = track.querySelector<HTMLElement>(".inno-workspace-vertical-trigger")!;
+		vi.spyOn(verticalTrigger, "getBoundingClientRect").mockReturnValue(new DOMRect(584, 10, 28, 28));
+		const plus = track.querySelector<HTMLElement>(".inno-workspace-tabs-add")!;
 		const plusBounds = vi.spyOn(plus, "getBoundingClientRect").mockReturnValue(new DOMRect(810, 10, 28, 28));
 		resizePointer(window, "pointermove", edge - 24);
 		await flushFrame();

@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { readTextAsync } from "../storage/file-store.js";
 import { loadSessionAgentCommandsAsync, mergeSessionAgentCommands } from "./agent-command-store.js";
-import { selectActiveSessionEntries, type SessionChannel, type SessionMessageSummary, type SessionSummary } from "./session-model.js";
+import { selectActiveSessionEntries, type ModelSwitchNotice, type SessionChannel, type SessionMessageSummary, type SessionSummary, type TurnModelConfig } from "./session-model.js";
 
 export interface ParsedSession {
 	summary: SessionSummary;
@@ -145,6 +145,11 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		const channels = new Set<SessionChannel>();
 		let createdAt = "";
 		let lastMessageAt = "";
+		let currentProvider: string | undefined;
+		let currentModelId: string | undefined;
+		let currentThinkingLevel: string | undefined;
+		let lastUserModelConfig: TurnModelConfig | null = null;
+		let lastUserMessage: SessionMessageSummary | null = null;
 
 		let pendingAssistant: SessionMessageSummary | null = null;
 		const finalizeAssistant = () => {
@@ -165,6 +170,15 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		for (const entry of entries) {
 			const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
 			if (!createdAt && timestamp) createdAt = timestamp;
+			if (entry.type === "model_change") {
+				if (typeof entry.provider === "string" && entry.provider) currentProvider = entry.provider;
+				if (typeof entry.modelId === "string" && entry.modelId) currentModelId = entry.modelId;
+				continue;
+			}
+			if (entry.type === "thinking_level_change") {
+				if (typeof entry.thinkingLevel === "string" && entry.thinkingLevel) currentThinkingLevel = entry.thinkingLevel;
+				continue;
+			}
 			let entryChannel: SessionChannel | undefined;
 			const msgObj = entry.type === "message" && entry.message && typeof entry.message === "object"
 				? entry.message as Record<string, unknown>
@@ -212,6 +226,36 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				const content = textFromContent(message.content);
 				if (!content) continue;
 				const images = imagesFromContent(message.content);
+				const turnConfig: TurnModelConfig | undefined = (currentProvider || currentModelId || currentThinkingLevel)
+					? {
+						...(currentProvider ? { provider: currentProvider } : {}),
+						...(currentModelId ? { modelId: currentModelId } : {}),
+						...(currentThinkingLevel ? { thinkingLevel: currentThinkingLevel } : {}),
+					}
+					: undefined;
+				let modelSwitch: ModelSwitchNotice | undefined;
+				if (lastUserModelConfig && turnConfig) {
+					const modelChanged = Boolean(
+						lastUserModelConfig.modelId
+						&& turnConfig.modelId
+						&& (lastUserModelConfig.provider !== turnConfig.provider || lastUserModelConfig.modelId !== turnConfig.modelId),
+					);
+					const thinkingChanged = Boolean(
+						lastUserModelConfig.thinkingLevel
+						&& turnConfig.thinkingLevel
+						&& lastUserModelConfig.thinkingLevel !== turnConfig.thinkingLevel,
+					);
+					if (modelChanged || thinkingChanged) {
+						modelSwitch = {
+							...(lastUserModelConfig.provider ? { fromProvider: lastUserModelConfig.provider } : {}),
+							...(lastUserModelConfig.modelId ? { fromModelId: lastUserModelConfig.modelId } : {}),
+							...(lastUserModelConfig.thinkingLevel ? { fromThinkingLevel: lastUserModelConfig.thinkingLevel } : {}),
+							...(turnConfig.provider ? { toProvider: turnConfig.provider } : {}),
+							...(turnConfig.modelId ? { toModelId: turnConfig.modelId } : {}),
+							...(turnConfig.thinkingLevel ? { toThinkingLevel: turnConfig.thinkingLevel } : {}),
+						};
+					}
+				}
 				const msg: SessionMessageSummary = {
 					role: "user",
 					content,
@@ -219,13 +263,36 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 					channel: entryChannel,
 					entryId: typeof entry.id === "string" ? entry.id : undefined,
 					parentEntryId: typeof entry.parentId === "string" ? entry.parentId : null,
+					...(turnConfig ? { modelConfig: turnConfig } : {}),
+					...(modelSwitch ? { modelSwitch } : {}),
 				};
 				if (images.length > 0) msg.images = images;
 				messages.push(msg);
+				lastUserMessage = msg;
+				if (turnConfig) lastUserModelConfig = { ...turnConfig };
 				continue;
 			}
 
 			if (role === "assistant") {
+				// Backfill the active model from real assistant responses when a legacy
+				// session lacks an initial model_change entry before its first user turn.
+				if (apiField !== "inno-background") {
+					const msgProvider = typeof msgObj.provider === "string" && msgObj.provider ? msgObj.provider : undefined;
+					const msgModel = modelField || undefined;
+					if (msgModel && !currentModelId) {
+						currentProvider = msgProvider;
+						currentModelId = msgModel;
+					}
+					if (msgModel && lastUserMessage && !lastUserMessage.modelConfig?.modelId) {
+						const backfilled: TurnModelConfig = {
+							...(lastUserMessage.modelConfig ?? {}),
+							...(msgProvider ? { provider: msgProvider } : {}),
+							modelId: msgModel,
+						};
+						lastUserMessage.modelConfig = backfilled;
+						lastUserModelConfig = { ...backfilled };
+					}
+				}
 				// Standalone background notifications (btw, compaction, scheduler) must
 				// never merge into an unfinished preceding assistant message.
 				if (notificationKind) finalizeAssistant();

@@ -184,11 +184,13 @@
 		"used": "已使用 {{amount}}",
 		"loading": "正在读取用量…",
 		"failed": "用量读取失败",
-		"pending": "压缩后等待更新",
+		"pending": "已压缩，下次回复后更新用量",
 		"inactive": "此会话暂无实时用量",
 		"unavailable": "用量暂不可用",
 		"note": "总量由 Pi SDK 根据模型用量及后续消息估算。分类为按总量校准的估算值，占比以完整上下文窗口为分母；工具返回内容计入对话消息。",
 		"estimatedNote": "尚无模型用量回报，总量和分类均为估算，包含系统提示词、工具定义与消息。占比以完整上下文窗口为分母。",
+		"postCompactionNote": "压缩后按当前消息、系统提示词与工具定义估算，下次模型响应后更新为精确用量。占比以完整上下文窗口为分母。",
+		"postCompactionTooltipHint": "压缩后估算 · 下次回复后校准",
 		"unknownNote": "未知用量不会显示为 0%。会话激活、模型响应或连接恢复后自动更新。",
 		"tooltipCache": "缓存命中 {{percent}}",
 		"tooltipSpeed": "{{speed}} tok/s",
@@ -380,6 +382,7 @@
 		"saved": "已保存",
 		"copy": "复制",
 		"copied": "已复制",
+		"copiedToClipboard": "已复制到剪贴板",
 		"remove": "移除",
 		"open": "打开",
 		"close": "关闭",
@@ -1149,7 +1152,7 @@
 			"checkInReminder": {
 				"label": "未打卡提醒",
 				"name": "晚间未打卡提醒",
-				"prompt": "检查今日学习打卡状态，若未完成则发送温和提醒。"
+				"prompt": "今日学习打卡尚未完成，记得抽空完成学习计划。"
 			}
 		},
 		"frequency": {
@@ -1200,15 +1203,24 @@
 			"once": "{{date}} {{time}}"
 		},
 		"pending": {
-			"title": "定时任务「{{name}}」已到时间",
-			"repeatTitle": "再次提醒：「{{name}}」待开始（第 {{count}} 次）",
-			"countdown": "{{seconds}} 秒后收起提醒",
-			"syncMeta": "未处理将每 15 分钟再提醒",
-			"syncMetaFinal": "本次为最后一次提醒，未处理将记为未完成",
+			"title": "{{name}}",
+			"repeatTitle": "{{name}} · 第 {{count}} 次重复提醒",
+			"countdown": "{{seconds}} 秒后收起",
+			"syncMeta": "如未处理，15 分钟后再次提醒",
+			"syncMetaFinal": "最后一次提醒，未处理将记为未完成",
 			"runNow": "立即执行",
 			"skip": "跳过",
 			"startedReceipt": "已开启新对话执行「{{name}}」",
 			"skippedReceipt": "已跳过本次学习计划时段"
+		},
+		"inAppReminder": {
+			"checkInTag": "打卡提醒",
+			"pushTag": "站内定时提醒",
+			"viewCheckIn": "查看打卡",
+			"viewJobs": "查看任务",
+			"dismiss": "知道了",
+			"sentToChannel": "已推送提醒至 {{channel}}",
+			"runFailed": "提醒发送失败"
 		}
 	},
 	"plugins": {
@@ -2329,6 +2341,11 @@
 		"attachImageViaOcr": "添加图片（当前模型将通过 OCR 处理）",
 		"selectModel": "选择模型",
 		"thinkingLevel": "思考强度",
+		"modelSwitch": {
+			"modelWithLevel": "{{model}}（{{level}}）",
+			"switchedTo": "已切换至 {{target}}",
+			"thinkingChanged": "思考强度：{{from}} → {{to}}"
+		},
 		"modelUnavailable": "暂无可用模型",
 		"manageModels": "管理模型",
 		"stopGeneration": "停止生成",
@@ -2356,7 +2373,7 @@
 		"insertNewline": "换行",
 		"retryLast": "重试上一条消息",
 		"editAndResend": "再次编辑",
-		"editLoaded": "正在编辑这条问题；发送后将从这里重新生成后续对话",
+		"editLoaded": "发送后将重新生成后续对话",
 		"editTargetMissing": "无法定位原问题，请刷新会话后重试",
 		"replaceDraftConfirm": "输入框中已有内容，是否用这条历史问题替换？",
 		"send": "发送",
@@ -2682,22 +2699,24 @@
 		"copyCode": "复制代码",
 		"downloadSource": "下载源码",
 		"downloadCode": "下载代码",
-		"fullscreen": "全屏查看",
+		"fullscreen": "放大查看",
 		"exitFullscreen": "退出全屏",
 		"generating": "生成中",
 		"generatingChart": "正在生成图表…",
 		"loadingPreview": "正在加载预览…",
+		"previewLoadFailed": "预览加载失败，已展示源码",
+		"retryPreview": "重试预览",
 		"retryingRender": "正在恢复 Markdown 渲染…",
 		"runCode": "运行代码",
 		"collapseCode": "折叠代码",
 		"expandCode": "展开代码",
-		"codeFullscreen": "代码全屏查看",
+		"codeFullscreen": "代码放大查看",
 		"imagePreview": "图片预览",
 		"copyRichText": "复制为富文本",
 		"exportExcel": "导出 Excel",
 		"exportingExcel": "正在导出 Excel",
-		"tableFullscreen": "全屏查看表格",
-		"tableFullscreenTitle": "表格全屏查看",
+		"tableFullscreen": "放大查看表格",
+		"tableFullscreenTitle": "表格放大查看",
 		"externalLinkTitle": "即将打开外部网站",
 		"externalLinkConfirm": "打开外部链接确认",
 		"continueOpen": "继续打开",
@@ -2736,7 +2755,7 @@
 		"mermaidRendering": "正在渲染图表…",
 		"mermaidRenderError": "图表暂时无法渲染，请切换到代码查看。",
 		"mermaidLabel": "Mermaid 图表",
-		"mermaidFullscreen": "Mermaid 全屏查看"
+		"mermaidFullscreen": "Mermaid 放大查看"
 	},
 	"permission": {
 		"title": "权限请求",
@@ -2748,6 +2767,7 @@
 		"deny": "拒绝"
 	},
 	"notice": {
+		"label": "通知",
 		"paused": "已暂停",
 		"moreCount": "还有 {{count}} 条通知 · 点击展开",
 		"scheduledReminderTitle": "站内定时提醒"
@@ -2761,7 +2781,7 @@
 		"tabLabel": "随便问问 {{number}}",
 		"newTab": "新建随便问问",
 		"closeTab": "关闭随便问问 {{number}}",
-		"closeConfirm": "关闭“随便问问 {{number}}”？",
+		"closeConfirm": "关闭“{{name}}”？",
 		"closeConfirmDetail": "该标签中的问答、草稿和未完成回答将永久删除，无法恢复。",
 		"cancel": "取消",
 		"closeAndDelete": "关闭并删除",
@@ -2802,6 +2822,7 @@
 		"openTabs": "打开的标签页",
 		"searchPlaceholder": "搜索打开的标签页…",
 		"filterLabel": "筛选标签",
+		"conversation": "会话",
 		"filesAndPages": "文件与页面",
 		"noMatchingTabs": "没有匹配的标签页",
 		"newBtw": "新建随便问问",

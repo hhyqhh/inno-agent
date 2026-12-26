@@ -30,6 +30,8 @@ export interface SessionContextUsage {
 	sessionId: string;
 	status: "ready" | "pending" | "inactive" | "unavailable";
 	source: "sdk" | "estimated";
+	/** True when estimated locally right after compaction before the next model response reports exact usage. */
+	postCompaction?: boolean;
 	tokens: number | null;
 	contextWindow: number | null;
 	percent: number | null;

@@ -8,6 +8,7 @@ import {
 	scheduleJsonUpdate,
 } from "../storage/file-store.js";
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
+import type { ModelSwitchNotice, TurnModelConfig } from "../shared/session-model.js";
 
 export const BTW_STATE_VERSION = 1 as const;
 export const GLOBAL_BTW_SESSION_ID = "__global__";
@@ -27,6 +28,8 @@ export interface BtwExchangeState {
 	broughtBack?: boolean;
 	traceSteps?: BtwTraceStepState[];
 	refs?: BtwReference[];
+	modelConfig?: TurnModelConfig;
+	modelSwitch?: ModelSwitchNotice;
 }
 
 export interface BtwTabState {
@@ -102,6 +105,40 @@ function finiteNumber(value: unknown, fallback: number): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+function normalizeModelConfig(raw: unknown): TurnModelConfig | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const item = raw as Record<string, unknown>;
+	const provider = typeof item.provider === "string" && item.provider ? item.provider : undefined;
+	const modelId = typeof item.modelId === "string" && item.modelId ? item.modelId : undefined;
+	const thinkingLevel = typeof item.thinkingLevel === "string" && item.thinkingLevel ? item.thinkingLevel : undefined;
+	if (!provider && !modelId && !thinkingLevel) return undefined;
+	return {
+		...(provider ? { provider } : {}),
+		...(modelId ? { modelId } : {}),
+		...(thinkingLevel ? { thinkingLevel } : {}),
+	};
+}
+
+function normalizeModelSwitch(raw: unknown): ModelSwitchNotice | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const item = raw as Record<string, unknown>;
+	const fromProvider = typeof item.fromProvider === "string" && item.fromProvider ? item.fromProvider : undefined;
+	const fromModelId = typeof item.fromModelId === "string" && item.fromModelId ? item.fromModelId : undefined;
+	const fromThinkingLevel = typeof item.fromThinkingLevel === "string" && item.fromThinkingLevel ? item.fromThinkingLevel : undefined;
+	const toProvider = typeof item.toProvider === "string" && item.toProvider ? item.toProvider : undefined;
+	const toModelId = typeof item.toModelId === "string" && item.toModelId ? item.toModelId : undefined;
+	const toThinkingLevel = typeof item.toThinkingLevel === "string" && item.toThinkingLevel ? item.toThinkingLevel : undefined;
+	if (!fromModelId && !toModelId && !fromThinkingLevel && !toThinkingLevel) return undefined;
+	return {
+		...(fromProvider ? { fromProvider } : {}),
+		...(fromModelId ? { fromModelId } : {}),
+		...(fromThinkingLevel ? { fromThinkingLevel } : {}),
+		...(toProvider ? { toProvider } : {}),
+		...(toModelId ? { toModelId } : {}),
+		...(toThinkingLevel ? { toThinkingLevel } : {}),
+	};
+}
+
 function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeState | null {
 	if (!raw || typeof raw !== "object") return null;
 	const item = raw as Record<string, unknown>;
@@ -114,6 +151,8 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 	if (!id || !question || !status) return null;
 
 	const interrupted = restorePending && status === "pending";
+	const modelConfig = normalizeModelConfig(item.modelConfig);
+	const modelSwitch = normalizeModelSwitch(item.modelSwitch);
 	return {
 		id,
 		question,
@@ -127,6 +166,8 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 		...(item.broughtBack === true ? { broughtBack: true } : {}),
 		...(Array.isArray(item.traceSteps) && item.traceSteps.length > 0 ? { traceSteps: item.traceSteps as BtwTraceStepState[] } : {}),
 		...(Array.isArray(item.refs) && item.refs.length > 0 ? { refs: item.refs as BtwReference[] } : {}),
+		...(modelConfig ? { modelConfig } : {}),
+		...(modelSwitch ? { modelSwitch } : {}),
 	};
 }
 
@@ -159,16 +200,17 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 function normalizeSession(raw: unknown, restorePending: boolean): BtwSessionState {
 	if (!raw || typeof raw !== "object") return defaultSession();
 	const item = raw as Record<string, unknown>;
+	// Compact persisted tab numbers to 1..N so legacy sessions with inflated
+	// counters self-heal on load instead of showing stale high numbers.
 	const tabs = (Array.isArray(item.tabs) ? item.tabs : [])
 		.map((tab) => normalizeTab(tab, restorePending))
-		.filter((tab): tab is BtwTabState => tab !== null);
-	const maxNumber = tabs.reduce((max, tab) => Math.max(max, tab.number), 0);
-	const requestedNext = finiteNumber(item.nextTabNumber, 1);
+		.filter((tab): tab is BtwTabState => tab !== null)
+		.map((tab, index) => ({ ...tab, number: index + 1 }));
 	const activeTabId = typeof item.activeTabId === "string" && tabs.some((tab) => tab.id === item.activeTabId)
 		? item.activeTabId
 		: (tabs[0]?.id ?? null);
 	return {
-		nextTabNumber: Math.max(1, Math.floor(requestedNext), maxNumber + 1),
+		nextTabNumber: tabs.length + 1,
 		activeTabId,
 		tabs,
 	};

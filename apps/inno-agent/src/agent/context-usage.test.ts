@@ -35,9 +35,14 @@ describe("buildContextUsage", () => {
 		const s = fixture();
 		expect(buildContextUsage("s", s)).toEqual(buildContextUsage("s", fixture({ getAllTools: () => s.getAllTools().slice(0, 2) })));
 	});
-	it("does not turn unknown post-compaction usage into zero or old estimates", () => {
+	it("estimates post-compaction usage locally from compacted context instead of blocking as pending", () => {
 		const result = buildContextUsage("s", fixture({ getContextUsage: () => ({ tokens: null, percent: null, contextWindow: 1000 }) }));
-		expect(result).toMatchObject({ status: "pending", tokens: null, percent: null, breakdown: [] });
+		expect(result.status).toBe("ready");
+		expect(result.source).toBe("estimated");
+		expect(result.postCompaction).toBe(true);
+		expect(result.tokens).toBeGreaterThan(0);
+		expect(result.tokens).not.toBe(65700);
+		expect(result.breakdown.reduce((sum, p) => sum + p.tokens, 0)).toBe(result.tokens);
 	});
 	it("includes prompt and schemas before the first provider response", () => {
 		const result = buildContextUsage("s", fixture({ messages: [], getContextUsage: () => ({ tokens: 0, percent: 0, contextWindow: 1000 }) }));

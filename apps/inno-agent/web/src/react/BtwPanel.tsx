@@ -29,7 +29,7 @@ import {
 } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";
 import type { BtwExchange, BtwTabState } from "../types/btw.js";
-import { RESIZE_HANDLES } from "./btw/btw-helpers.js";
+import { formatBtwTabTitle, RESIZE_HANDLES } from "./btw/btw-helpers.js";
 import { BtwComposer } from "./btw/BtwComposer.js";
 import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
 import { useBtwWindowGeometry } from "./btw/useBtwWindowGeometry.js";
@@ -206,6 +206,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	// cycling inside the dialog, Esc cancels, and focus returns to the trigger
 	// on close.
 	const confirmingTab = confirmingTabId ? btw.tabs.find((tab) => tab.id === confirmingTabId) : null;
+	const confirmingTitle = confirmingTab ? formatBtwTabTitle(confirmingTab, btw.tabs, t, 16) : "";
 	useEffect(() => {
 		if (!confirmingTabId) return;
 		focusBeforeConfirmRef.current = document.activeElement as HTMLElement | null;
@@ -478,6 +479,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					<BtwExchangeItem
 						key={exchange.id}
 						exchange={exchange}
+						availableModels={modelOptions}
 						isDocked={isDocked}
 						pending={pending}
 						copiedQuestion={copiedKey === `${exchange.id}:question`}
@@ -517,13 +519,13 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				<Dialog
 					scoped
 					role="alertdialog"
-					label={t("btw.closeConfirm", { number: confirmingTab.number })}
+					label={t("btw.closeConfirm", { name: confirmingTitle })}
 					onClose={() => setConfirmingTabId(null)}
 				>
 					<ConfirmCard
 						className="w-full max-w-[360px]"
 						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
-						title={t("btw.closeConfirm", { number: confirmingTab.number })}
+						title={t("btw.closeConfirm", { name: confirmingTitle })}
 						titleId="btw-close-title"
 						description={t("btw.closeConfirmDetail")}
 						actions={
@@ -617,11 +619,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 								<MessageCircleQuestion size={14} strokeWidth={1.85} aria-hidden="true" />
 							</span>
 							<span className="truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">
-								{activeTab?.exchanges[0]?.question?.trim()
-									? (activeTab.exchanges[0].question.trim().length > 16
-										? `${activeTab.exchanges[0].question.trim().slice(0, 16)}…`
-										: activeTab.exchanges[0].question.trim())
-									: (activeTab ? t("btw.tabLabel", { number: activeTab.number }) : t("btw.title"))}
+								{activeTab ? formatBtwTabTitle(activeTab, btw.tabs, t, 16) : t("btw.title")}
 							</span>
 						</div>
 						<div className="flex shrink-0 items-center">

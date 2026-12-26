@@ -85,7 +85,7 @@ const QUICK_PRESETS: Array<{
 		hour: 21,
 		minute: 30,
 		promptKey: "jobs.presets.checkInReminder.prompt",
-		promptFallback: "检查今日学习打卡状态，若未完成则发送温和提醒。",
+		promptFallback: "今日学习打卡尚未完成，记得抽空完成学习计划。",
 	},
 ];
 

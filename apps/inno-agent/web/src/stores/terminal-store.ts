@@ -153,10 +153,19 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 		return this.createRecord(placement);
 	}
 
+	private renumberTabs(): void {
+		// Compact surviving terminal tabs to 1..N so closing earlier tabs never
+		// leaves gaps or stale high numbers behind.
+		for (let i = 0; i < this.tabRecords.length; i += 1) {
+			this.tabRecords[i].number = i + 1;
+		}
+		this.nextTabNumber = this.tabRecords.length + 1;
+	}
+
 	private createRecord(placement: TerminalPlacement): TerminalTabRecord {
 		const record: TerminalTabRecord = {
 			id: `term-${this.idCounter++}`,
-			number: this.nextTabNumber++,
+			number: this.tabRecords.length + 1,
 			placement,
 			terminalId: null,
 			innoSessionId: null,
@@ -172,6 +181,7 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 			outputBuffer: "",
 		};
 		this.tabRecords.push(record);
+		this.nextTabNumber = this.tabRecords.length + 1;
 		if (placement === "drawer") {
 			this.activeDrawerTabId = record.id;
 			this.drawerOpen = true;
@@ -284,9 +294,7 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 				this.activeDockedTabId = remaining[Math.min(index, remaining.length - 1)].id;
 			}
 		}
-		if (this.tabRecords.length === 0) {
-			this.nextTabNumber = 1;
-		}
+		this.renumberTabs();
 		this.emit("change", undefined);
 		await this.teardownRecord(record, { preserveQueue: false, emitChange: false });
 	}

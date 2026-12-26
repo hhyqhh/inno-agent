@@ -17,6 +17,7 @@ vi.mock("../api/btw.js", () => ({
 }));
 
 import { BtwStoreImpl } from "./btw-store.js";
+import { settingsStore } from "./settings-store.js";
 
 describe("BtwStore", () => {
 	let store: BtwStoreImpl;
@@ -152,15 +153,49 @@ describe("BtwStore", () => {
 		expect(mocks.askBtwStream).toHaveBeenLastCalledWith("s2", "问题二", [], expect.any(Function), expect.any(AbortSignal));
 	});
 
-	it("creates independent numbered tabs without reusing closed numbers", () => {
+	it("compacts surviving tab numbers sequentially when earlier tabs are closed", () => {
 		const first = store.createTab("s1")!;
-		store.createTab("s1");
+		const second = store.createTab("s1")!;
 		expect(store.tabsFor("s1").map((tab) => tab.number)).toEqual([1, 2]);
 
 		store.closeTab("s1", first);
+		expect(store.tabsFor("s1").map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([{ id: second, number: 1 }]);
+		expect(store.sessionFor("s1").nextTabNumber).toBe(2);
+
 		const third = store.createTab("s1")!;
 		expect(third).not.toBe(first);
-		expect(store.tabsFor("s1").map((tab) => tab.number)).toEqual([2, 3]);
+		expect(store.tabsFor("s1").map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([
+			{ id: second, number: 1 },
+			{ id: third, number: 2 },
+		]);
+
+		store.closeTab("s1", second);
+		store.closeTab("s1", third);
+		expect(store.sessionFor("s1").nextTabNumber).toBe(1);
+		const fresh = store.createTab("s1")!;
+		expect(store.tabFor("s1", fresh)?.number).toBe(1);
+	});
+
+	it("compacts legacy inflated tab numbers when hydrating persisted state", async () => {
+		mocks.getBtwState.mockResolvedValueOnce({
+			session: {
+				nextTabNumber: 7,
+				activeTabId: "tab-5",
+				tabs: [
+					{ id: "tab-5", number: 5, draft: "", scrollTop: 0, exchanges: [] },
+					{ id: "tab-6", number: 6, draft: "", scrollTop: 0, exchanges: [] },
+				],
+			},
+			window: { x: 0, y: 0, width: 520, height: 420 },
+			windowInitialized: false,
+			minimized: false,
+		});
+		await store.hydrateSession("s-legacy");
+		expect(store.tabsFor("s-legacy").map((tab) => ({ id: tab.id, number: tab.number }))).toEqual([
+			{ id: "tab-5", number: 1 },
+			{ id: "tab-6", number: 2 },
+		]);
+		expect(store.sessionFor("s-legacy").nextTabNumber).toBe(3);
 	});
 
 	it("keeps drafts and exchanges isolated per tab", async () => {
@@ -361,6 +396,54 @@ describe("BtwStore", () => {
 			await req;
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("records modelSwitch on follow-up questions when local model or thinking level changed", async () => {
+		const previousSettings = settingsStore.settings;
+		settingsStore.settings = {
+			defaultProvider: "deepseek",
+			defaultModel: "deepseek-flash",
+			activeThinkingLevel: "medium",
+			availableModels: [
+				{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "medium" },
+				{ provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet 4", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "high" },
+			],
+		} as typeof settingsStore.settings;
+		try {
+			mocks.askBtwStream.mockResolvedValue({ answer: "答" });
+			const tabId = store.createTab("s1")!;
+			await store.ask("s1", tabId, "第一问");
+			expect(store.tabFor("s1", tabId)?.exchanges[0]).toMatchObject({
+				modelConfig: { provider: "deepseek", modelId: "deepseek-flash", thinkingLevel: "medium" },
+			});
+			expect(store.tabFor("s1", tabId)?.exchanges[0].modelSwitch).toBeUndefined();
+
+			// Switch model to Claude Sonnet (default high) and ask -> records modelSwitch
+			store.setTabModelOverride("s1", tabId, { provider: "anthropic", id: "claude-sonnet" });
+			await store.ask("s1", tabId, "第二问");
+			expect(store.tabFor("s1", tabId)?.exchanges[1].modelSwitch).toEqual({
+				fromProvider: "deepseek",
+				fromModelId: "deepseek-flash",
+				fromThinkingLevel: "medium",
+				toProvider: "anthropic",
+				toModelId: "claude-sonnet",
+				toThinkingLevel: "high",
+			});
+
+			// Switch thinking level back to medium on same model -> records thinking-only switch
+			store.setTabThinkingLevelOverride("s1", tabId, "medium");
+			await store.ask("s1", tabId, "第三问");
+			expect(store.tabFor("s1", tabId)?.exchanges[2].modelSwitch).toEqual({
+				fromProvider: "anthropic",
+				fromModelId: "claude-sonnet",
+				fromThinkingLevel: "high",
+				toProvider: "anthropic",
+				toModelId: "claude-sonnet",
+				toThinkingLevel: "medium",
+			});
+		} finally {
+			settingsStore.settings = previousSettings;
 		}
 	});
 });

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { appendJsonl, readJson, readJsonAsync, readJsonlTail, readJsonlTailAsync, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
+import { InAppReminderStore } from "./in-app-reminder-store.js";
 
 const JOBS_FILE = "jobs.json";
 const RUNS_FILE = "runs.jsonl";
@@ -22,6 +23,8 @@ export class JobStore {
 	private runsFilePath: string;
 	/** Fallback timezone for jobs that don't pin their own. */
 	readonly defaultTimezone: string;
+	/** Persistent store for undismissed in-app reminder banners. */
+	readonly inAppReminders: InAppReminderStore;
 	/**
 	 * Per-job serialization chains for `mutate`: each mutation re-reads the
 	 * current state inside the chain, so concurrent runs (cron + manual + the
@@ -36,6 +39,7 @@ export class JobStore {
 		this.filePath = join(jobsDir, JOBS_FILE);
 		this.runsFilePath = join(jobsDir, RUNS_FILE);
 		this.defaultTimezone = defaultTimezone;
+		this.inAppReminders = new InAppReminderStore(jobsDir);
 	}
 
 	list(): ScheduledJob[] {
@@ -200,6 +204,7 @@ export class JobStore {
 		});
 		if (removed) {
 			this.asyncListCache = null;
+			await this.inAppReminders.dismissForJobAsync(id);
 		}
 		return removed;
 	}

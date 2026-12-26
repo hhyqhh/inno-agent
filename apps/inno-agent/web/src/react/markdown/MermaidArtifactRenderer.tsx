@@ -209,7 +209,7 @@ function MermaidToolbar({
 						label={t("markdown.moreTools", "更多")}
 					>
 							{downloadEnabled ? <ToolbarMenuItem label={t("markdown.downloadDiagram", "下载图表")} disabled={!canDownload} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
-							{fullscreenEnabled && !isFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "全屏查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
+							{fullscreenEnabled && !isFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "放大查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
 					</ToolbarMenu> : null}
 				</MarkdownToolbarGroup>
 			) : null}
@@ -514,7 +514,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 				<MarkdownFullscreenDialog
 					open={fullscreen}
 					title={t("markdown.mermaidLabel", "Mermaid 图表")}
-					ariaLabel={t("markdown.mermaidFullscreen", "Mermaid 全屏查看")}
+					ariaLabel={t("markdown.mermaidFullscreen", "Mermaid 放大查看")}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
 				onClose={closeFullscreen}
 				actions={toolbar(true, fullscreenMoreId)}

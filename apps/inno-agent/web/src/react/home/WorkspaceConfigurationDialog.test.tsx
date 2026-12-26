@@ -142,7 +142,7 @@ describe("workspace skill recommendations", () => {
 		fireEvent.change(screen.getByRole("textbox", { name: /home\.name/ }), { target: { value: "Math Prep" } });
 		fireEvent.click(screen.getByRole("button", { name: "workspace.createDirectly" }));
 		await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: "math" }, true));
-		expect(screen.getByText("workspace.createdNotice Math Prep")).toBeTruthy();
+		expect(await screen.findByText("workspace.createdNotice Math Prep")).toBeTruthy();
 	});
 
 	it("supports inline AI skill suggestions in edit mode via the Skills section", async () => {

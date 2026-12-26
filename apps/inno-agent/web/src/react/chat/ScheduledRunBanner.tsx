@@ -1,16 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getPendingRuns, skipOccurrence, type PendingRun } from "../../api/checkins.js";
+import { dismissInAppReminder, listInAppReminders } from "../../api/jobs.js";
 import { ApiError } from "../../api/client.js";
+import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
+import type { InAppReminder } from "../../types/jobs.js";
 import { findJobById, runJobInConversation } from "../jobs/runJobInConversation.js";
 import { dismissNotice, morphNotice, upsertNotice } from "../ui/index.js";
 
 const REMINDER_BANNER_DURATION_MS = 60_000;
+const inAppReminderRefreshListeners = new Set<() => void>();
+
+/** Immediately re-sync persistent in-app reminders (e.g. after a manual trigger). */
+export function refreshInAppReminders(): void {
+	for (const listener of inAppReminderRefreshListeners) listener();
+}
 
 function noticeIdFor(occurrenceId: string): string {
 	return `scheduled:${occurrenceId}`;
+}
+
+function inAppReminderNoticeId(reminderId: string): string {
+	return `in-app-reminder:${reminderId}`;
+}
+
+function formatReminderTimestamp(iso: string): string {
+	const parsed = Date.parse(iso);
+	if (!Number.isFinite(parsed)) return "";
+	const date = new Date(parsed);
+	const month = date.getMonth() + 1;
+	const day = date.getDate();
+	const hours = String(date.getHours()).padStart(2, "0");
+	const minutes = String(date.getMinutes()).padStart(2, "0");
+	return `${month}月${day}日 ${hours}:${minutes}`;
 }
 
 /**
@@ -24,14 +48,31 @@ function noticeIdFor(occurrenceId: string): string {
 export function ScheduledRunBanner() {
 	const { t } = useTranslation();
 	const [runs, setRuns] = useState<PendingRun[]>([]);
+	const [inAppReminders, setInAppReminders] = useState<InAppReminder[]>([]);
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const busyRef = useRef<string | null>(null);
 	const runsRef = useRef<PendingRun[]>([]);
 	const handledRef = useRef<Set<string>>(new Set());
 	const activeNoticeIdsRef = useRef<Set<string>>(new Set());
+	const dismissedInAppIdsRef = useRef<Set<string>>(new Set());
+	const activeInAppNoticeIdsRef = useRef<Set<string>>(new Set());
 	const [tick, setTick] = useState(0);
 	runsRef.current = runs;
 	busyRef.current = busyId;
+
+	const handleDismissInAppReminder = useCallback(async (reminderId: string): Promise<void> => {
+		dismissedInAppIdsRef.current.add(reminderId);
+		activeInAppNoticeIdsRef.current.delete(reminderId);
+		setInAppReminders((prev) => prev.filter((item) => item.id !== reminderId));
+		try {
+			await dismissInAppReminder(reminderId);
+		} catch {
+			// If the server request failed, keep it dismissed locally until the next
+			// refresh unless the server still reports it; clear suppression so a retry
+			// can resurface it if persistence failed.
+			dismissedInAppIdsRef.current.delete(reminderId);
+		}
+	}, []);
 
 	const handleRun = useCallback(async (run: PendingRun): Promise<void> => {
 		if (busyRef.current) return;
@@ -91,23 +132,37 @@ export function ScheduledRunBanner() {
 
 	useEffect(() => {
 		let disposed = false;
-		const poll = async (): Promise<void> => {
+		const pollReminders = async (): Promise<void> => {
 			try {
-				const now = Date.now();
-				// Filter out expired deadlines instead of adding them to handledRef so
-				// subsequent repeat reminders for the same occurrenceId can reappear.
-				const next = (await getPendingRuns()).filter(
-					(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) > now,
-				);
-				if (disposed) return;
-				const nextIds = new Set(next.map((run) => run.occurrenceId));
-				const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
-				if (vanished) void sessionsStore.refresh();
-				setRuns(next);
+				const list = await listInAppReminders();
+				if (disposed || !Array.isArray(list)) return;
+				setInAppReminders(list.filter((item) => !dismissedInAppIdsRef.current.has(item.id)));
 			} catch {
 				// transient — retry on the next tick
 			}
 		};
+		const poll = async (): Promise<void> => {
+			const pendingTask = (async () => {
+				try {
+					const now = Date.now();
+					// Filter out expired deadlines instead of adding them to handledRef so
+					// subsequent repeat reminders for the same occurrenceId can reappear.
+					const next = (await getPendingRuns()).filter(
+						(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) > now,
+					);
+					if (disposed) return;
+					const nextIds = new Set(next.map((run) => run.occurrenceId));
+					const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
+					if (vanished) void sessionsStore.refresh();
+					setRuns(next);
+				} catch {
+					// transient — retry on the next tick
+				}
+			})();
+			await Promise.all([pendingTask, pollReminders()]);
+		};
+		const refreshListener = () => { void pollReminders(); };
+		inAppReminderRefreshListeners.add(refreshListener);
 		void poll();
 		const pollTimer = setInterval(poll, 2_000);
 		const tickTimer = setInterval(() => {
@@ -124,6 +179,7 @@ export function ScheduledRunBanner() {
 		}, 500);
 		return () => {
 			disposed = true;
+			inAppReminderRefreshListeners.delete(refreshListener);
 			clearInterval(pollTimer);
 			clearInterval(tickTimer);
 		};
@@ -152,15 +208,15 @@ export function ScheduledRunBanner() {
 				kind: "banner",
 				tone: "accent",
 				title: followUpCount > 0
-					? t("jobs.pending.repeatTitle", "再次提醒：「{{name}}」待开始（第 {{count}} 次）", {
+					? t("jobs.pending.repeatTitle", "{{name}} · 第 {{count}} 次重复提醒", {
 						name: run.jobName,
 						count: followUpCount,
 					})
-					: t("jobs.pending.title", "定时任务「{{name}}」已到时间", { name: run.jobName }),
-				description: t("jobs.pending.countdown", "{{seconds}} 秒后收起提醒", { seconds: secondsLeft }),
+					: t("jobs.pending.title", "{{name}}", { name: run.jobName }),
+				description: t("jobs.pending.countdown", "{{seconds}} 秒后收起", { seconds: secondsLeft }),
 				meta: run.isFinalReminder
-					? t("jobs.pending.syncMetaFinal", "本次为最后一次提醒，未处理将记为未完成")
-					: t("jobs.pending.syncMeta", "未处理将每 15 分钟再提醒"),
+					? t("jobs.pending.syncMetaFinal", "最后一次提醒，未处理将记为未完成")
+					: t("jobs.pending.syncMeta", "如未处理，15 分钟后再次提醒"),
 				deadlineMs,
 				duration: REMINDER_BANNER_DURATION_MS,
 				pauseOnHover: false,
@@ -183,12 +239,65 @@ export function ScheduledRunBanner() {
 		}
 	}, [busyId, handleRun, handleSkip, runs, t, tick]);
 
+	// Sync persistent in-app reminders (`check_in_reminder` / `push_reminder`)
+	// into NoticeHost. These stay visible until the user explicitly dismisses them.
+	useEffect(() => {
+		const liveIds = new Set(inAppReminders.map((item) => item.id));
+		for (const id of [...activeInAppNoticeIdsRef.current]) {
+			if (!liveIds.has(id)) {
+				activeInAppNoticeIdsRef.current.delete(id);
+				dismissNotice(inAppReminderNoticeId(id));
+			}
+		}
+		for (const reminder of inAppReminders) {
+			activeInAppNoticeIdsRef.current.add(reminder.id);
+			const tag = reminder.taskType === "check_in_reminder"
+				? t("jobs.inAppReminder.checkInTag", "打卡提醒")
+				: t("jobs.inAppReminder.pushTag", "站内定时提醒");
+			const timeLabel = formatReminderTimestamp(reminder.createdAt);
+			upsertNotice(inAppReminderNoticeId(reminder.id), {
+				kind: "banner",
+				tone: "accent",
+				title: reminder.jobName || tag,
+				description: reminder.body,
+				meta: timeLabel ? `${tag} · ${timeLabel}` : tag,
+				duration: 0,
+				pauseOnHover: false,
+				dismissible: true,
+				dismissOnEscape: false,
+				onDismiss: () => {
+					void handleDismissInAppReminder(reminder.id);
+				},
+				secondaryAction: {
+					label: reminder.taskType === "check_in_reminder"
+						? t("jobs.inAppReminder.viewCheckIn", "查看打卡")
+						: t("jobs.inAppReminder.viewJobs", "查看任务"),
+					variant: "ghost",
+					dismissOnClick: false,
+					onClick: () => appStore.setPage("jobs"),
+				},
+				action: {
+					label: t("jobs.inAppReminder.dismiss", "知道了"),
+					variant: "primary",
+					dismissOnClick: true,
+					onClick: () => {
+						void handleDismissInAppReminder(reminder.id);
+					},
+				},
+			});
+		}
+	}, [handleDismissInAppReminder, inAppReminders, t]);
+
 	// Dismiss any leftover scheduled banners on unmount
 	useEffect(() => () => {
 		for (const id of activeNoticeIdsRef.current) {
 			dismissNotice(noticeIdFor(id));
 		}
 		activeNoticeIdsRef.current.clear();
+		for (const id of activeInAppNoticeIdsRef.current) {
+			dismissNotice(inAppReminderNoticeId(id));
+		}
+		activeInAppNoticeIdsRef.current.clear();
 	}, []);
 
 	return null;

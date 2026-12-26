@@ -129,11 +129,38 @@ describe("observeConversationLayout", () => {
 		callbacks[0]!([], {} as ResizeObserver);
 		expect(scrollTop).toBe(150);
 
-		// During live layout resizing, fall back to rAF even for content-height-only changes.
+		// During live layout resizing and width changes, still compensate
+		// synchronously before paint so the chat never flashes a stale scrollTop.
 		document.body.classList.add("workspace-resizing");
+		Object.defineProperty(scroll, "clientWidth", { value: 520, configurable: true });
 		messageLayoutTop = 278;
 		callbacks[0]!([], {} as ResizeObserver);
-		expect(rafSpy).toHaveBeenCalledTimes(1);
+		expect(rafSpy).not.toHaveBeenCalled();
+		expect(scrollTop).toBe(198);
+
+		stop();
+	});
+
+	it("follows the bottom synchronously before paint when viewport width changes", () => {
+		const callbacks = createMockResizeObserver();
+		const rafSpy = vi.fn(() => 1);
+		globalThis.requestAnimationFrame = rafSpy;
+
+		const scroll = document.createElement("div");
+		const content = document.createElement("div");
+		scroll.appendChild(content);
+		Object.defineProperty(scroll, "clientWidth", { value: 900, configurable: true });
+		Object.defineProperty(scroll, "clientHeight", { value: 500, configurable: true });
+
+		const followBottom = vi.fn();
+		const stop = observeConversationLayout(scroll, content, () => true, followBottom);
+
+		// Simulate restoring from fullscreen or dragging sidebar/workspace splitter.
+		document.body.classList.add("workspace-resizing");
+		Object.defineProperty(scroll, "clientWidth", { value: 540, configurable: true });
+		callbacks[0]!([], {} as ResizeObserver);
+		expect(followBottom).toHaveBeenCalledTimes(1);
+		expect(rafSpy).not.toHaveBeenCalled();
 
 		stop();
 	});
@@ -189,15 +216,13 @@ describe("observeConversationLayout", () => {
 		expect(scrollTop).toBe(0);
 		expect(rafSpy).not.toHaveBeenCalled();
 
-		// Viewport resize still schedules rAF anchoring even while a disclosure animates.
+		// Viewport resize still reconciles anchoring synchronously even while a disclosure animates.
 		Object.defineProperty(scroll, "clientWidth", { value: 700, configurable: true });
 		callbacks[0]!([], {} as ResizeObserver);
-		expect(rafSpy).toHaveBeenCalledTimes(1);
+		expect(rafSpy).not.toHaveBeenCalled();
 
 		// Once the disclosure animation ends, normal unpinned anchor compensation resumes.
 		delete scroll.dataset.disclosureAnimating;
-		const rafCb = rafSpy.mock.calls[0]?.[0];
-		rafCb?.(0);
 		messageLayoutTop = 178;
 		callbacks[0]!([], {} as ResizeObserver);
 		expect(scrollTop).toBe(20);

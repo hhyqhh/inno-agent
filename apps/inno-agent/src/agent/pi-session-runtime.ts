@@ -936,6 +936,27 @@ export class PiSessionRuntime {
 		return this.enqueue(() => this.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext));
 	}
 
+	private async alignConfiguredModelToSession(): Promise<void> {
+		if (!this.runtime || !this.configHolder) return;
+		const cfg = this.configHolder.current;
+		if (!cfg.defaultProvider || !cfg.defaultModel) return;
+		const session = this.runtime.session;
+		const current = session.model;
+		if (current?.provider !== cfg.defaultProvider || current?.id !== cfg.defaultModel) {
+			const registry = this.modelProvider.getModelRegistry();
+			const target = registry?.find(cfg.defaultProvider, cfg.defaultModel);
+			if (target) {
+				await session.setModel(target);
+			}
+		}
+		const effectiveModel = session.model;
+		if (effectiveModel) {
+			const chatLevel = resolveChatThinkingLevel(cfg, effectiveModel)
+				?? (effectiveModel.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
+			if (chatLevel !== undefined) session.setThinkingLevel(chatLevel);
+		}
+	}
+
 	runPromptInSession(
 		sessionPath: string,
 		prompt: string,
@@ -945,6 +966,7 @@ export class PiSessionRuntime {
 	): Promise<string> {
 		return this.enqueue(async () => {
 			await this.switchToSession(sessionPath);
+			await this.alignConfiguredModelToSession();
 			return this.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext);
 		});
 	}
@@ -992,6 +1014,7 @@ export class PiSessionRuntime {
 			let outcome: PromptRunOutcome = { type: "error", error: new Error("Prompt did not start") };
 			try {
 				await this.switchToSession(sessionPath, { cwdOverride });
+				await this.alignConfiguredModelToSession();
 				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 				} else {

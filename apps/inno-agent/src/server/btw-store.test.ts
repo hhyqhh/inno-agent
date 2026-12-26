@@ -86,6 +86,68 @@ describe("btw sidecar store", () => {
 		expect(readBtwState(dataDir, "s1").session.tabs).toEqual([]);
 	});
 
+	it("compacts legacy sparse tab numbers and nextTabNumber on read", async () => {
+		writeFileSync(btwStatePath(dataDir), JSON.stringify({
+			version: 1,
+			window: { x: 0, y: 0, width: 520, height: 420 },
+			windowInitialized: false,
+			minimized: false,
+			sessions: {
+				s1: {
+					nextTabNumber: 6,
+					activeTabId: "tab-5",
+					tabs: [{ id: "tab-5", number: 5, draft: "", scrollTop: 0, exchanges: [] }],
+				},
+			},
+		}));
+		const restored = readBtwState(dataDir, "s1");
+		expect(restored.session).toEqual({
+			nextTabNumber: 2,
+			activeTabId: "tab-5",
+			tabs: [{ id: "tab-5", number: 1, draft: "", scrollTop: 0, exchanges: [] }],
+		});
+	});
+
+	it("persists modelConfig and modelSwitch on exchanges", async () => {
+		const payload = {
+			session: {
+				nextTabNumber: 2,
+				activeTabId: "tab-1",
+				tabs: [{
+					id: "tab-1",
+					number: 1,
+					draft: "",
+					scrollTop: 0,
+					exchanges: [{
+						id: "ex-2",
+						question: "追问",
+						answer: "回答",
+						status: "done" as const,
+						modelConfig: { provider: "anthropic", modelId: "claude-sonnet", thinkingLevel: "high" },
+						modelSwitch: {
+							fromProvider: "deepseek",
+							fromModelId: "deepseek-flash",
+							fromThinkingLevel: "medium",
+							toProvider: "anthropic",
+							toModelId: "claude-sonnet",
+							toThinkingLevel: "high",
+						},
+					}],
+				}],
+			},
+			window: { x: 0, y: 0, width: 520, height: 420 },
+			windowInitialized: false,
+			minimized: false,
+		};
+		writeBtwState(dataDir, "s1", payload);
+		await flushAllJsonWrites();
+		resetBtwStoreForTests();
+		expect(readBtwState(dataDir, "s1").session.tabs[0].exchanges[0]).toMatchObject({
+			modelConfig: payload.session.tabs[0].exchanges[0].modelConfig,
+			modelSwitch: payload.session.tabs[0].exchanges[0].modelSwitch,
+		});
+	});
+
 	it("clears one session without removing another", () => {
 		const empty = readBtwState(dataDir, "s1");
 		writeBtwState(dataDir, "s1", empty);

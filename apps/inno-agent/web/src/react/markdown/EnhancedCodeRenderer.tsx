@@ -16,6 +16,7 @@ import { code as codeHighlighter, type HighlightResult } from "@streamdown/code"
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
+import { useCopyText } from "../ui/index.js";
 import { appStore } from "../../stores/app-store.js";
 import { terminalStore } from "../../stores/terminal-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
@@ -290,14 +291,15 @@ function CodeToolbar({
 	onFullscreen,
 }: CodeToolbarProps) {
 	const { t } = useTranslation();
-	// Keep the header useful: copy, run, and editing are primary actions with
-	// labels. Wrapping, exporting, and fullscreen stay behind More.
-	const canEdit = !isIncomplete && !isFullscreen;
+	// Keep the inline header compact: copy, run, and editing are primary
+	// actions, while wrapping, exporting, and fullscreen stay behind More.
+	// In the fullscreen modal header there is ample room, so surface all
+	// remaining actions directly instead of hiding 2 items in a More menu.
+	const canEdit = !isIncomplete;
 	const canDownload = downloadEnabled && !isIncomplete;
 	const canFullscreen = fullscreenEnabled && !isFullscreen && !isIncomplete && !editing;
-	// Wrapping is always available in the More menu once the fence is complete.
-	const hasMoreActions = !isIncomplete;
-	const hasActions = copyEnabled || canRun || hasMoreActions;
+	const hasMoreActions = !isIncomplete && !isFullscreen;
+	const hasActions = copyEnabled || canRun || canEdit || canDownload || hasMoreActions;
 	if (!hasActions) return null;
 
 	return (
@@ -316,6 +318,30 @@ function CodeToolbar({
 						{editing ? <Save size={14} /> : <Pencil size={14} />}
 					</ToolbarIconButton>
 				) : null}
+				{isFullscreen && !isIncomplete ? (
+					<Fragment>
+						{!editing ? (
+							<ToolbarIconButton
+								label={wrapped ? t("markdown.disableWrapText", "取消自动换行") : t("markdown.wrapText", "自动换行")}
+								showLabel
+								active={wrapped}
+								onClick={onWrap}
+							>
+								<WrapText size={14} />
+							</ToolbarIconButton>
+						) : null}
+						{hasEditedSource ? (
+							<ToolbarIconButton label={t("markdown.restoreOriginal", "恢复模型原文")} showLabel onClick={onRestore}>
+								<RotateCcw size={14} />
+							</ToolbarIconButton>
+						) : null}
+						{canDownload ? (
+							<ToolbarIconButton label={t("markdown.downloadCode", "下载代码")} showLabel onClick={onDownload}>
+								<Download size={14} />
+							</ToolbarIconButton>
+						) : null}
+					</Fragment>
+				) : null}
 				{hasMoreActions ? <ToolbarMenu
 					trigger={<ToolbarIconButton
 						label={t("markdown.moreTools", "更多")}
@@ -331,7 +357,7 @@ function CodeToolbar({
 					onOpenChange={onMoreOpenChange}
 					label={t("markdown.moreTools", "更多")}
 				>
-						{expandable && !isFullscreen ? (
+						{expandable ? (
 							<ToolbarMenuItem label={expanded ? t("markdown.collapseCode", "折叠代码") : t("markdown.expandCode", "展开代码")} onClick={onExpand}>
 								{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
 							</ToolbarMenuItem>
@@ -341,7 +367,7 @@ function CodeToolbar({
 						</ToolbarMenuItem>
 						{hasEditedSource ? <ToolbarMenuItem label={t("markdown.restoreOriginal", "恢复模型原文")} onClick={onRestore}><RotateCcw size={14} /></ToolbarMenuItem> : null}
 						{canDownload ? <ToolbarMenuItem label={t("markdown.downloadCode", "下载代码")} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
-						{canFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "全屏查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
+						{canFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "放大查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
 				</ToolbarMenu> : null}
 			</MarkdownToolbarGroup>
 		</MarkdownToolbar>
@@ -369,19 +395,13 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 	const [codeOverflowing, setCodeOverflowing] = useState(false);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [moreOpen, setMoreOpen] = useState(false);
-	const [copied, setCopied] = useState(false);
+	const { copied, copyText } = useCopyText();
 	// "Run code" feeds the practice terminal.
 	const canRun = /^(?:python|py)$/i.test(language) && !isIncomplete && !editing;
 	const source = editedSource ?? code;
 	const expandable = codeOverflowing;
 
 	useEffect(() => setMoreOpen(false), [code, isIncomplete]);
-
-	const handleCopy = async () => {
-		await navigator.clipboard.writeText(editing ? draft : source);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1600);
-	};
 
 	const handleDownload = () => {
 		downloadBlob(codeFilename(language), new Blob([editing ? draft : source], { type: "text/plain;charset=utf-8" }));
@@ -426,13 +446,18 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 			copied={copied}
 			isFullscreen={isFullscreen}
 			onMoreOpenChange={setMoreOpen}
-			onRun={() => runPython(source)}
+			onRun={() => {
+				// Exit the fullscreen sheet before running so the user can see
+				// the terminal output in the main window immediately.
+				if (isFullscreen) setFullscreen(false);
+				runPython(source);
+			}}
 			onApply={handleApply}
 			onEdit={handleEdit}
 			onRestore={handleRestore}
 			onWrap={() => setWrapped((value) => !value)}
 			onExpand={() => setExpanded((value) => !value)}
-			onCopy={() => void handleCopy()}
+			onCopy={() => void copyText(editing ? draft : source)}
 			onDownload={handleDownload}
 			onFullscreen={handleFullscreen}
 			hasEditedSource={editedSource !== null && editedSource !== code}
@@ -474,14 +499,19 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 			) : renderedCode()}
 
 			<MarkdownFullscreenDialog
-			open={fullscreen}
-			title={language || "text"}
-			ariaLabel={t("markdown.codeFullscreen", "代码全屏查看")}
+				open={fullscreen}
+				title={editing ? `${language || "text"} · ${t("markdown.editCopy", "编辑副本")}` : (language || "text")}
+				ariaLabel={t("markdown.codeFullscreen", "代码放大查看")}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
+				size="content"
 				onClose={() => setFullscreen(false)}
 				actions={toolbarEnabled ? renderToolbar(fullscreenMoreId, true) : null}
 			>
-				{renderedCode(true)}
+				{editing ? (
+					<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-code-fullscreen inno-code-fullscreen--editing">
+						<textarea value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} className="inno-markdown-code-editor inno-markdown-code-editor--fullscreen" />
+					</div>
+				) : renderedCode(true)}
 			</MarkdownFullscreenDialog>
 		</Fragment>
 	);

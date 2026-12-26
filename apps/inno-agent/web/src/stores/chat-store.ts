@@ -5,6 +5,8 @@ import { getSession } from "../api/sessions.js";
 import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
 import { notebookStore } from "./notebook-store.js";
+import { settingsStore } from "./settings-store.js";
+import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
 import type { JobRunStreamEvent } from "../types/jobs.js";
 import { restoredQuestionPrompt } from "../utils/questionnaire.js";
@@ -458,6 +460,23 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.lastUserPrompt = prompt;
 		this.lastImages = images;
 		const clientRequestId = createClientRequestId();
+		const isManualCompactionPrompt = prompt.trim() === "/compact-now";
+		let previousModelConfig: ChatMessage["modelConfig"];
+		if (!isManualCompactionPrompt) {
+			for (let idx = this.messages.length - 1; idx >= 0; idx -= 1) {
+				const candidate = this.messages[idx];
+				if (candidate?.role === "user" && candidate.modelConfig) {
+					previousModelConfig = candidate.modelConfig;
+					break;
+				}
+			}
+		}
+		const currentModelConfig = isManualCompactionPrompt
+			? undefined
+			: resolveEffectiveModelConfig(settingsStore.settings);
+		const modelSwitch = isManualCompactionPrompt
+			? undefined
+			: diffModelConfigs(previousModelConfig, currentModelConfig);
 		this.messages = [...this.messages, {
 			role: "user",
 			content: prompt,
@@ -468,6 +487,8 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				mimeType,
 			})),
 			attachments,
+			...(currentModelConfig ? { modelConfig: currentModelConfig } : {}),
+			...(modelSwitch ? { modelSwitch } : {}),
 			transient: true,
 			complete: false,
 		}];
@@ -1065,7 +1086,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 						canonicalTrace?.traceEvents?.length
 						|| canonicalTrace?.trace?.some((step) => step.kind !== "skill"),
 					);
-					if (this.streamingTrace.length && !hasCanonicalTrace) {
+					if (this.streamingTrace.length && !hasCanonicalTrace && canonicalTrace?.notificationKind !== "compaction") {
 						if (assistantIndex >= 0) {
 							history[assistantIndex] = {
 								...history[assistantIndex]!,

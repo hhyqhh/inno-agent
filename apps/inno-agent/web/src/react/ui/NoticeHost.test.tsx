@@ -46,6 +46,9 @@ describe("NoticeHost", () => {
 		});
 		expect(screen.getByText("定时任务「每日精读」已就绪")).toBeTruthy();
 		expect(screen.getByText("15 秒后自动开始")).toBeTruthy();
+		const slot = screen.getByText("15 秒后自动开始").closest("[data-notice-uid]");
+		const uid = slot?.getAttribute("data-notice-uid");
+		expect(uid).toBeTruthy();
 
 		act(() => {
 			morphNotice("scheduled:occ-1", {
@@ -57,17 +60,94 @@ describe("NoticeHost", () => {
 		expect(screen.queryByText("定时任务「每日精读」已就绪")).toBeNull();
 		expect(screen.getByText("已跳过本次学习计划时段")).toBeTruthy();
 
-		const card = screen.getByRole("status");
-		expect(card.classList.contains("is-morphing")).toBe(true);
-		expect(card.style.height).toBe("");
-		expect(card.style.transition).toBe("");
-		const progressBar = card.querySelector<HTMLElement>(".inno-notice-progress-bar");
-		expect(progressBar?.style.animationDuration).toBe("2000ms");
+		const receipt = screen.getByText("已跳过本次学习计划时段").closest("[data-notice-uid]");
+		expect(receipt).toBe(slot);
+		expect(receipt?.getAttribute("data-notice-uid")).toBe(uid);
+		expect(document.querySelectorAll("[data-notice-uid]")).toHaveLength(1);
+		expect(receipt?.querySelector(".is-toast")).toBeTruthy();
+		expect(receipt?.querySelector(".inno-notice-progress-bar, [role=timer]")).toBeNull();
+	});
 
+	it("uses a single deadline ring across updates, including a partially elapsed reminder", () => {
+		vi.useFakeTimers();
+		render(<NoticeHost />);
+		const onExpire = vi.fn();
+		const reminder = {
+			kind: "banner" as const, title: "每日精读", meta: "未处理将再次提醒",
+			duration: 10000, deadlineMs: Date.now() + 6000, onExpire,
+		};
+		act(() => { upsertNotice("pending", { ...reminder, description: "6 秒后收起" }); });
+		const timer = screen.getByRole("timer");
+		const arc = timer.querySelector<SVGCircleElement>("circle:last-child");
+		expect(arc?.style.animationDuration).toBe("10000ms");
+		expect(arc?.style.animationDelay).toBe("-4000ms");
+		fireEvent.mouseEnter(timer);
 		act(() => {
-			vi.advanceTimersByTime(250);
+			vi.advanceTimersByTime(1000);
+			upsertNotice("pending", { ...reminder, description: "5 秒后收起" });
 		});
-		expect(card.classList.contains("is-morphing")).toBe(false);
+		expect(screen.getByText("5 秒后收起")).toBe(timer);
+		expect(timer.querySelector("circle:last-child")).toBe(arc);
+		expect(arc?.style.animationDelay).toBe("-4000ms");
+		expect(screen.getByText("未处理将再次提醒")).toBeTruthy();
+		act(() => { vi.advanceTimersByTime(5100); });
+		expect(onExpire).toHaveBeenCalledTimes(1);
+	});
+
+	it("preserves per-toast hover timing and action semantics without a second Radix timeout", () => {
+		vi.useFakeTimers();
+		render(<NoticeHost />);
+		const onClick = vi.fn();
+		act(() => {
+			pushNotice({ title: "同步失败", description: "检查网络", duration: 1000,
+				action: { label: "重试", dismissOnClick: false, onClick } });
+			pushNotice({ title: "其他提示", duration: 1000 });
+		});
+		const card = screen.getByText("检查网络").closest(".inno-notice")!;
+		fireEvent.mouseEnter(card);
+		act(() => { vi.advanceTimersByTime(6500); });
+		expect(screen.queryByText("其他提示")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(onClick).toHaveBeenCalledTimes(1);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(screen.getByText("同步失败")).toBeTruthy();
+		fireEvent.mouseLeave(card);
+		act(() => { vi.advanceTimersByTime(1500); });
+		expect(screen.queryByText("同步失败")).toBeNull();
+	});
+
+	it("keeps banner actions outside the Radix tab sequence and targets the active toast scope with F8", () => {
+		render(<NoticeHost />);
+		act(() => {
+			pushNotice({ title: "聊天", scope: "chat" });
+			pushNotice({ title: "文档", scope: "workspace" });
+			pushNotice({ title: "任务", scope: "workspace", kind: "banner", action: { label: "执行" } });
+		});
+		const viewport = screen.getByText("文档").closest(".inno-notice-stack");
+		expect(viewport).toBeTruthy();
+		expect(screen.getByRole("button", { name: "执行" }).closest(".inno-notice-stack")).toBeNull();
+		fireEvent.keyDown(document, { key: "F8", code: "F8" });
+		expect(document.activeElement).toBe(viewport);
+	});
+
+	it("dispatches each explicit close only once across Radix and the global Escape handler", () => {
+		vi.useFakeTimers();
+		const onDismiss = vi.fn();
+		render(<NoticeHost />);
+		act(() => {
+			pushNotice({ title: "常驻", duration: 0, onDismiss, dismissOnEscape: false });
+			pushNotice({ title: "临时", duration: 0, onDismiss });
+		});
+		fireEvent.keyDown(screen.getByText("临时"), { key: "Escape" });
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(screen.queryByText("临时")).toBeNull();
+		fireEvent.keyDown(screen.getByText("常驻"), { key: "Escape" });
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+		expect(onDismiss).toHaveBeenCalledTimes(2);
+		act(() => { vi.advanceTimersByTime(500); });
+		expect(screen.queryByText("常驻")).toBeNull();
 	});
 
 	it("auto-dismisses a morphed receipt toast after its duration without hover pause", () => {
@@ -470,5 +550,46 @@ describe("NoticeHost", () => {
 		} finally {
 			wrapper.remove();
 		}
+	});
+
+	it("keeps a persistent dismissible banner visible until the user explicitly closes it", () => {
+		vi.useFakeTimers();
+		const onDismiss = vi.fn();
+		render(<NoticeHost />);
+
+		act(() => {
+			upsertNotice("in-app-reminder:rem_1", {
+				kind: "banner",
+				tone: "accent",
+				title: "晚间未打卡提醒",
+				description: "今日学习打卡尚未完成，记得抽空完成学习计划。",
+				meta: "打卡提醒 · 12月26日 21:30",
+				duration: 0,
+				pauseOnHover: false,
+				dismissible: true,
+				dismissOnEscape: false,
+				onDismiss,
+			});
+		});
+
+		expect(screen.queryByRole("timer")).toBeNull();
+		expect(screen.getByText("晚间未打卡提醒")).toBeTruthy();
+		expect(screen.getByText("今日学习打卡尚未完成，记得抽空完成学习计划。")).toBeTruthy();
+
+		// Must not auto-dismiss over time or on Escape.
+		act(() => {
+			vi.advanceTimersByTime(60 * 60_000);
+		});
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.getByText("晚间未打卡提醒")).toBeTruthy();
+		expect(onDismiss).not.toHaveBeenCalled();
+
+		// Clicking the explicit close button invokes onDismiss and removes the banner.
+		fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+		expect(screen.queryByText("晚间未打卡提醒")).toBeNull();
 	});
 });

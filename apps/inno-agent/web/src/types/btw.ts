@@ -1,4 +1,4 @@
-import type { ChatTraceStep } from "./chat.js";
+import type { ChatTraceStep, ModelSwitchNotice, TurnModelConfig } from "./chat.js";
 import type { InnoThinkingLevel } from "./settings.js";
 
 /** Side-question data lives beside the main conversation and never enters the
@@ -31,6 +31,10 @@ export interface BtwExchange extends BtwThreadTurn {
 	traceSteps?: ChatTraceStep[];
 	/** Clickable file/session references returned by read-only investigation. */
 	refs?: BtwReference[];
+	/** Active model/thinking configuration used when this question was sent. */
+	modelConfig?: TurnModelConfig;
+	/** Set on follow-up questions when model or thinking level changed since the previous exchange. */
+	modelSwitch?: ModelSwitchNotice;
 }
 
 export interface BtwTabState {

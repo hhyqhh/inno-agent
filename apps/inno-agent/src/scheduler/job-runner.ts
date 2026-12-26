@@ -1,10 +1,8 @@
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
-import { getAgentExecutor } from "../agent/executor.js";
 import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
 import {
-	appendAssistantNotification,
 	createEmptySessionFile,
 	getCurrentSessionChannelHint,
 	getSessionIfInitialized,
@@ -134,9 +132,6 @@ export async function executeJob(
 				outputPreview: output,
 				trigger,
 			});
-			if (options?.sessionPath) {
-				await getAgentExecutor().appendAssistantNotificationInSession(options.sessionPath, output);
-			}
 			await jobStore.mutate(job.id, (current) => ({
 				lastRunAt: finishedAt.toISOString(),
 				lastStatus: "skipped",
@@ -157,16 +152,16 @@ export async function executeJob(
 			}
 			: undefined;
 
-	// Resolve target session for scheduled runs in worker-pool standalone mode
-	// (where Master has no in-process AgentSession, so falling back to
-	// runPromptSerialized/appendAssistantNotification would throw).
+	// Reminder jobs never write to chat sessions (they deliver via external
+	// channels or the persistent in-app banner store), so only resolve a session
+	// path for agent-executed tasks.
 	const resolveScheduledSessionPath = async (): Promise<string | undefined> => {
 		if (options?.sessionPath) return options.sessionPath;
 		if (getSessionIfInitialized()) return undefined;
 		return createEmptySessionFile();
 	};
 
-	const targetSessionPath = await resolveScheduledSessionPath();
+	const targetSessionPath = isReminderJob ? undefined : await resolveScheduledSessionPath();
 
 	const output = job.taskType === "push_reminder"
 			? formatReminderOutput(job.prompt)
@@ -183,16 +178,12 @@ export async function executeJob(
 					externalLifecycle: streamLifecycle,
 				})
 				: await runPromptSerialized(job.prompt);
-		if (isReminderJob) {
-			if (targetSessionPath) await getAgentExecutor().appendAssistantNotificationInSession(targetSessionPath, output);
-			else if (getSessionIfInitialized()) appendAssistantNotification(output);
-		}
 
 		let pushedToChannel: string | undefined;
 		let pushSkippedReason: string | undefined;
 		const target = job.channel ? (job.target ?? channelRegistry.getDefaultTarget(job.channel)) : undefined;
 		if (job.delivery === "in_app") {
-			// The conversation notification above is the configured destination.
+			// Delivered via the persistent in-app reminder banner below.
 		} else if (job.channel && target) {
 			const channel = channelRegistry.get(job.channel);
 			if (channel) {
@@ -247,6 +238,20 @@ export async function executeJob(
 				},
 			);
 			if (notified) pushedToChannel = notified;
+		}
+
+		// Persist an in-app banner for pure in-app reminders (or reminders without
+		// a configured external channel). External pushes that succeeded do not
+		// duplicate into the in-app banner.
+		if (isReminderJob && (job.delivery === "in_app" || (!pushedToChannel && !job.channel))) {
+			const reminderTaskType = isCheckInReminder ? "check_in_reminder" : "push_reminder";
+			await jobStore.inAppReminders.upsertAsync({
+				jobId: job.id,
+				jobName: job.name || (isCheckInReminder ? "今日学习打卡提醒" : "定时提醒"),
+				taskType: reminderTaskType,
+				body: output,
+			});
+			logger.info({ jobId: job.id, runId, taskType: reminderTaskType }, "In-app reminder persisted");
 		}
 
 		// For reminder jobs with an explicitly configured channel, delivery is
@@ -466,9 +471,19 @@ function formatReminderOutput(prompt: string): string {
 		.trim() || trimmed;
 }
 
+const LEGACY_CHECK_IN_REMINDER_PROMPTS = new Set([
+	"检查今日学习打卡状态，若未完成则发送温和提醒。",
+	"Check today's study check-in status and send a gentle reminder if incomplete.",
+]);
+
 function formatCheckInReminderOutput(prompt: string): string {
 	const trimmed = prompt.trim();
-	return trimmed || "今天还有学习任务未完成。完成今日计划后，学习打卡会自动完成。";
+	// Map legacy instruction-style preset prompts to user-facing reminder text
+	// because check_in_reminder delivers directly without invoking the LLM.
+	if (!trimmed || LEGACY_CHECK_IN_REMINDER_PROMPTS.has(trimmed)) {
+		return "今日学习打卡尚未完成，记得抽空完成学习计划。";
+	}
+	return trimmed;
 }
 
 function inferChannel(job: ScheduledJob, channelRegistry: ChannelRegistry): ScheduledJob["channel"] | undefined {

@@ -10,9 +10,13 @@ vi.mock("react-i18next", () => ({
 }));
 
 import type { ChatMessage } from "../../types/chat.js";
+import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
 import { MessageBubble } from "./MessageBubble.js";
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	clearNotices();
+});
 
 const plainUserMessage: ChatMessage = {
 	role: "user",
@@ -88,7 +92,7 @@ describe("MessageBubble edit and resend", () => {
 		try {
 			const now = new Date();
 			const timestamp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 22, 35).getTime();
-			render(<MessageBubble message={{ ...plainUserMessage, timestamp }} />);
+			render(<><NoticeHost /><MessageBubble message={{ ...plainUserMessage, timestamp }} /></>);
 
 			expect(screen.getByText("22:35")).toBeTruthy();
 			fireEvent.click(screen.getByRole("button", { name: "common.copy" }));
@@ -96,6 +100,11 @@ describe("MessageBubble edit and resend", () => {
 			await waitFor(() => {
 				expect(writeText).toHaveBeenCalledWith(plainUserMessage.content);
 			});
+			expect(await screen.findByText("common.copiedToClipboard")).toBeTruthy();
+			writeText.mockRejectedValueOnce(new Error("clipboard denied"));
+			fireEvent.click(screen.getByRole("button", { name: "common.copied" }));
+			expect(await screen.findByText("common.copyFailed")).toBeTruthy();
+			expect(screen.queryByText("common.copiedToClipboard")).toBeNull();
 		} finally {
 			Object.defineProperty(navigator, "clipboard", {
 				configurable: true,
@@ -122,4 +131,74 @@ describe("MessageBubble edit and resend", () => {
 		expect(onRetry).toHaveBeenCalledTimes(1);
 	});
 
+	it("renders compaction notifications as a centered pill with elapsed duration even when legacy traces are present", () => {
+		const { container } = render(
+			<MessageBubble
+				message={{
+					role: "assistant",
+					content: "上下文压缩完成：约 121,208 → 37,327 tokens。",
+					timestamp: 1_700_000_011_000,
+					notificationKind: "compaction",
+					traceStartedAt: new Date(1_700_000_000_000).toISOString(),
+					traceFinishedAt: new Date(1_700_000_011_000).toISOString(),
+					trace: [
+						{ id: "skill:loaded", kind: "skill", status: "completed", title: "已预载 5 个技能", skillState: "loaded" },
+						{ id: "sys:1", kind: "system", status: "completed", title: "上下文整理完成", eventType: "compaction_end", eventDetail: { aborted: false } },
+					],
+				}}
+				showRetry
+				onRetry={vi.fn()}
+			/>,
+		);
+		const status = container.querySelector(".inno-compaction-divider[role='status']");
+		expect(status).not.toBeNull();
+		expect(status?.textContent).toContain("上下文压缩完成：约 121,208 → 37,327 tokens");
+		expect(status?.textContent).toContain("chat.trace.durationSeconds");
+		expect(screen.queryByRole("button", { name: "common.copy" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "chat.retryLast" })).toBeNull();
+	});
+
+	it("hides preloaded skill count when hidePreloadedSkills is enabled while keeping invoked skills", () => {
+		render(
+			<MessageBubble
+				message={{
+					role: "assistant",
+					content: "done",
+					timestamp: 1,
+					trace: [
+						{ id: "skill:loaded", kind: "skill", status: "completed", title: "已预载 5 个技能", skillState: "loaded" },
+						{ id: "skill:docs:1", kind: "skill", status: "completed", title: "已载入技能 · docs", skillName: "docs", skillState: "expanded" },
+					],
+				}}
+				hidePreloadedSkills
+			/>,
+		);
+		expect(screen.queryByText("已预载 5 个技能")).toBeNull();
+		expect(screen.getByText("done")).toBeTruthy();
+	});
+
+	it("renders a centered modelSwitch divider above a user bubble", () => {
+		const { container } = render(
+			<MessageBubble
+				message={{
+					...plainUserMessage,
+					modelSwitch: {
+						fromProvider: "deepseek",
+						fromModelId: "deepseek-flash",
+						fromThinkingLevel: "medium",
+						toProvider: "anthropic",
+						toModelId: "claude-sonnet",
+						toThinkingLevel: "high",
+					},
+				}}
+				availableModels={[
+					{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true, thinkingLevels: ["off", "medium", "high"], input: ["text"], contextWindow: 128_000, maxTokens: 8192 },
+					{ provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet 4", reasoning: true, thinkingLevels: ["off", "medium", "high"], input: ["text"], contextWindow: 200_000, maxTokens: 8192 },
+				]}
+			/>,
+		);
+		const divider = container.querySelector(".inno-compaction-divider[role='status']");
+		expect(divider).not.toBeNull();
+		expect(divider?.textContent).toContain("→");
+	});
 });

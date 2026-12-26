@@ -58,12 +58,19 @@ const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", 
  */
 export function isTraceStepVisible(step: ChatTraceStep): boolean {
 	if (step.kind !== "system") return true;
-	// Settlement is internal bookkeeping, not a chat card. Its normal
-	// { aborted: false } detail otherwise matches the error keyword filter.
-	if (step.eventType?.toLowerCase() === "agent_settled") return false;
+	const eventType = step.eventType?.toLowerCase();
+	// Settlement and successful compaction_start/compaction_end are internal bookkeeping,
+	// not chat cards. When compaction_end merges into compaction_start, its normal
+	// { aborted: false } detail would otherwise false-match the error regex below.
+	if (eventType === "agent_settled") return false;
+	if ((eventType === "compaction_start" || eventType === "compaction_end") && step.status !== "error") {
+		const detail = step.eventDetail && typeof step.eventDetail === "object"
+			? step.eventDetail as Record<string, unknown>
+			: null;
+		if (detail?.aborted !== true && !detail?.errorMessage) return false;
+	}
 	if (step.workspaceChanges?.length) return true;
 	if (step.status === "error") return true;
-	const eventType = step.eventType?.toLowerCase();
 	if (eventType && ACTIONABLE_SYSTEM_EVENTS.has(eventType)) return true;
 	const searchable = [
 		step.title,

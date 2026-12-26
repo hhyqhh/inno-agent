@@ -160,7 +160,20 @@ export function buildContextUsage(
 		return unavailableContextUsage(sessionId, "unavailable");
 	}
 	const base = { sessionId, contextWindow: usage.contextWindow };
-	if (usage.tokens === null) {
+	const postCompaction = usage.tokens === null;
+	// After compaction, Pi SDK returns tokens: null until the next LLM response
+	// reports exact usage. Estimate locally from the compacted messages, system
+	// prompt, and active tool schemas so the ring and popover stay immediately
+	// usable instead of showing a misleading "waiting" state.
+	if (
+		postCompaction
+		&& (
+			typeof session.systemPrompt !== "string"
+			|| !Array.isArray(session.messages)
+			|| typeof session.getActiveToolNames !== "function"
+			|| typeof session.getAllTools !== "function"
+		)
+	) {
 		return { ...base, status: "pending", source: "sdk", tokens: null, percent: null, breakdown: [] };
 	}
 	const weights = { system: 0, tools: 0, messages: 0, mcp: 0, skills: 0 };
@@ -180,11 +193,12 @@ export function buildContextUsage(
 	for (const message of session.messages) weights.messages += estimateTokens(message);
 	const entries = Object.entries(weights) as Array<[keyof typeof weights, number]>;
 	const weightTotal = entries.reduce((sum, [, value]) => sum + value, 0);
-	// Before the first successful provider response the SDK only estimates messages,
-	// omitting the system prompt and schemas. Include them in the initial estimate.
+	// Before the first successful provider response (or right after compaction,
+	// when the SDK reports tokens: null), estimate from system prompt, schemas,
+	// and current messages so the breakdown reflects actual context occupancy.
 	const cache = summarizeCacheMetrics(session.messages);
-	const hasUsage = cache !== undefined;
-	const rawTotal = hasUsage ? usage.tokens : weightTotal;
+	const hasUsage = !postCompaction && cache !== undefined;
+	const rawTotal = hasUsage ? usage.tokens! : weightTotal;
 	if (!Number.isFinite(rawTotal) || rawTotal < 0) return unavailableContextUsage(sessionId, "unavailable");
 	const tokens = Math.round(rawTotal);
 	// Largest-remainder allocation keeps the category tokens equal to the total.
@@ -199,6 +213,7 @@ export function buildContextUsage(
 	const speed = speedOverride ?? getSessionSpeedMetrics(sessionId);
 	return {
 		...base, status: "ready", source: hasUsage ? "sdk" : "estimated", tokens,
+		...(postCompaction ? { postCompaction: true } : {}),
 		percent: tokens / usage.contextWindow * 100,
 		breakdown: parts.map(({ id, tokens }) => ({ id, tokens, percent: tokens / usage.contextWindow * 100 })),
 		...(cache ? { cache } : {}),

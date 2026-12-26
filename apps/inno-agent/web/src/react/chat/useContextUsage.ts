@@ -12,6 +12,7 @@ type CachedContextUsage = {
 	sessionId: string;
 	status: "ready";
 	source: "sdk" | "estimated";
+	postCompaction?: boolean;
 	tokens: number;
 	contextWindow: number;
 	percent: number;
@@ -38,7 +39,9 @@ function readCachedSummary(cacheKey: string, sessionId: string): SessionContextU
 			|| !Number.isFinite(tokens) || tokens < 0 || !Number.isFinite(contextWindow) || contextWindow <= 0
 			|| !Number.isFinite(percent) || !Number.isFinite(updatedAt) || Date.now() - updatedAt > CACHE_TTL_MS) return null;
 		return {
-			sessionId, status: "ready", source: item.source, tokens, contextWindow, percent, breakdown: [],
+			sessionId, status: "ready", source: item.source,
+			...(item.postCompaction === true ? { postCompaction: true } : {}),
+			tokens, contextWindow, percent, breakdown: [],
 		};
 	} catch {
 		return null;
@@ -53,6 +56,7 @@ function writeCachedSummary(cacheKey: string, data: SessionContextUsage) {
 		const existing = parsed && typeof parsed === "object" ? Object.entries(parsed as Record<string, unknown>) : [];
 		const next: CachedContextUsage = {
 			sessionId: data.sessionId, status: "ready", source: data.source,
+			...(data.postCompaction ? { postCompaction: true } : {}),
 			tokens: data.tokens, contextWindow: data.contextWindow, percent: data.percent, updatedAt: Date.now(),
 		};
 		const entries = [...existing.filter(([key]) => key !== cacheKey), [cacheKey, next] as const]

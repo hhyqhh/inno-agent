@@ -630,7 +630,8 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				</Dialog>
 			) : null}
 
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-5 sm:px-6 sm:py-6">
+			{/* Fixed padding avoids a 4px vertical/horizontal jump when expanding a narrow desktop window across the 640px (sm:) viewport breakpoint. */}
+			<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
 				<div className="flex min-w-0 flex-1 flex-col gap-6">
 					{/* Top Header: Workspace switcher + minimal icon actions */}
 					<header className="flex items-center justify-between gap-2">

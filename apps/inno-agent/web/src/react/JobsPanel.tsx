@@ -4,7 +4,7 @@ import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { jobsStore } from "../stores/jobs-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
-import { listJobRuns } from "../api/jobs.js";
+import { listJobRuns, runJob } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
 import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
 import { useStoreSnapshot } from "./hooks.js";
@@ -14,6 +14,7 @@ import {
 	Input,
 	JobsListSkeleton,
 	promptConfirm,
+	pushNotice,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -28,6 +29,7 @@ import { JobListItem } from "./jobs/JobListItem.js";
 import { JobRunHistoryList } from "./jobs/JobRunHistoryList.js";
 import { JobFormDialog, type JobFormState } from "./jobs/JobFormDialog.js";
 import { runJobInConversation } from "./jobs/runJobInConversation.js";
+import { refreshInAppReminders } from "./chat/ScheduledRunBanner.js";
 import {
 	DEFAULT_SCHEDULE,
 	cronToSchedule,
@@ -234,6 +236,36 @@ export function JobsPanel() {
 	}
 
 	async function handleRunJob(job: ScheduledJob): Promise<void> {
+		if (!requiresCheckIn(job.taskType)) {
+			try {
+				const result = await runJob(job.id);
+				void jobsStore.load();
+				void loadRuns();
+				refreshInAppReminders();
+				if (!result.success) {
+					pushNotice({
+						tone: "danger",
+						title: result.error || t("jobs.inAppReminder.runFailed", "提醒发送失败"),
+					});
+				} else if (result.pushedToChannel) {
+					pushNotice({
+						tone: "success",
+						title: t("jobs.inAppReminder.sentToChannel", "已推送提醒至 {{channel}}", { channel: result.pushedToChannel }),
+					});
+				} else if (result.output?.includes("跳过")) {
+					pushNotice({
+						tone: "neutral",
+						title: result.output,
+					});
+				}
+			} catch (err) {
+				pushNotice({
+					tone: "danger",
+					title: err instanceof Error ? err.message : t("jobs.inAppReminder.runFailed", "提醒发送失败"),
+				});
+			}
+			return;
+		}
 		await runJobInConversation(job, t);
 		void loadRuns();
 	}

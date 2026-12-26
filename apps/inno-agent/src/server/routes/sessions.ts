@@ -407,13 +407,15 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		if (executor.mode === "worker-pool") {
 			// 1. Hot path: in-memory worker-pool cache (already model-key checked).
 			const cached = executor.getSessionContextUsage?.(id);
-			if (cached) {
+			if (cached && cached.status === "ready") {
 				return honoJson(c, 200, cached);
 			}
 			// 2. Durable snapshot in state.db: survives restarts without waking a worker.
+			//    Skip legacy "pending" post-compaction snapshots so they recompute into
+			//    an immediate local estimate on demand.
 			const currentModelKey = getCurrentModelKey?.();
 			const persisted = readSessionContextUsage?.(id, currentModelKey);
-			if (persisted) {
+			if (persisted && persisted.status === "ready") {
 				executor.seedSessionContextUsage?.(id, persisted, currentModelKey);
 				return honoJson(c, 200, persisted);
 			}

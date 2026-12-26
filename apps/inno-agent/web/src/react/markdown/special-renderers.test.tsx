@@ -75,6 +75,9 @@ describe("special markdown renderer failures", () => {
 
 		expect(container.textContent).toContain("前置文本仍然可见。");
 		expect(container.textContent).toContain("后置文本仍然可见。");
+		expect(container.textContent).toContain("预览加载失败，已展示源码");
+		expect(container.textContent).not.toContain("正在加载预览");
+		expect(container.querySelector('button[aria-label="重试预览"]')).not.toBeNull();
 		expect(container.querySelector('[data-inno-source-fallback]')?.textContent).toContain("故障回退");
 		expect(container.querySelector(".inno-markdown > pre")).toBeNull();
 		expect(error).toHaveBeenCalled();

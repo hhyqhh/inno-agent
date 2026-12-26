@@ -16,6 +16,21 @@ export interface PersistedQuestion {
  * server routes, L3 memory indexer, and skill-generator trace extraction.
  */
 
+export interface TurnModelConfig {
+	provider?: string;
+	modelId?: string;
+	thinkingLevel?: string;
+}
+
+export interface ModelSwitchNotice {
+	fromProvider?: string;
+	fromModelId?: string;
+	fromThinkingLevel?: string;
+	toProvider?: string;
+	toModelId?: string;
+	toThinkingLevel?: string;
+}
+
 export interface SessionMessageSummary {
 	role: "user" | "assistant";
 	content: string;
@@ -48,6 +63,11 @@ export interface SessionMessageSummary {
 	/** Distinguishes background-appended notifications (in-app scheduled reminders,
 	 *  manual context compaction receipts, or brought-back btw Q/A notes) from normal assistant replies. */
 	notificationKind?: "scheduler" | "compaction" | "btw";
+	/** Active model/thinking configuration recorded for this user turn. */
+	modelConfig?: TurnModelConfig;
+	/** Set on user turns (turn 2+) when the effective model or thinking level
+	 *  changed compared to the previous user turn on the active branch. */
+	modelSwitch?: ModelSwitchNotice;
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured chat attachments (bubble bindings + loose files) merged in
 	 * from the attachments sidecar; not stored in the session JSONL itself. */

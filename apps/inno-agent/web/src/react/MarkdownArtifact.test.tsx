@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearNotices, NoticeHost } from "./ui/NoticeHost.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { isEnhancedCodeLanguage } from "./MarkdownRuntime.js";
@@ -55,6 +56,28 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
+	it("confirms copying Python code only after the clipboard write succeeds", async () => {
+		const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+		let finish!: () => void;
+		const writeText = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+		try {
+			const { getByRole, queryByText, findByText, unmount } = render(
+				<><NoticeHost /><MarkdownArtifact content={"```python\nprint(1)\n```"} /></>,
+			);
+			fireEvent.click(getByRole("button", { name: "复制代码" }));
+			expect(writeText).toHaveBeenCalledWith("print(1)\n");
+			expect(queryByText("已复制到剪贴板")).toBeNull();
+			finish();
+			expect(await findByText("已复制到剪贴板")).toBeTruthy();
+			unmount();
+		} finally {
+			clearNotices();
+			if (previous) Object.defineProperty(navigator, "clipboard", previous);
+			else Reflect.deleteProperty(navigator, "clipboard");
+		}
+	});
+
 	it("renders a static Python fence with the final code block on first paint", () => {
 		const { container } = render(<MarkdownArtifact content={["```python", "print(1)", "```"].join("\n")} />);
 
@@ -68,30 +91,51 @@ describe("MarkdownArtifact", () => {
 		// finish importing it before this toolbar-interaction assertion.
 		await waitFor(() => expect(getByRole("button", { name: "更多" })).not.toBeNull(), { timeout: 5_000 });
 		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
-		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
-		const dialog = getByRole("dialog", { name: "Mermaid 全屏查看" });
+		fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
+		const dialog = getByRole("dialog", { name: "Mermaid 放大查看" });
 		fireEvent.pointerDown(dialog.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!, { button: 0, pointerType: "mouse" });
 		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
-		expect(getByRole("menu").textContent).not.toContain("全屏查看");
+		expect(getByRole("menu").textContent).not.toContain("放大查看");
 	});
 
-	it("uses one language header in fullscreen and restores the inline code on exit", async () => {
-		const { container, getByRole } = render(<MarkdownArtifact content={"```python\nprint(1)\n```"} />);
+	it("uses one language header in fullscreen, exposes direct actions, supports editing, and restores the inline code on exit", async () => {
+		const { container, getByRole, queryByRole } = render(<MarkdownArtifact content={"```python\nprint(1)\n```"} />);
 		await waitFor(() => expect(container.querySelector('[data-inno-code-block]')).not.toBeNull());
 		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
-		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
-		const dialog = getByRole("dialog", { name: "代码全屏查看" });
+		fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
+		const dialog = getByRole("dialog", { name: "代码放大查看" });
+		expect(dialog.className).toContain("inno-markdown-fullscreen--content");
 		expect(dialog.querySelector(".inno-markdown-fullscreen-title")?.textContent).toBe("python");
 		expect(dialog.querySelector('[data-streamdown="code-block-header"]')).toBeNull();
 		expect(dialog.querySelector('.inno-code-fullscreen [data-inno-code-body]')?.textContent).toContain("print(1)");
 		expect(dialog.querySelector('button[aria-label="运行代码"]')).not.toBeNull();
-		fireEvent.pointerDown(dialog.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!, { button: 0, pointerType: "mouse" });
-		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
-		expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("全屏查看");
-		fireEvent.keyDown(document, { key: "Escape" });
-		// Escape also exits the fullscreen viewer. Reopen to exercise its button.
+		expect(dialog.querySelector('button[aria-label="编辑副本"]')).not.toBeNull();
+		expect(dialog.querySelector('button[aria-label="自动换行"]')).not.toBeNull();
+		expect(dialog.querySelector('button[aria-label="下载代码"]')).not.toBeNull();
+		expect(dialog.querySelector('button[aria-label="更多"]')).toBeNull();
+
+		// Fullscreen supports inline copy editing directly inside the modal.
+		fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="编辑副本"]')!);
+		const editor = dialog.querySelector<HTMLTextAreaElement>("textarea.inno-markdown-code-editor--fullscreen");
+		expect(editor).not.toBeNull();
+		fireEvent.change(editor!, { target: { value: "print(2)" } });
+		fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="应用更改"]')!);
+		expect(dialog.querySelector('.inno-code-fullscreen [data-inno-code-body]')?.textContent).toContain("print(2)");
+		expect(dialog.querySelector('button[aria-label="恢复模型原文"]')).not.toBeNull();
+		fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="恢复模型原文"]')!);
+		expect(dialog.querySelector('.inno-code-fullscreen [data-inno-code-body]')?.textContent).toContain("print(1)");
+
+		// Running code from fullscreen exits the modal so terminal output is visible.
+		fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="运行代码"]')!);
+		expect(queryByRole("dialog", { name: "代码放大查看" })).toBeNull();
+
+		// Reopen and verify Escape & Exit button.
 		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
-		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+		fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(queryByRole("dialog", { name: "代码放大查看" })).toBeNull();
+		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
+		fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
 		fireEvent.click(getByRole("dialog").querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]')!);
 		expect(container.querySelector('[data-streamdown="code-block-header"]')?.textContent).toContain("python");
 		expect(container.querySelector('[data-inno-code-body]')?.textContent).toContain("print(1)");
@@ -136,6 +180,34 @@ describe("MarkdownArtifact", () => {
 			expect(container.querySelector('[data-inno-artifact="svg"] iframe')).not.toBeNull();
 		});
 		expect(container.querySelector(".inno-markdown-code-fallback")).toBeNull();
+	});
+
+	it("renders raw gradient SVG with defs and text as an interactive SVG preview", async () => {
+		const source = [
+			"这是一个可直接保存为 `.svg` 的矢量图形文件：",
+			"",
+			'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300" role="img" aria-label="渐变圆与文字">',
+			"  <defs>",
+			'    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">',
+			'      <stop offset="0%" stop-color="#0f172a"/>',
+			'      <stop offset="100%" stop-color="#1e3a8a"/>',
+			"    </linearGradient>",
+			'    <radialGradient id="circleGrad" cx="35%" cy="30%" r="75%">',
+			'      <stop offset="0%" stop-color="#a5f3fc"/>',
+			'      <stop offset="100%" stop-color="#6366f1"/>',
+			"    </radialGradient>",
+			"  </defs>",
+			'  <rect width="480" height="300" rx="16" fill="url(#bgGrad)"/>',
+			'  <circle cx="240" cy="132" r="72" fill="url(#circleGrad)"/>',
+			'  <text x="240" y="140" text-anchor="middle" fill="#f8fafc">Inno</text>',
+			"</svg>",
+		].join("\n");
+		const { container } = render(<MarkdownArtifact content={source} />);
+
+		await waitFor(() => {
+			expect(container.querySelector('[data-inno-artifact="svg"] iframe')).not.toBeNull();
+		});
+		expect(container.querySelector('[data-inno-source-fallback]')).toBeNull();
 	});
 
 	it("routes a bare inline svg block to the svg artifact renderer", async () => {
@@ -220,10 +292,10 @@ describe("MarkdownArtifact", () => {
 		expect(getByRole("button", { name: "重置交互预览" })).not.toBeNull();
 		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
 		expect(getByRole("menuitem", { name: "分屏查看" })).not.toBeNull();
-		expect(getByRole("menuitem", { name: "全屏查看" })).not.toBeNull();
+		expect(getByRole("menuitem", { name: "放大查看" })).not.toBeNull();
 		expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 		expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("script-src 'unsafe-inline'");
-		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+		fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
 		const fullscreenDialog = getByRole("dialog");
 		expect(fullscreenDialog.querySelector('button[aria-label="重置交互预览"]')).not.toBeNull();
 		expect(fullscreenDialog.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
@@ -383,7 +455,7 @@ describe("MarkdownArtifact", () => {
 			fireEvent.click(getByRole("button", { name: "重置视图" }));
 			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe(""));
 			fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
-			fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+			fireEvent.click(getByRole("menuitem", { name: "放大查看" }));
 			const fullscreenDialog = getByRole("dialog");
 			await waitFor(() => expect(fullscreenDialog.querySelector("iframe")).not.toBeNull());
 			expect(fullscreenDialog.querySelector<HTMLElement>(".inno-markdown-svg-preview")?.style.aspectRatio).toBe("");
@@ -446,17 +518,17 @@ describe("MarkdownArtifact", () => {
 		fireEvent.pointerDown(moreButton, { button: 0, pointerType: "mouse" });
 		await waitFor(() => expect(moreButton.getAttribute("aria-expanded")).toBe("true"));
 		expect(getByRole("menuitem", { name: "导出 Excel" })).not.toBeNull();
-		expect(getByRole("menuitem", { name: "全屏查看表格" })).not.toBeNull();
+		expect(getByRole("menuitem", { name: "放大查看表格" })).not.toBeNull();
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(queryByRole("menu")).toBeNull();
 		fireEvent.pointerDown(moreButton, { button: 0, pointerType: "mouse" });
-		fireEvent.click(getByRole("menuitem", { name: "全屏查看表格" }));
-		expect(getByRole("dialog", { name: "表格全屏查看" })).not.toBeNull();
-		expect(getByRole("dialog", { name: "表格全屏查看" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("复制为富文本");
-		expect(getByRole("dialog", { name: "表格全屏查看" }).querySelector("[aria-label=\"退出全屏\"] .inno-markdown-toolbar-button-label")?.textContent).toBe("退出全屏");
+		fireEvent.click(getByRole("menuitem", { name: "放大查看表格" }));
+		expect(getByRole("dialog", { name: "表格放大查看" })).not.toBeNull();
+		expect(getByRole("dialog", { name: "表格放大查看" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("复制为富文本");
+		expect(getByRole("dialog", { name: "表格放大查看" }).querySelector("[aria-label=\"退出全屏\"] .inno-markdown-toolbar-button-label")?.textContent).toBe("退出全屏");
 		expect(document.body.style.overflow).toBe("hidden");
 		fireEvent.keyDown(document, { key: "Escape" });
-		expect(queryByRole("dialog", { name: "表格全屏查看" })).toBeNull();
+		expect(queryByRole("dialog", { name: "表格放大查看" })).toBeNull();
 		expect(document.body.style.overflow).toBe("");
 	});
 

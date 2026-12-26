@@ -4,8 +4,9 @@ import { formatCompactionNotification, runManualCompactionWithDeps } from "./com
 import { createPromptQueue } from "./prompt-queue.js";
 
 describe("compaction-runner", () => {
-	it("formats compaction summaries with or without token counts", () => {
+	it("formats compaction summaries with or without token counts and duration", () => {
 		expect(formatCompactionNotification(undefined)).toBe("上下文压缩完成。");
+		expect(formatCompactionNotification(undefined, 11_200)).toBe("上下文压缩完成 · 11 秒");
 		expect(
 			formatCompactionNotification({
 				summary: "s",
@@ -14,6 +15,17 @@ describe("compaction-runner", () => {
 				estimatedTokensAfter: 18_500,
 			}),
 		).toBe("上下文压缩完成：约 120,000 → 18,500 tokens。");
+		expect(
+			formatCompactionNotification(
+				{
+					summary: "s",
+					firstKeptEntryId: "e1",
+					tokensBefore: 121_208,
+					estimatedTokensAfter: 37_327,
+				},
+				11_000,
+			),
+		).toBe("上下文压缩完成：约 121,208 → 37,327 tokens · 11 秒");
 	});
 
 	it("switches session, compacts, appends notification, and finalizes inside the queue slot", async () => {

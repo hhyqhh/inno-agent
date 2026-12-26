@@ -1,23 +1,37 @@
+import { RotateCcw } from "lucide-react";
 import { Component, lazy, Suspense, useContext, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRenderer, type CustomRendererProps } from "streamdown";
 import { EnhancedCodeRenderer } from "./EnhancedCodeRenderer.js";
-import { markdownMaxHeight } from "./shared.js";
+import { MarkdownToolbar, ToolbarIconButton, markdownMaxHeight } from "./shared.js";
+import { recoverFromDynamicImportError } from "../../utils/dynamic-import-recovery.js";
 import { createWebLogger } from "../../utils/logger.js";
 
 const specialRendererLogger = createWebLogger("markdown-renderer");
 
 export { EnhancedCodeRenderer };
 
+type FallbackComponentProps = CustomRendererProps & { onRetry?: () => void };
+
 function lazyRenderer(
 	loader: () => Promise<{ default: ComponentType<CustomRendererProps> }>,
-	Fallback: ComponentType<CustomRendererProps>,
+	Fallback: ComponentType<FallbackComponentProps>,
 	LoadingFallback: ComponentType<CustomRendererProps> = Fallback,
 ): ComponentType<CustomRendererProps> {
-	const LazyComponent = lazy(loader);
+	// Recreate the lazy wrapper on retry because React.lazy permanently caches
+	// a rejected promise for its lifetime.
+	let LazyComponent = lazy(loader);
 	return function DeferredArtifactRenderer(props: CustomRendererProps) {
+		const [attempt, setAttempt] = useState(0);
+		const handleRetry = () => {
+			LazyComponent = lazy(loader);
+			setAttempt((count) => count + 1);
+		};
 		return (
-			<RendererErrorBoundary fallback={<Fallback {...props} />} resetKey={`${props.language}\u0000${props.code}`}>
+			<RendererErrorBoundary
+				fallback={<Fallback {...props} onRetry={handleRetry} />}
+				resetKey={`${props.language}\u0000${props.code}\u0000${attempt}`}
+			>
 				<Suspense fallback={<LoadingFallback {...props} />}>
 					<LazyComponent {...props} />
 				</Suspense>
@@ -46,6 +60,10 @@ class RendererErrorBoundary extends Component<{
 
 	componentDidCatch(error: unknown) {
 		specialRendererLogger.error("Markdown block renderer failed; showing source fallback", error);
+		// A stale hashed chunk after a rebuild cannot recover inside this
+		// boundary alone; trigger the same guarded reload used by the outer
+		// Markdown boundary instead of stranding the block in fallback state.
+		recoverFromDynamicImportError(error);
 	}
 
 	componentDidUpdate(previous: { resetKey: string }) {
@@ -93,7 +111,14 @@ function extractFallbackHtmlTitle(code: string): string {
 
 const ARTIFACT_LOADING_DELAY_MS = 150;
 
-function ArtifactRendererFallback({ code, language, isIncomplete, showSource = true, loadingVisible = true }: CustomRendererProps & { showSource?: boolean; loadingVisible?: boolean }) {
+function ArtifactRendererFallback({
+	code,
+	language,
+	isIncomplete,
+	showSource = true,
+	loadingVisible = false,
+	onRetry,
+}: FallbackComponentProps & { showSource?: boolean; loadingVisible?: boolean }) {
 	// Hooks must run unconditionally: when the error boundary shows this
 	// fallback, a streaming fence can still flip isIncomplete mid-render, and
 	// an early return would change the hook order between commits.
@@ -111,13 +136,37 @@ function ArtifactRendererFallback({ code, language, isIncomplete, showSource = t
 					: normalizedLanguage === "echarts" || normalizedLanguage === "echart"
 						? t("markdown.echartsChart", "ECharts 图表")
 						: language || t("markdown.artifact", "Artifact");
+	const isErrorFallback = showSource;
 	return (
-		<div data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact is-loading">
+		<div
+			data-inno-content-block="artifact"
+			className={`inno-markdown-content-block inno-markdown-content-block--artifact${isErrorFallback ? "" : " is-loading"}`}
+		>
 			<div className="inno-markdown-content-header">
 				<span className="inno-markdown-content-title">{title}</span>
+				{isErrorFallback && onRetry ? (
+					<MarkdownToolbar label={t("markdown.artifactTools", "Artifact 工具")}>
+						<ToolbarIconButton label={t("markdown.retryPreview", "重试预览")} showLabel onClick={onRetry}>
+							<RotateCcw size={14} />
+						</ToolbarIconButton>
+					</MarkdownToolbar>
+				) : null}
 			</div>
 			<div className="inno-markdown-artifact-content">
-				<div className="inno-markdown-preview-status" role={loadingVisible ? "status" : undefined} aria-live={loadingVisible ? "polite" : undefined} aria-hidden={loadingVisible ? undefined : true}>{loadingVisible ? t("markdown.loadingPreview", "正在加载预览…") : null}</div>
+				{isErrorFallback ? (
+					<div className="inno-markdown-preview-status inno-markdown-preview-status--error" role="alert">
+						{t("markdown.previewLoadFailed", "预览加载失败，已展示源码")}
+					</div>
+				) : (
+					<div
+						className="inno-markdown-preview-status"
+						role={loadingVisible ? "status" : undefined}
+						aria-live={loadingVisible ? "polite" : undefined}
+						aria-hidden={loadingVisible ? undefined : true}
+					>
+						{loadingVisible ? t("markdown.loadingPreview", "正在加载预览…") : null}
+					</div>
+				)}
 				{showSource ? <pre className="inno-markdown-artifact-source" data-inno-source-fallback="">{code}</pre> : null}
 			</div>
 		</div>

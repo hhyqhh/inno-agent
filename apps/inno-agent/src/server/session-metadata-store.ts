@@ -173,6 +173,7 @@ function parsePersistedContextUsage(raw: string, expectedSessionId: string): Ses
 			sessionId: expectedSessionId,
 			status: parsed.status,
 			source: parsed.source,
+			...(parsed.postCompaction === true ? { postCompaction: true } : {}),
 			tokens: parsed.status === "ready" ? parsed.tokens! : null,
 			contextWindow,
 			percent: parsed.status === "ready" ? parsed.percent! : null,

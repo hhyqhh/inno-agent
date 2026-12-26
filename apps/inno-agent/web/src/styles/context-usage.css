@@ -22,7 +22,13 @@
 	transform-origin: top center;
 }
 .inno-context-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.inno-context-header h3 { margin: 0; font-size: var(--inno-font-size-body-sm); font-weight: 500; }
+.inno-context-header h3,
+.inno-context-metrics-head h3 {
+	margin: 0;
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 500;
+	color: var(--inno-text);
+}
 .inno-context-close { width: 28px; height: 28px; margin-right: -6px; }
 .inno-context-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font-variant-numeric: tabular-nums; }
 .inno-context-total strong { font-size: calc(var(--inno-ui-font-size) * 2 + 2px); line-height: 1.2; font-weight: 600; letter-spacing: -1px; }
@@ -50,13 +56,12 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	margin-bottom: 6px;
-	font-size: var(--inno-font-size-micro);
-	font-weight: 500;
-	color: var(--inno-text-subtle);
+	margin-bottom: 8px;
 }
 .inno-context-metrics-turns {
+	font-size: var(--inno-font-size-micro);
 	font-weight: 400;
+	color: var(--inno-text-subtle);
 	font-variant-numeric: tabular-nums;
 }
 .inno-context-metrics-list {

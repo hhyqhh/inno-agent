@@ -226,9 +226,9 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 				<span className={`inno-context-dot inno-context-color-${part.id}`} /><span>{t(`contextUsage.categories.${part.id}`)}</span>
 				<Tooltip label={`${part.tokens.toLocaleString()} tokens`} tier="passive"><span className="inno-context-part-value">{part.percent.toFixed(1)}%</span></Tooltip>
 			</li>)}</ul>}
-			{hasMetrics && <section className="inno-context-metrics" aria-label={t("contextUsage.metrics.sectionTitle")}>
+			{hasMetrics && <section className="inno-context-metrics" aria-labelledby={`${id}-metrics-title`}>
 				<div className="inno-context-metrics-head">
-					<span>{t("contextUsage.metrics.sectionTitle")}</span>
+					<h3 id={`${id}-metrics-title`}>{t("contextUsage.metrics.sectionTitle")}</h3>
 					{cache && cache.turns > 0 && <span className="inno-context-metrics-turns">{t("contextUsage.metrics.turns", { count: cache.turns })}</span>}
 				</div>
 				<ul className="inno-context-metrics-list">
@@ -308,9 +308,16 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 					</li>
 				</ul>
 			</section>}
-			<p className="inno-context-note">{known ? t(data?.source === "estimated" ? "contextUsage.estimatedNote" : "contextUsage.note") : t("contextUsage.unknownNote")}</p>
+			<p className="inno-context-note">{known
+				? t(data?.postCompaction
+					? "contextUsage.postCompactionNote"
+					: data?.source === "estimated"
+						? "contextUsage.estimatedNote"
+						: "contextUsage.note")
+				: t("contextUsage.unknownNote")}</p>
 		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip" style={position}>
 			<div>{summary}</div>
+			{data?.postCompaction && <div className="inno-context-tooltip-perf">{t("contextUsage.postCompactionTooltipHint")}</div>}
 			{tooltipPerfLine && <div className="inno-context-tooltip-perf">{tooltipPerfLine}</div>}
 		</div>, document.body)}
 	</>;

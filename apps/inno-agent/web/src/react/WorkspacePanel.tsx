@@ -299,7 +299,9 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				if (rect.width > 0) clusterLeft = Math.min(clusterLeft, rect.left - 4);
 			}
 			const track = layout.querySelector<HTMLElement>(".inno-window-chrome-preview-tabs");
-			const newTab = track?.querySelector<HTMLElement>(".inno-workspace-tabs > button");
+			// Target the trailing "+" button explicitly; a leading vertical-tabs
+			// trigger button also sits directly under .inno-workspace-tabs.
+			const newTab = track?.querySelector<HTMLElement>(".inno-workspace-tabs > .inno-workspace-tabs-add, .inno-workspace-tabs > button:last-of-type");
 			const trackRight = track?.getBoundingClientRect().right ?? edgeX + 11;
 			const clusterRight = Math.min(newTab?.getBoundingClientRect().right ?? trackRight, trackRight) + 4;
 			chrome.style.setProperty("--inno-drag-plate-left", `${clusterLeft - layoutLeft}px`);

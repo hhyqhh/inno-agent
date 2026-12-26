@@ -35,17 +35,16 @@ import {
 	Clock,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { appStore, type AppPage } from "../stores/app-store.js";
+import { useAppStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { filterSessions, useSessionsStore } from "../stores/sessions-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
 import { exportSessionShowcase, type SessionMeta } from "../api/sessions.js";
-import { useStoreSnapshot } from "./hooks.js";
 import { useSidebarPreview } from "./use-sidebar-preview.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
 import {
@@ -62,7 +61,7 @@ import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
 import { WorkspaceGroupList } from "./sidebar/WorkspaceGroupList.js";
 import {
 	WELCOME_COMPOSER_SCOPE,
-	composerDraftStore,
+	useComposerDraftStore,
 	composerScopeKey,
 	deleteComposerRuntime,
 } from "./chat/composer/composer-runtime.js";
@@ -74,12 +73,12 @@ type PreviewSource = "chat" | "notebook";
 export function startNewChat(): void {
 	void (async () => {
 		await useSessionsStore.getState().clearSelection();
-		chatStore.clear();
-		appStore.setPage("chat");
-		appStore.setRightPanelTab("preview");
-		appStore.setWorkspaceMode("collapsed");
+		useChatStore.getState().clear();
+		useAppStore.getState().setPage("chat");
+		useAppStore.getState().setRightPanelTab("preview");
+		useAppStore.getState().setWorkspaceMode("collapsed");
 		if (typeof window !== "undefined" && !isDesktopApp() && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
-			appStore.setSidebarCollapsed(true);
+			useAppStore.getState().setSidebarCollapsed(true);
 		}
 	})();
 }
@@ -108,7 +107,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const [previewView, setPreviewView] = useState<SidebarView>("messages");
 	const [previewSource, setPreviewSource] = useState<PreviewSource>("chat");
 	const [hasOpenedFiles, setHasOpenedFiles] = useState(false);
-	const [hasOpenedNotebook, setHasOpenedNotebook] = useState(() => appStore.page === "notebook");
+	const [hasOpenedNotebook, setHasOpenedNotebook] = useState(() => useAppStore.getState().page === "notebook");
 	const [holdRailExpanded, setHoldRailExpanded] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editingName, setEditingName] = useState("");
@@ -133,34 +132,40 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		() => filterSessions(state.sessions, state.searchQuery),
 		[state.sessions, state.searchQuery],
 	);
-	const chatLive = useStoreSnapshot(chatStore, () => ({
-		chatQueue: chatStore.chatQueue,
-		completedSessions: chatStore.backgroundCompletedSessionIds,
-		isSending: chatStore.isSending,
-		pendingQuestionSessionId: chatStore.pendingQuestion?.sessionId ?? null,
-		pendingQuestionRestored: chatStore.pendingQuestion?.restored === true,
-		pendingPermissionSessionId: chatStore.pendingPermission?.sessionId ?? null,
-		queueBlocker: chatStore.queueBlocker,
-	}));
+	const chatLive = useChatStore(
+		useShallow((s) => ({
+			chatQueue: s.chatQueue,
+			completedSessions: s.backgroundCompletedSessionIds,
+			isSending: s.isSending,
+			pendingQuestionSessionId: s.pendingQuestion?.sessionId ?? null,
+			pendingQuestionRestored: s.pendingQuestion?.restored === true,
+			pendingPermissionSessionId: s.pendingPermission?.sessionId ?? null,
+			queueBlocker: s.queueBlocker,
+		})),
+	);
 	useEffect(() => {
 		if (!chatLive.isSending && chatLive.chatQueue.length === 0 && !chatLive.queueBlocker) return;
 		const timer = setInterval(() => {
-			void chatStore.refreshQueue();
+			void useChatStore.getState().refreshQueue();
 		}, 2_500);
 		return () => clearInterval(timer);
 	}, [chatLive.isSending, chatLive.chatQueue.length, chatLive.queueBlocker]);
 	const wsList = useWorkspacesStore((s) => s.workspaces);
 	const wsState = { list: wsList };
-	const wsActive = useStoreSnapshot(workspaceStore, () => ({
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-		activeSurface: workspaceStore.activeSurface,
-	}));
-	const layout = useStoreSnapshot(appStore, () => ({
-		page: appStore.page,
-		sidebarWidth: appStore.sidebarWidth,
-		workspaceMode: appStore.workspaceMode,
-	}));
-	const draftScopes = useStoreSnapshot(composerDraftStore, () => composerDraftStore.draftScopes);
+	const wsActive = useWorkspaceStore(
+		useShallow((s) => ({
+			activeWorkspaceId: s.activeWorkspaceId,
+			activeSurface: s.activeSurface,
+		})),
+	);
+	const layout = useAppStore(
+		useShallow((s) => ({
+			page: s.page,
+			sidebarWidth: s.sidebarWidth,
+			workspaceMode: s.workspaceMode,
+		})),
+	);
+	const draftScopes = useComposerDraftStore((s) => s.draftScopes);
 	const hasWelcomeDraft = draftScopes.has(WELCOME_COMPOSER_SCOPE);
 	const { page } = layout;
 
@@ -237,7 +242,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
 	const getMaximumChatSidebarWidth = useCallback(() => {
 		const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
-			? getEffectiveWorkspaceWidth(appStore.workspaceWidth, layout.workspaceMode) : 0;
+			? getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, layout.workspaceMode) : 0;
 		return getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, occupiedWorkspaceWidth, chatPanelPreview);
 	}, [chatPanelPreview, layout.workspaceMode, page]);
 	const maximumNotebookSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, notebookPanelPreview);
@@ -319,7 +324,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		}
 	}, []);
 	const commitSidebarWidth = useCallback((width: number) => {
-		appStore.setSidebarWidth(width);
+		useAppStore.getState().setSidebarWidth(width);
 	}, []);
 	const handleExpandAnimationEnd = useCallback(() => {
 		if (expandTimerRef.current !== null) {
@@ -435,8 +440,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			if (useSkillsStore.getState().selectedSkill !== null) useSkillsStore.getState().deselectSkill();
 			useSkillsStore.getState().clearSkillPreview();
 		}
-		appStore.setPage(destination);
-		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
+		useAppStore.getState().setPage(destination);
+		if (!workbenchSidebar) useAppStore.getState().setSidebarCollapsed(true);
 	}, [workbenchSidebar, preview.closePreview, railExpanded, page, onDismissOverlay]);
 	const selectSidebarView = useCallback((view: SidebarView) => {
 		setSidebarView(view);
@@ -464,7 +469,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const openNotebookPageFromSidebar = useCallback(() => {
 		if (page !== "notebook") {
 			preview.closePreview();
-			appStore.setPage("notebook");
+			useAppStore.getState().setPage("notebook");
 		} else if (collapsed) {
 			preview.closePreview();
 		}
@@ -478,19 +483,19 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	}, [navigateTo, onDismissOverlay, onPreviewFile]);
 
 	const newChatIn = useCallback((workspaceId: string | null) => {
-		appStore.setPage("chat");
+		useAppStore.getState().setPage("chat");
 		useSessionsStore.getState().beginNewSessionIn(workspaceId);
 		const previewWorkspaceId = workspaceId ?? useWorkspacesStore.getState().workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
-		void workspaceStore.setActiveWorkspace(previewWorkspaceId);
-		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
+		void useWorkspaceStore.getState().setActiveWorkspace(previewWorkspaceId);
+		if (!workbenchSidebar) useAppStore.getState().setSidebarCollapsed(true);
 		onDismissOverlay?.();
 	}, [onDismissOverlay, workbenchSidebar]);
 
 	const openSession = useCallback((session: SessionMeta) => {
-		appStore.setPage("chat");
-		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
-		if ((!isDesktopWindow || overlayOpen) && appStore.workspaceMode === "full") {
-			workspaceStore.setActiveSurface("conversation");
+		useAppStore.getState().setPage("chat");
+		if (!workbenchSidebar) useAppStore.getState().setSidebarCollapsed(true);
+		if ((!isDesktopWindow || overlayOpen) && useAppStore.getState().workspaceMode === "full") {
+			useWorkspaceStore.getState().setActiveSurface("conversation");
 		}
 		onDismissOverlay?.();
 		void useSessionsStore.getState().openSession(session.id);
@@ -612,7 +617,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			liveStatus = "queued";
 		} else if (isCurrent && chatLive.isSending) {
 			liveStatus = "running";
-		} else if (typeof chatStore.hasPendingBlockedSend === "function" && chatStore.hasPendingBlockedSend(session.id)) {
+		} else if (typeof useChatStore.getState().hasPendingBlockedSend === "function" && useChatStore.getState().hasPendingBlockedSend(session.id)) {
 			liveStatus = "pending_takeover";
 		} else if (isCompleted) {
 			liveStatus = "completed";
@@ -1038,7 +1043,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						<IconButton size="sm" title={t("globalSearch.open")} aria-label={t("globalSearch.open")} onClick={onOpenSearch}>
 							<Search size={16} />
 						</IconButton>
-						<IconButton size="sm" title={t("sidebar.collapse")} aria-label={t("sidebar.collapse")} onClick={() => appStore.setSidebarCollapsed(true)}>
+						<IconButton size="sm" title={t("sidebar.collapse")} aria-label={t("sidebar.collapse")} onClick={() => useAppStore.getState().setSidebarCollapsed(true)}>
 							<PanelLeftClose size={16} />
 						</IconButton>
 					</div>

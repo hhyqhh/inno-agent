@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useHomeShortcutsStore } from "./home-shortcuts-store.js";
-import { workspaceStore } from "./workspace-store.js";
+import { useWorkspaceStore } from "./workspace-store.js";
 import { hydrateSidebarState } from "../react/sidebar/sidebar-prefs.js";
 import {
 	getSettings,
@@ -210,7 +210,7 @@ export function createSettingsStore() {
 					set({ settings });
 					applyUiScale(settings?.ui?.uiScale);
 					useHomeShortcutsStore.getState().hydrate(settings?.ui?.homeShortcuts);
-					workspaceStore.hydrateRecentFiles(settings?.ui?.recentFiles);
+					useWorkspaceStore.getState().hydrateRecentFiles(settings?.ui?.recentFiles);
 					hydrateSidebarState(settings?.ui?.sidebarState);
 				} catch (err) {
 					set({

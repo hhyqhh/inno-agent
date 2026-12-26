@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ARBORIST_INTERNAL_ROOT_ID, toArboristNodes } from "../types/workspace.js";
-import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
+import { getActivePreviewTab, previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
+import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
@@ -33,6 +34,11 @@ function Browser({ onPreviewFile = vi.fn(), variant = "sidebar" }: { onPreviewFi
 	return <WorkspaceBrowser variant={variant} onPreviewFile={onPreviewFile} />;
 }
 
+function setActiveTestFile(file: WorkspaceFileDetail, workspaceId: string | null = null) {
+	const tab = { path: file.path, name: file.name, workspaceId, file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 0 };
+	useWorkspaceStore.setState({ previewTabs: [tab], activePreviewPath: previewTabKey(tab) });
+}
+
 describe("Sidebar workspace browser", () => {
 	const observed: Element[] = [];
 	beforeEach(() => {
@@ -43,37 +49,36 @@ describe("Sidebar workspace browser", () => {
 			unobserve() {}
 			disconnect() {}
 		});
-		workspaceStore.tree = {
-			name: "Project", path: "", root: "project", type: "directory",
-			children: [
-				{ name: "report.md", path: "report.md", type: "file", size: 100 },
-				{ name: "photo.png", path: "photo.png", type: "file", size: 200 },
-				{ name: "data.csv", path: "data.csv", type: "file", size: 300 },
-				{ name: "docs", path: "docs", type: "directory", children: [
-					{ name: "report.pdf", path: "docs/report.pdf", type: "file", size: 400 },
-				] },
-			],
-		};
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.currentFile = null;
-		workspaceStore.streamingPreview = null;
-		workspaceStore.isLoadingFile = false;
-		workspaceStore.isEditing = false;
-		workspaceStore.isSaving = false;
-		workspaceStore.editBuffer = "";
-		workspaceStore.error = "";
-		workspaceStore.isLoadingTree = false;
-		workspaceStore.isMutating = false;
-		workspaceStore.activeWorkspaceId = null;
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
+		useWorkspaceStore.setState({
+			tree: {
+				name: "Project", path: "", root: "project", type: "directory",
+				children: [
+					{ name: "report.md", path: "report.md", type: "file", size: 100 },
+					{ name: "photo.png", path: "photo.png", type: "file", size: 200 },
+					{ name: "data.csv", path: "data.csv", type: "file", size: 300 },
+					{ name: "docs", path: "docs", type: "directory", children: [
+						{ name: "report.pdf", path: "docs/report.pdf", type: "file", size: 400 },
+					] },
+				],
+			},
+			previewTabs: [],
+			activePreviewPath: null,
+			streamingPreview: null,
+			error: "",
+			isLoadingTree: false,
+			isMutating: false,
+			activeWorkspaceId: null,
+			loadTree: vi.fn(async () => undefined),
+			selectFile: vi.fn(async () => undefined),
+		});
 		useSessionsStore.setState({ currentSessionId: null });
-		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
-		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	});
 
 	afterEach(() => {
 		cleanup();
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 		delete document.documentElement.dataset.theme;
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
@@ -81,10 +86,10 @@ describe("Sidebar workspace browser", () => {
 
 	it.each([300, 900])("shows the desktop preview without a duplicate file tree at %spx", (width) => {
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width, height: 700 } as DOMRect);
-		workspaceStore.currentFile = {
+		setActiveTestFile({
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Preview remains visible",
-		};
+		});
 		const { container } = render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 		expect(screen.getByText("Preview remains visible")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
@@ -98,11 +103,14 @@ describe("Sidebar workspace browser", () => {
 		document.documentElement.dataset.theme = theme;
 		const openWorkspaceFile = vi.fn(async () => true);
 		vi.stubGlobal("innoDesktop", { openWorkspaceFile });
-		workspaceStore.activeWorkspaceId = "other";
 		const file = { name: "report.txt", path: "docs/report.txt", kind: "text" as const, mimeType: "text/plain", size: 1, updatedAt: "now", content: "Preview" };
-		workspaceStore.previewTabs = [{ path: file.path, name: file.name, workspaceId: "owner", file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 0 }];
-		// Use the store's canonical tab key, including its workspace delimiter.
-		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
+		const tab = { path: file.path, name: file.name, workspaceId: "owner", file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 0 };
+		useWorkspaceStore.setState({
+			activeWorkspaceId: "other",
+			previewTabs: [tab],
+			// Use the store's canonical tab key, including its workspace delimiter.
+			activePreviewPath: previewTabKey(tab),
+		});
 		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 		const open = screen.getByRole("button", { name: "使用其他应用打开" });
 		expect(open.compareDocumentPosition(screen.getByRole("button", { name: "Edit" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -110,18 +118,18 @@ describe("Sidebar workspace browser", () => {
 		fireEvent.click(await screen.findByRole("menuitem", { name: "系统默认应用" }));
 		await waitFor(() => expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith("docs/report.txt", "owner", "system-default"));
 		await waitFor(() => expect((open as HTMLButtonElement).disabled).toBe(false));
-		workspaceStore.previewTabs = []; workspaceStore.activePreviewPath = null;
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null });
 	});
 	it.each(["doc", "docx", "xlsx", "pptx"] as const)("offers external opening for %s previews while preserving current editing", (format) => {
 		vi.stubGlobal("innoDesktop", { openWorkspaceFile: vi.fn(async () => true) });
-		workspaceStore.currentFile = { name: `report.${format}`, path: `report.${format}`, kind: "office", format, mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/file" };
+		setActiveTestFile({ name: `report.${format}`, path: `report.${format}`, kind: "office", format, mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/file" });
 		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 		expect(screen.getByRole("button", { name: "使用其他应用打开" })).toBeTruthy();
 		expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(format !== "doc");
 	});
 	it("shows opening failures without replacing the preview", async () => {
 		vi.stubGlobal("innoDesktop", { openWorkspaceFile: vi.fn(async () => false) });
-		workspaceStore.currentFile = { name: "a.txt", path: "a.txt", kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: "Still visible" };
+		setActiveTestFile({ name: "a.txt", path: "a.txt", kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: "Still visible" });
 		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 		fireEvent.keyDown(screen.getByRole("button", { name: "使用其他应用打开" }), { key: "Enter" });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "系统默认应用" }));
@@ -135,14 +143,17 @@ describe("Sidebar workspace browser", () => {
 			downloads.push(new URL(this.href).searchParams.get("workspaceId")!);
 		});
 		const file = { name: "report.docx", path: "docs/report.docx", kind: "office" as const, format: "docx" as const, mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/file" };
-		workspaceStore.activeWorkspaceId = "other";
-		workspaceStore.previewTabs = ["owner-a", "owner-b"].map((workspaceId) => ({
+		const tabs = ["owner-a", "owner-b"].map((workspaceId) => ({
 			name: file.name, path: file.path, workspaceId, file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 0,
 		}));
-		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
+		useWorkspaceStore.setState({
+			activeWorkspaceId: "other",
+			previewTabs: tabs,
+			activePreviewPath: previewTabKey(tabs[0]),
+		});
 		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
-		for (const tab of workspaceStore.previewTabs) {
-			act(() => workspaceStore.activatePreview(previewTabKey(tab)));
+		for (const tab of tabs) {
+			act(() => useWorkspaceStore.getState().activatePreview(previewTabKey(tab)));
 			const trigger = screen.getByRole("button", { name: "打开方式" });
 			fireEvent.keyDown(trigger, { key: "Enter" });
 			expect(await screen.findByRole("menuitem", { name: "在文件预览中打开（默认）" })).toBeTruthy();
@@ -154,7 +165,7 @@ describe("Sidebar workspace browser", () => {
 
 	it("opens a filtered file's keyboard menu and previews it in the displayed workspace", async () => {
 		vi.stubGlobal("innoDesktop", undefined);
-		workspaceStore.activeWorkspaceId = "filtered-owner";
+		useWorkspaceStore.setState({ activeWorkspaceId: "filtered-owner" });
 		const onPreviewFile = vi.fn();
 		render(<InnoDndProvider><Browser onPreviewFile={onPreviewFile} /></InnoDndProvider>);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
@@ -168,17 +179,16 @@ describe("Sidebar workspace browser", () => {
 		expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
 		fireEvent.click(await screen.findByRole("menuitem", { name: "在文件预览中打开" }));
 		expect(onPreviewFile).toHaveBeenCalledOnce();
-		expect(workspaceStore.selectFile).toHaveBeenCalledExactlyOnceWith("photo.png", undefined, "filtered-owner");
+		expect(useWorkspaceStore.getState().selectFile).toHaveBeenCalledExactlyOnceWith("photo.png", undefined, "filtered-owner");
 	});
 
 
 	it("keeps a selected file visible in a compact browser pane and lets the tree reopen", () => {
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 350, 700));
-		workspaceStore.activePreviewPath = "report.txt";
-		workspaceStore.currentFile = {
+		setActiveTestFile({
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Compact preview",
-		};
+		});
 		const { container } = render(<InnoDndProvider><Browser variant="workspace" /></InnoDndProvider>);
 		const preview = screen.getByText("Compact preview");
 		const tree = container.querySelector(".inno-workspace-tree-pane")!;
@@ -191,18 +201,19 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it("keeps editing and saving available in the desktop preview", () => {
-		workspaceStore.currentFile = {
+		setActiveTestFile({
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Original content",
-		};
-		const save = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(true);
+		});
+		const save = vi.fn(async () => true);
+		useWorkspaceStore.setState({ saveFile: save });
 		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 		try {
 			render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 			expect((screen.getByRole("textbox", { name: "File editor" }) as HTMLTextAreaElement).value).toBe("Original content");
 			fireEvent.change(screen.getByRole("textbox", { name: "File editor" }), { target: { value: "Edited content" } });
-			expect(workspaceStore.editBuffer).toBe("Edited content");
+			expect(getActivePreviewTab(useWorkspaceStore.getState())?.editBuffer).toBe("Edited content");
 			fireEvent.click(screen.getByRole("button", { name: "Save" }));
 			expect(save).toHaveBeenCalledOnce();
 			fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
@@ -214,10 +225,12 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it("keeps generated content visible without a file tree or its toggle", () => {
-		workspaceStore.streamingPreview = {
-			id: "generated-preview", title: "Generated result", language: "text", content: "Generating result content",
-			status: "streaming", source: "assistant", createdAt: 1, updatedAt: 1,
-		};
+		useWorkspaceStore.setState({
+			streamingPreview: {
+				id: "generated-preview", title: "Generated result", language: "text", content: "Generating result content",
+				status: "streaming", source: "assistant", createdAt: 1, updatedAt: 1,
+			},
+		});
 		const { container } = render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
 		expect(screen.getByText("Generated result")).toBeTruthy();
 		expect(screen.getByText("Generating result content")).toBeTruthy();
@@ -234,7 +247,7 @@ describe("Sidebar workspace browser", () => {
 		expect(container.querySelectorAll("[data-ws-path]")).toHaveLength(2);
 		fireEvent.click(container.querySelector('[data-ws-path="docs/report.pdf"]')!);
 		expect(onPreviewFile).toHaveBeenCalledWith(560);
-		expect(workspaceStore.selectFile).toHaveBeenCalledWith("docs/report.pdf", undefined, null);
+		expect(useWorkspaceStore.getState().selectFile).toHaveBeenCalledWith("docs/report.pdf", undefined, null);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
 		expect(screen.getByText("files.noResults")).toBeTruthy();
 		fireEvent.change(screen.getByRole("textbox", { name: "files.searchFiles" }), { target: { value: "" } });
@@ -250,7 +263,7 @@ describe("Sidebar workspace browser", () => {
 		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
 		expect(container.querySelector(".inno-workspace-preview-pane")).toBeNull();
 		expect(container.querySelector(".inno-workspace-selection-card")).toBeNull();
-		expect(workspaceStore.loadTree).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().loadTree).not.toHaveBeenCalled();
 	});
 
 	it.each(["light", "dark"])("omits the attachment drag hint on file hover in %s", async (theme) => {
@@ -367,7 +380,8 @@ describe("Sidebar workspace browser", () => {
 		// Regression: the old in-place fixed overlay was clipped by the desktop
 		// sidebar panel's clip-path, leaving the mask visible and the dialog
 		// cropped away. The confirm must be a body-portaled dialog instead.
-		const deleteItem = vi.spyOn(workspaceStore, "deleteItem").mockResolvedValue();
+		const deleteItem = vi.fn(async () => undefined);
+		useWorkspaceStore.setState({ deleteItem });
 		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
 		fireEvent.contextMenu(container.querySelector('[data-ws-path="report.md"]')!, { clientX: 100, clientY: 120 });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -381,7 +395,8 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it("cancels file deletion without touching the store", async () => {
-		const deleteItem = vi.spyOn(workspaceStore, "deleteItem").mockResolvedValue();
+		const deleteItem = vi.fn(async () => undefined);
+		useWorkspaceStore.setState({ deleteItem });
 		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
 		fireEvent.contextMenu(container.querySelector('[data-ws-path="photo.png"]')!, { clientX: 80, clientY: 90 });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));

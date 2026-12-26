@@ -5,8 +5,8 @@ import { SkillsPanel } from "./SkillsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { chatStore } from "../stores/chat-store.js";
-import { appStore } from "../stores/app-store.js";
+import { useChatStore } from "../stores/chat-store.js";
+import { useAppStore } from "../stores/app-store.js";
 import * as skillsApi from "../api/skills.js";
 
 vi.mock("react-i18next", () => ({
@@ -67,11 +67,12 @@ describe("SkillsPanel generator entry", () => {
 			selectedSkill: null,
 			isLoading: false,
 		});
-		const send = vi.spyOn(chatStore, "send").mockResolvedValue();
+		const originalSend = useChatStore.getState().send;
+		const send = vi.fn().mockResolvedValue(undefined);
 		const previousSession = useSessionsStore.getState().currentSessionId;
-		const previousPage = appStore.page;
+		const previousPage = useAppStore.getState().page;
 		useSessionsStore.setState({ currentSessionId: "current.jsonl" });
-		chatStore.isSending = false;
+		useChatStore.setState({ isSending: false, send });
 
 		try {
 			const { getByRole, findByText } = render(<SkillsPanel />);
@@ -79,10 +80,11 @@ describe("SkillsPanel generator entry", () => {
 			const createItem = await findByText("通过对话创建");
 			fireEvent.click(createItem);
 			await waitFor(() => expect(send).toHaveBeenCalledWith("/skill-create"));
-			expect(appStore.page).toBe("chat");
+			expect(useAppStore.getState().page).toBe("chat");
 		} finally {
+			useChatStore.setState({ send: originalSend });
 			useSessionsStore.setState({ currentSessionId: previousSession });
-			appStore.setPage(previousPage, "none");
+			useAppStore.getState().setPage(previousPage, "none");
 		}
 	});
 });
@@ -386,9 +388,9 @@ describe("SkillsPanel detail preview, relative links, and modal entry", () => {
 	it("opens the lightweight detail modal when previewSkill is requested and clears sticky state on leaving the skills page", async () => {
 		vi.spyOn(skillsApi, "getSkillContent").mockResolvedValue({ name: "class-exam-review", content: "# 班级试卷讲评\n正文内容" });
 		const selectSkill = vi.fn(async () => undefined);
-		const previousPage = appStore.page;
+		const previousPage = useAppStore.getState().page;
 
-		appStore.setPage("skills", "none");
+		useAppStore.getState().setPage("skills", "none");
 		useSkillsStore.setState({
 			load: vi.fn(async () => undefined),
 			loadLibrary: vi.fn(async () => undefined),
@@ -410,11 +412,11 @@ describe("SkillsPanel detail preview, relative links, and modal entry", () => {
 
 			// Simulate navigating away from the skills page before unmount
 			useSkillsStore.setState({ selectedSkill: "class-exam-review" });
-			appStore.setPage("chat", "none");
+			useAppStore.getState().setPage("chat", "none");
 			unmount();
 			expect(useSkillsStore.getState().selectedSkill).toBeNull();
 		} finally {
-			appStore.setPage(previousPage, "none");
+			useAppStore.getState().setPage(previousPage, "none");
 		}
 	});
 });

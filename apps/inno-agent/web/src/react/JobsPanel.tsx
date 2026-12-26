@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobsStore } from "../stores/jobs-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { listJobRuns, runJob } from "../api/jobs.js";
 import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
@@ -144,7 +144,7 @@ export function JobsPanel() {
 	function openNewForm(reminder = false) {
 		setEditingJob(null);
 		setNewReminder(reminder);
-		const activeWsId = workspaceStore.activeWorkspaceId ?? "";
+		const activeWsId = useWorkspaceStore.getState().activeWorkspaceId ?? "";
 		const defaultWorkspaceId = !reminder && useWorkspacesStore.getState().getNonTemp().some((ws) => ws.id === activeWsId)
 			? activeWsId
 			: "";

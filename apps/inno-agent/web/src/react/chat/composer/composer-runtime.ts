@@ -1,6 +1,6 @@
 import type { MutableRefObject } from "react";
+import { create } from "zustand";
 import type { SlashCommandItem } from "../../../api/commands.js";
-import { EventEmitter } from "../../../stores/event-emitter.js";
 import type { AttachmentRef } from "../../../types/chat.js";
 import {
 	workspacePendingUpload,
@@ -53,43 +53,46 @@ export function hasComposerDraft(runtime: ComposerRuntime): boolean {
 	return slotCount > 0;
 }
 
-class ComposerDraftStoreImpl extends EventEmitter<{ change: void }> {
-	draftScopes: ReadonlySet<string> = new Set();
-
-	hasDraft(scopeKey: string): boolean {
-		return this.draftScopes.has(scopeKey);
-	}
-
-	sync(runtime: ComposerRuntime): void {
-		const nextHasDraft = hasComposerDraft(runtime);
-		if (nextHasDraft === this.draftScopes.has(runtime.scopeKey)) return;
-		const next = new Set(this.draftScopes);
-		if (nextHasDraft) next.add(runtime.scopeKey);
-		else next.delete(runtime.scopeKey);
-		this.draftScopes = next;
-		this.emit("change", undefined);
-	}
-
-	remove(scopeKey: string): void {
-		if (!this.draftScopes.has(scopeKey)) return;
-		const next = new Set(this.draftScopes);
-		next.delete(scopeKey);
-		this.draftScopes = next;
-		this.emit("change", undefined);
-	}
-
-	clear(): void {
-		if (this.draftScopes.size === 0) return;
-		this.draftScopes = new Set();
-		this.emit("change", undefined);
-	}
+export interface ComposerDraftState {
+	draftScopes: ReadonlySet<string>;
+	hasDraft: (scopeKey: string) => boolean;
+	sync: (runtime: ComposerRuntime) => void;
+	remove: (scopeKey: string) => void;
+	clear: () => void;
 }
 
 /**
  * Lightweight subscription source for sidebar draft badges; only emits when a
  * scope crosses the empty <-> non-empty draft boundary.
  */
-export const composerDraftStore = new ComposerDraftStoreImpl();
+export const useComposerDraftStore = create<ComposerDraftState>((set, get) => ({
+	draftScopes: new Set<string>(),
+
+	hasDraft: (scopeKey) => get().draftScopes.has(scopeKey),
+
+	sync: (runtime) => {
+		const prev = get().draftScopes;
+		const nextHasDraft = hasComposerDraft(runtime);
+		if (nextHasDraft === prev.has(runtime.scopeKey)) return;
+		const next = new Set(prev);
+		if (nextHasDraft) next.add(runtime.scopeKey);
+		else next.delete(runtime.scopeKey);
+		set({ draftScopes: next });
+	},
+
+	remove: (scopeKey) => {
+		const prev = get().draftScopes;
+		if (!prev.has(scopeKey)) return;
+		const next = new Set(prev);
+		next.delete(scopeKey);
+		set({ draftScopes: next });
+	},
+
+	clear: () => {
+		if (get().draftScopes.size === 0) return;
+		set({ draftScopes: new Set<string>() });
+	},
+}));
 
 /**
  * Creates a ref-backed composer state bag scoped to a single session or the
@@ -136,18 +139,18 @@ export function syncComposerDraftState(runtime: ComposerRuntime): void {
 	// Only publish scopes registered in the shared map so standalone test
 	// runtimes do not pollute sidebar state.
 	if (runtimes.get(runtime.scopeKey) === runtime) {
-		composerDraftStore.sync(runtime);
+		useComposerDraftStore.getState().sync(runtime);
 	}
 }
 
 export function deleteComposerRuntime(scopeKey: string): void {
 	runtimes.delete(scopeKey);
-	composerDraftStore.remove(scopeKey);
+	useComposerDraftStore.getState().remove(scopeKey);
 }
 
 export function clearAllComposerRuntimes(): void {
 	runtimes.clear();
-	composerDraftStore.clear();
+	useComposerDraftStore.getState().clear();
 }
 
 export function notifyRuntime(runtime: ComposerRuntime): void {

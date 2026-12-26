@@ -3,19 +3,19 @@ import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { FileCode2, FileText, FolderOpen, Image, List, LoaderCircle, MessageCircleQuestion, MessageSquare, Plus, Search, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
-import { workspaceStore, btwTabKey, isBtwTabKey, btwTabIdFromKey, terminalTabKey, isTerminalTabKey, terminalTabIdFromKey, WORKSPACE_CONVERSATION_TAB, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
+import { useWorkspaceStore, btwTabKey, isBtwTabKey, btwTabIdFromKey, terminalTabKey, isTerminalTabKey, terminalTabIdFromKey, WORKSPACE_CONVERSATION_TAB, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { activateWorkspaceTabKey, getOrderedWorkspaceTabKeys, pickNeighborWorkspaceTabKey, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { appStore } from "../stores/app-store.js";
-import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
-import { terminalStore } from "../stores/terminal-store.js";
+import { useAppStore } from "../stores/app-store.js";
+import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
+import { useTerminalStore } from "../stores/terminal-store.js";
 import { formatTerminalTabTitle, TERMINAL_STATUS_DOT } from "./terminal/TerminalDrawer.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
 import { useShallow } from "zustand/react/shallow";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { getConversationTitle } from "./chat/conversation-title.js";
-import { isLiveLayoutResizing, useStoreSnapshot } from "./hooks.js";
+import { isLiveLayoutResizing } from "./hooks.js";
 import { ContextMenu, IconButton, Tabs, focusWithoutTooltip, getTabTriggerId, type ContextMenuItem, useUITransition } from "./ui/index.js";
 
 export const WORKSPACE_PREVIEW_TABS_ID = "workspace-previews";
@@ -33,8 +33,15 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const [verticalQuery, setVerticalQuery] = useState("");
 	const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 44, left: 12 });
 	const [scrollFade, setScrollFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
-	const state = useStoreSnapshot(workspaceStore, () => ({ tabs: workspaceStore.previewTabs, active: workspaceStore.activePreviewPath, stream: workspaceStore.streamingPreview, surface: workspaceStore.activeSurface }));
-	const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
+	const state = useWorkspaceStore(
+		useShallow((s) => ({
+			tabs: s.previewTabs,
+			active: s.activePreviewPath,
+			stream: s.streamingPreview,
+			surface: s.activeSurface,
+		})),
+	);
+	const mode = useAppStore((s) => s.workspaceMode);
 	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const session = useSessionsStore(
 		useShallow((s) => ({
@@ -44,28 +51,31 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			opening: s.openingSessionId,
 		})),
 	);
-	const btwState = useStoreSnapshot(btwStore, () => {
-		const sessionState = useSessionsStore.getState();
-		const btwSessionId = resolveBtwSessionId(sessionState.currentSessionId, sessionState.isWelcomeView());
-		const dockedTabs = btwStore.dockedTabsFor(btwSessionId);
-		const currentActive = btwStore.activeTabFor(btwSessionId)?.id ?? null;
-		const activeDockedId = dockedTabs.some((tab) => tab.id === currentActive)
-			? currentActive
-			: (dockedTabs[0]?.id ?? null);
-		return {
-			sessionId: btwSessionId,
-			docked: btwStore.docked,
-			tabs: dockedTabs,
-			allTabs: btwStore.tabsFor(btwSessionId),
-			activeTabId: activeDockedId,
-		};
-	});
-	const terminalState = useStoreSnapshot(terminalStore, () => ({
-		tabs: terminalStore.dockedTabs,
-		totalTabCount: terminalStore.tabs.length,
-		activeTabId: terminalStore.activeDockedTab?.id ?? null,
-	}));
-	const messages = useStoreSnapshot(chatStore, () => chatStore.messages);
+	const btwState = useBtwStore(
+		useShallow((s) => {
+			const btwSessionId = resolveBtwSessionId(session.id, session.welcome);
+			const dockedTabs = s.dockedTabsFor(btwSessionId);
+			const currentActive = s.activeTabFor(btwSessionId)?.id ?? null;
+			const activeDockedId = dockedTabs.some((tab) => tab.id === currentActive)
+				? currentActive
+				: (dockedTabs[0]?.id ?? null);
+			return {
+				sessionId: btwSessionId,
+				docked: s.docked,
+				tabs: dockedTabs,
+				allTabs: s.tabsFor(btwSessionId),
+				activeTabId: activeDockedId,
+			};
+		}),
+	);
+	const terminalState = useTerminalStore(
+		useShallow((s) => ({
+			tabs: s.dockedTabs,
+			totalTabCount: s.tabs.length,
+			activeTabId: s.activeDockedTab?.id ?? null,
+		})),
+	);
+	const messages = useChatStore((s) => s.messages);
 	const hasConversation = Boolean(session.id) && !session.welcome;
 	const conversationTab = mode === "full" && hasConversation;
 	const dockedBtwTabs = btwState.docked ? btwState.tabs : [];
@@ -87,13 +97,13 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const terminalTabTitle = (tab: (typeof dockedTerminalTabs)[number]) => formatTerminalTabTitle(tab, terminalState.totalTabCount, t);
 	useEffect(() => {
 		if (state.surface === "conversation" && (mode !== "full" || !hasConversation)) {
-			workspaceStore.setActiveSurface("preview");
+			useWorkspaceStore.getState().setActiveSurface("preview");
 		}
 		if (state.surface === "btw" && !btwTabVisible) {
-			workspaceStore.setActiveSurface("preview");
+			useWorkspaceStore.getState().setActiveSurface("preview");
 		}
 		if (state.surface === "terminal" && !terminalTabVisible) {
-			workspaceStore.setActiveSurface("preview");
+			useWorkspaceStore.getState().setActiveSurface("preview");
 		}
 	}, [mode, hasConversation, btwTabVisible, terminalTabVisible, state.surface]);
 	useEffect(() => {
@@ -206,22 +216,24 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const activeSessionForReconcile = hasConversation ? session.id : null;
 	const restoreFocusAfterClose = () => {
 		requestAnimationFrame(() => {
+			const btw = useBtwStore.getState();
+			const workspace = useWorkspaceStore.getState();
 			const btwSessionId = resolveBtwSessionId(activeSessionForReconcile, useSessionsStore.getState().isWelcomeView());
-			const activeBtw = btwStore.docked && workspaceStore.activeSurface === "btw"
-				? (btwStore.dockedTabsFor(btwSessionId).find((tab) => tab.id === btwStore.activeTabFor(btwSessionId)?.id) ?? btwStore.dockedTabsFor(btwSessionId)[0])
+			const activeBtw = btw.docked && workspace.activeSurface === "btw"
+				? (btw.dockedTabsFor(btwSessionId).find((tab) => tab.id === btw.activeTabFor(btwSessionId)?.id) ?? btw.dockedTabsFor(btwSessionId)[0])
 				: null;
-			const activeTerminal = workspaceStore.activeSurface === "terminal"
-				? terminalStore.activeDockedTab
+			const activeTerminal = workspace.activeSurface === "terminal"
+				? useTerminalStore.getState().activeDockedTab
 				: null;
-			const next = appStore.workspaceMode === "full" && hasConversation && workspaceStore.activeSurface === "conversation"
+			const next = useAppStore.getState().workspaceMode === "full" && hasConversation && workspace.activeSurface === "conversation"
 				? WORKSPACE_CONVERSATION_TAB
 				: activeBtw
 					? btwTabKey(activeBtw.id)
 					: activeTerminal
 						? terminalTabKey(activeTerminal.id)
-						: workspaceStore.streamingPreview
+						: workspace.streamingPreview
 							? STREAMING_PREVIEW_TAB
-							: workspaceStore.activePreviewPath;
+							: workspace.activePreviewPath;
 			focusWithoutTooltip(next ? document.getElementById(getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, next))
 				: document.querySelector<HTMLElement>(".inno-window-chrome-workspace-button"));
 		});
@@ -230,9 +242,9 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		const closingKey = btwTabKey(tabId);
 		const neighborKey = value === closingKey ? pickNeighborWorkspaceTabKey(orderedTabKeys, closingKey) : null;
 		const targetSessionId = btwState.sessionId;
-		btwStore.closeTab(targetSessionId, tabId);
-		if (btwStore.dockedTabsFor(targetSessionId).length === 0) {
-			if (!btwStore.floatingTabId) btwStore.setDocked(false, targetSessionId);
+		useBtwStore.getState().closeTab(targetSessionId, tabId);
+		if (useBtwStore.getState().dockedTabsFor(targetSessionId).length === 0) {
+			if (!useBtwStore.getState().floatingTabId) useBtwStore.getState().setDocked(false, targetSessionId);
 		}
 		// Collapse the workspace if this was the last remaining tab across all surfaces.
 		reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile, neighborKey);
@@ -240,48 +252,49 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	};
 	const openNewBtwInWorkspace = () => {
 		const targetSessionId = btwState.sessionId;
-		btwStore.createTab(targetSessionId, hasConversation ? undefined : { scope: "global", investigate: true });
-		btwStore.setDocked(true, targetSessionId);
-		workspaceStore.setActiveSurface("btw");
+		useBtwStore.getState().createTab(targetSessionId, hasConversation ? undefined : { scope: "global", investigate: true });
+		useBtwStore.getState().setDocked(true, targetSessionId);
+		useWorkspaceStore.getState().setActiveSurface("btw");
 		setVerticalOpen(false);
 	};
 	const closeTerminalTab = (tabId: string) => {
 		const closingKey = terminalTabKey(tabId);
 		const neighborKey = value === closingKey ? pickNeighborWorkspaceTabKey(orderedTabKeys, closingKey) : null;
-		void terminalStore.closeTab(tabId).then(() => {
+		void useTerminalStore.getState().closeTab(tabId).then(() => {
 			reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile, neighborKey);
 			restoreFocusAfterClose();
 		});
 	};
 	const openNewTerminalInWorkspace = () => {
-		terminalStore.createTab("docked");
-		workspaceStore.setActiveSurface("terminal");
+		useTerminalStore.getState().createTab("docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 		setVerticalOpen(false);
 	};
 	const selectTabValue = (path: string) => {
-		if (path === WORKSPACE_CONVERSATION_TAB) { workspaceStore.setActiveSurface("conversation"); return; }
+		const workspace = useWorkspaceStore.getState();
+		if (path === WORKSPACE_CONVERSATION_TAB) { workspace.setActiveSurface("conversation"); return; }
 		if (isBtwTabKey(path)) {
-			btwStore.selectTab(btwState.sessionId, btwTabIdFromKey(path));
-			workspaceStore.setActiveSurface("btw");
+			useBtwStore.getState().selectTab(btwState.sessionId, btwTabIdFromKey(path));
+			workspace.setActiveSurface("btw");
 			return;
 		}
 		if (isTerminalTabKey(path)) {
-			terminalStore.selectTab(terminalTabIdFromKey(path));
-			workspaceStore.setActiveSurface("terminal");
+			useTerminalStore.getState().selectTab(terminalTabIdFromKey(path));
+			workspace.setActiveSurface("terminal");
 			return;
 		}
-		if (path === STREAMING_PREVIEW_TAB) { workspaceStore.setActiveSurface("preview"); return; }
-		if (isStartTabKey(path)) { workspaceStore.activatePreview(path); return; }
+		if (path === STREAMING_PREVIEW_TAB) { workspace.setActiveSurface("preview"); return; }
+		if (isStartTabKey(path)) { workspace.activatePreview(path); return; }
 		// Switching loaded tabs keeps their previews stable. Explicit file
 		// opens use selectFile to revalidate content after external writes.
-		const tab = workspaceStore.previewTabs.find((tab) => previewTabKey(tab) === path);
-		if (tab?.file) workspaceStore.activatePreview(path);
-		else if (tab) void workspaceStore.selectFile(tab.path, undefined, tab.workspaceId ?? null);
+		const tab = workspace.previewTabs.find((tab) => previewTabKey(tab) === path);
+		if (tab?.file) workspace.activatePreview(path);
+		else if (tab) void workspace.selectFile(tab.path, undefined, tab.workspaceId ?? null);
 	};
 	const close = (path: string) => {
 		const neighborKey = value === path ? pickNeighborWorkspaceTabKey(orderedTabKeys, path) : null;
-		workspaceStore.closePreview(path);
-		if (workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === path)) return;
+		useWorkspaceStore.getState().closePreview(path);
+		if (useWorkspaceStore.getState().previewTabs.some((tab) => previewTabKey(tab) === path)) return;
 		// Closing the last tab collapses the workspace instead of opening a start page.
 		reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile, neighborKey);
 		restoreFocusAfterClose();
@@ -290,7 +303,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		if (keys.length === 0) return;
 		// Confirm once for the entire batch so closing multiple dirty tabs never
 		// prompts repeatedly or leaves a half-closed tab strip on cancel.
-		const hasDirtyText = keys.some((key) => !isBtwTabKey(key) && !isTerminalTabKey(key) && workspaceStore.isTabTextDirty(key));
+		const hasDirtyText = keys.some((key) => !isBtwTabKey(key) && !isTerminalTabKey(key) && useWorkspaceStore.getState().isTabTextDirty(key));
 		if (hasDirtyText && typeof window !== "undefined" && typeof window.confirm === "function") {
 			if (!window.confirm(t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并关闭吗？"))) {
 				return;
@@ -302,16 +315,16 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		let closedAnyBtw = false;
 		for (const key of keys) {
 			if (isBtwTabKey(key)) {
-				btwStore.closeTab(btwState.sessionId, btwTabIdFromKey(key));
+				useBtwStore.getState().closeTab(btwState.sessionId, btwTabIdFromKey(key));
 				closedAnyBtw = true;
 			} else if (isTerminalTabKey(key)) {
-				terminalPromises.push(terminalStore.closeTab(terminalTabIdFromKey(key)));
+				terminalPromises.push(useTerminalStore.getState().closeTab(terminalTabIdFromKey(key)));
 			} else {
-				workspaceStore.closePreview(key, { skipDirtyConfirm: true });
+				useWorkspaceStore.getState().closePreview(key, { skipDirtyConfirm: true });
 			}
 		}
-		if (closedAnyBtw && btwStore.dockedTabsFor(btwState.sessionId).length === 0 && !btwStore.floatingTabId) {
-			btwStore.setDocked(false, btwState.sessionId);
+		if (closedAnyBtw && useBtwStore.getState().dockedTabsFor(btwState.sessionId).length === 0 && !useBtwStore.getState().floatingTabId) {
+			useBtwStore.getState().setDocked(false, btwState.sessionId);
 		}
 		const finalize = () => {
 			if (anchorKey && activeWasClosed) {
@@ -339,7 +352,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			items.push({
 				label: t("files.closePreview", { name: state.stream?.title ?? "" }),
 				onSelect: () => {
-					workspaceStore.clearStreamingPreview();
+					useWorkspaceStore.getState().clearStreamingPreview();
 					reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile);
 				},
 			});
@@ -493,10 +506,10 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 						className: "inno-workspace-conversation-tab",
 					}] : []),
 					...orderedTabItems,
-					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => { workspaceStore.clearStreamingPreview(); reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile); } }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),
+					...(state.stream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.stream.title, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.stream.title}</span></>, close: { label: t("files.closePreview", { name: state.stream.title }), onClose: () => { useWorkspaceStore.getState().clearStreamingPreview(); reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile); } }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),
 				]}
 			/>
-			<IconButton size="xs" className="inno-workspace-tabs-add shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => workspaceStore.newStartPage()}><Plus size={15} strokeWidth={1.8} /></IconButton>
+			<IconButton size="xs" className="inno-workspace-tabs-add shrink-0" title={t("workspaceStart.open")} aria-label={t("workspaceStart.open")} onClick={() => useWorkspaceStore.getState().newStartPage()}><Plus size={15} strokeWidth={1.8} /></IconButton>
 			{typeof document !== "undefined" ? createPortal(
 				<AnimatePresence>
 					{verticalOpen ? (
@@ -586,7 +599,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													aria-label={t("files.closePreview", { name: state.stream.title })}
 													onClick={(event) => {
 														event.stopPropagation();
-														workspaceStore.clearStreamingPreview();
+														useWorkspaceStore.getState().clearStreamingPreview();
 														reconcileWorkspaceAfterTabRemoved(activeSessionForReconcile);
 													}}
 												>
@@ -682,7 +695,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 								<button
 									type="button"
 									className="inno-workspace-vertical-action"
-									onClick={() => { workspaceStore.newStartPage(); setVerticalOpen(false); }}
+									onClick={() => { useWorkspaceStore.getState().newStartPage(); setVerticalOpen(false); }}
 								>
 									<Plus size={13} strokeWidth={1.8} />
 									<span>{t("workspaceTabs.newStartPage", "新建起始页")}</span>

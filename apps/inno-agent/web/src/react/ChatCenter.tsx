@@ -1,18 +1,17 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
-import { chatStore } from "../stores/chat-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { btwStore } from "../stores/btw-store.js";
+import { useBtwStore } from "../stores/btw-store.js";
 import { useShallow } from "zustand/react/shallow";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
-import { appStore } from "../stores/app-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
+import { useAppStore } from "../stores/app-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useHomeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
-import { useStoreSnapshot } from "./hooks.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
 import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatWelcome } from "./chat/ChatWelcome.js";
@@ -55,21 +54,23 @@ export const ChatCenter = memo(function ChatCenter({
 	const composerRef = useRef<ChatComposerSectionHandle | null>(null);
 	const [isUploading, setIsUploading] = useState(false);
 
-	const chat = useStoreSnapshot(chatStore, () => ({
-		messages: chatStore.messages,
-		isSending: chatStore.isSending,
-		isLoadingHistory: chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn,
-		isRestoringQuestionTurn: chatStore.isRestoringQuestionTurn,
-		jobStreaming: chatStore.jobStreaming,
-		jobStreamInCurrentSession: chatStore.jobStreamInCurrentSession,
-		canReconnect: chatStore.canReconnect,
-		lastUserPrompt: chatStore.lastUserPrompt,
-		pendingQuestion: chatStore.isRestoringQuestionTurn ? null : chatStore.pendingQuestion,
-		pendingPermission: chatStore.pendingPermission,
-		queueBlocker: chatStore.queueBlocker,
-		blockerResolved: chatStore.blockerResolved,
-		chatQueue: chatStore.chatQueue,
-	}));
+	const chat = useChatStore(
+		useShallow((s) => ({
+			messages: s.messages,
+			isSending: s.isSending,
+			isLoadingHistory: s.isLoadingHistory || s.isRestoringQuestionTurn,
+			isRestoringQuestionTurn: s.isRestoringQuestionTurn,
+			jobStreaming: s.jobStreaming,
+			jobStreamInCurrentSession: s.jobStreamInCurrentSession,
+			canReconnect: s.canReconnect,
+			lastUserPrompt: s.lastUserPrompt,
+			pendingQuestion: s.isRestoringQuestionTurn ? null : s.pendingQuestion,
+			pendingPermission: s.pendingPermission,
+			queueBlocker: s.queueBlocker,
+			blockerResolved: s.blockerResolved,
+			chatQueue: s.chatQueue,
+		})),
+	);
 	const sessions = useSessionsStore(
 		useShallow((s) => ({
 			currentSessionId: s.currentSessionId,
@@ -87,12 +88,14 @@ export const ChatCenter = memo(function ChatCenter({
 			hasLoaded: s.hasLoaded,
 		})),
 	);
-	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
-	const btwPanelOpen = useStoreSnapshot(btwStore, () => btwStore.isVisible);
-	const appLayout = useStoreSnapshot(appStore, () => ({
-		sidebarCollapsed: appStore.sidebarCollapsed,
-		workspaceMode: appStore.workspaceMode,
-	}));
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const btwPanelOpen = useBtwStore((s) => s.isVisible);
+	const appLayout = useAppStore(
+		useShallow((s) => ({
+			sidebarCollapsed: s.sidebarCollapsed,
+			workspaceMode: s.workspaceMode,
+		})),
+	);
 
 	const [layoutShiftKey, setLayoutShiftKey] = useState(0);
 	useEffect(() => {
@@ -103,7 +106,7 @@ export const ChatCenter = memo(function ChatCenter({
 	const composerKey = composerScopeKey(isWelcome, sessions.currentSessionId);
 	const composerRuntime = getComposerRuntime(composerKey);
 	useEffect(() => {
-		if (isWelcome) void chatStore.refreshQueue();
+		if (isWelcome) void useChatStore.getState().refreshQueue();
 	}, [isWelcome]);
 
 	useLayoutEffect(() => {
@@ -176,17 +179,17 @@ export const ChatCenter = memo(function ChatCenter({
 		// Land on the Skills Warehouse with the lightweight detail modal open
 		// instead of dropping straight into the file-tree source editor.
 		useSkillsStore.getState().openSkillPreview(skillName);
-		appStore.setPage("skills");
+		useAppStore.getState().setPage("skills");
 	}, []);
 
 	const openReferencedSession = useCallback((sessionId: string) => {
 		void useSessionsStore.getState().openSession(sessionId);
 	}, []);
 
-	const openSmartFilePreview = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
-		appStore.setRightPanelTab("preview");
-		workspaceStore.clearStreamingPreview();
-		void workspaceStore.selectFile(path, () => true, workspaceId);
+	const openSmartFilePreview = useCallback((path: string, workspaceId = useWorkspaceStore.getState().activeWorkspaceId) => {
+		useAppStore.getState().setRightPanelTab("preview");
+		useWorkspaceStore.getState().clearStreamingPreview();
+		void useWorkspaceStore.getState().selectFile(path, () => true, workspaceId);
 		void onPreviewFile(SMART_FILE_PREVIEW_WIDTH);
 	}, [onPreviewFile]);
 
@@ -204,7 +207,7 @@ export const ChatCenter = memo(function ChatCenter({
 
 	const handleRetry = useCallback(() => {
 		pinBottomForSend();
-		void chatStore.retry();
+		void useChatStore.getState().retry();
 	}, [pinBottomForSend]);
 
 	const selectedWorkspaceId = isWelcome ? (wsMode === "existing" ? wsExistingId : null) : activeWorkspaceId;
@@ -286,11 +289,11 @@ export const ChatCenter = memo(function ChatCenter({
 					onClick={() => {
 						const sid = sessions.currentSessionId;
 						if (!sid) return;
-						if (appStore.workspaceMode === "collapsed") {
-							void btwStore.openFloating(sid);
+						if (useAppStore.getState().workspaceMode === "collapsed") {
+							void useBtwStore.getState().openFloating(sid);
 						} else {
-							void btwStore.openInWorkspace(sid).then(() => {
-								workspaceStore.setActiveSurface("btw");
+							void useBtwStore.getState().openInWorkspace(sid).then(() => {
+								useWorkspaceStore.getState().setActiveSurface("btw");
 							});
 						}
 					}}

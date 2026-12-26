@@ -2,10 +2,9 @@ import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../stores/app-store.js";
+import { useAppStore } from "../stores/app-store.js";
 import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app-layout.js";
 import { useNotebookStore, type NotebookView } from "../stores/notebook-store.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	IconButton,
 	promptConfirm,
@@ -37,10 +36,12 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
 	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
-	const sidebarState = useStoreSnapshot(appStore, () => ({
-		sidebarWidth: appStore.sidebarWidth,
-		sidebarCollapsed: appStore.sidebarCollapsed,
-	}));
+	const sidebarState = useAppStore(
+		useShallow((s) => ({
+			sidebarWidth: s.sidebarWidth,
+			sidebarCollapsed: s.sidebarCollapsed,
+		})),
+	);
 	const { sidebarWidth } = sidebarState;
 	const isSidebarCollapsed = desktopManagedSidebar ? sidebarState.sidebarCollapsed : !sidebarOpen;
 	const state = useNotebookStore(
@@ -98,7 +99,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 
 	const toggleSidebar = () => {
 		if (desktopManagedSidebar) {
-			appStore.toggleSidebar();
+			useAppStore.getState().toggleSidebar();
 		} else {
 			setSidebarOpen((prev) => !prev);
 		}
@@ -228,7 +229,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 							value={sidebarWidth}
 							min={DESKTOP_SIDEBAR_MIN_WIDTH}
 							max={maxSidebarWidth}
-							onValueChange={(width) => appStore.setSidebarWidth(width)}
+							onValueChange={(width) => useAppStore.getState().setSidebarWidth(width)}
 							onResizeStart={() => setSidebarResizing(true)}
 							onResizeEnd={() => setSidebarResizing(false)}
 							aria-label={t("sidebar.resize")}

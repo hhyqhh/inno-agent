@@ -1,8 +1,8 @@
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { appStore } from "../../stores/app-store.js";
-import { btwStore } from "../../stores/btw-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useBtwStore } from "../../stores/btw-store.js";
 import { ModelPicker } from "../chat/ModelPicker.js";
 import { Button, Tooltip } from "../ui/index.js";
 import type { BtwTabState } from "../../types/btw.js";
@@ -50,7 +50,7 @@ export function BtwComposer({
 						placeholder={t("btw.placeholder")}
 						rows={2}
 						value={activeTab.draft}
-						onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
+						onChange={(event) => { if (sessionId) useBtwStore.getState().setDraft(sessionId, activeTab.id, event.target.value); }}
 						onKeyDown={onKeyDown}
 					/>
 					<div className="flex items-center justify-between gap-2 pt-0.5">
@@ -59,7 +59,7 @@ export function BtwComposer({
 							size="xs"
 							className="shrink-0"
 							title={t("btw.investigateHint", "开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件")}
-							onClick={() => btwStore.setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
+							onClick={() => useBtwStore.getState().setTabInvestigate(sessionId, activeTab.id, !activeTab.investigate)}
 						>
 							{activeTab.investigate ? t("btw.investigateOn", "全局调查（只读）") : t("btw.investigateOff", "纯快问")}
 						</Button>
@@ -73,17 +73,17 @@ export function BtwComposer({
 									onOpenChange={setModelPickerOpen}
 									onSelect={(model) => {
 										// Scoped strictly to this btw tab — never mutates the main conversation model.
-										btwStore.setTabModelOverride(sessionId, activeTab.id, { provider: model.provider, id: model.id });
+										useBtwStore.getState().setTabModelOverride(sessionId, activeTab.id, { provider: model.provider, id: model.id });
 									}}
 									onThinkingLevelChange={(level) => {
-										btwStore.setTabThinkingLevelOverride(sessionId, activeTab.id, level);
+										useBtwStore.getState().setTabThinkingLevelOverride(sessionId, activeTab.id, level);
 									}}
 									isSavingModel={false}
 									isSavingThinkingLevel={false}
 									locked={pending}
 									onOpenSettings={() => {
 										setModelPickerOpen(false);
-										appStore.openSettings("models");
+										useAppStore.getState().openSettings("models");
 									}}
 								/>
 							) : null}
@@ -93,7 +93,7 @@ export function BtwComposer({
 										type="button"
 										className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-colors"
 										aria-label={t("btw.stop", "停止生成")}
-										onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+										onClick={() => { if (sessionId && activeTab) useBtwStore.getState().stopGeneration(sessionId, activeTab.id); }}
 									>
 										<Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
 									</button>
@@ -123,7 +123,7 @@ export function BtwComposer({
 						placeholder={t("btw.placeholder")}
 						rows={1}
 						value={activeTab.draft}
-						onChange={(event) => { if (sessionId) btwStore.setDraft(sessionId, activeTab.id, event.target.value); }}
+						onChange={(event) => { if (sessionId) useBtwStore.getState().setDraft(sessionId, activeTab.id, event.target.value); }}
 						onKeyDown={onKeyDown}
 					/>
 					{pending ? (
@@ -132,7 +132,7 @@ export function BtwComposer({
 								type="button"
 								className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white transition-colors"
 								aria-label={t("btw.stop", "停止生成")}
-								onClick={() => { if (sessionId && activeTab) btwStore.stopGeneration(sessionId, activeTab.id); }}
+								onClick={() => { if (sessionId && activeTab) useBtwStore.getState().stopGeneration(sessionId, activeTab.id); }}
 							>
 								<Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
 							</button>

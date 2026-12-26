@@ -47,11 +47,13 @@ vi.mock("../../stores/sessions-store.js", () => {
 });
 
 vi.mock("../../stores/chat-store.js", () => ({
-	chatStore: {
-		isSending: false,
-		jobStreaming: false,
-		cancel: vi.fn(),
-		cancelJobStream: vi.fn(),
+	useChatStore: {
+		getState: () => ({
+			isSending: false,
+			jobStreaming: false,
+			cancel: vi.fn(),
+			cancelJobStream: vi.fn(),
+		}),
 	},
 }));
 

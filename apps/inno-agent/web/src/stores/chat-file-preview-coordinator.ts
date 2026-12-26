@@ -9,9 +9,9 @@ import {
 	pickOpenableWorkspaceChange,
 } from "../utils/chat-tool-stream.js";
 import { isOfficePreviewAsset, officeFileType } from "../utils/office-deliverables.js";
-import { appStore } from "./app-store.js";
+import { useAppStore } from "./app-store.js";
 import { ensureWindowForPanel } from "./window-expansion.js";
-import { workspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
+import { useWorkspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
 
 export type StreamingTarget = "chat" | "workspace";
 
@@ -26,19 +26,19 @@ export interface FilePreviewCoordinatorHost {
 }
 
 async function revealWorkspacePreview(): Promise<void> {
-	const currentMode = appStore.workspaceMode;
+	const currentMode = useAppStore.getState().workspaceMode;
 	const opensSplitPanel = currentMode !== "full";
 	const targetMode = currentMode === "collapsed" || currentMode === "quarter" ? "half" : currentMode;
-	const targetWidth = appStore.workspaceWidth < 560 ? 640 : appStore.workspaceWidth;
+	const targetWidth = useAppStore.getState().workspaceWidth < 560 ? 640 : useAppStore.getState().workspaceWidth;
 
 	if (opensSplitPanel) {
 		await ensureWindowForPanel("right", targetWidth, targetMode);
 	}
 
-	appStore.setRightPanelTab("preview");
-	if (appStore.workspaceWidth < 560) appStore.setWorkspaceWidth(640);
-	if (appStore.workspaceMode === "collapsed" || appStore.workspaceMode === "quarter") {
-		appStore.setWorkspaceMode("half");
+	useAppStore.getState().setRightPanelTab("preview");
+	if (useAppStore.getState().workspaceWidth < 560) useAppStore.getState().setWorkspaceWidth(640);
+	if (useAppStore.getState().workspaceMode === "collapsed" || useAppStore.getState().workspaceMode === "quarter") {
+		useAppStore.getState().setWorkspaceMode("half");
 	}
 }
 
@@ -49,18 +49,18 @@ async function openChangedWorkspacePath(
 ): Promise<void> {
 	try {
 		if (!isCurrent()) return;
-		const workspaceId = workspaceStore.activeWorkspaceId;
+		const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
 		if (filePath) await revealWorkspacePreview();
-		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
-		if (previewId) workspaceStore.clearStreamingPreview(previewId);
+		if (!isCurrent() || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return;
+		if (previewId) useWorkspaceStore.getState().clearStreamingPreview(previewId);
 		await Promise.all([
-			workspaceStore.loadTree(() => workspaceStore.activeWorkspaceId === workspaceId),
-			workspaceStore.loadActivity(),
+			useWorkspaceStore.getState().loadTree(() => useWorkspaceStore.getState().activeWorkspaceId === workspaceId),
+			useWorkspaceStore.getState().loadActivity(),
 		]);
-		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
-		if (filePath) await workspaceStore.selectFile(filePath, isCurrent);
+		if (!isCurrent() || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return;
+		if (filePath) await useWorkspaceStore.getState().selectFile(filePath, isCurrent);
 	} catch {
-		if (previewId && isCurrent()) workspaceStore.finishStreamingPreview(previewId, "error");
+		if (previewId && isCurrent()) useWorkspaceStore.getState().finishStreamingPreview(previewId, "error");
 	}
 }
 
@@ -95,7 +95,7 @@ export class ChatFilePreviewCoordinator {
 		this.host.setActivity(fileToolExecutionLabel(toolName), filePath ?? "");
 		const previewId = `tool-${toolCallId}`;
 		if (this.workspacePreviewId === previewId) {
-			workspaceStore.updateStreamingPreview(previewId, {
+			useWorkspaceStore.getState().updateStreamingPreview(previewId, {
 				stage: fileToolExecutionLabel(toolName),
 				status: "streaming",
 			});
@@ -123,19 +123,20 @@ export class ChatFilePreviewCoordinator {
 		this.host.setActivity(stage, resolvedPath ?? "");
 		this.host.setStreamingTarget("workspace");
 		this.workspacePreviewId = id;
-		if (workspaceStore.streamingPreview?.id === id) {
+		const currentStreamingPreview = useWorkspaceStore.getState().streamingPreview;
+		if (currentStreamingPreview?.id === id) {
 			this.schedulePreviewChange(id, {
 				title,
 				path: resolvedPath,
 				language,
-				content: content ?? workspaceStore.streamingPreview.content,
+				content: content ?? currentStreamingPreview.content,
 				status: "streaming",
 				stage,
 			});
 		} else {
 			this.flushPreviewChange();
 			void revealWorkspacePreview();
-			workspaceStore.startStreamingPreview({
+			useWorkspaceStore.getState().startStreamingPreview({
 				id,
 				title,
 				path: resolvedPath,
@@ -167,7 +168,7 @@ export class ChatFilePreviewCoordinator {
 		const previewId = `tool-${toolCallId}`;
 		const isActivePreview = this.workspacePreviewId === previewId;
 		if (isActivePreview) {
-			workspaceStore.finishStreamingPreview(previewId, isError ? "error" : "done");
+			useWorkspaceStore.getState().finishStreamingPreview(previewId, isError ? "error" : "done");
 		}
 		this.fileToolArgText.delete(toolCallId);
 		this.fileToolPaths.delete(toolCallId);
@@ -195,7 +196,7 @@ export class ChatFilePreviewCoordinator {
 			);
 		this.host.setActivity(target ? "正在刷新文件预览" : "正在更新文件列表", target?.path ?? "");
 		if (previewId) {
-			workspaceStore.finishStreamingPreview(previewId, "done");
+			useWorkspaceStore.getState().finishStreamingPreview(previewId, "done");
 			this.host.setStreamingTarget("chat");
 			this.workspacePreviewId = null;
 		}
@@ -204,11 +205,11 @@ export class ChatFilePreviewCoordinator {
 
 	markActivePreviewError(): void {
 		this.flushPreviewChange();
-		if (this.workspacePreviewId) workspaceStore.finishStreamingPreview(this.workspacePreviewId, "error");
+		if (this.workspacePreviewId) useWorkspaceStore.getState().finishStreamingPreview(this.workspacePreviewId, "error");
 	}
 
 	clearActivePreview(): void {
-		if (this.workspacePreviewId) workspaceStore.clearStreamingPreview(this.workspacePreviewId);
+		if (this.workspacePreviewId) useWorkspaceStore.getState().clearStreamingPreview(this.workspacePreviewId);
 	}
 
 	flushPreviewChange(): void {
@@ -216,7 +217,7 @@ export class ChatFilePreviewCoordinator {
 		this.previewChangeTimer = null;
 		const pending = this.pendingPreviewUpdate;
 		this.pendingPreviewUpdate = null;
-		if (pending) workspaceStore.updateStreamingPreview(pending.id, pending.patch);
+		if (pending) useWorkspaceStore.getState().updateStreamingPreview(pending.id, pending.patch);
 	}
 
 	reset(options: { flushPreview?: boolean } = {}): void {

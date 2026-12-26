@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 	},
 }));
 
-vi.mock("./app-store.js", () => ({ appStore: mocks.appStore }));
+vi.mock("./app-store.js", () => ({ useAppStore: { getState: () => mocks.appStore } }));
 
 import { useSettingsStore } from "./settings-store.js";
 import { ensureWindowForPanel } from "./window-expansion.js";

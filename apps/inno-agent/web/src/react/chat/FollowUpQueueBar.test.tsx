@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatStoreImpl, type FollowUpItem } from "../../stores/chat-store.js";
+import { createChatStore, type FollowUpItem } from "../../stores/chat-store.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { TooltipProvider } from "../ui/index.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
@@ -98,26 +98,27 @@ describe("FollowUpQueueBar", () => {
 	});
 });
 
-describe("ChatStoreImpl follow-up queue", () => {
+describe("createChatStore follow-up queue", () => {
 	it("enqueues up to 5 items per session, supports popForEdit, remove, and resume", () => {
-		const store = new ChatStoreImpl();
-		const sendSpy = vi.spyOn(store, "send").mockResolvedValue(undefined);
+		const store = createChatStore();
+		const sendSpy = vi.fn().mockResolvedValue(undefined);
+		store.setState({ send: sendSpy });
 
 		for (let i = 1; i <= 5; i++) {
-			expect(store.enqueueFollowUp("s1", { prompt: `msg-${i}` })).not.toBeNull();
+			expect(store.getState().enqueueFollowUp("s1", { prompt: `msg-${i}` })).not.toBeNull();
 		}
 		// 6th item rejected by per-session cap
-		expect(store.enqueueFollowUp("s1", { prompt: "msg-6" })).toBeNull();
-		expect(store.getFollowUps("s1")).toHaveLength(5);
+		expect(store.getState().enqueueFollowUp("s1", { prompt: "msg-6" })).toBeNull();
+		expect(store.getState().getFollowUps("s1")).toHaveLength(5);
 
-		const popped = store.popFollowUpForEdit("s1", store.getFollowUps("s1")[0].id);
+		const popped = store.getState().popFollowUpForEdit("s1", store.getState().getFollowUps("s1")[0].id);
 		expect(popped?.prompt).toBe("msg-1");
-		expect(store.getFollowUps("s1")).toHaveLength(4);
+		expect(store.getState().getFollowUps("s1")).toHaveLength(4);
 
 		// Resuming while idle dispatches the head item via send()
-		store.resumeFollowUps("s1");
+		store.getState().resumeFollowUps("s1");
 		expect(sendSpy).toHaveBeenCalledWith("msg-2", undefined, "s1", undefined);
-		expect(store.getFollowUps("s1")).toHaveLength(3);
+		expect(store.getState().getFollowUps("s1")).toHaveLength(3);
 	});
 
 	it("records turn_steered with attachments in the trace timeline and marks it applied on the next step", () => {

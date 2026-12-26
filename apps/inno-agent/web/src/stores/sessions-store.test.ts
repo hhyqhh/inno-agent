@@ -30,9 +30,9 @@ vi.mock("../api/sessions.js", () => ({
 }));
 vi.mock("../api/chat.js", () => ({ getChatStatus: mocks.getChatStatus, abortChat: mocks.abortChat }));
 vi.mock("../api/workspaces.js", () => ({ getSessionWorkspace: vi.fn().mockResolvedValue({ workspaceId: "workspace-1" }) }));
-vi.mock("./chat-store.js", () => ({
-	chatStore: {
-		messages: [],
+vi.mock("./chat-store.js", () => {
+	const chatState = {
+		messages: [] as unknown[],
 		isLoadingHistory: false,
 		isSending: false,
 		pendingQuestion: null as { questionId: string; params: unknown; sessionId: string; turnId?: string } | null,
@@ -44,21 +44,22 @@ vi.mock("./chat-store.js", () => ({
 		showError: mocks.chatShowError,
 		restorePendingQuestion: mocks.chatRestorePendingQuestion,
 		resumeStream: vi.fn(),
-	},
-}));
-vi.mock("./workspace-store.js", () => ({ workspaceStore: { setActiveWorkspace: vi.fn() } }));
+	};
+	return { useChatStore: { getState: () => chatState } };
+});
+vi.mock("./workspace-store.js", () => ({ useWorkspaceStore: { getState: () => ({ setActiveWorkspace: vi.fn() }) } }));
 vi.mock("./workspaces-store.js", () => {
 	const load = vi.fn();
 	return { useWorkspacesStore: { getState: () => ({ load }) } };
 });
-vi.mock("./terminal-store.js", () => ({ terminalStore: { disconnect: vi.fn() } }));
+vi.mock("./terminal-store.js", () => ({ useTerminalStore: { getState: () => ({ disconnect: vi.fn() }) } }));
 vi.mock("../utils/mermaid-runtime.js", () => ({
 	hasMermaidFence: (content: string) => /```mermaid\b/i.test(content),
 	preloadMermaidMarkdownRuntime: mocks.preloadMermaidMarkdownRuntime,
 }));
 
 import { createSessionsStore } from "./sessions-store.js";
-import { chatStore } from "./chat-store.js";
+import { useChatStore } from "./chat-store.js";
 import { ApiError } from "../api/client.js";
 
 function session(id: string) {
@@ -224,17 +225,17 @@ describe("SessionsStore navigation", () => {
 			...session(id), messages: id === "live.jsonl" ? messages : [],
 		}));
 		await store.getState().openSession("live.jsonl", { historyMode: "none" });
-		chatStore.isSending = true;
-		chatStore.messages = messages;
+		useChatStore.getState().isSending = true;
+		useChatStore.getState().messages = messages;
 		await store.getState().openSession("other.jsonl", { historyMode: "none" });
-		chatStore.isSending = false;
+		useChatStore.getState().isSending = false;
 
 		mocks.getChatStatus.mockResolvedValue({ found: true, stream: { status: "running" } });
 		mocks.chatLoadHistory.mockClear();
 		await store.getState().openSession("live.jsonl", { historyMode: "none" });
 
 		expect(mocks.chatLoadHistory.mock.calls).toEqual([[[], "live.jsonl"]]);
-		expect(chatStore.resumeStream).toHaveBeenCalledWith("live.jsonl", { status: "running" }, messages);
+		expect(useChatStore.getState().resumeStream).toHaveBeenCalledWith("live.jsonl", { status: "running" }, messages);
 	});
 
 	it("publishes cached Mermaid history after the runtime preload instead of clearing the view", async () => {
@@ -308,8 +309,8 @@ describe("SessionsStore navigation", () => {
 	});
 
 	it("does not resurrect a stale cached question card when returning to an aborted session", async () => {
-		const { chatStore } = await import("./chat-store.js");
-		(chatStore as { pendingQuestion: unknown }).pendingQuestion = {
+		const chatState = useChatStore.getState() as { pendingQuestion: unknown };
+		chatState.pendingQuestion = {
 			questionId: "q-1",
 			params: { questions: [] },
 			sessionId: "a.jsonl",
@@ -321,7 +322,7 @@ describe("SessionsStore navigation", () => {
 
 		// Switch away from A (caches q-1 locally).
 		await store.getState().openSession("b.jsonl", { historyMode: "none" });
-		(chatStore as { pendingQuestion: unknown }).pendingQuestion = null;
+		chatState.pendingQuestion = null;
 
 		// Return to A after the backend already aborted its parked turn (no live
 		// stream and no server-persisted pendingQuestion).

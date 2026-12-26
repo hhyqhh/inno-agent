@@ -1,8 +1,8 @@
 import { createContext, useContext, useRef } from "react";
 import type { NodeRendererProps, TreeApi } from "react-arborist";
 import { ChevronRight, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Globe, Presentation } from "lucide-react";
-import { workspaceStore } from "../../stores/workspace-store.js";
-import { appStore } from "../../stores/app-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import type { ArboristNode, WorkspaceFileKind } from "../../types/workspace.js";
 import { Input } from "../ui/index.js";
 import { getLongPressHandlers } from "../ui/long-press.js";
@@ -194,17 +194,17 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 					}
 					if (isSidebar) node.deselect();
 					else node.select();
-					workspaceStore.clearStreamingPreview();
+					useWorkspaceStore.getState().clearStreamingPreview();
 					if (onPreviewFile) void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
 					else {
-						if (appStore.workspaceWidth < CONTENT_REVEAL_WIDTH) {
-							appStore.setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
+						if (useAppStore.getState().workspaceWidth < CONTENT_REVEAL_WIDTH) {
+							useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
 						}
-						if (appStore.workspaceMode === "quarter") {
-							appStore.setWorkspaceMode("half");
+						if (useAppStore.getState().workspaceMode === "quarter") {
+							useAppStore.getState().setWorkspaceMode("half");
 						}
 					}
-					void workspaceStore.selectFile(node.data.path);
+					void useWorkspaceStore.getState().selectFile(node.data.path);
 				}
 			}}
 			onContextMenu={(e) => {

@@ -34,14 +34,14 @@ vi.mock("./notebook-store.js", () => {
 	return { useNotebookStore: { getState: () => ({ loadAll }) } };
 });
 vi.mock("./app-store.js", () => ({
-	appStore: mocks.appStore,
+	useAppStore: { getState: () => mocks.appStore },
 }));
 vi.mock("./window-expansion.js", () => ({
 	ensureWindowForPanel: mocks.ensureWindowForPanel,
 	isProgrammaticWindowExpanding: () => false,
 }));
-vi.mock("./workspace-store.js", () => ({
-	workspaceStore: {
+vi.mock("./workspace-store.js", () => {
+	const workspaceState = {
 		activeWorkspaceId: "workspace-1",
 		streamingPreview: null,
 		clearStreamingPreview: vi.fn(),
@@ -51,16 +51,17 @@ vi.mock("./workspace-store.js", () => ({
 		loadTree: vi.fn(),
 		loadActivity: vi.fn(),
 		selectFile: vi.fn(),
-	},
-}));
+	};
+	return { useWorkspaceStore: { getState: () => workspaceState } };
+});
 
-import { ChatStoreImpl, registerSessionsStoreBridge } from "./chat-store.js";
+import { createChatStore, registerSessionsStoreBridge } from "./chat-store.js";
 
 registerSessionsStoreBridge({
 	currentSessionId: "session.jsonl",
 	refreshUntilTopic: mocks.refreshUntilTopic,
 });
-import { workspaceStore } from "./workspace-store.js";
+import { useWorkspaceStore } from "./workspace-store.js";
 import type { ChatStreamEvent, QuestionnaireResult, StreamEventEnvelope } from "../types/chat.js";
 import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../utils/questionnaire.js";
 import { extractTodoTasks } from "../react/chat/TodoWidget.js";
@@ -109,36 +110,36 @@ describe("ChatStore stream ownership", () => {
 		mocks.ensureWindowForPanel.mockResolvedValue("unavailable");
 		mocks.appStore.workspaceWidth = 640;
 		mocks.appStore.workspaceMode = "half";
-		workspaceStore.activeWorkspaceId = "workspace-1";
+		useWorkspaceStore.getState().activeWorkspaceId = "workspace-1";
 	});
 
 	it("starts the processing clock at the running event after waiting in the queue", async () => {
 		const startedAt = "2026-11-29T00:01:00.000Z";
-		const store = new ChatStoreImpl();
+		const store = createChatStore();
 		mocks.streamChat.mockImplementationOnce(async function* () {
 			yield { ...envelope(1, { type: "stream_state", status: "queued" }), occurredAt: "2026-11-29T00:00:00.000Z" };
-			expect(store.streamingStartedAt).toBeNull();
+			expect(store.getState().streamingStartedAt).toBeNull();
 			yield { ...envelope(2, { type: "stream_state", status: "running" }), occurredAt: startedAt };
-			expect(store.streamingStartedAt).toBe(startedAt);
+			expect(store.getState().streamingStartedAt).toBe(startedAt);
 			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		await store.send("hello");
-		expect(store.messages.at(-1)?.traceStartedAt).toBe(startedAt);
+		await store.getState().send("hello");
+		expect(store.getState().messages.at(-1)?.traceStartedAt).toBe(startedAt);
 	});
 
 	it("keeps the processing clock stopped when reopening a queued turn", async () => {
-		const store = new ChatStoreImpl();
+		const store = createChatStore();
 		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
-			expect(store.streamingStartedAt).toBeNull();
+			expect(store.getState().streamingStartedAt).toBeNull();
 			yield envelope(1, { type: "aborted", message: "Stopped", persisted: false });
 		});
-		await store.resumeStream("session.jsonl", { ...activeSnapshot().stream, status: "queued", lastEventId: 0 });
-		expect(store.messages.at(-1)?.traceStartedAt).toBeUndefined();
+		await store.getState().resumeStream("session.jsonl", { ...activeSnapshot().stream, status: "queued", lastEventId: 0 });
+		expect(store.getState().messages.at(-1)?.traceStartedAt).toBeUndefined();
 	});
 
 	it("preserves renderKey on resumed user turns through canonical history handoff", async () => {
-		const store = new ChatStoreImpl();
+		const store = createChatStore();
 		const snapshot = activeSnapshot().stream;
 		mocks.getSession.mockResolvedValueOnce({
 			messages: [
@@ -153,8 +154,8 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(2, { type: "done", fullText: "继续聊", persisted: true, finalMessageCount: 2, finalSessionRevision: "2:2" });
 		});
 
-		await store.resumeStream("session.jsonl", { ...snapshot, lastEventId: 0 }, []);
-		expect(store.messages[0]).toMatchObject({
+		await store.getState().resumeStream("session.jsonl", { ...snapshot, lastEventId: 0 }, []);
+		expect(store.getState().messages[0]).toMatchObject({
 			role: "user",
 			entryId: "entry-u1",
 			renderKey: `client:${snapshot.clientRequestId}`,
@@ -170,54 +171,60 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(2, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("hello");
-		await vi.waitFor(() => expect(store.isSending).toBe(true));
-		store.cancel();
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().isSending).toBe(true));
+		store.getState().cancel();
 		await vi.waitFor(() => expect(mocks.abortChat).toHaveBeenCalledWith("session.jsonl", "turn-1"));
-		expect(store.isSending).toBe(true);
+		expect(store.getState().isSending).toBe(true);
 		releaseTerminal();
 		await sending;
-		expect(store.isSending).toBe(false);
-		expect(store.messages.at(-1)).toMatchObject({ role: "assistant", transient: true, complete: false });
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", transient: true, complete: false });
 	});
 
 	it("streams a manual job run through the live trace namespace", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([], "session.jsonl");
+		vi.useFakeTimers();
+		try {
+			const store = createChatStore();
+			store.getState().loadHistory([], "session.jsonl");
 
-		store.beginJobStream("session.jsonl");
-		expect(store.jobStreaming).toBe(true);
-		expect(store.jobStreamStartedAt).toBeTruthy();
+			store.getState().beginJobStream("session.jsonl");
+			expect(store.getState().jobStreaming).toBe(true);
+			expect(store.getState().jobStreamStartedAt).toBeTruthy();
 
-		store.applyJobStreamEvent({ type: "tool_start", toolCallId: "t1", toolName: "bash" });
-		store.applyJobStreamEvent({ type: "tool_end", toolCallId: "t1", toolName: "bash", result: "ok", isError: false });
-		store.applyJobStreamEvent({ type: "thinking_delta", delta: "思考" });
-		store.applyJobStreamEvent({ type: "text_delta", delta: "今天复习了 10 个单词。" });
-		store.applyJobStreamEvent({ type: "job_state", status: "running" });
-		expect(store.jobStreamTrace.some((step) => step.kind === "tool" && step.toolName === "bash" && step.status === "completed")).toBe(true);
-		expect(store.jobStreamTrace.some((step) => step.kind === "thinking")).toBe(true);
-		expect(store.jobStreamText).toBe("今天复习了 10 个单词。");
+			store.getState().applyJobStreamEvent({ type: "tool_start", toolCallId: "t1", toolName: "bash" });
+			store.getState().applyJobStreamEvent({ type: "tool_end", toolCallId: "t1", toolName: "bash", result: "ok", isError: false });
+			store.getState().applyJobStreamEvent({ type: "thinking_delta", delta: "思考" });
+			store.getState().applyJobStreamEvent({ type: "text_delta", delta: "今天复习了 10 个单词。" });
+			store.getState().applyJobStreamEvent({ type: "job_state", status: "running" });
+			vi.advanceTimersByTime(50);
+			expect(store.getState().jobStreamTrace.some((step) => step.kind === "tool" && step.toolName === "bash" && step.status === "completed")).toBe(true);
+			expect(store.getState().jobStreamTrace.some((step) => step.kind === "thinking")).toBe(true);
+			expect(store.getState().jobStreamText).toBe("今天复习了 10 个单词。");
 
-		store.settleJobStream("job-1", "任务完成");
-		expect(store.jobStreaming).toBe(false);
-		expect(store.jobStreamTrace).toEqual([]);
-		expect(store.messages.at(-1)).toMatchObject({
-			role: "assistant",
-			content: "任务完成",
-			channel: "scheduler",
-			transient: false,
-			complete: true,
-		});
+			store.getState().settleJobStream("job-1", "任务完成");
+			expect(store.getState().jobStreaming).toBe(false);
+			expect(store.getState().jobStreamTrace).toEqual([]);
+			expect(store.getState().messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: "任务完成",
+				channel: "scheduler",
+				transient: false,
+				complete: true,
+			});
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("ignores job stream events after the run settles", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([], "session.jsonl");
-		store.beginJobStream("session.jsonl");
-		store.settleJobStream("job-1", "完成");
-		store.applyJobStreamEvent({ type: "text_delta", delta: "迟到" });
-		expect(store.jobStreamText).toBe("");
+		const store = createChatStore();
+		store.getState().loadHistory([], "session.jsonl");
+		store.getState().beginJobStream("session.jsonl");
+		store.getState().settleJobStream("job-1", "完成");
+		store.getState().applyJobStreamEvent({ type: "text_delta", delta: "迟到" });
+		expect(store.getState().jobStreamText).toBe("");
 	});
 
 	it("uses the last cursor for transient reconnect without clearing accumulated text", async () => {
@@ -232,10 +239,10 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(5, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("hello");
+		const store = createChatStore();
+		await store.getState().send("hello");
 		expect(mocks.streamSessionEvents).toHaveBeenCalledWith("session.jsonl", "turn-1", 3, expect.any(AbortSignal));
-		expect(store.messages.at(-1)).toMatchObject({ role: "assistant", content: "AB", transient: true });
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "AB", transient: true });
 	});
 
 	// Mobile browsers kill in-flight streams while the page is suspended; the
@@ -254,15 +261,15 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("hello");
+		const store = createChatStore();
+		await store.getState().send("hello");
 		expect(attempts).toBe(4); // the automatic backoff budget is exhausted
-		expect(store.canReconnect).toBe(true);
+		expect(store.getState().canReconnect).toBe(true);
 
-		await store.handleAppResume();
+		await store.getState().handleAppResume();
 		expect(attempts).toBe(5);
-		expect(store.canReconnect).toBe(false);
-		expect(store.messages.at(-1)).toMatchObject({ role: "assistant", content: "B", transient: true });
+		expect(store.getState().canReconnect).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "B", transient: true });
 	});
 
 	// A suspended page can leave the original fetch hanging forever without an
@@ -278,15 +285,15 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(4, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		void store.send("hello");
-		await vi.waitFor(() => expect(store.streamingText).toBe("A"));
+		const store = createChatStore();
+		void store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().streamingText).toBe("A"));
 		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
-		await store.handleAppResume();
+		await store.getState().handleAppResume();
 		nowSpy.mockRestore();
 
 		expect(mocks.streamSessionEvents).toHaveBeenCalledWith("session.jsonl", "turn-1", 2, expect.any(AbortSignal));
-		expect(store.messages.at(-1)).toMatchObject({ role: "assistant", content: "AB", transient: true });
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "AB", transient: true });
 	});
 
 	it("leaves a healthy, actively streaming owner alone on resume", async () => {
@@ -296,10 +303,10 @@ describe("ChatStore stream ownership", () => {
 			await new Promise(() => {});
 		});
 
-		const store = new ChatStoreImpl();
-		void store.send("hello");
-		await vi.waitFor(() => expect(store.streamingText).toBe("A"));
-		await store.handleAppResume();
+		const store = createChatStore();
+		void store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().streamingText).toBe("A"));
+		await store.getState().handleAppResume();
 		expect(mocks.streamSessionEvents).not.toHaveBeenCalled();
 	});
 
@@ -312,10 +319,10 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(5, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("hello");
+		const store = createChatStore();
+		await store.getState().send("hello");
 
-		expect(store.messages.at(-1)?.tools?.[0]).toMatchObject({
+		expect(store.getState().messages.at(-1)?.tools?.[0]).toMatchObject({
 			toolCallId: "question-1",
 			contentOffset: 6,
 		});
@@ -332,13 +339,13 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const unsubscribe = store.on("change", () => {
-			if (store.streamingTrace.some((step) => step.toolCallId === "question-1" && step.status === "preparing")) {
+		const store = createChatStore();
+		const unsubscribe = store.subscribe((state) => {
+			if (state.streamingTrace.some((step) => step.toolCallId === "question-1" && step.status === "preparing")) {
 				sawPreparingRow = true;
 			}
 		});
-		const sending = store.send("hello");
+		const sending = store.getState().send("hello");
 		try {
 			await vi.waitFor(() => expect(sawPreparingRow).toBe(true));
 		} finally {
@@ -362,8 +369,8 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("generate notes");
+		const store = createChatStore();
+		await store.getState().send("generate notes");
 		await vi.waitFor(() => expect(mocks.ensureWindowForPanel).toHaveBeenCalledWith("right", 640, "half"));
 		await vi.waitFor(() => expect(mocks.appStore.setRightPanelTab).toHaveBeenCalledWith("preview"));
 		expect(mocks.appStore.setWorkspaceWidth).toHaveBeenCalledWith(640);
@@ -378,11 +385,11 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "workspace_change", toolCallId: "write-1", toolName: "write", changes: [{ path, change: "created" }] });
 			yield envelope(4, { type: "aborted", persisted: false });
 		});
-		const store = new ChatStoreImpl();
-		await store.send("create a document");
-		expect(workspaceStore.loadTree).toHaveBeenCalled();
-		expect(workspaceStore.startStreamingPreview).not.toHaveBeenCalled();
-		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+		const store = createChatStore();
+		await store.getState().send("create a document");
+		expect(useWorkspaceStore.getState().loadTree).toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().startStreamingPreview).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 		expect(mocks.appStore.setRightPanelTab).not.toHaveBeenCalled();
 	});
@@ -396,9 +403,9 @@ describe("ChatStore stream ownership", () => {
 			] });
 			yield envelope(2, { type: "aborted", persisted: false });
 		});
-		await new ChatStoreImpl().send("edit the document");
-		expect(workspaceStore.loadTree).toHaveBeenCalled();
-		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+		await createChatStore().getState().send("edit the document");
+		expect(useWorkspaceStore.getState().loadTree).toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 	});
 
@@ -406,7 +413,7 @@ describe("ChatStore stream ownership", () => {
 		let releaseTree!: () => void;
 		const treeReady = new Promise<void>((resolve) => { releaseTree = resolve; });
 		let applied = false;
-		vi.mocked(workspaceStore.loadTree).mockImplementationOnce(async (isCurrent = () => true) => {
+		vi.mocked(useWorkspaceStore.getState().loadTree).mockImplementationOnce(async (isCurrent = () => true) => {
 			await treeReady;
 			applied = isCurrent();
 		});
@@ -415,19 +422,19 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(2, { type: "aborted", persisted: false });
 		});
 		try {
-			const store = new ChatStoreImpl();
-			await store.send("create slides");
-			expect(store.isSending).toBe(false);
+			const store = createChatStore();
+			await store.getState().send("create slides");
+			expect(store.getState().isSending).toBe(false);
 			// Activity must refresh directly, even without a mounted start page or
 			// while the tree response is still pending.
-			expect(workspaceStore.loadActivity).toHaveBeenCalledOnce();
-			if (navigate) workspaceStore.activeWorkspaceId = "workspace-2";
+			expect(useWorkspaceStore.getState().loadActivity).toHaveBeenCalledOnce();
+			if (navigate) useWorkspaceStore.getState().activeWorkspaceId = "workspace-2";
 		} finally {
 			releaseTree();
 		}
 		await treeReady;
 		expect(applied).toBe(!navigate);
-		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 	});
 
@@ -449,31 +456,31 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "question", questionId: pendingQuestion.questionId, params });
 			if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 		});
-		const store = new ChatStoreImpl();
+		const store = createChatStore();
 		const published: Array<{ question: string | undefined; trace: boolean }> = [];
-		store.on("change", () => {
-			if (store.messages.length > 0) {
+		store.subscribe((state) => {
+			if (state.messages.length > 0) {
 				published.push({
-					question: store.pendingQuestion?.questionId,
-					trace: store.streamingTrace.some((step) => step.questionId === pendingQuestion.questionId),
+					question: state.pendingQuestion?.questionId,
+					trace: state.streamingTrace.some((step) => step.questionId === pendingQuestion.questionId),
 				});
 			}
 		});
-		const resuming = store.resumeStream(stream.sessionId, { ...stream, pendingQuestion, baselineMessageCount: 1 }, [
+		const resuming = store.getState().resumeStream(stream.sessionId, { ...stream, pendingQuestion, baselineMessageCount: 1 }, [
 			{ role: "assistant", content: "Previous reply", timestamp: 1 },
 		]);
 		try {
 			await replayReady;
-			expect(store.isRestoringQuestionTurn).toBe(true);
-			expect(store.isSending).toBe(true);
+			expect(store.getState().isRestoringQuestionTurn).toBe(true);
+			expect(store.getState().isSending).toBe(true);
 			expect(published).toEqual([]);
 			releaseReplay();
-			await vi.waitFor(() => expect(store.isRestoringQuestionTurn).toBe(false));
-			expect(store.messages.map((message) => message.content)).toEqual(["Previous reply", "hello"]);
+			await vi.waitFor(() => expect(store.getState().isRestoringQuestionTurn).toBe(false));
+			expect(store.getState().messages.map((message) => message.content)).toEqual(["Previous reply", "hello"]);
 			expect(published.length).toBeGreaterThan(0);
 			expect(published.every((state) => state.question === pendingQuestion.questionId && state.trace)).toBe(true);
 		} finally {
-			store.detach();
+			store.getState().detach();
 			releaseReplay();
 			await resuming;
 		}
@@ -491,15 +498,15 @@ describe("ChatStore stream ownership", () => {
 		mocks.streamSessionEvents.mockImplementation(async function* (_sessionId: string, _turnId: string, _after: number, signal: AbortSignal) {
 			await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 		});
-		const store = new ChatStoreImpl();
-		const resuming = store.resumeStream(stream.sessionId, { ...stream, pendingQuestion });
+		const store = createChatStore();
+		const resuming = store.getState().resumeStream(stream.sessionId, { ...stream, pendingQuestion });
 		try {
-			expect(store.isRestoringQuestionTurn).toBe(true);
+			expect(store.getState().isRestoringQuestionTurn).toBe(true);
 			await vi.advanceTimersByTimeAsync(5_000);
-			expect(store.isRestoringQuestionTurn).toBe(false);
-			expect(store.messages.map((message) => message.content)).toEqual(["hello"]);
+			expect(store.getState().isRestoringQuestionTurn).toBe(false);
+			expect(store.getState().messages.map((message) => message.content)).toEqual(["hello"]);
 		} finally {
-			store.detach();
+			store.getState().detach();
 			await resuming;
 			vi.useRealTimers();
 		}
@@ -532,15 +539,15 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(6, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("hello");
-		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("question-card"));
-		await store.submitQuestionResponse("question-card", result);
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().pendingQuestion?.questionId).toBe("question-card"));
+		await store.getState().submitQuestionResponse("question-card", result);
 
-		expect(store.pendingQuestion).toBeNull();
-		expect(store.activeTools).toHaveLength(0);
-		expect(store.completedTools).toHaveLength(1);
-		expect(answeredQuestionnaireFromTool(store.completedTools[0]!)).toEqual({
+		expect(store.getState().pendingQuestion).toBeNull();
+		expect(store.getState().activeTools).toHaveLength(0);
+		expect(store.getState().completedTools).toHaveLength(1);
+		expect(answeredQuestionnaireFromTool(store.getState().completedTools[0]!)).toEqual({
 			questions: params.questions,
 			result,
 		});
@@ -563,18 +570,18 @@ describe("ChatStore stream ownership", () => {
 			{ role: "user" as const, content: "hello", timestamp: 1 },
 			{ role: "assistant" as const, content: "before", timestamp: 2 },
 		];
-		const store = new ChatStoreImpl();
-		store.loadHistory(history, sessionId);
-		store.restorePendingQuestion({ questionId, sessionId, turnId: "dead-turn", params });
+		const store = createChatStore();
+		store.getState().loadHistory(history, sessionId);
+		store.getState().restorePendingQuestion({ questionId, sessionId, turnId: "dead-turn", params });
 		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
-		await store.submitQuestionResponse(questionId, result);
-		expect(store.pendingQuestion?.questionId).toBe(questionId);
+		await store.getState().submitQuestionResponse(questionId, result);
+		expect(store.getState().pendingQuestion?.questionId).toBe(questionId);
 		expect(mocks.streamChat).not.toHaveBeenCalled();
 
 		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true, expired: true, sessionId });
 		mocks.streamChat.mockImplementation(async function* (prompt: string) {
-			expect(store.pendingQuestion).toBeNull();
-			expect(store.messages.at(-1)?.content).toBe(prompt);
+			expect(store.getState().pendingQuestion).toBeNull();
+			expect(store.getState().messages.at(-1)?.content).toBe(prompt);
 			mocks.getSession.mockResolvedValueOnce({
 				messageCount: 4,
 				messages: [...history,
@@ -584,16 +591,16 @@ describe("ChatStore stream ownership", () => {
 			});
 			yield envelope(1, { type: "done", fullText: "after", persisted: true, finalMessageCount: 4, finalSessionRevision: "4:1" });
 		});
-		await store.submitQuestionResponse(questionId, result);
+		await store.getState().submitQuestionResponse(questionId, result);
 
 		expect(mocks.streamChat).toHaveBeenCalledOnce();
-		const reopened = new ChatStoreImpl();
-		reopened.loadHistory(store.messages, sessionId);
-		expect(readRestoredQuestionPrompt(reopened.messages[2]!.content)).toEqual({
+		const reopened = createChatStore();
+		reopened.getState().loadHistory(store.getState().messages, sessionId);
+		expect(readRestoredQuestionPrompt(reopened.getState().messages[2]!.content)).toEqual({
 			questionId,
 			questionnaire: { questions: params.questions, result },
 		});
-		expect(reopened.messages[3]?.content).toBe("after");
+		expect(reopened.getState().messages[3]?.content).toBe("after");
 	});
 
 	it("replaces a cancelled cold question with its archived card without sending a prompt", async () => {
@@ -604,21 +611,21 @@ describe("ChatStore stream ownership", () => {
 			createdAt: "2026-11-29T11:33:00.000Z",
 		};
 		const cancelledQuestion = { ...pending, anchorEntryId: "old-reply" };
-		const store = new ChatStoreImpl();
-		store.loadHistory([{ role: "assistant", content: "", entryId: "old-reply", timestamp: 1 }], sessionId);
-		store.restorePendingQuestion(pending);
+		const store = createChatStore();
+		store.getState().loadHistory([{ role: "assistant", content: "", entryId: "old-reply", timestamp: 1 }], sessionId);
+		store.getState().restorePendingQuestion(pending);
 		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
-		await store.dismissQuestion(pending.questionId);
-		expect(store.pendingQuestion).toBe(pending);
+		await store.getState().dismissQuestion(pending.questionId);
+		expect(store.getState().pendingQuestion).toBe(pending);
 
 		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true, expired: true, sessionId, cancelledQuestion });
-		await store.dismissQuestion(pending.questionId);
+		await store.getState().dismissQuestion(pending.questionId);
 		expect(mocks.submitChatQuestion).toHaveBeenLastCalledWith(
 			sessionId, pending.turnId, pending.questionId, { answers: [], cancelled: true }, "old-reply",
 		);
-		expect(store.pendingQuestion).toBeNull();
-		expect(store.messages).toHaveLength(1);
-		expect(store.messages[0]?.cancelledQuestions).toEqual([cancelledQuestion]);
+		expect(store.getState().pendingQuestion).toBeNull();
+		expect(store.getState().messages).toHaveLength(1);
+		expect(store.getState().messages[0]?.cancelledQuestions).toEqual([cancelledQuestion]);
 		expect(mocks.streamChat).not.toHaveBeenCalled();
 	});
 
@@ -647,18 +654,18 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(5, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("hello");
-		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("question-card"));
-		const submitting = store.submitQuestionResponse("question-card", result);
-		await vi.waitFor(() => expect(store.completedTools).toHaveLength(1));
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().pendingQuestion?.questionId).toBe("question-card"));
+		const submitting = store.getState().submitQuestionResponse("question-card", result);
+		await vi.waitFor(() => expect(store.getState().completedTools).toHaveLength(1));
 		rejectSubmit(new Error("network down"));
 		await submitting;
 
-		expect(store.pendingQuestion?.questionId).toBe("question-card");
-		expect(store.completedTools).toHaveLength(0);
-		expect(store.activeTools.map((tool) => tool.toolCallId)).toEqual(["question-tool"]);
-		expect(store.streamingError).toBe("network down");
+		expect(store.getState().pendingQuestion?.questionId).toBe("question-card");
+		expect(store.getState().completedTools).toHaveLength(0);
+		expect(store.getState().activeTools.map((tool) => tool.toolCallId)).toEqual(["question-tool"]);
+		expect(store.getState().streamingError).toBe("network down");
 
 		releaseTool();
 		await sending;
@@ -689,24 +696,24 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(5, { type: "aborted", message: "Stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("hello");
-		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("question-card"));
-		const submitting = store.submitQuestionResponse("question-card", result);
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().pendingQuestion?.questionId).toBe("question-card"));
+		const submitting = store.getState().submitQuestionResponse("question-card", result);
 		releaseTool();
 		// tool_end arrives while the answer POST is still in flight: the server
 		// has already consumed the answer, so a client-side failure must not
 		// resurrect the editable question. Wait for the stream to settle so the
 		// trailing aborted event cannot overwrite the submit error.
 		await sending;
-		expect(store.messages.at(-1)?.tools).toHaveLength(1);
+		expect(store.getState().messages.at(-1)?.tools).toHaveLength(1);
 		rejectSubmit(new Error("network down"));
 		await submitting;
 
-		expect(store.pendingQuestion).toBeNull();
-		expect(store.activeTools).toHaveLength(0);
-		expect(store.messages.at(-1)?.tools?.[0]?.result).toEqual(result);
-		expect(store.streamingError).toBe("network down");
+		expect(store.getState().pendingQuestion).toBeNull();
+		expect(store.getState().activeTools).toHaveLength(0);
+		expect(store.getState().messages.at(-1)?.tools?.[0]?.result).toEqual(result);
+		expect(store.getState().streamingError).toBe("network down");
 	});
 
 	it("does not replace a transient turn with stale canonical history", async () => {
@@ -724,16 +731,16 @@ describe("ChatStore stream ownership", () => {
 				sessionRevision: "1:1",
 			});
 
-			const store = new ChatStoreImpl();
-			const sending = store.send("hello");
+			const store = createChatStore();
+			const sending = store.getState().send("hello");
 			await vi.waitFor(() => expect(mocks.getSession).toHaveBeenCalled());
 			await vi.runAllTimersAsync();
 			await sending;
-			expect(store.isSending).toBe(true);
-			expect(store.canReconnect).toBe(true);
-			expect(store.messages[0]).toMatchObject({ role: "user", content: "hello", transient: true });
-			expect(store.streamingText).toBe("new reply");
-			store.detach();
+			expect(store.getState().isSending).toBe(true);
+			expect(store.getState().canReconnect).toBe(true);
+			expect(store.getState().messages[0]).toMatchObject({ role: "user", content: "hello", transient: true });
+			expect(store.getState().streamingText).toBe("new reply");
+			store.getState().detach();
 		} finally {
 			vi.useRealTimers();
 		}
@@ -746,8 +753,8 @@ describe("ChatStore stream ownership", () => {
 			await gate;
 		});
 		const images = [{ data: "aW1hZ2U=", mimeType: "image/png" }];
-		const store = new ChatStoreImpl();
-		const sending = store.send("describe", images, "created-session.jsonl");
+		const store = createChatStore();
+		const sending = store.getState().send("describe", images, "created-session.jsonl");
 
 		await vi.waitFor(() => expect(mocks.streamChat).toHaveBeenCalled());
 		expect(mocks.streamChat).toHaveBeenCalledWith(
@@ -759,7 +766,7 @@ describe("ChatStore stream ownership", () => {
 			undefined,
 		);
 
-		store.detach();
+		store.getState().detach();
 		release();
 		await sending;
 	});
@@ -780,52 +787,52 @@ describe("ChatStore stream ownership", () => {
 			};
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("hello");
+		const store = createChatStore();
+		await store.getState().send("hello");
 
 		expect(generatedRequestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-		expect(store.isSending).toBe(false);
+		expect(store.getState().isSending).toBe(false);
 	});
 
 	it("removes the edited user turn and every later message from the active branch", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([
+		const store = createChatStore();
+		store.getState().loadHistory([
 			{ role: "assistant", content: "36 / (9 - 3) * 2 = ?", timestamp: 1, entryId: "question" },
 			{ role: "user", content: "12", timestamp: 2, entryId: "answer-12", parentEntryId: "question" },
 			{ role: "assistant", content: "Correct. Which option is an equation?", timestamp: 3, entryId: "choice" },
 			{ role: "user", content: "8", timestamp: 4, entryId: "appended-8", parentEntryId: "choice" },
 		], "session.jsonl");
 
-		expect(store.branchBefore("answer-12")).toBe(true);
-		expect(store.messages).toEqual([
+		expect(store.getState().branchBefore("answer-12")).toBe(true);
+		expect(store.getState().messages).toEqual([
 			{ role: "assistant", content: "36 / (9 - 3) * 2 = ?", timestamp: 1, entryId: "question" },
 		]);
-		expect(store.pendingQuestion).toBeNull();
+		expect(store.getState().pendingQuestion).toBeNull();
 	});
 
 	it("derives the retry prompt from history so regenerate survives a reload", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([
+		const store = createChatStore();
+		store.getState().loadHistory([
 			{ role: "user", content: "讲解一次函数", timestamp: 1 },
 			{ role: "assistant", content: "好的，先看定义。", timestamp: 2 },
 		], "session.jsonl");
 
-		expect(store.lastUserPrompt).toBe("讲解一次函数");
+		expect(store.getState().lastUserPrompt).toBe("讲解一次函数");
 	});
 
 	it("keeps regenerate unavailable when the last user turn is not replayable", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([
+		const store = createChatStore();
+		store.getState().loadHistory([
 			{ role: "user", content: "来自飞书的问题", timestamp: 1, channel: "feishu" },
 			{ role: "assistant", content: "回答", timestamp: 2 },
 		], "session.jsonl");
 
-		expect(store.lastUserPrompt).toBeNull();
+		expect(store.getState().lastUserPrompt).toBeNull();
 	});
 
 	it("restores a hidden skill row from expanded cold-start history", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([
+		const store = createChatStore();
+		store.getState().loadHistory([
 			{
 				role: "user",
 				content: '<skill name="lesson-plan" location="/tmp/skills/lesson-plan/SKILL.md">\nbody\n</skill>\n\n给初二学生讲一次函数',
@@ -834,11 +841,11 @@ describe("ChatStore stream ownership", () => {
 			{ role: "assistant", content: "下面是一次函数的讲解。", timestamp: 2 },
 		], "session.jsonl");
 
-		expect(store.messages[1]).toMatchObject({
+		expect(store.getState().messages[1]).toMatchObject({
 			role: "assistant",
 			content: "下面是一次函数的讲解。",
 		});
-		expect(store.messages[1]?.trace).toEqual([
+		expect(store.getState().messages[1]?.trace).toEqual([
 			expect.objectContaining({
 				kind: "skill",
 				skillName: "lesson-plan",
@@ -849,13 +856,13 @@ describe("ChatStore stream ownership", () => {
 	});
 
 	it("restores a hidden skill row from a compact cold-start command", () => {
-		const store = new ChatStoreImpl();
-		store.loadHistory([
+		const store = createChatStore();
+		store.getState().loadHistory([
 			{ role: "user", content: "/skill:lesson-plan 给初二学生讲一次函数", timestamp: 1 },
 			{ role: "assistant", content: "下面是一次函数的讲解。", timestamp: 2 },
 		], "session.jsonl");
 
-		expect(store.messages[1]?.trace).toEqual([
+		expect(store.getState().messages[1]?.trace).toEqual([
 			expect.objectContaining({ kind: "skill", skillName: "lesson-plan", skillArgs: "给初二学生讲一次函数" }),
 		]);
 	});
@@ -866,14 +873,14 @@ describe("ChatStore stream ownership", () => {
 		mocks.streamChat.mockImplementation(async function* () {
 			await gate;
 		});
-		const store = new ChatStoreImpl();
-		const first = store.send("first");
-		const second = store.send("second");
+		const store = createChatStore();
+		const first = store.getState().send("first");
+		const second = store.getState().send("second");
 
 		await vi.waitFor(() => expect(mocks.streamChat).toHaveBeenCalledTimes(1));
-		expect(store.messages.filter((message) => message.role === "user")).toHaveLength(1);
+		expect(store.getState().messages.filter((message) => message.role === "user")).toHaveLength(1);
 
-		store.detach();
+		store.getState().detach();
 		release();
 		await Promise.all([first, second]);
 	});
@@ -925,22 +932,22 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(6, { type: "done", fullText: "done", persisted: true, finalMessageCount: 2, finalSessionRevision: "2:2" });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("run 28-step plan");
+		const store = createChatStore();
+		const sending = store.getState().send("run 28-step plan");
 
 		await vi.waitFor(() => {
-			const tasks = extractTodoTasks(store);
+			const tasks = extractTodoTasks(store.getState());
 			expect(tasks).not.toBeNull();
 			expect(tasks).toHaveLength(28);
 		});
-		const firstSnapshot = extractTodoTasks(store)!;
+		const firstSnapshot = extractTodoTasks(store.getState())!;
 		expect(firstSnapshot[0]).toMatchObject({ id: 1, status: "in_progress", activeForm: "Working on step 1" });
 		expect(firstSnapshot[1]).toMatchObject({ id: 2, status: "pending", blockedBy: [1] });
 		expect(firstSnapshot[27]).toMatchObject({ id: 28, status: "pending", blockedBy: [27] });
 
 		releaseSecondUpdate();
 		await vi.waitFor(() => {
-			const tasks = extractTodoTasks(store);
+			const tasks = extractTodoTasks(store.getState());
 			expect(tasks?.[0]?.status).toBe("completed");
 			expect(tasks?.[25]?.status).toBe("in_progress");
 		});
@@ -958,25 +965,25 @@ describe("ChatStore stream ownership", () => {
 			});
 		});
 
-		const store = new ChatStoreImpl();
-		await store.send("hello from new chat", undefined, "new.jsonl");
+		const store = createChatStore();
+		await store.getState().send("hello from new chat", undefined, "new.jsonl");
 
-		expect(store.queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
-		expect(store.messages).toHaveLength(1);
-		expect(store.messages[0]?.content).toBe("hello from new chat");
-		expect(store.hasPendingBlockedSend("new.jsonl")).toBe(true);
+		expect(store.getState().queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
+		expect(store.getState().messages).toHaveLength(1);
+		expect(store.getState().messages[0]?.content).toBe("hello from new chat");
+		expect(store.getState().hasPendingBlockedSend("new.jsonl")).toBe(true);
 
 		// Switch away to inspect the blocking session, then return to the new session.
-		store.detach();
-		store.loadHistory([], "old.jsonl");
-		expect(store.messages).toHaveLength(0);
-		expect(store.queueBlocker).toBeNull();
+		store.getState().detach();
+		store.getState().loadHistory([], "old.jsonl");
+		expect(store.getState().messages).toHaveLength(0);
+		expect(store.getState().queueBlocker).toBeNull();
 
-		store.detach();
-		store.loadHistory([], "new.jsonl");
-		expect(store.messages).toHaveLength(1);
-		expect(store.messages[0]?.content).toBe("hello from new chat");
-		expect(store.queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
+		store.getState().detach();
+		store.getState().loadHistory([], "new.jsonl");
+		expect(store.getState().messages).toHaveLength(1);
+		expect(store.getState().messages[0]?.content).toBe("hello from new chat");
+		expect(store.getState().queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
 	});
 
 	it("reuses unchanged canonical message references across consecutive sends in the same session", async () => {
@@ -1002,18 +1009,18 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "done", fullText: "reply 2", persisted: true, finalMessageCount: 4, finalSessionRevision: "4:4" });
 		});
 
-		const store = new ChatStoreImpl();
-		store.loadHistory(initialMessages, "session.jsonl");
-		const prevUser1 = store.messages[0];
-		const prevAssistant1 = store.messages[1];
+		const store = createChatStore();
+		store.getState().loadHistory(initialMessages, "session.jsonl");
+		const prevUser1 = store.getState().messages[0];
+		const prevAssistant1 = store.getState().messages[1];
 
-		await store.send("turn 2", undefined, "session.jsonl");
+		await store.getState().send("turn 2", undefined, "session.jsonl");
 
-		expect(store.messages).toHaveLength(4);
-		expect(store.messages[0]).toBe(prevUser1);
-		expect(store.messages[1]).toBe(prevAssistant1);
-		expect(store.messages[2]?.entryId).toBe("e3");
-		expect(store.messages[3]?.entryId).toBe("e4");
+		expect(store.getState().messages).toHaveLength(4);
+		expect(store.getState().messages[0]).toBe(prevUser1);
+		expect(store.getState().messages[1]).toBe(prevAssistant1);
+		expect(store.getState().messages[2]?.entryId).toBe("e3");
+		expect(store.getState().messages[3]?.entryId).toBe("e4");
 	});
 
 	it("restores the live question card if dismissQuestion fails with a transient error", async () => {
@@ -1031,18 +1038,18 @@ describe("ChatStore stream ownership", () => {
 		});
 		mocks.submitChatQuestion.mockRejectedValueOnce(new Error("network down"));
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("ask", undefined, "session.jsonl");
-		await vi.waitFor(() => expect(store.pendingQuestion?.questionId).toBe("q-live-1"));
+		const store = createChatStore();
+		const sending = store.getState().send("ask", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.getState().pendingQuestion?.questionId).toBe("q-live-1"));
 
-		await store.dismissQuestion("q-live-1");
-		expect(store.pendingQuestion?.questionId).toBe("q-live-1");
-		expect(store.streamingError).toBe("network down");
+		await store.getState().dismissQuestion("q-live-1");
+		expect(store.getState().pendingQuestion?.questionId).toBe("q-live-1");
+		expect(store.getState().streamingError).toBe("network down");
 
 		// Retrying cancel after recovery succeeds.
 		mocks.submitChatQuestion.mockResolvedValueOnce({ accepted: true });
-		await store.dismissQuestion("q-live-1");
-		expect(store.pendingQuestion).toBeNull();
+		await store.getState().dismissQuestion("q-live-1");
+		expect(store.getState().pendingQuestion).toBeNull();
 
 		releaseStream();
 		await sending;
@@ -1065,20 +1072,24 @@ describe("ChatStore stream ownership", () => {
 			yield envelope(3, { type: "aborted", message: "stopped", persisted: false });
 		});
 
-		const store = new ChatStoreImpl();
-		const sending = store.send("slow turn", undefined, "session.jsonl");
-		await vi.waitFor(() => expect(store.streamingText).toBe("hi"));
+		const store = createChatStore();
+		const sending = store.getState().send("slow turn", undefined, "session.jsonl");
+		await vi.waitFor(() => expect(store.getState().streamingText).toBe("hi"));
 
 		// Force the stream to look stale on resume and trigger two overlapping resumes.
-		(store as unknown as { lastStreamActivityAt: number }).lastStreamActivityAt = Date.now() - 60_000;
-		const resume1 = store.handleAppResume();
-		const resume2 = store.handleAppResume();
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+		try {
+			const resume1 = store.getState().handleAppResume();
+			const resume2 = store.getState().handleAppResume();
 
-		expect(capturedSignals[0].aborted).toBe(true);
-		expect(mocks.getChatStatus).toHaveBeenCalledTimes(1);
+			expect(capturedSignals[0].aborted).toBe(true);
+			expect(mocks.getChatStatus).toHaveBeenCalledTimes(1);
 
-		resolveStatus(activeSnapshot());
-		await Promise.all([resume1, resume2, sending]);
-		expect(mocks.streamSessionEvents).toHaveBeenCalledTimes(1);
+			resolveStatus(activeSnapshot());
+			await Promise.all([resume1, resume2, sending]);
+			expect(mocks.streamSessionEvents).toHaveBeenCalledTimes(1);
+		} finally {
+			nowSpy.mockRestore();
+		}
 	});
 });

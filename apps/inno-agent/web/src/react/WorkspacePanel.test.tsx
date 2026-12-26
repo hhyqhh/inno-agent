@@ -4,13 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { IconButton } from "./ui/index.js";
-import { useStoreSnapshot } from "./hooks.js";
-import { terminalStore } from "../stores/terminal-store.js";
+import { useTerminalStore } from "../stores/terminal-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
+import { isStartTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
-import type { WorkspaceMode } from "../stores/app-store.js";
-import { appStore } from "../stores/app-store.js";
+import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
@@ -33,7 +31,7 @@ vi.mock("./WorkspaceBrowser.js", () => ({
 
 function Layout({ desktop = true, workbench = desktop, terminal = false }: { desktop?: boolean; workbench?: boolean; terminal?: boolean }) {
 	const [mode, setMode] = useState<WorkspaceMode>("collapsed");
-	const terminalOpen = useStoreSnapshot(terminalStore, () => terminalStore.isOpen);
+	const terminalOpen = useTerminalStore((s) => s.drawerOpen);
 	return (
 		<InnoDndProvider>
 			<DesktopWindowChrome
@@ -74,7 +72,7 @@ function Layout({ desktop = true, workbench = desktop, terminal = false }: { des
 						size="xs"
 						aria-label={terminalOpen ? "terminal.collapse" : "terminal.expand"}
 						aria-pressed={terminalOpen}
-						onClick={() => terminalStore.setOpen(!terminalOpen)}
+						onClick={() => useTerminalStore.getState().setOpen(!terminalOpen)}
 					>
 						T
 					</IconButton>
@@ -96,13 +94,13 @@ function Layout({ desktop = true, workbench = desktop, terminal = false }: { des
 
 describe("Workspace header controls", () => {
 	beforeEach(() => {
-		workspaceStore.previewTabs = []; workspaceStore.activePreviewPath = null; workspaceStore.streamingPreview = null;
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null, streamingPreview: null });
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-		terminalStore.setOpen(false);
+		useTerminalStore.getState().setOpen(false);
 	});
 	afterEach(() => {
 		cleanup();
-		terminalStore.setOpen(false);
+		useTerminalStore.getState().setOpen(false);
 		vi.unstubAllGlobals();
 	});
 
@@ -127,7 +125,7 @@ describe("Workspace header controls", () => {
 		const toolbar = toggle.closest(".inno-window-chrome") as HTMLElement;
 		fireEvent.click(toggle);
 		const close = screen.getByRole("button", { name: "workspace.collapseWorkspace" });
-		if (desktop) expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		if (desktop) expect(isStartTabKey(useWorkspaceStore.getState().activePreviewPath)).toBe(true);
 		expect(within(toolbar).getByRole("button", { name: "workspace.collapseWorkspace" })).toBe(toggle);
 		expect(close.getAttribute("aria-expanded")).toBe("true");
 		expect(close.closest(".inno-workspace-header")).toBeNull();
@@ -176,7 +174,7 @@ describe("Workspace header controls", () => {
 		// The pin lands in the open commit itself: the engine never lays out at
 		// width 0 or an intermediate slide width, and the content stays visible
 		// (clipped) instead of leaving a white pane during the slide.
-		const expected = Math.max(0, getEffectiveWorkspaceWidth(appStore.workspaceWidth, "half") - 3);
+		const expected = Math.max(0, getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, "half") - 3);
 		expect(tabPanel.style.width).toBe(`${expected}px`);
 		expect(tabPanel.classList.contains("hidden")).toBe(false);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)); });
@@ -225,7 +223,7 @@ describe("Workspace header controls", () => {
 		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
 		const bounds = vi.spyOn(panel, "getBoundingClientRect");
 		vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1500, 700));
-		const fullWidth = 1500 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
+		const fullWidth = 1500 - getSidebarLayoutWidth(useAppStore.getState().sidebarCollapsed, true, useAppStore.getState().sidebarWidth);
 		const finishWidthTransition = (width: number) => {
 			bounds.mockReturnValue(new DOMRect(0, 0, width, 700));
 			const event = new Event("transitionend", { bubbles: true });
@@ -296,10 +294,10 @@ describe("Workspace header controls", () => {
 		const toolbar = terminal.closest(".inno-window-chrome") as HTMLElement;
 		expect(within(toolbar).getByRole("button", { name: "workspace.full" })).toBeTruthy();
 		fireEvent.click(terminal);
-		expect(terminalStore.isOpen).toBe(true);
+		expect(useTerminalStore.getState().drawerOpen).toBe(true);
 		expect(screen.getByRole("button", { name: "terminal.collapse" }).getAttribute("aria-pressed")).toBe("true");
 		fireEvent.click(screen.getByRole("button", { name: "terminal.collapse" }));
-		expect(terminalStore.isOpen).toBe(false);
+		expect(useTerminalStore.getState().drawerOpen).toBe(false);
 	});
 });
 
@@ -318,12 +316,12 @@ async function flushFrame() {
 
 describe("Workspace drag to fullscreen", () => {
 	beforeEach(() => {
-		const sidebarCollapsed = appStore.sidebarCollapsed;
-		appStore.sidebarCollapsed = true;
+		const sidebarCollapsed = useAppStore.getState().sidebarCollapsed;
+		useAppStore.setState({ sidebarCollapsed: true });
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		vi.stubGlobal("innerWidth", 1400);
 		vi.stubGlobal("innoDesktop", undefined);
-		return () => { appStore.sidebarCollapsed = sidebarCollapsed; };
+		return () => { useAppStore.setState({ sidebarCollapsed }); };
 	});
 	const originalTheme = document.documentElement.getAttribute("data-theme");
 	afterEach(() => {
@@ -367,7 +365,7 @@ describe("Workspace drag to fullscreen", () => {
 		const { layout } = startDrag();
 		resizePointer(window, "pointermove", 760);
 		await flushFrame();
-		const total = 1400 - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth);
+		const total = 1400 - getSidebarLayoutWidth(useAppStore.getState().sidebarCollapsed, true, useAppStore.getState().sidebarWidth);
 		expect(screen.getByRole("tooltip").textContent).toBe(`workspace.resize (${Math.round(560 / total * 100)}%)`);
 		const preview = document.querySelector<HTMLElement>(".workspace-resize-preview")!;
 		expect(preview.style.top).toBe("48px");
@@ -601,21 +599,21 @@ describe("Workspace drag to fullscreen", () => {
 });
 
 describe("Workspace resize render and persistence cost", () => {
-	const initialState = { width: appStore.workspaceWidth, mode: appStore.workspaceMode, sidebarCollapsed: appStore.sidebarCollapsed };
+	const initialState = {
+		workspaceWidth: useAppStore.getState().workspaceWidth,
+		workspaceMode: useAppStore.getState().workspaceMode,
+		sidebarCollapsed: useAppStore.getState().sidebarCollapsed,
+	};
 	const initialTheme = document.documentElement.getAttribute("data-theme");
 	beforeEach(() => {
-		appStore.workspaceWidth = 520;
-		appStore.workspaceMode = "half";
-		appStore.sidebarCollapsed = true;
+		useAppStore.setState({ workspaceWidth: 520, workspaceMode: "half", sidebarCollapsed: true });
 		vi.stubGlobal("innerWidth", 1400);
 		vi.stubGlobal("innoDesktop", undefined);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	});
 	afterEach(() => {
 		cleanup();
-		appStore.workspaceWidth = initialState.width;
-		appStore.workspaceMode = initialState.mode;
-		appStore.sidebarCollapsed = initialState.sidebarCollapsed;
+		useAppStore.setState(initialState);
 		if (initialTheme === null) document.documentElement.removeAttribute("data-theme");
 		else document.documentElement.setAttribute("data-theme", initialTheme);
 		vi.unstubAllGlobals();
@@ -623,9 +621,9 @@ describe("Workspace resize render and persistence cost", () => {
 	});
 
 	function PersistentLayout() {
-		const width = useStoreSnapshot(appStore, () => appStore.workspaceWidth);
-		const commit = useCallback((next: number) => appStore.setWorkspaceWidth(next), []);
-		const mode = useCallback((next: WorkspaceMode) => appStore.setWorkspaceMode(next), []);
+		const width = useAppStore((s) => s.workspaceWidth);
+		const commit = useCallback((next: number) => useAppStore.getState().setWorkspaceWidth(next), []);
+		const mode = useCallback((next: WorkspaceMode) => useAppStore.getState().setWorkspaceMode(next), []);
 		return <div className="app-layout" data-width={width}><InnoDndProvider><WorkspacePanel
 			mode="half" width={width} onModeChange={mode} onWidthChange={commit} onPreviewFile={vi.fn()}
 		/></InnoDndProvider></div>;
@@ -639,7 +637,7 @@ describe("Workspace resize render and persistence cost", () => {
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
 		const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
 		const notify = vi.fn();
-		const unsubscribe = appStore.on("change", notify);
+		const unsubscribe = useAppStore.subscribe(notify);
 		try {
 			resizePointer(handle, "pointerdown", 800);
 			const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
@@ -786,15 +784,15 @@ describe("Workspace resize render and persistence cost", () => {
 });
 
 describe("Workspace deferred resize handoff", () => {
-	const savedSidebar = appStore.sidebarCollapsed;
+	const savedSidebar = useAppStore.getState().sidebarCollapsed;
 	beforeEach(() => {
-		appStore.sidebarCollapsed = true;
+		useAppStore.setState({ sidebarCollapsed: true });
 		vi.stubGlobal("innerWidth", 1065);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	});
 	afterEach(() => {
 		cleanup();
-		appStore.sidebarCollapsed = savedSidebar;
+		useAppStore.setState({ sidebarCollapsed: savedSidebar });
 		vi.unstubAllGlobals();
 	});
 
@@ -920,7 +918,7 @@ describe("Workspace deferred resize handoff", () => {
 
 	it("does not mark the fullscreen workspace panel inert when there is no active conversation", () => {
 		useSessionsStore.setState({ currentSessionId: null });
-		workspaceStore.setActiveSurface("conversation");
+		useWorkspaceStore.getState().setActiveSurface("conversation");
 
 		const { container } = render(
 			<InnoDndProvider>
@@ -943,7 +941,7 @@ describe("Workspace deferred resize handoff", () => {
 	it("recovers WorkspaceContentErrorBoundary automatically when switching active surface or tab", async () => {
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 		throwInBrowser.current = true;
-		workspaceStore.openStartPage();
+		useWorkspaceStore.getState().openStartPage();
 
 		render(
 			<InnoDndProvider>
@@ -963,10 +961,10 @@ describe("Workspace deferred resize handoff", () => {
 
 		throwInBrowser.current = false;
 		act(() => {
-			workspaceStore.setActiveSurface("terminal");
+			useWorkspaceStore.getState().setActiveSurface("terminal");
 		});
 		act(() => {
-			workspaceStore.setActiveSurface("preview");
+			useWorkspaceStore.getState().setActiveSurface("preview");
 		});
 
 		expect(await screen.findByLabelText("File preview")).toBeTruthy();
@@ -975,10 +973,10 @@ describe("Workspace deferred resize handoff", () => {
 
 	it.each(["btw", "terminal"] as const)("keeps the outgoing %s surface when switching to conversation without flashing the skeleton", (surface) => {
 		const prevSessionId = useSessionsStore.getState().currentSessionId;
-		const prevSurface = workspaceStore.activeSurface;
+		const prevSurface = useWorkspaceStore.getState().activeSurface;
 		try {
 			useSessionsStore.setState({ currentSessionId: "session-1", pendingNewSession: false });
-			workspaceStore.setActiveSurface(surface);
+			useWorkspaceStore.getState().setActiveSurface(surface);
 			previewRenders.mockClear();
 
 			const { container } = render(
@@ -999,7 +997,7 @@ describe("Workspace deferred resize handoff", () => {
 			}
 
 			act(() => {
-				workspaceStore.setActiveSurface("conversation");
+				useWorkspaceStore.getState().setActiveSurface("conversation");
 			});
 
 			const aside = container.querySelector("#workspace-preview");
@@ -1012,14 +1010,14 @@ describe("Workspace deferred resize handoff", () => {
 			}
 		} finally {
 			useSessionsStore.setState({ currentSessionId: prevSessionId });
-			workspaceStore.setActiveSurface(prevSurface);
+			useWorkspaceStore.getState().setActiveSurface(prevSurface);
 		}
 	});
 
 	it("reuses the resolved WorkspaceBrowser lazy wrapper when returning from btw to preview", async () => {
-		const prevSurface = workspaceStore.activeSurface;
+		const prevSurface = useWorkspaceStore.getState().activeSurface;
 		try {
-			workspaceStore.setActiveSurface("preview");
+			useWorkspaceStore.getState().setActiveSurface("preview");
 			const { container } = render(
 				<InnoDndProvider>
 					<WorkspacePanel
@@ -1036,18 +1034,18 @@ describe("Workspace deferred resize handoff", () => {
 			expect(await screen.findByLabelText("File preview")).toBeTruthy();
 
 			act(() => {
-				workspaceStore.setActiveSurface("btw");
+				useWorkspaceStore.getState().setActiveSurface("btw");
 			});
 			expect(screen.getByTestId("btw-docked")).toBeTruthy();
 
 			act(() => {
-				workspaceStore.setActiveSurface("preview");
+				useWorkspaceStore.getState().setActiveSurface("preview");
 			});
 			// Must render synchronously without suspending back to WorkspacePanelSkeleton.
 			expect(screen.getByLabelText("File preview")).toBeTruthy();
 			expect(container.querySelector('[role="status"][aria-busy="true"]')).toBeNull();
 		} finally {
-			workspaceStore.setActiveSurface(prevSurface);
+			useWorkspaceStore.getState().setActiveSurface(prevSurface);
 		}
 	});
 });

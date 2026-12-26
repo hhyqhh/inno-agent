@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { ShieldAlert, Terminal, FileText, Wrench, Puzzle } from "lucide-react";
 import type { PendingPermission, PermissionDecisionKind } from "../types/chat.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { Button } from "./ui/index.js";
 
 const HIGH_RISK_COMMAND_RE = /\b(rm\s+-[^\n]*r[^\n]*f|rm\s+-[^\n]*f[^\n]*r|git\s+reset\s+--hard|git\s+push\s+[^\n]*--force|mkfs\.|dd\s+if=|drop\s+table|truncate\s+table|chmod\s+-R\s+777)\b/i;
@@ -50,7 +50,7 @@ export function PermissionDialog({ pending }: { pending: PendingPermission }) {
 		(decision: PermissionDecisionKind) => {
 			if (submitting) return;
 			setSubmitting(decision);
-			void chatStore.submitPermissionResponse(pending.requestId, decision);
+			void useChatStore.getState().submitPermissionResponse(pending.requestId, decision);
 		},
 		[pending.requestId, submitting],
 	);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { chatStore } from "../../stores/chat-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import type { PendingQuestion } from "../../types/chat.js";
 import {
 	DISCLOSURE_TOP_GUTTER_PX,
@@ -125,7 +125,8 @@ export function useChatScroll({
 	}, [clearDisclosureAnchor]);
 
 	const stickToBottomNow = useCallback(() => {
-		if (chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn || !shouldStickToBottomRef.current) return;
+		const { isLoadingHistory: loadingHistory, isRestoringQuestionTurn } = useChatStore.getState();
+		if (loadingHistory || isRestoringQuestionTurn || !shouldStickToBottomRef.current) return;
 		const scroll = scrollRef.current;
 		if (scroll) pinBottomWithinDisclosureCeiling(scroll);
 	}, [pinBottomWithinDisclosureCeiling]);

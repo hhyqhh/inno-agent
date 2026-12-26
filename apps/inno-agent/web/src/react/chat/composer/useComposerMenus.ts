@@ -6,10 +6,10 @@ import type { WorkspaceMeta } from "../../../api/workspaces.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n/skill-descriptions.js";
 import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../../../stores/app-store.js";
+import { useAppStore } from "../../../stores/app-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useSkillsStore } from "../../../stores/skills-store.js";
-import { workspaceStore } from "../../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import type { InteractionBehavior } from "../../../types/settings.js";
 import {
 	buildContextMentionEntries,
@@ -282,7 +282,7 @@ export function useComposerMenus({
 			setComposerText("");
 			switch (entry.action) {
 				case "new-chat": {
-					const workspaceId = workspaceStore.activeWorkspaceId;
+					const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
 					if (workspaceId) useSessionsStore.getState().beginNewSessionIn(workspaceId);
 					else useSessionsStore.getState().beginNewSession();
 					break;
@@ -291,16 +291,16 @@ export function useComposerMenus({
 					setModelPickerOpen(true);
 					break;
 				case "profile":
-					appStore.setPage("learner");
+					useAppStore.getState().setPage("learner");
 					break;
 				case "jobs":
-					appStore.setPage("jobs");
+					useAppStore.getState().setPage("jobs");
 					break;
 				case "skills":
-					appStore.setPage("skills");
+					useAppStore.getState().setPage("skills");
 					break;
 				case "settings":
-					appStore.openSettings();
+					useAppStore.getState().openSettings();
 					break;
 			}
 			return;

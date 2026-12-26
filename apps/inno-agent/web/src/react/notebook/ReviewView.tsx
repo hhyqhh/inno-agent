@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { FileText, MessageSquare, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useNotebookStore } from "../../stores/notebook-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import type { WikiReview } from "../../types/wiki.js";
@@ -94,7 +94,7 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 	}, [reviews, filter, query]);
 
 	async function handleResolveInChat(review: WikiReview, optionLabel?: string) {
-		if (launchingId || chatStore.isSending) return;
+		if (launchingId || useChatStore.getState().isSending) return;
 		setLaunchingId(review.id);
 		try {
 			if (!useSessionsStore.getState().currentSessionId) {
@@ -122,8 +122,8 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 					pages: pageRefs,
 					defaultValue: `请帮我处理笔记本中的这条待审阅事项：\n- 类型：${review.type}\n- 标题：${review.title}\n- 说明：${review.description}${pageRefs ? `\n- 相关页面：${pageRefs}` : ""}`,
 				});
-			appStore.setPage("chat");
-			void chatStore.send(prompt);
+			useAppStore.getState().setPage("chat");
+			void useChatStore.getState().send(prompt);
 		} finally {
 			setLaunchingId(null);
 		}

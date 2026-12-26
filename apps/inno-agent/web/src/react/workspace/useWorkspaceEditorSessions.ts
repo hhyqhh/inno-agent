@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
+import { useWorkspaceStore, previewTabKey } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import type { WordEditorHandle } from "../office/WordEditor.js";
@@ -66,13 +66,13 @@ export function useWorkspaceEditorSessions({
 		// Reopening a file reuses its running session and tab; a new document
 		// joins the existing sessions without touching their drafts.
 		openWordSession({ file, workspaceId });
-		if (workspaceStore.activePreviewPath !== key) workspaceStore.activatePreview(key);
+		if (useWorkspaceStore.getState().activePreviewPath !== key) useWorkspaceStore.getState().activatePreview(key);
 	}, [openWordSession]);
 
 	const closeWordEditor = useCallback((key: string) => {
 		const session = closeWordSession(key);
 		if (!session) return;
-		void workspaceStore.selectFile(session.file.path, () => true, session.workspaceId);
+		void useWorkspaceStore.getState().selectFile(session.file.path, () => true, session.workspaceId);
 	}, [closeWordSession]);
 
 	// A clean session's tab can close without the guard (dirty closes are
@@ -82,15 +82,16 @@ export function useWorkspaceEditorSessions({
 		if (!hasWordSessions) return;
 		const endOrphanedSessions = () => {
 			let changed = false;
+			const previewTabs = useWorkspaceStore.getState().previewTabs;
 			wordSessionsRef.current = wordSessionsRef.current.filter((session) => {
-				const orphaned = !workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }));
+				const orphaned = !previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId }));
 				changed = changed || orphaned;
 				return !orphaned;
 			});
 			if (changed) setWordSessions(wordSessionsRef.current);
 		};
 		endOrphanedSessions();
-		return workspaceStore.on("change", endOrphanedSessions);
+		return useWorkspaceStore.subscribe(endOrphanedSessions);
 	}, [hasWordSessions]);
 
 	const finishWordLeave = useCallback(async (mode: "discard" | "save", tabKey: string) => {
@@ -104,7 +105,7 @@ export function useWorkspaceEditorSessions({
 		// re-runs against a session that no longer exists and lets it through.
 		closeWordSession(tabKey);
 		setWordLeaveConfirm(null);
-		workspaceStore.closePreview(tabKey);
+		useWorkspaceStore.getState().closePreview(tabKey);
 		// Closing the last file tab collapses the workspace instead of opening a start page.
 		reconcileWorkspaceAfterTabRemoved();
 	}, [closeWordSession]);
@@ -135,20 +136,21 @@ export function useWorkspaceEditorSessions({
 			if (officeEditorRefs.current.get(tabKey)?.requestCloseTab()) return true;
 			return false;
 		};
-		workspaceStore.wordEditCloseGuard = guard;
+		useWorkspaceStore.getState().setWordEditCloseGuard(guard);
 		return () => {
-			if (workspaceStore.wordEditCloseGuard === guard) {
-				workspaceStore.wordEditCloseGuard = null;
-			}
+			useWorkspaceStore.getState().clearWordEditCloseGuard(guard);
 		};
 	}, [isSidebar]);
 
 	useEffect(() => {
-		const endOrphanedOffice = () => setOfficeSessions((sessions) => {
-			const retained = sessions.filter((session) => workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId })));
-			return retained.length === sessions.length ? sessions : retained;
-		});
-		return workspaceStore.on("change", endOrphanedOffice);
+		const endOrphanedOffice = () => {
+			const previewTabs = useWorkspaceStore.getState().previewTabs;
+			setOfficeSessions((sessions) => {
+				const retained = sessions.filter((session) => previewTabs.some((tab) => previewTabKey(tab) === previewTabKey({ path: session.file.path, workspaceId: session.workspaceId })));
+				return retained.length === sessions.length ? sessions : retained;
+			});
+		};
+		return useWorkspaceStore.subscribe(endOrphanedOffice);
 	}, []);
 
 	return {

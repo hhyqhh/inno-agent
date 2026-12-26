@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { getPendingRuns, skipOccurrence, type PendingRun } from "../../api/checkins.js";
 import { dismissInAppReminder, listInAppReminders } from "../../api/jobs.js";
 import { ApiError } from "../../api/client.js";
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import type { InAppReminder } from "../../types/jobs.js";
 import { findJobById, runJobInConversation } from "../jobs/runJobInConversation.js";
@@ -79,8 +79,9 @@ export function ScheduledRunBanner() {
 		handledRef.current.add(run.occurrenceId);
 		setBusyId(run.occurrenceId);
 		try {
-			if (chatStore.isSending) chatStore.cancel();
-			if (chatStore.jobStreaming) chatStore.cancelJobStream();
+			const chat = useChatStore.getState();
+			if (chat.isSending) chat.cancel();
+			if (chat.jobStreaming) chat.cancelJobStream();
 			const job = await findJobById(run.jobId);
 			if (!job) {
 				activeNoticeIdsRef.current.delete(run.occurrenceId);
@@ -274,7 +275,7 @@ export function ScheduledRunBanner() {
 						: t("jobs.inAppReminder.viewJobs", "查看任务"),
 					variant: "ghost",
 					dismissOnClick: false,
-					onClick: () => appStore.setPage("jobs"),
+					onClick: () => useAppStore.getState().setPage("jobs"),
 				},
 				action: {
 					label: t("jobs.inAppReminder.dismiss", "知道了"),

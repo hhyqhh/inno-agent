@@ -1,6 +1,5 @@
-import { EventEmitter } from "@inno-web/stores/event-emitter.js";
-import { appStore } from "@inno-web/stores/app-store.js";
-import { chatStore } from "@inno-web/stores/chat-store.js";
+import { useAppStore } from "@inno-web/stores/app-store.js";
+import { useChatStore } from "@inno-web/stores/chat-store.js";
 import { useLearnerStore } from "@inno-web/stores/learner-store.js";
 import { useSessionsStore } from "@inno-web/stores/sessions-store.js";
 import type { CaseDoc } from "../cases.js";
@@ -16,15 +15,21 @@ type Speed = (typeof SPEEDS)[number];
 const TURN_GAP_MIN = 800;
 const TURN_GAP_MAX = 4000;
 
-interface ReplayDriverEvents {
-	change: void;
+export interface ReplaySnapshot {
+	caseId: string | null;
+	ready: boolean;
+	step: number;
+	total: number;
+	playing: boolean;
+	finished: boolean;
+	speed: Speed;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Drives a recorded case through the REAL product chat pipeline: for each
- * recorded user turn it calls chatStore.send(), and the mock backend answers
+ * recorded user turn it calls useChatStore.getState().send(), and the mock backend answers
  * /api/chat/stream with a paced SSE stream rebuilt from the recording. Every
  * pixel of the streaming experience (typing text, thinking, tool chips, the
  * "正在生成内容" file preview, workspace panel auto-open, wiki refresh on
@@ -36,7 +41,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * and one-time right-panel tab reveals for the notebook/profile panels —
  * the preview panel reveals itself through the store's file-tool machinery.
  */
-export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
+export class ReplayDriver {
 	caseId: string | null = null;
 	doc: CaseDoc | null = null;
 	playing = false;
@@ -47,15 +52,46 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 	private lastWikiCount = 0;
 	private lastProfileVisible = false;
 	private autoOpenedTabs = new Set<string>();
+	private listeners = new Set<() => void>();
+	private snapshot: ReplaySnapshot = {
+		caseId: null,
+		ready: false,
+		step: 0,
+		total: 0,
+		playing: false,
+		finished: false,
+		speed: 2,
+	};
 
 	constructor() {
-		super();
 		// The real SessionSidebar opens sessions through useSessionsStore; treat
 		// every newly-opened session as "attach this case to the driver".
 		useSessionsStore.subscribe((state) => {
 			const id = state.currentSessionId;
 			if (id && id !== this.caseId) void this.attach(id);
 		});
+	}
+
+	subscribe = (listener: () => void): (() => void) => {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	};
+
+	getSnapshot = (): ReplaySnapshot => this.snapshot;
+
+	private notify(): void {
+		this.snapshot = {
+			caseId: this.caseId,
+			ready: this.doc !== null,
+			step: this.step,
+			total: this.total,
+			playing: this.playing,
+			finished: this.finished,
+			speed: this.speed,
+		};
+		for (const listener of this.listeners) listener();
 	}
 
 	get step(): number {
@@ -80,21 +116,21 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		this.lastProfileVisible = false;
 		this.autoOpenedTabs.clear();
 		this.caseId = caseId;
-		chatStore.detach();
+		useChatStore.getState().detach();
 		mockBackend.setCurrent(caseId, 0);
-		this.emit("change", undefined);
+		this.notify();
 
 		try {
 			const loaded = await fetchCase(caseId);
 			if (requestId !== this.attachRequestId) return;
 			mockBackend.registerDoc(loaded);
 			this.doc = loaded;
-			chatStore.loadHistory([], caseId);
+			useChatStore.getState().loadHistory([], caseId);
 			this.play();
 		} catch (err) {
 			console.error(`[showcase] failed to load case ${caseId}`, err);
 		}
-		this.emit("change", undefined);
+		this.notify();
 	}
 
 	/** Wait `ms` of scaled time, honoring pause/speed and play invalidation. */
@@ -120,7 +156,7 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 			const pointer = mockBackend.pointer;
 			if (pointer >= doc.messages.length) {
 				this.playing = false;
-				this.emit("change", undefined);
+				this.notify();
 				break;
 			}
 			const message = doc.messages[pointer];
@@ -128,7 +164,7 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 				// Assistant message without a preceding user turn (edge): fold it
 				// into the canonical prefix directly instead of streaming.
 				mockBackend.setCurrent(this.caseId, pointer + 1);
-				chatStore.loadHistory(doc.messages.slice(0, pointer + 1), this.caseId);
+				useChatStore.getState().loadHistory(doc.messages.slice(0, pointer + 1), this.caseId);
 				this.syncPanels();
 				continue;
 			}
@@ -138,14 +174,14 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 				if (!this.playing || token !== this.playToken) break;
 			}
 			try {
-				await chatStore.send(message.content, undefined, this.caseId);
+				await useChatStore.getState().send(message.content, undefined, this.caseId);
 			} catch (err) {
 				console.warn("[showcase] turn stream failed", err);
 				break;
 			}
 			if (token !== this.playToken) break;
 			this.syncPanels();
-			this.emit("change", undefined);
+			this.notify();
 		}
 	}
 
@@ -174,7 +210,7 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		this.autoOpenedTabs.add(tab);
 		// Notebook and learner profile graduated from right-panel tabs to top-level pages.
 		// Pass "none" so replay page switches don't pollute browser history or overwrite #/case/<id>.
-		appStore.setPage(tab === "profile" ? "learner" : "notebook", "none");
+		useAppStore.getState().setPage(tab === "profile" ? "learner" : "notebook", "none");
 	}
 
 	play(): void {
@@ -183,16 +219,16 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		this.playing = true;
 		replayControl.paused = false;
 		replayControl.speed = this.speed;
-		this.emit("change", undefined);
+		this.notify();
 		// If a turn stream is mid-flight (stalled by pause), unpausing resumes
 		// it and the awaiting loop continues on its own.
-		if (!chatStore.isSending) void this.runLoop(++this.playToken);
+		if (!useChatStore.getState().isSending) void this.runLoop(++this.playToken);
 	}
 
 	pause(): void {
 		this.playing = false;
 		replayControl.paused = true;
-		this.emit("change", undefined);
+		this.notify();
 	}
 
 	toggle(): void {
@@ -202,12 +238,12 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 
 	private resetTo(pointer: number): void {
 		this.playToken++;
-		chatStore.detach();
+		useChatStore.getState().detach();
 		mockBackend.setCurrent(this.caseId, pointer);
-		chatStore.loadHistory(this.doc?.messages.slice(0, pointer) ?? [], this.caseId ?? undefined);
+		useChatStore.getState().loadHistory(this.doc?.messages.slice(0, pointer) ?? [], this.caseId ?? undefined);
 		this.lastWikiCount = mockBackend.wikiVisibleCount();
 		this.lastProfileVisible = mockBackend.profileVisible();
-		this.emit("change", undefined);
+		this.notify();
 	}
 
 	restart(): void {
@@ -228,7 +264,7 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 	cycleSpeed(): void {
 		this.speed = SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length];
 		replayControl.speed = this.speed;
-		this.emit("change", undefined);
+		this.notify();
 	}
 }
 

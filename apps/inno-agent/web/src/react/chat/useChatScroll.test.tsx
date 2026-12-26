@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatScroll } from "./useChatScroll.js";
 
 vi.mock("../../stores/chat-store.js", () => ({
-	chatStore: {
-		isLoadingHistory: false,
-		isRestoringQuestionTurn: false,
+	useChatStore: {
+		getState: () => ({
+			isLoadingHistory: false,
+			isRestoringQuestionTurn: false,
+		}),
 	},
 }));
 

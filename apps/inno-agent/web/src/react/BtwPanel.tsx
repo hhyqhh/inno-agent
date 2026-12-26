@@ -3,16 +3,15 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../stores/app-store.js";
+import { useAppStore } from "../stores/app-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
-import { btwStore, GLOBAL_BTW_SESSION_ID, resolveBtwSessionId } from "../stores/btw-store.js";
-import { chatStore } from "../stores/chat-store.js";
+import { GLOBAL_BTW_SESSION_ID, resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	ConfirmCard,
@@ -30,10 +29,15 @@ import {
 } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";
 import type { BtwExchange, BtwTabState } from "../types/btw.js";
+import type { InnoModelInfo } from "../types/settings.js";
 import { formatBtwTabTitle, RESIZE_HANDLES } from "./btw/btw-helpers.js";
 import { BtwComposer } from "./btw/BtwComposer.js";
 import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
 import { useBtwWindowGeometry } from "./btw/useBtwWindowGeometry.js";
+
+// Stable fallback so useSettingsStore(useShallow(...)) does not allocate a fresh
+// array reference while settings === null on cold boot (avoids React #185 loop).
+const EMPTY_MODELS: InnoModelInfo[] = [];
 
 /**
  * A floating side-question window. Its contents are deliberately rendered
@@ -60,33 +64,36 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	);
 	const hasRealSession = Boolean(mainSession.id) && !mainSession.welcome;
 	const sessionId = resolveBtwSessionId(mainSession.id, mainSession.welcome);
-	const btw = useStoreSnapshot(btwStore, () => {
-		const session = btwStore.sessionFor(sessionId);
-		const activeTab = isDocked
-			? (btwStore.dockedTabsFor(sessionId).find((tab) => tab.id === session.activeTabId)
-				?? btwStore.dockedTabsFor(sessionId)[0]
-				?? null)
-			: btwStore.floatingTabFor(sessionId);
-		const boundToCurrent = btwStore.activeSessionId === sessionId;
-		return {
-			visible: isDocked
-				? (btwStore.docked && boundToCurrent && Boolean(activeTab))
-				: (btwStore.isVisible && boundToCurrent && Boolean(activeTab)),
-			// Initial state load failed: show a recovery card instead of tabs so a
-			// fabricated empty state can never overwrite the persisted history.
-			loadError: boundToCurrent && (isDocked ? btwStore.docked : (btwStore.panelOpen && !btwStore.minimized))
-				? btwStore.hydrationErrorFor(sessionId)
-				: null,
-			tabs: session.tabs,
-			activeTab,
-			geometry: btwStore.windowGeometry,
-			windowInitialized: btwStore.windowInitialized,
-		};
-	});
+	const btw = useBtwStore(
+		useShallow((s) => {
+			const session = s.sessionFor(sessionId);
+			const dockedTabs = s.dockedTabsFor(sessionId);
+			const activeTab = isDocked
+				? (dockedTabs.find((tab) => tab.id === session.activeTabId)
+					?? dockedTabs[0]
+					?? null)
+				: s.floatingTabFor(sessionId);
+			const boundToCurrent = s.activeSessionId === sessionId;
+			return {
+				visible: isDocked
+					? (s.docked && boundToCurrent && Boolean(activeTab))
+					: (s.isVisible && boundToCurrent && Boolean(activeTab)),
+				// Initial state load failed: show a recovery card instead of tabs so a
+				// fabricated empty state can never overwrite the persisted history.
+				loadError: boundToCurrent && (isDocked ? s.docked : (s.panelOpen && !s.minimized))
+					? s.hydrationErrorFor(sessionId)
+					: null,
+				tabs: session.tabs,
+				activeTab,
+				geometry: s.windowGeometry,
+				windowInitialized: s.windowInitialized,
+			};
+		}),
+	);
 	const modelState = useSettingsStore(
 		useShallow((s) => {
 			const settings = s.settings;
-			const models = settings?.availableModels ?? settings?.configuredModels ?? [];
+			const models = settings?.availableModels ?? settings?.configuredModels ?? EMPTY_MODELS;
 			return {
 				models,
 				defaultProvider: settings?.defaultProvider ?? "",
@@ -161,7 +168,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	};
 
 	useEffect(() => {
-		if (sessionId) void btwStore.setMainSession(sessionId);
+		if (sessionId) void useBtwStore.getState().setMainSession(sessionId);
 	}, [sessionId]);
 
 	useLayoutEffect(() => {
@@ -180,7 +187,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		const list = listRef.current;
 		if (!list || !btw.activeTab || !nearBottomRef.current) return;
 		list.scrollTop = list.scrollHeight;
-		btwStore.setScrollTop(sessionId ?? "", btw.activeTab.id, list.scrollTop);
+		useBtwStore.getState().setScrollTop(sessionId ?? "", btw.activeTab.id, list.scrollTop);
 	}, [
 		btw.activeTab?.id,
 		btw.activeTab?.exchanges.length,
@@ -230,27 +237,27 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!sessionId) return;
 		setExitIntent("dock");
 		void (async () => {
-			if (appStore.workspaceMode === "collapsed") {
-				const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			if (useAppStore.getState().workspaceMode === "collapsed") {
+				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
-				if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-				btwStore.dockFloatingTab(sessionId);
-				workspaceStore.setActiveSurface("btw");
-				appStore.setWorkspaceMode("half");
-				if (appStore.workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
-					appStore.setWorkspaceMode("full");
+				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+				useBtwStore.getState().dockFloatingTab(sessionId);
+				useWorkspaceStore.getState().setActiveSurface("btw");
+				useAppStore.getState().setWorkspaceMode("half");
+				if (useAppStore.getState().workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
+					useAppStore.getState().setWorkspaceMode("full");
 				}
 				return;
 			}
-			btwStore.dockFloatingTab(sessionId);
-			workspaceStore.setActiveSurface("btw");
+			useBtwStore.getState().dockFloatingTab(sessionId);
+			useWorkspaceStore.getState().setActiveSurface("btw");
 		})();
 	};
 
 	const undockToFloating = () => {
 		if (!sessionId || !activeTab) return;
-		btwStore.floatTab(activeTab.id, sessionId);
+		useBtwStore.getState().floatTab(activeTab.id, sessionId);
 		reconcileWorkspaceAfterTabRemoved(sessionId);
 	};
 
@@ -258,7 +265,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!sessionId || !activeTab) return;
 		const question = activeTab.draft.trim();
 		if (!question || pending) return;
-		void btwStore.ask(sessionId, activeTab.id, question, workspaceStore.activeWorkspaceId);
+		void useBtwStore.getState().ask(sessionId, activeTab.id, question, useWorkspaceStore.getState().activeWorkspaceId);
 	};
 
 	const saveExchangeAsNote = async (exchange: BtwExchange) => {
@@ -267,12 +274,13 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		try {
 			const slug = exchange.question.trim().replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 24) || "note";
 			const fileName = `问问笔记-${slug}-${Date.now().toString().slice(-4)}.md`;
-			await workspaceStore.createItem("", fileName, "file");
-			await workspaceStore.selectFile(fileName, undefined, workspaceStore.activeWorkspaceId);
+			const workspace = useWorkspaceStore.getState();
+			await workspace.createItem("", fileName, "file");
+			await workspace.selectFile(fileName, undefined, useWorkspaceStore.getState().activeWorkspaceId);
 			const markdown = `# ${exchange.question.trim()}\n\n${exchange.answer.trim()}\n`;
-			workspaceStore.startEditing();
-			workspaceStore.updateEditBuffer(markdown);
-			await workspaceStore.saveFile();
+			useWorkspaceStore.getState().startEditing();
+			useWorkspaceStore.getState().updateEditBuffer(markdown);
+			await useWorkspaceStore.getState().saveFile();
 			pushNotice({
 				id: "btw-save-note",
 				scope: "workspace",
@@ -311,7 +319,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		const excerpt = exchange.question.trim().length > 22
 			? `${exchange.question.trim().slice(0, 22)}…`
 			: exchange.question.trim();
-		void btwStore
+		void useBtwStore.getState()
 			.bringBack(sessionId, activeTab.id, exchange.id)
 			.then(async () => {
 				pushNotice({
@@ -321,17 +329,17 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					title: t("btw.notices.broughtBackTitle", "已带回主对话"),
 					description: t("btw.notices.broughtBackDesc", "已将「{{excerpt}}」的旁注问答同步至主对话上下文，后续提问可直接引用。", { excerpt }),
 					duration: 3800,
-					...(appStore.workspaceMode === "full" ? {
+					...(useAppStore.getState().workspaceMode === "full" ? {
 						action: {
 							label: t("btw.notices.viewMainChat", "查看主对话"),
 							variant: "secondary",
-							onClick: () => workspaceStore.setActiveSurface("conversation"),
+							onClick: () => useWorkspaceStore.getState().setActiveSurface("conversation"),
 						},
 					} : {}),
 				});
-				if (chatStore.isSending) return;
+				if (useChatStore.getState().isSending) return;
 				const session = await getSession(sessionId);
-				chatStore.loadHistory(session.messages, sessionId);
+				useChatStore.getState().loadHistory(session.messages, sessionId);
 				requestAnimationFrame(() => {
 					const scrollEl = document.querySelector<HTMLElement>(".inno-chat-messages, .inno-chat-scroll");
 					if (scrollEl) scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
@@ -359,8 +367,9 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 
 	const afterCloseDockedTab = (targetSessionId: string) => {
 		if (!isDocked) return;
-		if (btwStore.dockedTabsFor(targetSessionId).length === 0 && !btwStore.floatingTabId) {
-			btwStore.setDocked(false, targetSessionId);
+		const btwState = useBtwStore.getState();
+		if (btwState.dockedTabsFor(targetSessionId).length === 0 && !btwState.floatingTabId) {
+			btwState.setDocked(false, targetSessionId);
 		}
 		reconcileWorkspaceAfterTabRemoved(targetSessionId);
 	};
@@ -368,7 +377,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		if (!sessionId) return;
 		if (!tab.draft.trim() && tab.exchanges.length === 0) {
 			focusTabsAfterCloseRef.current = true;
-			btwStore.closeTab(sessionId, tab.id);
+			useBtwStore.getState().closeTab(sessionId, tab.id);
 			setConfirmingTabId(null);
 			afterCloseDockedTab(sessionId);
 			return;
@@ -378,7 +387,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const confirmClose = () => {
 		if (!sessionId || !confirmingTabId) return;
 		focusTabsAfterCloseRef.current = true;
-		btwStore.closeTab(sessionId, confirmingTabId);
+		useBtwStore.getState().closeTab(sessionId, confirmingTabId);
 		setConfirmingTabId(null);
 		afterCloseDockedTab(sessionId);
 	};
@@ -389,7 +398,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		saveAsNote: (_exchange: BtwExchange) => {},
 	});
 	exchangeActionsRef.current.copyText = (key, text) => { void copyText(key, text); };
-	exchangeActionsRef.current.retry = (exchangeId) => { if (sessionId && activeTab) void btwStore.retry(sessionId, activeTab.id, exchangeId); };
+	exchangeActionsRef.current.retry = (exchangeId) => { if (sessionId && activeTab) void useBtwStore.getState().retry(sessionId, activeTab.id, exchangeId); };
 	exchangeActionsRef.current.bringBack = bringBack;
 	exchangeActionsRef.current.saveAsNote = (exchange) => { void saveExchangeAsNote(exchange); };
 
@@ -409,7 +418,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							variant="secondary"
 							size="xs"
 							shape="pill"
-							onClick={() => void btwStore.openOrRestore(sessionId)}
+							onClick={() => void useBtwStore.getState().openOrRestore(sessionId)}
 						>
 							<RotateCcw size={12} aria-hidden="true" />
 							{t("btw.retry")}
@@ -418,7 +427,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							variant="ghost"
 							size="xs"
 							shape="pill"
-							onClick={() => btwStore.togglePanel(false)}
+							onClick={() => useBtwStore.getState().togglePanel(false)}
 						>
 							{t("btw.cancel")}
 						</Button>
@@ -441,7 +450,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							</IconButton>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" sideOffset={6} className="min-w-[164px]">
-							<DropdownMenuItem onSelect={() => { if (sessionId) btwStore.createTab(sessionId); }}>
+							<DropdownMenuItem onSelect={() => { if (sessionId) useBtwStore.getState().createTab(sessionId); }}>
 								<Plus size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
 								<span>{t("btw.newTab")}</span>
 							</DropdownMenuItem>
@@ -467,7 +476,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				onScroll={(event) => {
 					const list = event.currentTarget;
 					nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
-					if (sessionId) btwStore.setScrollTop(sessionId, activeTab.id, list.scrollTop);
+					if (sessionId) useBtwStore.getState().setScrollTop(sessionId, activeTab.id, list.scrollTop);
 				}}
 			>
 				<div className={`mx-auto flex w-full flex-1 flex-col ${isDocked ? "max-w-[740px] gap-6" : "gap-5"}`}>
@@ -615,7 +624,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 								aria-label={t("btw.minimize")}
 								onClick={() => {
 									setExitIntent("minimize");
-									btwStore.minimizePanel();
+									useBtwStore.getState().minimizePanel();
 								}}
 							>
 								<Minimize2 size={14} />

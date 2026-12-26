@@ -3,22 +3,21 @@ import path from "node:path";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as chatApi from "../api/chat.js";
-import { appStore, type AppPage } from "../stores/app-store.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useAppStore, type AppPage } from "../stores/app-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 function setTestWorkspaces(workspaces: unknown[]) { useWorkspacesStore.setState({ workspaces: workspaces as ReturnType<typeof useWorkspacesStore.getState>["workspaces"] }); }
 import { SessionSidebar } from "./SessionSidebar.js";
 import {
 	WELCOME_COMPOSER_SCOPE,
 	clearAllComposerRuntimes,
-	composerDraftStore,
+	useComposerDraftStore,
 	composerScopeKey,
 	getComposerRuntime,
 	syncComposerDraftState,
 } from "./chat/composer/composer-runtime.js";
-import { useStoreSnapshot } from "./hooks.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { PromptHost } from "./ui/index.js";
@@ -42,7 +41,7 @@ vi.mock("./notebook/NotebookSidebar.js", () => ({
 }));
 
 function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 0 }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void; previewOpenDelay?: number }) {
-	const collapsed = useStoreSnapshot(appStore, () => appStore.sidebarCollapsed);
+	const collapsed = useAppStore((s) => s.sidebarCollapsed);
 	return (
 		<InnoDndProvider>
 			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
@@ -51,7 +50,7 @@ function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 
 }
 
 function setPage(page: AppPage) {
-	act(() => appStore.setPage(page, "none"));
+	act(() => useAppStore.getState().setPage(page, "none"));
 }
 
 function pointer(target: HTMLElement | Window, type: string, clientX: number) {
@@ -64,11 +63,11 @@ describe("Desktop sidebar message/file navigation", () => {
 	beforeEach(() => {
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		localStorage.clear();
-		appStore.page = "chat";
-		appStore.sidebarCollapsed = false;
-		appStore.sidebarWidth = 246;
-		appStore.workspaceMode = "collapsed";
-		appStore.workspaceWidth = 520;
+		useAppStore.setState({ page: "chat" });
+		useAppStore.setState({ sidebarCollapsed: false });
+		useAppStore.setState({ sidebarWidth: 246 });
+		useAppStore.setState({ workspaceMode: "collapsed" });
+		useAppStore.setState({ workspaceWidth: 520 });
 		vi.stubGlobal("innerWidth", 1600);
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 		setTestWorkspaces([]);
@@ -97,7 +96,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(container.querySelector("#session-sidebar-panel")).toBe(panel);
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "nav.notebook" }));
-		expect(appStore.page).toBe("notebook");
+		expect(useAppStore.getState().page).toBe("notebook");
 		// Keep the chat/files segment expanded while the pointer stays on the rail
 		// so the clicked notebook button does not jump upward under the cursor.
 		expect(screen.getByRole("radio", { name: "nav.files" })).toBeTruthy();
@@ -109,14 +108,14 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-rail")!);
 		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "nav.skills" }));
-		expect(appStore.page).toBe("skills");
+		expect(useAppStore.getState().page).toBe("skills");
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
 	});
 
 	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
 		vi.useFakeTimers();
 		try {
-			appStore.page = "learner";
+			useAppStore.setState({ page: "learner" });
 			const { container } = render(<Layout previewOpenDelay={0} />);
 			const rail = container.querySelector(".inno-desktop-sidebar-rail")!;
 			const segment = container.querySelector(".inno-desktop-sidebar-segment")!;
@@ -147,7 +146,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("pins the notebook sidebar and overlays chat preview without unmounting the pinned panel", async () => {
-		appStore.page = "skills";
+		useAppStore.setState({ page: "skills" });
 		const { container } = render(<Layout />);
 		const chatPanel = container.querySelector("#session-sidebar-panel")!;
 		expect(chatPanel.getAttribute("aria-hidden")).toBe("true");
@@ -161,7 +160,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
 
 		fireEvent.click(screen.getByRole("button", { name: "Open note" }));
-		expect(appStore.page).toBe("notebook");
+		expect(useAppStore.getState().page).toBe("notebook");
 		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
 
@@ -172,7 +171,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("false");
 
-		act(() => appStore.setSidebarCollapsed(true));
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
 		fireEvent.pointerEnter(notebookButton);
 		expect(notebookPanel.classList.contains("is-preview")).toBe(true);
 		expect(notebookPanel.getAttribute("aria-label")).toBe("nav.notebook");
@@ -185,11 +184,11 @@ describe("Desktop sidebar message/file navigation", () => {
 
 		// Double-clicking a collapsed sidebar rail icon expands the sidebar directly.
 		fireEvent.doubleClick(notebookButton);
-		expect(appStore.sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 	});
 
 	it("previews both views on another page and keeps the existing delayed close across the segment and panel", async () => {
-		appStore.page = "skills";
+		useAppStore.setState({ page: "skills" });
 		const { container } = render(<Layout />);
 		const panel = container.querySelector("#session-sidebar-panel")!;
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
@@ -198,7 +197,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
 		await screen.findByRole("article", { name: "Sidebar files" });
 		expect(panel.getAttribute("aria-label")).toBe("nav.files");
-		expect(appStore.page).toBe("skills");
+		expect(useAppStore.getState().page).toBe("skills");
 
 		vi.useFakeTimers();
 		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-segment")!);
@@ -211,7 +210,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
 		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
-		expect(appStore.page).toBe("skills");
+		expect(useAppStore.getState().page).toBe("skills");
 	});
 
 	it("does not commit a hovered view and retains Escape dismissal", async () => {
@@ -230,7 +229,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("keeps the closing file icon mounted for its exit animation and reuses it on re-entry", async () => {
-		appStore.page = "notebook";
+		useAppStore.setState({ page: "notebook" });
 		const { container } = render(<Layout />);
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.pointerEnter(messages);
@@ -245,7 +244,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(files.getAttribute("aria-hidden")).toBe("true");
 		expect(files.disabled).toBe(true);
 		fireEvent.click(files);
-		expect(appStore.page).toBe("notebook");
+		expect(useAppStore.getState().page).toBe("notebook");
 		fireEvent.pointerEnter(messages);
 		expect(screen.getByRole("radio", { name: "nav.files" })).toBe(files);
 		expect(files.disabled).toBe(false);
@@ -260,7 +259,7 @@ describe("Desktop sidebar message/file navigation", () => {
 			fireEvent.click(files);
 			await screen.findByRole("article", { name: "Sidebar files" });
 		}
-		act(() => appStore.setSidebarCollapsed(true));
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
 
 		fireEvent.pointerEnter(messages);
 		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
@@ -285,17 +284,17 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.pointerLeave(panel);
 		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
-		expect(appStore.page).toBe("chat");
-		expect(appStore.sidebarCollapsed).toBe(true);
+		expect(useAppStore.getState().page).toBe("chat");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 
-		act(() => appStore.setSidebarCollapsed(false));
+		act(() => useAppStore.getState().setSidebarCollapsed(false));
 		expect(panel.getAttribute("aria-label")).toBe(committedView === "files" ? "nav.files" : "nav.chat");
 		expect(panel.classList.contains("is-pinned")).toBe(true);
 		expect(container.querySelector("#session-sidebar-panel")).toBe(panel);
 	});
 
 	it.each(["pointerup", "pointercancel", "blur", "Escape"])("releases the toolbar drag state on %s", (end) => {
-		appStore.workspaceMode = "full";
+		useAppStore.setState({ workspaceMode: "full" });
 		const onResizingChange = vi.fn();
 		render(<Layout onResizingChange={onResizingChange} />);
 		pointer(screen.getByRole("separator", { name: "sidebar.resize" }), "pointerdown", 300);
@@ -305,7 +304,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		else if (end === "blur") fireEvent.blur(window);
 		else pointer(window, end, 380);
 		expect(onResizingChange.mock.calls).toEqual([[true], [false]]);
-		expect(appStore.sidebarWidth).toBe(end === "pointerup" || end === "blur" ? 326 : 246);
+		expect(useAppStore.getState().sidebarWidth).toBe(end === "pointerup" || end === "blur" ? 326 : 246);
 		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(false);
 	});
 
@@ -315,32 +314,32 @@ describe("Desktop sidebar message/file navigation", () => {
 		pointer(handle, "pointerdown", 300);
 		pointer(window, "pointermove", 380);
 		pointer(window, "pointerup", 380);
-		expect(appStore.sidebarWidth).toBe(326);
+		expect(useAppStore.getState().sidebarWidth).toBe(326);
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
 		await screen.findByRole("article", { name: "Sidebar files" });
 		expect(screen.getByRole("separator", { name: "sidebar.resize" }).getAttribute("aria-valuenow")).toBe("326");
-		act(() => appStore.setSidebarCollapsed(true));
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		handle = screen.getByRole("separator", { name: "sidebar.resize" });
 		expect(handle.getAttribute("aria-valuenow")).toBe("326");
 		pointer(handle, "pointerdown", 380);
 		pointer(window, "pointermove", 420);
 		pointer(window, "pointerup", 420);
-		expect(appStore.sidebarWidth).toBe(366);
-		expect(appStore.sidebarCollapsed).toBe(true);
-		expect(appStore.page).toBe("chat");
+		expect(useAppStore.getState().sidebarWidth).toBe(366);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+		expect(useAppStore.getState().page).toBe("chat");
 		setPage("notebook");
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
 		expect(screen.getByRole("separator", { name: "sidebar.resize" }).getAttribute("aria-valuenow")).toBe("366");
 		setPage("chat");
-		act(() => appStore.setSidebarCollapsed(false));
+		act(() => useAppStore.getState().setSidebarCollapsed(false));
 		expect(screen.getByRole("separator", { name: "sidebar.resize" }).getAttribute("aria-valuenow")).toBe("366");
 		expect(container.querySelector("#session-sidebar-panel")?.classList.contains("is-pinned")).toBe(true);
 	});
 
 	it("keeps a preview open throughout resizing and resumes delayed closing after release", () => {
-		appStore.page = "skills";
+		useAppStore.setState({ page: "skills" });
 		const { container } = render(<Layout />);
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
@@ -354,8 +353,8 @@ describe("Desktop sidebar message/file navigation", () => {
 		pointer(window, "pointerup", 380);
 		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
-		expect(appStore.page).toBe("skills");
-		expect(appStore.sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().page).toBe("skills");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 	});
 
 	it("supports vertical keyboard selection", async () => {
@@ -372,28 +371,28 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("commits an explicit panel selection while the chat sidebar remains collapsed", async () => {
-		appStore.sidebarCollapsed = true;
+		useAppStore.setState({ sidebarCollapsed: true });
 		const { container } = render(<Layout />);
 		const panel = container.querySelector("#session-sidebar-panel")!;
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
 		await screen.findByRole("article", { name: "Sidebar files" });
 		fireEvent.click(screen.getByRole("radio", { name: "nav.chat" }));
 		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
-		expect(appStore.sidebarCollapsed).toBe(true);
-		act(() => appStore.setSidebarCollapsed(false));
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+		act(() => useAppStore.getState().setSidebarCollapsed(false));
 		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
 	});
 
 	it("opens a hovered file through the existing preview action without forcing the sidebar open", async () => {
-		appStore.page = "learner";
-		appStore.sidebarCollapsed = true;
+		useAppStore.setState({ page: "learner" });
+		useAppStore.setState({ sidebarCollapsed: true });
 		const onPreviewFile = vi.fn();
 		render(<Layout onPreviewFile={onPreviewFile} />);
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
 		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Open file" }));
-		expect(appStore.page).toBe("chat");
-		expect(appStore.sidebarCollapsed).toBe(true);
+		expect(useAppStore.getState().page).toBe("chat");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 		expect(onPreviewFile).toHaveBeenCalledWith(560);
 	});
 
@@ -425,8 +424,8 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.click(screen.getAllByText("Workspace Chat")[0]);
 
 		expect(openSessionSpy).toHaveBeenCalledWith("sess-1");
-		expect(appStore.sidebarCollapsed).toBe(false);
-		expect(appStore.workspaceMode).toBe("collapsed");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
 	});
 
 	it("does not auto-open the right file sidebar when opening a workspace conversation in a wide desktop window", () => {
@@ -456,8 +455,8 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.click(screen.getAllByText("Workspace Chat")[0]);
 
 		expect(openSessionSpy).toHaveBeenCalledWith("sess-1");
-		expect(appStore.sidebarCollapsed).toBe(false);
-		expect(appStore.workspaceMode).toBe("collapsed");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
 	});
 
 	it("keeps the left session sidebar open and right file sidebar collapsed when starting a new chat in a workspace", () => {
@@ -478,8 +477,8 @@ describe("Desktop sidebar message/file navigation", () => {
 		fireEvent.click(screen.getByRole("button", { name: "sidebar.newChatInWorkspace" }));
 
 		expect(beginNewSessionSpy).toHaveBeenCalledWith("ws-1");
-		expect(appStore.sidebarCollapsed).toBe(false);
-		expect(appStore.workspaceMode).toBe("collapsed");
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
 	});
 });
 
@@ -501,15 +500,15 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 	beforeEach(() => {
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		localStorage.clear();
-		appStore.page = "chat";
-		appStore.sidebarCollapsed = false;
-		appStore.sidebarWidth = 246;
-		appStore.workspaceMode = "collapsed";
-		appStore.workspaceWidth = 520;
+		useAppStore.setState({ page: "chat" });
+		useAppStore.setState({ sidebarCollapsed: false });
+		useAppStore.setState({ sidebarWidth: 246 });
+		useAppStore.setState({ workspaceMode: "collapsed" });
+		useAppStore.setState({ workspaceWidth: 520 });
 		vi.stubGlobal("innerWidth", 1600);
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 		setTestWorkspaces([]);
-		workspaceStore.activeWorkspaceId = null;
+		useWorkspaceStore.setState({ activeWorkspaceId: null });
 	});
 
 	afterEach(() => {
@@ -527,7 +526,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 	])("toggles a workspace (has sessions: $hasSessions) from the $view", ({ hasSessions, currentSessionId, expectedWorkspaceId }) => {
 		const timestamp = "2026-01-01T00:00:00.000Z";
 		const activeWorkspaceId = currentSessionId ? "ws-temp" : null;
-		workspaceStore.activeWorkspaceId = activeWorkspaceId;
+		useWorkspaceStore.setState({ activeWorkspaceId });
 		useSessionsStore.setState({
 			currentSessionId,
 			sessions: hasSessions ? [makeSession("chat", "Workspace Chat", timestamp)] : [],
@@ -549,13 +548,13 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		expect(title.classList.contains(collapsedTitle)).toBe(true);
 		fireEvent.click(button);
 		expect(useSessionsStore.getState().preselectedWorkspaceId).toBe(expectedWorkspaceId);
-		expect(workspaceStore.activeWorkspaceId).toBe(activeWorkspaceId);
+		expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(activeWorkspaceId);
 		expect(title.classList.contains(collapsedTitle)).toBe(false);
 
 		fireEvent.click(button);
 		expect(title.classList.contains(collapsedTitle)).toBe(true);
 		expect(useSessionsStore.getState().preselectedWorkspaceId).toBe(expectedWorkspaceId);
-		expect(workspaceStore.activeWorkspaceId).toBe(activeWorkspaceId);
+		expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(activeWorkspaceId);
 		expect(useSessionsStore.getState().currentSessionId).toBe(currentSessionId);
 
 		fireEvent.click(button);
@@ -579,7 +578,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			],
 			currentSessionId: "pinned-chat",
 		});
-		workspaceStore.activeWorkspaceId = "pinned";
+		useWorkspaceStore.setState({ activeWorkspaceId: "pinned" });
 
 		render(<Layout />);
 		const pinned = screen.getByText("Pinned Workspace", { ignore: '[aria-hidden="true"]' }).closest("button")!;
@@ -619,7 +618,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 	it("shows the queue position and distinguishes streaming from live and restored questions", () => {
 		const timestamp = "2026-01-20T00:00:00.000Z";
-		const previousQueue = chatStore.chatQueue;
+		const previousQueue = useChatStore.getState().chatQueue;
 		useSessionsStore.setState({
 			sessions: [
 				makeSession("running", "Running", timestamp),
@@ -628,11 +627,13 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 				{ ...makeSession("restored", "Restored question", timestamp), hasPendingQuestion: true },
 			],
 		});
-		chatStore.chatQueue = [
-			{ sessionId: "running", turnId: "run", status: "running", questionPending: false, promptPreview: "", createdAt: timestamp },
-			{ sessionId: "live-question", turnId: "ask", status: "running", questionPending: true, promptPreview: "", createdAt: timestamp },
-			{ sessionId: "queued", turnId: "wait", status: "queued", questionPending: false, promptPreview: "", createdAt: timestamp },
-		];
+		useChatStore.setState({
+			chatQueue: [
+				{ sessionId: "running", turnId: "run", status: "running", questionPending: false, promptPreview: "", createdAt: timestamp },
+				{ sessionId: "live-question", turnId: "ask", status: "running", questionPending: true, promptPreview: "", createdAt: timestamp },
+				{ sessionId: "queued", turnId: "wait", status: "queued", questionPending: false, promptPreview: "", createdAt: timestamp },
+			],
+		});
 		try {
 			const { container } = render(<Layout />);
 			expect(container.querySelector('[data-session-id="running"] [data-sidebar-icon="running"]')).toBeTruthy();
@@ -647,25 +648,25 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			}
 			expect(container.querySelector('[data-session-id="queued"] [data-sidebar-icon="queued"] text')?.textContent).toBe("1");
 		} finally {
-			chatStore.chatQueue = previousQueue;
+			useChatStore.setState({ chatQueue: previousQueue });
 		}
 	});
 
 	it("dims the active session waiting icon when its pending question was restored after restart", () => {
 		const timestamp = "2026-01-20T00:00:00.000Z";
-		const previousPending = chatStore.pendingQuestion;
-		const previousQueue = chatStore.chatQueue;
+		const previousPending = useChatStore.getState().pendingQuestion;
+		const previousQueue = useChatStore.getState().chatQueue;
 		const previousOpening = useSessionsStore.getState().openingSessionId;
 		useSessionsStore.setState({
 			sessions: [{ ...makeSession("cur", "Current", timestamp), hasPendingQuestion: true }],
 			currentSessionId: "cur",
 		});
-		chatStore.chatQueue = [];
+		useChatStore.setState({ chatQueue: [] });
 		try {
 			// While openSession() awaits history after detach() cleared pendingQuestion,
 			// keep showing the restored badge instead of flashing it away.
 			useSessionsStore.setState({ openingSessionId: "cur" });
-			chatStore.pendingQuestion = null;
+			useChatStore.setState({ pendingQuestion: null });
 			const opening = render(<Layout />);
 			const openingIndicator = opening.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]');
 			expect(openingIndicator?.getAttribute("data-live-restored")).toBe("true");
@@ -674,28 +675,31 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			opening.unmount();
 
 			useSessionsStore.setState({ openingSessionId: null });
-			chatStore.pendingQuestion = {
-				questionId: "q-restored",
-				sessionId: "cur",
-				turnId: "old-turn",
-				restored: true,
-				params: { questions: [] } as any,
-			};
+			useChatStore.setState({
+				pendingQuestion: {
+					questionId: "q-restored",
+					sessionId: "cur",
+					turnId: "old-turn",
+					restored: true,
+					params: { questions: [] } as any,
+				},
+			});
 			const first = render(<Layout />);
 			expect(first.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]')?.getAttribute("data-live-restored")).toBe("true");
 			first.unmount();
-			chatStore.pendingQuestion = {
-				questionId: "q-live",
-				sessionId: "cur",
-				turnId: "live-turn",
-				params: { questions: [] } as any,
-			};
+			useChatStore.setState({
+				pendingQuestion: {
+					questionId: "q-live",
+					sessionId: "cur",
+					turnId: "live-turn",
+					params: { questions: [] } as any,
+				},
+			});
 			const second = render(<Layout />);
 			expect(second.container.querySelector('[data-session-id="cur"] [data-live="waiting_answer"]')?.getAttribute("data-live-restored")).toBeNull();
 		} finally {
 			useSessionsStore.setState({ openingSessionId: previousOpening });
-			chatStore.pendingQuestion = previousPending;
-			chatStore.chatQueue = previousQueue;
+			useChatStore.setState({ pendingQuestion: previousPending, chatQueue: previousQueue });
 		}
 	});
 
@@ -715,7 +719,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		});
 		try {
 			render(<Layout />);
-			await act(() => chatStore.refreshQueue());
+			await act(() => useChatStore.getState().refreshQueue());
 			const badge = screen.getByText("sidebar.statusCompleted");
 			expect(badge.closest("[data-session-id]")?.getAttribute("data-session-id")).toBe("finished");
 			expect(badge.parentElement?.querySelector('[data-sidebar-icon="completed"]')).toBeTruthy();
@@ -724,11 +728,11 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
 
 			act(() => useSessionsStore.getState().selectSession("current"));
-			await act(() => chatStore.refreshQueue());
+			await act(() => useChatStore.getState().refreshQueue());
 			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
 		} finally {
 			queue.mockResolvedValue({ active: [] });
-			await act(() => chatStore.refreshQueue());
+			await act(() => useChatStore.getState().refreshQueue());
 			queue.mockRestore();
 		}
 	});
@@ -743,7 +747,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			],
 			currentSessionId: "web-chat",
 		});
-		workspaceStore.activeWorkspaceId = "ws-1";
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-1" });
 		setTestWorkspaces([
 			{
 				id: "ws-1",
@@ -774,8 +778,9 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			currentSessionId: "current",
 			preselectedWorkspaceId: "named-workspace",
 		});
-		workspaceStore.activeWorkspaceId = "named-workspace";
-		const loadTree = vi.spyOn(workspaceStore, "loadTree").mockResolvedValue(undefined);
+		const originalLoadTree = useWorkspaceStore.getState().loadTree;
+		const loadTree = vi.fn(async () => undefined);
+		useWorkspaceStore.setState({ activeWorkspaceId: "named-workspace", loadTree });
 
 		try {
 			render(<Layout />);
@@ -786,10 +791,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			expect(useSessionsStore.getState().isWelcomeView()).toBe(true);
 			expect(useSessionsStore.getState().currentSessionId).toBeNull();
 			expect(useSessionsStore.getState().preselectedWorkspaceId).toBeNull();
-			expect(workspaceStore.activeWorkspaceId).toBeNull();
+			expect(useWorkspaceStore.getState().activeWorkspaceId).toBeNull();
 			if (hasChats) expect(section.getByRole("button", { name: "sidebar.recent" }).getAttribute("aria-expanded")).toBe("false");
 		} finally {
-			loadTree.mockRestore();
+			useWorkspaceStore.setState({ loadTree: originalLoadTree });
 		}
 	});
 
@@ -900,7 +905,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			],
 			currentSessionId: "wsa-1",
 		});
-		workspaceStore.activeWorkspaceId = "ws-a";
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-a" });
 
 		const { container } = render(<Layout />);
 		// Initially ws-b is collapsed so wsb-7 is not rendered
@@ -908,9 +913,8 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 
 		// Switch to the 7th session in ws-b
 		act(() => {
-			workspaceStore.activeWorkspaceId = "ws-b";
+			useWorkspaceStore.setState({ activeWorkspaceId: "ws-b" });
 			useSessionsStore.setState({ currentSessionId: "wsb-7" });
-			(workspaceStore as any).emit("change", undefined);
 		});
 		act(() => {
 			vi.advanceTimersByTime(300);
@@ -955,7 +959,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		setTestWorkspaces([
 			{ id: "ws-1", name: "Math", relPath: "ws-1", isTemp: false, sessionIds: ["s-ws"], createdAt: timestamp, updatedAt: timestamp },
 		]);
-		workspaceStore.activeWorkspaceId = "ws-1";
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-1" });
 		useSessionsStore.setState({
 			sessions: [
 				makeSession("s-ws", "Workspace chat", timestamp, { workspaceId: "ws-1" }),
@@ -981,7 +985,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			{ id: "ws-a", name: "Alpha", relPath: "ws-a", isTemp: false, sessionIds: ["s-a"], createdAt: timestamp, updatedAt: timestamp },
 			{ id: "ws-b", name: "Beta", relPath: "ws-b", isTemp: false, sessionIds: ["s-b"], createdAt: timestamp, updatedAt: timestamp },
 		]);
-		workspaceStore.activeWorkspaceId = "ws-a";
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-a" });
 		useSessionsStore.setState({
 			currentSessionId: "s-a",
 			sessions: [
@@ -1006,7 +1010,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		first.unmount();
 
 		// Next launch (even when starting in temp workspace) restores the exact previous state
-		workspaceStore.activeWorkspaceId = "temp";
+		useWorkspaceStore.setState({ activeWorkspaceId: "temp" });
 		useSessionsStore.setState({ currentSessionId: null });
 		render(<Layout />);
 		const alphaSecond = screen.getByText("Alpha", { ignore: '[aria-hidden="true"]' }).closest("button")!;
@@ -1380,8 +1384,8 @@ describe("Web sidebar message and file navigation", () => {
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 		vi.stubGlobal("innerWidth", 1500);
 		localStorage.clear();
-		appStore.page = "chat";
-		appStore.sidebarCollapsed = true;
+		useAppStore.setState({ page: "chat" });
+		useAppStore.setState({ sidebarCollapsed: true });
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 		setTestWorkspaces([]);
 	});
@@ -1392,10 +1396,10 @@ describe("Web sidebar message and file navigation", () => {
 	});
 
 	it("previews files from the rail and pins the selected view on click", async () => {
-		const expand = vi.fn(() => appStore.setSidebarCollapsed(false));
+		const expand = vi.fn(() => useAppStore.getState().setSidebarCollapsed(false));
 		const search = vi.fn();
 		function BrowserSidebar() {
-			const collapsed = useStoreSnapshot(appStore, () => appStore.sidebarCollapsed);
+			const collapsed = useAppStore((s) => s.sidebarCollapsed);
 			return <SessionSidebar collapsed={collapsed} isDesktopWindow={false} workbenchSidebar onExpandSidebar={expand} onOpenSearch={search} onPreviewFile={vi.fn()} previewOpenDelay={0} />;
 		}
 		const { container } = render(<InnoDndProvider><BrowserSidebar /></InnoDndProvider>);
@@ -1418,7 +1422,7 @@ describe("Web sidebar message and file navigation", () => {
 
 	it("switches and opens files from the narrow drawer without hover", async () => {
 		vi.stubGlobal("innerWidth", 390);
-		appStore.sidebarCollapsed = false;
+		useAppStore.setState({ sidebarCollapsed: false });
 		const search = vi.fn();
 		const openFile = vi.fn();
 		render(<InnoDndProvider><SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={search} onPreviewFile={openFile} /></InnoDndProvider>);
@@ -1426,7 +1430,7 @@ describe("Web sidebar message and file navigation", () => {
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Open file" }));
 		expect(openFile).toHaveBeenCalledExactlyOnceWith(560);
-		expect(appStore.sidebarCollapsed).toBe(true);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 		fireEvent.click(screen.getByRole("radio", { name: "nav.chat" }));
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "globalSearch.open" }));
@@ -1445,7 +1449,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		localStorage.clear();
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 		setTestWorkspaces([]);
-		chatStore.chatQueue = [];
+		useChatStore.setState({ chatQueue: [] });
 	});
 
 	it("keeps double-row hover height locked, avoids compact overflow, and preserves AA subtitle ink", () => {
@@ -1529,7 +1533,9 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 				{ id: "s-queued", name: "Queued Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Queued", channels: ["web"], archived: false },
 			],
 		});
-		chatStore.chatQueue = [{ id: "q-1", sessionId: "s-queued", status: "queued", enqueuedAt: timestamp } as never];
+		useChatStore.setState({
+			chatQueue: [{ id: "q-1", sessionId: "s-queued", status: "queued", enqueuedAt: timestamp } as never],
+		});
 
 		const { container } = render(
 			<InnoDndProvider>
@@ -1565,8 +1571,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 				{ id: waitingId, name: "Waiting Chat", hasTopic: true, createdAt: timestamp, updatedAt: timestamp, messageCount: 2, preview: "Waiting", channels: ["web"], archived: false },
 			],
 		});
-		chatStore.isSending = true;
-		chatStore.chatQueue = [{ id: "q-wait", sessionId: waitingId, status: "running", questionPending: true, enqueuedAt: timestamp } as never];
+		useChatStore.setState({
+			isSending: true,
+			chatQueue: [{ id: "q-wait", sessionId: waitingId, status: "running", questionPending: true, enqueuedAt: timestamp } as never],
+		});
 
 		const welcomeRuntime = getComposerRuntime(WELCOME_COMPOSER_SCOPE);
 		welcomeRuntime.draftRef.current = "home unsent";
@@ -1641,11 +1649,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 			fireEvent.click(await screen.findByRole("button", { name: "common.delete" }));
 			await waitFor(() => {
 				expect(deleteSpy).toHaveBeenCalledWith(draftOnlyId);
-				expect(composerDraftStore.hasDraft(composerScopeKey(false, draftOnlyId))).toBe(false);
+				expect(useComposerDraftStore.getState().hasDraft(composerScopeKey(false, draftOnlyId))).toBe(false);
 			});
 		} finally {
-			chatStore.isSending = false;
-			chatStore.chatQueue = [];
+			useChatStore.setState({ isSending: false, chatQueue: [] });
 			useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 			clearAllComposerRuntimes();
 		}

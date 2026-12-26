@@ -1,18 +1,18 @@
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { KnowledgeState, Misconception } from "../../types/learner.js";
 import { formatDomainLabel } from "./profile-utils.js";
 
 async function ensureChatSessionAndSend(prompt: string): Promise<void> {
-	if (chatStore.isSending) return;
+	if (useChatStore.getState().isSending) return;
 	const preselectedWorkspaceId = useSessionsStore.getState().preselectedWorkspaceId;
-	const workspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
+	const workspaceId = preselectedWorkspaceId === undefined ? useWorkspaceStore.getState().activeWorkspaceId : preselectedWorkspaceId;
 	await useSessionsStore.getState().createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
 	if (!useSessionsStore.getState().currentSessionId) return;
-	appStore.setPage("chat");
-	void chatStore.send(prompt);
+	useAppStore.getState().setPage("chat");
+	void useChatStore.getState().send(prompt);
 }
 
 /**

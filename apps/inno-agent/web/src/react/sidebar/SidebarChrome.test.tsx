@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { setLocale } from "../../i18n/index.js";
@@ -35,6 +35,7 @@ afterEach(() => {
 	useThemeStore.setState(useThemeStore.getInitialState(), true);
 	useThemeStore.getState().apply("light");
 	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+	useAppStore.setState(useAppStore.getInitialState(), true);
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -65,7 +66,8 @@ describe("SidebarUserMenu", () => {
 	});
 
 	it("opens general settings and about settings from top-level items", () => {
-		const openSettings = vi.spyOn(appStore, "openSettings").mockImplementation(() => undefined);
+		const openSettings = vi.fn();
+		useAppStore.setState({ openSettings });
 		openRootMenu();
 
 		fireEvent.click(screen.getByRole("menuitem", { name: "nav.settings" }));
@@ -131,7 +133,8 @@ describe("SidebarUserMenu", () => {
 	});
 
 	it("checks updates in-place and opens About settings when a new version is available", async () => {
-		const openSettings = vi.spyOn(appStore, "openSettings").mockImplementation(() => undefined);
+		const openSettings = vi.fn();
+		useAppStore.setState({ openSettings });
 		vi.mocked(checkAppVersion).mockResolvedValueOnce({
 			status: "available",
 			currentVersion: "0.1.0",
@@ -150,7 +153,8 @@ describe("SidebarUserMenu", () => {
 	});
 
 	it("reports up-to-date via notice without opening settings", async () => {
-		const openSettings = vi.spyOn(appStore, "openSettings").mockImplementation(() => undefined);
+		const openSettings = vi.fn();
+		useAppStore.setState({ openSettings });
 		vi.mocked(checkAppVersion).mockResolvedValueOnce({
 			status: "not-available",
 			currentVersion: "0.1.0",

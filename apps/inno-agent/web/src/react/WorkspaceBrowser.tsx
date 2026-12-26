@@ -2,16 +2,16 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { useTranslation } from "react-i18next";
 import { Tree, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
 import { AlertTriangle, RefreshCw, FolderOpen, Folder, Save, PanelLeftClose, Sparkles, ListChecks, Trash2, Search, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
-import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
+import { getActivePreviewTab, previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { appStore } from "../stores/app-store.js";
+import { useAppStore } from "../stores/app-store.js";
 import { getSessionWorkspace, type WorkspaceMeta } from "../api/workspaces.js";
 
 const EMPTY_WORKSPACES: WorkspaceMeta[] = [];
 import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, toArboristNodes } from "../types/workspace.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	ConfirmCard,
@@ -82,27 +82,33 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	// Preview-only panes (desktop right panel) do not render the file tree, so
 	// keep them unsubscribed from tree/session/workspace churn that happens on
 	// every conversation switch or agent file-write.
-	const state = useStoreSnapshot(workspaceStore, () => (isPreview
-		? {
-			tree: null,
-			currentFilePath: null,
-			currentFile: null,
-			isLoadingTree: false,
-			isMutating: false,
-			activeWorkspaceId: null,
-			fileWorkspaceId: null,
-			activePreviewPath: workspaceStore.activePreviewPath,
-		}
-		: {
-			tree: workspaceStore.tree,
-			currentFilePath: workspaceStore.currentFile?.path ?? null,
-			currentFile: workspaceStore.currentFile,
-			isLoadingTree: workspaceStore.isLoadingTree,
-			isMutating: workspaceStore.isMutating,
-			activeWorkspaceId: workspaceStore.activeWorkspaceId,
-			fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
-			activePreviewPath: workspaceStore.activePreviewPath,
-		}));
+	const state = useWorkspaceStore(
+		useShallow((s) => {
+			if (isPreview) {
+				return {
+					tree: null,
+					currentFilePath: null,
+					currentFile: null,
+					isLoadingTree: false,
+					isMutating: false,
+					activeWorkspaceId: null,
+					fileWorkspaceId: null,
+					activePreviewPath: s.activePreviewPath,
+				};
+			}
+			const activeTab = getActivePreviewTab(s);
+			return {
+				tree: s.tree,
+				currentFilePath: activeTab?.file?.path ?? null,
+				currentFile: activeTab?.file ?? null,
+				isLoadingTree: s.isLoadingTree,
+				isMutating: s.isMutating,
+				activeWorkspaceId: s.activeWorkspaceId,
+				fileWorkspaceId: activeTab?.workspaceId ?? null,
+				activePreviewPath: s.activePreviewPath,
+			};
+		}),
+	);
 	const wsList = useWorkspacesStore((s) => (isPreview ? EMPTY_WORKSPACES : s.workspaces));
 	const wsState = { list: wsList };
 	const currentSessionId = useSessionsStore((s) => (isPreview ? null : s.currentSessionId));
@@ -261,7 +267,8 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	useEffect(() => {
 		if (isPreview) return;
 		// Both sidebar and workspace browsers share this store and its current load.
-		if (!workspaceStore.tree && !workspaceStore.isLoadingTree) void workspaceStore.loadTree();
+		const workspace = useWorkspaceStore.getState();
+		if (!workspace.tree && !workspace.isLoadingTree) void workspace.loadTree();
 		if (wsState.list.length === 0) {
 			void useWorkspacesStore.getState().load();
 		}
@@ -284,7 +291,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	// Default the panel view to the session's bound workspace once known.
 	useEffect(() => {
 		if (boundWorkspaceId && state.activeWorkspaceId == null) {
-			void workspaceStore.setActiveWorkspace(boundWorkspaceId);
+			void useWorkspaceStore.getState().setActiveWorkspace(boundWorkspaceId);
 		}
 	}, [boundWorkspaceId, state.activeWorkspaceId]);
 
@@ -329,20 +336,20 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	}, [typeFilter, allFiles, isSidebar, deferredSearchQuery]);
 
 	/** Open a file from the flat filtered list (mirrors the tree row click). */
-	const openArtifactFile = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
+	const openArtifactFile = useCallback((path: string, workspaceId = useWorkspaceStore.getState().activeWorkspaceId) => {
 		treeRef.current?.deselectAll();
 		if (!isSidebar) revealAndSelectTreeFile(treeRef.current, path);
-		workspaceStore.clearStreamingPreview();
+		useWorkspaceStore.getState().clearStreamingPreview();
 		if (onPreviewFile) void openTreePreview(DEFAULT_PREVIEW_PANEL_WIDTH);
 		else {
-			if (appStore.workspaceWidth < CONTENT_REVEAL_WIDTH) {
-				appStore.setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
+			if (useAppStore.getState().workspaceWidth < CONTENT_REVEAL_WIDTH) {
+				useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
 			}
-			if (appStore.workspaceMode === "quarter") {
-				appStore.setWorkspaceMode("half");
+			if (useAppStore.getState().workspaceMode === "quarter") {
+				useAppStore.getState().setWorkspaceMode("half");
 			}
 		}
-		void workspaceStore.selectFile(path, undefined, workspaceId);
+		void useWorkspaceStore.getState().selectFile(path, undefined, workspaceId);
 	}, [isSidebar, onPreviewFile, openTreePreview]);
 
 	const openFileMenuWithKeyboard = (event: KeyboardEvent<HTMLElement>, path?: string) => {
@@ -388,7 +395,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		const defaultName = isFile ? "untitled.txt" : "new-folder";
 		const itemPath = parentPath ? `${parentPath}/${defaultName}` : defaultName;
 		try {
-			await workspaceStore.createItem(parentPath, defaultName, isFile ? "file" : "directory");
+			await useWorkspaceStore.getState().createItem(parentPath, defaultName, isFile ? "file" : "directory");
 			return { id: itemPath };
 		} catch {
 			return null;
@@ -396,7 +403,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	}, []);
 
 	const onRename: RenameHandler<ArboristNode> = useCallback(async ({ id, name }) => {
-		await workspaceStore.renameItem(id, name);
+		await useWorkspaceStore.getState().renameItem(id, name);
 	}, []);
 
 	const onDelete: DeleteHandler<ArboristNode> = useCallback(async ({ ids }) => {
@@ -406,14 +413,14 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const onMove: MoveHandler<ArboristNode> = useCallback(async ({ dragIds, parentId }) => {
 		const targetDir = normalizeArboristParentId(parentId);
 		for (const sourceId of dragIds) {
-			await workspaceStore.moveItem(sourceId, targetDir);
+			await useWorkspaceStore.getState().moveItem(sourceId, targetDir);
 		}
 	}, []);
 
 	const handleConfirmDelete = useCallback(async () => {
 		if (!deleteConfirm) return;
 		for (const id of deleteConfirm.ids) {
-			await workspaceStore.deleteItem(id);
+			await useWorkspaceStore.getState().deleteItem(id);
 		}
 		treeRef.current?.deselectAll();
 		setSelectedFileIds([]);
@@ -422,7 +429,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	}, [deleteConfirm]);
 
 	const toggleMultiSelectMode = useCallback(() => {
-		const currentPath = workspaceStore.currentFile?.path;
+		const currentPath = getActivePreviewTab(useWorkspaceStore.getState())?.file?.path;
 		treeRef.current?.deselectAll();
 		if (multiSelectMode) {
 			setSelectedFileIds([]);
@@ -530,7 +537,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		const files = e.target.files;
 		if (files?.length) {
 			for (const file of filterUploadFiles(Array.from(files))) {
-				void workspaceStore.uploadSkillPackage(file);
+				void useWorkspaceStore.getState().uploadSkillPackage(file);
 			}
 			e.target.value = "";
 		}
@@ -577,7 +584,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		const droppedFiles = filesFromDataTransfer(e.dataTransfer);
 		if (droppedFiles.length > 0) {
 			const files = filterUploadFiles(droppedFiles);
-			if (files.length > 0) void workspaceStore.uploadFiles(selectedParentPath(), files);
+			if (files.length > 0) void useWorkspaceStore.getState().uploadFiles(selectedParentPath(), files);
 		} else {
 			clearUploadError();
 		}
@@ -613,7 +620,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			<IconButton size="xs" disabled={busy} aria-label={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} title={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} onClick={() => skillUploadRef.current?.click()}>
 				<Sparkles size={14} />
 			</IconButton>
-			<IconButton size="xs" disabled={busy} aria-label={t("preview.refresh", "Refresh")} title={t("preview.refresh", "Refresh")} onClick={() => void workspaceStore.loadTree()}>
+			<IconButton size="xs" disabled={busy} aria-label={t("preview.refresh", "Refresh")} title={t("preview.refresh", "Refresh")} onClick={() => void useWorkspaceStore.getState().loadTree()}>
 				<RefreshCw size={14} className={state.isLoadingTree ? "animate-spin" : undefined} />
 			</IconButton>
 		</>

@@ -20,7 +20,7 @@ import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/sk
 import type { SkillDisplayCopies, SkillInfo } from "../../types/skills.js";
 import { stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { useSkillsStore } from "../../stores/skills-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
 import {
@@ -417,8 +417,8 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			setLocationInfo(refreshed);
 			update({ locationMode: refreshed.isExternal ? "external" : "managed" });
 			setPendingLocationChange(null);
-			if (workspaceStore.activeWorkspaceId === workspace.id) {
-				void workspaceStore.loadTree();
+			if (useWorkspaceStore.getState().activeWorkspaceId === workspace.id) {
+				void useWorkspaceStore.getState().loadTree();
 			}
 			if (result.migration) {
 				const { copied, skippedConflicts } = result.migration;

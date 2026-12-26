@@ -20,15 +20,14 @@ import {
 	X,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
+import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { terminalStore } from "../stores/terminal-store.js";
-import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
+import { useTerminalStore } from "../stores/terminal-store.js";
+import { previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import type { WorkspaceTreeNode } from "../types/workspace.js";
 import { FileTypeIcon } from "./FileTypeIcon.js";
 import { extensionOf, kindFromName } from "./chat/smart-input/kinds.js";
-import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	Dialog,
@@ -140,18 +139,20 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const [newDirName, setNewDirName] = useState("");
 	const [creatingDir, setCreatingDir] = useState(false);
 	const [createDirError, setCreateDirError] = useState("");
-	const [pins, setPins] = useState<string[]>(() => readPins(workspaceStore.activeWorkspaceId));
+	const [pins, setPins] = useState<string[]>(() => readPins(useWorkspaceStore.getState().activeWorkspaceId));
 
-	const state = useStoreSnapshot(workspaceStore, () => ({
-		tree: workspaceStore.tree,
-		tabs: workspaceStore.previewTabs,
-		recent: workspaceStore.recentFiles,
-		workspaceId: workspaceStore.activeWorkspaceId,
-		loading: workspaceStore.isLoadingTree,
-		error: workspaceStore.error,
-		activity: workspaceStore.activity,
-		activityError: workspaceStore.activityError,
-	}));
+	const state = useWorkspaceStore(
+		useShallow((s) => ({
+			tree: s.tree,
+			tabs: s.previewTabs,
+			recent: s.recentFiles,
+			workspaceId: s.activeWorkspaceId,
+			loading: s.isLoadingTree,
+			error: s.error,
+			activity: s.activity,
+			activityError: s.activityError,
+		})),
+	);
 	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const sessionSnapshot = useSessionsStore(
 		useShallow((s) => ({
@@ -161,19 +162,20 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		})),
 	);
 	const btwSessionId = resolveBtwSessionId(sessionSnapshot.currentId, sessionSnapshot.isWelcome);
-	const recentBtwTab = useStoreSnapshot(btwStore, () => {
-		const tabs = btwStore.tabsFor(btwSessionId);
+	const recentBtwTab = useBtwStore((s) => {
+		const tabs = s.tabsFor(btwSessionId);
 		return tabs.length > 0 ? tabs[tabs.length - 1] : null;
 	});
-	const terminalTabs = useStoreSnapshot(terminalStore, () => terminalStore.tabs);
+	const terminalTabs = useTerminalStore((s) => s.tabs);
 
 	useEffect(() => {
-		if (!workspaceStore.tree && !workspaceStore.isLoadingTree) {
-			void workspaceStore.loadTree();
+		const workspace = useWorkspaceStore.getState();
+		if (!workspace.tree && !workspace.isLoadingTree) {
+			void workspace.loadTree();
 		}
 	}, [state.workspaceId]);
 	useEffect(() => {
-		void workspaceStore.loadActivity();
+		void useWorkspaceStore.getState().loadActivity();
 	}, [state.workspaceId, state.tree]);
 	useEffect(() => {
 		setPins(readPins(state.workspaceId));
@@ -337,36 +339,36 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		const question = (overrideQuestion ?? btwDraft).trim();
 		if (!question) return;
 		if (overrideQuestion === undefined) setBtwDraft("");
-		const tabId = await btwStore.openGlobalQuestion(btwSessionId, question, {
+		const tabId = await useBtwStore.getState().openGlobalQuestion(btwSessionId, question, {
 			investigate: btwInvestigate,
 			activeWorkspaceId: state.workspaceId,
 		});
 		if (tabId) {
-			workspaceStore.setActiveSurface("btw");
+			useWorkspaceStore.getState().setActiveSurface("btw");
 		}
 	};
 
 	const openDockedBtw = () => {
 		if (recentBtwTab) {
-			btwStore.selectTab(btwSessionId, recentBtwTab.id);
-			btwStore.setDocked(true, btwSessionId);
-			workspaceStore.setActiveSurface("btw");
+			useBtwStore.getState().selectTab(btwSessionId, recentBtwTab.id);
+			useBtwStore.getState().setDocked(true, btwSessionId);
+			useWorkspaceStore.getState().setActiveSurface("btw");
 			return;
 		}
-		void btwStore.openInWorkspace(btwSessionId).then(() => {
-			workspaceStore.setActiveSurface("btw");
+		void useBtwStore.getState().openInWorkspace(btwSessionId).then(() => {
+			useWorkspaceStore.getState().setActiveSurface("btw");
 		});
 	};
 
 	const openWorkspaceTerminal = () => {
-		terminalStore.openInWorkspace();
-		workspaceStore.setActiveSurface("terminal");
+		useTerminalStore.getState().openInWorkspace();
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	};
 
 	const openNewTerminalTab = () => {
-		const created = terminalStore.createTab("docked");
-		if (!created) terminalStore.openInWorkspace();
-		workspaceStore.setActiveSurface("terminal");
+		const created = useTerminalStore.getState().createTab("docked");
+		if (!created) useTerminalStore.getState().openInWorkspace();
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	};
 
 	const handleCreateQuickItem = async (mode: "md" | "code" | "dir") => {
@@ -381,8 +383,8 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		const parentPath = scope === "current" && folderFilter ? folderFilter : "";
 		const targetPath = parentPath ? `${parentPath}/${name}` : name;
 		try {
-			await workspaceStore.createItem(parentPath, name, "file");
-			await workspaceStore.selectFile(targetPath, undefined, state.workspaceId, { replaceStartTab: true });
+			await useWorkspaceStore.getState().createItem(parentPath, name, "file");
+			await useWorkspaceStore.getState().selectFile(targetPath, undefined, state.workspaceId, { replaceStartTab: true });
 		} catch (err) {
 			pushNotice({ id: "start-create-err", scope: "workspace", tone: "danger", title: t("workspaceStart.createFailed", "创建失败"), description: err instanceof Error ? err.message : undefined, duration: 3200 });
 		}
@@ -401,7 +403,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		setCreatingDir(true);
 		setCreateDirError("");
 		try {
-			await workspaceStore.createItem("", trimmed, "directory");
+			await useWorkspaceStore.getState().createItem("", trimmed, "directory");
 			setCreateDirOpen(false);
 			setNewDirName("");
 			// Automatically open the newly created folder view below.
@@ -422,7 +424,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		if (list.length === 0) return;
 		const destination = targetDir !== undefined ? targetDir : (scope === "current" && folderFilter ? folderFilter : "");
 		try {
-			await workspaceStore.uploadFiles(destination, list);
+			await useWorkspaceStore.getState().uploadFiles(destination, list);
 			pushNotice({
 				id: "start-upload",
 				scope: "workspace",
@@ -447,7 +449,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		}
 		const internalPath = event.dataTransfer.getData("application/x-inno-start-file");
 		if (internalPath && targetDir && !internalPath.startsWith(`${targetDir}/`)) {
-			void workspaceStore.moveItem(internalPath, targetDir).then(() => {
+			void useWorkspaceStore.getState().moveItem(internalPath, targetDir).then(() => {
 				pushNotice({ id: "start-move", scope: "workspace", tone: "success", title: t("workspaceStart.movedToDir", "已移动到 {{dir}}/", { dir: targetDir }), duration: 2200 });
 			});
 		}
@@ -493,7 +495,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				className="group relative -mx-2 flex items-center rounded-lg transition-colors"
 			>
 				<MenuOption
-					onClick={() => void workspaceStore.selectFile(file.path, undefined, file.workspaceId, { replaceStartTab: true })}
+					onClick={() => void useWorkspaceStore.getState().selectFile(file.path, undefined, file.workspaceId, { replaceStartTab: true })}
 					title={`${workspaceName(file.workspaceId)} / ${file.path}`}
 					className="min-h-12 flex-1 gap-3 px-2 py-2"
 				>
@@ -650,13 +652,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 									</button>
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="start" sideOffset={4} className="min-w-[200px]">
-									<DropdownMenuItem onSelect={() => void workspaceStore.setActiveWorkspace(null)}>
+									<DropdownMenuItem onSelect={() => void useWorkspaceStore.getState().setActiveWorkspace(null)}>
 										<span className="flex-1 truncate">{t("workspace.tempWorkspaceLabel")}</span>
 										{state.workspaceId === null ? <Check size={14} className="shrink-0" /> : null}
 									</DropdownMenuItem>
 									{workspaces.length > 0 ? <DropdownMenuSeparator /> : null}
 									{workspaces.map((ws) => (
-										<DropdownMenuItem key={ws.id} onSelect={() => void workspaceStore.setActiveWorkspace(ws.id)}>
+										<DropdownMenuItem key={ws.id} onSelect={() => void useWorkspaceStore.getState().setActiveWorkspace(ws.id)}>
 											<span className="flex-1 truncate">{ws.name}</span>
 											{state.workspaceId === ws.id ? <Check size={14} className="shrink-0" /> : null}
 										</DropdownMenuItem>
@@ -678,8 +680,8 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 								title={t("workspaceStart.refresh")}
 								disabled={state.loading}
 								onClick={() => {
-									void workspaceStore.loadTree();
-									void workspaceStore.loadActivity();
+									void useWorkspaceStore.getState().loadTree();
+									void useWorkspaceStore.getState().loadActivity();
 								}}
 							>
 								<RefreshCw size={14} className={state.loading ? "animate-spin" : ""} />
@@ -844,7 +846,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										<button
 											type="button"
 											className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-[var(--inno-surface-muted)] px-2.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-sidebar-active)]"
-											onClick={() => workspaceStore.activatePreview(previewTabKey(file))}
+											onClick={() => useWorkspaceStore.getState().activatePreview(previewTabKey(file))}
 										>
 											<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 											<span className="truncate">{file.name}</span>
@@ -864,7 +866,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 												if (entry.type === "dir") {
 													setFolderFilter((prev) => (prev === entry.path ? null : entry.path));
 												} else {
-													void workspaceStore.selectFile(entry.path, undefined, state.workspaceId, { replaceStartTab: true });
+													void useWorkspaceStore.getState().selectFile(entry.path, undefined, state.workspaceId, { replaceStartTab: true });
 												}
 											}}
 										>

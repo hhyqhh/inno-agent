@@ -17,9 +17,9 @@ import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
 import { useCopyText } from "../ui/index.js";
-import { appStore } from "../../stores/app-store.js";
-import { terminalStore } from "../../stores/terminal-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useTerminalStore } from "../../stores/terminal-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import {
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
@@ -51,11 +51,11 @@ function runPython(source: string): void {
 	// one-liner: the server rejects commands over 4096 chars, which any
 	// realistic snippet exceeds after base64 inflation. The server writes the
 	// file into the terminal's cwd before starting the run.
-	if (appStore.workspaceMode !== "collapsed") {
-		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "docked");
-		workspaceStore.setActiveSurface("terminal");
+	if (useAppStore.getState().workspaceMode !== "collapsed") {
+		useTerminalStore.getState().runCommand("python model_reply.py", "model_reply.py", source, "docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	} else {
-		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "drawer");
+		useTerminalStore.getState().runCommand("python model_reply.py", "model_reply.py", source, "drawer");
 	}
 }
 

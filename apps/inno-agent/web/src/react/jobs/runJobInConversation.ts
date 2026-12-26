@@ -1,8 +1,8 @@
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useJobsStore } from "../../stores/jobs-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { pushNotice } from "../ui/index.js";
 import type { TFunction } from "i18next";
@@ -67,7 +67,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			if (settled) return;
 		}
 		const preselectedWorkspaceId = useSessionsStore.getState().preselectedWorkspaceId;
-		const fallbackWorkspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
+		const fallbackWorkspaceId = preselectedWorkspaceId === undefined ? useWorkspaceStore.getState().activeWorkspaceId : preselectedWorkspaceId;
 		const workspaceId = configuredWorkspaceId || fallbackWorkspaceId;
 		await useSessionsStore.getState().createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
 		targetSessionId = useSessionsStore.getState().currentSessionId;
@@ -75,14 +75,14 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		// The jobs page is a separate app route. Selecting the new session is
 		// not enough to render its conversation, so return to ChatCenter before
 		// starting the stream.
-		appStore.setPage("chat");
+		useAppStore.getState().setPage("chat");
 		// createSessionWith clears the chat but does not load an empty history,
 		// so bind the new session before starting the streaming job view.
-		chatStore.loadHistory([], targetSessionId);
-		chatStore.beginJobStream(targetSessionId);
+		useChatStore.getState().loadHistory([], targetSessionId);
+		useChatStore.getState().beginJobStream(targetSessionId);
 		// Show the job prompt as the user turn immediately, like a normal chat.
-		chatStore.appendJobUserMessage(targetSessionId, job.prompt);
-		if (!chatStore.jobStreaming) throw new Error(t("jobs.errors.sessionUnavailable"));
+		useChatStore.getState().appendJobUserMessage(targetSessionId, job.prompt);
+		if (!useChatStore.getState().jobStreaming) throw new Error(t("jobs.errors.sessionUnavailable"));
 		const sessionId = targetSessionId;
 		// Surface the new conversation in the sidebar right away (matching normal
 		// composer sends) instead of leaving it hidden while waiting on a question.
@@ -91,9 +91,9 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		// persists the first message. Wait for the first non-state event before
 		// refreshing, and keep the optimistic row visible if the disk file is still empty.
 		let sessionTagRefreshed = false;
-		const signal = chatStore.jobStreamSignal;
+		const signal = useChatStore.getState().jobStreamSignal;
 		const result = await useJobsStore.getState().runStreaming(job.id, sessionId, (event) => {
-			chatStore.applyJobStreamEvent(event);
+			useChatStore.getState().applyJobStreamEvent(event);
 			if (!sessionTagRefreshed && event.type !== "job_state") {
 				sessionTagRefreshed = true;
 				void useSessionsStore.getState().refresh().then(() => {
@@ -113,7 +113,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 		if (result === null) {
 			// Keep the process timeline (tool rows + partial answer) as the
 			// visible record instead of collapsing it into plain text.
-			chatStore.settleJobStreamStopped(job.id, t("jobs.chat.stopped"));
+			useChatStore.getState().settleJobStreamStopped(job.id, t("jobs.chat.stopped"));
 			void useSessionsStore.getState().refreshUntilTopic(sessionId);
 			return;
 		}
@@ -126,14 +126,14 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 				name: job.name,
 				error: result.error?.trim() || t("jobs.chat.unknownError"),
 			});
-		chatStore.settleJobStream(job.id, content);
+		useChatStore.getState().settleJobStream(job.id, content);
 		void useSessionsStore.getState().refreshUntilTopic(sessionId);
 	} catch (err) {
 		const raw = err instanceof Error ? err.message : String(err);
 		// Lost the race or workspace deleted server-side: roll back the optimistic
 		// bubble and delete the empty orphan session so it doesn't pollute the sidebar.
 		if (/no longer pending|no longer available|already being handled|auto-execution already started/i.test(raw)) {
-			chatStore.discardJobStream();
+			useChatStore.getState().discardJobStream();
 			if (targetSessionId) {
 				await useSessionsStore.getState().deleteSession(targetSessionId).catch(() => {});
 			}
@@ -141,7 +141,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			return;
 		}
 		if (/工作区已不存在/.test(raw)) {
-			chatStore.discardJobStream();
+			useChatStore.getState().discardJobStream();
 			if (targetSessionId) {
 				await useSessionsStore.getState().deleteSession(targetSessionId).catch(() => {});
 			}
@@ -155,7 +155,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			void useSessionsStore.getState().refresh();
 			return;
 		}
-		chatStore.settleJobStream(job.id, t("jobs.chat.failed", { name: job.name, error: raw }));
+		useChatStore.getState().settleJobStream(job.id, t("jobs.chat.failed", { name: job.name, error: raw }));
 		void useSessionsStore.getState().refresh();
 	}
 }

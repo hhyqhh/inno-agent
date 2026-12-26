@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, Check, Copy, Download, MoreHorizontal } from 
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
-import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
+import { useWorkspaceStore, previewTabKey } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
@@ -100,7 +100,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                     ? t("wordEditor.copySavedToast", "已另存备份 {{name}}", { name: savedFileName })
                     : t("wordEditor.savedToast", "已保存 {{name}}", { name: savedFileName }),
             });
-            if (workspaceStore.activeWorkspaceId === workspaceId) void workspaceStore.loadTree();
+            if (useWorkspaceStore.getState().activeWorkspaceId === workspaceId) void useWorkspaceStore.getState().loadTree();
             return clean;
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
@@ -126,7 +126,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
         savedRevision.current = revision.current;
         setLeave(null);
         if (target === "tab") {
-            workspaceStore.closePreview(key);
+            useWorkspaceStore.getState().closePreview(key);
             reconcileWorkspaceAfterTabRemoved();
         }
         onClose();

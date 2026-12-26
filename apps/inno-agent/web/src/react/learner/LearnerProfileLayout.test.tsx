@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import * as learnerApi from "../../api/learner.js";
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useLearnerStore } from "../../stores/learner-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import { TooltipProvider } from "../ui/index.js";
@@ -172,20 +172,29 @@ it("launches a 1-click AI review chat session from today's action queue", async 
 			return "sess_review_1";
 		}),
 	});
-	const setPageSpy = vi.spyOn(appStore, "setPage").mockImplementation(() => {});
-	const sendSpy = vi.spyOn(chatStore, "send").mockResolvedValue();
+	const originalSetPage = useAppStore.getState().setPage;
+	const setPageSpy = vi.fn();
+	useAppStore.setState({ setPage: setPageSpy });
+	const originalSend = useChatStore.getState().send;
+	const sendSpy = vi.fn().mockResolvedValue(undefined);
+	useChatStore.setState({ send: sendSpy });
 
-	renderPanel();
-	const reviewButtons = screen.getAllByRole("button", { name: /profile\.actions\.startReview/ });
-	fireEvent.click(reviewButtons[0]);
+	try {
+		renderPanel();
+		const reviewButtons = screen.getAllByRole("button", { name: /profile\.actions\.startReview/ });
+		fireEvent.click(reviewButtons[0]);
 
-	await waitFor(() => {
-		expect(setPageSpy).toHaveBeenCalledWith("chat");
-		expect(sendSpy).toHaveBeenCalledTimes(1);
-	});
-	const prompt = sendSpy.mock.calls[0][0];
-	expect(prompt).toContain("cet4");
-	expect(prompt).toContain("英语 · 词汇");
+		await waitFor(() => {
+			expect(setPageSpy).toHaveBeenCalledWith("chat");
+			expect(sendSpy).toHaveBeenCalledTimes(1);
+		});
+		const prompt = sendSpy.mock.calls[0][0];
+		expect(prompt).toContain("cet4");
+		expect(prompt).toContain("英语 · 词汇");
+	} finally {
+		useChatStore.setState({ send: originalSend });
+		useAppStore.setState({ setPage: originalSetPage });
+	}
 });
 
 it("generates learner bio with AI from the compact empty state", async () => {

@@ -10,7 +10,7 @@ import {
 	type WorkspaceSwitchResult,
 } from "../../api/workspaces.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { pushNotice } from "../ui/index.js";
 import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
@@ -107,7 +107,7 @@ export function useChatWorkspace({
 
 	useEffect(() => {
 		if (isWelcome && wsMode === "existing" && wsExistingId) {
-			void workspaceStore.setActiveWorkspace(wsExistingId);
+			void useWorkspaceStore.getState().setActiveWorkspace(wsExistingId);
 		}
 	}, [isWelcome, wsMode, wsExistingId]);
 
@@ -119,7 +119,7 @@ export function useChatWorkspace({
 				setWsMode("temp");
 				setWsExistingId("");
 				const tempWorkspace = workspaces.find((workspace) => workspace.isTemp);
-				void workspaceStore.setActiveWorkspace(tempWorkspace?.id ?? null);
+				void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspace?.id ?? null);
 			} else if (choice.kind === "workspace") {
 				setWsMode("existing");
 				setWsExistingId(choice.workspaceId);
@@ -202,7 +202,7 @@ export function useChatWorkspace({
 			if (workspaceSwitchRequestRef.current !== requestId) return;
 			setWorkspaceSwitchResult(result);
 			if (result.switched) {
-				await workspaceStore.setActiveWorkspace(result.targetWorkspace.id);
+				await useWorkspaceStore.getState().setActiveWorkspace(result.targetWorkspace.id);
 				await useWorkspacesStore.getState().load();
 			}
 		} catch (error) {

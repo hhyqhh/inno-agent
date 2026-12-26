@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
@@ -114,7 +114,7 @@ function setOfficePluginStatus(status: "available" | "missing") {
 beforeEach(() => {
 	mockInstances.length = 0;
 	nextLoadImpl = null;
-	appStore.setPage("chat", "none");
+	useAppStore.getState().setPage("chat", "none");
 	setOfficePluginStatus("available");
 	vi.stubGlobal("fetch", vi.fn((url: string) => {
 		if (String(url).includes("/api/workspace/raw")) return Promise.resolve(rawDocxResponse());
@@ -170,7 +170,7 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		await waitFor(() => expect(screen.getByText("/ 5")).toBeTruthy());
 		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.wordSwitchToPdf" }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
-		expect(appStore.page).toBe("plugins");
+		expect(useAppStore.getState().page).toBe("plugins");
 		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
 		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 	});
@@ -197,7 +197,7 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		render(<DocxPreview file={legacyDocFile} />);
 		expect((await screen.findByRole("alert")).textContent).toContain("preview.wordEngineMissing");
 		fireEvent.click(screen.getByRole("button", { name: /preview.wordInstallEngine/ }));
-		expect(appStore.page).toBe("plugins");
+		expect(useAppStore.getState().page).toBe("plugins");
 		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
 		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: /preview.wordRetry/ }));

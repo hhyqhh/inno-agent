@@ -16,11 +16,11 @@ import { getSessionWorkspace } from "../api/workspaces.js";
 import { abortChat, getChatStatus } from "../api/chat.js";
 import { createWebLogger } from "../utils/logger.js";
 import { ApiError, withTimeout } from "../api/client.js";
-import { chatStore } from "./chat-store.js";
+import { useChatStore } from "./chat-store.js";
 import type { ChatMessage, PendingQuestion } from "../types/chat.js";
-import { workspaceStore } from "./workspace-store.js";
+import { useWorkspaceStore } from "./workspace-store.js";
 import { useWorkspacesStore } from "./workspaces-store.js";
-import { terminalStore } from "./terminal-store.js";
+import { useTerminalStore } from "./terminal-store.js";
 import { hasMermaidFence, preloadMermaidMarkdownRuntime } from "../utils/mermaid-runtime.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
@@ -138,7 +138,8 @@ export function createSessionsStore() {
 			const state = get();
 			if (state.pendingNewSession) return true;
 			if (state.currentSessionId) return false;
-			return chatStore.messages.length === 0 && !chatStore.isLoadingHistory && !chatStore.isSending;
+			const chat = useChatStore.getState();
+			return chat.messages.length === 0 && !chat.isLoadingHistory && !chat.isSending;
 		},
 
 		setSearchQuery(query: string) {
@@ -211,7 +212,7 @@ export function createSessionsStore() {
 		},
 
 		selectSession(id: string) {
-			chatStore.acknowledgeSessionCompletion(id);
+			useChatStore.getState().acknowledgeSessionCompletion(id);
 			set({ currentSessionId: id });
 		},
 
@@ -228,14 +229,15 @@ export function createSessionsStore() {
 				// Preserve an unanswered question card so it can be restored on
 				// return. This applies to streaming sessions (live card) and to
 				// restored-but-unanswered cards alike.
-				if (chatStore.pendingQuestion) {
-					pendingQuestionCache.set(prevSessionId, chatStore.pendingQuestion);
+				const currentPendingQuestion = useChatStore.getState().pendingQuestion;
+				if (currentPendingQuestion) {
+					pendingQuestionCache.set(prevSessionId, currentPendingQuestion);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
 			}
 
-			chatStore.acknowledgeSessionCompletion(id);
+			useChatStore.getState().acknowledgeSessionCompletion(id);
 			syncSessionUrl(id, options.historyMode ?? "push");
 			set({
 				currentSessionId: id,
@@ -244,9 +246,9 @@ export function createSessionsStore() {
 			});
 
 			// Detach from the current stream without stopping the backend task.
-			chatStore.detach();
+			useChatStore.getState().detach();
 			// Drop any terminal bound to the previous session.
-			void terminalStore.disconnect();
+			void useTerminalStore.getState().disconnect();
 
 			const cached = messageCache.get(id);
 			if (cached) {
@@ -256,17 +258,17 @@ export function createSessionsStore() {
 				// the cache — no need to refetch the whole session to get ordering.
 				await waitForMermaidRuntime(cached);
 				if (requestId !== openRequestId) return;
-				chatStore.loadHistory(cached, id);
+				useChatStore.getState().loadHistory(cached, id);
 			} else {
-				chatStore.loadHistory([], id);
-				chatStore.setLoadingHistory(true);
+				useChatStore.getState().loadHistory([], id);
+				useChatStore.getState().setLoadingHistory(true);
 			}
 
 			// Sync workspace binding for this session (fire and forget; UI updates via store).
 			void getSessionWorkspace(id)
 				.then((info) => {
 					if (requestId === openRequestId) {
-						void workspaceStore.setActiveWorkspace(info.workspaceId || null);
+						void useWorkspaceStore.getState().setActiveWorkspace(info.workspaceId || null);
 					}
 				})
 				.catch((err) => {
@@ -290,13 +292,13 @@ export function createSessionsStore() {
 				await mermaidRuntimeReady;
 				if (requestId !== openRequestId) return;
 				if (chatStatus.stream?.status === "completed") {
-					chatStore.acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
+					useChatStore.getState().acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
 				}
 
 				messageCache.set(id, session.messages);
 				const isLiveStream = Boolean(chatStatus.stream && ["queued", "running"].includes(chatStatus.stream.status));
 				if (!isLiveStream) {
-					chatStore.loadHistory(session.messages, id);
+					useChatStore.getState().loadHistory(session.messages, id);
 				}
 
 				// History is disk-backed and must render while the Agent initializes.
@@ -316,7 +318,7 @@ export function createSessionsStore() {
 				if (isLiveStream && chatStatus.stream) {
 					// The turn is live: combine history + resumed stream state in one
 					// atomic update instead of flashing settled history before resuming.
-					void chatStore.resumeStream(id, chatStatus.stream, session.messages);
+					void useChatStore.getState().resumeStream(id, chatStatus.stream, session.messages);
 				} else {
 					// No live turn (e.g. after a full restart or after the turn was
 					// auto-aborted on switch): only restore a question card when the
@@ -326,13 +328,13 @@ export function createSessionsStore() {
 					if (session.pendingQuestion) {
 						const cachedQuestion = pendingQuestionCache.get(id);
 						if (cachedQuestion && cachedQuestion.questionId === session.pendingQuestion.questionId) {
-							chatStore.restorePendingQuestion({
+							useChatStore.getState().restorePendingQuestion({
 								...cachedQuestion,
 								createdAt: session.pendingQuestion.createdAt,
 								restored: true,
 							});
 						} else {
-							chatStore.restorePendingQuestion({
+							useChatStore.getState().restorePendingQuestion({
 								questionId: session.pendingQuestion.questionId,
 								params: session.pendingQuestion.params as PendingQuestion["params"],
 								sessionId: session.pendingQuestion.sessionId,
@@ -348,14 +350,14 @@ export function createSessionsStore() {
 			} catch (error) {
 				if (requestId !== openRequestId) return;
 				messageCache.delete(id);
-				chatStore.detach();
-				chatStore.loadHistory([]);
-				chatStore.showError(error instanceof Error ? `无法打开会话：${error.message}` : "无法打开会话");
+				useChatStore.getState().detach();
+				useChatStore.getState().loadHistory([]);
+				useChatStore.getState().showError(error instanceof Error ? `无法打开会话：${error.message}` : "无法打开会话");
 				syncSessionUrl(null, "replace");
 				set({ currentSessionId: null, pendingNewSession: true });
 			} finally {
 				if (requestId === openRequestId) {
-					chatStore.setLoadingHistory(false);
+					useChatStore.getState().setLoadingHistory(false);
 					set({ openingSessionId: null });
 				}
 			}
@@ -366,9 +368,9 @@ export function createSessionsStore() {
 			openRequestId++;
 			activationController?.abort();
 			activationController = null;
-			chatStore.detach();
-			chatStore.loadHistory([]);
-			void terminalStore.disconnect();
+			useChatStore.getState().detach();
+			useChatStore.getState().loadHistory([]);
+			void useTerminalStore.getState().disconnect();
 			set({
 				currentSessionId: null,
 				openingSessionId: null,
@@ -382,7 +384,7 @@ export function createSessionsStore() {
 		 * The actual session is created when the user chooses a workspace.
 		 *
 		 * Also detaches from any in-flight chat stream so a stuck/streaming turn
-		 * can't keep `chatStore.isSending` true and block the chooser / input.
+		 * can't keep `useChatStore.getState().isSending` true and block the chooser / input.
 		 */
 		beginNewSession(workspaceId?: string | null): void {
 			// Invalidate any in-flight openSession so its late completion can't
@@ -391,20 +393,21 @@ export function createSessionsStore() {
 			openRequestId++;
 			activationController?.abort();
 			activationController = null;
-			chatStore.setLoadingHistory(false);
+			useChatStore.getState().setLoadingHistory(false);
 			const prevSessionId = get().currentSessionId;
 			if (prevSessionId) {
 				messageCache.delete(prevSessionId);
-				if (chatStore.pendingQuestion) {
-					pendingQuestionCache.set(prevSessionId, chatStore.pendingQuestion);
+				const prevPending = useChatStore.getState().pendingQuestion;
+				if (prevPending) {
+					pendingQuestionCache.set(prevSessionId, prevPending);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
 			}
 			syncSessionUrl(null, "replace");
-			chatStore.detach();
-			chatStore.clear();
-			void terminalStore.disconnect();
+			useChatStore.getState().detach();
+			useChatStore.getState().clear();
+			void useTerminalStore.getState().disconnect();
 			set({
 				currentSessionId: null,
 				pendingNewSession: true,
@@ -436,15 +439,16 @@ export function createSessionsStore() {
 			const prevSessionId = get().currentSessionId;
 			// Make sure no previous stream / terminal lingers.
 			if (prevSessionId) {
-				if (chatStore.isSending) messageCache.delete(prevSessionId);
-				if (chatStore.pendingQuestion) {
-					pendingQuestionCache.set(prevSessionId, chatStore.pendingQuestion);
+				const chatState = useChatStore.getState();
+				if (chatState.isSending) messageCache.delete(prevSessionId);
+				if (chatState.pendingQuestion) {
+					pendingQuestionCache.set(prevSessionId, chatState.pendingQuestion);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
 			}
-			chatStore.detach();
-			void terminalStore.disconnect();
+			useChatStore.getState().detach();
+			void useTerminalStore.getState().disconnect();
 			set({ pendingNewSession: false, preselectedWorkspaceId: undefined });
 			try {
 				// Server answers 409 session_busy within ~8s when another session's
@@ -461,7 +465,7 @@ export function createSessionsStore() {
 				}
 				lastCreateInput = null;
 				messageCache.delete(created.id);
-				chatStore.clear();
+				useChatStore.getState().clear();
 				set({ busyBlocker: null });
 				// Session creation is a background transition for the sidebar. Keep its
 				// current rows visible while syncing instead of replacing them with the
@@ -470,7 +474,7 @@ export function createSessionsStore() {
 				if (requestId !== openRequestId) return null;
 				syncSessionUrl(created.id, "replace");
 				if (created.workspaceId) {
-					void workspaceStore.setActiveWorkspace(created.workspaceId);
+					void useWorkspaceStore.getState().setActiveWorkspace(created.workspaceId);
 				}
 				set({ currentSessionId: created.id });
 				return created.id;
@@ -494,7 +498,7 @@ export function createSessionsStore() {
 					// removal. Re-throw preset failures so they can distinguish them
 					// from generic session errors.
 					if (input.presetId) throw err;
-					chatStore.showError(err instanceof Error ? err.message : "创建会话失败");
+					useChatStore.getState().showError(err instanceof Error ? err.message : "创建会话失败");
 				}
 				return null;
 			}
@@ -576,7 +580,7 @@ export function createSessionsStore() {
 			await deleteSession(id);
 			messageCache.delete(id);
 			pendingQuestionCache.delete(id);
-			chatStore.acknowledgeSessionCompletion?.(id);
+			useChatStore.getState().acknowledgeSessionCompletion?.(id);
 			const wasCurrent = get().currentSessionId === id;
 			set((state) => ({
 				sessions: state.sessions.filter((session) => session.id !== id),
@@ -592,7 +596,7 @@ export function createSessionsStore() {
 }
 
 export const useSessionsStore = createSessionsStore();
-chatStore.bindSessionsBridge?.({
+useChatStore.getState().bindSessionsBridge?.({
 	get currentSessionId() {
 		return useSessionsStore.getState().currentSessionId;
 	},

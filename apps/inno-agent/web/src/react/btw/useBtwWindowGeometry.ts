@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { btwStore } from "../../stores/btw-store.js";
+import { useBtwStore } from "../../stores/btw-store.js";
 import {
 	constrainBtwGeometry,
 	defaultBtwGeometry,
@@ -52,7 +52,7 @@ export function useBtwWindowGeometry({
 	};
 
 	const getInteractionGeometry = (): BtwWindowGeometry | null => {
-		const source = visualGeometryRef.current ?? btwStore.windowGeometry;
+		const source = visualGeometryRef.current ?? useBtwStore.getState().windowGeometry;
 		const viewport = getViewport();
 		return viewport ? constrainBtwGeometry(source, viewport) : null;
 	};
@@ -94,7 +94,7 @@ export function useBtwWindowGeometry({
 		cancelGeometryFrame();
 		visualGeometryRef.current = { ...next };
 		applyVisualGeometry(next);
-		btwStore.setWindowGeometry(next);
+		useBtwStore.getState().setWindowGeometry(next);
 		visualGeometryRef.current = null;
 	};
 
@@ -107,15 +107,16 @@ export function useBtwWindowGeometry({
 			rafId = 0;
 			const viewport = getViewport();
 			if (!viewport) return;
-			const current = btwStore.windowGeometry;
-			const next = btwStore.windowInitialized
+			const btw = useBtwStore.getState();
+			const current = btw.windowGeometry;
+			const next = btw.windowInitialized
 				? constrainBtwGeometry(current, viewport)
 				: defaultBtwGeometry(viewport);
 			if (
 				current.x !== next.x || current.y !== next.y ||
 				current.width !== next.width || current.height !== next.height
 			) {
-				btwStore.setWindowGeometry(next);
+				btw.setWindowGeometry(next);
 			}
 		};
 		updateGeometry();
@@ -139,7 +140,7 @@ export function useBtwWindowGeometry({
 		dragRef.current = null;
 		if (!drag.active || !sessionId) return;
 		commitVisualGeometry(drag.latestGeometry);
-		btwStore.flushPersistence(sessionId);
+		useBtwStore.getState().flushPersistence(sessionId);
 	};
 
 	const finishResize = () => {
@@ -149,7 +150,7 @@ export function useBtwWindowGeometry({
 		resizeRef.current = null;
 		if (!sessionId) return;
 		commitVisualGeometry(next);
-		btwStore.flushPersistence(sessionId);
+		useBtwStore.getState().flushPersistence(sessionId);
 	};
 
 	// Always terminate drag/resize if pointer is released outside the chat pane

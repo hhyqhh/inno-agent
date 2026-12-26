@@ -5,7 +5,7 @@ import { DocxScrollViewer } from "@silurus/ooxml/docx";
 import { math } from "@silurus/ooxml/math";
 import { useShallow } from "zustand/react/shallow";
 import { apiRawFetch } from "../../api/client.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import {
@@ -26,7 +26,7 @@ import PdfPreview from "./PdfPreview.js";
 
 function jumpToOfficeEngineInstall(): void {
 	usePluginsStore.getState().requestOfficeEngineInstall();
-	appStore.setPage("plugins");
+	useAppStore.getState().setPage("plugins");
 }
 
 function isLegacyDocFile(file: WorkspaceFileDetail): boolean {

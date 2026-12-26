@@ -16,16 +16,16 @@ import {
 	Trash2,
 	X,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { RunsPanel } from "./RunsPanel.js";
-import { terminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
+import { useTerminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
 
 const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
@@ -170,7 +170,7 @@ function TouchKeyBar({ tabId }: { tabId: string }) {
 					<button
 						type="button"
 						className="inno-terminal-key"
-						onClick={() => terminalStore.input(key.data, tabId)}
+						onClick={() => useTerminalStore.getState().input(key.data, tabId)}
 					>
 						{key.label}
 					</button>
@@ -200,17 +200,18 @@ export function TerminalDrawer() {
 		disconnected: t("terminal.status.disconnected"),
 		error: t("terminal.status.error"),
 	};
-	const term = useStoreSnapshot(terminalStore, () => ({
-		isOpen: terminalStore.drawerOpen,
-		tabs: terminalStore.drawerTabs,
-		totalTabCount: terminalStore.tabs.length,
-		activeTab: terminalStore.activeDrawerTab,
-	}));
+	const term = useTerminalStore(
+		useShallow((s) => ({
+			isOpen: s.drawerOpen,
+			tabs: s.drawerTabs,
+			totalTabCount: s.tabs.length,
+			activeTab: s.activeDrawerTab,
+		})),
+	);
 	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 	const sess = { currentSessionId };
-	const ws = useStoreSnapshot(workspaceStore, () => ({
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-	}));
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const ws = { activeWorkspaceId };
 
 	const [showHistory, setShowHistory] = useState(false);
 	const [drawerHeight, setDrawerHeight] = useState<number>(readSavedDrawerHeight);
@@ -295,12 +296,12 @@ export function TerminalDrawer() {
 	}, [clampHeight, drawerHeight, isExpanded]);
 
 	const closeDrawer = useCallback(() => {
-		terminalStore.setOpen(false);
+		useTerminalStore.getState().setOpen(false);
 	}, []);
 
 	const createDrawerTab = useCallback(() => {
 		setShowHistory(false);
-		terminalStore.createTab("drawer");
+		useTerminalStore.getState().createTab("drawer");
 	}, []);
 
 	const dockActiveTab = useCallback(() => {
@@ -308,21 +309,21 @@ export function TerminalDrawer() {
 		const tabId = activeTab.id;
 		setShowHistory(false);
 		void (async () => {
-			if (appStore.workspaceMode === "collapsed") {
-				const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			if (useAppStore.getState().workspaceMode === "collapsed") {
+				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
-				if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-				terminalStore.dockTab(tabId);
-				workspaceStore.setActiveSurface("terminal");
-				appStore.setWorkspaceMode("half");
-				if (appStore.workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
-					appStore.setWorkspaceMode("full");
+				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+				useTerminalStore.getState().dockTab(tabId);
+				useWorkspaceStore.getState().setActiveSurface("terminal");
+				useAppStore.getState().setWorkspaceMode("half");
+				if (useAppStore.getState().workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
+					useAppStore.getState().setWorkspaceMode("full");
 				}
 				return;
 			}
-			terminalStore.dockTab(tabId);
-			workspaceStore.setActiveSurface("terminal");
+			useTerminalStore.getState().dockTab(tabId);
+			useWorkspaceStore.getState().setActiveSurface("terminal");
 		})();
 	}, [activeTab]);
 
@@ -330,12 +331,12 @@ export function TerminalDrawer() {
 
 	const restartActive = useCallback(async () => {
 		if (!activeTab) return;
-		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+		await useTerminalStore.getState().restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
 	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
-		terminalStore.clearTab(activeTab.id);
+		useTerminalStore.getState().clearTab(activeTab.id);
 	}, [activeTab]);
 
 	return (
@@ -380,11 +381,11 @@ export function TerminalDrawer() {
 										tabIndex={isActive ? 0 : -1}
 										aria-selected={isActive}
 										className={`inno-terminal-tab ${isActive ? "is-active" : ""}`}
-										onClick={() => terminalStore.selectTab(tab.id)}
+										onClick={() => useTerminalStore.getState().selectTab(tab.id)}
 										onKeyDown={(e) => {
 											if (e.key === "Enter" || e.key === " ") {
 												e.preventDefault();
-												terminalStore.selectTab(tab.id);
+												useTerminalStore.getState().selectTab(tab.id);
 											}
 										}}
 									>
@@ -401,7 +402,7 @@ export function TerminalDrawer() {
 											aria-label={t("terminal.closeTab", { name: label })}
 											onClick={(e) => {
 												e.stopPropagation();
-												void terminalStore.closeTab(tab.id);
+												void useTerminalStore.getState().closeTab(tab.id);
 											}}
 										>
 											<X size={11} />
@@ -520,29 +521,30 @@ export function TerminalDockedPanel() {
 		disconnected: t("terminal.status.disconnected"),
 		error: t("terminal.status.error"),
 	};
-	const terminalState = useStoreSnapshot(terminalStore, () => ({
-		activeTab: terminalStore.activeDockedTab,
-		totalTabCount: terminalStore.tabs.length,
-	}));
+	const terminalState = useTerminalStore(
+		useShallow((s) => ({
+			activeTab: s.activeDockedTab,
+			totalTabCount: s.tabs.length,
+		})),
+	);
 	const activeTab = terminalState.activeTab;
 	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 	const sess = { currentSessionId };
-	const ws = useStoreSnapshot(workspaceStore, () => ({
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-	}));
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const ws = { activeWorkspaceId };
 
 	const [showHistory, setShowHistory] = useState(false);
 
 	const createDockedTab = useCallback(() => {
 		setShowHistory(false);
-		terminalStore.createTab("docked");
-		workspaceStore.setActiveSurface("terminal");
+		useTerminalStore.getState().createTab("docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	}, []);
 
 	const undockActiveTab = useCallback(() => {
 		if (!activeTab) return;
 		setShowHistory(false);
-		terminalStore.undockTab(activeTab.id);
+		useTerminalStore.getState().undockTab(activeTab.id);
 		fallbackWorkspaceAfterTerminalLeaves(sess.currentSessionId);
 	}, [activeTab, sess.currentSessionId]);
 
@@ -550,12 +552,12 @@ export function TerminalDockedPanel() {
 
 	const restartActive = useCallback(async () => {
 		if (!activeTab) return;
-		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+		await useTerminalStore.getState().restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
 	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
-		terminalStore.clearTab(activeTab.id);
+		useTerminalStore.getState().clearTab(activeTab.id);
 	}, [activeTab]);
 
 	return (

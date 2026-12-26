@@ -1,7 +1,7 @@
-import { appStore } from "./app-store.js";
-import { btwStore, resolveBtwSessionId } from "./btw-store.js";
+import { useAppStore } from "./app-store.js";
+import { resolveBtwSessionId, useBtwStore } from "./btw-store.js";
 import { useSessionsStore } from "./sessions-store.js";
-import { terminalStore } from "./terminal-store.js";
+import { useTerminalStore } from "./terminal-store.js";
 import {
 	btwTabIdFromKey,
 	btwTabKey,
@@ -10,14 +10,16 @@ import {
 	previewTabKey,
 	terminalTabIdFromKey,
 	terminalTabKey,
-	workspaceStore,
+	useWorkspaceStore,
 } from "./workspace-store.js";
 
 function getWorkspaceSurfaceAvailability(sessionId: string | null = useSessionsStore.getState().currentSessionId) {
-	const hasFiles = workspaceStore.previewTabs.length > 0 || Boolean(workspaceStore.streamingPreview);
+	const workspace = useWorkspaceStore.getState();
+	const btw = useBtwStore.getState();
+	const hasFiles = workspace.previewTabs.length > 0 || Boolean(workspace.streamingPreview);
 	const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
-	const hasBtw = btwStore.docked && btwStore.dockedTabsFor(btwSessionId).length > 0;
-	const hasTerminal = terminalStore.dockedTabs.length > 0;
+	const hasBtw = btw.docked && btw.dockedTabsFor(btwSessionId).length > 0;
+	const hasTerminal = useTerminalStore.getState().dockedTabs.length > 0;
 	return { hasFiles, hasBtw, hasTerminal, btwSessionId };
 }
 
@@ -27,13 +29,15 @@ function getWorkspaceSurfaceAvailability(sessionId: string | null = useSessionsS
  * are appended to the right regardless of type.
  */
 export function getOrderedWorkspaceTabKeys(sessionId: string | null = useSessionsStore.getState().currentSessionId): string[] {
+	const workspace = useWorkspaceStore.getState();
+	const btw = useBtwStore.getState();
 	const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 	const liveKeys: string[] = [
-		...workspaceStore.previewTabs.map((tab) => previewTabKey(tab)),
-		...(btwStore.docked ? btwStore.dockedTabsFor(btwSessionId).map((tab) => btwTabKey(tab.id)) : []),
-		...terminalStore.dockedTabs.map((tab) => terminalTabKey(tab.id)),
+		...workspace.previewTabs.map((tab) => previewTabKey(tab)),
+		...(btw.docked ? btw.dockedTabsFor(btwSessionId).map((tab) => btwTabKey(tab.id)) : []),
+		...useTerminalStore.getState().dockedTabs.map((tab) => terminalTabKey(tab.id)),
 	];
-	return workspaceStore.syncTabOrder(liveKeys);
+	return workspace.syncTabOrder(liveKeys);
 }
 
 // Keep tabOrder synchronized immediately when any participating store mutates
@@ -42,9 +46,9 @@ export function getOrderedWorkspaceTabKeys(sessionId: string | null = useSession
 const syncOrderFromCurrentSession = () => {
 	getOrderedWorkspaceTabKeys(useSessionsStore.getState().currentSessionId);
 };
-workspaceStore.on("change", syncOrderFromCurrentSession);
-btwStore.on("change", syncOrderFromCurrentSession);
-terminalStore.on("change", syncOrderFromCurrentSession);
+useWorkspaceStore.subscribe(syncOrderFromCurrentSession);
+useBtwStore.subscribe(syncOrderFromCurrentSession);
+useTerminalStore.subscribe(syncOrderFromCurrentSession);
 useSessionsStore.subscribe(syncOrderFromCurrentSession);
 
 /** Pick the visual neighbor (right first, else left) for a closing tab key. */
@@ -57,22 +61,24 @@ export function pickNeighborWorkspaceTabKey(orderedKeys: readonly string[], clos
 /** Activate a closable workspace tab by its unified key if it is currently open. */
 export function activateWorkspaceTabKey(key: string, sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
 	if (isBtwTabKey(key)) {
+		const btw = useBtwStore.getState();
 		const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 		const tabId = btwTabIdFromKey(key);
-		if (!btwStore.docked || !btwStore.dockedTabsFor(btwSessionId).some((tab) => tab.id === tabId)) return false;
-		btwStore.selectTab(btwSessionId, tabId);
-		workspaceStore.setActiveSurface("btw");
+		if (!btw.docked || !btw.dockedTabsFor(btwSessionId).some((tab) => tab.id === tabId)) return false;
+		btw.selectTab(btwSessionId, tabId);
+		useWorkspaceStore.getState().setActiveSurface("btw");
 		return true;
 	}
 	if (isTerminalTabKey(key)) {
 		const tabId = terminalTabIdFromKey(key);
-		if (!terminalStore.dockedTabs.some((tab) => tab.id === tabId)) return false;
-		terminalStore.selectTab(tabId);
-		workspaceStore.setActiveSurface("terminal");
+		if (!useTerminalStore.getState().dockedTabs.some((tab) => tab.id === tabId)) return false;
+		useTerminalStore.getState().selectTab(tabId);
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 		return true;
 	}
-	if (!workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === key)) return false;
-	workspaceStore.activatePreview(key);
+	const workspace = useWorkspaceStore.getState();
+	if (!workspace.previewTabs.some((tab) => previewTabKey(tab) === key)) return false;
+	workspace.activatePreview(key);
 	return true;
 }
 
@@ -88,18 +94,19 @@ export function hasWorkspaceContent(sessionId: string | null = useSessionsStore.
  * otherwise restores an existing surface without injecting a start page.
  */
 export function ensureWorkspaceOpenSurface(sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
+	const workspace = useWorkspaceStore.getState();
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
 	if (!hasFiles && !hasBtw && !hasTerminal) {
-		workspaceStore.setActiveSurface("preview");
-		workspaceStore.openStartPage();
+		workspace.setActiveSurface("preview");
+		workspace.openStartPage();
 		return true;
 	}
-	if (workspaceStore.activeSurface === "btw" && hasBtw) return false;
-	if (workspaceStore.activeSurface === "terminal" && hasTerminal) return false;
-	if (workspaceStore.activeSurface === "preview" && hasFiles) return false;
-	if (hasFiles) workspaceStore.setActiveSurface("preview");
-	else if (hasBtw) workspaceStore.setActiveSurface("btw");
-	else if (hasTerminal) workspaceStore.setActiveSurface("terminal");
+	if (workspace.activeSurface === "btw" && hasBtw) return false;
+	if (workspace.activeSurface === "terminal" && hasTerminal) return false;
+	if (workspace.activeSurface === "preview" && hasFiles) return false;
+	if (hasFiles) workspace.setActiveSurface("preview");
+	else if (hasBtw) workspace.setActiveSurface("btw");
+	else if (hasTerminal) workspace.setActiveSurface("terminal");
 	return false;
 }
 
@@ -117,20 +124,21 @@ export function reconcileWorkspaceAfterTabRemoved(
 	if (preferredNextKey && activateWorkspaceTabKey(preferredNextKey, sessionId)) {
 		return;
 	}
+	const workspace = useWorkspaceStore.getState();
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
-	const current = workspaceStore.activeSurface;
+	const current = workspace.activeSurface;
 	if (current === "conversation" && (hasFiles || hasBtw || hasTerminal)) return;
 	if (current === "btw" && hasBtw) return;
 	if (current === "terminal" && hasTerminal) return;
 	if (current === "preview" && hasFiles) return;
 	if (hasFiles) {
-		workspaceStore.setActiveSurface("preview");
+		workspace.setActiveSurface("preview");
 	} else if (hasBtw) {
-		workspaceStore.setActiveSurface("btw");
+		workspace.setActiveSurface("btw");
 	} else if (hasTerminal) {
-		workspaceStore.setActiveSurface("terminal");
+		workspace.setActiveSurface("terminal");
 	} else {
-		workspaceStore.setActiveSurface("preview");
-		appStore.setWorkspaceMode("collapsed");
+		workspace.setActiveSurface("preview");
+		useAppStore.getState().setWorkspaceMode("collapsed");
 	}
 }

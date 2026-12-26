@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appStore } from "./app-store.js";
-import { btwStore } from "./btw-store.js";
+import { useAppStore } from "./app-store.js";
+import { useBtwStore } from "./btw-store.js";
 import { useSessionsStore } from "./sessions-store.js";
-import { terminalStore } from "./terminal-store.js";
-import { isStartTab, workspaceStore } from "./workspace-store.js";
+import { useTerminalStore } from "./terminal-store.js";
+import { btwTabKey, isStartTab, previewTabKey, terminalTabKey, useWorkspaceStore } from "./workspace-store.js";
 import {
 	ensureWorkspaceOpenSurface,
 	getOrderedWorkspaceTabKeys,
@@ -11,100 +11,105 @@ import {
 	pickNeighborWorkspaceTabKey,
 	reconcileWorkspaceAfterTabRemoved,
 } from "./workspace-surface.js";
-import { btwTabKey, previewTabKey, terminalTabKey } from "./workspace-store.js";
 
 describe("workspace-surface", () => {
 	const clearBtw = (sessionId: string) => {
-		for (const tab of [...btwStore.tabsFor(sessionId)]) {
-			btwStore.closeTab(sessionId, tab.id);
+		for (const tab of [...useBtwStore.getState().tabsFor(sessionId)]) {
+			useBtwStore.getState().closeTab(sessionId, tab.id);
 		}
-		btwStore.setDocked(false, sessionId);
+		useBtwStore.getState().setDocked(false, sessionId);
 	};
 
 	beforeEach(async () => {
-		appStore.workspaceMode = "half";
+		useAppStore.setState({ workspaceMode: "half" });
 		useSessionsStore.setState({ currentSessionId: "s1", pendingNewSession: false });
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.streamingPreview = null;
-		workspaceStore.activeSurface = "preview";
+		useWorkspaceStore.setState({
+			previewTabs: [],
+			activePreviewPath: null,
+			streamingPreview: null,
+			activeSurface: "preview",
+		});
 		clearBtw("s1");
-		await terminalStore.disconnect();
+		await useTerminalStore.getState().disconnect();
 	});
 
 	afterEach(async () => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.streamingPreview = null;
-		workspaceStore.activeSurface = "preview";
+		useWorkspaceStore.setState({
+			previewTabs: [],
+			activePreviewPath: null,
+			streamingPreview: null,
+			activeSurface: "preview",
+		});
 		clearBtw("s1");
-		await terminalStore.disconnect();
+		await useTerminalStore.getState().disconnect();
 		vi.restoreAllMocks();
 	});
 
 	it("opens a start page only when explicitly opening an empty workspace", () => {
 		expect(hasWorkspaceContent("s1")).toBe(false);
 		expect(ensureWorkspaceOpenSurface("s1")).toBe(true);
-		expect(workspaceStore.previewTabs).toHaveLength(1);
-		expect(isStartTab(workspaceStore.previewTabs[0])).toBe(true);
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(1);
+		expect(isStartTab(useWorkspaceStore.getState().previewTabs[0])).toBe(true);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 	});
 
 	it("restores existing file tabs without injecting a start page", () => {
-		workspaceStore.previewTabs = [{
-			path: "a.ts", name: "a.ts", isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
-			file: null,
-		}];
-		workspaceStore.activePreviewPath = "a.ts";
+		useWorkspaceStore.setState({
+			previewTabs: [{
+				path: "a.ts", name: "a.ts", isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
+				file: null,
+			}],
+			activePreviewPath: "a.ts",
+		});
 		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
-		expect(workspaceStore.previewTabs.map((t) => t.path)).toEqual(["a.ts"]);
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(useWorkspaceStore.getState().previewTabs.map((t) => t.path)).toEqual(["a.ts"]);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 	});
 
 	it("restores existing docked terminal or btw surfaces without injecting a start page", async () => {
-		terminalStore.createTab("docked");
+		useTerminalStore.getState().createTab("docked");
 		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
-		expect(workspaceStore.previewTabs).toEqual([]);
-		expect(workspaceStore.activeSurface).toBe("terminal");
+		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("terminal");
 
-		await terminalStore.disconnect();
-		btwStore.createTab("s1");
-		btwStore.setDocked(true, "s1");
+		await useTerminalStore.getState().disconnect();
+		useBtwStore.getState().createTab("s1");
+		useBtwStore.getState().setDocked(true, "s1");
 		expect(ensureWorkspaceOpenSurface("s1")).toBe(false);
-		expect(workspaceStore.previewTabs).toEqual([]);
-		expect(workspaceStore.activeSurface).toBe("btw");
+		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("btw");
 	});
 
 	it("collapses the workspace when the last tab is removed", () => {
 		reconcileWorkspaceAfterTabRemoved("s1");
-		expect(appStore.workspaceMode).toBe("collapsed");
-		expect(workspaceStore.previewTabs).toEqual([]);
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 	});
 
 	it("falls back to remaining docked btw or terminal tabs instead of collapsing", () => {
-		btwStore.createTab("s1");
-		btwStore.setDocked(true, "s1");
-		workspaceStore.activeSurface = "preview";
+		useBtwStore.getState().createTab("s1");
+		useBtwStore.getState().setDocked(true, "s1");
+		useWorkspaceStore.setState({ activeSurface: "preview" });
 		reconcileWorkspaceAfterTabRemoved("s1");
-		expect(appStore.workspaceMode).toBe("half");
-		expect(workspaceStore.activeSurface).toBe("btw");
+		expect(useAppStore.getState().workspaceMode).toBe("half");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("btw");
 
 		clearBtw("s1");
-		terminalStore.createTab("docked");
+		useTerminalStore.getState().createTab("docked");
 		reconcileWorkspaceAfterTabRemoved("s1");
-		expect(appStore.workspaceMode).toBe("half");
-		expect(workspaceStore.activeSurface).toBe("terminal");
+		expect(useAppStore.getState().workspaceMode).toBe("half");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("terminal");
 	});
 
 	it("appends newly opened start, terminal, btw, and file tabs in creation order", () => {
-		workspaceStore.newStartPage();
-		const firstStart = previewTabKey(workspaceStore.previewTabs[0]);
-		const termId = terminalStore.createTab("docked")!;
-		workspaceStore.newStartPage();
-		const secondStart = previewTabKey(workspaceStore.previewTabs[1]);
-		const btwId = btwStore.createTab("s1")!;
-		btwStore.setDocked(true, "s1");
+		useWorkspaceStore.getState().newStartPage();
+		const firstStart = previewTabKey(useWorkspaceStore.getState().previewTabs[0]);
+		const termId = useTerminalStore.getState().createTab("docked")!;
+		useWorkspaceStore.getState().newStartPage();
+		const secondStart = previewTabKey(useWorkspaceStore.getState().previewTabs[1]);
+		const btwId = useBtwStore.getState().createTab("s1")!;
+		useBtwStore.getState().setDocked(true, "s1");
 
 		const order = getOrderedWorkspaceTabKeys("s1");
 		expect(order).toEqual([
@@ -118,39 +123,39 @@ describe("workspace-surface", () => {
 	});
 
 	it("prefers the visual neighbor across surfaces when reconciling after tab close", () => {
-		workspaceStore.newStartPage();
-		const firstStart = previewTabKey(workspaceStore.previewTabs[0]);
-		const termId = terminalStore.createTab("docked")!;
-		workspaceStore.newStartPage();
-		const secondStart = previewTabKey(workspaceStore.previewTabs[1]);
+		useWorkspaceStore.getState().newStartPage();
+		const firstStart = previewTabKey(useWorkspaceStore.getState().previewTabs[0]);
+		const termId = useTerminalStore.getState().createTab("docked")!;
+		useWorkspaceStore.getState().newStartPage();
+		const secondStart = previewTabKey(useWorkspaceStore.getState().previewTabs[1]);
 
 		const orderBefore = getOrderedWorkspaceTabKeys("s1");
 		const neighbor = pickNeighborWorkspaceTabKey(orderBefore, firstStart);
 		expect(neighbor).toBe(terminalTabKey(termId));
 
-		workspaceStore.closePreview(firstStart);
+		useWorkspaceStore.getState().closePreview(firstStart);
 		reconcileWorkspaceAfterTabRemoved("s1", neighbor);
-		expect(workspaceStore.activeSurface).toBe("terminal");
-		expect(terminalStore.activeDockedTab?.id).toBe(termId);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("terminal");
+		expect(useTerminalStore.getState().activeDockedTab?.id).toBe(termId);
 		expect(getOrderedWorkspaceTabKeys("s1")).toEqual([terminalTabKey(termId), secondStart]);
 	});
 
 	it("keeps the fullscreen conversation surface active when closing a background tab while other tabs remain", () => {
-		appStore.workspaceMode = "full";
-		workspaceStore.newStartPage();
-		const first = previewTabKey(workspaceStore.previewTabs[0]);
-		workspaceStore.newStartPage();
-		const second = previewTabKey(workspaceStore.previewTabs[1]);
-		workspaceStore.setActiveSurface("conversation");
+		useAppStore.setState({ workspaceMode: "full" });
+		useWorkspaceStore.getState().newStartPage();
+		const first = previewTabKey(useWorkspaceStore.getState().previewTabs[0]);
+		useWorkspaceStore.getState().newStartPage();
+		const second = previewTabKey(useWorkspaceStore.getState().previewTabs[1]);
+		useWorkspaceStore.getState().setActiveSurface("conversation");
 
-		workspaceStore.closePreview(first);
+		useWorkspaceStore.getState().closePreview(first);
 		reconcileWorkspaceAfterTabRemoved("s1");
-		expect(workspaceStore.activeSurface).toBe("conversation");
-		expect(workspaceStore.previewTabs.map(previewTabKey)).toEqual([second]);
-		expect(appStore.workspaceMode).toBe("full");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("conversation");
+		expect(useWorkspaceStore.getState().previewTabs.map(previewTabKey)).toEqual([second]);
+		expect(useAppStore.getState().workspaceMode).toBe("full");
 
-		workspaceStore.closePreview(second);
+		useWorkspaceStore.getState().closePreview(second);
 		reconcileWorkspaceAfterTabRemoved("s1");
-		expect(appStore.workspaceMode).toBe("collapsed");
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
 	});
 });

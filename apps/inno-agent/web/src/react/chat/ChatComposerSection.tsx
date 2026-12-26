@@ -17,14 +17,14 @@ import { fetchSlashCommands, type SlashCommandItem } from "../../api/commands.js
 import type { CreateSessionInput, SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../../stores/app-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { ChatMessage } from "../../types/chat.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../utils/upload-limits.js";
-import { isLiveLayoutResizing, useStoreSnapshot } from "../hooks.js";
+import { isLiveLayoutResizing } from "../hooks.js";
 import { pushNotice } from "../ui/index.js";
 import { ChatComposer } from "./ChatComposer.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
@@ -67,6 +67,9 @@ import { useComposerSubmission } from "./composer/useComposerSubmission.js";
 export { composerScopeKey, createComposerRuntime, getComposerRuntime, type ComposerRuntime };
 
 const SMART_HOVER_OPEN_MS = 250;
+// Stable fallback so useSettingsStore(useShallow(...)) does not allocate a fresh
+// array reference while settings === null on cold boot (avoids React #185 loop).
+const EMPTY_MODELS: InnoModelInfo[] = [];
 
 export interface ChatComposerSectionHandle {
 	focusInput: () => void;
@@ -222,7 +225,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const modelState = useSettingsStore(
 			useShallow((s) => {
 				const settings = s.settings;
-				const models = settings?.availableModels ?? settings?.configuredModels ?? [];
+				const models = settings?.availableModels ?? settings?.configuredModels ?? EMPTY_MODELS;
 				const current = models.find((model) => model.provider === settings?.defaultProvider && model.id === settings?.defaultModel);
 				return {
 					models,
@@ -252,9 +255,9 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			(s) => s.settings?.ui?.interactionBehavior ?? "queue",
 		);
 
-		const workspaceTree = useStoreSnapshot(workspaceStore, () => workspaceStore.tree);
-		const workspaceTreeLoading = useStoreSnapshot(workspaceStore, () => workspaceStore.isLoadingTree);
-		const workspaceTreeError = useStoreSnapshot(workspaceStore, () => workspaceStore.error);
+		const workspaceTree = useWorkspaceStore((s) => s.tree);
+		const workspaceTreeLoading = useWorkspaceStore((s) => s.isLoadingTree);
+		const workspaceTreeError = useWorkspaceStore((s) => s.error);
 		const workspaceFiles = useMemo(() => workspaceTree ? flattenWorkspaceFiles(workspaceTree) : [], [workspaceTree]);
 
 		const closeModelPicker = useCallback(() => setModelPickerOpen(false), []);
@@ -268,7 +271,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [modelState.defaultModel, modelState.defaultProvider]);
 		const openModelSettings = useCallback(() => {
 			setModelPickerOpen(false);
-			appStore.openSettings("models");
+			useAppStore.getState().openSettings("models");
 		}, []);
 
 		const hasSendableContent = Boolean(
@@ -476,7 +479,8 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 
 		const openSmartPanel = useCallback((kind: SmartPanelState["kind"], slot: { id: number }, chip: HTMLElement) => {
 			if (smartPanelRef.current?.kind === "menu" || document.querySelector(".inno-smart-menu")) return;
-			if (kind === "fill" && workspaceStore.tree === null && !workspaceStore.isLoadingTree) void workspaceStore.loadTree();
+			const workspace = useWorkspaceStore.getState();
+			if (kind === "fill" && workspace.tree === null && !workspace.isLoadingTree) void workspace.loadTree();
 			updateSmartPanel({ kind, slotId: slot.id, anchor: rectOfChip(chip) });
 		}, [updateSmartPanel]);
 
@@ -656,11 +660,11 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			showSmartToast,
 		});
 
-		const pendingComposerDraft = useStoreSnapshot(chatStore, () => chatStore.pendingComposerDraft);
+		const pendingComposerDraft = useChatStore((s) => s.pendingComposerDraft);
 
 		useEffect(() => {
 			if (pendingComposerDraft === null) return;
-			const draft = chatStore.consumePendingComposerDraft();
+			const draft = useChatStore.getState().consumePendingComposerDraft();
 			if (draft === null) return;
 			setComposerText(draft);
 			setDraftHasContent(Boolean(draft.trim()));
@@ -740,13 +744,14 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			: handleSend;
 
 		const handleStop = useCallback(() => {
-			if (chatStore.jobStreaming) {
-				chatStore.cancelJobStream();
+			const chat = useChatStore.getState();
+			if (chat.jobStreaming) {
+				chat.cancelJobStream();
 				return;
 			}
-			chatStore.cancel();
+			chat.cancel();
 		}, []);
-		const handleReconnect = useCallback(() => void chatStore.reconnect(), []);
+		const handleReconnect = useCallback(() => void useChatStore.getState().reconnect(), []);
 
 		const addImageFiles = useCallback((files: File[]) => {
 			filterUploadFiles(files).forEach((file) => {

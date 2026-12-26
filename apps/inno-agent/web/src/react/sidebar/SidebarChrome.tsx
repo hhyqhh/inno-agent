@@ -15,7 +15,7 @@ import {
 import { checkAppVersion } from "../../api/settings.js";
 import { setLocale } from "../../i18n/index.js";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import type { UiScale } from "../../types/settings.js";
@@ -257,7 +257,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					}),
 					duration: 4500,
 				});
-				appStore.openSettings("about");
+				useAppStore.getState().openSettings("about");
 				return;
 			}
 			if (next.status === "downloaded") {
@@ -269,7 +269,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					}),
 					duration: 4500,
 				});
-				appStore.openSettings("about");
+				useAppStore.getState().openSettings("about");
 				return;
 			}
 			if (next.status === "skipped") {
@@ -407,7 +407,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					icon={<SettingsIcon size={15} />}
 					label={t("nav.settings")}
 					className="inno-sidebar-user-menu-option"
-					onSelect={() => appStore.openSettings("general")}
+					onSelect={() => useAppStore.getState().openSettings("general")}
 				/>
 				<DropdownMenuSeparator />
 				<DropdownMenuActionItem
@@ -421,7 +421,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					icon={<Info size={15} />}
 					label={t("nav.about")}
 					className="inno-sidebar-user-menu-option"
-					onSelect={() => appStore.openSettings("about")}
+					onSelect={() => useAppStore.getState().openSettings("about")}
 				/>
 			</DropdownMenuContent>
 		</DropdownMenu>

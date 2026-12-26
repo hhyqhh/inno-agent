@@ -4,7 +4,7 @@ import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import type { ChatQueueItem } from "../../api/chat.js";
 import { Button, Collapsible, IconButton } from "../ui/index.js";
 
@@ -37,7 +37,7 @@ export function QuestionHint({
 						variant="ghost"
 						size="xs"
 						shape="pill"
-						onClick={() => void chatStore.dismissQuestion(pendingQuestionId)}
+						onClick={() => void useChatStore.getState().dismissQuestion(pendingQuestionId)}
 					>
 						{t("common.questionPendingStop")}
 					</Button>
@@ -163,7 +163,7 @@ export function QueuePanel({
 											variant="primary"
 											size="xs"
 											shape="pill"
-											onClick={() => void chatStore.takeoverQueueBlocker()}
+											onClick={() => void useChatStore.getState().takeoverQueueBlocker()}
 										>
 											{t("common.queueBusySendNow")}
 										</Button>
@@ -181,7 +181,7 @@ export function QueuePanel({
 												variant={queueBlocker.questionPending ? "primary" : "secondary"}
 												size="xs"
 												shape="pill"
-												onClick={() => void chatStore.takeoverQueueBlocker()}
+												onClick={() => void useChatStore.getState().takeoverQueueBlocker()}
 											>
 												{t(queueBlocker.questionPending ? "common.queueBusyTakeover" : "common.queueBusyStopAndRun")}
 											</Button>
@@ -191,7 +191,7 @@ export function QueuePanel({
 										variant="ghost"
 										size="xs"
 										shape="pill"
-										onClick={() => chatStore.dismissQueueBlocker()}
+										onClick={() => useChatStore.getState().dismissQueueBlocker()}
 									>
 										{t(queueBlocker.questionPending ? "common.queueBusyCancel" : "common.sessionBusyDismiss")}
 									</Button>
@@ -247,7 +247,7 @@ export function QueuePanel({
 														size="compact"
 														variant="ghost"
 														aria-label={t("common.queueItemCancel")}
-														onClick={() => void chatStore.cancelQueuedTurn(item.sessionId, item.turnId)}
+														onClick={() => void useChatStore.getState().cancelQueuedTurn(item.sessionId, item.turnId)}
 													>
 														<X size={12} aria-hidden="true" />
 													</IconButton>

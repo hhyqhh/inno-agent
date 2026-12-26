@@ -5,7 +5,7 @@ import { PermissionDialog } from "./PermissionDialog.js";
 import type { PendingPermission } from "../types/chat.js";
 
 const store = vi.hoisted(() => ({ submitPermissionResponse: vi.fn() }));
-vi.mock("../stores/chat-store.js", () => ({ chatStore: store }));
+vi.mock("../stores/chat-store.js", () => ({ useChatStore: { getState: () => store } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const basePending: PendingPermission = {

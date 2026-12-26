@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { SettingsOverlay } from "./SettingsOverlay.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import type { InnoSettings } from "../../types/settings.js";
 
@@ -24,8 +24,8 @@ vi.mock("../../api/wiki.js", () => ({
 
 afterEach(() => {
 	cleanup();
-	appStore.closeSettings();
-	appStore.setSettingsTab("general");
+	useAppStore.getState().closeSettings();
+	useAppStore.getState().setSettingsTab("general");
 	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
@@ -48,7 +48,7 @@ describe("SettingsOverlay", () => {
 			} as InnoSettings,
 		});
 
-		appStore.openSettings("general");
+		useAppStore.getState().openSettings("general");
 		render(<SettingsOverlay />);
 
 		expect(screen.getByText("settings.navGroups.basic")).toBeTruthy();
@@ -84,7 +84,7 @@ describe("SettingsOverlay", () => {
 			} as InnoSettings,
 		});
 
-		appStore.openSettings("general");
+		useAppStore.getState().openSettings("general");
 		const { container } = render(<SettingsOverlay />);
 		const header = container.querySelector(".inno-settings-sticky-bar") as HTMLElement;
 		const scroller = container.querySelector(".inno-centered-scroll") as HTMLElement;
@@ -103,7 +103,7 @@ describe("SettingsOverlay", () => {
 
 	it("keeps the floating two-column modal with compact vertical sidebar on narrow desktop windows", () => {
 		useSettingsStore.setState({ load: vi.fn(async () => undefined) });
-		appStore.openSettings("general");
+		useAppStore.getState().openSettings("general");
 		const { container } = render(<SettingsOverlay />);
 
 		const dialog = screen.getByRole("dialog", { name: "settings.title" });
@@ -124,7 +124,7 @@ describe("SettingsOverlay", () => {
 
 	it("ignores backdrop clicks started inside the modal and Escape when a top-layer dialog is open", () => {
 		useSettingsStore.setState({ load: vi.fn(async () => undefined) });
-		appStore.openSettings("general");
+		useAppStore.getState().openSettings("general");
 		const { container } = render(<SettingsOverlay />);
 		const backdrop = container.querySelector(".inno-modal-backdrop") as HTMLElement;
 		const dialog = screen.getByRole("dialog", { name: "settings.title" });
@@ -132,7 +132,7 @@ describe("SettingsOverlay", () => {
 		// Dragging text selection from inside the modal onto the backdrop must not close Settings.
 		fireEvent.pointerDown(dialog);
 		fireEvent.click(backdrop);
-		expect(appStore.settingsOpen).toBe(true);
+		expect(useAppStore.getState().settingsOpen).toBe(true);
 
 		// Escape while a nested modal dialog (Radix or native <dialog open>) is mounted must not close Settings.
 		const nested = document.createElement("div");
@@ -140,7 +140,7 @@ describe("SettingsOverlay", () => {
 		document.body.appendChild(nested);
 		try {
 			fireEvent.keyDown(window, { key: "Escape" });
-			expect(appStore.settingsOpen).toBe(true);
+			expect(useAppStore.getState().settingsOpen).toBe(true);
 		} finally {
 			nested.remove();
 		}
@@ -148,6 +148,6 @@ describe("SettingsOverlay", () => {
 		// Direct pointerdown + click on the backdrop closes Settings.
 		fireEvent.pointerDown(backdrop);
 		fireEvent.click(backdrop);
-		expect(appStore.settingsOpen).toBe(false);
+		expect(useAppStore.getState().settingsOpen).toBe(false);
 	});
 });

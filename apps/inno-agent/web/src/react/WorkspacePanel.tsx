@@ -5,16 +5,14 @@ import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
-import type { WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
-import { appStore } from "../stores/app-store.js";
+import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { terminalStore } from "../stores/terminal-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useTerminalStore } from "../stores/terminal-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { createWebLogger } from "../utils/logger.js";
-import { useStoreSnapshot } from "./hooks.js";
 
 const workspacePanelLogger = createWebLogger("workspace-panel");
 import {
@@ -61,14 +59,16 @@ function clampResizeWidth(width: number, mode: WorkspaceMode, maxWidth: number):
 function getBrowserFullscreenWidth(panel: HTMLElement | null): number {
 	// Narrow session drawers overlay both panes and consume none of their width.
 	const layoutWidth = panel?.parentElement?.getBoundingClientRect().width || window.innerWidth;
+	const appState = useAppStore.getState();
 	const sidebarWidth = hasWorkbenchSidebar(window.innerWidth, false)
-		? getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth) : 0;
+		? getSidebarLayoutWidth(appState.sidebarCollapsed, true, appState.sidebarWidth) : 0;
 	return layoutWidth - sidebarWidth;
 }
 
 function getMaximumSplitWidth(mode: WorkspaceMode, viewportWidth = window.innerWidth): number {
-	return getMaximumWorkspaceWidth(viewportWidth, appStore.sidebarCollapsed, mode,
-		hasWorkbenchSidebar(viewportWidth, isDesktopApp()), appStore.sidebarWidth);
+	const appState = useAppStore.getState();
+	return getMaximumWorkspaceWidth(viewportWidth, appState.sidebarCollapsed, mode,
+		hasWorkbenchSidebar(viewportWidth, isDesktopApp()), appState.sidebarWidth);
 }
 
 function waitForWindowLayoutToSettle(): Promise<void> {
@@ -208,7 +208,7 @@ function WorkspaceContentFallback() {
 function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onResizingChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true, conversationVisible = false }: WorkspacePanelProps) {
 	const { t } = useTranslation();
 	const dndManager = useDragDropManager();
-	const resolvedWidth = width ?? appStore.workspaceWidth;
+	const resolvedWidth = width ?? useAppStore.getState().workspaceWidth;
 	const [isResizing, setIsResizing] = useState(false);
 	const [settledWidth, setSettledWidth] = useState<number | string | null>(null);
 	// CSS moves the strip during a splitter gesture, including native expansion
@@ -241,7 +241,8 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	const formatResizeLabel = useCallback((dragWidth: number, fullscreenReady: boolean) => {
 		if (fullscreenReady) return t("workspace.releaseToFullscreen");
 		const displayW = dragWidth - resizeBoundsRef.current.widthOffset;
-		const contentW = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, hasWorkbenchSidebar(window.innerWidth, isDesktopApp()), appStore.sidebarWidth));
+		const appState = useAppStore.getState();
+		const contentW = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appState.sidebarCollapsed, hasWorkbenchSidebar(window.innerWidth, isDesktopApp()), appState.sidebarWidth));
 		return `${t("workspace.resize")} (${Math.min(100, Math.round(displayW / contentW * 100))}%)`;
 	}, [t]);
 	// Keep writeDragGeometry referentially stable so re-renders (e.g. fullscreen
@@ -326,13 +327,13 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		chrome?.style.removeProperty("--inno-drag-plate-width");
 	}, []);
 
-	const terminalOpen = useStoreSnapshot(
-		terminalStore,
-		() => terminalStore.drawerOpen || (workspaceStore.activeSurface === "terminal" && terminalStore.dockedTabs.length > 0),
-		!merged,
+	const activePreview = useWorkspaceStore((s) => (s.streamingPreview ? STREAMING_PREVIEW_TAB : s.activePreviewPath));
+	const activeSurface = useWorkspaceStore((s) => s.activeSurface);
+	const terminalOpen = useTerminalStore((s) =>
+		!merged
+			? s.drawerOpen || (activeSurface === "terminal" && s.dockedTabs.length > 0)
+			: false,
 	);
-	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
-	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
 	// While activeSurface === "conversation" hides the fullscreen panel, keep rendering
 	// the surface the user just left instead of falling through to WorkspaceBrowser and
 	// cross-fading WorkspacePanelSkeleton over the main chat during the opacity exit.
@@ -351,7 +352,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			: lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser })))),
 		[contentRetryKey],
 	);
-	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
 	const hasOpenConversation = useSessionsStore(
 		(s) => Boolean(s.currentSessionId) && !s.isWelcomeView(),
 	);
@@ -574,7 +575,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		const animatingPptx = hasPptx && settledWidth !== null && Boolean(bounds?.width);
 		// A second drag grabs the visible edge while the previous release is
 		// still animating. Starting at the saved target would jump on press.
-		const renderedWidth = animatingPptx && bounds ? bounds.width + (merged ? 3 : 0) : (width ?? appStore.workspaceWidth);
+		const renderedWidth = animatingPptx && bounds ? bounds.width + (merged ? 3 : 0) : (width ?? useAppStore.getState().workspaceWidth);
 		const layoutMaxWidth = getMaximumSplitWidth(mode);
 		const liveWidth = resizeLiveWidthRef.current ?? renderedWidth;
 		const startWidth = clampResizeWidth(liveWidth, mode, Math.max(liveWidth, layoutMaxWidth));
@@ -664,13 +665,14 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		const panel = panelRef.current;
 		if (previousMode === "collapsed") {
 			const inset = merged && mode !== "full" ? 3 : 0;
+			const appState = useAppStore.getState();
 			if (mode === "full") {
 				const openWidth = merged
-					? window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, true, appStore.sidebarWidth)
+					? window.innerWidth - getSidebarLayoutWidth(appState.sidebarCollapsed, true, appState.sidebarWidth)
 					: getBrowserFullscreenWidth(panel) - (panel?.clientLeft ?? 0);
 				setSettledWidth(openWidth > 0 ? openWidth : null);
 			} else {
-				setSettledWidth(Math.max(0, getEffectiveWorkspaceWidth(appStore.workspaceWidth, mode) - inset));
+				setSettledWidth(Math.max(0, getEffectiveWorkspaceWidth(appState.workspaceWidth, mode) - inset));
 			}
 		} else if (collapsed) {
 			// display:none on close gave the still-mounted DOCX engine a zero
@@ -698,7 +700,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			if (!merged) {
 				// A quick maximize/restore can deliver the old width event after
 				// the new slide starts. Keep the canvas pinned until its new edge lands.
-				const targetWidth = mode === "full" ? getBrowserFullscreenWidth(panel) : getEffectiveWorkspaceWidth(width ?? appStore.workspaceWidth, mode);
+				const targetWidth = mode === "full" ? getBrowserFullscreenWidth(panel) : getEffectiveWorkspaceWidth(width ?? useAppStore.getState().workspaceWidth, mode);
 				if (Math.abs(panel.getBoundingClientRect().width - targetWidth) > 1) return;
 			}
 			panel.removeEventListener("transitionend", onEnd);
@@ -779,7 +781,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 							const step = event.shiftKey ? 32 : 8;
 							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 							event.preventDefault();
-							const currentWidth = width ?? appStore.workspaceWidth;
+							const currentWidth = width ?? useAppStore.getState().workspaceWidth;
 							onWidthChange(clampResizeWidth(currentWidth + (event.key === "ArrowLeft" ? step : -step), mode, getMaximumSplitWidth(mode)));
 						}}
 					/>
@@ -799,12 +801,13 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 							aria-label={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-pressed={terminalOpen}
 							onClick={() => {
+								const terminal = useTerminalStore.getState();
 								if (mode === "collapsed") {
-									if (terminalStore.drawerOpen) terminalStore.setOpen(false);
-									else terminalStore.openInDrawer();
+									if (terminal.drawerOpen) terminal.setOpen(false);
+									else terminal.openInDrawer();
 								} else {
-									terminalStore.openInWorkspace();
-									workspaceStore.setActiveSurface("terminal");
+									terminal.openInWorkspace();
+									useWorkspaceStore.getState().setActiveSurface("terminal");
 								}
 							}}
 						>

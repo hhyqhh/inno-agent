@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
@@ -143,7 +143,7 @@ beforeEach(() => {
 	scrollInstances.length = 0;
 	singleInstances.length = 0;
 	nextScrollLoadImpl = null;
-	appStore.setPage("chat", "none");
+	useAppStore.getState().setPage("chat", "none");
 	setOfficePluginStatus("available");
 	vi.stubGlobal("fetch", vi.fn((url: string) => {
 		if (String(url).includes("/api/workspace/word-preview")) {
@@ -215,7 +215,7 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		await waitFor(() => expect(screen.getByText("/ 12")).toBeTruthy());
 		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
-		expect(appStore.page).toBe("plugins");
+		expect(useAppStore.getState().page).toBe("plugins");
 		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
 		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 	});

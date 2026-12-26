@@ -4,7 +4,7 @@ import {
 	WELCOME_COMPOSER_SCOPE,
 	cacheSlashCommands,
 	clearAllComposerRuntimes,
-	composerDraftStore,
+	useComposerDraftStore,
 	composerScopeKey,
 	createComposerRuntime,
 	deleteComposerRuntime,
@@ -86,9 +86,9 @@ describe("composer-runtime isolation", () => {
 		expect(hasComposerDraft(runtime)).toBe(false);
 	});
 
-	it("emits composerDraftStore changes only on empty <-> non-empty transitions", () => {
+	it("emits useComposerDraftStore changes only on empty <-> non-empty transitions", () => {
 		const listener = vi.fn();
-		const unsubscribe = composerDraftStore.on("change", listener);
+		const unsubscribe = useComposerDraftStore.subscribe(listener);
 		const runtime = getComposerRuntime("session:s1");
 
 		syncComposerDraftState(runtime);
@@ -97,7 +97,7 @@ describe("composer-runtime isolation", () => {
 		runtime.draftRef.current = "a";
 		syncComposerDraftState(runtime);
 		expect(listener).toHaveBeenCalledTimes(1);
-		expect(composerDraftStore.hasDraft("session:s1")).toBe(true);
+		expect(useComposerDraftStore.getState().hasDraft("session:s1")).toBe(true);
 
 		runtime.draftRef.current = "ab";
 		syncComposerDraftState(runtime);
@@ -108,28 +108,28 @@ describe("composer-runtime isolation", () => {
 		runtime.draftRef.current = "   ";
 		syncComposerDraftState(runtime);
 		expect(listener).toHaveBeenCalledTimes(2);
-		expect(composerDraftStore.hasDraft("session:s1")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft("session:s1")).toBe(false);
 
 		unsubscribe();
 	});
 
 	it("removes runtime and draft badge on delete and ignores unregistered standalone runtimes", () => {
 		const listener = vi.fn();
-		const unsubscribe = composerDraftStore.on("change", listener);
+		const unsubscribe = useComposerDraftStore.subscribe(listener);
 
 		const standalone = createComposerRuntime("session:standalone");
 		standalone.draftRef.current = "should not leak";
 		syncComposerDraftState(standalone);
-		expect(composerDraftStore.hasDraft("session:standalone")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft("session:standalone")).toBe(false);
 		expect(listener).not.toHaveBeenCalled();
 
 		const registered = getComposerRuntime("session:del");
 		registered.draftRef.current = "unsent";
 		syncComposerDraftState(registered);
-		expect(composerDraftStore.hasDraft("session:del")).toBe(true);
+		expect(useComposerDraftStore.getState().hasDraft("session:del")).toBe(true);
 
 		deleteComposerRuntime("session:del");
-		expect(composerDraftStore.hasDraft("session:del")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft("session:del")).toBe(false);
 		expect(getComposerRuntime("session:del").draftRef.current).toBe("");
 		expect(listener).toHaveBeenCalledTimes(2);
 

@@ -38,9 +38,11 @@ async function listProductionReactFiles(dir: string): Promise<string[]> {
 	return files;
 }
 
-function extractAppStoreSnapshots(content: string): string[] {
+function extractAppStoreHookCalls(content: string): string[] {
 	const results: string[] = [];
-	const needle = /useStoreSnapshot\(\s*appStore\b/g;
+	// Match React hook subscriptions `useAppStore(...)` while ignoring imperative
+	// `useAppStore.getState()` / `useAppStore.subscribe(...)` calls.
+	const needle = /\buseAppStore\s*\(/g;
 	for (const match of content.matchAll(needle)) {
 		let index = match.index ?? 0;
 		let depth = 0;
@@ -62,14 +64,14 @@ function extractAppStoreSnapshots(content: string): string[] {
 }
 
 describe("window resize render and reflow hygiene", () => {
-	it("never subscribes production React components to appStore.workspaceWidth via useStoreSnapshot", async () => {
+	it("never subscribes production React components to appStore.workspaceWidth via useAppStore", async () => {
 		const files = await listProductionReactFiles(REACT_ROOT);
 		const offenders: string[] = [];
 
 		for (const file of files) {
 			const content = await readFile(file, "utf8");
-			for (const call of extractAppStoreSnapshots(content)) {
-				if (/\bworkspaceWidth\b/.test(call)) {
+			for (const call of extractAppStoreHookCalls(content)) {
+				if (/^useAppStore\s*\(\s*\)$/.test(call) || /\bworkspaceWidth\b/.test(call)) {
 					offenders.push(relative(REACT_ROOT, file));
 				}
 			}

@@ -3,9 +3,8 @@ import { useTranslation } from "react-i18next";
 import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { appStore, type SettingsTab } from "../../stores/app-store.js";
+import { useAppStore, type SettingsTab } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { ModelsSettings } from "./ModelsSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
@@ -59,10 +58,12 @@ const NAV_GROUPS: NavGroup[] = [
 
 export function SettingsOverlay() {
 	const { t } = useTranslation();
-	const { settingsOpen, activeSettingsTab } = useStoreSnapshot(appStore, () => ({
-		settingsOpen: appStore.settingsOpen,
-		activeSettingsTab: appStore.activeSettingsTab,
-	}));
+	const { settingsOpen, activeSettingsTab } = useAppStore(
+		useShallow((s) => ({
+			settingsOpen: s.settingsOpen,
+			activeSettingsTab: s.activeSettingsTab,
+		})),
+	);
 	const { settings, isLoading } = useSettingsStore(
 		useShallow((s) => ({
 			settings: s.settings,
@@ -93,7 +94,7 @@ export function SettingsOverlay() {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || e.defaultPrevented) return;
 			if (hasOpenModalDialog()) return;
-			appStore.closeSettings();
+			useAppStore.getState().closeSettings();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -121,7 +122,7 @@ export function SettingsOverlay() {
 				const startedOnBackdrop = backdropPointerDownRef.current;
 				backdropPointerDownRef.current = false;
 				if (event.target === event.currentTarget && startedOnBackdrop) {
-					appStore.closeSettings();
+					useAppStore.getState().closeSettings();
 				}
 			}}
 		>
@@ -148,7 +149,7 @@ export function SettingsOverlay() {
 					<IconButton
 						size="xs"
 						shape="pill"
-						onClick={() => appStore.closeSettings()}
+						onClick={() => useAppStore.getState().closeSettings()}
 						aria-label={t("common.close")}
 						title={t("common.close")}
 						className={`absolute right-2.5 z-[5] h-8 w-8 bg-[var(--inno-settings-bg)] ${
@@ -195,7 +196,7 @@ export function SettingsOverlay() {
 										<Tooltip key={id} label={t(`settings.tabs.${id}`)} side="right">
 											<button
 												type="button"
-												onClick={() => appStore.setSettingsTab(id)}
+												onClick={() => useAppStore.getState().setSettingsTab(id)}
 												aria-label={t(`settings.tabs.${id}`)}
 												aria-current={active ? "page" : undefined}
 												className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 text-sm transition-colors ${
@@ -242,7 +243,7 @@ export function SettingsOverlay() {
 						<IconButton
 							size="xs"
 							shape="pill"
-							onClick={() => appStore.closeSettings()}
+							onClick={() => useAppStore.getState().closeSettings()}
 							aria-label={t("common.close")}
 							title={t("common.close")}
 							className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"

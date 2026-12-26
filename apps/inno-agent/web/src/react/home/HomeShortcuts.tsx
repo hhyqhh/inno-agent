@@ -8,7 +8,7 @@ import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useShallow } from "zustand/react/shallow";
 import { useHomeShortcutsStore, type ShortcutCard, type ShortcutKey } from "../../stores/home-shortcuts-store.js";
 import { useJobsStore } from "../../stores/jobs-store.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import { isLiveLayoutResizing } from "../hooks.js";
@@ -255,7 +255,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 
 	function openJobs(id?: string | null) {
 		useJobsStore.getState().requestReminderEditor(id);
-		appStore.setPage("jobs");
+		useAppStore.getState().setPage("jobs");
 	}
 
 	const dateFormat = useMemo(() => new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric" }), [i18n.language]);

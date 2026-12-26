@@ -3,12 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { useShallow } from "zustand/react/shallow";
-import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
+import { getActivePreviewTab, hasUnsavedWorkspaceTextEdits, isStartTabKey, previewTabKey, useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { Button, pushNotice, Spinner } from "../ui/index.js";
 import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
 import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
@@ -24,7 +23,7 @@ export interface WordEditingSession {
 	workspaceId: string | null;
 }
 
-const updateEditBuffer = (value: string) => workspaceStore.updateEditBuffer(value);
+const updateEditBuffer = (value: string) => useWorkspaceStore.getState().updateEditBuffer(value);
 
 export const FileContentPane = memo(function FileContentPane({
 	onToggleSidebar,
@@ -44,19 +43,24 @@ export const FileContentPane = memo(function FileContentPane({
 	onEditOffice(file: WorkspaceFileDetail, workspaceId: string | null): void;
 }) {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(workspaceStore, () => ({
-		file: workspaceStore.currentFile,
-		isLoadingFile: workspaceStore.isLoadingFile,
-		isEditing: workspaceStore.isEditing,
-		editBuffer: workspaceStore.editBuffer,
-		isSaving: workspaceStore.isSaving,
-		error: workspaceStore.previewError || workspaceStore.error,
-		streamingPreview: workspaceStore.streamingPreview,
-		activePreviewPath: workspaceStore.activePreviewPath,
-		hasUnsavedTextEdits: workspaceStore.hasUnsavedTextEdits,
-		fileWorkspaceId: workspaceStore.currentFileWorkspaceId,
-		workspaceId: workspaceStore.activeWorkspaceId,
-	}));
+	const state = useWorkspaceStore(
+		useShallow((s) => {
+			const activeTab = getActivePreviewTab(s);
+			return {
+				file: activeTab?.file ?? null,
+				isLoadingFile: activeTab?.isLoading ?? false,
+				isEditing: activeTab?.isEditing ?? false,
+				editBuffer: activeTab?.editBuffer ?? "",
+				isSaving: activeTab?.isSaving ?? false,
+				error: (activeTab?.error ?? "") || s.error,
+				streamingPreview: s.streamingPreview,
+				activePreviewPath: s.activePreviewPath,
+				hasUnsavedTextEdits: hasUnsavedWorkspaceTextEdits(s),
+				fileWorkspaceId: activeTab?.workspaceId ?? null,
+				workspaceId: s.activeWorkspaceId,
+			};
+		}),
+	);
 	const editorRootRef = useRef<HTMLDivElement>(null);
 	const officeEditorPlugins = useSettingsStore(
 		useShallow((s) => ({
@@ -75,7 +79,7 @@ export const FileContentPane = memo(function FileContentPane({
 
 	const handleSaveTextFile = useCallback(async () => {
 		const fileName = state.file?.name;
-		const saved = await workspaceStore.saveFile();
+		const saved = await useWorkspaceStore.getState().saveFile();
 		if (saved && fileName) {
 			pushNotice({
 				id: "workspace-file-saved",
@@ -123,7 +127,7 @@ export const FileContentPane = memo(function FileContentPane({
 			);
 			if (!confirmed) return;
 		}
-		workspaceStore.cancelEditing();
+		useWorkspaceStore.getState().cancelEditing();
 	}, [isTextDirty, t]);
 
 	if (state.streamingPreview) {
@@ -215,7 +219,7 @@ export const FileContentPane = memo(function FileContentPane({
 					disabled={state.isLoadingFile}
 					allowDownload={!getDesktopBridge()?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
 					onOpenPreview={getDesktopBridge()?.openWorkspaceFile ? undefined : () => {
-						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
+						if (state.activePreviewPath) useWorkspaceStore.getState().activatePreview(state.activePreviewPath);
 					}}
 				/> : null}
 				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
@@ -232,7 +236,7 @@ export const FileContentPane = memo(function FileContentPane({
 						size="xs"
 						shape="pill"
 						className="inno-filebar-edit-pill"
-						onClick={() => workspaceStore.startEditing()}
+						onClick={() => useWorkspaceStore.getState().startEditing()}
 					>
 						<Pencil size={12} />
 						<span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>

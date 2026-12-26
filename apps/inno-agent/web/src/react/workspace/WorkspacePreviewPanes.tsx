@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Sparkles, X } from "lucide-react";
 import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
-import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
+import { useWorkspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
@@ -323,7 +323,7 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 					size="xs"
 					shape="pill"
 					className="mt-2"
-					onClick={() => workspaceStore.openAsText()}
+					onClick={() => useWorkspaceStore.getState().openAsText()}
 				>
 					<FileCode2 size={14} />
 					{t("preview.openAsText", "Open as Text")}
@@ -433,7 +433,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 							title={t("preview.streamingClose", "关闭生成预览")}
 							aria-label={t("preview.streamingClose", "关闭生成预览")}
 							onClick={() => {
-								workspaceStore.clearStreamingPreview(preview.id);
+								useWorkspaceStore.getState().clearStreamingPreview(preview.id);
 								reconcileWorkspaceAfterTabRemoved();
 							}}
 						>

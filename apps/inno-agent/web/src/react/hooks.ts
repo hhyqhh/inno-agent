@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const TITLE_MARQUEE_SPEED_PX_PER_SECOND = 28;
 // Keep minimal trailing padding (2px) so marquee end aligns naturally with the row's gap-1.5.
@@ -6,107 +6,6 @@ const TITLE_MARQUEE_END_PADDING_PX = 2;
 // Active scroll occupies 80% of each leg (10%–90%), with 10% dwell at each end before reversing.
 const TITLE_MARQUEE_ACTIVE_RATIO = 0.8;
 const TITLE_MARQUEE_MIN_LEG_SECONDS = 1.2;
-
-type ChangeStore = {
-	on(event: "change", fn: () => void): () => void;
-};
-
-/**
- * Shallow equality for store snapshots. Stores emit "change" for any field
- * update, but a component's snapshot often picks fields that didn't change —
- * returning the previous state in that case lets React skip the re-render
- * entirely (this is what keeps high-frequency streaming emits from
- * re-rendering the whole chat view 25 times a second).
- */
-function snapshotEqual(a: unknown, b: unknown): boolean {
-	if (Object.is(a, b)) return true;
-	if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
-	// Object.keys(Set) is always [], so without explicit handling any two Sets
-	// compare equal and suppress re-renders when membership changes.
-	if (a instanceof Set || b instanceof Set) {
-		if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
-		for (const value of a) {
-			if (!b.has(value)) return false;
-		}
-		return true;
-	}
-	const aRecord = a as Record<string, unknown>;
-	const bRecord = b as Record<string, unknown>;
-	const aKeys = Object.keys(aRecord);
-	if (aKeys.length !== Object.keys(bRecord).length) return false;
-	return aKeys.every((key) => Object.is(aRecord[key], bRecord[key]));
-}
-
-export function useStoreSnapshot<TStore extends ChangeStore, TSnapshot>(
-	store: TStore,
-	getSnapshot: () => TSnapshot,
-	enabled = true,
-): TSnapshot {
-	const getSnapshotRef = useRef(getSnapshot);
-	getSnapshotRef.current = getSnapshot;
-	const versionRef = useRef(0);
-	const cachedRef = useRef<{
-		initialized: boolean;
-		store: TStore | null;
-		version: number;
-		selector: (() => TSnapshot) | null;
-		enabled: boolean;
-		value: TSnapshot;
-	}>({
-		initialized: false,
-		store: null,
-		version: -1,
-		selector: null,
-		enabled,
-		value: undefined as TSnapshot,
-	});
-
-	const subscribe = useCallback(
-		(onStoreChange: () => void) =>
-			enabled
-				? store.on("change", () => {
-					versionRef.current += 1;
-					onStoreChange();
-				})
-				: () => {},
-		[store, enabled],
-	);
-
-	// Cache per (store, version, selector) so repeated useSyncExternalStore
-	// reads within the same render/commit cycle always return an Object.is-equal
-	// reference even when a selector constructs derived arrays/objects, while
-	// still re-evaluating on store emits or fresh prop-closing selectors.
-	const getCachedSnapshot = (): TSnapshot => {
-		const cached = cachedRef.current;
-		if (!enabled && cached.initialized) {
-			return cached.value;
-		}
-		if (
-			cached.initialized
-			&& cached.store === store
-			&& cached.version === versionRef.current
-			&& cached.selector === getSnapshotRef.current
-			&& cached.enabled === enabled
-		) {
-			return cached.value;
-		}
-		const next = getSnapshotRef.current();
-		const value = cached.initialized && snapshotEqual(cached.value, next)
-			? cached.value
-			: next;
-		cachedRef.current = {
-			initialized: true,
-			store,
-			version: versionRef.current,
-			selector: getSnapshotRef.current,
-			enabled,
-			value,
-		};
-		return value;
-	};
-
-	return useSyncExternalStore(subscribe, getCachedSnapshot, getCachedSnapshot);
-}
 
 // Share a single ResizeObserver across all marquee titles and batch layout
 // measurements into one animation frame so resizing a sidebar with hundreds

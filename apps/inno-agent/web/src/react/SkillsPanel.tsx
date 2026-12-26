@@ -4,7 +4,7 @@ import { RefreshCw, Upload, ChevronRight, X, Search, Puzzle, WandSparkles, Chevr
 import { useShallow } from "zustand/react/shallow";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import {
 	buildWorkspaceSkillToggleUpdate,
@@ -12,8 +12,8 @@ import {
 	resolveEffectiveWorkspaceSkillScope,
 } from "../utils/workspace-skills.js";
 import { SkillWorkspacesDialog } from "./skills/SkillWorkspacesDialog.js";
-import { appStore } from "../stores/app-store.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useAppStore } from "../stores/app-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import type { SkillInfo, SkillLibraryItem } from "../types/skills.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
@@ -173,9 +173,9 @@ export function SkillsPanel() {
 	useEffect(() => {
 		// Clear sticky detail/preview state only when actually navigating away from
 		// the Skills page (not during React StrictMode dev remounts on the same page).
-		const mountedOnSkillsPage = appStore.page === "skills";
+		const mountedOnSkillsPage = useAppStore.getState().page === "skills";
 		return () => {
-			if (mountedOnSkillsPage && appStore.page !== "skills") {
+			if (mountedOnSkillsPage && useAppStore.getState().page !== "skills") {
 				if (useSkillsStore.getState().selectedSkill !== null) useSkillsStore.getState().deselectSkill();
 				useSkillsStore.getState().clearSkillPreview();
 			}
@@ -222,20 +222,20 @@ export function SkillsPanel() {
 	}
 
 	async function startSkillGenerator() {
-		if (isStartingGenerator || chatStore.isSending) return;
+		if (isStartingGenerator || useChatStore.getState().isSending) return;
 		setIsStartingGenerator(true);
 		try {
 			if (!useSessionsStore.getState().currentSessionId) await useSessionsStore.getState().createSessionWith();
 			if (!useSessionsStore.getState().currentSessionId) return;
-			appStore.setPage("chat");
-			void chatStore.send("/skill-create");
+			useAppStore.getState().setPage("chat");
+			void useChatStore.getState().send("/skill-create");
 		} finally {
 			setIsStartingGenerator(false);
 		}
 	}
 
 	async function launchSkillInChat(skillName: string, prompt: string | null, workspaceId: string | null) {
-		if (chatStore.isSending) return;
+		if (useChatStore.getState().isSending) return;
 		const targetWorkspace = workspaceId ? workspaces.find((ws) => ws.id === workspaceId) ?? null : null;
 		if (
 			targetWorkspace &&
@@ -259,13 +259,13 @@ export function SkillsPanel() {
 			}
 		}
 		const prefill = prompt ? `/skill:${skillName} ${prompt}` : `/skill:${skillName} `;
-		chatStore.setPendingComposerDraft(prefill);
+		useChatStore.getState().setPendingComposerDraft(prefill);
 		if (workspaceId) {
 			useSessionsStore.getState().beginNewSessionIn(workspaceId);
 		} else {
 			useSessionsStore.getState().beginNewSession();
 		}
-		appStore.setPage("chat");
+		useAppStore.getState().setPage("chat");
 	}
 
 	const activeSkill = state.selectedSkill ? state.skills.find((s) => s.name === state.selectedSkill) : null;
@@ -378,7 +378,7 @@ export function SkillsPanel() {
 				skill={scenarioSkill}
 				displayCopy={scenarioSkill ? state.displayCopies[scenarioSkill.name] : undefined}
 				workspaces={assignableWorkspaces}
-				defaultWorkspaceId={workspaceStore.activeWorkspaceId}
+				defaultWorkspaceId={useWorkspaceStore.getState().activeWorkspaceId}
 				onClose={() => setScenarioSkillName(null)}
 				onConfirm={(prompt, workspaceId) => {
 					if (!scenarioSkill) return;

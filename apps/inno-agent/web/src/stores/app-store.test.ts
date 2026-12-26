@@ -1,58 +1,60 @@
 import { describe, expect, it, vi } from "vitest";
-import { appStore, pageFromSearch } from "./app-store.js";
+import { pageFromSearch, useAppStore } from "./app-store.js";
 import { fitPanelLayout } from "./app-layout.js";
 
 describe("desktop window shrinking", () => {
 	it.each([1, 7, 48])("never maximizes the preview during repeated %ipx native resize steps", (step) => {
-		const previous = { mode: appStore.workspaceMode, width: appStore.workspaceWidth, collapsed: appStore.sidebarCollapsed };
+		const prev = useAppStore.getState();
+		const previous = { workspaceMode: prev.workspaceMode, workspaceWidth: prev.workspaceWidth, sidebarCollapsed: prev.sidebarCollapsed };
 		const viewport = { innerWidth: 1200, innoDesktop: {}, localStorage: { setItem: vi.fn() } };
 		vi.stubGlobal("window", viewport);
 		try {
-			appStore.workspaceMode = "half";
-			appStore.workspaceWidth = 520;
-			appStore.sidebarCollapsed = true;
+			useAppStore.setState({ workspaceMode: "half", workspaceWidth: 520, sidebarCollapsed: true });
 			// Follow App's resize fitting path, including the half -> quarter
 			// mode update which previously re-entered the browser-only fallback.
 			for (let width = 1200; width >= 612; width -= step) {
 				viewport.innerWidth = width;
-				const fitted = fitPanelLayout(width, appStore.sidebarCollapsed, appStore.workspaceMode, appStore.workspaceWidth, true);
-				if (!fitted) appStore.setWorkspaceMode("collapsed");
+				const current = useAppStore.getState();
+				const fitted = fitPanelLayout(width, current.sidebarCollapsed, current.workspaceMode, current.workspaceWidth, true);
+				if (!fitted) useAppStore.getState().setWorkspaceMode("collapsed");
 				else {
-					if (fitted.workspaceMode !== appStore.workspaceMode) appStore.setWorkspaceMode(fitted.workspaceMode);
-					if (fitted.workspaceWidth !== appStore.workspaceWidth) appStore.setWorkspaceWidth(fitted.workspaceWidth);
+					if (fitted.workspaceMode !== useAppStore.getState().workspaceMode) useAppStore.getState().setWorkspaceMode(fitted.workspaceMode);
+					if (fitted.workspaceWidth !== useAppStore.getState().workspaceWidth) useAppStore.getState().setWorkspaceWidth(fitted.workspaceWidth);
 				}
-				expect(appStore.workspaceMode, `viewport ${width}`).not.toBe("full");
+				expect(useAppStore.getState().workspaceMode, `viewport ${width}`).not.toBe("full");
 			}
-			expect(appStore.workspaceMode).toBe("collapsed");
-			appStore.setWorkspaceMode("full");
-			expect(appStore.workspaceMode).toBe("full");
+			expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+			useAppStore.getState().setWorkspaceMode("full");
+			expect(useAppStore.getState().workspaceMode).toBe("full");
 		} finally {
-			appStore.workspaceMode = previous.mode;
-			appStore.workspaceWidth = previous.width;
-			appStore.sidebarCollapsed = previous.collapsed;
+			useAppStore.setState(previous);
 			vi.unstubAllGlobals();
 		}
 	});
 });
 
 it("reserves the Web sidebar rail and pinned width when fitting a preview", () => {
-	const previous = { workspaceMode: appStore.workspaceMode, workspaceWidth: appStore.workspaceWidth, sidebarCollapsed: appStore.sidebarCollapsed, sidebarWidth: appStore.sidebarWidth };
+	const prev = useAppStore.getState();
+	const previous = {
+		workspaceMode: prev.workspaceMode,
+		workspaceWidth: prev.workspaceWidth,
+		sidebarCollapsed: prev.sidebarCollapsed,
+		sidebarWidth: prev.sidebarWidth,
+	};
 	const viewport = { innerWidth: 1200, localStorage: { setItem: vi.fn() } };
 	vi.stubGlobal("window", viewport);
 	try {
-		appStore.sidebarWidth = 246;
-		appStore.sidebarCollapsed = false;
-		appStore.workspaceMode = "half";
-		appStore.setWorkspaceWidth(600);
-		expect(appStore.workspaceWidth).toBe(477);
-		expect(appStore.sidebarCollapsed).toBe(false);
+		useAppStore.setState({ sidebarWidth: 246, sidebarCollapsed: false, workspaceMode: "half" });
+		useAppStore.getState().setWorkspaceWidth(600);
+		expect(useAppStore.getState().workspaceWidth).toBe(477);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 
 		viewport.innerWidth = 961;
-		appStore.setWorkspaceWidth(600);
-		expect(appStore.workspaceWidth).toBe(484);
-		expect(appStore.sidebarCollapsed).toBe(true);
+		useAppStore.getState().setWorkspaceWidth(600);
+		expect(useAppStore.getState().workspaceWidth).toBe(484);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 	} finally {
-		Object.assign(appStore, previous);
+		useAppStore.setState(previous);
 		vi.unstubAllGlobals();
 	}
 });
@@ -97,42 +99,41 @@ describe("pageFromSearch", () => {
 
 describe("sidebar navigation state", () => {
 	it("keeps one bounded sidebar width through page changes and collapse", () => {
-		const previousWidth = appStore.sidebarWidth;
-		const previousCollapsed = appStore.sidebarCollapsed;
+		const previousWidth = useAppStore.getState().sidebarWidth;
+		const previousCollapsed = useAppStore.getState().sidebarCollapsed;
 		const setItem = vi.fn();
 		vi.stubGlobal("window", { innerWidth: 1800, localStorage: { setItem } });
 		try {
-			appStore.setSidebarWidth(360);
+			useAppStore.getState().setSidebarWidth(360);
 			expect(setItem).toHaveBeenLastCalledWith("inno.sidebarWidth", "360");
-			appStore.setPage("notebook", "none");
-			appStore.setSidebarCollapsed(true);
-			appStore.setPage("chat", "none");
-			appStore.setSidebarCollapsed(false);
-			expect(appStore.sidebarWidth).toBe(360);
-			appStore.setSidebarWidth(900);
-			expect(appStore.sidebarWidth).toBe(480);
-			appStore.setSidebarWidth(100);
-			expect(appStore.sidebarWidth).toBe(220);
+			useAppStore.getState().setPage("notebook", "none");
+			useAppStore.getState().setSidebarCollapsed(true);
+			useAppStore.getState().setPage("chat", "none");
+			useAppStore.getState().setSidebarCollapsed(false);
+			expect(useAppStore.getState().sidebarWidth).toBe(360);
+			useAppStore.getState().setSidebarWidth(900);
+			expect(useAppStore.getState().sidebarWidth).toBe(480);
+			useAppStore.getState().setSidebarWidth(100);
+			expect(useAppStore.getState().sidebarWidth).toBe(220);
 		} finally {
-			appStore.sidebarWidth = previousWidth;
-			appStore.sidebarCollapsed = previousCollapsed;
-			appStore.setPage("chat", "none");
+			useAppStore.setState({ sidebarWidth: previousWidth, sidebarCollapsed: previousCollapsed });
+			useAppStore.getState().setPage("chat", "none");
 			vi.unstubAllGlobals();
 		}
 	});
 
 	it("does not change the fixed expand state when navigating between pages", () => {
-		const previousCollapsed = appStore.sidebarCollapsed;
+		const previousCollapsed = useAppStore.getState().sidebarCollapsed;
 		try {
-			appStore.sidebarCollapsed = true;
-			appStore.setPage("notebook", "none");
-			expect(appStore.sidebarCollapsed).toBe(true);
-			appStore.sidebarCollapsed = false;
-			appStore.setPage("chat", "none");
-			expect(appStore.sidebarCollapsed).toBe(false);
+			useAppStore.setState({ sidebarCollapsed: true });
+			useAppStore.getState().setPage("notebook", "none");
+			expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+			useAppStore.setState({ sidebarCollapsed: false });
+			useAppStore.getState().setPage("chat", "none");
+			expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 		} finally {
-			appStore.sidebarCollapsed = previousCollapsed;
-			appStore.setPage("chat", "none");
+			useAppStore.setState({ sidebarCollapsed: previousCollapsed });
+			useAppStore.getState().setPage("chat", "none");
 		}
 	});
 });

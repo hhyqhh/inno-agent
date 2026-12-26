@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { motion, useReducedMotion } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { PendingQuestion, QuestionAnswer, QuestionData, QuestionnaireResult } from "../types/chat.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { normalizeMarkdownMath } from "../utils/markdown-math.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { AnsweredQuestionCard, OptionRow } from "./chat/AnsweredQuestionCard.js";
@@ -187,7 +187,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 	);
 
 	const handleDismiss = useCallback(() => {
-		void chatStore.dismissQuestion(questionId);
+		void useChatStore.getState().dismissQuestion(questionId);
 	}, [questionId]);
 
 	const isLast = activeTab === questions.length - 1;
@@ -203,7 +203,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 				answers: Array.from(answers.values()),
 				cancelled: false,
 			};
-			void chatStore.submitQuestionResponse(questionId, result);
+			void useChatStore.getState().submitQuestionResponse(questionId, result);
 		} else {
 			// 暂存当前答案，跳到下一题
 			setActiveTab((prev) => Math.min(prev + 1, questions.length - 1));

@@ -4,7 +4,7 @@ import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
-import { terminalStore } from "../../stores/terminal-store.js";
+import { useTerminalStore } from "../../stores/terminal-store.js";
 import { useThemeStore, type ThemeId } from "../../stores/theme-store.js";
 
 interface TerminalViewProps {
@@ -114,27 +114,28 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		try { fit.fit(); } catch { /* container may not have layout yet */ }
 
 		// Replay buffered output before subscribing to live chunks.
-		const buffered = terminalStore.getBuffer(tabId);
+		const terminal = useTerminalStore.getState();
+		const buffered = terminal.getBuffer(tabId);
 		if (buffered) {
 			term.write(buffered);
 		}
 
 		// Input → server
 		const inputSub = term.onData((data) => {
-			terminalStore.input(data, tabId);
+			useTerminalStore.getState().input(data, tabId);
 		});
 
 		// Server → xterm
-		const offOutput = terminalStore.on("tab-output", (event) => {
+		const offOutput = terminal.onTabOutput((event) => {
 			if (event.tabId === tabId) term.write(event.data);
 		});
 
-		const offClear = terminalStore.on("tab-clear", (event) => {
+		const offClear = terminal.onTabClear((event) => {
 			if (event.tabId === tabId) term.clear();
 		});
 
 		// Connect (idempotent if this tab is already wired to the same session).
-		void terminalStore.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
+		void terminal.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
 
 		// Resize tracking. A splitter drag resizes the host every frame; refitting
 		// xterm (DOM measure + canvas redraw + WS resize) at that rate drops
@@ -143,7 +144,7 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		const refit = () => {
 			try {
 				fit.fit();
-				terminalStore.resize(term.cols, term.rows, tabId);
+				useTerminalStore.getState().resize(term.cols, term.rows, tabId);
 			} catch {
 				// ignore transient layout errors
 			}

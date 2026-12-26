@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
+import { useWorkspaceStore, previewTabKey } from "../../stores/workspace-store.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { FileContentPane } from "./WorkspaceFileContentPane.js";
@@ -35,17 +35,12 @@ vi.mock("./WorkspacePreviewPanes.js", () => ({
 
 describe("FileContentPane leading preview control", () => {
 	beforeEach(() => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.streamingPreview = null;
-		workspaceStore.error = "";
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 	});
 
 	afterEach(() => {
 		cleanup();
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.streamingPreview = null;
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 		vi.restoreAllMocks();
 	});
 
@@ -61,7 +56,7 @@ describe("FileContentPane leading preview control", () => {
 			url: "/file/plan.docx",
 			previewUrl: "/preview/plan.docx",
 		};
-		workspaceStore.previewTabs = [{
+		const docTab = {
 			path: docFile.path,
 			name: docFile.name,
 			workspaceId: null,
@@ -72,9 +67,9 @@ describe("FileContentPane leading preview control", () => {
 			isSaving: false,
 			error: "",
 			requestId: 1,
-		}];
-		const docKey = previewTabKey(workspaceStore.previewTabs[0]);
-		workspaceStore.activePreviewPath = docKey;
+		};
+		const docKey = previewTabKey(docTab);
+		useWorkspaceStore.setState({ previewTabs: [docTab], activePreviewPath: docKey });
 
 		render(
 			<FileContentPane
@@ -90,13 +85,13 @@ describe("FileContentPane leading preview control", () => {
 
 		// Switch to a start page tab, then return to the cached document tab.
 		act(() => {
-			workspaceStore.newStartPage();
+			useWorkspaceStore.getState().newStartPage();
 		});
 		expect(screen.getByText("Start Page")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "极速预览" })).toBeNull();
 
 		act(() => {
-			workspaceStore.activatePreview(docKey);
+			useWorkspaceStore.getState().activatePreview(docKey);
 		});
 		expect(screen.getByText("Preview: plan.docx")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "极速预览" })).toBeTruthy();
@@ -112,12 +107,16 @@ describe("FileContentPane leading preview control", () => {
 			updatedAt: "now",
 			content,
 		});
-		workspaceStore.previewTabs = [
+		const tabs = [
 			{ path: "a.ts", name: "a.ts", workspaceId: null, file: textFile("a.ts", "orig-a"), isLoading: false, isEditing: true, editBuffer: "dirty-a", isSaving: false, error: "", requestId: 1 },
 			{ path: "b.ts", name: "b.ts", workspaceId: null, file: textFile("b.ts", "orig-b"), isLoading: false, isEditing: true, editBuffer: "orig-b", isSaving: false, error: "磁盘只读", requestId: 2 },
 		];
-		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[1]);
-		const saveSpy = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(false);
+		const saveSpy = vi.fn(async () => false);
+		useWorkspaceStore.setState({
+			previewTabs: tabs,
+			activePreviewPath: previewTabKey(tabs[1]),
+			saveFile: saveSpy,
+		});
 
 		const { container } = render(
 			<div inert={true}>

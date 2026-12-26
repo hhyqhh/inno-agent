@@ -2,7 +2,7 @@
 import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatStore } from "../../stores/chat-store.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import type { ChatMessage } from "../../types/chat.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { restoredQuestionPrompt } from "../../utils/questionnaire.js";
@@ -36,18 +36,21 @@ vi.mock("../ConversationMinimap.js", async (importOriginal) => ({
 }));
 
 function resetChatStoreStream() {
-	chatStore.streamingText = "";
-	chatStore.streamingTrace = [];
-	chatStore.activeTools = [];
-	chatStore.completedTools = [];
-	chatStore.isSending = false;
-	chatStore.streamingError = "";
-	chatStore.streamingStartedAt = null;
-	chatStore.streamingFinishedAt = null;
-	chatStore.queueBlocker = null;
-	chatStore.chatQueue = [];
-	chatStore.pendingQuestion = null;
-	chatStore.pendingPermission = null;
+	useChatStore.setState({
+		streamingText: "",
+		streamingTrace: [],
+		activeTools: [],
+		completedTools: [],
+		isSending: false,
+		isResumedStream: false,
+		streamingError: "",
+		streamingStartedAt: null,
+		streamingFinishedAt: null,
+		queueBlocker: null,
+		chatQueue: [],
+		pendingQuestion: null,
+		pendingPermission: null,
+	});
 }
 
 afterEach(() => {
@@ -299,7 +302,9 @@ it("hides QueuePanel in conversation view when all active sessions are concurren
 	expect(screen.getByRole("button", { name: "common.queueSummaryRunning" })).toBeTruthy();
 
 	// Once a 4th session is queued, conversation view shows the panel with a cancel button only on the queued item.
-	const cancelSpy = vi.spyOn(chatStore, "cancelQueuedTurn").mockResolvedValue(undefined);
+	const originalCancelQueuedTurn = useChatStore.getState().cancelQueuedTurn;
+	const cancelSpy = vi.fn().mockResolvedValue(undefined);
+	useChatStore.setState({ cancelQueuedTurn: cancelSpy });
 	const withQueued = [
 		...runningItems,
 		{
@@ -311,12 +316,16 @@ it("hides QueuePanel in conversation view when all active sessions are concurren
 			createdAt: "2026-11-29T00:00:01.000Z",
 		},
 	];
-	rerender(<QueuePanel {...base} isWelcome={false} chatQueue={withQueued} />);
-	expect(screen.getByRole("button", { name: "common.queueSummaryQueued" })).toBeTruthy();
-	const cancelButtons = screen.getAllByRole("button", { name: "common.queueItemCancel" });
-	expect(cancelButtons).toHaveLength(1);
-	fireEvent.click(cancelButtons[0]);
-	expect(cancelSpy).toHaveBeenCalledWith("s4", "turn-s4");
+	try {
+		rerender(<QueuePanel {...base} isWelcome={false} chatQueue={withQueued} />);
+		expect(screen.getByRole("button", { name: "common.queueSummaryQueued" })).toBeTruthy();
+		const cancelButtons = screen.getAllByRole("button", { name: "common.queueItemCancel" });
+		expect(cancelButtons).toHaveLength(1);
+		fireEvent.click(cancelButtons[0]);
+		expect(cancelSpy).toHaveBeenCalledWith("s4", "turn-s4");
+	} finally {
+		useChatStore.setState({ cancelQueuedTurn: originalCancelQueuedTurn });
+	}
 });
 
 it("shows an incomplete interrupted status row with retry when a settled conversation ends on an unanswered user message", () => {
@@ -339,7 +348,7 @@ it("shows an incomplete interrupted status row with retry when a settled convers
 });
 
 it("shows processing rather than queued for an unblocked initial send", () => {
-	chatStore.isSending = true;
+	useChatStore.setState({ isSending: true });
 	const { container } = renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
 	const footer = container.querySelector(".inno-trace-live-footer");
 	expect(footer?.textContent).toContain("处理中");
@@ -347,60 +356,66 @@ it("shows processing rather than queued for an unblocked initial send", () => {
 });
 
 it("shows queued without a timer and starts the timer when processing begins", () => {
-	chatStore.isSending = true;
-	chatStore.queueBlocker = { sessionId: "blocking-session", turnId: "blocking-turn", questionPending: false };
+	useChatStore.setState({
+		isSending: true,
+		queueBlocker: { sessionId: "blocking-session", turnId: "blocking-turn", questionPending: false },
+	});
 	const { container } = renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
 	const footer = () => container.querySelector(".inno-trace-live-footer");
 	expect(footer()?.textContent).toContain("排队中");
 	expect(footer()?.querySelector(".inno-trace-work-duration")).toBeNull();
 
 	act(() => {
-		chatStore.queueBlocker = null;
-		chatStore.streamingStartedAt = new Date(Date.now() - 1_000).toISOString();
-		chatStore.setLoadingHistory(false);
+		useChatStore.setState({
+			queueBlocker: null,
+			streamingStartedAt: new Date(Date.now() - 1_000).toISOString(),
+		});
 	});
 	expect(footer()?.textContent).toContain("处理中");
 	expect(footer()?.querySelector(".inno-trace-work-duration")?.textContent).toBe("1 秒");
 });
 
 it.each([false, true])("shows streaming text with animation only on a new turn (resumed: %s)", (resumed) => {
-	const isResumedStream = vi.spyOn(chatStore, "isResumedStream", "get").mockReturnValue(resumed);
-	chatStore.isSending = true;
-	chatStore.streamingText = "已经生成的正文";
-	chatStore.streamingTrace = [
-		{ id: "answer", kind: "answer", status: "active", title: "回复", text: "已经生成的正文" },
-	];
-	try {
-		renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
-		const markdown = screen.getByTestId("markdown-body");
-		expect(markdown.getAttribute("data-streaming")).toBe("true");
-		expect(markdown.getAttribute("data-animate")).toBe(String(!resumed));
-	} finally {
-		isResumedStream.mockRestore();
-	}
+	useChatStore.setState({
+		isSending: true,
+		isResumedStream: resumed,
+		streamingText: "已经生成的正文",
+		streamingTrace: [
+			{ id: "answer", kind: "answer", status: "active", title: "回复", text: "已经生成的正文" },
+		],
+	});
+	renderWithTooltipProvider(<ChatConversation {...baseProps({ isSending: true })} />);
+	const markdown = screen.getByTestId("markdown-body");
+	expect(markdown.getAttribute("data-streaming")).toBe("true");
+	expect(markdown.getAttribute("data-animate")).toBe(String(!resumed));
 });
 
 it.each(["light", "dark"])("opens a waiting turn with its questionnaire on the first render of the turn in %s", (theme) => {
 	const previousTheme = document.documentElement.getAttribute("data-theme");
 	document.documentElement.setAttribute("data-theme", theme);
-	chatStore.isSending = true;
-	chatStore.streamingStartedAt = "2026-11-28T15:00:00.000Z";
+	useChatStore.setState({
+		isSending: true,
+		streamingStartedAt: "2026-11-28T15:00:00.000Z",
+	});
 	try {
 		const { container, rerender } = renderWithTooltipProvider(
 			<ChatConversation {...baseProps({ isSending: true, isLoadingHistory: true, isRestoringQuestionTurn: true, messages: [] })} />,
 		);
 		expect(container.querySelector(".inno-assistant-message")).toBeNull();
 
-		chatStore.pendingQuestion = {
+		const pendingQuestion = {
 			questionId: "question-card",
 			sessionId: "question.jsonl",
 			turnId: "turn-1",
 			params: { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A", description: "First" }] }] },
 		};
-		chatStore.streamingTrace = [
-			{ id: "tool:question", kind: "tool", status: "waiting", title: "Waiting", toolName: "ask_user_question", questionId: "question-card" },
-		];
-		rerender(<ChatConversation {...baseProps({ isSending: true, pendingQuestion: chatStore.pendingQuestion })} />);
+		useChatStore.setState({
+			pendingQuestion,
+			streamingTrace: [
+				{ id: "tool:question", kind: "tool", status: "waiting", title: "Waiting", toolName: "ask_user_question", questionId: "question-card" },
+			],
+		});
+		rerender(<ChatConversation {...baseProps({ isSending: true, pendingQuestion })} />);
 
 		expect(container.querySelectorAll(".inno-trace-questionnaire--pending")).toHaveLength(1);
 		expect(container.querySelector(".inno-question-prompt")?.textContent).toContain("Choose one");
@@ -417,11 +432,13 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		const toolCallId = `tool-${questionId}`;
 		const params = { questions: [{ question: "Choose one", header: "Choice", options: [{ label: "Option A", description: "" }] }] };
 		const pendingQuestion = { questionId, sessionId: "session.jsonl", turnId: "turn-1", params };
-		chatStore.isSending = true;
-		chatStore.streamingStartedAt = "2026-11-28T15:00:00.000Z";
-		chatStore.pendingQuestion = pendingQuestion;
-		chatStore.activeTools = [{ toolCallId, toolName: "ask_user_question", args: params }];
-		chatStore.streamingTrace = applyChatTraceEvent([], { type: "question", questionId, toolCallId, params });
+		useChatStore.setState({
+			isSending: true,
+			streamingStartedAt: "2026-11-28T15:00:00.000Z",
+			pendingQuestion,
+			activeTools: [{ toolCallId, toolName: "ask_user_question", args: params }],
+			streamingTrace: applyChatTraceEvent([], { type: "question", questionId, toolCallId, params }),
+		});
 
 		const fetchQuestionResponse = vi.spyOn(globalThis, "fetch")
 			.mockResolvedValueOnce(Response.json({ accepted: true }));
@@ -562,11 +579,13 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 	});
 
 	it("keeps the prose DOM node mounted and full-width when a plain-text reply finishes", () => {
-		chatStore.isSending = true;
-		chatStore.streamingText = "这是一段流式回复正文。";
-		chatStore.streamingTrace = [
-			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "这是一段流式回复正文。" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "这是一段流式回复正文。",
+			streamingTrace: [
+				{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "这是一段流式回复正文。" },
+			],
+		});
 
 		const view = renderWithTooltipProvider(
 			<ChatConversation {...baseProps({ isSending: true })} />,
@@ -602,14 +621,16 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 	});
 
 	it("keeps the prose DOM node mounted when a trace-backed reply settles", () => {
-		chatStore.isSending = true;
-		chatStore.streamingText = "最终结论";
-		chatStore.streamingStartedAt = "2026-11-28T15:00:00.000Z";
-		chatStore.streamingTrace = [
-			{ id: "thinking:0", kind: "thinking", status: "completed", title: "思考", text: "先分析" },
-			{ id: "tool:t1", kind: "tool", status: "completed", title: "read", toolCallId: "t1", toolName: "read" },
-			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "最终结论" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "最终结论",
+			streamingStartedAt: "2026-11-28T15:00:00.000Z",
+			streamingTrace: [
+				{ id: "thinking:0", kind: "thinking", status: "completed", title: "思考", text: "先分析" },
+				{ id: "tool:t1", kind: "tool", status: "completed", title: "read", toolCallId: "t1", toolName: "read" },
+				{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "最终结论" },
+			],
+		});
 
 		const view = renderWithTooltipProvider(
 			<ChatConversation {...baseProps({ isSending: true })} />,
@@ -668,11 +689,13 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 
 	it("keeps prior settled turns mounted in place when sending consecutive messages in the same conversation", () => {
 		const sessionId = "same-session.jsonl";
-		chatStore.isSending = true;
-		chatStore.streamingText = "第一轮回复";
-		chatStore.streamingTrace = [
-			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "第一轮回复" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "第一轮回复",
+			streamingTrace: [
+				{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "第一轮回复" },
+			],
+		});
 
 		const turn1User = { role: "user" as const, content: "第一句", timestamp: 1000, entryId: "u1" };
 		const view = renderWithTooltipProvider(
@@ -694,11 +717,13 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		expect(screen.getByTestId("markdown-body")).toBe(turn1LiveMarkdown);
 
 		// Send turn 2 in the same conversation and stream its reply.
-		chatStore.isSending = true;
-		chatStore.streamingText = "第二轮流式回复";
-		chatStore.streamingTrace = [
-			{ id: "progress:1", kind: "answer", status: "active", title: "回复", text: "第二轮流式回复" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "第二轮流式回复",
+			streamingTrace: [
+				{ id: "progress:1", kind: "answer", status: "active", title: "回复", text: "第二轮流式回复" },
+			],
+		});
 		const turn2User = { role: "user" as const, content: "第二句", timestamp: 3000 };
 		view.rerender(
 			<ChatConversation
@@ -717,11 +742,13 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 
 	it("keeps the optimistic user bubble mounted when canonical history updates its timestamp", () => {
 		const sessionId = "optimistic-user.jsonl";
-		chatStore.isSending = true;
-		chatStore.streamingText = "流式回复";
-		chatStore.streamingTrace = [
-			{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "流式回复" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "流式回复",
+			streamingTrace: [
+				{ id: "progress:0", kind: "answer", status: "active", title: "回复", text: "流式回复" },
+			],
+		});
 		const optimisticUser = { role: "user" as const, content: "帮我检查一下", timestamp: 1000, renderKey: "client:req-1", transient: true, complete: false };
 		const view = renderWithTooltipProvider(
 			<ChatConversation
@@ -773,14 +800,16 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 	it("reuses the same ActiveAssistantTurn DOM node on live-to-settled handoff after multiple mid-turn steers", () => {
 		const sessionId = "multi-steer-handoff.jsonl";
 		const initialUser = { role: "user" as const, content: "生成doc", timestamp: 1000, entryId: "u-0", renderKey: "u-0" };
-		chatStore.isSending = true;
-		chatStore.streamingText = "最终文档已生成";
-		chatStore.streamingTrace = [
-			{ id: "tool:0", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
-			{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: 1100 },
-			{ id: "steer:2", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: 1200 },
-			{ id: "ans:3", kind: "answer", status: "completed", title: "回复", text: "最终文档已生成" },
-		];
+		useChatStore.setState({
+			isSending: true,
+			streamingText: "最终文档已生成",
+			streamingTrace: [
+				{ id: "tool:0", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
+				{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: 1100 },
+				{ id: "steer:2", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: 1200 },
+				{ id: "ans:3", kind: "answer", status: "completed", title: "回复", text: "最终文档已生成" },
+			],
+		});
 
 		const view = renderWithTooltipProvider(
 			<ChatConversation

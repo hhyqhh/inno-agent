@@ -6,7 +6,7 @@ import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "./OfficeEditorSession.js";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 
 const exported = vi.hoisted(() => ({ run: vi.fn() }));
@@ -30,12 +30,12 @@ beforeEach(() => {
     vi.stubGlobal("crypto", webcrypto);
     vi.mocked(saveWorkspaceFileBinary).mockReset().mockResolvedValue({ path: "budget.xlsx", backupPath: "budget.backup-original.xlsx", saved: true, size: 1, updatedAt: "now" });
     exported.run.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
-    vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
+    useWorkspaceStore.setState({ loadTree: vi.fn(async () => undefined) });
     Object.defineProperty(HTMLDialogElement.prototype, "show", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
 });
-afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function setup() {
     const ref = createRef<OfficeSessionHandle>();
     const close = vi.fn();

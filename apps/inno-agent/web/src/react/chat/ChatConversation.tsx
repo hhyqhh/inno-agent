@@ -8,14 +8,14 @@ import { useTranslation } from "react-i18next";
 import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
 import type { InnoModelInfo } from "../../types/settings.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
-import { chatStore } from "../../stores/chat-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
-import { appStore } from "../../stores/app-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
 import { buildConversationTurns, ConversationMinimap } from "../ConversationMinimap.js";
 import type { ConversationSearchTarget } from "./chat-scroll.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	Spinner,
@@ -195,10 +195,12 @@ function LiveTodoWidget({
 	activeTools?: ChatToolRecord[];
 	completedTools?: ChatToolRecord[];
 }) {
-	const storeTools = useStoreSnapshot(chatStore, () => ({
-		activeTools: chatStore.activeTools,
-		completedTools: chatStore.completedTools,
-	}));
+	const storeTools = useChatStore(
+		useShallow((s) => ({
+			activeTools: s.activeTools,
+			completedTools: s.completedTools,
+		})),
+	);
 	const resolvedActiveTools = activeTools ?? storeTools.activeTools;
 	const resolvedCompletedTools = completedTools ?? storeTools.completedTools;
 	const todoTasks = useMemo(
@@ -345,7 +347,7 @@ export const ChatConversation = memo(function ChatConversation({
 }: ChatConversationProps) {
 	const { t } = useTranslation();
 	const transition = useUITransition("layout");
-	const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
+	const mode = useAppStore((s) => s.workspaceMode);
 	const titleIsTab = Boolean(desktopHeaderHost) && mode === "full";
 	const [showHistoryLoading, setShowHistoryLoading] = useState(false);
 	useEffect(() => {
@@ -774,7 +776,7 @@ export const ChatConversation = memo(function ChatConversation({
 		}
 		return false;
 	}, [chat.messages]);
-	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
 	const availableModels = useSettingsStore(
 		(s) => s.settings?.availableModels ?? s.settings?.configuredModels ?? EMPTY_MODELS,
 	);

@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { motion } from "motion/react";
-import { chatStore } from "../../stores/chat-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useShallow } from "zustand/react/shallow";
+import { useChatStore } from "../../stores/chat-store.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { PermissionDialog } from "../PermissionDialog.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
@@ -11,16 +11,18 @@ import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
  *  the job-run SSE namespace so the composer never locks (isSending stays
  *  false) and an active chat stream is never disturbed. */
 export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: boolean }) {
-	const stream = useStoreSnapshot(chatStore, () => ({
-		active: chatStore.jobStreaming,
-		belongsToCurrentSession: chatStore.jobStreamInCurrentSession,
-		text: chatStore.jobStreamText,
-		trace: chatStore.jobStreamTrace,
-		startedAt: chatStore.jobStreamStartedAt,
-		error: chatStore.jobStreamError,
-		pendingQuestion: chatStore.pendingQuestion,
-		pendingPermission: chatStore.pendingPermission,
-	}));
+	const stream = useChatStore(
+		useShallow((s) => ({
+			active: s.jobStreaming,
+			belongsToCurrentSession: s.jobStreamInCurrentSession,
+			text: s.jobStreamText,
+			trace: s.jobStreamTrace,
+			startedAt: s.jobStreamStartedAt,
+			error: s.jobStreamError,
+			pendingQuestion: s.pendingQuestion,
+			pendingPermission: s.pendingPermission,
+		})),
+	);
 	// The job store clears its live fields in the same update that appends the
 	// canonical assistant message. Keep the last live snapshot for the parent's
 	// deferred handoff so the timeline does not jump or briefly disappear.

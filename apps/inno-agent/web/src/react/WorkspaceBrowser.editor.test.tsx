@@ -2,7 +2,7 @@ import { act, cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
-import { workspaceStore, type WorkspacePreviewTab } from "../stores/workspace-store.js";
+import { getActivePreviewTab, useWorkspaceStore, type WorkspacePreviewTab } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
@@ -33,21 +33,23 @@ describe("Workspace preview editor isolation", () => {
 			getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
 			getClientRects: { configurable: true, value: () => [] },
 		});
-		workspaceStore.previewTabs = [editingTab("a.ts"), editingTab("b.ts")];
-		workspaceStore.activePreviewPath = "a.ts";
-		workspaceStore.streamingPreview = null;
-		workspaceStore.error = "";
-		workspaceStore.isLoadingTree = false;
-		workspaceStore.activeWorkspaceId = null;
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
+		useWorkspaceStore.setState({
+			previewTabs: [editingTab("a.ts"), editingTab("b.ts")],
+			activePreviewPath: "a.ts",
+			streamingPreview: null,
+			error: "",
+			isLoadingTree: false,
+			activeWorkspaceId: null,
+			loadTree: vi.fn(async () => undefined),
+		});
 		useSessionsStore.setState({ currentSessionId: null });
-		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	});
 
 	afterEach(() => {
 		cleanup();
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 		delete document.documentElement.dataset.theme;
 		Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 		Reflect.deleteProperty(Range.prototype, "getClientRects");
@@ -62,18 +64,18 @@ describe("Workspace preview editor isolation", () => {
 		await waitFor(() => expect(container.querySelector(".cm-editor")).toBeTruthy());
 		await waitFor(() => expect(editor().state.doc.toString()).toBe("draft a.ts"));
 		act(() => editor().dispatch({ changes: { from: 0, to: editor().state.doc.length, insert: "edited a.ts" } }));
-		expect(workspaceStore.editBuffer).toBe("edited a.ts");
-		act(() => workspaceStore.activatePreview("b.ts"));
+		expect(getActivePreviewTab(useWorkspaceStore.getState())?.editBuffer).toBe("edited a.ts");
+		act(() => useWorkspaceStore.getState().activatePreview("b.ts"));
 		await waitFor(() => expect(editor().state.doc.toString()).toBe("draft b.ts"));
 		let didUndo = false;
 		act(() => { didUndo = undo(editor()); });
 		expect(didUndo).toBe(false);
-		expect(workspaceStore.editBuffer).toBe("draft b.ts");
+		expect(getActivePreviewTab(useWorkspaceStore.getState())?.editBuffer).toBe("draft b.ts");
 		act(() => editor().dispatch({ changes: { from: 0, to: editor().state.doc.length, insert: "edited b.ts" } }));
 		act(() => { didUndo = undo(editor()); });
 		expect(didUndo).toBe(true);
-		expect(workspaceStore.editBuffer).toBe("draft b.ts");
-		act(() => workspaceStore.activatePreview("a.ts"));
+		expect(getActivePreviewTab(useWorkspaceStore.getState())?.editBuffer).toBe("draft b.ts");
+		act(() => useWorkspaceStore.getState().activatePreview("a.ts"));
 		await waitFor(() => expect(editor().state.doc.toString()).toBe("edited a.ts"));
 	});
 });

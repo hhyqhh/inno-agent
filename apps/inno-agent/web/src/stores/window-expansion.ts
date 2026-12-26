@@ -1,4 +1,4 @@
-import { appStore, type WorkspaceMode } from "./app-store.js";
+import { useAppStore, type WorkspaceMode } from "./app-store.js";
 import { useSettingsStore } from "./settings-store.js";
 import {
 	CHAT_BASELINE_WIDTH,
@@ -138,15 +138,16 @@ export async function ensureWindowForPanel(
 		onExpansionStart?: (plan: WindowExpansionPlan) => void;
 	} = {},
 ): Promise<PanelSpaceResult> {
-	const currentSidebarCollapsed = appStore.sidebarCollapsed;
-	const currentWorkspaceMode = appStore.workspaceMode;
-	const workspaceWidth = requestedWorkspaceWidth ?? appStore.workspaceWidth;
+	const appState = useAppStore.getState();
+	const currentSidebarCollapsed = appState.sidebarCollapsed;
+	const currentWorkspaceMode = appState.workspaceMode;
+	const workspaceWidth = requestedWorkspaceWidth ?? appState.workspaceWidth;
 	const workspaceMode = requestedWorkspaceMode ?? currentWorkspaceMode;
 	const isDesktop = Boolean(typeof window !== "undefined" && window.innoDesktop);
 	const leftWidth = getSidebarLayoutWidth(
 		currentSidebarCollapsed && side !== "left",
 		isDesktop,
-		appStore.sidebarWidth,
+		appState.sidebarWidth,
 	);
 	// In desktop mode the merged workspace panel sits inside the chat shell
 	// (right: 3px), so its actual width is effectiveWorkspaceWidth - 3px.

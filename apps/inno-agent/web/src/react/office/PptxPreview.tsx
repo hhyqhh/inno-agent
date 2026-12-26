@@ -4,7 +4,7 @@ import { ArrowRight, ChevronDown, ChevronUp, Download, FileText, GalleryVertical
 import { PptxScrollViewer, PptxViewer } from "@silurus/ooxml/pptx";
 import { math } from "@silurus/ooxml/math";
 import { useShallow } from "zustand/react/shallow";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore } from "../../stores/app-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PptxPreviewResult, PptxSlide, WorkspaceFileDetail } from "../../types/workspace.js";
 import { apiRawFetch } from "../../api/client.js";
@@ -32,7 +32,7 @@ type PptxViewMode = PptxFastViewMode | "pdf";
 
 function jumpToOfficeEngineInstall(): void {
 	usePluginsStore.getState().requestOfficeEngineInstall();
-	appStore.setPage("plugins");
+	useAppStore.getState().setPage("plugins");
 }
 
 function versionedSourceUrl(file: WorkspaceFileDetail): string {

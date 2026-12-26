@@ -1,15 +1,28 @@
 import { memo, useMemo, useRef } from "react";
-import { chatStore } from "../../stores/chat-store.js";
-import type { CancelledQuestion, ChatMessage, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
+import { useShallow } from "zustand/react/shallow";
+import { useChatStore } from "../../stores/chat-store.js";
+import type { CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion } from "../../types/chat.js";
 import type { OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { PermissionDialog } from "../PermissionDialog.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./MessageBubble.js";
 import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
 
 const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+const IDLE_STREAM_SNAPSHOT = {
+	text: "",
+	trace: [] as ChatTraceStep[],
+	completedTools: [] as ChatToolRecord[],
+	isSending: false,
+	isQueued: false,
+	isResumedStream: false,
+	streamingError: "",
+	streamingStartedAt: null as string | null,
+	streamingFinishedAt: null as string | null,
+	pendingQuestion: null as PendingQuestion | null,
+	pendingPermission: null as PendingPermission | null,
+};
 
 export interface ActiveAssistantTurnProps {
 	isLive: boolean;
@@ -79,19 +92,25 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	livePrependedTraceSteps,
 	liveAnsweredQuestionnaires,
 }: ActiveAssistantTurnProps) {
-	const stream = useStoreSnapshot(chatStore, () => ({
-		text: chatStore.streamingText,
-		trace: chatStore.streamingTrace,
-		completedTools: chatStore.completedTools,
-		isSending: chatStore.isSending,
-		isQueued: chatStore.isCurrentTurnQueued,
-		isResumedStream: chatStore.isResumedStream,
-		streamingError: chatStore.streamingError,
-		streamingStartedAt: chatStore.streamingStartedAt,
-		streamingFinishedAt: chatStore.streamingFinishedAt,
-		pendingQuestion: chatStore.pendingQuestion,
-		pendingPermission: chatStore.pendingPermission,
-	}), isLive);
+	const stream = useChatStore(
+		useShallow((s) =>
+			isLive
+				? {
+					text: s.streamingText,
+					trace: s.streamingTrace,
+					completedTools: s.completedTools,
+					isSending: s.isSending,
+					isQueued: s.isCurrentTurnQueued(),
+					isResumedStream: s.isResumedStream,
+					streamingError: s.streamingError,
+					streamingStartedAt: s.streamingStartedAt,
+					streamingFinishedAt: s.streamingFinishedAt,
+					pendingQuestion: s.pendingQuestion,
+					pendingPermission: s.pendingPermission,
+				}
+				: IDLE_STREAM_SNAPSHOT,
+		),
+	);
 
 	const hasLivePayload = Boolean(
 		isLive && (

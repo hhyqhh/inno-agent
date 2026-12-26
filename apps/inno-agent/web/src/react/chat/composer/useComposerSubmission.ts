@@ -2,13 +2,12 @@ import { useCallback, type MutableRefObject, type RefObject, type SetStateAction
 import { useTranslation } from "react-i18next";
 import { branchSessionBeforeMessage, type CreateSessionInput } from "../../../api/sessions.js";
 import { uploadWorkspaceFileWithProgress } from "../../../api/workspace.js";
-import { appStore } from "../../../stores/app-store.js";
-import { chatStore } from "../../../stores/chat-store.js";
+import { useAppStore } from "../../../stores/app-store.js";
+import { useChatStore } from "../../../stores/chat-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
-import { workspaceStore } from "../../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import type { AttachmentRef, ChatAttachments, ChatMessage } from "../../../types/chat.js";
 import { hasAnyAttachments, normalizeUserMessageContent } from "../../../utils/user-message-segments.js";
-import { useStoreSnapshot } from "../../hooks.js";
 import { promptConfirm } from "../../ui/index.js";
 import type { PendingPasteBlock, PendingUpload, PreparedInlineImage } from "../composer-utils.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
@@ -79,8 +78,8 @@ export function useComposerSubmission({
 	const draftRef = runtime.draftRef;
 	const editTargetRef = runtime.editTargetRef;
 
-	const followUpItems = useStoreSnapshot(chatStore, () => chatStore.getFollowUps(currentSessionId));
-	const followUpPaused = useStoreSnapshot(chatStore, () => chatStore.isFollowUpPaused(currentSessionId));
+	const followUpItems = useChatStore((s) => s.getFollowUps(currentSessionId));
+	const followUpPaused = useChatStore((s) => s.isFollowUpPaused(currentSessionId));
 
 	const clearComposerInput = useCallback(() => {
 		// Return failed uploads from live SmartInput slots before clearing them.
@@ -100,7 +99,7 @@ export function useComposerSubmission({
 
 	const handleEditFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
-		const item = chatStore.popFollowUpForEdit(currentSessionId, id);
+		const item = useChatStore.getState().popFollowUpForEdit(currentSessionId, id);
 		if (!item) return;
 		const normalizedPrompt = normalizeUserMessageContent(item.prompt);
 		runtime.draftRef.current = normalizedPrompt;
@@ -138,22 +137,22 @@ export function useComposerSubmission({
 
 	const handleRemoveFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
-		chatStore.removeFollowUp(currentSessionId, id);
+		useChatStore.getState().removeFollowUp(currentSessionId, id);
 	}, [currentSessionId]);
 
 	const handleResumeFollowUps = useCallback(() => {
 		if (!currentSessionId) return;
-		chatStore.resumeFollowUps(currentSessionId);
+		useChatStore.getState().resumeFollowUps(currentSessionId);
 	}, [currentSessionId]);
 
 	const handleClearFollowUps = useCallback(() => {
 		if (!currentSessionId) return;
-		chatStore.clearFollowUps(currentSessionId);
+		useChatStore.getState().clearFollowUps(currentSessionId);
 	}, [currentSessionId]);
 
 	const handleSteerFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
-		void chatStore.steerFollowUp(currentSessionId, id).then((ok) => {
+		void useChatStore.getState().steerFollowUp(currentSessionId, id).then((ok) => {
 			if (ok) showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
 			else showSmartToast(t("chat.followUp.steerFailed", "当前回复已结束或暂不可插话，已保留在队列中"), true);
 		});
@@ -233,10 +232,10 @@ export function useComposerSubmission({
 		}
 
 		if (loose.length > 0 || pendingUploads.some((item) => item.source === "workspace") || uploadedForBindings.length > 0) {
-			appStore.setRightPanelTab("preview");
-			if (appStore.workspaceMode === "collapsed") appStore.setWorkspaceMode("quarter");
-			if (workspaceStore.activeWorkspaceId !== targetWorkspaceId) await workspaceStore.setActiveWorkspace(targetWorkspaceId ?? null);
-			else await workspaceStore.loadTree();
+			useAppStore.getState().setRightPanelTab("preview");
+			if (useAppStore.getState().workspaceMode === "collapsed") useAppStore.getState().setWorkspaceMode("quarter");
+			if (useWorkspaceStore.getState().activeWorkspaceId !== targetWorkspaceId) await useWorkspaceStore.getState().setActiveWorkspace(targetWorkspaceId ?? null);
+			else await useWorkspaceStore.getState().loadTree();
 		}
 
 		const activeEngine = currentEngine();
@@ -267,7 +266,7 @@ export function useComposerSubmission({
 
 		const pendingUploads = [...uploads];
 		const pendingImages = [...inlineImages];
-		const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
+		const targetWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 
 		void (async () => {
 			setIsUploading(true);
@@ -289,7 +288,7 @@ export function useComposerSubmission({
 							: ""
 				);
 				if (!messageContent && !imagesForSteer?.length && !hasAnyAttachments(attachments)) return;
-				const ok = await chatStore.steerCurrentTurn(messageContent, imagesForSteer, attachments);
+				const ok = await useChatStore.getState().steerCurrentTurn(messageContent, imagesForSteer, attachments);
 				if (ok) {
 					clearComposerInput();
 					setUploads((current) => current.filter((entry) => entry.status === "failed"));
@@ -300,7 +299,7 @@ export function useComposerSubmission({
 					}
 				} else {
 					// Fall back to queueing so user input and prepared attachments are never dropped.
-					const queued = chatStore.enqueueFollowUp(currentSessionId, {
+					const queued = useChatStore.getState().enqueueFollowUp(currentSessionId, {
 						prompt: messageContent,
 						images: imagesForSteer,
 						attachments,
@@ -342,7 +341,7 @@ export function useComposerSubmission({
 			if (isWelcome || !currentSessionId) return;
 			const pendingUploads = [...uploads];
 			const pendingImages = [...inlineImages];
-			const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
+			const targetWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 			void (async () => {
 				setIsUploading(true);
 				try {
@@ -363,7 +362,7 @@ export function useComposerSubmission({
 								: ""
 					);
 					if (!messageContent && !imagesForFollowUp?.length && !hasAnyAttachments(attachments)) return;
-					const queued = chatStore.enqueueFollowUp(currentSessionId, {
+					const queued = useChatStore.getState().enqueueFollowUp(currentSessionId, {
 						prompt: messageContent,
 						images: imagesForFollowUp,
 						attachments,
@@ -407,7 +406,7 @@ export function useComposerSubmission({
 				}
 				if (!targetSessionId) return;
 
-				const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
+				const targetWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 				const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
 					targetWorkspaceId,
 					pendingUploads,
@@ -426,11 +425,11 @@ export function useComposerSubmission({
 
 				const editTarget = editTargetRef.current;
 				if (editTarget && editTarget.sessionId === targetSessionId) {
-					if (!chatStore.messages.some((message) => message.entryId === editTarget.entryId && message.role === "user")) {
+					if (!useChatStore.getState().messages.some((message) => message.entryId === editTarget.entryId && message.role === "user")) {
 						throw new Error(t("chat.editTargetMissing"));
 					}
 					await branchSessionBeforeMessage(editTarget.sessionId, editTarget.entryId);
-					if (!chatStore.branchBefore(editTarget.entryId)) throw new Error(t("chat.editTargetMissing"));
+					if (!useChatStore.getState().branchBefore(editTarget.entryId)) throw new Error(t("chat.editTargetMissing"));
 					editTargetRef.current = null;
 				} else if (editTarget) {
 					editTargetRef.current = null;
@@ -449,7 +448,7 @@ export function useComposerSubmission({
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 				}
 				useSessionsStore.getState().showPendingSession(targetSessionId, messageContent);
-				void chatStore.send(messageContent, imagesToSend, targetSessionId, attachments);
+				void useChatStore.getState().send(messageContent, imagesToSend, targetSessionId, attachments);
 			} catch (error) {
 				onWsError(error instanceof Error ? error.message : t("chat.errCreateSession"));
 			} finally {
@@ -499,7 +498,7 @@ export function useComposerSubmission({
 	}, [draftRef, engineRef, inputRef, resizeInput, runtime, setDraftHasContent, setDraftValue]);
 
 	const loadMessageForEdit = useCallback((message: ChatMessage) => {
-		if (chatStore.isSending || chatStore.pendingQuestion || isUploadingRef.current) return;
+		if (useChatStore.getState().isSending || useChatStore.getState().pendingQuestion || isUploadingRef.current) return;
 		const sessionId = currentSessionId;
 		const entryId = message.entryId;
 		if (!sessionId || !entryId) return;

@@ -1,14 +1,14 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { workspaceStore, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
+import { getActivePreviewTab, isStartTab, isStartTabKey, previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { appStore } from "../stores/app-store.js";
-import { btwStore, GLOBAL_BTW_SESSION_ID } from "../stores/btw-store.js";
+import { useAppStore } from "../stores/app-store.js";
+import { GLOBAL_BTW_SESSION_ID, useBtwStore } from "../stores/btw-store.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
 import { formatTerminalTabTitle } from "./terminal/TerminalDrawer.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { terminalStore } from "../stores/terminal-store.js";
-import { chatStore } from "../stores/chat-store.js";
+import { useTerminalStore } from "../stores/terminal-store.js";
+import { useChatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { Tooltip } from "./ui/index.js";
@@ -17,28 +17,30 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 
 describe("Workspace preview tab activation", () => {
 	beforeEach(() => {
-		appStore.workspaceMode = "half";
-		workspaceStore.activeSurface = "preview";
+		useAppStore.setState({ workspaceMode: "half" });
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 		useSessionsStore.setState({ currentSessionId: null, pendingNewSession: false });
-		chatStore.messages = [];
-		workspaceStore.previewTabs = ["a.ts", "b.ts"].map((path) => ({
-			path, name: path, isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
-			file: { path, name: path, kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: path },
-		}));
-		workspaceStore.activePreviewPath = "a.ts";
-		workspaceStore.streamingPreview = null;
-		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
+		useChatStore.setState({ messages: [] });
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
+		useWorkspaceStore.setState({
+			activeSurface: "preview",
+			previewTabs: ["a.ts", "b.ts"].map((path) => ({
+				path, name: path, isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
+				file: { path, name: path, kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: path },
+			})),
+			activePreviewPath: "a.ts",
+			streamingPreview: null,
+			selectFile: vi.fn(async () => undefined),
+		});
 	});
 
 	afterEach(async () => {
 		cleanup();
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		await terminalStore.disconnect();
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
+		await useTerminalStore.getState().disconnect();
 		for (const sessionKey of ["global", GLOBAL_BTW_SESSION_ID]) {
-			for (const tab of [...btwStore.tabsFor(sessionKey)]) btwStore.closeTab(sessionKey, tab.id);
-			btwStore.setDocked(false, sessionKey);
+			for (const tab of [...useBtwStore.getState().tabsFor(sessionKey)]) useBtwStore.getState().closeTab(sessionKey, tab.id);
+			useBtwStore.getState().setDocked(false, sessionKey);
 		}
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
@@ -47,109 +49,116 @@ describe("Workspace preview tab activation", () => {
 	it("activates a loaded tab without refetching its preview", () => {
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("tab", { name: "b.ts" }));
-		expect(workspaceStore.activePreviewPath).toBe("b.ts");
+		expect(useWorkspaceStore.getState().activePreviewPath).toBe("b.ts");
 		expect(screen.getByRole("tab", { name: "b.ts" }).getAttribute("aria-selected")).toBe("true");
-		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 	});
 
 	it("adds the live conversation only in fullscreen and switches surfaces without losing file drafts", () => {
 		vi.stubGlobal("innerWidth", 1600);
-		appStore.workspaceMode = "full";
+		useAppStore.setState({ workspaceMode: "full" });
 		useSessionsStore.setState({
 			currentSessionId: "session-a",
 			sessions: [{ id: "session-a", name: "Optimization", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
 		});
-		workspaceStore.previewTabs[0].isEditing = true;
-		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
+		const tabs = useWorkspaceStore.getState().previewTabs;
+		useWorkspaceStore.setState({
+			previewTabs: [{ ...tabs[0], isEditing: true, editBuffer: "unsaved draft" }, ...tabs.slice(1)],
+		});
 		render(<WorkspacePreviewTabs />);
 		const conversation = screen.getByRole("tab", { name: "Optimization" });
 		expect(conversation.querySelector("[data-inno-tab-close]")).toBeNull();
 		expect(conversation.getAttribute("aria-controls")).toBe("workspace-conversation-panel");
 		fireEvent.click(conversation);
-		expect(workspaceStore.activeSurface).toBe("conversation");
-		expect(workspaceStore.activePreviewPath).toBe("a.ts");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("conversation");
+		expect(useWorkspaceStore.getState().activePreviewPath).toBe("a.ts");
 		expect(conversation.getAttribute("aria-selected")).toBe("true");
 		fireEvent.keyDown(conversation, { key: "ArrowRight" });
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 		expect(screen.getByRole("tab", { name: "a.ts" }).getAttribute("aria-selected")).toBe("true");
-		expect(workspaceStore.previewTabs[0].editBuffer).toBe("unsaved draft");
+		expect(useWorkspaceStore.getState().previewTabs[0].editBuffer).toBe("unsaved draft");
 		fireEvent.click(conversation);
-		act(() => appStore.setWorkspaceMode("half"));
+		act(() => useAppStore.getState().setWorkspaceMode("half"));
 		expect(screen.queryByRole("tab", { name: "Optimization" })).toBeNull();
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 	});
 
 	it("does not add a conversation tab on the welcome page", () => {
-		appStore.workspaceMode = "full";
+		useAppStore.setState({ workspaceMode: "full" });
 		render(<WorkspacePreviewTabs />);
 		expect(screen.getAllByRole("tab")).toHaveLength(2);
 	});
 
 	it("retries an unloaded tab when activated", () => {
-		workspaceStore.previewTabs[1].file = null;
-		workspaceStore.previewTabs[1].error = "Failed to load";
+		const tabs = useWorkspaceStore.getState().previewTabs;
+		useWorkspaceStore.setState({
+			previewTabs: [tabs[0], { ...tabs[1], file: null, error: "Failed to load" }],
+		});
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("tab", { name: "b.ts" }));
-		expect(workspaceStore.selectFile).toHaveBeenCalledWith("b.ts", undefined, null);
+		expect(useWorkspaceStore.getState().selectFile).toHaveBeenCalledWith("b.ts", undefined, null);
 	});
 	it("keeps same-path tabs from different workspaces separate and closes only the chosen owner", () => {
 		useWorkspacesStore.setState({ workspaces: [{ id: "one", name: "First" }, { id: "two", name: "Second" }] as ReturnType<typeof useWorkspacesStore.getState>["workspaces"] });
-		workspaceStore.previewTabs = ["one", "two"].map((workspaceId) => ({ ...workspaceStore.previewTabs[0], workspaceId }));
-		workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
+		const base = useWorkspaceStore.getState().previewTabs[0];
+		const tabs = ["one", "two"].map((workspaceId) => ({ ...base, workspaceId }));
+		useWorkspaceStore.setState({ previewTabs: tabs, activePreviewPath: previewTabKey(tabs[0]) });
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("tab", { name: "a.ts · Second" }));
-		expect(workspaceStore.currentFileWorkspaceId).toBe("two");
+		expect(getActivePreviewTab(useWorkspaceStore.getState())?.workspaceId ?? null).toBe("two");
 		fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts · Second" }), { key: "Delete" });
-		expect(workspaceStore.previewTabs.map((tab) => tab.workspaceId)).toEqual(["one"]);
-		expect(workspaceStore.currentFileWorkspaceId).toBe("one");
+		expect(useWorkspaceStore.getState().previewTabs.map((tab) => tab.workspaceId)).toEqual(["one"]);
+		expect(getActivePreviewTab(useWorkspaceStore.getState())?.workspaceId ?? null).toBe("one");
 	});
 	it("mints a fresh start page per plus click and preserves edited files", () => {
-		workspaceStore.previewTabs[0].isEditing = true;
-		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
+		const tabs = useWorkspaceStore.getState().previewTabs;
+		useWorkspaceStore.setState({
+			previewTabs: [{ ...tabs[0], isEditing: true, editBuffer: "unsaved draft" }, ...tabs.slice(1)],
+		});
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
-		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(2);
-		expect(workspaceStore.previewTabs[0].editBuffer).toBe("unsaved draft");
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
-		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().previewTabs.filter(isStartTab)).toHaveLength(2);
+		expect(useWorkspaceStore.getState().previewTabs[0].editBuffer).toBe("unsaved draft");
+		expect(isStartTabKey(useWorkspaceStore.getState().activePreviewPath)).toBe(true);
+		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 	});
 	it("mints a fresh start page per plus click at the far right, even after a docked terminal", () => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.newStartPage();
-		terminalStore.createTab("docked");
-		workspaceStore.setActiveSurface("terminal");
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null });
+		useWorkspaceStore.getState().newStartPage();
+		useTerminalStore.getState().createTab("docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 		render(<WorkspacePreviewTabs />);
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
 		const labels = screen.getAllByRole("tab").map((tab) => tab.textContent);
 		expect(labels).toEqual(["workspaceStart.tab", "terminal.title", "workspaceStart.tab"]);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
-		expect(workspaceStore.activeSurface).toBe("preview");
+		expect(isStartTabKey(useWorkspaceStore.getState().activePreviewPath)).toBe(true);
+		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
 	});
 	it("closes tabs to the right across file and terminal tabs from the context menu", async () => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.newStartPage();
-		terminalStore.createTab("docked");
-		workspaceStore.newStartPage();
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null });
+		useWorkspaceStore.getState().newStartPage();
+		useTerminalStore.getState().createTab("docked");
+		useWorkspaceStore.getState().newStartPage();
 		render(<WorkspacePreviewTabs />);
 		const tabs = screen.getAllByRole("tab");
 		expect(tabs).toHaveLength(3);
 		fireEvent.contextMenu(tabs[0]);
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeTabsToRight" }));
 		await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-		expect(terminalStore.dockedTabs).toHaveLength(0);
-		expect(workspaceStore.previewTabs).toHaveLength(1);
+		expect(useTerminalStore.getState().dockedTabs).toHaveLength(0);
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(1);
 	});
 	it("preserves scroll, focus and file drafts when the tab row enters and leaves a sidebar drag", () => {
-		appStore.workspaceMode = "full";
+		useAppStore.setState({ workspaceMode: "full" });
 		useSessionsStore.setState({
 			currentSessionId: "session-a",
 			sessions: [{ id: "session-a", name: "Conversation", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
 		});
-		workspaceStore.previewTabs[0].isEditing = true;
-		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
+		const tabs = useWorkspaceStore.getState().previewTabs;
+		useWorkspaceStore.setState({
+			previewTabs: [{ ...tabs[0], isEditing: true, editBuffer: "unsaved draft" }, ...tabs.slice(1)],
+		});
 		const { rerender } = render(<WorkspacePreviewTabs />);
 		const strip = screen.getByRole("tablist");
 		const plus = screen.getByRole("button", { name: "workspaceStart.open" });
@@ -162,11 +171,11 @@ describe("Workspace preview tab activation", () => {
 			expect(document.activeElement).toBe(plus);
 		}
 		fireEvent.click(plus);
-		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(1);
-		expect(workspaceStore.previewTabs[0].editBuffer).toBe("unsaved draft");
+		expect(useWorkspaceStore.getState().previewTabs.filter(isStartTab)).toHaveLength(1);
+		expect(useWorkspaceStore.getState().previewTabs[0].editBuffer).toBe("unsaved draft");
 	});
 	it("keeps fullscreen tab geometry in the CSS track during sidebar toggles", () => {
-		appStore.workspaceMode = "full";
+		useAppStore.setState({ workspaceMode: "full" });
 		useSessionsStore.setState({
 			currentSessionId: "session-a",
 			sessions: [{ id: "session-a", name: "Conversation", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
@@ -187,21 +196,27 @@ describe("Workspace preview tab activation", () => {
 		expect(measure.mock.contexts.some((node) => node === plus || (node instanceof Node && strip.contains(node)))).toBe(false);
 	});
 	it("collapses the workspace when closing the last tab without opening a start page", () => {
-		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
-		workspaceStore.openStartPage();
-		render(<WorkspacePreviewTabs />);
-		fireEvent.keyDown(screen.getByRole("tab", { name: "workspaceStart.tab" }), { key: "Delete" });
-		expect(collapse).not.toHaveBeenCalled();
-		expect(workspaceStore.previewTabs).toHaveLength(2);
-		fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts" }), { key: "Delete" });
-		expect(collapse).not.toHaveBeenCalled();
-		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
-		expect(collapse).toHaveBeenCalledWith("collapsed");
-		expect(workspaceStore.previewTabs).toEqual([]);
+		const originalSetWorkspaceMode = useAppStore.getState().setWorkspaceMode;
+		const collapse = vi.fn((mode, viewportWidth) => originalSetWorkspaceMode(mode, viewportWidth));
+		useAppStore.setState({ setWorkspaceMode: collapse });
+		try {
+			useWorkspaceStore.getState().openStartPage();
+			render(<WorkspacePreviewTabs />);
+			fireEvent.keyDown(screen.getByRole("tab", { name: "workspaceStart.tab" }), { key: "Delete" });
+			expect(collapse).not.toHaveBeenCalled();
+			expect(useWorkspaceStore.getState().previewTabs).toHaveLength(2);
+			fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts" }), { key: "Delete" });
+			expect(collapse).not.toHaveBeenCalled();
+			fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
+			expect(collapse).toHaveBeenCalledWith("collapsed");
+			expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+		} finally {
+			useAppStore.setState({ setWorkspaceMode: originalSetWorkspaceMode });
+		}
 	});
 	it.each(["pointer", "keyboard"])("does not open the workspace tooltip after closing the last tab via %s", async (input) => {
-		workspaceStore.previewTabs = []; workspaceStore.activePreviewPath = null;
-		workspaceStore.openStartPage();
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null });
+		useWorkspaceStore.getState().openStartPage();
 		render(<><Tooltip label="Open workspace"><button className="inno-window-chrome-workspace-button">Workspace toggle</button></Tooltip><WorkspacePreviewTabs /></>);
 		const tab = screen.getByRole("tab", { name: "workspaceStart.tab" });
 		if (input === "pointer") fireEvent.click(tab.querySelector("[data-inno-tab-close]")!);
@@ -220,8 +235,8 @@ describe("Workspace preview tab activation", () => {
 			pendingNewSession: false,
 			sessions: [{ id: "s-conv", name: "验证 Python 的 print 误区", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
 		});
-		appStore.workspaceMode = "full";
-		workspaceStore.activeSurface = "preview";
+		useAppStore.setState({ workspaceMode: "full" });
+		useWorkspaceStore.setState({ activeSurface: "preview" });
 
 		try {
 			const { rerender } = render(<WorkspacePreviewTabs />);
@@ -239,10 +254,10 @@ describe("Workspace preview tab activation", () => {
 			fireEvent.change(filterInput, { target: { value: "" } });
 
 			fireEvent.click(conversationItem!);
-			expect(workspaceStore.activeSurface).toBe("conversation");
+			expect(useWorkspaceStore.getState().activeSurface).toBe("conversation");
 			await waitFor(() => expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull());
 
-			appStore.workspaceMode = "half";
+			useAppStore.setState({ workspaceMode: "half" });
 			rerender(<WorkspacePreviewTabs />);
 			fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
 			const halfDialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
@@ -261,17 +276,18 @@ describe("Workspace preview tab context menu", () => {
 	}));
 
 	beforeEach(() => {
-		workspaceStore.previewTabs = threeTabs.map((tab) => ({ ...tab }));
-		workspaceStore.activePreviewPath = "b.ts";
-		workspaceStore.streamingPreview = null;
-		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
+		useWorkspaceStore.setState({
+			previewTabs: threeTabs.map((tab) => ({ ...tab })),
+			activePreviewPath: "b.ts",
+			streamingPreview: null,
+			selectFile: vi.fn(async () => undefined),
+		});
 	});
 
 	afterEach(() => {
 		cleanup();
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.streamingPreview = null;
+		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 		vi.restoreAllMocks();
 	});
 
@@ -279,40 +295,48 @@ describe("Workspace preview tab context menu", () => {
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "b.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeOtherTabs" }));
-		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["b.ts"]);
-		expect(workspaceStore.activePreviewPath).toBe("b.ts");
+		expect(useWorkspaceStore.getState().previewTabs.map((tab) => tab.path)).toEqual(["b.ts"]);
+		expect(useWorkspaceStore.getState().activePreviewPath).toBe("b.ts");
 	});
 
 	it("closes tabs to the right, reactivating the anchor when the active tab was closed", () => {
-		workspaceStore.activePreviewPath = "c.ts";
+		useWorkspaceStore.setState({ activePreviewPath: "c.ts" });
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeTabsToRight" }));
-		expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["a.ts"]);
-		expect(workspaceStore.activePreviewPath).toBe("a.ts");
+		expect(useWorkspaceStore.getState().previewTabs.map((tab) => tab.path)).toEqual(["a.ts"]);
+		expect(useWorkspaceStore.getState().activePreviewPath).toBe("a.ts");
 	});
 
 	it("closes all tabs from the context menu and collapses the workspace", () => {
-		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
-		render(<WorkspacePreviewTabs />);
-		fireEvent.contextMenu(screen.getByRole("tab", { name: "c.ts" }));
-		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(workspaceStore.previewTabs).toEqual([]);
-		expect(workspaceStore.activePreviewPath).toBeNull();
-		expect(collapse).toHaveBeenCalledWith("collapsed");
+		const originalSetWorkspaceMode = useAppStore.getState().setWorkspaceMode;
+		const collapse = vi.fn((mode, viewportWidth) => originalSetWorkspaceMode(mode, viewportWidth));
+		useAppStore.setState({ setWorkspaceMode: collapse });
+		try {
+			render(<WorkspacePreviewTabs />);
+			fireEvent.contextMenu(screen.getByRole("tab", { name: "c.ts" }));
+			fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
+			expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+			expect(useWorkspaceStore.getState().activePreviewPath).toBeNull();
+			expect(collapse).toHaveBeenCalledWith("collapsed");
+		} finally {
+			useAppStore.setState({ setWorkspaceMode: originalSetWorkspaceMode });
+		}
 	});
 
 	it("offers only close-all over the streaming tab without touching file tabs", () => {
-		workspaceStore.streamingPreview = {
-			id: "s1", title: "generated.ts", language: "ts", content: "x", status: "streaming", source: "assistant", createdAt: 0, updatedAt: 0,
-		};
+		useWorkspaceStore.setState({
+			streamingPreview: {
+				id: "s1", title: "generated.ts", language: "ts", content: "x", status: "streaming", source: "assistant", createdAt: 0, updatedAt: 0,
+			},
+		});
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "generated.ts" }));
 		expect(screen.queryByRole("menuitem", { name: "files.closeOtherTabs" })).toBeNull();
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(workspaceStore.previewTabs).toEqual([]);
-		expect(workspaceStore.activePreviewPath).toBeNull();
-		expect(workspaceStore.streamingPreview?.title).toBe("generated.ts");
+		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+		expect(useWorkspaceStore.getState().activePreviewPath).toBeNull();
+		expect(useWorkspaceStore.getState().streamingPreview?.title).toBe("generated.ts");
 	});
 
 	it("defers tab-strip overflow measurement while window layout resizing is active", () => {
@@ -356,22 +380,26 @@ describe("Workspace preview tab context menu", () => {
 	});
 
 	it("prompts once when batch-closing multiple dirty tabs and preserves all tabs on cancel", () => {
-		workspaceStore.previewTabs[0].isEditing = true;
-		workspaceStore.previewTabs[0].editBuffer = "dirty-a";
-		workspaceStore.previewTabs[1].isEditing = true;
-		workspaceStore.previewTabs[1].editBuffer = "dirty-b";
+		const tabs = useWorkspaceStore.getState().previewTabs;
+		useWorkspaceStore.setState({
+			previewTabs: [
+				{ ...tabs[0], isEditing: true, editBuffer: "dirty-a" },
+				{ ...tabs[1], isEditing: true, editBuffer: "dirty-b" },
+				tabs[2],
+			],
+		});
 		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
 
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
 		expect(confirmSpy).toHaveBeenCalledTimes(1);
-		expect(workspaceStore.previewTabs).toHaveLength(3);
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(3);
 
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
 		expect(confirmSpy).toHaveBeenCalledTimes(2);
-		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
 	});
 
 	it("omits numeric suffixes for a single btw or terminal tab and compacts numbers when tabs close", async () => {
@@ -404,17 +432,16 @@ describe("Workspace preview tab context menu", () => {
 		expect(formatTerminalTabTitle({ number: 2 }, 2, translate)).toBe("终端 2");
 
 		// Verify live WorkspacePreviewTabs transitions for single vs multi docked btw/terminal tabs.
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		const btw1 = btwStore.createTab(GLOBAL_BTW_SESSION_ID)!;
-		btwStore.setDocked(true, GLOBAL_BTW_SESSION_ID);
-		const term1 = terminalStore.createTab("docked")!;
+		useWorkspaceStore.setState({ previewTabs: [], activePreviewPath: null });
+		const btw1 = useBtwStore.getState().createTab(GLOBAL_BTW_SESSION_ID)!;
+		useBtwStore.getState().setDocked(true, GLOBAL_BTW_SESSION_ID);
+		const term1 = useTerminalStore.getState().createTab("docked")!;
 		const { rerender } = render(<WorkspacePreviewTabs />);
 		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["btw.title", "terminal.title"]);
 
 		act(() => {
-			btwStore.createTab(GLOBAL_BTW_SESSION_ID);
-			terminalStore.createTab("docked");
+			useBtwStore.getState().createTab(GLOBAL_BTW_SESSION_ID);
+			useTerminalStore.getState().createTab("docked");
 		});
 		rerender(<WorkspacePreviewTabs />);
 		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
@@ -425,8 +452,8 @@ describe("Workspace preview tab context menu", () => {
 		]);
 
 		await act(async () => {
-			btwStore.closeTab(GLOBAL_BTW_SESSION_ID, btw1);
-			await terminalStore.closeTab(term1);
+			useBtwStore.getState().closeTab(GLOBAL_BTW_SESSION_ID, btw1);
+			await useTerminalStore.getState().closeTab(term1);
 		});
 		rerender(<WorkspacePreviewTabs />);
 		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["btw.title", "terminal.title"]);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { appStore, type WorkspaceMode } from "../stores/app-store.js";
+import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth } from "../stores/app-layout.js";
 import { WORKSPACE_CONVERSATION_TAB } from "../stores/workspace-store.js";
 import { getTabTriggerId } from "./ui/index.js";
@@ -27,12 +27,12 @@ export function DesktopWorkbench({ mode, workspaceWidth, chatContent, workspaceC
 	const workbenchRef = useRef<HTMLDivElement | null>(null);
 	// The old flex layout squeezed/reflowed every chat frame while maximizing.
 	// Retain the split width so the preview covers intact content, like sidebar clipping.
-	const reservedWidth = computeReservedWidth(chatMode, full, chatExpanded, workspaceWidth ?? appStore.workspaceWidth);
+	const reservedWidth = computeReservedWidth(chatMode, full, chatExpanded, workspaceWidth ?? useAppStore.getState().workspaceWidth);
 	useEffect(() => {
 		if (workspaceWidth !== undefined) return;
-		let prev = computeReservedWidth(chatMode, full, chatExpanded, appStore.workspaceWidth);
-		return appStore.on("change", () => {
-			const next = computeReservedWidth(chatMode, full, chatExpanded, appStore.workspaceWidth);
+		let prev = computeReservedWidth(chatMode, full, chatExpanded, useAppStore.getState().workspaceWidth);
+		return useAppStore.subscribe((state) => {
+			const next = computeReservedWidth(chatMode, full, chatExpanded, state.workspaceWidth);
 			if (next === prev) return;
 			prev = next;
 			workbenchRef.current?.style.setProperty("--inno-chat-reserved-width", `${next}px`);

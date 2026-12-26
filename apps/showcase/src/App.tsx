@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
-import { appStore, type AppPage, type WorkspaceMode } from "@inno-web/stores/app-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useAppStore, type AppPage, type WorkspaceMode } from "@inno-web/stores/app-store.js";
 import { useSessionsStore } from "@inno-web/stores/sessions-store.js";
 import { useSettingsStore } from "@inno-web/stores/settings-store.js";
 import { useWorkspacesStore } from "@inno-web/stores/workspaces-store.js";
-import { useStoreSnapshot } from "@inno-web/react/hooks.js";
 import { ChatCenter } from "@inno-web/react/ChatCenter.js";
 import { FeaturePage } from "@inno-web/react/FeaturePage.js";
 import { SessionSidebar } from "@inno-web/react/SessionSidebar.js";
@@ -49,12 +49,14 @@ function initializeShowcase(): Promise<void> {
  * pixel of the chat experience comes from apps/inno-agent/web source.
  */
 export function App() {
-	const app = useStoreSnapshot(appStore, () => ({
-		page: appStore.page,
-		sidebarCollapsed: appStore.sidebarCollapsed,
-		workspaceMode: appStore.workspaceMode,
-		workspaceWidth: appStore.workspaceWidth,
-	}));
+	const app = useAppStore(
+		useShallow((s) => ({
+			page: s.page,
+			sidebarCollapsed: s.sidebarCollapsed,
+			workspaceMode: s.workspaceMode,
+			workspaceWidth: s.workspaceWidth,
+		})),
+	);
 	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 
 	useEffect(() => {
@@ -83,13 +85,14 @@ export function App() {
 		return () => window.removeEventListener("hashchange", onHashChange);
 	}, []);
 
-	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => appStore.setWorkspaceMode(mode), []);
-	const setWorkspaceWidth = useCallback((width: number) => appStore.setWorkspaceWidth(width), []);
+	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => useAppStore.getState().setWorkspaceMode(mode), []);
+	const setWorkspaceWidth = useCallback((width: number) => useAppStore.getState().setWorkspaceWidth(width), []);
 	const noopSearch = useCallback(() => {}, []);
 	const openPreviewFile = useCallback((minimumWidth: number) => {
-		appStore.setRightPanelTab("preview");
-		appStore.setWorkspaceWidth(Math.max(minimumWidth, appStore.workspaceWidth));
-		appStore.setWorkspaceMode("half");
+		const appState = useAppStore.getState();
+		appState.setRightPanelTab("preview");
+		appState.setWorkspaceWidth(Math.max(minimumWidth, appState.workspaceWidth));
+		appState.setWorkspaceMode("half");
 	}, []);
 
 	// Same viewport breakpoint behavior as the product shell: collapse the
@@ -99,12 +102,12 @@ export function App() {
 		const mql = window.matchMedia("(max-width: 960px)");
 		const handler = (e: MediaQueryListEvent | MediaQueryList) => {
 			if (e.matches) {
-				if (!appStore.sidebarCollapsed) {
+				if (!useAppStore.getState().sidebarCollapsed) {
 					userExpandedSidebar.current = false;
-					appStore.setSidebarCollapsed(true);
+					useAppStore.getState().setSidebarCollapsed(true);
 				}
-			} else if (appStore.sidebarCollapsed && !userExpandedSidebar.current) {
-				appStore.setSidebarCollapsed(false);
+			} else if (useAppStore.getState().sidebarCollapsed && !userExpandedSidebar.current) {
+				useAppStore.getState().setSidebarCollapsed(false);
 			}
 		};
 		handler(mql);
@@ -115,8 +118,8 @@ export function App() {
 	useEffect(() => {
 		const mql = window.matchMedia("(max-width: 820px)");
 		const handler = (e: MediaQueryListEvent | MediaQueryList) => {
-			if (e.matches && appStore.workspaceMode === "half") {
-				appStore.setWorkspaceMode("collapsed");
+			if (e.matches && useAppStore.getState().workspaceMode === "half") {
+				useAppStore.getState().setWorkspaceMode("collapsed");
 			}
 		};
 		handler(mql);

@@ -2,7 +2,7 @@ import { memo, useMemo } from "react";
 import { Check, Copy, CornerUpLeft, FileText, Loader2, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { AgentTraceTimeline } from "../chat/AgentTraceTimeline.js";
 import { ModelSwitchDivider } from "../chat/ModelSwitchDivider.js";
@@ -130,7 +130,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 										className="inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] px-2 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-sidebar-active)] hover:text-[var(--inno-text)]"
 										onClick={() => {
 											if (ref.type === "file" && ref.path) {
-												void workspaceStore.selectFile(ref.path, undefined, ref.workspaceId ?? null);
+												void useWorkspaceStore.getState().selectFile(ref.path, undefined, ref.workspaceId ?? null);
 											} else if (ref.type === "session" && ref.sessionId) {
 												void useSessionsStore.getState().openSession(ref.sessionId);
 											}

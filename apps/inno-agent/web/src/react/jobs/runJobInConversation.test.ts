@@ -29,19 +29,21 @@ const sessionsState: { currentSessionId: string | null; preselectedWorkspaceId: 
 };
 
 vi.mock("../../stores/app-store.js", () => ({
-	appStore: { setPage: mocks.setPage },
+	useAppStore: { getState: () => ({ setPage: mocks.setPage }) },
 }));
 vi.mock("../../stores/chat-store.js", () => ({
-	chatStore: {
-		jobStreaming: true,
-		jobStreamSignal: null,
-		loadHistory: mocks.loadHistory,
-		beginJobStream: mocks.beginJobStream,
-		appendJobUserMessage: mocks.appendJobUserMessage,
-		applyJobStreamEvent: mocks.applyJobStreamEvent,
-		settleJobStream: mocks.settleJobStream,
-		settleJobStreamStopped: mocks.settleJobStreamStopped,
-		discardJobStream: mocks.discardJobStream,
+	useChatStore: {
+		getState: () => ({
+			jobStreaming: true,
+			jobStreamSignal: null,
+			loadHistory: mocks.loadHistory,
+			beginJobStream: mocks.beginJobStream,
+			appendJobUserMessage: mocks.appendJobUserMessage,
+			applyJobStreamEvent: mocks.applyJobStreamEvent,
+			settleJobStream: mocks.settleJobStream,
+			settleJobStreamStopped: mocks.settleJobStreamStopped,
+			discardJobStream: mocks.discardJobStream,
+		}),
 	},
 }));
 vi.mock("../../stores/jobs-store.js", () => ({
@@ -62,7 +64,7 @@ vi.mock("../../stores/sessions-store.js", () => ({
 	},
 }));
 vi.mock("../../stores/workspace-store.js", () => ({
-	workspaceStore: { activeWorkspaceId: "ws-1" },
+	useWorkspaceStore: { getState: () => ({ activeWorkspaceId: "ws-1" }) },
 }));
 vi.mock("../../stores/workspaces-store.js", () => ({
 	useWorkspacesStore: { getState: () => ({ hasLoaded: true, load: mocks.workspacesLoad, getById: mocks.getById }) },

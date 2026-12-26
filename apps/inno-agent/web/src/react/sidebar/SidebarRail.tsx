@@ -10,8 +10,7 @@ import {
 	Puzzle,
 	WandSparkles,
 } from "lucide-react";
-import type { AppPage } from "../../stores/app-store.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore, type AppPage } from "../../stores/app-store.js";
 import { prefetchPage } from "../page-prefetch.js";
 import { SegmentedControl, Tooltip } from "../ui/index.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
@@ -83,7 +82,7 @@ export function SidebarRail({
 		if (!collapsed) return;
 		onClosePreview();
 		if (onExpandSidebar) onExpandSidebar();
-		else appStore.setSidebarCollapsed(false);
+		else useAppStore.getState().setSidebarCollapsed(false);
 	};
 
 	return (

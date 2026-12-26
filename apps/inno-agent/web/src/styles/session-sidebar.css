@@ -6,8 +6,9 @@
 /* Single owner for shared sidebar navigation and workspace header rules so
    desktop, hover-preview, notebook, and drawer sidebars share one rhythm. */
 .inno-sidebar-app-title {
-	font-size: calc(var(--inno-ui-font-size) + 1px);
+	font-size: calc(var(--inno-ui-font-size) + 2px);
 	line-height: 22px;
+	letter-spacing: -0.025em;
 }
 
 .inno-sidebar-scope .inno-sidebar-nav-button {

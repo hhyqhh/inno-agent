@@ -7,7 +7,7 @@ import { ChannelRegistry, FileSendNotSupportedError } from "./channel.js";
 import type { ChannelName } from "./types.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
-import { incCounter } from "../utils/metrics.js";
+import { incCounter } from "../telemetry/local-telemetry.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { channelsLogger as logger } from "../logger.js";
 

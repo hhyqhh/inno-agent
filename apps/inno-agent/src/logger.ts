@@ -92,6 +92,8 @@ export interface LogContext {
 	channel?: string;
 	turnId?: string;
 	runId?: string;
+	traceId?: string;
+	spanId?: string;
 }
 
 const logContextStorage = new AsyncLocalStorage<LogContext>();
@@ -103,6 +105,8 @@ function compactContext(ctx: LogContext): LogContext {
 	if (ctx.channel) clean.channel = ctx.channel;
 	if (ctx.turnId) clean.turnId = ctx.turnId;
 	if (ctx.runId) clean.runId = ctx.runId;
+	if (ctx.traceId) clean.traceId = ctx.traceId;
+	if (ctx.spanId) clean.spanId = ctx.spanId;
 	return clean;
 }
 

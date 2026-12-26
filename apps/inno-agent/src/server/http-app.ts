@@ -1,6 +1,6 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { flushAllLoggers } from "../logger.js";
-import { renderPrometheus } from "../utils/metrics.js";
+import { renderPrometheus } from "../telemetry/local-telemetry.js";
 import type { ServerApp } from "../server-app.js";
 import type { ConfigStore } from "./config-store.js";
 import { buildDiagnosticsBundle } from "./diagnostics-bundle.js";

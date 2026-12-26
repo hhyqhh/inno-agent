@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
 import type { ChatAttachments } from "../shared/attachments.js";
-import { incCounter } from "../utils/metrics.js";
+import { incCounter } from "../telemetry/local-telemetry.js";
 
 export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 

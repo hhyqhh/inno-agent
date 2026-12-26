@@ -6,7 +6,7 @@ import type { StreamRegistry } from "../chat/stream-registry.js";
 import type { McpHubDiagnostics } from "../mcp/mcp-hub.js";
 import type { UnoSidecarDiagnostics } from "../office/uno-sidecar.js";
 import type { StateDb } from "../storage/state-db.js";
-import { metricsSnapshot, type MetricsSnapshot } from "../utils/metrics.js";
+import { metricsSnapshot, type MetricsSnapshot } from "../telemetry/local-telemetry.js";
 
 export interface EventLoopDelaySnapshot {
 	min: number;

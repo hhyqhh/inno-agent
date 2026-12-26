@@ -48,7 +48,7 @@ import {
 	createQuestionBridgePersistence,
 	createTurnLedgerAdapter,
 } from "./server/state-bridges.js";
-import { incCounter, observeMs } from "./utils/metrics.js";
+import { incCounter, observeMs } from "./telemetry/local-telemetry.js";
 import { resolveContainedPathAsync } from "./utils/path-safety.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
 import {

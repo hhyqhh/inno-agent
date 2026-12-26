@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PersistedQuestion } from "../shared/session-model.js";
-import { incCounter } from "../utils/metrics.js";
+import { incCounter } from "../telemetry/local-telemetry.js";
 
 export type { PersistedQuestion };
 

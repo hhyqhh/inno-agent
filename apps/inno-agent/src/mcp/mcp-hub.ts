@@ -27,7 +27,7 @@ import {
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
-import { incCounter, timedAsync } from "../utils/metrics.js";
+import { incCounter, timedAsync } from "../telemetry/local-telemetry.js";
 
 const hubLogger = logger.child({ module: "mcp-hub" });
 

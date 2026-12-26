@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { incCounter } from "../utils/metrics.js";
+import { incCounter } from "../telemetry/local-telemetry.js";
 
 export type PermissionDecision = "allow_once" | "allow_session" | "deny";
 

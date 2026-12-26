@@ -1,0 +1,26 @@
+{
+	"maxTotalLines": 16325,
+	"ratchetReminderDelta": 200,
+	"allowedFiles": [
+		"app.css",
+		"styles/agent-command-bubbles.css",
+		"styles/base.css",
+		"styles/chat-stage.css",
+		"styles/composer.css",
+		"styles/context-usage.css",
+		"styles/home.css",
+		"styles/layout.css",
+		"styles/markdown.css",
+		"styles/notices.css",
+		"styles/office-preview.css",
+		"styles/search.css",
+		"styles/session-sidebar.css",
+		"styles/skill-detail.css",
+		"styles/smart-input.css",
+		"styles/terminal.css",
+		"styles/trace.css",
+		"styles/ui-controls.css",
+		"styles/ui-overlays.css",
+		"styles/workspace.css"
+	]
+}

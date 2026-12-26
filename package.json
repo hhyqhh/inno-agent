@@ -16,6 +16,7 @@
 		"knip": "knip",
 		"verify": "node scripts/verify.mjs",
 		"check:translations": "node scripts/check-translations.mjs",
+		"check:css-budget": "node scripts/check-css-budget.mjs",
 		"test": "vitest run",
 		"test:integration": "vitest run --config vitest.integration.config.ts",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
@@ -41,7 +42,7 @@
 		"version:sync": "node scripts/sync-version.cjs",
 		"icons:generate": "node scripts/generate-icons.mjs",
 		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
-		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs scripts/check-translations.test.mjs scripts/verify.test.mjs"
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs scripts/check-translations.test.mjs scripts/check-css-budget.test.mjs scripts/verify.test.mjs"
 	},
 	"engines": {
 		"node": ">=22.19.0"

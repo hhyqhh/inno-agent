@@ -51,6 +51,12 @@ export const STEPS = [
 		profiles: ["full", "quick", "ci"],
 	},
 	{
+		name: "check:css-budget",
+		cmd: NPM_CMD,
+		args: ["run", "check:css-budget"],
+		profiles: ["full", "quick", "ci"],
+	},
+	{
 		name: "build:backend",
 		cmd: NPM_CMD,
 		args: ["--workspace", "inno-agent", "run", "build"],

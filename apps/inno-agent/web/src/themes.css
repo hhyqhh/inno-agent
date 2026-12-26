@@ -192,3 +192,30 @@
 	--inno-feishu-wing: #70dbc7;
 	--inno-qq-scarf: #f67878;
 }
+
+/* Tailwind v4 semantic token bridge: lets JSX use bg-inno-surface, text-inno-text,
+   border-inno-border, etc. while automatically tracking light/dark [data-theme]. */
+@theme inline {
+	--color-inno-bg: var(--inno-background);
+	--color-inno-surface: var(--inno-surface);
+	--color-inno-surface-muted: var(--inno-surface-muted);
+	--color-inno-surface-raised: var(--inno-surface-raised);
+	--color-inno-sidebar: var(--inno-sidebar-bg);
+	--color-inno-sidebar-active: var(--inno-sidebar-active);
+	--color-inno-chat: var(--inno-chat-bg);
+	--color-inno-workspace: var(--inno-workspace-bg);
+	--color-inno-border: var(--inno-border);
+	--color-inno-border-strong: var(--inno-border-strong);
+	--color-inno-text: var(--inno-text);
+	--color-inno-text-muted: var(--inno-text-muted);
+	--color-inno-text-subtle: var(--inno-text-subtle);
+	--color-inno-accent: var(--inno-accent);
+	--color-inno-accent-soft: var(--inno-accent-soft);
+	--color-inno-success: var(--inno-success);
+	--color-inno-warning: var(--inno-warning);
+	--color-inno-danger: var(--inno-danger);
+	--color-inno-card: var(--inno-card-bg);
+	--color-inno-chip: var(--inno-chip-bg);
+	--color-inno-primary: var(--inno-primary-bg);
+	--color-inno-primary-fg: var(--inno-primary-fg);
+}

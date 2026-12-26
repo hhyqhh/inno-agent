@@ -54,6 +54,8 @@
 		"@xterm/addon-fit": "^0.11.0",
 		"@xterm/addon-web-links": "^0.12.0",
 		"@xterm/xterm": "^6.0.0",
+		"class-variance-authority": "^0.7.1",
+		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"cytoscape": "^3.35.0",
 		"docx-preview": "^0.4.1",
@@ -78,7 +80,9 @@
 		"react-i18next": "^18.0.3",
 		"remark-github-blockquote-alert": "^2.1.1",
 		"streamdown": "^2.8.1",
-		"xlsx": "file:../../../vendor/xlsx-0.20.3.tgz"
+		"tailwind-merge": "^3.7.3",
+		"xlsx": "file:../../../vendor/xlsx-0.20.3.tgz",
+		"yaml": "^2.9.1"
 	},
 	"devDependencies": {
 		"@types/cytoscape": "^3.21.9",

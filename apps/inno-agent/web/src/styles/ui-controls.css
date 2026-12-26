@@ -888,24 +888,26 @@
 
 
 /* ─── Slider ────────────────────────────────────────────────────────────────
-   Discrete named stops. A native range input handles keyboard, touch and
-   assistive tech; the capsule track, fill, stop dots and thumb are painted
-   beneath it and never receive pointer events. */
+   Discrete named stops inside a recessed 22px squircle channel with 1 crisp
+   vertical stop pillar per stop and an 18x18px machined cap. On the top stop,
+   a pure 2-color brand aurora flows left-to-right via GPU translate3d while a
+   minimal piercing light arrow ignites each pillar's concave 4-point star and
+   charges the cap's vertical core (strictly transform + opacity, 0 paint). */
 .inno-ui-slider {
+	--inno-slider-cycle: 3.0s;
+	--inno-slider-detent-ease: cubic-bezier(0.18, 1.2, 0.32, 1);
 	position: relative;
 	width: 100%;
-	height: 30px;
-	/* Avoid `contain: paint` here because the thumb and max-stop track glow
-	   intentionally paint box-shadows outside the slider's 100% × 30px box. */
+	height: 28px;
 	contain: layout style;
+	user-select: none;
 }
 
 .inno-ui-slider[data-disabled="true"] {
 	opacity: 0.5;
 }
 
-.inno-ui-slider:has(.inno-ui-slider__range:focus-visible) {
-	border-radius: 8px;
+.inno-ui-slider:has(.inno-ui-slider__range:focus-visible) .inno-ui-slider__track {
 	outline: 2px solid var(--inno-focus-border);
 	outline-offset: 2px;
 }
@@ -916,33 +918,45 @@
 	pointer-events: none;
 }
 
-/* The edge is an inset shadow so the fill, a child, covers it where it has reached. */
+/* Recessed 22px squircle channel — zero outer glow shadow on MAX. */
 .inno-ui-slider__track {
 	position: absolute;
-	inset: 5px 0;
+	inset: 3px 0;
 	overflow: hidden;
 	contain: layout style paint;
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--inno-text) 10%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--inno-text) 10%, transparent);
+	border-radius: 7px;
+	background: var(--inno-slider-track-bg);
+	box-shadow:
+		inset 0 1.5px 2.5px color-mix(in srgb, var(--inno-text) 8%, transparent),
+		inset 0 0 0 1px color-mix(in srgb, var(--inno-text) 9%, transparent);
 	transition: box-shadow var(--inno-dur-modal) var(--inno-ease-out);
 }
 
-.inno-ui-slider[data-max="true"] .inno-ui-slider__track {
+:root[data-theme="dark"] .inno-ui-slider__track {
 	box-shadow:
-		inset 0 0 0 1px color-mix(in srgb, var(--inno-slider-fill-max) 24%, transparent),
-		0 0 8px -2px color-mix(in srgb, var(--inno-slider-fill-max) 32%, transparent);
+		inset 0 1.5px 2.5px rgba(0, 0, 0, 0.62),
+		inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+		0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.inno-ui-slider[data-max="true"] .inno-ui-slider__track {
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--inno-slider-fill-max) 26%, transparent);
 }
 
 .inno-ui-slider__fill {
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
-	border-radius: 999px;
-	background: var(--inno-slider-fill);
-	will-change: transform;
+	border-radius: inherit;
+	background: linear-gradient(
+		90deg,
+		var(--inno-slider-fill-low-start) 0%,
+		var(--inno-slider-fill-low-end) 100%
+	);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+	will-change: transform, opacity;
 	transition:
-		transform var(--inno-dur-fast) var(--inno-ease-out),
+		transform 195ms var(--inno-slider-detent-ease),
 		opacity var(--inno-dur-fast) var(--inno-ease-out);
 }
 
@@ -950,188 +964,454 @@
 	opacity: 0;
 }
 
-/* The top-stop gradient is always painted; only its opacity changes, because a
-   solid color and a gradient cannot be interpolated directly. */
-.inno-ui-slider__fill::before {
-	content: "";
+.inno-ui-slider__fill-mid {
 	position: absolute;
 	inset: 0;
-	border-radius: inherit;
 	opacity: 0;
 	background: linear-gradient(
 		90deg,
-		var(--inno-slider-fill) 0%,
-		var(--inno-slider-fill-max) 50%,
-		var(--inno-slider-fill) 100%
+		var(--inno-slider-fill-mid-start) 0%,
+		var(--inno-slider-fill-mid-end) 100%
 	);
-	background-size: 200% 100%;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 	transition: opacity var(--inno-dur-modal) var(--inno-ease-out);
 }
 
-.inno-ui-slider__fill[data-max="true"]::before {
+.inno-ui-slider[data-tier="mid"] .inno-ui-slider__fill-mid {
 	opacity: 1;
-	animation: inno-ui-slider-aurora-flow 4.5s linear infinite;
 }
 
-/* Soft sheen sweeping left-to-right across the maxed-out track. */
-.inno-ui-slider__fill[data-max="true"]::after {
-	content: "";
-	position: absolute;
-	inset: -2px auto -2px 0;
-	width: 34%;
-	background: linear-gradient(
-		108deg,
-		transparent 18%,
-		color-mix(in srgb, var(--inno-slider-thumb) 26%, transparent) 50%,
-		transparent 82%
-	);
-	filter: blur(1px);
-	animation: inno-ui-slider-shimmer-sweep 3.2s var(--inno-ease-in-out) infinite;
-}
-
-@keyframes inno-ui-slider-aurora-flow {
-	0% {
-		background-position: 0% 50%;
-	}
-
-	100% {
-		background-position: 200% 50%;
-	}
-}
-
-@keyframes inno-ui-slider-shimmer-sweep {
-	0% {
-		transform: translateX(-140%);
-		opacity: 0;
-	}
-
-	25% {
-		opacity: 0.75;
-	}
-
-	70% {
-		opacity: 0.65;
-	}
-
-	100% {
-		transform: translateX(340%);
-		opacity: 0;
-	}
-}
-
-.inno-ui-slider__bubbles {
+/* Pure 2-color classic brand blue <-> violet left-to-right flowing aurora. */
+.inno-ui-slider__fill-max-wrap {
 	position: absolute;
 	inset: 0;
+	overflow: hidden;
+	opacity: 0;
+	transition: opacity var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-ui-slider[data-max="true"] .inno-ui-slider__fill-max-wrap {
+	opacity: 1;
+}
+
+.inno-ui-slider__fill-max-wrap::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 	pointer-events: none;
 }
 
-/* Full-width lane translates via GPU-composited transform so particles traverse the entire track. */
-.inno-ui-slider__bubble-lane {
+.inno-ui-slider__fill-max {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 200%;
+	background: linear-gradient(
+		90deg,
+		var(--inno-slider-fill) 0%,
+		var(--inno-slider-fill-max) 25%,
+		var(--inno-slider-fill) 50%,
+		var(--inno-slider-fill-max) 75%,
+		var(--inno-slider-fill) 100%
+	);
+	will-change: transform;
+	transform: translate3d(-50%, 0, 0);
+}
+
+.inno-ui-slider__fill-max.is-flowing {
+	animation: inno-ui-slider-aurora-right 4.2s linear infinite;
+}
+
+@keyframes inno-ui-slider-aurora-right {
+	0% {
+		transform: translate3d(-50%, 0, 0);
+	}
+	100% {
+		transform: translate3d(0%, 0, 0);
+	}
+}
+
+/* Taut 1px center bowstring line (mounted only on MAX). */
+.inno-ui-slider__conduit {
+	position: absolute;
+	left: 11px;
+	right: 11px;
+	top: 50%;
+	height: 1px;
+	transform: translateY(-50%);
+	background: linear-gradient(
+		90deg,
+		rgba(255, 255, 255, 0.14) 0%,
+		rgba(255, 255, 255, 0.28) 55%,
+		rgba(255, 255, 255, 0.36) 100%
+	);
+	animation: inno-ui-slider-string-taut var(--inno-slider-cycle) ease-out infinite;
+}
+
+@keyframes inno-ui-slider-string-taut {
+	0%, 40%, 100% {
+		opacity: 0.42;
+	}
+	9.5% {
+		opacity: 0.92;
+	}
+	25% {
+		opacity: 1;
+	}
+}
+
+/* Minimal piercing light arrow (mounted only on MAX). */
+.inno-ui-slider__arrow-lane {
+	position: absolute;
+	inset: 0 11px;
+}
+
+.inno-ui-slider__arrow-carrier {
 	position: absolute;
 	inset: 0;
-	animation: inno-ui-slider-bubble-flow cubic-bezier(0.4, 0, 0.7, 1) infinite;
+	width: 100%;
+	will-change: transform;
+	animation: inno-ui-slider-arrow-flight var(--inno-slider-cycle) linear infinite;
 }
 
-.inno-ui-slider__bubble {
+@keyframes inno-ui-slider-arrow-flight {
+	0%, 10% {
+		transform: translate3d(0%, 0, 0);
+	}
+	24%, 100% {
+		transform: translate3d(100%, 0, 0);
+	}
+}
+
+.inno-ui-slider__arrow-body {
 	position: absolute;
+	top: 50%;
 	left: 0;
-	border-radius: 999px;
-	background: var(--inno-slider-thumb);
-	opacity: 0.55;
+	width: 72px;
+	height: 11px;
+	margin-top: -5.5px;
+	margin-left: -72px;
+	transform-origin: 100% 50%;
+	will-change: transform, opacity;
+	animation: inno-ui-slider-arrow-kinetic var(--inno-slider-cycle) cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
 }
 
-.inno-ui-slider__bubble[data-glow="true"] {
-	box-shadow: 0 0 4px color-mix(in srgb, var(--inno-slider-thumb) 60%, transparent);
-}
-
-@keyframes inno-ui-slider-bubble-flow {
+@keyframes inno-ui-slider-arrow-kinetic {
 	0% {
-		transform: translateX(-4%) scale(0.75);
 		opacity: 0;
+		transform: translate3d(-1px, 0, 0) scaleX(0.35);
 	}
-
-	20% {
-		opacity: 0.65;
+	4% {
+		opacity: 0.85;
+		transform: translate3d(0px, 0, 0) scaleX(0.6);
 	}
-
-	78% {
-		opacity: 0.65;
+	9% {
+		opacity: 1;
+		transform: translate3d(-4px, 0, 0) scaleX(0.76);
 	}
-
-	100% {
-		transform: translateX(102%) scale(1);
+	10.5% {
+		opacity: 1;
+		transform: translate3d(0px, 0, 0) scaleX(1.18);
+	}
+	23.5% {
+		opacity: 1;
+		transform: translate3d(0px, 0, 0) scaleX(1.14);
+	}
+	25% {
+		opacity: 0.9;
+		transform: translate3d(2px, 0, 0) scaleX(0.45);
+	}
+	28.5%, 100% {
 		opacity: 0;
+		transform: translate3d(3px, 0, 0) scaleX(0.06);
 	}
 }
 
+.inno-ui-slider__arrow-svg {
+	width: 72px;
+	height: 11px;
+	display: block;
+	overflow: visible;
+}
+
+/* Sparse vertical stop pillars — strictly 1 per stop, static on off/low/mid. */
 .inno-ui-slider__stops {
 	position: absolute;
-	inset: 0 12px;
+	inset: 0 11px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 }
 
-/* A filled dot keeps the thumb's white in both themes; a neutral gray would not read on the fill. */
 .inno-ui-slider__stop {
-	width: 4px;
-	height: 4px;
+	position: relative;
+	width: 2px;
+	height: 13px;
 	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-ui-slider__pin {
+	position: relative;
+	z-index: 2;
+	width: 2px;
+	height: 100%;
 	border-radius: 999px;
-	background: color-mix(in srgb, var(--inno-text) 28%, transparent);
-	scale: 1;
+	background: color-mix(in srgb, var(--inno-text) 24%, transparent);
+	transform-origin: center;
+	transform: scaleY(var(--inno-slider-rest-scale, 0.5));
 	transition:
-		scale var(--inno-dur-fast) var(--inno-ease-out),
-		opacity var(--inno-dur-fast) var(--inno-ease-out),
-		background-color var(--inno-dur-fast) var(--inno-ease-out);
+		transform var(--inno-dur-ui) var(--inno-ease-out),
+		background-color var(--inno-dur-ui) var(--inno-ease-out),
+		opacity var(--inno-dur-fast) var(--inno-ease-out);
 }
 
-.inno-ui-slider__stop[data-filled="true"] {
+/* Filled pillars stay white in both themes so they read cleanly on the brand fill. */
+.inno-ui-slider__stop[data-filled="true"] .inno-ui-slider__pin {
+	background: color-mix(in srgb, var(--inno-slider-thumb) 56%, transparent);
+}
+
+.inno-ui-slider__stop[data-hovered="true"] .inno-ui-slider__pin {
+	transform: scaleY(0.9);
+	background: color-mix(in srgb, var(--inno-text) 68%, transparent);
+}
+
+.inno-ui-slider__stop[data-filled="true"][data-hovered="true"] .inno-ui-slider__pin {
 	background: var(--inno-slider-thumb);
-	opacity: 0.45;
 }
 
-.inno-ui-slider__stop[data-hovered="true"] {
-	scale: 1.75;
-	opacity: 1;
+.inno-ui-slider__stop[data-active="true"] .inno-ui-slider__pin {
+	opacity: 0;
 }
 
-/* Full-travel lane (width = track - thumb) translates by progress% on the compositor. */
+.inno-ui-slider__sparkle {
+	position: absolute;
+	z-index: 4;
+	width: 14px;
+	height: 16px;
+	color: var(--inno-slider-thumb);
+	opacity: 0;
+	transform-origin: center;
+	will-change: transform, opacity;
+	animation: inno-ui-slider-pierce-star var(--inno-slider-cycle) cubic-bezier(0.2, 1.15, 0.32, 1) var(--inno-slider-hit-delay, 0s) infinite;
+}
+
+@keyframes inno-ui-slider-pierce-star {
+	0%, 0.4% {
+		opacity: 0;
+		transform: scale(0.14) rotate(-20deg);
+	}
+	2.6% {
+		opacity: 1;
+		transform: scale(1.12) rotate(0deg);
+	}
+	9% {
+		opacity: 0.85;
+		transform: scale(0.88) rotate(8deg);
+	}
+	17%, 100% {
+		opacity: 0;
+		transform: scale(0.14) rotate(20deg);
+	}
+}
+
+/* Full-travel lane (width = track - 22px) translates by progress% on the compositor. */
 .inno-ui-slider__thumb-lane {
 	position: absolute;
-	inset: 3px 24px 3px 0;
+	inset: 5px 20px 5px 2px;
 	will-change: transform;
-	transition: transform var(--inno-dur-fast) var(--inno-ease-out);
+	transition: transform 195ms var(--inno-slider-detent-ease);
 }
 
+/* Rock-steady 18x18px machined squircle cap (zero displacement on arrow impact). */
 .inno-ui-slider__thumb {
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 24px;
-	height: 24px;
-	border-radius: 999px;
-	background: var(--inno-slider-thumb);
+	position: relative;
+	width: 18px;
+	height: 18px;
+	border-radius: 5px;
+	background: linear-gradient(180deg, var(--inno-slider-thumb) 0%, var(--inno-slider-thumb-end) 100%);
 	box-shadow:
-		0 1px 3px color-mix(in srgb, var(--inno-text) 24%, transparent),
-		0 0 0 0.5px color-mix(in srgb, var(--inno-text) 10%, transparent);
-	transition: box-shadow var(--inno-dur-modal) var(--inno-ease-out);
+		0 2px 5px rgba(15, 23, 42, 0.16),
+		0 1px 1.5px rgba(15, 23, 42, 0.09),
+		inset 0 1px 0 var(--inno-slider-thumb),
+		inset 0 0 0 1px rgba(15, 23, 42, 0.12);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	transform-origin: center;
+	transition:
+		transform var(--inno-dur-fast) var(--inno-ease-out),
+		box-shadow var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+:root[data-theme="dark"] .inno-ui-slider__thumb {
+	box-shadow:
+		0 3px 9px rgba(0, 0, 0, 0.52),
+		0 1px 2px rgba(0, 0, 0, 0.36),
+		inset 0 1px 0 var(--inno-slider-thumb),
+		inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+
+@media (hover: hover) {
+	.inno-ui-slider:not([data-disabled="true"]):hover .inno-ui-slider__thumb {
+		transform: scale(1.04);
+	}
+}
+
+.inno-ui-slider.is-dragging .inno-ui-slider__thumb,
+.inno-ui-slider:not([data-disabled="true"]):has(.inno-ui-slider__range:active) .inno-ui-slider__thumb {
+	transform: scale(0.93);
 }
 
 .inno-ui-slider[data-max="true"] .inno-ui-slider__thumb {
 	box-shadow:
-		0 0 0 1.5px color-mix(in srgb, var(--inno-slider-fill-max) 38%, transparent),
-		0 0 8px color-mix(in srgb, var(--inno-slider-fill-max) 32%, transparent),
-		0 1px 3px color-mix(in srgb, var(--inno-text) 20%, transparent);
+		0 2px 6px rgba(15, 23, 42, 0.16),
+		0 1px 1.5px rgba(15, 23, 42, 0.09),
+		inset 0 1px 0 var(--inno-slider-thumb),
+		inset 0 0 0 1px color-mix(in srgb, var(--inno-slider-fill-max) 34%, transparent);
 }
 
-/* The native range spans the whole hit area with an invisible thumb the same
-   size as the painted one, so first and last stops line up with it. */
+:root[data-theme="dark"] .inno-ui-slider[data-max="true"] .inno-ui-slider__thumb {
+	box-shadow:
+		0 3px 9px rgba(0, 0, 0, 0.52),
+		0 1px 2px rgba(0, 0, 0, 0.36),
+		inset 0 1px 0 var(--inno-slider-thumb),
+		inset 0 0 0 1px color-mix(in srgb, var(--inno-slider-fill-max) 48%, var(--inno-slider-thumb));
+}
+
+/* Recessed vertical jewel window inside the cap. */
+.inno-ui-slider__seat {
+	position: relative;
+	width: 7px;
+	height: 12px;
+	border-radius: 2.5px;
+	overflow: hidden;
+	background: rgba(25, 29, 38, 0.055);
+	box-shadow: inset 0 1px 1.5px rgba(25, 29, 38, 0.09);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+:root[data-theme="dark"] .inno-ui-slider__seat {
+	background: rgba(25, 29, 38, 0.085);
+	box-shadow: inset 0 1px 1.5px rgba(25, 29, 38, 0.15);
+}
+
+.inno-ui-slider__seat-charge {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: radial-gradient(
+		ellipse 80% 72% at 50% 50%,
+		var(--inno-slider-seat-glow) 0%,
+		transparent 100%
+	);
+	opacity: 0;
+	transform: scaleY(0.35);
+	will-change: transform, opacity;
+	animation: inno-ui-slider-seat-charge var(--inno-slider-cycle) var(--inno-ease-out) var(--inno-slider-cap-hit-delay, 0.642s) infinite;
+}
+
+@keyframes inno-ui-slider-seat-charge {
+	0%, 0.5% {
+		opacity: 0;
+		transform: scaleY(0.35);
+	}
+	3% {
+		opacity: 1;
+		transform: scaleY(1.08);
+	}
+	19%, 100% {
+		opacity: 0;
+		transform: scaleY(0.5);
+	}
+}
+
+/* Clean vertical core bar (charges vertically on MAX impact, never turns into a star). */
+.inno-ui-slider__core {
+	position: relative;
+	z-index: 2;
+	width: 2px;
+	height: 8.5px;
+	border-radius: 999px;
+	background: rgba(25, 29, 38, 0.26);
+	transform-origin: center;
+	transition:
+		background var(--inno-dur-modal) var(--inno-ease-out),
+		transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-slider[data-tier="low"] .inno-ui-slider__core {
+	background: var(--inno-slider-fill-low-end);
+}
+
+.inno-ui-slider[data-tier="mid"] .inno-ui-slider__core {
+	background: var(--inno-slider-fill-mid-end);
+}
+
+.inno-ui-slider[data-tier="max"] .inno-ui-slider__core {
+	background: linear-gradient(180deg, var(--inno-slider-fill) 0%, var(--inno-slider-fill-max) 100%);
+	animation: inno-ui-slider-core-charge var(--inno-slider-cycle) var(--inno-ease-out) var(--inno-slider-cap-hit-delay, 0.642s) infinite;
+}
+
+.inno-ui-slider__core-peak {
+	position: absolute;
+	z-index: 3;
+	width: 2.2px;
+	height: 10px;
+	border-radius: 999px;
+	background: linear-gradient(
+		180deg,
+		var(--inno-slider-core-peak) 0%,
+		var(--inno-slider-thumb) 50%,
+		var(--inno-slider-core-peak) 100%
+	);
+	opacity: 0;
+	transform: scaleY(0.25);
+	transform-origin: center;
+	will-change: transform, opacity;
+	animation: inno-ui-slider-core-incandesce var(--inno-slider-cycle) var(--inno-ease-out) var(--inno-slider-cap-hit-delay, 0.642s) infinite;
+}
+
+@keyframes inno-ui-slider-core-charge {
+	0%, 24%, 100% {
+		transform: scaleY(0.92);
+	}
+	2.8% {
+		transform: scaleY(1.22);
+	}
+	14% {
+		transform: scaleY(1);
+	}
+}
+
+@keyframes inno-ui-slider-core-incandesce {
+	0%, 0.4% {
+		opacity: 0;
+		transform: scaleY(0.2);
+	}
+	2.8% {
+		opacity: 0.96;
+		transform: scaleY(1.05);
+	}
+	16%, 100% {
+		opacity: 0;
+		transform: scaleY(0.35);
+	}
+}
+
+/* The native range spans the whole hit area with an invisible thumb aligned
+   with the 22px travel span, so first and last stops match the cap center. */
 .inno-ui-slider__range {
 	position: absolute;
 	inset: 0;
 	width: 100%;
-	height: 30px;
+	height: 28px;
 	margin: 0;
 	appearance: none;
 	background: transparent;
@@ -1144,30 +1424,30 @@
 }
 
 .inno-ui-slider__range::-webkit-slider-runnable-track {
-	height: 30px;
+	height: 28px;
 	background: transparent;
 }
 
 .inno-ui-slider__range::-webkit-slider-thumb {
 	appearance: none;
-	width: 24px;
-	height: 24px;
+	width: 22px;
+	height: 22px;
 	margin-top: 3px;
 	border: 0;
-	border-radius: 50%;
+	border-radius: 5px;
 	background: transparent;
 }
 
 .inno-ui-slider__range::-moz-range-track {
-	height: 30px;
+	height: 28px;
 	background: transparent;
 }
 
 .inno-ui-slider__range::-moz-range-thumb {
-	width: 24px;
-	height: 24px;
+	width: 22px;
+	height: 22px;
 	border: 0;
-	border-radius: 50%;
+	border-radius: 5px;
 	background: transparent;
 }
 
@@ -1176,22 +1456,27 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.inno-ui-slider__bubbles,
-	.inno-ui-slider__fill[data-max="true"]::after {
+	.inno-ui-slider__arrow-lane,
+	.inno-ui-slider__sparkle,
+	.inno-ui-slider__seat-charge,
+	.inno-ui-slider__core-peak {
 		display: none;
 	}
 
-	.inno-ui-slider__bubble-lane,
-	.inno-ui-slider__fill[data-max="true"]::before {
+	.inno-ui-slider__fill-max.is-flowing,
+	.inno-ui-slider__conduit,
+	.inno-ui-slider[data-tier="max"] .inno-ui-slider__core {
 		animation: none;
 	}
 
 	.inno-ui-slider__thumb-lane,
 	.inno-ui-slider__thumb,
 	.inno-ui-slider__fill,
-	.inno-ui-slider__fill::before,
+	.inno-ui-slider__fill-mid,
+	.inno-ui-slider__fill-max-wrap,
 	.inno-ui-slider__track,
-	.inno-ui-slider__stop {
+	.inno-ui-slider__pin,
+	.inno-ui-slider__core {
 		transition: none;
 	}
 }
@@ -1230,6 +1515,14 @@
 	animation: inno-rolling-label-out var(--inno-dur-modal) cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
+.inno-ui-rolling-label[data-direction="down"] .inno-ui-rolling-label__item.is-entering {
+	animation-name: inno-rolling-label-in-down;
+}
+
+.inno-ui-rolling-label[data-direction="down"] .inno-ui-rolling-label__item.is-leaving {
+	animation-name: inno-rolling-label-out-down;
+}
+
 @keyframes inno-rolling-label-in {
 	from {
 		transform: translateY(0.75em);
@@ -1248,6 +1541,28 @@
 	}
 	to {
 		transform: translateY(-0.75em);
+		opacity: 0;
+	}
+}
+
+@keyframes inno-rolling-label-in-down {
+	from {
+		transform: translateY(-0.75em);
+		opacity: 0;
+	}
+	to {
+		transform: translateY(0);
+		opacity: 1;
+	}
+}
+
+@keyframes inno-rolling-label-out-down {
+	from {
+		transform: translateY(0);
+		opacity: 1;
+	}
+	to {
+		transform: translateY(0.75em);
 		opacity: 0;
 	}
 }

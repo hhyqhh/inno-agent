@@ -228,11 +228,20 @@
 	--inno-warning-border: color-mix(in srgb, var(--inno-warning) 22%, transparent);
 	--inno-focus-border: var(--inno-border-strong);
 
-	/* Slider — a brand-blue fill with a white thumb and stops. The dark theme
-	   deepens the fill so white stays readable on it. */
+	/* Slider — squircle recessed channel with machined cap and pure 2-color
+	   brand aurora on the top stop. The dark theme lifts the fills so white
+	   pillars and the cap stay crisp. */
+	--inno-slider-track-bg: #eef1f6;
 	--inno-slider-fill: var(--inno-accent);
-	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-fill-low-start: #3b82f6;
+	--inno-slider-fill-low-end: #1d64e6;
+	--inno-slider-fill-mid-start: #1b5ed9;
+	--inno-slider-fill-mid-end: #4854f0;
+	--inno-slider-fill-max: #6846ff;
 	--inno-slider-thumb: #ffffff;
+	--inno-slider-thumb-end: #f6f8fc;
+	--inno-slider-core-peak: #a78bfa;
+	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 

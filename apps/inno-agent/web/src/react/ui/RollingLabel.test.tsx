@@ -34,7 +34,8 @@ describe("RollingLabel", () => {
 		expect(container.querySelector(".inno-ui-rolling-label__item")?.textContent).toBe("最高");
 
 		// Subsequent update rolls again and cleans up cleanly.
-		rerender(<RollingLabel label="中" />);
+		rerender(<RollingLabel label="中" direction="down" />);
+		expect(container.querySelector(".inno-ui-rolling-label")?.getAttribute("data-direction")).toBe("down");
 		expect(container.querySelector(".is-leaving")?.textContent).toBe("最高");
 		act(() => {
 			vi.advanceTimersByTime(260);

@@ -91,8 +91,8 @@
 | 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(350ms) / `info`(550ms) / `passive`(700ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
 | 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
 | 输入、日期与开关 | `Input` / `Textarea` / `Switch` / `Checkbox` / `Radio` / `DatePicker` / `TimePicker` | 聚焦用中性加深边界（不用蓝框/外发光）；外层已有输入面时内层用 `variant="bare"`，禁用双层焦点环；带图标用 `hasLeadingAdornment` / `hasTrailingAdornment`；设置表单包裹 `react/settings/primitives.tsx` 的 `SettingsFieldTile`；操作区右对齐「左次右主」 |
-| 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；轨道 20px / 滑块 24px / 命中区 30px；最高档流光特效在 `prefers-reduced-motion` 下关闭 |
-| 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；当前选中保持正文色 + 右侧中性勾选标记（不铺彩底）；含滑杆等复杂交互面板用 `Popover`；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
+| 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；22px 内凹圆角方槽（7px 圆角）+ 每档 1 根垂直刻度柱 + 18×18px 方帽推块（28px 命中区）；`RollingLabel` 支持升/降双向滚动；最高档采用纯双色右向极光、中轴细弦、一箭穿星与推块竖线充能（全部仅动画 `transform`/`opacity`，按需挂载并在 `prefers-reduced-motion` 下关闭） |
+| 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；常规菜单当前选中保持正文色 + 右侧中性勾选标记（局部例外：`ModelPicker` 模型面板采用顶部标题+管理入口、`--inno-accent-soft` 轻强调选中行与独立思考强度胶囊）；含滑杆等复杂交互面板用 `Popover`；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
 | 页面与弹层容器 | `WorkbenchPage` / `PageSkeletons` / `Dialog` / `ConfirmCard` / `NoticeHost` | 功能页复用 `WorkbenchPage`（`max-w-[1080px]`）；模态框用 `Dialog`（原生 `showModal()` + `rgba(0,0,0,0.4)` 遮罩，局部用 `scoped` + `inert`，要求 `pointerdown` 落在遮罩才关闭）；二次确认用 `ConfirmCard`；提示用 `pushNotice`（`toast` ≤ 3 条，`banner` 支持倒计时），禁止业务自建悬浮 toast |
 
 ---

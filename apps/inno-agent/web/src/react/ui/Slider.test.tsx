@@ -33,12 +33,18 @@ function Harness({ disabled = false, onValueChange = () => undefined }: { disabl
 const range = () => screen.getByRole("slider", { name: "Thinking level" }) as HTMLInputElement;
 
 describe("Slider", () => {
-	it("names the current stop for assistive tech and draws one dot per stop", () => {
+	it("names the current stop for assistive tech and draws one vertical pillar per stop", () => {
 		render(<Harness />);
 		expect(range().getAttribute("aria-valuetext")).toBe("Low");
 		expect(document.querySelectorAll(".inno-ui-slider__stop")).toHaveLength(3);
-		// The top stop alone shows the gradient and the drifting bubbles.
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-tier")).toBe("mid");
+		// Non-max stops never mount the top-stop arrow, conduit, sparkles, or cap charge layers.
 		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__conduit")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__sparkle")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__seat-charge")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__core-peak")).toBeNull();
 	});
 
 	it("previews while the thumb moves and commits only when the gesture ends", () => {
@@ -59,12 +65,22 @@ describe("Slider", () => {
 		fireEvent.change(range(), { target: { value: "2" } });
 		fireEvent.keyUp(range(), { key: "End" });
 		expect(screen.getByTestId("value").textContent).toBe("high");
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-tier")).toBe("max");
 		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBe("true");
+		expect(document.querySelector<HTMLElement>(".inno-ui-slider__fill")?.style.transform).toBe("translate3d(0px, 0px, 0px)");
+		// Top stop mounts the piercing arrow, center conduit, non-active pillar sparkles, and cap core charge.
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).not.toBeNull();
+		expect(document.querySelector(".inno-ui-slider__conduit")).not.toBeNull();
+		expect(document.querySelectorAll(".inno-ui-slider__sparkle")).toHaveLength(2);
+		expect(document.querySelector(".inno-ui-slider__seat-charge")).not.toBeNull();
+		expect(document.querySelector(".inno-ui-slider__core-peak")).not.toBeNull();
 		fireEvent.change(range(), { target: { value: "0" } });
 		fireEvent.keyUp(range(), { key: "Home" });
 		expect(screen.getByTestId("value").textContent).toBe("off");
+		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-tier")).toBe("off");
 		expect(document.querySelector(".inno-ui-slider__fill")?.getAttribute("data-max")).toBeNull();
-		expect(document.querySelector(".inno-ui-slider__bubbles")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__sparkle")).toBeNull();
 	});
 
 	it("does not commit when the thumb is released on the stop it started from", () => {
@@ -153,6 +169,46 @@ describe("Slider", () => {
 		expect(range().getAttribute("aria-valuetext")).toBe("Medium");
 	});
 
+	it("resynchronizes the MAX arrow and sparkles together when switching between two maxed-out models", () => {
+		const { rerender } = render(
+			<Slider
+				aria-label="Thinking level"
+				options={[
+					{ value: "off", label: "Off" },
+					{ value: "low", label: "Low" },
+					{ value: "high", label: "High" },
+				]}
+				value="high"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		const arrowBefore = document.querySelector(".inno-ui-slider__arrow-lane");
+		const firstSparkleBefore = document.querySelector(".inno-ui-slider__sparkle");
+		expect(arrowBefore).not.toBeNull();
+		expect(firstSparkleBefore).not.toBeNull();
+
+		rerender(
+			<Slider
+				aria-label="Thinking level"
+				options={[
+					{ value: "off", label: "Off" },
+					{ value: "minimal", label: "Minimal" },
+					{ value: "low", label: "Low" },
+					{ value: "medium", label: "Medium" },
+					{ value: "high", label: "High" },
+				]}
+				value="high"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		// Both the arrow lane and the reused stop's sparkle remount together so their CSS animation clocks stay aligned.
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).not.toBe(arrowBefore);
+		expect(document.querySelector(".inno-ui-slider__sparkle")).not.toBe(firstSparkleBefore);
+		expect(document.querySelectorAll(".inno-ui-slider__sparkle")).toHaveLength(4);
+	});
+
 	it("stays inert while disabled", () => {
 		render(<Harness disabled />);
 		const input = range();
@@ -164,6 +220,7 @@ describe("Slider", () => {
 		fireEvent.change(input, { target: { value: "2" } });
 		fireEvent.pointerUp(input);
 		expect(screen.getByTestId("value").textContent).toBe("low");
-		expect(document.querySelector(".inno-ui-slider__bubbles")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__sparkle")).toBeNull();
 	});
 });

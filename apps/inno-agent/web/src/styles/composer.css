@@ -601,36 +601,94 @@
 	color: var(--inno-text);
 }
 
-/* Model panel: wide enough for the thinking slider under the list. Only the
-   list scrolls, so the slider and the manage entry stay in place.
-   Bind max-height to Radix's available height so a short viewport shrinks the
-   scrollable list instead of clipping the popover past the top window edge. */
-.inno-composer-model-menu {
+/* Model panel: balanced density matching sidebar & composer pills so 4–5 models
+   fit cleanly above the welcome composer without triggering a scrollbar.
+   Compound selector beats ui-overlays.css (imported after composer.css). */
+.inno-ui-popover-content.inno-composer-model-menu {
 	display: flex;
-	width: min(288px, calc(100vw - 24px));
-	max-height: min(420px, var(--radix-popover-content-available-height, 420px), calc(100dvh - 24px));
+	width: min(304px, calc(100vw - 24px));
+	max-height: min(440px, var(--radix-popover-content-available-height, 440px), calc(100dvh - 24px));
 	flex-direction: column;
-	padding: 6px;
+	padding: 8px;
+	border-radius: 14px;
 	overflow: hidden;
+}
+
+.inno-composer-model-header {
+	display: flex;
+	flex: 0 0 auto;
+	height: 30px;
+	padding: 0 2px 0 9px;
+	margin-bottom: 4px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.inno-composer-model-title {
+	margin: 0;
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-caption);
+	font-weight: var(--inno-font-weight-semibold);
+	line-height: 1.35;
+}
+
+.inno-composer-model-manage {
+	display: inline-flex;
+	flex: 0 0 auto;
+	height: 26px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font: inherit;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: var(--inno-font-weight-regular);
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+	transition: background-color var(--inno-dur-fast) var(--inno-ease-out), color var(--inno-dur-fast) var(--inno-ease-out);
+}
+
+.inno-composer-model-manage:hover {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-composer-model-manage:focus-visible {
+	outline: 2px solid var(--inno-focus-border);
+	outline-offset: 1px;
 }
 
 .inno-composer-model-list {
 	display: flex;
 	min-height: 0;
-	max-height: 240px;
+	max-height: 264px;
 	flex-direction: column;
 	gap: 2px;
 	overflow-x: hidden;
 	overflow-y: auto;
 }
 
-.inno-composer-model-option {
-	min-height: 34px;
-	padding: 6px 10px;
+.inno-menu-option.inno-composer-model-option {
+	min-height: 36px;
+	padding: 5px 10px;
 	gap: 9px;
+	border-radius: 9px;
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
+	line-height: 1.4;
+}
+
+.inno-menu-option.inno-composer-model-option[aria-selected="true"] {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+	font-weight: var(--inno-font-weight-medium);
+}
+
+.inno-menu-option.inno-composer-model-option[aria-selected="true"]:hover:not(:disabled) {
+	background: var(--inno-accent-soft);
 }
 
 .inno-composer-model-option-name-wrap {
@@ -650,12 +708,12 @@
 
 .inno-composer-model-option-custom-star {
 	flex: 0 0 auto;
-	color: var(--inno-accent);
+	color: var(--inno-art-gold);
 }
 
 .inno-composer-model-option-icon {
 	display: inline-flex;
-	width: 16px;
+	width: 18px;
 	height: 18px;
 	flex: 0 0 auto;
 	align-items: center;
@@ -665,14 +723,14 @@
 
 .inno-composer-model-option-check {
 	flex: 0 0 auto;
-	color: var(--inno-text-muted);
+	color: var(--inno-accent);
 }
 
 /* Override .inno-ui-separator[data-orientation="horizontal"]'s width: 100%
    (imported later in ui-overlays.css) so horizontal margins inset both sides evenly. */
 .inno-ui-separator.inno-composer-model-separator[data-orientation="horizontal"] {
 	width: auto;
-	margin: 4px 4px;
+	margin: 6px 8px 0;
 }
 
 .inno-composer-thinking-collapse {
@@ -681,27 +739,55 @@
 }
 
 .inno-composer-thinking {
-	padding: 2px 10px 4px;
+	padding: 9px 8px 4px;
 }
 
 .inno-composer-thinking-heading {
 	display: flex;
-	margin-bottom: 3px;
+	min-height: 22px;
+	margin-bottom: 7px;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
 }
 
 .inno-composer-thinking-title {
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: var(--inno-font-weight-regular);
-}
-
-.inno-composer-thinking-value {
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-medium);
+}
+
+.inno-composer-thinking-value {
+	display: inline-grid;
+	place-items: center;
+	height: 22px;
+	min-width: 40px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: var(--inno-surface-muted);
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: var(--inno-font-weight-medium);
+	transition:
+		background-color var(--inno-dur-ui) var(--inno-ease-out),
+		color var(--inno-dur-ui) var(--inno-ease-out),
+		border-color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-composer-thinking-value .inno-ui-rolling-label {
+	justify-items: center;
+}
+
+.inno-composer-thinking-value[data-tier="low"],
+.inno-composer-thinking-value[data-tier="mid"] {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+
+.inno-composer-thinking-value[data-max="true"] {
+	background: color-mix(in srgb, var(--inno-slider-fill-max) 10%, var(--inno-surface));
+	border-color: color-mix(in srgb, var(--inno-slider-fill-max) 22%, transparent);
 }
 
 /* Apply gradient text clip on the inner static text node rather than the
@@ -716,17 +802,6 @@
 	-webkit-background-clip: text;
 	color: transparent;
 	-webkit-text-fill-color: transparent;
-}
-
-.inno-composer-model-manage {
-	flex: 0 0 auto;
-	min-height: 34px;
-	padding: 6px 10px;
-	gap: 9px;
-	color: var(--inno-text);
-	font-size: var(--inno-font-size-caption);
-	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
 }
 
 /* Fit the composer width and cap the list even when more space is available. */

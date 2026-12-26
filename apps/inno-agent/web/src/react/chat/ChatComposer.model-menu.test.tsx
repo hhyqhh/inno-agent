@@ -66,6 +66,7 @@ describe("ChatComposer portaled model panel", () => {
 		expect(p.onModelSelect).toHaveBeenCalledWith(model);
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
 		expect(screen.getByRole("listbox", { name: "chat.selectModel" })).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "chat.selectModel" })).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "chat.manageModels" }));
 		expect(p.onOpenModelSettings).toHaveBeenCalledTimes(1);
 	});
@@ -161,11 +162,15 @@ describe("ChatComposer thinking-level slider", () => {
 		fireEvent.change(slider, { target: { value: "3" } });
 		expect(rollingTitle()).toBe("settings.thinking.levels.max");
 		expect(valueEl.getAttribute("data-max")).toBe("true");
+		expect(valueEl.getAttribute("data-tier")).toBe("max");
+		expect(valueEl.querySelector(".inno-ui-rolling-label")?.getAttribute("data-direction")).toBe("up");
 		expect(onThinkingLevelChange).not.toHaveBeenCalled();
 
 		fireEvent.change(slider, { target: { value: "0" } });
 		expect(rollingTitle()).toBe("settings.thinking.levels.off");
 		expect(valueEl.getAttribute("data-max")).toBeNull();
+		expect(valueEl.getAttribute("data-tier")).toBe("off");
+		expect(valueEl.querySelector(".inno-ui-rolling-label")?.getAttribute("data-direction")).toBe("down");
 		expect(onThinkingLevelChange).not.toHaveBeenCalled();
 
 		fireEvent.pointerUp(slider);

@@ -1,10 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Settings2, Star } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { findPreset } from "../settings/provider-presets.js";
-import { MenuOption, Popover, PopoverContent, PopoverTrigger, RollingLabel, Separator, Slider, type SliderOption, useUITransition } from "../ui/index.js";
+import {
+	MenuOption,
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+	RollingLabel,
+	Separator,
+	Slider,
+	sliderTierForIndex,
+	type RollingLabelDirection,
+	type SliderOption,
+	useUITransition,
+} from "../ui/index.js";
 import { ModelProviderIcon } from "./ModelProviderIcon.js";
 import { effectiveThinkingLevel, thinkingLevelText, thinkingSliderOptions } from "./thinking-level.js";
 
@@ -67,6 +79,26 @@ function ThinkingLevelSection({
 		wasBusyRef.current = busy;
 	}, [busy]);
 	const displayLevel = previewLevel ?? currentLevel;
+	const displayIndex = Math.max(0, thinkingOptions.findIndex((option) => option.value === displayLevel));
+	const [rollState, setRollState] = useState<{
+		selectedKey: string;
+		index: number;
+		direction: RollingLabelDirection;
+	}>(() => ({
+		selectedKey,
+		index: displayIndex,
+		direction: "up",
+	}));
+	if (rollState.selectedKey !== selectedKey) {
+		setRollState({ selectedKey, index: displayIndex, direction: "up" });
+	} else if (rollState.index !== displayIndex) {
+		setRollState({
+			selectedKey,
+			index: displayIndex,
+			direction: displayIndex >= rollState.index ? "up" : "down",
+		});
+	}
+	const displayTier = locked ? "off" : sliderTierForIndex(displayIndex, thinkingOptions.length);
 	const isMaxThinking =
 		thinkingOptions.length > 1 &&
 		displayLevel === thinkingOptions[thinkingOptions.length - 1]?.value;
@@ -95,9 +127,13 @@ function ThinkingLevelSection({
 					<span
 						className="inno-composer-thinking-value"
 						data-testid="composer-thinking-value"
+						data-tier={displayTier}
 						data-max={isMaxThinking && !locked ? "true" : undefined}
 					>
-						<RollingLabel label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)} />
+						<RollingLabel
+							label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)}
+							direction={rollState.direction}
+						/>
 					</span>
 				</div>
 				{thinkingOptions.length > 1 ? (
@@ -137,6 +173,7 @@ export function ModelPicker({
 	onOpenSettings,
 }: ModelPickerProps) {
 	const { t } = useTranslation();
+	const headingId = useId();
 	const uiTransition = useUITransition();
 	const sectionTransition = useUITransition("modal");
 	const modelKey = (model: InnoModelInfo) => JSON.stringify([model.provider, model.id]);
@@ -171,7 +208,14 @@ export function ModelPicker({
 				</button>
 			</PopoverTrigger>
 			{/* Reserve top collision padding so the upward popover clears the macOS titlebar/traffic-light inset. */}
-			<PopoverContent align="end" side="top" sideOffset={8} collisionPadding={{ top: 40, right: 8, bottom: 8, left: 8 }} aria-label={t("chat.selectModel")} className="inno-composer-model-menu">
+			<PopoverContent align="end" side="top" sideOffset={8} collisionPadding={{ top: 40, right: 8, bottom: 8, left: 8 }} aria-labelledby={headingId} className="inno-composer-model-menu">
+				<header className="inno-composer-model-header">
+					<h2 id={headingId} className="inno-composer-model-title">{t("chat.selectModel")}</h2>
+					<button type="button" className="inno-composer-model-manage" onClick={onOpenSettings}>
+						<Settings2 size={13} aria-hidden="true" />
+						<span>{t("chat.manageModels")}</span>
+					</button>
+				</header>
 				<div role="listbox" aria-label={t("chat.selectModel")} className="inno-composer-model-list">
 					{models.map((model) => {
 						const selected = modelKey(model) === selectedKey;
@@ -188,7 +232,7 @@ export function ModelPicker({
 									onSelect(model);
 								}}
 							>
-								<span className="inno-composer-model-option-icon" aria-hidden="true"><ModelProviderIcon provider={model.provider} modelId={model.id} /></span>
+								<span className="inno-composer-model-option-icon" aria-hidden="true"><ModelProviderIcon provider={model.provider} modelId={model.id} size={18} /></span>
 								<span className="inno-composer-model-option-name-wrap">
 									<span className="inno-composer-model-option-name">{model.name || model.id}</span>
 									{!hasProviderBrand ? (
@@ -216,11 +260,6 @@ export function ModelPicker({
 						/>
 					) : null}
 				</AnimatePresence>
-				<Separator decorative={false} className="inno-composer-model-separator" />
-				<MenuOption className="inno-composer-model-manage" onClick={onOpenSettings}>
-					<span className="inno-composer-model-option-icon" aria-hidden="true"><Settings2 size={15} /></span>
-					<span className="inno-composer-model-option-name">{t("chat.manageModels")}</span>
-				</MenuOption>
 			</PopoverContent>
 		</Popover>
 	);

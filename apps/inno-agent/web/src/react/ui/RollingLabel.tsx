@@ -1,29 +1,42 @@
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "motion/react";
 
+export type RollingLabelDirection = "up" | "down";
+
 /**
- * Text that rolls upward when its content changes. The new label slides in
- * from below while the old one leaves upward, so a value that changes often
- * (a slider stop, a model name) reads as a replacement rather than a flash.
+ * Text that rolls vertically when its content changes. Defaults to rolling
+ * upward (new text enters from below); callers can pass `direction="down"`
+ * when a slider or stepper decreases so the motion matches the value shift.
  *
  * Uses CSS grid stacking with monotonic keys instead of AnimatePresence
  * popLayout so rapid slider scrubbing (including revisiting the same stop)
  * can never leave the active label stuck at opacity 0 or clipped out.
  */
-export function RollingLabel({ label, className = "" }: { label: string; className?: string }) {
+export function RollingLabel({
+	label,
+	direction = "up",
+	className = "",
+}: {
+	label: string;
+	direction?: RollingLabelDirection;
+	className?: string;
+}) {
 	const reduced = useReducedMotion();
 	const [track, setTrack] = useState<{
 		current: { id: number; text: string };
 		previous: { id: number; text: string } | null;
+		direction: RollingLabelDirection;
 	}>(() => ({
 		current: { id: 0, text: label },
 		previous: null,
+		direction,
 	}));
 
 	if (track.current.text !== label) {
 		setTrack({
 			current: { id: track.current.id + 1, text: label },
 			previous: reduced ? null : track.current,
+			direction,
 		});
 	}
 
@@ -42,7 +55,11 @@ export function RollingLabel({ label, className = "" }: { label: string; classNa
 	};
 
 	return (
-		<span className={`inno-ui-rolling-label${className ? ` ${className}` : ""}`} title={label}>
+		<span
+			className={`inno-ui-rolling-label${className ? ` ${className}` : ""}`}
+			data-direction={track.direction}
+			title={label}
+		>
 			{track.previous && previousId !== null ? (
 				<span
 					key={`prev-${previousId}`}

@@ -11,7 +11,8 @@ import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { formatTerminalTabTitle, TERMINAL_STATUS_DOT } from "./terminal/TerminalDrawer.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { getConversationTitle } from "./chat/conversation-title.js";
 import { isLiveLayoutResizing, useStoreSnapshot } from "./hooks.js";
@@ -35,9 +36,17 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const state = useStoreSnapshot(workspaceStore, () => ({ tabs: workspaceStore.previewTabs, active: workspaceStore.activePreviewPath, stream: workspaceStore.streamingPreview, surface: workspaceStore.activeSurface }));
 	const mode = useStoreSnapshot(appStore, () => appStore.workspaceMode);
 	const workspaces = useWorkspacesStore((s) => s.workspaces);
-	const session = useStoreSnapshot(sessionsStore, () => ({ id: sessionsStore.currentSessionId, welcome: sessionsStore.isWelcomeView, meta: sessionsStore.sessions.find((item) => item.id === sessionsStore.currentSessionId), opening: sessionsStore.openingSessionId }));
+	const session = useSessionsStore(
+		useShallow((s) => ({
+			id: s.currentSessionId,
+			welcome: s.isWelcomeView(),
+			meta: s.sessions.find((item) => item.id === s.currentSessionId),
+			opening: s.openingSessionId,
+		})),
+	);
 	const btwState = useStoreSnapshot(btwStore, () => {
-		const btwSessionId = resolveBtwSessionId(sessionsStore.currentSessionId, sessionsStore.isWelcomeView);
+		const sessionState = useSessionsStore.getState();
+		const btwSessionId = resolveBtwSessionId(sessionState.currentSessionId, sessionState.isWelcomeView());
 		const dockedTabs = btwStore.dockedTabsFor(btwSessionId);
 		const currentActive = btwStore.activeTabFor(btwSessionId)?.id ?? null;
 		const activeDockedId = dockedTabs.some((tab) => tab.id === currentActive)
@@ -197,7 +206,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const activeSessionForReconcile = hasConversation ? session.id : null;
 	const restoreFocusAfterClose = () => {
 		requestAnimationFrame(() => {
-			const btwSessionId = resolveBtwSessionId(activeSessionForReconcile, sessionsStore.isWelcomeView);
+			const btwSessionId = resolveBtwSessionId(activeSessionForReconcile, useSessionsStore.getState().isWelcomeView());
 			const activeBtw = btwStore.docked && workspaceStore.activeSurface === "btw"
 				? (btwStore.dockedTabsFor(btwSessionId).find((tab) => tab.id === btwStore.activeTabFor(btwSessionId)?.id) ?? btwStore.dockedTabsFor(btwSessionId)[0])
 				: null;

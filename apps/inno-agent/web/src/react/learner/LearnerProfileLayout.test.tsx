@@ -4,7 +4,7 @@ import * as learnerApi from "../../api/learner.js";
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
 import { useLearnerStore } from "../../stores/learner-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { TooltipProvider } from "../ui/index.js";
 import { LearnerProfilePanel } from "../LearnerProfilePanel.js";
 import { formatDomainLabel, formatPreferenceLabel, masteryBarColor } from "./profile-utils.js";
@@ -33,6 +33,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	useLearnerStore.setState(useLearnerStore.getInitialState(), true);
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
@@ -165,9 +166,11 @@ it("splits today workspace and knowledge/profile into two tabs without pinned ch
 
 it("launches a 1-click AI review chat session from today's action queue", async () => {
 	seedProfile();
-	vi.spyOn(sessionsStore, "createSessionWith").mockImplementation(async () => {
-		sessionsStore.currentSessionId = "sess_review_1";
-		return "sess_review_1";
+	useSessionsStore.setState({
+		createSessionWith: vi.fn(async () => {
+			useSessionsStore.setState({ currentSessionId: "sess_review_1" });
+			return "sess_review_1";
+		}),
 	});
 	const setPageSpy = vi.spyOn(appStore, "setPage").mockImplementation(() => {});
 	const sendSpy = vi.spyOn(chatStore, "send").mockResolvedValue();

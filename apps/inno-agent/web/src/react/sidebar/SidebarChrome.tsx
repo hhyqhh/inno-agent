@@ -14,12 +14,12 @@ import {
 } from "lucide-react";
 import { checkAppVersion } from "../../api/settings.js";
 import { setLocale } from "../../i18n/index.js";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import type { UiScale } from "../../types/settings.js";
 import packageJson from "../../../package.json";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	DropdownMenu,
@@ -156,11 +156,13 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 		return () => window.removeEventListener("resize", updateViewport);
 	}, [open]);
 	const theme = useThemeStore((s) => s.preference);
-	const uiState = useStoreSnapshot(settingsStore, () => ({
-		uiScale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
-		isSavingUiScale: settingsStore.isSavingUiScale,
-		skipUpdateCheck: settingsStore.settings?.ui?.skipUpdateCheck === true,
-	}));
+	const uiState = useSettingsStore(
+		useShallow((s) => ({
+			uiScale: s.settings?.ui?.uiScale ?? "comfortable",
+			isSavingUiScale: s.isSavingUiScale,
+			skipUpdateCheck: s.settings?.ui?.skipUpdateCheck === true,
+		})),
+	);
 
 	const currentLanguage = i18n.language === "en" ? "en" : "zh-CN";
 
@@ -201,7 +203,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 			radioValue: uiState.uiScale,
 			onValueChange: (value: string) => {
 				if (value !== "comfortable" && value !== "compact") return;
-				void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
+				void useSettingsStore.getState().saveUiScale(value as UiScale).catch(() => undefined);
 			},
 			options: (["comfortable", "compact"] as const).map((scale) => ({
 				value: scale,

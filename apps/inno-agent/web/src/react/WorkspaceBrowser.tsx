@@ -5,7 +5,7 @@ import { AlertTriangle, RefreshCw, FolderOpen, Folder, Save, PanelLeftClose, Spa
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { appStore } from "../stores/app-store.js";
 import { getSessionWorkspace, type WorkspaceMeta } from "../api/workspaces.js";
 
@@ -105,9 +105,8 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		}));
 	const wsList = useWorkspacesStore((s) => (isPreview ? EMPTY_WORKSPACES : s.workspaces));
 	const wsState = { list: wsList };
-	const sessState = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-	}), !isPreview);
+	const currentSessionId = useSessionsStore((s) => (isPreview ? null : s.currentSessionId));
+	const sessState = { currentSessionId };
 	const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
 
 	const {

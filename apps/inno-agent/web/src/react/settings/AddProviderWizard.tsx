@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { probeProviderModels } from "../../api/settings.js";
 import type { InnoProviderModel as ProviderModel, InnoProviderSettings } from "../../types/settings.js";
 import { Button, Checkbox, Collapsible, Dialog, IconButton, Input, SegmentedControl, Spinner } from "../ui/index.js";
@@ -323,7 +323,7 @@ function AddModelDialog({
 			// In edit mode, the checked set replaces the provider's model list so models can be added or removed directly.
 			const ids = new Set(built.map((m) => m.id));
 			const models = isEditMode ? built : [...built, ...existingModels.filter((m) => !ids.has(m.id))];
-			await settingsStore.saveProvider({
+			await useSettingsStore.getState().saveProvider({
 				providerId,
 				...(isEditMode && editProviderId && editProviderId !== providerId ? { previousProviderId: editProviderId } : {}),
 				baseUrl: conn.baseUrl.trim(),

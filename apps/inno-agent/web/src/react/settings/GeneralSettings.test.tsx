@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { useThemeStore } from "../../stores/theme-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { SIDEBAR_ROW_MODE_STORAGE_KEY, writeSidebarRowMode } from "../sidebar/sidebar-prefs.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
@@ -14,8 +14,7 @@ afterEach(() => {
 	cleanup();
 	useThemeStore.setState(useThemeStore.getInitialState(), true);
 	useThemeStore.getState().apply("light");
-	settingsStore.settings = null;
-	settingsStore.error = null;
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	window.localStorage.removeItem(SIDEBAR_ROW_MODE_STORAGE_KEY);
 	vi.restoreAllMocks();
 });
@@ -58,9 +57,11 @@ describe("GeneralSettings", () => {
 	});
 
 	it("shows the narrow-window panel mode setting only in the Electron desktop shell", () => {
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
-		} as typeof settingsStore.settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
 		vi.stubGlobal("innoDesktop", {});
 		try {
 			render(<GeneralSettings />);
@@ -72,9 +73,11 @@ describe("GeneralSettings", () => {
 	});
 
 	it("renders uiScale (default comfortable), interactionBehavior (default queue), taskProcessDisplay (default summary), and maxConcurrentSessions (default 3) selects", () => {
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
-		} as typeof settingsStore.settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.uiScale.title" }).textContent).toContain("settings.uiScale.options.comfortable");
 		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.queue");
@@ -83,10 +86,12 @@ describe("GeneralSettings", () => {
 	});
 
 	it("reflects configured interactionBehavior steer and maxConcurrentSessions unlimited", () => {
-		settingsStore.settings = {
-			maxConcurrentSessions: "unlimited",
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, interactionBehavior: "steer" },
-		} as typeof settingsStore.settings;
+		useSettingsStore.setState({
+			settings: {
+				maxConcurrentSessions: "unlimited",
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, interactionBehavior: "steer" },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.steer");
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.unlimited");

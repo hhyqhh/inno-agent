@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { settingsStore } from "./settings-store.js";
+import { useSettingsStore } from "./settings-store.js";
 import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import type {
@@ -485,7 +485,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 
 		const startedAt = new Date().toISOString();
 		const previousModelConfig = tab.exchanges.at(-1)?.modelConfig;
-		const currentModelConfig = resolveEffectiveModelConfig(settingsStore.settings, {
+		const currentModelConfig = resolveEffectiveModelConfig(useSettingsStore.getState().settings, {
 			modelOverride: tab.modelOverride,
 			thinkingLevelOverride: tab.thinkingLevelOverride,
 		});

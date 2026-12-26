@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ChevronRight, RefreshCw, X } from "lucide-react";
 import { archiveRun, getRun, listRuns } from "../../api/terminal.js";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { useNotebookStore } from "../../stores/notebook-store.js";
 import type { RunRecord } from "../../types/terminal.js";
 import { Button, IconButton, Tooltip } from "../ui/index.js";
 
@@ -74,7 +74,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 			const r = await archiveRun(detail.id, { title: `Run: ${detail.command.slice(0, 40)}` });
 			setArchiveMsg(t("terminal.runs.archivedTo", { path: r.path }));
 			// Refresh the Notebook tab so the new page shows up immediately.
-			void notebookStore.loadAll();
+			void useNotebookStore.getState().loadAll();
 		} catch (err) {
 			setArchiveMsg(err instanceof Error ? err.message : t("terminal.runs.archiveFailed"));
 		} finally {

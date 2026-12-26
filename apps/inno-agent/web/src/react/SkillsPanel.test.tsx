@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkillsPanel } from "./SkillsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { useSkillsStore } from "../stores/skills-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { appStore } from "../stores/app-store.js";
 import * as skillsApi from "../api/skills.js";
@@ -68,9 +68,9 @@ describe("SkillsPanel generator entry", () => {
 			isLoading: false,
 		});
 		const send = vi.spyOn(chatStore, "send").mockResolvedValue();
-		const previousSession = sessionsStore.currentSessionId;
+		const previousSession = useSessionsStore.getState().currentSessionId;
 		const previousPage = appStore.page;
-		sessionsStore.currentSessionId = "current.jsonl";
+		useSessionsStore.setState({ currentSessionId: "current.jsonl" });
 		chatStore.isSending = false;
 
 		try {
@@ -81,7 +81,7 @@ describe("SkillsPanel generator entry", () => {
 			await waitFor(() => expect(send).toHaveBeenCalledWith("/skill-create"));
 			expect(appStore.page).toBe("chat");
 		} finally {
-			sessionsStore.currentSessionId = previousSession;
+			useSessionsStore.setState({ currentSessionId: previousSession });
 			appStore.setPage(previousPage, "none");
 		}
 	});

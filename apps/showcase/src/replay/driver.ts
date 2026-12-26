@@ -2,7 +2,7 @@ import { EventEmitter } from "@inno-web/stores/event-emitter.js";
 import { appStore } from "@inno-web/stores/app-store.js";
 import { chatStore } from "@inno-web/stores/chat-store.js";
 import { useLearnerStore } from "@inno-web/stores/learner-store.js";
-import { sessionsStore } from "@inno-web/stores/sessions-store.js";
+import { useSessionsStore } from "@inno-web/stores/sessions-store.js";
 import type { CaseDoc } from "../cases.js";
 import { fetchCase } from "../cases.js";
 import { mockBackend } from "../mock/runtime.js";
@@ -50,10 +50,10 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 
 	constructor() {
 		super();
-		// The real SessionSidebar opens sessions through sessionsStore; treat
+		// The real SessionSidebar opens sessions through useSessionsStore; treat
 		// every newly-opened session as "attach this case to the driver".
-		sessionsStore.on("change", () => {
-			const id = sessionsStore.currentSessionId;
+		useSessionsStore.subscribe((state) => {
+			const id = state.currentSessionId;
 			if (id && id !== this.caseId) void this.attach(id);
 		});
 	}

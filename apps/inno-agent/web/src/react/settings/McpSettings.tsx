@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { useMcpStore } from "../../stores/mcp-store.js";
-import { useStoreSnapshot } from "../hooks.js";
 import type { InnoSettings } from "../../types/settings.js";
 import type { McpServerEntry, McpServerView, McpServerRuntimeStatus } from "../../types/mcp.js";
 import { Button, IconButton, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Textarea, Tooltip } from "../ui/index.js";
@@ -14,9 +13,7 @@ import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsFiel
 
 function McpMasterCard({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
-	const { isSavingMcp } = useStoreSnapshot(settingsStore, () => ({
-		isSavingMcp: settingsStore.isSavingMcp,
-	}));
+	const isSavingMcp = useSettingsStore((s) => s.isSavingMcp);
 	const adapterLoaded = useMcpStore((s) => s.overview?.adapterLoaded ?? false);
 	const enabled = settings.mcp?.enabled === true;
 	// Config and runtime disagree → the toggle was flipped after boot and the
@@ -30,7 +27,7 @@ function McpMasterCard({ settings }: { settings: InnoSettings }) {
 				description={enabled ? t("settings.mcp.masterOnDesc") : t("settings.mcp.masterOffDesc")}
 				hint={restartPending ? t("settings.mcp.restartHint") : undefined}
 				hintTone="warning"
-				control={<Switch checked={enabled} onChange={(v) => void settingsStore.saveMcp(v)} disabled={isSavingMcp} />}
+				control={<Switch checked={enabled} onChange={(v) => void useSettingsStore.getState().saveMcp(v)} disabled={isSavingMcp} />}
 			/>
 		</SettingsCard>
 	);

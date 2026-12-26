@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { workspaceStore, type WorkspacePreviewTab } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
@@ -39,7 +39,7 @@ describe("Workspace preview editor isolation", () => {
 		workspaceStore.error = "";
 		workspaceStore.isLoadingTree = false;
 		workspaceStore.activeWorkspaceId = null;
-		sessionsStore.currentSessionId = null;
+		useSessionsStore.setState({ currentSessionId: null });
 		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
 	});

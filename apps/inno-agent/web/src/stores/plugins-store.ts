@@ -15,7 +15,7 @@ import type {
 	PluginId,
 	UpdatePluginPayload,
 } from "../types/plugins.js";
-import { settingsStore } from "./settings-store.js";
+import { useSettingsStore } from "./settings-store.js";
 
 function isInstallRunning(progress: LibreOfficeInstallProgress | null): boolean {
 	if (!progress) return false;
@@ -66,7 +66,7 @@ export const usePluginsStore = create<PluginsState>()((set, get) => {
 					platform: overview ? overview.platform : state.platform,
 				}));
 				if (progress.stage === "done") {
-					void settingsStore.load();
+					void useSettingsStore.getState().load();
 				}
 			},
 			onError: () => {
@@ -180,7 +180,7 @@ export const usePluginsStore = create<PluginsState>()((set, get) => {
 					platform: overview.platform,
 					officeInstallProgress: null,
 				});
-				void settingsStore.load();
+				void useSettingsStore.getState().load();
 			} catch (err) {
 				set({ error: err instanceof Error ? err.message : "Failed to uninstall LibreOffice" });
 				throw err;
@@ -199,9 +199,9 @@ export const usePluginsStore = create<PluginsState>()((set, get) => {
 					platform: result.overview.platform,
 					hasLoaded: true,
 				});
-				// Keep settingsStore in sync so WorkspaceBrowser (office editors) and
+				// Keep useSettingsStore in sync so WorkspaceBrowser (office editors) and
 				// Settings -> Lab reflect plugin changes immediately without reload.
-				void settingsStore.load();
+				void useSettingsStore.getState().load();
 				return result.plugin;
 			} catch (err) {
 				set({ error: err instanceof Error ? err.message : "Failed to update plugin" });

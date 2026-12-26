@@ -2,10 +2,10 @@ import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Network, Pencil, Save, X } from "lucide-react";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { hasNotebookUnsavedChanges, useNotebookStore } from "../../stores/notebook-store.js";
 import type { WikiPageFrontmatter } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, promptConfirm, Spinner } from "../ui/index.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
@@ -91,17 +91,19 @@ export function PageView({
 	headerActionsHost?: HTMLDivElement | null;
 } = {}) {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(notebookStore, () => ({
-		currentPage: notebookStore.currentPage,
-		isEditing: notebookStore.isEditing,
-		isLoading: notebookStore.isLoadingPage,
-		isSaving: notebookStore.isSavingPage,
-		pageError: notebookStore.pageError,
-		editBuffer: notebookStore.editBuffer,
-		hasUnsavedChanges: notebookStore.hasUnsavedChanges,
-		nodes: notebookStore.nodes,
-		edges: notebookStore.edges,
-	}));
+	const state = useNotebookStore(
+		useShallow((s) => ({
+			currentPage: s.currentPage,
+			isEditing: s.isEditing,
+			isLoading: s.isLoadingPage,
+			isSaving: s.isSavingPage,
+			pageError: s.pageError,
+			editBuffer: s.editBuffer,
+			hasUnsavedChanges: hasNotebookUnsavedChanges(s),
+			nodes: s.nodes,
+			edges: s.edges,
+		})),
+	);
 
 	const parsed = useMemo(
 		() => (state.currentPage ? parseFrontmatter(state.isEditing ? state.editBuffer : state.currentPage.content) : null),
@@ -131,7 +133,7 @@ export function PageView({
 		const onKeyDown = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault();
-				void notebookStore.savePage();
+				void useNotebookStore.getState().savePage();
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -139,7 +141,8 @@ export function PageView({
 	}, [state.isEditing]);
 
 	async function handleCancelEdit() {
-		if (notebookStore.hasUnsavedChanges) {
+		const notebook = useNotebookStore.getState();
+		if (notebook.hasUnsavedChanges()) {
 			const ok = await promptConfirm({
 				message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃吗？"),
 				confirmLabel: t("common.confirm", "确定"),
@@ -147,7 +150,7 @@ export function PageView({
 			});
 			if (!ok) return;
 		}
-		notebookStore.cancelEditing();
+		notebook.cancelEditing();
 	}
 
 	if (state.isLoading) {
@@ -189,7 +192,7 @@ export function PageView({
 					<X size={13} />
 					<span>{t("common.cancel")}</span>
 				</Button>
-				<Button variant="primary" size="xs" shape="pill" disabled={state.isSaving} onClick={() => void notebookStore.savePage()}>
+				<Button variant="primary" size="xs" shape="pill" disabled={state.isSaving} onClick={() => void useNotebookStore.getState().savePage()}>
 					{state.isSaving ? <Spinner size={12} /> : <Save size={13} />}
 					<span>{t("common.save")}</span>
 				</Button>
@@ -215,7 +218,7 @@ export function PageView({
 				<div className="min-h-0 flex-1 overflow-hidden">
 					<LazyMarkdownEditor
 						value={state.editBuffer}
-						onChange={(value) => notebookStore.updateEditBuffer(value)}
+						onChange={(value) => useNotebookStore.getState().updateEditBuffer(value)}
 					/>
 				</div>
 			</div>
@@ -229,14 +232,15 @@ export function PageView({
 				size="xs"
 				shape="pill"
 				onClick={() => {
-					notebookStore.selectNode(state.currentPage!.path);
-					notebookStore.setView("graph");
+					const notebook = useNotebookStore.getState();
+					notebook.selectNode(state.currentPage!.path);
+					notebook.setView("graph");
 				}}
 			>
 				<Network size={13} />
 				<span>{t("notebook.page.backToGraph")}</span>
 			</Button>
-			<Button variant="primary" size="xs" shape="pill" onClick={() => notebookStore.startEditing()}>
+			<Button variant="primary" size="xs" shape="pill" onClick={() => useNotebookStore.getState().startEditing()}>
 				<Pencil size={13} />
 				<span>{t("common.edit")}</span>
 			</Button>
@@ -254,7 +258,7 @@ export function PageView({
 				{parsed.frontmatter ? (
 					<FrontmatterHeader
 						frontmatter={parsed.frontmatter}
-						onTagClick={(tag) => notebookStore.setSearchQuery(tag)}
+						onTagClick={(tag) => useNotebookStore.getState().setSearchQuery(tag)}
 					/>
 				) : null}
 
@@ -272,7 +276,7 @@ export function PageView({
 								<button
 									key={node.id}
 									type="button"
-									onClick={() => void notebookStore.selectPage(node.id)}
+									onClick={() => void useNotebookStore.getState().selectPage(node.id)}
 									className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--inno-surface-muted)]"
 								>
 									<div className="min-w-0">

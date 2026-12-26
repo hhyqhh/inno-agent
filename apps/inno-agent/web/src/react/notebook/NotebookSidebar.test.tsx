@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { useNotebookStore } from "../../stores/notebook-store.js";
 import type { WikiPageSummary } from "../../types/wiki.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { NotebookSidebar } from "./NotebookSidebar.js";
@@ -47,20 +47,27 @@ const SAMPLE_PAGES: WikiPageSummary[] = [
 ];
 
 describe("NotebookSidebar", () => {
+	const selectPageSpy = vi.fn(async () => undefined);
+
 	beforeEach(() => {
-		notebookStore.pages = [...SAMPLE_PAGES];
-		notebookStore.filterType = "all";
-		notebookStore.searchQuery = "";
-		notebookStore.currentPage = null;
-		notebookStore.selectedNodeId = null;
-		notebookStore.isLoadingPages = false;
-		notebookStore.isDeletingPage = false;
-		vi.spyOn(notebookStore, "loadPages").mockResolvedValue();
-		vi.spyOn(notebookStore, "selectPage").mockResolvedValue();
+		selectPageSpy.mockReset();
+		useNotebookStore.setState(useNotebookStore.getInitialState(), true);
+		useNotebookStore.setState({
+			pages: [...SAMPLE_PAGES],
+			filterType: "all",
+			searchQuery: "",
+			currentPage: null,
+			selectedNodeId: null,
+			isLoadingPages: false,
+			isDeletingPage: false,
+			loadPages: vi.fn(async () => undefined),
+			selectPage: selectPageSpy,
+		});
 	});
 
 	afterEach(() => {
 		cleanup();
+		useNotebookStore.setState(useNotebookStore.getInitialState(), true);
 		vi.restoreAllMocks();
 	});
 
@@ -85,12 +92,12 @@ describe("NotebookSidebar", () => {
 
 		// Click item triggers selectPage and callback
 		fireEvent.click(screen.getByText("讲评优先级分档"));
-		expect(notebookStore.selectPage).toHaveBeenCalledWith("analysis/priority.md");
+		expect(selectPageSpy).toHaveBeenCalledWith("analysis/priority.md");
 		expect(onSelectPage).toHaveBeenCalledWith("analysis/priority.md");
 	});
 
 	it("scrolls the selected node into view when selection changes in graph view", () => {
-		notebookStore.view = "graph";
+		useNotebookStore.setState({ view: "graph" });
 		render(<NotebookSidebar />);
 		const row = document.querySelector<HTMLElement>('[data-notebook-page="concepts/traffic.md"]');
 		expect(row).toBeTruthy();
@@ -102,7 +109,7 @@ describe("NotebookSidebar", () => {
 			return 1;
 		});
 		act(() => {
-			notebookStore.selectNode("concepts/traffic.md");
+			useNotebookStore.getState().selectNode("concepts/traffic.md");
 		});
 		expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
 		rafSpy.mockRestore();

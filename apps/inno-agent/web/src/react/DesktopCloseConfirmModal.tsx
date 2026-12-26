@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { Checkbox, ConfirmCard, Dialog, PromptButton } from "./ui/index.js";
 
 type CloseAction = "hide" | "quit" | "cancel";
@@ -29,9 +29,9 @@ export function DesktopCloseConfirmModal() {
 		if (remember && action === "hide") {
 			// Wait for the main process to finish persisting closeBehavior before reloading settings.
 			if (pending && typeof (pending as PromiseLike<unknown>).then === "function") {
-				void (pending as PromiseLike<unknown>).then(() => settingsStore.load());
+				void (pending as PromiseLike<unknown>).then(() => useSettingsStore.getState().load());
 			} else {
-				void settingsStore.load();
+				void useSettingsStore.getState().load();
 			}
 		}
 	}, [remember]);

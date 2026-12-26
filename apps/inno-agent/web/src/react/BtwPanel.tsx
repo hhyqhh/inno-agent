@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../stores/app-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
 import { btwStore, GLOBAL_BTW_SESSION_ID, resolveBtwSessionId } from "../stores/btw-store.js";
 import { chatStore } from "../stores/chat-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
@@ -51,10 +52,12 @@ export function BtwDockedPanel() {
 function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const isDocked = mode === "docked";
 	const { t } = useTranslation();
-	const mainSession = useStoreSnapshot(sessionsStore, () => ({
-		id: sessionsStore.currentSessionId,
-		welcome: sessionsStore.isWelcomeView,
-	}));
+	const mainSession = useSessionsStore(
+		useShallow((s) => ({
+			id: s.currentSessionId,
+			welcome: s.isWelcomeView(),
+		})),
+	);
 	const hasRealSession = Boolean(mainSession.id) && !mainSession.welcome;
 	const sessionId = resolveBtwSessionId(mainSession.id, mainSession.welcome);
 	const btw = useStoreSnapshot(btwStore, () => {
@@ -80,16 +83,18 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			windowInitialized: btwStore.windowInitialized,
 		};
 	});
-	const modelState = useStoreSnapshot(settingsStore, () => {
-		const settings = settingsStore.settings;
-		const models = settings?.availableModels ?? settings?.configuredModels ?? [];
-		return {
-			models,
-			defaultProvider: settings?.defaultProvider ?? "",
-			defaultModel: settings?.defaultModel ?? "",
-			activeThinkingLevel: settings?.activeThinkingLevel,
-		};
-	});
+	const modelState = useSettingsStore(
+		useShallow((s) => {
+			const settings = s.settings;
+			const models = settings?.availableModels ?? settings?.configuredModels ?? [];
+			return {
+				models,
+				defaultProvider: settings?.defaultProvider ?? "",
+				defaultModel: settings?.defaultModel ?? "",
+				activeThinkingLevel: settings?.activeThinkingLevel,
+			};
+		}),
+	);
 	const modelOptions = useMemo(() => {
 		const seen = new Set<string>();
 		return modelState.models.filter((model) => {
@@ -233,7 +238,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				btwStore.dockFloatingTab(sessionId);
 				workspaceStore.setActiveSurface("btw");
 				appStore.setWorkspaceMode("half");
-				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+				if (appStore.workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
 					appStore.setWorkspaceMode("full");
 				}
 				return;

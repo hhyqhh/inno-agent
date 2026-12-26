@@ -18,11 +18,11 @@ import {
 } from "lucide-react";
 import { RunsPanel } from "./RunsPanel.js";
 import { terminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import { appStore } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
 import { useStoreSnapshot } from "../hooks.js";
@@ -206,9 +206,8 @@ export function TerminalDrawer() {
 		totalTabCount: terminalStore.tabs.length,
 		activeTab: terminalStore.activeDrawerTab,
 	}));
-	const sess = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-	}));
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
+	const sess = { currentSessionId };
 	const ws = useStoreSnapshot(workspaceStore, () => ({
 		activeWorkspaceId: workspaceStore.activeWorkspaceId,
 	}));
@@ -317,7 +316,7 @@ export function TerminalDrawer() {
 				terminalStore.dockTab(tabId);
 				workspaceStore.setActiveSurface("terminal");
 				appStore.setWorkspaceMode("half");
-				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+				if (appStore.workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
 					appStore.setWorkspaceMode("full");
 				}
 				return;
@@ -526,9 +525,8 @@ export function TerminalDockedPanel() {
 		totalTabCount: terminalStore.tabs.length,
 	}));
 	const activeTab = terminalState.activeTab;
-	const sess = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-	}));
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
+	const sess = { currentSessionId };
 	const ws = useStoreSnapshot(workspaceStore, () => ({
 		activeWorkspaceId: workspaceStore.activeWorkspaceId,
 	}));

@@ -16,7 +16,7 @@ import {
 	promptConfirm,
 	type ResizePoint,
 } from "./ui/index.js";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Home,
@@ -34,10 +34,11 @@ import {
 	CircleUserRound,
 	Clock,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { appStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
 import { chatStore } from "../stores/chat-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { filterSessions, useSessionsStore } from "../stores/sessions-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
@@ -72,7 +73,7 @@ type PreviewSource = "chat" | "notebook";
 
 export function startNewChat(): void {
 	void (async () => {
-		await sessionsStore.clearSelection();
+		await useSessionsStore.getState().clearSelection();
 		chatStore.clear();
 		appStore.setPage("chat");
 		appStore.setRightPanelTab("preview");
@@ -118,15 +119,20 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const [sessionListScrolled, setSessionListScrolled] = useState(false);
 	const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
 
-	const state = useStoreSnapshot(sessionsStore, () => ({
-		sessions: sessionsStore.sessions,
-		currentSessionId: sessionsStore.currentSessionId,
-		isLoading: sessionsStore.isLoading,
-		openingSessionId: sessionsStore.openingSessionId,
-		isWelcome: sessionsStore.isWelcomeView,
-		searchQuery: sessionsStore.searchQuery,
-		filteredSessions: sessionsStore.filteredSessions,
-	}));
+	const state = useSessionsStore(
+		useShallow((s) => ({
+			sessions: s.sessions,
+			currentSessionId: s.currentSessionId,
+			isLoading: s.isLoading,
+			openingSessionId: s.openingSessionId,
+			isWelcome: s.isWelcomeView(),
+			searchQuery: s.searchQuery,
+		})),
+	);
+	const filteredSessions = useMemo(
+		() => filterSessions(state.sessions, state.searchQuery),
+		[state.sessions, state.searchQuery],
+	);
 	const chatLive = useStoreSnapshot(chatStore, () => ({
 		chatQueue: chatStore.chatQueue,
 		completedSessions: chatStore.backgroundCompletedSessionIds,
@@ -160,7 +166,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 
 	const groupState = useSidebarGroups({
 		workspaces: wsState.list,
-		filteredSessions: state.filteredSessions,
+		filteredSessions,
 		isLoading: state.isLoading,
 		currentSessionId: state.currentSessionId,
 		activeWorkspaceId: wsActive.activeWorkspaceId,
@@ -473,7 +479,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 
 	const newChatIn = useCallback((workspaceId: string | null) => {
 		appStore.setPage("chat");
-		sessionsStore.beginNewSessionIn(workspaceId);
+		useSessionsStore.getState().beginNewSessionIn(workspaceId);
 		const previewWorkspaceId = workspaceId ?? useWorkspacesStore.getState().workspaces.find((workspace) => workspace.isTemp)?.id ?? null;
 		void workspaceStore.setActiveWorkspace(previewWorkspaceId);
 		if (!workbenchSidebar) appStore.setSidebarCollapsed(true);
@@ -487,7 +493,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			workspaceStore.setActiveSurface("conversation");
 		}
 		onDismissOverlay?.();
-		void sessionsStore.openSession(session.id);
+		void useSessionsStore.getState().openSession(session.id);
 	}, [isDesktopWindow, onDismissOverlay, overlayOpen, workbenchSidebar]);
 
 	const saveName = useCallback((id: string) => {
@@ -496,7 +502,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			setEditingId(null);
 			return;
 		}
-		void sessionsStore.renameSession(id, name);
+		void useSessionsStore.getState().renameSession(id, name);
 		setEditingId(null);
 	}, [editingName]);
 	const startSessionRename = useCallback((session: SessionMeta) => {
@@ -506,11 +512,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const cancelSessionRename = useCallback(() => setEditingId(null), []);
 	const generateName = useCallback((session: SessionMeta) => {
 		setGeneratingId(session.id);
-		void sessionsStore.generateSessionName(session.id).finally(() => setGeneratingId(null));
+		void useSessionsStore.getState().generateSessionName(session.id).finally(() => setGeneratingId(null));
 	}, []);
 	const handleArchive = useCallback((session: SessionMeta) => {
-		if (session.archived) void sessionsStore.unarchiveSession(session.id);
-		else void sessionsStore.archiveSession(session.id);
+		if (session.archived) void useSessionsStore.getState().unarchiveSession(session.id);
+		else void useSessionsStore.getState().archiveSession(session.id);
 	}, []);
 	const handleExport = useCallback((session: SessionMeta) => {
 		triggerDownload(`/api/sessions/${encodeURIComponent(session.id)}/export.md`);
@@ -540,7 +546,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			});
 			if (!confirmed) return;
 			groupState.unpinSession(session.id);
-			void sessionsStore.deleteSession(session.id).then(() => {
+			void useSessionsStore.getState().deleteSession(session.id).then(() => {
 				deleteComposerRuntime(composerScopeKey(false, session.id));
 			});
 		})();
@@ -569,7 +575,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			if (!confirmed) return;
 			if (groupState.pinnedWorkspaceIds.includes(group.id)) groupState.togglePinnedWorkspace(group.id);
 			await useWorkspacesStore.getState().remove(group.id);
-			await Promise.all([useWorkspacesStore.getState().load(), sessionsStore.refresh()]);
+			await Promise.all([useWorkspacesStore.getState().load(), useSessionsStore.getState().refresh()]);
 		})();
 	}, [groupState.pinnedWorkspaceIds, groupState.togglePinnedWorkspace, t]);
 
@@ -737,7 +743,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 								<DropdownMenuActionItem
 									icon={<RefreshCw size={14} />}
 									label={t("common.refresh")}
-									onSelect={() => void sessionsStore.load()}
+									onSelect={() => void useSessionsStore.getState().load()}
 								/>
 								<DropdownMenuActionItem
 									icon={groupState.hasExpandedConversations ? <ChevronUp size={14} /> : <ChevronDown size={14} />}

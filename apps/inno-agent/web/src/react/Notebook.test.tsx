@@ -2,7 +2,7 @@ import type { CytoscapeOptions } from "cytoscape";
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../i18n/index.js";
-import { notebookStore } from "../stores/notebook-store.js";
+import { useNotebookStore } from "../stores/notebook-store.js";
 import { Notebook } from "./Notebook.js";
 import { renderWithTooltipProvider } from "./test-utils.js";
 
@@ -41,22 +41,24 @@ describe("Notebook topbar layout", () => {
 				dispatchEvent: vi.fn(),
 			})),
 		);
-		vi.spyOn(notebookStore, "loadAll").mockResolvedValue();
-		Object.assign(notebookStore, {
+		useNotebookStore.setState(useNotebookStore.getInitialState(), true);
+		useNotebookStore.setState({
+			loadAll: vi.fn(async () => undefined),
 			view: "graph",
 			nodes: [
 				{ id: "a", title: "Page A", type: "source", tags: [], community: 0 },
 				{ id: "b", title: "Page B", type: "concept", tags: [], community: 0 },
 			],
 			edges: [{ source: "a", target: "b", type: "link", weight: 1 }],
-			communities: { count: 17, modularity: 0.42 },
+			communities: { count: 17, modularity: 0.42, lowCohesion: [] },
 			reviews: Array.from({ length: 98 }, (_, idx) => ({
-				path: `reviews/${idx}.md`,
+				id: `review-${idx}`,
+				sourceId: `src-${idx}`,
+				sourcePath: `reviews/${idx}.md`,
 				title: `Review ${idx}`,
-				type: "concept",
-				updated: "2026-10-11",
-				status: "draft",
-				confidence: "low",
+				type: "suggestion" as const,
+				description: `Review ${idx}`,
+				createdAt: "2026-10-11",
 			})),
 			currentPage: null,
 			selectedNodeId: null,
@@ -68,6 +70,7 @@ describe("Notebook topbar layout", () => {
 
 	afterEach(() => {
 		cleanup();
+		useNotebookStore.setState(useNotebookStore.getInitialState(), true);
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});

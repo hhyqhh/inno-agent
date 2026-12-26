@@ -3,9 +3,9 @@ import type { InnoThinkingLevel } from "../../types/settings.js";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trash2, Pencil, X, ChevronDown, ChevronRight, RotateCcw, Check, ExternalLink, Cpu } from "lucide-react";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } from "../../types/settings.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { Button, Checkbox, IconButton, Input, promptConfirm, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsFieldTile } from "./primitives.js";
 import { formatTokens, modelKey } from "./shared.js";
@@ -52,7 +52,7 @@ interface ModelEditFormState {
 
 function ModelEditForm({ model, settings, onClose }: {
 	model: InnoModelInfo;
-	settings: NonNullable<typeof settingsStore.settings>;
+	settings: InnoSettings;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
@@ -125,7 +125,7 @@ function ModelEditForm({ model, settings, onClose }: {
 			// Merge with the provider's other models (upsert replaces the whole
 			// list); the edited model goes first so makeDefault targets it.
 			const models = [providerModel, ...(provider?.models ?? []).filter((m) => m.id !== model.id)];
-			await settingsStore.saveProvider({
+			await useSettingsStore.getState().saveProvider({
 				providerId: model.provider,
 				baseUrl: form.baseUrl.trim(),
 				apiKey: form.apiKey,
@@ -245,10 +245,12 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 	const { t, i18n } = useTranslation();
 	const [editingModel, setEditingModel] = useState<string | null>(null);
 	const [editingProvider, setEditingProvider] = useState<string | null>(null);
-	const { isSavingModel, storeError } = useStoreSnapshot(settingsStore, () => ({
-		isSavingModel: settingsStore.isSavingModel,
-		storeError: settingsStore.error,
-	}));
+	const { isSavingModel, storeError } = useSettingsStore(
+		useShallow((s) => ({
+			isSavingModel: s.isSavingModel,
+			storeError: s.error,
+		})),
+	);
 
 	// Only configured (config.json) models are manageable. availableModels also
 	// contains the built-in provider catalog (e.g. anthropic/*), whose rows
@@ -357,7 +359,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 													confirmLabel: t("common.delete", "删除"),
 													danger: true,
 												}).then((confirmed) => {
-													if (confirmed) void settingsStore.deleteProvider(providerId);
+													if (confirmed) void useSettingsStore.getState().deleteProvider(providerId);
 												});
 											}}
 										>
@@ -452,7 +454,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 																confirmLabel: t("common.delete", "删除"),
 																danger: true,
 															}).then((confirmed) => {
-																if (confirmed) void settingsStore.deleteModel(model.provider, model.id);
+																if (confirmed) void useSettingsStore.getState().deleteModel(model.provider, model.id);
 															});
 														}}
 													>
@@ -469,7 +471,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 															size="xs"
 															shape="pill"
 															disabled={isSavingModel}
-															onClick={() => void settingsStore.switchModel(model.provider, model.id)}
+															onClick={() => void useSettingsStore.getState().switchModel(model.provider, model.id)}
 														>
 															{t("settings.use")}
 														</Button>

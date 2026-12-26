@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
-import { settingsStore } from "../../stores/settings-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { Button, Input, Switch, Tooltip } from "../ui/index.js";
 import { Spinner } from "../ui/Spinner.js";
 import { SettingsCard, SettingsRow, SettingsSection } from "./primitives.js";
@@ -39,10 +39,12 @@ type FormatRule = Pick<SmartInputRule, "extensions" | "allExtensions" | "exclude
 
 export function SmartInputContent() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		smartInput: settingsStore.settings?.smartInput,
-		isSaving: settingsStore.isSavingSmartInput,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			smartInput: s.settings?.smartInput,
+			isSaving: s.isSavingSmartInput,
+		})),
+	);
 	const smartInput = state.smartInput;
 
 	const [draft, setDraft] = useState<SmartInputSettings | null>(smartInput ?? null);
@@ -66,9 +68,9 @@ export function SmartInputContent() {
 	const persist = (next: SmartInputSettings) => {
 		setDraft(next);
 		setError("");
-		void settingsStore.saveSmartInput(next).catch(() => {
+		void useSettingsStore.getState().saveSmartInput(next).catch(() => {
 			// Revert to the last server-known value on failure.
-			setDraft(settingsStore.settings?.smartInput ?? next);
+			setDraft(useSettingsStore.getState().settings?.smartInput ?? next);
 			setError(t("settings.smartInput.saveFailed", "保存失败，已恢复上次配置"));
 		});
 	};

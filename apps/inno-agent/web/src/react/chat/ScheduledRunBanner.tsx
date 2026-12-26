@@ -5,7 +5,7 @@ import { dismissInAppReminder, listInAppReminders } from "../../api/jobs.js";
 import { ApiError } from "../../api/client.js";
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import type { InAppReminder } from "../../types/jobs.js";
 import { findJobById, runJobInConversation } from "../jobs/runJobInConversation.js";
 import { dismissNotice, morphNotice, upsertNotice } from "../ui/index.js";
@@ -118,7 +118,7 @@ export function ScheduledRunBanner() {
 				activeNoticeIdsRef.current.delete(run.occurrenceId);
 				dismissNotice(noticeIdFor(run.occurrenceId));
 				setRuns((prev) => prev.filter((candidate) => candidate.occurrenceId !== run.occurrenceId));
-				void sessionsStore.refresh();
+				void useSessionsStore.getState().refresh();
 			} else {
 				handledRef.current.delete(run.occurrenceId);
 				setRuns((prev) => prev.some((candidate) => candidate.occurrenceId === run.occurrenceId)
@@ -153,7 +153,7 @@ export function ScheduledRunBanner() {
 					if (disposed) return;
 					const nextIds = new Set(next.map((run) => run.occurrenceId));
 					const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
-					if (vanished) void sessionsStore.refresh();
+					if (vanished) void useSessionsStore.getState().refresh();
 					setRuns(next);
 				} catch {
 					// transient — retry on the next tick

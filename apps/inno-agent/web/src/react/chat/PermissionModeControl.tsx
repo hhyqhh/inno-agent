@@ -16,9 +16,9 @@ import { AlertTriangle, ChevronDown, Shield, ShieldAlert, ShieldCheck } from "lu
 import { motion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { PermissionPolicyMode } from "../../types/settings.js";
-import { useStoreSnapshot } from "../hooks.js";
 
 const MODES: PermissionPolicyMode[] = ["default", "auto", "yolo"];
 
@@ -44,10 +44,12 @@ const MODE_ICONS: Record<PermissionPolicyMode, typeof Shield> = {
 export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" | "pill" | "inline" }) {
 	const uiTransition = useUITransition();
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		mode: settingsStore.settings?.plugins?.permissionSystem?.mode ?? "default",
-		isSaving: settingsStore.isSavingPermissionMode,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			mode: s.settings?.plugins?.permissionSystem?.mode ?? "default",
+			isSaving: s.isSavingPermissionMode,
+		})),
+	);
 	const [open, setOpen] = useState(false);
 	const [riskOpen, setRiskOpen] = useState(false);
 	const [riskAccepted, setRiskAccepted] = useState(false);
@@ -62,12 +64,12 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 			setRiskOpen(true);
 			return;
 		}
-		void settingsStore.savePermissionMode(mode).catch(() => undefined);
+		void useSettingsStore.getState().savePermissionMode(mode).catch(() => undefined);
 	};
 
 	const confirmRisk = () => {
 		setRiskOpen(false);
-		void settingsStore.savePermissionMode("yolo").catch(() => undefined);
+		void useSettingsStore.getState().savePermissionMode("yolo").catch(() => undefined);
 	};
 
 	const TriggerIcon = MODE_ICONS[state.mode];

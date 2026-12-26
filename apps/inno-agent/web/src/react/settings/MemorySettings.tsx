@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { InnoSettings, SmartCompactPreset } from "../../types/settings.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 
@@ -32,7 +32,7 @@ function MemoryLayersCard({ settings }: { settings: InnoSettings }) {
 		setState((s) => ({ ...s, [key]: next }));
 		setSavingKey(key);
 		try {
-			await settingsStore.saveMemory({ [key]: next });
+			await useSettingsStore.getState().saveMemory({ [key]: next });
 		} catch {
 			setState((s) => ({ ...s, [key]: !next }));
 		} finally {
@@ -77,20 +77,23 @@ const SMART_COMPACT_PRESET_IDS: SmartCompactPreset[] = ["150k", "300k", "500k"];
 function ContextManagementCard({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
 	const [changed, setChanged] = useState(false);
-	const state = useStoreSnapshot(settingsStore, () => {
-		const sc = settingsStore.settings?.smartCompact ?? settings.smartCompact;
-		return {
-			enabled: sc?.enabled === true,
-			preset: sc?.preset ?? "300k",
-			runtimeSupported: sc?.runtimeSupported !== false,
-			settingsError: sc?.settingsError === true,
-			isSaving: settingsStore.isSavingSmartCompact,
-			isReady: settingsStore.settings !== null || Boolean(settings),
-		};
-	});
+	const state = useSettingsStore(
+		useShallow((s) => {
+			const sc = s.settings?.smartCompact ?? settings.smartCompact;
+			return {
+				enabled: sc?.enabled === true,
+				preset: sc?.preset ?? "300k",
+				runtimeSupported: sc?.runtimeSupported !== false,
+				settingsError: sc?.settingsError === true,
+				isSaving: s.isSavingSmartCompact,
+				isReady: s.settings !== null || Boolean(settings),
+			};
+		}),
+	);
 
 	function handleToggle(enabled: boolean) {
-		settingsStore
+		useSettingsStore
+			.getState()
 			.saveSmartCompact({ enabled })
 			.then(() => setChanged(true))
 			.catch(() => undefined);
@@ -98,7 +101,7 @@ function ContextManagementCard({ settings }: { settings: InnoSettings }) {
 
 	function handlePresetChange(value: string) {
 		if (!SMART_COMPACT_PRESET_IDS.includes(value as SmartCompactPreset)) return;
-		void settingsStore.saveSmartCompact({ preset: value as SmartCompactPreset }).catch(() => undefined);
+		void useSettingsStore.getState().saveSmartCompact({ preset: value as SmartCompactPreset }).catch(() => undefined);
 	}
 
 	const toggleHint = !state.runtimeSupported

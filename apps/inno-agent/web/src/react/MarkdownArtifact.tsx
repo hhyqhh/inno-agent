@@ -6,8 +6,7 @@ import {
 	hasMermaidFence,
 	preloadMermaidMarkdownRuntime,
 } from "../utils/mermaid-runtime.js";
-import { settingsStore } from "../stores/settings-store.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
 import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
@@ -205,7 +204,7 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 }
 
 export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, relativeLinks, className }: MarkdownArtifactProps) {
-	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
+	const mathSingleDollar = useSettingsStore((s) => s.settings?.ui?.mathSingleDollar === true);
 	const skipStreamingWholeDocTransforms = streaming && content.length > MAX_STREAMING_TRANSFORM_LENGTH;
 	const unwrappedContent = useMemo(
 		() => skipStreamingWholeDocTransforms ? content : unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)),

@@ -19,9 +19,8 @@ import { createWebLogger } from "../utils/logger.js";
 const runtimeLogger = createWebLogger("markdown-runtime");
 import { EnhancedLink } from "./markdown/EnhancedLink.js";
 import { STREAMDOWN_ICON_OVERRIDES } from "./markdown/shared.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { useThemeStore } from "../stores/theme-store.js";
-import { useStoreSnapshot } from "./hooks.js";
 
 export interface MarkdownRuntimeProps {
 	content: string;
@@ -223,7 +222,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
 	const colorMode = useThemeStore((s) => s.current);
 	const shikiTheme = colorMode === "dark" ? SHIKI_DARK_THEMES : SHIKI_LIGHT_THEMES;
-	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
+	const mathSingleDollar = useSettingsStore((s) => s.settings?.ui?.mathSingleDollar === true);
 	const math = useMemo(() => createMathPlugin({
 		singleDollarTextMath: mathSingleDollar,
 		errorColor: "var(--inno-danger)",

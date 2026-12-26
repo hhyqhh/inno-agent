@@ -2,11 +2,11 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { appStore } from "../stores/app-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { previewTabKey, workspaceStore } from "../stores/workspace-store.js";
 import * as workspaceApi from "../api/workspace.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import type { ChatCenter } from "./ChatCenter.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
@@ -76,9 +76,11 @@ const previous = { sidebarWidth: appStore.sidebarWidth, sidebarCollapsed: appSto
 const previousWorkspace = { previewTabs: workspaceStore.previewTabs, activePreviewPath: workspaceStore.activePreviewPath, activeSurface: workspaceStore.activeSurface };
 
 beforeEach(() => {
-	vi.spyOn(sessionsStore, "load").mockResolvedValue(undefined);
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+	useSessionsStore.setState({ load: vi.fn(async () => undefined) });
 	useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });
-	vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+	useSettingsStore.setState({ load: vi.fn(async () => undefined) });
 	vi.stubGlobal("innerWidth", 612);
 	vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	appStore.sidebarCollapsed = true;
@@ -90,12 +92,20 @@ beforeEach(() => {
 	workspaceStore.activeSurface = "preview";
 	mocks.ensure.mockReset();
 });
-afterEach(() => { cleanup(); Object.assign(appStore, previous); Object.assign(workspaceStore, previousWorkspace); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+	cleanup();
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+	Object.assign(appStore, previous);
+	Object.assign(workspaceStore, previousWorkspace);
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
 
 it("routes a search hit to the open chat without reloading its session", () => {
-	const previousSession = sessionsStore.currentSessionId;
-	sessionsStore.currentSessionId = "current.jsonl";
-	const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
+	const previousSession = useSessionsStore.getState().currentSessionId;
+	const openSession = vi.fn(async () => undefined);
+	useSessionsStore.setState({ currentSessionId: "current.jsonl", openSession });
 	let navigate!: (result: SearchResult) => void;
 	vi.stubGlobal("innoDesktop", { onSearchNavigation: (handler: (result: SearchResult) => void) => { navigate = handler; return () => {}; } });
 	try {
@@ -107,7 +117,7 @@ it("routes a search hit to the open chat without reloading its session", () => {
 		expect(openSession).not.toHaveBeenCalled();
 		expect(screen.getByTestId("chat-search-target").textContent).toBe("older-entry");
 	} finally {
-		sessionsStore.currentSessionId = previousSession;
+		useSessionsStore.setState({ currentSessionId: previousSession });
 	}
 });
 
@@ -229,10 +239,9 @@ describe("browser fullscreen workspace", () => {
 	});
 
 	it("switches between the preview and the same mounted conversation", () => {
-		const previousSession = sessionsStore.currentSessionId;
+		const previousSession = useSessionsStore.getState().currentSessionId;
 		const previousSurface = workspaceStore.activeSurface;
-		sessionsStore.currentSessionId = "current.jsonl";
-		vi.spyOn(sessionsStore, "isWelcomeView", "get").mockReturnValue(false);
+		useSessionsStore.setState({ currentSessionId: "current.jsonl", pendingNewSession: false });
 		workspaceStore.openStartPage();
 		appStore.workspaceMode = "full";
 		workspaceStore.setActiveSurface("preview");
@@ -249,7 +258,7 @@ describe("browser fullscreen workspace", () => {
 			expect(conversation.hasAttribute("inert")).toBe(true);
 			expect(conversation.isConnected).toBe(true);
 		} finally {
-			sessionsStore.currentSessionId = previousSession;
+			useSessionsStore.setState({ currentSessionId: previousSession });
 			workspaceStore.setActiveSurface(previousSurface);
 		}
 	});
@@ -268,10 +277,10 @@ describe("browser fullscreen workspace", () => {
 	});
 
 	it("reveals the historical search hit above the fullscreen preview", async () => {
-		const previousSession = sessionsStore.currentSessionId;
+		const previousSession = useSessionsStore.getState().currentSessionId;
 		const previousSurface = workspaceStore.activeSurface;
-		sessionsStore.currentSessionId = "current.jsonl";
-		const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue(undefined);
+		const openSession = vi.fn(async () => undefined);
+		useSessionsStore.setState({ currentSessionId: "current.jsonl", openSession });
 		workspaceStore.openStartPage();
 		appStore.workspaceMode = "full";
 		workspaceStore.setActiveSurface("preview");
@@ -286,7 +295,7 @@ describe("browser fullscreen workspace", () => {
 			expect(screen.getByTestId("chat-search-target").textContent).toBe("older-entry");
 			expect(openSession).not.toHaveBeenCalled();
 		} finally {
-			sessionsStore.currentSessionId = previousSession;
+			useSessionsStore.setState({ currentSessionId: previousSession });
 			workspaceStore.setActiveSurface(previousSurface);
 		}
 	});
@@ -444,10 +453,12 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 
 describe("narrow-window direct panel mode on desktop", () => {
 	it("opens the left sidebar as a dismissible overlay and the right workspace full-width without expanding the window", () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, narrowWindowPanelMode: "direct" },
-		} as typeof settingsStore.settings;
+		const previousSettings = useSettingsStore.getState().settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, narrowWindowPanelMode: "direct" },
+			} as typeof previousSettings,
+		});
 		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
 		vi.stubGlobal("innerWidth", 612);
 		try {
@@ -478,7 +489,7 @@ describe("narrow-window direct panel mode on desktop", () => {
 			fireEvent.click(workspaceButton);
 			expect(appStore.workspaceMode).toBe("collapsed");
 		} finally {
-			settingsStore.settings = previousSettings;
+			useSettingsStore.setState({ settings: previousSettings });
 		}
 	});
 });

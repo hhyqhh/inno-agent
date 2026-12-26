@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import type { AppPage } from "../../stores/app-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import {
 	Button,
 	Collapsible,
@@ -190,8 +190,9 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					onToggle={() => {
 						onToggleGroup(group.id);
 						if (!isGroupCollapsed) return;
-						if (page === "chat" && sessionsStore.isWelcomeView && group.section === "projects") {
-							sessionsStore.setPreselectedWorkspace(group.id);
+						const sessions = useSessionsStore.getState();
+						if (page === "chat" && sessions.isWelcomeView() && group.section === "projects") {
+							sessions.setPreselectedWorkspace(group.id);
 						}
 					}}
 					onNewChat={() => onNewChatIn(group.id)}

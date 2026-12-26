@@ -3,8 +3,8 @@ import { FileText, MessageSquare, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { notebookStore } from "../../stores/notebook-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useNotebookStore } from "../../stores/notebook-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import type { WikiReview } from "../../types/wiki.js";
 import {
 	Button,
@@ -97,10 +97,10 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 		if (launchingId || chatStore.isSending) return;
 		setLaunchingId(review.id);
 		try {
-			if (!sessionsStore.currentSessionId) {
-				await sessionsStore.createSessionWith();
+			if (!useSessionsStore.getState().currentSessionId) {
+				await useSessionsStore.getState().createSessionWith();
 			}
-			if (!sessionsStore.currentSessionId) return;
+			if (!useSessionsStore.getState().currentSessionId) return;
 			const optionKey = optionLabel ? getOptionLabelKey(optionLabel) : undefined;
 			const localizedAction = optionLabel
 				? (optionKey ? t(optionKey, { defaultValue: optionLabel }) : optionLabel)
@@ -245,7 +245,7 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 															key={term}
 															type="button"
 															className="cursor-pointer rounded-full bg-[var(--inno-surface-muted)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)]"
-															onClick={() => notebookStore.setSearchQuery(term)}
+															onClick={() => useNotebookStore.getState().setSearchQuery(term)}
 														>
 															{term}
 														</button>

@@ -5,9 +5,9 @@ import { Check, ChevronDown, Filter, Focus, Minus, Network, Plus, RefreshCw, Sca
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { ForceSimulation, type SimLink, type SimNode } from "./force-simulation.js";
 import { focusDefaultGraph } from "./graph-viewport.js";
-import type { WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
-import { notebookStore } from "../../stores/notebook-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useShallow } from "zustand/react/shallow";
+import type { WikiGraphCommunities, WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
+import { computeNotebookHighlightSet, useNotebookStore } from "../../stores/notebook-store.js";
 import {
 	Button,
 	IconButton,
@@ -394,20 +394,34 @@ export interface GraphViewProps {
 	headerActionsHost?: HTMLDivElement | null;
 }
 
+const INACTIVE_GRAPH_STATE = {
+	nodes: [] as WikiGraphNode[],
+	edges: [] as WikiGraphEdge[],
+	isLoading: false,
+	selectedNodeId: null as string | null,
+	searchQuery: "",
+	communities: null as WikiGraphCommunities | null,
+};
+
 export function GraphView({ active = true, headerActionsHost = null }: GraphViewProps = {}) {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(
-		notebookStore,
-		() => ({
-			nodes: notebookStore.nodes,
-			edges: notebookStore.edges,
-			isLoading: notebookStore.isLoadingGraph,
-			selectedNodeId: notebookStore.selectedNodeId,
-			searchQuery: notebookStore.searchQuery,
-			highlight: notebookStore.highlightSet,
-			communities: notebookStore.communities,
-		}),
-		active,
+	const state = useNotebookStore(
+		useShallow((s) =>
+			active
+				? {
+					nodes: s.nodes,
+					edges: s.edges,
+					isLoading: s.isLoadingGraph,
+					selectedNodeId: s.selectedNodeId,
+					searchQuery: s.searchQuery,
+					communities: s.communities,
+				}
+				: INACTIVE_GRAPH_STATE,
+		),
+	);
+	const highlight = useMemo(
+		() => computeNotebookHighlightSet(state.nodes, state.searchQuery),
+		[state.nodes, state.searchQuery],
 	);
 
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -421,8 +435,8 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	activeRef.current = active;
 	const selectedNodeIdRef = useRef(state.selectedNodeId);
 	selectedNodeIdRef.current = state.selectedNodeId;
-	const searchRef = useRef({ query: state.searchQuery, highlight: state.highlight });
-	searchRef.current = { query: state.searchQuery, highlight: state.highlight };
+	const searchRef = useRef({ query: state.searchQuery, highlight });
+	searchRef.current = { query: state.searchQuery, highlight };
 
 	const [visibleCategories, setVisibleCategories] = useState<Set<GraphNodeCategory>>(
 		() => new Set(DEFAULT_VISIBLE_GRAPH_CATEGORIES),
@@ -516,18 +530,19 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 		// inspect neighbors/tags in the preview card. Double-click opens the page.
 		cy.on("tap", "node", (evt) => {
 			const id = evt.target.id() as string;
-			notebookStore.selectNode(id);
+			useNotebookStore.getState().selectNode(id);
 			if (coarsePointer) highlightNeighborhood(evt.target as cytoscape.NodeSingular);
 		});
 		cy.on("dbltap", "node", (evt) => {
 			const id = evt.target.id() as string;
-			const node = notebookStore.nodes.find((n) => n.id === id);
+			const notebook = useNotebookStore.getState();
+			const node = notebook.nodes.find((n) => n.id === id);
 			if (!node || node.type === "tag") return;
-			void notebookStore.selectPage(id);
+			void notebook.selectPage(id);
 		});
 		cy.on("tap", (evt) => {
 			if (evt.target === cy) {
-				notebookStore.selectNode(null);
+				useNotebookStore.getState().selectNode(null);
 				restoreBaselineHighlight();
 			}
 		});
@@ -684,8 +699,8 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
-		applySearchHighlight(cy, state.searchQuery, state.highlight);
-	}, [state.searchQuery, state.highlight]);
+		applySearchHighlight(cy, state.searchQuery, highlight);
+	}, [state.searchQuery, highlight]);
 
 	function fit() {
 		pendingDefaultViewRef.current = false;
@@ -939,7 +954,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 						shape="pill"
 						aria-label={t("notebook.graph.refresh")}
 						title={t("notebook.graph.refresh")}
-						onClick={() => void notebookStore.loadGraph()}
+						onClick={() => void useNotebookStore.getState().loadGraph()}
 					>
 						<RefreshCw size={13} />
 					</IconButton>
@@ -987,7 +1002,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 								shape="pill"
 								aria-label={t("common.close", "关闭")}
 								title={t("common.close", "关闭")}
-								onClick={() => notebookStore.selectNode(null)}
+								onClick={() => useNotebookStore.getState().selectNode(null)}
 							>
 								<X size={12} />
 							</IconButton>
@@ -1028,7 +1043,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 									size="xs"
 									shape="pill"
 									className="shrink-0"
-									onClick={() => void notebookStore.selectPage(selectedNode.id)}
+									onClick={() => void useNotebookStore.getState().selectPage(selectedNode.id)}
 								>
 									{t("notebook.inspector.openPage")}
 								</Button>

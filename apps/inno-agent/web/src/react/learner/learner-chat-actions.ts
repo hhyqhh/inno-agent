@@ -1,16 +1,16 @@
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import type { KnowledgeState, Misconception } from "../../types/learner.js";
 import { formatDomainLabel } from "./profile-utils.js";
 
 async function ensureChatSessionAndSend(prompt: string): Promise<void> {
 	if (chatStore.isSending) return;
-	const preselectedWorkspaceId = sessionsStore.preselectedWorkspaceId;
+	const preselectedWorkspaceId = useSessionsStore.getState().preselectedWorkspaceId;
 	const workspaceId = preselectedWorkspaceId === undefined ? workspaceStore.activeWorkspaceId : preselectedWorkspaceId;
-	await sessionsStore.createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
-	if (!sessionsStore.currentSessionId) return;
+	await useSessionsStore.getState().createSessionWith(workspaceId ? { workspaceId } : { newWorkspace: { isTemp: true } });
+	if (!useSessionsStore.getState().currentSessionId) return;
 	appStore.setPage("chat");
 	void chatStore.send(prompt);
 }

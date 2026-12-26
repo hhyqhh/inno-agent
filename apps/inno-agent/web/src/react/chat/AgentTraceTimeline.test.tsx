@@ -12,7 +12,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 
 beforeEach(() => {
 	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -1032,10 +1032,12 @@ describe("AgentTraceTimeline", () => {
 	});
 
 	it("keeps settled timeline expanded without auto-collapsing when taskProcessDisplay is expanded, while still allowing manual collapse", () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, taskProcessDisplay: "expanded" },
-		} as typeof settingsStore.settings;
+		const previousSettings = useSettingsStore.getState().settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, taskProcessDisplay: "expanded" },
+			} as typeof previousSettings,
+		});
 		try {
 			render(
 				<AgentTraceTimeline
@@ -1059,7 +1061,7 @@ describe("AgentTraceTimeline", () => {
 			fireEvent.click(toggle);
 			expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
 		} finally {
-			settingsStore.settings = previousSettings;
+			useSettingsStore.setState({ settings: previousSettings });
 		}
 	});
 

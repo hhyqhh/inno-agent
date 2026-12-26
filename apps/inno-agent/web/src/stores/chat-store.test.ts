@@ -29,7 +29,10 @@ vi.mock("../api/chat.js", () => ({
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
-vi.mock("./notebook-store.js", () => ({ notebookStore: { loadAll: vi.fn() } }));
+vi.mock("./notebook-store.js", () => {
+	const loadAll = vi.fn();
+	return { useNotebookStore: { getState: () => ({ loadAll }) } };
+});
 vi.mock("./app-store.js", () => ({
 	appStore: mocks.appStore,
 }));

@@ -48,17 +48,17 @@ vi.mock("../../stores/jobs-store.js", () => ({
 	useJobsStore: { getState: () => ({ jobs: [], load: vi.fn(), runStreaming: mocks.runStreaming }) },
 }));
 vi.mock("../../stores/sessions-store.js", () => ({
-	sessionsStore: {
-		get currentSessionId() { return sessionsState.currentSessionId; },
-		set currentSessionId(value: string | null) { sessionsState.currentSessionId = value; },
-		get preselectedWorkspaceId() { return sessionsState.preselectedWorkspaceId; },
-		get sessions() { return sessionsState.sessions; },
-		set sessions(value: SessionMeta[]) { sessionsState.sessions = value; },
-		createSessionWith: mocks.createSessionWith,
-		refresh: mocks.refresh,
-		refreshUntilTopic: mocks.refreshUntilTopic,
-		showPendingSession: mocks.showPendingSession,
-		deleteSession: mocks.deleteSession,
+	useSessionsStore: {
+		getState: () => ({
+			currentSessionId: sessionsState.currentSessionId,
+			preselectedWorkspaceId: sessionsState.preselectedWorkspaceId,
+			sessions: sessionsState.sessions,
+			createSessionWith: mocks.createSessionWith,
+			refresh: mocks.refresh,
+			refreshUntilTopic: mocks.refreshUntilTopic,
+			showPendingSession: mocks.showPendingSession,
+			deleteSession: mocks.deleteSession,
+		}),
 	},
 }));
 vi.mock("../../stores/workspace-store.js", () => ({

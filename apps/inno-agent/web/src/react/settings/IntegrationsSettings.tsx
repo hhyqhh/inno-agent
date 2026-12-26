@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Database, KeyRound, Globe, Search, ChevronDown } from "lucide-react";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.js";
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import { Button, Input, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "../ui/index.js";
@@ -42,7 +42,7 @@ function ContentHubSettings({ settings }: { settings: InnoSettings }) {
 		setSaving(true);
 		setSaved(false);
 		try {
-			await settingsStore.saveContentHub({
+			await useSettingsStore.getState().saveContentHub({
 				type,
 				owner: owner.trim(),
 				repo: repo.trim(),
@@ -184,7 +184,7 @@ function OcrSettings({ settings }: { settings: InnoSettings }) {
 		setSaved(false);
 		try {
 			const tokenToSend = tokenDirty ? token.trim() : maskedToken;
-			await settingsStore.saveOcr({
+			await useSettingsStore.getState().saveOcr({
 				token: tokenToSend,
 				model: model.trim() || undefined,
 				baseUrl: baseUrl.trim() || undefined,
@@ -203,7 +203,7 @@ function OcrSettings({ settings }: { settings: InnoSettings }) {
 		setSaving(true);
 		setSaved(false);
 		try {
-			await settingsStore.saveOcr({ token: "" });
+			await useSettingsStore.getState().saveOcr({ token: "" });
 			setSaved(true);
 			setToken("");
 			setTokenDirty(false);
@@ -326,7 +326,7 @@ function TavilySettings({ settings }: { settings: InnoSettings }) {
 		setSaving(true);
 		setSaved(false);
 		try {
-			await settingsStore.saveTavily(keyDirty ? apiKey.trim() : maskedKey);
+			await useSettingsStore.getState().saveTavily(keyDirty ? apiKey.trim() : maskedKey);
 			setSaved(true);
 			setApiKey("");
 			setKeyDirty(false);
@@ -341,7 +341,7 @@ function TavilySettings({ settings }: { settings: InnoSettings }) {
 		setSaving(true);
 		setSaved(false);
 		try {
-			await settingsStore.saveTavily("");
+			await useSettingsStore.getState().saveTavily("");
 			setSaved(true);
 			setApiKey("");
 			setKeyDirty(false);

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../stores/app-store.js";
 import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app-layout.js";
-import { notebookStore, type NotebookView } from "../stores/notebook-store.js";
+import { useNotebookStore, type NotebookView } from "../stores/notebook-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import {
 	IconButton,
@@ -42,12 +43,14 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 	}));
 	const { sidebarWidth } = sidebarState;
 	const isSidebarCollapsed = desktopManagedSidebar ? sidebarState.sidebarCollapsed : !sidebarOpen;
-	const state = useStoreSnapshot(notebookStore, () => ({
-		view: notebookStore.view,
-		currentPagePath: notebookStore.currentPage?.path ?? null,
-		reviews: notebookStore.reviews,
-		isEditing: notebookStore.isEditing,
-	}));
+	const state = useNotebookStore(
+		useShallow((s) => ({
+			view: s.view,
+			currentPagePath: s.currentPage?.path ?? null,
+			reviews: s.reviews,
+			isEditing: s.isEditing,
+		})),
+	);
 
 	// Keep GraphView mounted once visited so switching sub-tabs inside Notebook
 	// does not destroy and recreate Cytoscape every time.
@@ -59,7 +62,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 	}, [state.view, hasVisitedGraph]);
 
 	useEffect(() => {
-		void notebookStore.loadAll();
+		void useNotebookStore.getState().loadAll();
 	}, []);
 
 	useEffect(() => {
@@ -74,16 +77,17 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 
 	async function switchView(next: NotebookView) {
 		if (next === state.view) return;
-		if (notebookStore.hasUnsavedChanges) {
+		const notebook = useNotebookStore.getState();
+		if (notebook.hasUnsavedChanges()) {
 			const ok = await promptConfirm({
 				message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃并离开吗？"),
 				confirmLabel: t("common.confirm", "确定"),
 				danger: true,
 			});
 			if (!ok) return;
-			notebookStore.cancelEditing();
+			notebook.cancelEditing();
 		}
-		notebookStore.setView(next);
+		notebook.setView(next);
 	}
 
 	const tabs: Array<{ value: NotebookView; label: string; count?: number }> = [
@@ -177,7 +181,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 					</div>
 				) : null}
 				{state.view === "reviews" ? (
-					<ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
+					<ReviewView reviews={state.reviews} onOpenPage={(path) => void useNotebookStore.getState().selectPage(path)} />
 				) : state.view === "page" ? (
 					<PageView sidebarCollapsed={isSidebarCollapsed} headerActionsHost={headerActionsHost} />
 				) : null}

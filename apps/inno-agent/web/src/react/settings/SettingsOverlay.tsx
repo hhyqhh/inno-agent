@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { appStore, type SettingsTab } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { ModelsSettings } from "./ModelsSettings.js";
@@ -62,10 +63,12 @@ export function SettingsOverlay() {
 		settingsOpen: appStore.settingsOpen,
 		activeSettingsTab: appStore.activeSettingsTab,
 	}));
-	const { settings, isLoading } = useStoreSnapshot(settingsStore, () => ({
-		settings: settingsStore.settings,
-		isLoading: settingsStore.isLoading,
-	}));
+	const { settings, isLoading } = useSettingsStore(
+		useShallow((s) => ({
+			settings: s.settings,
+			isLoading: s.isLoading,
+		})),
+	);
 
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const backdropPointerDownRef = useRef(false);
@@ -73,7 +76,7 @@ export function SettingsOverlay() {
 
 	// Revalidate settings each time the overlay opens.
 	useEffect(() => {
-		if (settingsOpen) void settingsStore.load();
+		if (settingsOpen) void useSettingsStore.getState().load();
 	}, [settingsOpen]);
 
 	// Reset scroll position and sticky header state when switching tabs or reopening.

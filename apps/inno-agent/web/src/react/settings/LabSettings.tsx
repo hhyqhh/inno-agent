@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { settingsStore } from "../../stores/settings-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { SmartInputContent } from "./SmartInputSettings.js";
@@ -11,23 +11,27 @@ function AgentCapabilitiesCard() {
 	const [computerUseChanged, setComputerUseChanged] = useState(false);
 	const [codemodeChanged, setCodemodeChanged] = useState(false);
 
-	const state = useStoreSnapshot(settingsStore, () => ({
-		computerUseEnabled: settingsStore.settings?.computerUse?.enabled === true,
-		isSavingComputerUse: settingsStore.isSavingComputerUse,
-		codemodeEnabled: settingsStore.settings?.codemode?.enabled === true,
-		isSavingCodemode: settingsStore.isSavingCodemode,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			computerUseEnabled: s.settings?.computerUse?.enabled === true,
+			isSavingComputerUse: s.isSavingComputerUse,
+			codemodeEnabled: s.settings?.codemode?.enabled === true,
+			isSavingCodemode: s.isSavingCodemode,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleComputerUseChange(enabled: boolean) {
-		settingsStore
+		useSettingsStore
+			.getState()
 			.saveComputerUse(enabled)
 			.then(() => setComputerUseChanged(true))
 			.catch(() => undefined);
 	}
 
 	function handleCodemodeChange(enabled: boolean) {
-		settingsStore
+		useSettingsStore
+			.getState()
 			.saveCodemode(enabled)
 			.then(() => setCodemodeChanged(true))
 			.catch(() => undefined);

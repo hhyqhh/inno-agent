@@ -3,9 +3,8 @@ import { useTranslation } from "react-i18next";
 import { isDesktopApp } from "../../platform/desktop-bridge.js";
 import { useShallow } from "zustand/react/shallow";
 import { useThemeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	readSidebarRowMode,
 	SIDEBAR_ROW_MODE_CHANGED_EVENT,
@@ -73,15 +72,17 @@ function LanguageSelect() {
 
 function CloseBehaviorSelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		behavior: settingsStore.settings?.ui?.closeBehavior ?? "ask",
-		isSaving: settingsStore.isSavingCloseBehavior,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			behavior: s.settings?.ui?.closeBehavior ?? "ask",
+			isSaving: s.isSavingCloseBehavior,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		if (value !== "ask" && value !== "hide" && value !== "quit") return;
-		void settingsStore.saveCloseBehavior(value as WindowCloseBehavior).catch(() => undefined);
+		void useSettingsStore.getState().saveCloseBehavior(value as WindowCloseBehavior).catch(() => undefined);
 	}
 
 	return (
@@ -102,15 +103,17 @@ function CloseBehaviorSelect() {
 
 function NarrowWindowPanelModeSelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		mode: settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
-		isSaving: settingsStore.isSavingNarrowWindowPanelMode,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			mode: s.settings?.ui?.narrowWindowPanelMode ?? "expand",
+			isSaving: s.isSavingNarrowWindowPanelMode,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		if (value !== "expand" && value !== "direct") return;
-		void settingsStore.saveNarrowWindowPanelMode(value as NarrowWindowPanelMode).catch(() => undefined);
+		void useSettingsStore.getState().saveNarrowWindowPanelMode(value as NarrowWindowPanelMode).catch(() => undefined);
 	}
 
 	return (
@@ -130,15 +133,17 @@ function NarrowWindowPanelModeSelect() {
 
 function UiScaleSelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		scale: settingsStore.settings?.ui?.uiScale ?? "comfortable",
-		isSaving: settingsStore.isSavingUiScale,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			scale: s.settings?.ui?.uiScale ?? "comfortable",
+			isSaving: s.isSavingUiScale,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		if (value !== "comfortable" && value !== "compact") return;
-		void settingsStore.saveUiScale(value as UiScale).catch(() => undefined);
+		void useSettingsStore.getState().saveUiScale(value as UiScale).catch(() => undefined);
 	}
 
 	return (
@@ -188,15 +193,17 @@ function SidebarRowModeSelect() {
 
 function TaskProcessDisplaySelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		mode: settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
-		isSaving: settingsStore.isSavingTaskProcessDisplay,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			mode: s.settings?.ui?.taskProcessDisplay ?? "summary",
+			isSaving: s.isSavingTaskProcessDisplay,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		if (value !== "summary" && value !== "expanded") return;
-		void settingsStore.saveTaskProcessDisplay(value as TaskProcessDisplay).catch(() => undefined);
+		void useSettingsStore.getState().saveTaskProcessDisplay(value as TaskProcessDisplay).catch(() => undefined);
 	}
 
 	return (
@@ -216,15 +223,17 @@ function TaskProcessDisplaySelect() {
 
 function InteractionBehaviorSelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		mode: settingsStore.settings?.ui?.interactionBehavior ?? "queue",
-		isSaving: settingsStore.isSavingInteractionBehavior,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			mode: s.settings?.ui?.interactionBehavior ?? "queue",
+			isSaving: s.isSavingInteractionBehavior,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		if (value !== "queue" && value !== "steer") return;
-		void settingsStore.saveInteractionBehavior(value as InteractionBehavior).catch(() => undefined);
+		void useSettingsStore.getState().saveInteractionBehavior(value as InteractionBehavior).catch(() => undefined);
 	}
 
 	return (
@@ -244,11 +253,13 @@ function InteractionBehaviorSelect() {
 
 function MaxConcurrentSessionsSelect() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		limit: settingsStore.settings?.maxConcurrentSessions ?? 3,
-		isSaving: settingsStore.isSavingMaxConcurrentSessions,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			limit: s.settings?.maxConcurrentSessions ?? 3,
+			isSaving: s.isSavingMaxConcurrentSessions,
+			isReady: s.settings !== null,
+		})),
+	);
 
 	function handleChange(value: string) {
 		const parsed: MaxConcurrentSessions | null = value === "unlimited"
@@ -261,7 +272,7 @@ function MaxConcurrentSessionsSelect() {
 						? 5
 						: null;
 		if (parsed === null) return;
-		void settingsStore.saveMaxConcurrentSessions(parsed).catch(() => undefined);
+		void useSettingsStore.getState().saveMaxConcurrentSessions(parsed).catch(() => undefined);
 	}
 
 	return (
@@ -283,17 +294,19 @@ function MaxConcurrentSessionsSelect() {
 
 function MarkdownMathToggle() {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(settingsStore, () => ({
-		enabled: settingsStore.settings?.ui?.mathSingleDollar === true,
-		isSaving: settingsStore.isSavingMarkdown,
-		isReady: settingsStore.settings !== null,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			enabled: s.settings?.ui?.mathSingleDollar === true,
+			isSaving: s.isSavingMarkdown,
+			isReady: s.settings !== null,
+		})),
+	);
 	return (
 		<Switch
 			checked={state.enabled}
 			disabled={!state.isReady || state.isSaving}
 			aria-label={t("settings.markdownMath.title")}
-			onChange={(enabled) => void settingsStore.saveMathSingleDollar(enabled).catch(() => undefined)}
+			onChange={(enabled) => void useSettingsStore.getState().saveMathSingleDollar(enabled).catch(() => undefined)}
 		/>
 	);
 }

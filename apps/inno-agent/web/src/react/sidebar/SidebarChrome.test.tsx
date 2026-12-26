@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
 import { appStore } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { checkAppVersion } from "../../api/settings.js";
@@ -34,8 +34,7 @@ afterEach(() => {
 	Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 	useThemeStore.setState(useThemeStore.getInitialState(), true);
 	useThemeStore.getState().apply("light");
-	settingsStore.settings = null;
-	settingsStore.isSavingUiScale = false;
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -79,12 +78,15 @@ describe("SidebarUserMenu", () => {
 	});
 
 	it("exposes language, theme, and scale under Preferences submenu and updates them", async () => {
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
-		} as typeof settingsStore.settings;
 		const saveTheme = vi.fn(async () => {});
 		useThemeStore.setState({ save: saveTheme });
-		const saveUiScale = vi.spyOn(settingsStore, "saveUiScale").mockResolvedValue();
+		const saveUiScale = vi.fn(async () => undefined);
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+			saveUiScale,
+		});
 
 		openRootMenu();
 		const prefs = screen.getByRole("menuitem", { name: "nav.preferences" });
@@ -112,9 +114,11 @@ describe("SidebarUserMenu", () => {
 
 	it("keeps three-level cascading preference submenus on narrow viewports too", async () => {
 		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 480 });
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
-		} as typeof settingsStore.settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, uiScale: "comfortable" },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
 
 		openRootMenu(true);
 		const prefs = screen.getByRole("menuitem", { name: "nav.preferences" });
@@ -164,9 +168,11 @@ describe("SidebarUserMenu", () => {
 	});
 
 	it("skips update requests when developer skipUpdateCheck is enabled", async () => {
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, skipUpdateCheck: true },
-		} as typeof settingsStore.settings;
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, skipUpdateCheck: true },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
 
 		openRootMenu();
 		await act(async () => {

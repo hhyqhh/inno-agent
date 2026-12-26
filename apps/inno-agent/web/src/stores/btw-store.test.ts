@@ -17,7 +17,7 @@ vi.mock("../api/btw.js", () => ({
 }));
 
 import { BtwStoreImpl } from "./btw-store.js";
-import { settingsStore } from "./settings-store.js";
+import { useSettingsStore } from "./settings-store.js";
 
 describe("BtwStore", () => {
 	let store: BtwStoreImpl;
@@ -400,16 +400,18 @@ describe("BtwStore", () => {
 	});
 
 	it("records modelSwitch on follow-up questions when local model or thinking level changed", async () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = {
-			defaultProvider: "deepseek",
-			defaultModel: "deepseek-flash",
-			activeThinkingLevel: "medium",
-			availableModels: [
-				{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "medium" },
-				{ provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet 4", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "high" },
-			],
-		} as typeof settingsStore.settings;
+		const previousSettings = useSettingsStore.getState().settings;
+		useSettingsStore.setState({
+			settings: {
+				defaultProvider: "deepseek",
+				defaultModel: "deepseek-flash",
+				activeThinkingLevel: "medium",
+				availableModels: [
+					{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "medium" },
+					{ provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet 4", reasoning: true, thinkingLevels: ["off", "medium", "high"], thinkingLevel: "high" },
+				],
+			} as typeof previousSettings,
+		});
 		try {
 			mocks.askBtwStream.mockResolvedValue({ answer: "答" });
 			const tabId = store.createTab("s1")!;
@@ -443,7 +445,7 @@ describe("BtwStore", () => {
 				toThinkingLevel: "medium",
 			});
 		} finally {
-			settingsStore.settings = previousSettings;
+			useSettingsStore.setState({ settings: previousSettings });
 		}
 	});
 });

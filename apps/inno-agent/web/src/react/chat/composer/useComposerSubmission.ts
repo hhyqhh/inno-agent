@@ -4,7 +4,7 @@ import { branchSessionBeforeMessage, type CreateSessionInput } from "../../../ap
 import { uploadWorkspaceFileWithProgress } from "../../../api/workspace.js";
 import { appStore } from "../../../stores/app-store.js";
 import { chatStore } from "../../../stores/chat-store.js";
-import { sessionsStore } from "../../../stores/sessions-store.js";
+import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { workspaceStore } from "../../../stores/workspace-store.js";
 import type { AttachmentRef, ChatAttachments, ChatMessage } from "../../../types/chat.js";
 import { hasAnyAttachments, normalizeUserMessageContent } from "../../../utils/user-message-segments.js";
@@ -402,7 +402,7 @@ export function useComposerSubmission({
 					}
 					onWsError("");
 					rememberWsChoice(wsMode, wsExistingId);
-					targetSessionId = await sessionsStore.createSessionWith(wsInput);
+					targetSessionId = await useSessionsStore.getState().createSessionWith(wsInput);
 					if (!targetSessionId) return;
 				}
 				if (!targetSessionId) return;
@@ -448,7 +448,7 @@ export function useComposerSubmission({
 				if (skippedTotal > 0) {
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 				}
-				sessionsStore.showPendingSession(targetSessionId, messageContent);
+				useSessionsStore.getState().showPendingSession(targetSessionId, messageContent);
 				void chatStore.send(messageContent, imagesToSend, targetSessionId, attachments);
 			} catch (error) {
 				onWsError(error instanceof Error ? error.message : t("chat.errCreateSession"));

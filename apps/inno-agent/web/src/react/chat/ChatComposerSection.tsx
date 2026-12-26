@@ -16,9 +16,10 @@ import { useTranslation } from "react-i18next";
 import { fetchSlashCommands, type SlashCommandItem } from "../../api/commands.js";
 import type { CreateSessionInput, SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
+import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../../stores/app-store.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import type { ChatMessage } from "../../types/chat.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
@@ -218,20 +219,22 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			return () => { cancelled = true; };
 		}, [runtime]);
 
-		const modelState = useStoreSnapshot(settingsStore, () => {
-			const settings = settingsStore.settings;
-			const models = settings?.availableModels ?? settings?.configuredModels ?? [];
-			const current = models.find((model) => model.provider === settings?.defaultProvider && model.id === settings?.defaultModel);
-			return {
-				models,
-				defaultProvider: settings?.defaultProvider ?? "",
-				defaultModel: settings?.defaultModel ?? "",
-				currentModelSupportsNativeImages: current?.input.includes("image") ?? true,
-				isSavingModel: settingsStore.isSavingModel,
-				isSavingThinkingLevel: settingsStore.isSavingThinkingLevel,
-				activeThinkingLevel: settings?.activeThinkingLevel,
-			};
-		});
+		const modelState = useSettingsStore(
+			useShallow((s) => {
+				const settings = s.settings;
+				const models = settings?.availableModels ?? settings?.configuredModels ?? [];
+				const current = models.find((model) => model.provider === settings?.defaultProvider && model.id === settings?.defaultModel);
+				return {
+					models,
+					defaultProvider: settings?.defaultProvider ?? "",
+					defaultModel: settings?.defaultModel ?? "",
+					currentModelSupportsNativeImages: current?.input.includes("image") ?? true,
+					isSavingModel: s.isSavingModel,
+					isSavingThinkingLevel: s.isSavingThinkingLevel,
+					activeThinkingLevel: settings?.activeThinkingLevel,
+				};
+			}),
+		);
 		const modelOptions = useMemo(() => {
 			const seen = new Set<string>();
 			return modelState.models.filter((model) => {
@@ -243,14 +246,10 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [modelState.models]);
 		const currentModel = modelOptions.find((model) => model.provider === modelState.defaultProvider && model.id === modelState.defaultModel);
 
-		const smartInputState = useStoreSnapshot(settingsStore, () => ({
-			smartInput: settingsStore.settings?.smartInput,
-		}));
-		const smartSettings = smartInputState.smartInput;
+		const smartSettings = useSettingsStore((s) => s.settings?.smartInput);
 		const smartInputEnabled = smartSettings?.enabled === true;
-		const interactionBehavior = useStoreSnapshot(
-			settingsStore,
-			() => settingsStore.settings?.ui?.interactionBehavior ?? "queue",
+		const interactionBehavior = useSettingsStore(
+			(s) => s.settings?.ui?.interactionBehavior ?? "queue",
 		);
 
 		const workspaceTree = useStoreSnapshot(workspaceStore, () => workspaceStore.tree);
@@ -262,10 +261,10 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const toggleModelPicker = useCallback(() => setModelPickerOpen((open) => !open), []);
 		const handleModelSelect = useCallback((model: InnoModelInfo) => {
 			if (model.provider === modelState.defaultProvider && model.id === modelState.defaultModel) return;
-			void settingsStore.switchModel(model.provider, model.id);
+			void useSettingsStore.getState().switchModel(model.provider, model.id);
 		}, [modelState.defaultModel, modelState.defaultProvider]);
 		const handleThinkingLevelChange = useCallback((level: InnoThinkingLevel | null) => {
-			if (modelState.defaultProvider && modelState.defaultModel) void settingsStore.setThinkingLevel(modelState.defaultProvider, modelState.defaultModel, level);
+			if (modelState.defaultProvider && modelState.defaultModel) void useSettingsStore.getState().setThinkingLevel(modelState.defaultProvider, modelState.defaultModel, level);
 		}, [modelState.defaultModel, modelState.defaultProvider]);
 		const openModelSettings = useCallback(() => {
 			setModelPickerOpen(false);

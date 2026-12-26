@@ -8,8 +8,8 @@ import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { appStore } from "../stores/app-store.js";
-import { settingsStore } from "../stores/settings-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
@@ -352,9 +352,8 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		[contentRetryKey],
 	);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
-	const hasOpenConversation = useStoreSnapshot(
-		sessionsStore,
-		() => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView,
+	const hasOpenConversation = useSessionsStore(
+		(s) => Boolean(s.currentSessionId) && !s.isWelcomeView(),
 	);
 	// Match SessionSidebar/DesktopWorkbench: never mark the workspace panel
 	// inert when there is no active conversation (e.g. welcome view).
@@ -623,7 +622,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// When narrowWindowPanelMode is "direct", automatic native expansion is
 		// disabled (see window-expansion.ts), so skip capacity lookup and keep
 		// the drag capped at the current window's split limit.
-		const allowsWindowExpansion = settingsStore.settings?.ui?.narrowWindowPanelMode !== "direct";
+		const allowsWindowExpansion = useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode !== "direct";
 		const getWindowWidthCapacity = allowsWindowExpansion ? getDesktopBridge()?.getWindowWidthCapacity : undefined;
 		if (getWindowWidthCapacity) {
 			void getWindowWidthCapacity("left").catch(() => 0).then((leftCapacity) => {

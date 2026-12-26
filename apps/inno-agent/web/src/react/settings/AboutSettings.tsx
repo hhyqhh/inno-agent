@@ -5,11 +5,11 @@ import { checkBackendHealth } from "../../api/client.js";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { getWikiStats } from "../../api/wiki.js";
 import { checkAppVersion, fetchDiagnosticsBundle } from "../../api/settings.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { WikiStats } from "../../types/wiki.js";
 import type { AppUpdateState } from "../../types/settings.js";
 import { getRecentClientLogs } from "../../utils/logger.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { Button, pushNotice, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsStatusBadge } from "./primitives.js";
 import { formatBytes } from "./shared.js";
@@ -29,12 +29,14 @@ export function AboutSettings() {
 		releaseUrl: RELEASES_URL,
 		canAutoInstall: false,
 	});
-	const state = useStoreSnapshot(settingsStore, () => ({
-		settings: settingsStore.settings,
-		isLoading: settingsStore.isLoading,
-		isSavingUpdatePrefs: settingsStore.isSavingUpdatePrefs,
-		error: settingsStore.error,
-	}));
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			settings: s.settings,
+			isLoading: s.isLoading,
+			isSavingUpdatePrefs: s.isSavingUpdatePrefs,
+			error: s.error,
+		})),
+	);
 
 	const skipUpdateCheck = state.settings?.ui?.skipUpdateCheck === true;
 
@@ -61,7 +63,7 @@ export function AboutSettings() {
 	}, []);
 
 	function handleRefresh() {
-		void settingsStore.load();
+		void useSettingsStore.getState().load();
 		void checkBackendHealth().then(setHealthOk);
 		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}
@@ -109,7 +111,7 @@ export function AboutSettings() {
 	}
 
 	function handleToggleSkipUpdates(enabled: boolean) {
-		void settingsStore.saveSkipUpdateCheck(enabled).then(() => {
+		void useSettingsStore.getState().saveSkipUpdateCheck(enabled).then(() => {
 			if (enabled) {
 				setUpdateState((prev) => ({ ...prev, status: "skipped", skipped: true, error: null }));
 			} else if (updateState.status === "skipped") {

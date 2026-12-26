@@ -6,7 +6,7 @@ import { appStore } from "../stores/app-store.js";
 import { btwStore, GLOBAL_BTW_SESSION_ID } from "../stores/btw-store.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
 import { formatTerminalTabTitle } from "./terminal/TerminalDrawer.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -19,8 +19,8 @@ describe("Workspace preview tab activation", () => {
 	beforeEach(() => {
 		appStore.workspaceMode = "half";
 		workspaceStore.activeSurface = "preview";
-		sessionsStore.currentSessionId = null;
-		sessionsStore.pendingNewSession = false;
+		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+		useSessionsStore.setState({ currentSessionId: null, pendingNewSession: false });
 		chatStore.messages = [];
 		workspaceStore.previewTabs = ["a.ts", "b.ts"].map((path) => ({
 			path, name: path, isLoading: false, isEditing: false, isSaving: false, editBuffer: "", error: "", requestId: 1,
@@ -55,8 +55,10 @@ describe("Workspace preview tab activation", () => {
 	it("adds the live conversation only in fullscreen and switches surfaces without losing file drafts", () => {
 		vi.stubGlobal("innerWidth", 1600);
 		appStore.workspaceMode = "full";
-		sessionsStore.currentSessionId = "session-a";
-		sessionsStore.sessions = [{ id: "session-a", name: "Optimization", hasTopic: true }] as typeof sessionsStore.sessions;
+		useSessionsStore.setState({
+			currentSessionId: "session-a",
+			sessions: [{ id: "session-a", name: "Optimization", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
+		});
 		workspaceStore.previewTabs[0].isEditing = true;
 		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
 		render(<WorkspacePreviewTabs />);
@@ -142,8 +144,10 @@ describe("Workspace preview tab activation", () => {
 	});
 	it("preserves scroll, focus and file drafts when the tab row enters and leaves a sidebar drag", () => {
 		appStore.workspaceMode = "full";
-		sessionsStore.currentSessionId = "session-a";
-		sessionsStore.sessions = [{ id: "session-a", name: "Conversation", hasTopic: true }] as typeof sessionsStore.sessions;
+		useSessionsStore.setState({
+			currentSessionId: "session-a",
+			sessions: [{ id: "session-a", name: "Conversation", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
+		});
 		workspaceStore.previewTabs[0].isEditing = true;
 		workspaceStore.previewTabs[0].editBuffer = "unsaved draft";
 		const { rerender } = render(<WorkspacePreviewTabs />);
@@ -163,8 +167,10 @@ describe("Workspace preview tab activation", () => {
 	});
 	it("keeps fullscreen tab geometry in the CSS track during sidebar toggles", () => {
 		appStore.workspaceMode = "full";
-		sessionsStore.currentSessionId = "session-a";
-		sessionsStore.sessions = [{ id: "session-a", name: "Conversation", hasTopic: true }] as typeof sessionsStore.sessions;
+		useSessionsStore.setState({
+			currentSessionId: "session-a",
+			sessions: [{ id: "session-a", name: "Conversation", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
+		});
 		const view = (collapsed: boolean) => (
 			<div className={collapsed ? "app-layout--sidebar-collapsed" : "app-layout--sidebar-expanded"}>
 				<WorkspacePreviewTabs />
@@ -209,9 +215,11 @@ describe("Workspace preview tab activation", () => {
 	});
 
 	it("includes the active conversation in the vertical tabs popover only in full mode", async () => {
-		sessionsStore.currentSessionId = "s-conv";
-		sessionsStore.pendingNewSession = false;
-		sessionsStore.sessions = [{ id: "s-conv", name: "验证 Python 的 print 误区", hasTopic: true }] as typeof sessionsStore.sessions;
+		useSessionsStore.setState({
+			currentSessionId: "s-conv",
+			pendingNewSession: false,
+			sessions: [{ id: "s-conv", name: "验证 Python 的 print 误区", hasTopic: true }] as ReturnType<typeof useSessionsStore.getState>["sessions"],
+		});
 		appStore.workspaceMode = "full";
 		workspaceStore.activeSurface = "preview";
 
@@ -241,8 +249,7 @@ describe("Workspace preview tab activation", () => {
 			expect(halfDialog.querySelector(".inno-workspace-vertical-count")?.textContent).toBe("2");
 			expect(halfDialog.textContent).not.toContain("验证 Python 的 print 误区");
 		} finally {
-			sessionsStore.currentSessionId = null;
-			sessionsStore.sessions = [];
+			useSessionsStore.setState({ currentSessionId: null, sessions: [] });
 		}
 	});
 });

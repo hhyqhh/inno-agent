@@ -9,7 +9,7 @@ import {
 	type WorkspaceSwitchPreview,
 	type WorkspaceSwitchResult,
 } from "../../api/workspaces.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { pushNotice } from "../ui/index.js";
@@ -114,7 +114,7 @@ export function useChatWorkspace({
 	const handleWorkspaceChange = useCallback(async (choice: WorkspaceChoice) => {
 		setWsError("");
 		if (isWelcome) {
-			if (choice.kind !== "new") sessionsStore.setPreselectedWorkspace();
+			if (choice.kind !== "new") useSessionsStore.getState().setPreselectedWorkspace();
 			if (choice.kind === "temp") {
 				setWsMode("temp");
 				setWsExistingId("");

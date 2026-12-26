@@ -14,7 +14,7 @@ import {
 import { SkillWorkspacesDialog } from "./skills/SkillWorkspacesDialog.js";
 import { appStore } from "../stores/app-store.js";
 import { chatStore } from "../stores/chat-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import type { SkillInfo, SkillLibraryItem } from "../types/skills.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
@@ -225,8 +225,8 @@ export function SkillsPanel() {
 		if (isStartingGenerator || chatStore.isSending) return;
 		setIsStartingGenerator(true);
 		try {
-			if (!sessionsStore.currentSessionId) await sessionsStore.createSessionWith();
-			if (!sessionsStore.currentSessionId) return;
+			if (!useSessionsStore.getState().currentSessionId) await useSessionsStore.getState().createSessionWith();
+			if (!useSessionsStore.getState().currentSessionId) return;
 			appStore.setPage("chat");
 			void chatStore.send("/skill-create");
 		} finally {
@@ -261,9 +261,9 @@ export function SkillsPanel() {
 		const prefill = prompt ? `/skill:${skillName} ${prompt}` : `/skill:${skillName} `;
 		chatStore.setPendingComposerDraft(prefill);
 		if (workspaceId) {
-			sessionsStore.beginNewSessionIn(workspaceId);
+			useSessionsStore.getState().beginNewSessionIn(workspaceId);
 		} else {
-			sessionsStore.beginNewSession();
+			useSessionsStore.getState().beginNewSession();
 		}
 		appStore.setPage("chat");
 	}

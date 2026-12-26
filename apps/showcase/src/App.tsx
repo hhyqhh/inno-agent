@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { appStore, type AppPage, type WorkspaceMode } from "@inno-web/stores/app-store.js";
-import { sessionsStore } from "@inno-web/stores/sessions-store.js";
-import { settingsStore } from "@inno-web/stores/settings-store.js";
+import { useSessionsStore } from "@inno-web/stores/sessions-store.js";
+import { useSettingsStore } from "@inno-web/stores/settings-store.js";
 import { useWorkspacesStore } from "@inno-web/stores/workspaces-store.js";
 import { useStoreSnapshot } from "@inno-web/react/hooks.js";
 import { ChatCenter } from "@inno-web/react/ChatCenter.js";
@@ -32,11 +32,11 @@ function initializeShowcase(): Promise<void> {
 				mockBackend.registerDoc(await fetchCase(c.id));
 			}),
 		);
-		await Promise.all([sessionsStore.load(), useWorkspacesStore.getState().load()]);
-		void settingsStore.load();
+		await Promise.all([useSessionsStore.getState().load(), useWorkspacesStore.getState().load()]);
+		void useSettingsStore.getState().load();
 		const hashMatch = /^#\/case\/([^/]+)$/.exec(window.location.hash);
 		const initialId = hashMatch ? decodeURIComponent(hashMatch[1]) : cases[0]?.id;
-		if (initialId) await sessionsStore.openSession(initialId, { historyMode: "none" });
+		if (initialId) await useSessionsStore.getState().openSession(initialId, { historyMode: "none" });
 	})().catch((err) => {
 		console.error("[showcase] init failed:", err);
 	});
@@ -55,7 +55,7 @@ export function App() {
 		workspaceMode: appStore.workspaceMode,
 		workspaceWidth: appStore.workspaceWidth,
 	}));
-	const currentSessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 
 	useEffect(() => {
 		void initializeShowcase();
@@ -75,8 +75,8 @@ export function App() {
 		const onHashChange = () => {
 			const match = /^#\/case\/([^/]+)$/.exec(window.location.hash);
 			const id = match ? decodeURIComponent(match[1]) : null;
-			if (id && id !== sessionsStore.currentSessionId) {
-				void sessionsStore.openSession(id, { historyMode: "none" });
+			if (id && id !== useSessionsStore.getState().currentSessionId) {
+				void useSessionsStore.getState().openSession(id, { historyMode: "none" });
 			}
 		};
 		window.addEventListener("hashchange", onHashChange);

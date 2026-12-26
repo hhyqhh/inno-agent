@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { useHomeShortcutsStore } from "../../stores/home-shortcuts-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { TooltipProvider } from "../ui/index.js";
 import { HomeShortcuts } from "./HomeShortcuts.js";
 import { ChatWelcome } from "../chat/ChatWelcome.js";
@@ -23,7 +23,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	useHomeShortcutsStore.getState().update([]);
-	sessionsStore.sessions = [];
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 });
 
 describe("chat welcome shortcuts", () => {
@@ -81,26 +81,28 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("shows the latest conversation on unconfigured workspace cards and filters grouped picker items", () => {
-		sessionsStore.sessions = [
-			{
-				id: "s-old",
-				name: "Earlier chat",
-				createdAt: "2026-11-25T10:00:00.000Z",
-				updatedAt: "2026-11-25T10:00:00.000Z",
-				messageCount: 2,
-				preview: "old",
-				channels: ["web"],
-			},
-			{
-				id: "s-new",
-				name: "Latest math optimization",
-				createdAt: "2026-11-28T07:00:00.000Z",
-				updatedAt: "2026-11-28T07:27:00.000Z",
-				messageCount: 4,
-				preview: "latest",
-				channels: ["web"],
-			},
-		];
+		useSessionsStore.setState({
+			sessions: [
+				{
+					id: "s-old",
+					name: "Earlier chat",
+					createdAt: "2026-11-25T10:00:00.000Z",
+					updatedAt: "2026-11-25T10:00:00.000Z",
+					messageCount: 2,
+					preview: "old",
+					channels: ["web"],
+				},
+				{
+					id: "s-new",
+					name: "Latest math optimization",
+					createdAt: "2026-11-28T07:00:00.000Z",
+					updatedAt: "2026-11-28T07:27:00.000Z",
+					messageCount: 4,
+					preview: "latest",
+					channels: ["web"],
+				},
+			],
+		});
 		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-1", size: "standard" },
 			{ key: "workspace:ws-2", size: "standard" },
@@ -207,17 +209,19 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("renders the crafted folder icon, spans the session footer across wide cards, and balances partial rows with an add-card slot", () => {
-		sessionsStore.sessions = [
-			{
-				id: "s-wide",
-				name: "Grade 5 fraction lesson",
-				createdAt: "2026-11-28T07:00:00.000Z",
-				updatedAt: "2026-11-28T07:27:00.000Z",
-				messageCount: 3,
-				preview: "lesson",
-				channels: ["web"],
-			},
-		];
+		useSessionsStore.setState({
+			sessions: [
+				{
+					id: "s-wide",
+					name: "Grade 5 fraction lesson",
+					createdAt: "2026-11-28T07:00:00.000Z",
+					updatedAt: "2026-11-28T07:27:00.000Z",
+					messageCount: 3,
+					preview: "lesson",
+					channels: ["web"],
+				},
+			],
+		});
 		useHomeShortcutsStore.getState().update([
 			{ key: "workspace:ws-wide", size: "wide" },
 		]);

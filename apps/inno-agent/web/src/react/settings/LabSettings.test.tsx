@@ -2,44 +2,44 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { LabSettings } from "./LabSettings.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { InnoSettings } from "../../types/settings.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
 
 afterEach(() => {
 	cleanup();
-	settingsStore.settings = null;
-	settingsStore.isSavingComputerUse = false;
-	settingsStore.isSavingCodemode = false;
-	settingsStore.error = null;
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
 function setupSettings() {
-	settingsStore.settings = {
-		defaultProvider: "openai",
-		defaultModel: "gpt-4o",
-		providers: {},
-		availableModels: [],
-		configuredModels: [],
-		computerUse: { enabled: false, explicit: null, isDesktop: true },
-		codemode: { enabled: false },
-		smartInput: {
-			enabled: true,
-			allowDrag: true,
-			allowRightClick: true,
-			allowAgentCommands: true,
-			rules: [],
-		},
-	} as InnoSettings;
+	useSettingsStore.setState({
+		settings: {
+			defaultProvider: "openai",
+			defaultModel: "gpt-4o",
+			providers: {},
+			availableModels: [],
+			configuredModels: [],
+			computerUse: { enabled: false, explicit: null, isDesktop: true },
+			codemode: { enabled: false },
+			smartInput: {
+				enabled: true,
+				allowDrag: true,
+				allowRightClick: true,
+				allowAgentCommands: true,
+				rules: [],
+			},
+		} as InnoSettings,
+	});
 }
 
 describe("LabSettings", () => {
 	it("saves computerUse and codemode toggles and shows restart hints", async () => {
 		setupSettings();
-		const saveComputerUse = vi.spyOn(settingsStore, "saveComputerUse").mockResolvedValue(undefined);
-		const saveCodemode = vi.spyOn(settingsStore, "saveCodemode").mockResolvedValue(undefined);
+		const saveComputerUse = vi.fn(async () => undefined);
+		const saveCodemode = vi.fn(async () => undefined);
+		useSettingsStore.setState({ saveComputerUse, saveCodemode });
 
 		render(<LabSettings />);
 

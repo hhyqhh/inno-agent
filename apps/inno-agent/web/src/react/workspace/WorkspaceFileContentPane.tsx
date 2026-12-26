@@ -2,8 +2,9 @@ import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
+import { useShallow } from "zustand/react/shallow";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
@@ -57,11 +58,13 @@ export const FileContentPane = memo(function FileContentPane({
 		workspaceId: workspaceStore.activeWorkspaceId,
 	}));
 	const editorRootRef = useRef<HTMLDivElement>(null);
-	const officeEditorPlugins = useStoreSnapshot(settingsStore, () => ({
-		wordEnabled: settingsStore.settings?.plugins?.wordEditor?.enabled !== false,
-		xlsxEnabled: settingsStore.settings?.plugins?.xlsxEditor?.enabled !== false,
-		pptxEnabled: settingsStore.settings?.plugins?.pptxEditor?.enabled !== false,
-	}));
+	const officeEditorPlugins = useSettingsStore(
+		useShallow((s) => ({
+			wordEnabled: s.settings?.plugins?.wordEditor?.enabled !== false,
+			xlsxEnabled: s.settings?.plugins?.xlsxEditor?.enabled !== false,
+			pptxEnabled: s.settings?.plugins?.pptxEditor?.enabled !== false,
+		})),
+	);
 
 	const canEdit = state.file != null && isEditable(state.file.kind);
 	// Leading slot ownership is managed by useWorkspaceFileBarLeading's mount/unmount

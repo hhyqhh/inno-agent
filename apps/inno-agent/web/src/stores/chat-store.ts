@@ -4,8 +4,8 @@ import { streamChat, abortChat, steerChat, getChatStatus, getChatQueue, streamSe
 import { getSession } from "../api/sessions.js";
 import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
-import { notebookStore } from "./notebook-store.js";
-import { settingsStore } from "./settings-store.js";
+import { useNotebookStore } from "./notebook-store.js";
+import { useSettingsStore } from "./settings-store.js";
 import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
 import type { JobRunStreamEvent } from "../types/jobs.js";
@@ -473,7 +473,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 		const currentModelConfig = isManualCompactionPrompt
 			? undefined
-			: resolveEffectiveModelConfig(settingsStore.settings);
+			: resolveEffectiveModelConfig(useSettingsStore.getState().settings);
 		const modelSwitch = isManualCompactionPrompt
 			? undefined
 			: diffModelConfigs(previousModelConfig, currentModelConfig);
@@ -1193,7 +1193,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const shouldRefreshWiki = this.wikiInvalidated;
 		this.wikiInvalidated = false;
 		this.emit("change", undefined);
-		if (shouldRefreshWiki) void notebookStore.loadAll();
+		if (shouldRefreshWiki) void useNotebookStore.getState().loadAll();
 		void sessionsBridge?.refreshUntilTopic?.(owner.sessionId);
 		void this.refreshQueue();
 

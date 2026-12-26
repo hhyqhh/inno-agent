@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { btwStore } from "../stores/btw-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, isStartTab, previewTabKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
@@ -21,10 +21,13 @@ beforeEach(() => {
 			{ id: "other", name: "Other project" },
 		] as ReturnType<typeof useWorkspacesStore.getState>["workspaces"],
 	});
-	sessionsStore.sessions = [
-		{ id: "s-notes", name: "整理 Python 笔记", createdAt: "", updatedAt: "", messageCount: 2, preview: "", channels: [] },
-	];
-	sessionsStore.currentSessionId = null;
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+	useSessionsStore.setState({
+		sessions: [
+			{ id: "s-notes", name: "整理 Python 笔记", createdAt: "", updatedAt: "", messageCount: 2, preview: "", channels: [] },
+		],
+		currentSessionId: null,
+	});
 	workspaceStore.activeWorkspaceId = "current";
 	workspaceStore.isLoadingTree = false;
 	workspaceStore.error = "";
@@ -75,7 +78,7 @@ afterEach(() => {
 	workspaceStore.recentFiles = [];
 	workspaceStore.tree = null;
 	workspaceStore.error = "";
-	sessionsStore.sessions = [];
+	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 });
 
 describe("File start page", () => {
@@ -195,7 +198,8 @@ describe("File start page", () => {
 	});
 
 	it("surfaces source session jump links for AI-written files and omits missing paths", () => {
-		const openSession = vi.spyOn(sessionsStore, "openSession").mockResolvedValue();
+		const openSession = vi.fn(async () => undefined);
+		useSessionsStore.setState({ openSession });
 		workspaceStore.activity.files = [
 			{ path: "docs/newer.md", lastSeenAt: "2026-10-23T12:00:00Z", sessionId: "s-notes" },
 			{ path: "missing.md", lastSeenAt: "2026-10-23T12:00:00Z", sessionId: "s-notes" },

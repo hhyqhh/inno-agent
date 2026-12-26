@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore } from "../stores/app-store.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
@@ -61,7 +61,7 @@ describe("Inline Word editor workspace ownership", () => {
 		workspaceStore.error = "";
 		workspaceStore.isLoadingTree = false;
 		workspaceStore.isMutating = false;
-		sessionsStore.currentSessionId = null;
+		useSessionsStore.setState({ currentSessionId: null });
 		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });

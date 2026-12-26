@@ -6,12 +6,12 @@ import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { IconButton } from "./ui/index.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { terminalStore } from "../stores/terminal-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore, isStartTabKey } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { appStore } from "../stores/app-store.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -509,10 +509,10 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("skips window expansion capacity and stays within split bounds when narrowWindowPanelMode is direct", async () => {
-		const previousSettings = settingsStore.settings;
+		const previousSettings = useSettingsStore.getState().settings;
 		const previousInnerWidth = window.innerWidth;
 		Object.defineProperty(window, "innerWidth", { value: 1100, configurable: true });
-		settingsStore.settings = { ui: { narrowWindowPanelMode: "direct" } } as typeof settingsStore.settings;
+		useSettingsStore.setState({ settings: { ui: { narrowWindowPanelMode: "direct" } } as typeof previousSettings });
 		try {
 			const capacity = vi.fn().mockResolvedValue(200);
 			vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: capacity });
@@ -525,7 +525,7 @@ describe("Workspace drag to fullscreen", () => {
 			resizePointer(window, "pointerup", edge - 24);
 			expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
 		} finally {
-			settingsStore.settings = previousSettings;
+			useSettingsStore.setState({ settings: previousSettings });
 			Object.defineProperty(window, "innerWidth", { value: previousInnerWidth, configurable: true });
 		}
 	});
@@ -919,7 +919,7 @@ describe("Workspace deferred resize handoff", () => {
 	});
 
 	it("does not mark the fullscreen workspace panel inert when there is no active conversation", () => {
-		sessionsStore.currentSessionId = null;
+		useSessionsStore.setState({ currentSessionId: null });
 		workspaceStore.setActiveSurface("conversation");
 
 		const { container } = render(
@@ -974,10 +974,10 @@ describe("Workspace deferred resize handoff", () => {
 	});
 
 	it.each(["btw", "terminal"] as const)("keeps the outgoing %s surface when switching to conversation without flashing the skeleton", (surface) => {
-		const prevSessionId = sessionsStore.currentSessionId;
+		const prevSessionId = useSessionsStore.getState().currentSessionId;
 		const prevSurface = workspaceStore.activeSurface;
 		try {
-			sessionsStore.currentSessionId = "session-1";
+			useSessionsStore.setState({ currentSessionId: "session-1", pendingNewSession: false });
 			workspaceStore.setActiveSurface(surface);
 			previewRenders.mockClear();
 
@@ -1011,7 +1011,7 @@ describe("Workspace deferred resize handoff", () => {
 				expect(screen.getByTestId("btw-docked")).toBeTruthy();
 			}
 		} finally {
-			sessionsStore.currentSessionId = prevSessionId;
+			useSessionsStore.setState({ currentSessionId: prevSessionId });
 			workspaceStore.setActiveSurface(prevSurface);
 		}
 	});

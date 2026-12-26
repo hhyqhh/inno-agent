@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { AboutSettings } from "./AboutSettings.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import * as settingsApi from "../../api/settings.js";
 import type { InnoSettings } from "../../types/settings.js";
 
@@ -18,9 +18,7 @@ vi.mock("../../api/wiki.js", () => ({
 
 afterEach(() => {
 	cleanup();
-	settingsStore.settings = null;
-	settingsStore.isSavingUpdatePrefs = false;
-	settingsStore.error = null;
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	delete window.innoDesktop;
 	vi.restoreAllMocks();
 });
@@ -51,7 +49,7 @@ describe("AboutSettings", () => {
 			hasUpdate: true,
 			releaseUrl: "https://github.com/hhyqhh/inno-agent/releases/tag/v99.0.0",
 		});
-		settingsStore.settings = makeSettings(false);
+		useSettingsStore.setState({ settings: makeSettings(false) });
 
 		render(<AboutSettings />);
 		fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
@@ -65,10 +63,10 @@ describe("AboutSettings", () => {
 
 	it("disables update checks and persists preference when developer skip toggle is enabled", async () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
-		const saveSpy = vi.spyOn(settingsStore, "saveSkipUpdateCheck").mockImplementation(async (val) => {
-			settingsStore.settings = makeSettings(val);
+		const saveSpy = vi.fn(async (val: boolean) => {
+			useSettingsStore.setState({ settings: makeSettings(val) });
 		});
-		settingsStore.settings = makeSettings(false);
+		useSettingsStore.setState({ settings: makeSettings(false), saveSkipUpdateCheck: saveSpy });
 
 		render(<AboutSettings />);
 		const toggle = screen.getByRole("switch", { name: "开发者模式：不检查更新" });
@@ -87,7 +85,7 @@ describe("AboutSettings", () => {
 		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:diag-1");
 		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-		settingsStore.settings = makeSettings(false);
+		useSettingsStore.setState({ settings: makeSettings(false) });
 
 		render(<AboutSettings />);
 		fireEvent.click(screen.getByRole("button", { name: "导出日志" }));

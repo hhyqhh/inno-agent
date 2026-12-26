@@ -5,7 +5,7 @@ import { clearNotices, NoticeHost } from "./ui/NoticeHost.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { isEnhancedCodeLanguage } from "./MarkdownRuntime.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
@@ -543,13 +543,15 @@ describe("MarkdownArtifact", () => {
 	});
 
 	it("can opt in to single-dollar math without changing LaTeX delimiters", () => {
-		const previous = settingsStore.settings;
-		settingsStore.settings = { ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: true } } as typeof previous;
+		const previous = useSettingsStore.getState().settings;
+		useSettingsStore.setState({
+			settings: { ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: true } } as typeof previous,
+		});
 		try {
 			const { container } = render(<MarkdownArtifact content="变量 $x+1$，价格仍可由用户自行决定写法。" />);
 			expect(container.querySelector(".katex")).not.toBeNull();
 		} finally {
-			settingsStore.settings = previous;
+			useSettingsStore.setState({ settings: previous });
 		}
 	});
 

@@ -19,8 +19,9 @@ import {
 	Upload,
 	X,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { btwStore, resolveBtwSessionId } from "../stores/btw-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
@@ -152,11 +153,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		activityError: workspaceStore.activityError,
 	}));
 	const workspaces = useWorkspacesStore((s) => s.workspaces);
-	const sessionSnapshot = useStoreSnapshot(sessionsStore, () => ({
-		currentId: sessionsStore.currentSessionId,
-		isWelcome: sessionsStore.isWelcomeView,
-		sessions: sessionsStore.sessions,
-	}));
+	const sessionSnapshot = useSessionsStore(
+		useShallow((s) => ({
+			currentId: s.currentSessionId,
+			isWelcome: s.isWelcomeView(),
+			sessions: s.sessions,
+		})),
+	);
 	const btwSessionId = resolveBtwSessionId(sessionSnapshot.currentId, sessionSnapshot.isWelcome);
 	const recentBtwTab = useStoreSnapshot(btwStore, () => {
 		const tabs = btwStore.tabsFor(btwSessionId);
@@ -513,13 +516,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 										className="truncate text-[var(--inno-text-muted)] hover:underline"
 										onClick={(event) => {
 											event.stopPropagation();
-											void sessionsStore.openSession(file.sessionId!);
+											void useSessionsStore.getState().openSession(file.sessionId!);
 										}}
 										onKeyDown={(event) => {
 											if (event.key === "Enter" || event.key === " ") {
 												event.preventDefault();
 												event.stopPropagation();
-												void sessionsStore.openSession(file.sessionId!);
+												void useSessionsStore.getState().openSession(file.sessionId!);
 											}
 										}}
 									>

@@ -41,9 +41,10 @@ vi.mock("../jobs/runJobInConversation.js", () => ({
 	runJobInConversation: vi.fn(),
 }));
 
-vi.mock("../../stores/sessions-store.js", () => ({
-	sessionsStore: { refresh: vi.fn() },
-}));
+vi.mock("../../stores/sessions-store.js", () => {
+	const refresh = vi.fn();
+	return { useSessionsStore: { getState: () => ({ refresh }) } };
+});
 
 vi.mock("../../stores/chat-store.js", () => ({
 	chatStore: {

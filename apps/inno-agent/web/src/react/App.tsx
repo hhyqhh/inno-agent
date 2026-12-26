@@ -5,17 +5,17 @@ import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { appStore, pageFromSearch, type AppPage, type WorkspaceMode } from "../stores/app-store.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { useThemeStore } from "../stores/theme-store.js";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
 import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { terminalStore } from "../stores/terminal-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { notebookStore } from "../stores/notebook-store.js";
+import { useNotebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
@@ -59,9 +59,9 @@ let initializationPromise: Promise<void> | null = null;
 function initializeApp(): Promise<void> {
 	if (initializationPromise) return initializationPromise;
 	initializationPromise = (async () => {
-		await Promise.all([sessionsStore.load(), useWorkspacesStore.getState().load()]);
+		await Promise.all([useSessionsStore.getState().load(), useWorkspacesStore.getState().load()]);
 		const requestedSession = new URL(window.location.href).searchParams.get("session");
-		if (requestedSession) await sessionsStore.openSession(requestedSession, { historyMode: "none" });
+		if (requestedSession) await useSessionsStore.getState().openSession(requestedSession, { historyMode: "none" });
 	})();
 	return initializationPromise;
 }
@@ -119,13 +119,12 @@ function MainApp() {
 			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${nextWidth}px`);
 		});
 	}, []);
-	const narrowWindowPanelMode = useStoreSnapshot(
-		settingsStore,
-		() => settingsStore.settings?.ui?.narrowWindowPanelMode ?? "expand",
+	const narrowWindowPanelMode = useSettingsStore(
+		(s) => s.settings?.ui?.narrowWindowPanelMode ?? "expand",
 	);
 	const isDirectNarrowMode = isDesktopWindow && narrowWindowPanelMode === "direct";
 	const [sidebarOverlayOpen, setSidebarOverlayOpen] = useState(false);
-	const currentSessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 	const [searchTarget, setSearchTarget] = useState<ConversationSearchTarget | null>(null);
 	const searchRequestIdRef = useRef(0);
 	const clearSearchTarget = useCallback((target: ConversationSearchTarget) => {
@@ -136,7 +135,7 @@ function MainApp() {
 			clearSearchTarget(searchTarget);
 		}
 	}, [app.page, clearSearchTarget, currentSessionId, searchTarget]);
-	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
+	const hasOpenConversation = useSessionsStore((s) => Boolean(s.currentSessionId) && !s.isWelcomeView());
 	useEffect(() => {
 		if (appStore.workspaceMode === "collapsed") return;
 		if (appStore.workspaceMode === "full" && workspaceStore.activeSurface === "conversation" && hasOpenConversation) return;
@@ -196,8 +195,8 @@ function MainApp() {
 			// Restore the main-area page from the URL (back/forward navigation).
 			appStore.setPage(pageFromSearch(window.location.search), "none");
 			const sessionId = new URL(window.location.href).searchParams.get("session");
-			if (!sessionId) sessionsStore.showWelcomeFromHistory();
-			else if (sessionId !== sessionsStore.currentSessionId) void sessionsStore.openSession(sessionId, { historyMode: "none" });
+			if (!sessionId) useSessionsStore.getState().showWelcomeFromHistory();
+			else if (sessionId !== useSessionsStore.getState().currentSessionId) void useSessionsStore.getState().openSession(sessionId, { historyMode: "none" });
 		};
 		window.addEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
 		window.addEventListener("popstate", onPopState);
@@ -229,12 +228,12 @@ function MainApp() {
 	// Load settings once at boot so Simple Mode (tab hiding) is
 	// available app-wide before the user ever opens the Settings panel.
 	useEffect(() => {
-		void settingsStore.load();
+		void useSettingsStore.getState().load();
 		// After settings load, sync theme from backend if it differs from local.
 		// localStorage is the instant source (FOWT prevention); backend keeps
 		// theme consistent across devices.
-		const unsubscribe = settingsStore.on("change", () => {
-			const remote = settingsStore.settings?.ui?.theme;
+		const unsubscribe = useSettingsStore.subscribe((state) => {
+			const remote = state.settings?.ui?.theme;
 			if (remote && remote !== useThemeStore.getState().preference) {
 				useThemeStore.getState().apply(remote);
 			}
@@ -494,10 +493,11 @@ function MainApp() {
 		if (result.category === "conversation") {
 			if (!result.sessionId) return;
 			appStore.setPage("chat");
-			if (result.sessionId !== sessionsStore.currentSessionId || sessionsStore.openingSessionId === result.sessionId) {
-				await sessionsStore.openSession(result.sessionId);
+			const sessions = useSessionsStore.getState();
+			if (result.sessionId !== sessions.currentSessionId || sessions.openingSessionId === result.sessionId) {
+				await sessions.openSession(result.sessionId);
 			}
-			if (requestId !== searchRequestIdRef.current || sessionsStore.currentSessionId !== result.sessionId || appStore.page !== "chat") return;
+			if (requestId !== searchRequestIdRef.current || useSessionsStore.getState().currentSessionId !== result.sessionId || appStore.page !== "chat") return;
 			// A fullscreen file hides the mounted chat. Reveal the conversation
 			// before its search effect consumes the target and scrolls to the hit.
 			if (appStore.workspaceMode === "full") workspaceStore.setActiveSurface("conversation");
@@ -519,11 +519,11 @@ function MainApp() {
 			return;
 		}
 		appStore.setPage("notebook");
-		if (result.path) await notebookStore.selectPage(result.path);
+		if (result.path) await useNotebookStore.getState().selectPage(result.path);
 	}, [openFilePreview, workbenchLayout]);
 
 	const openSearch = useCallback(() => {
-		sessionsStore.setSearchQuery("");
+		useSessionsStore.getState().setSearchQuery("");
 		const desktop = getDesktopBridge();
 		if (desktop) {
 			void desktop.openSearchWindow(useThemeStore.getState().current);
@@ -701,11 +701,7 @@ function MainApp() {
 	// returning to chat restores the exact previous layout.
 	const chatVisible = app.page === "chat";
 	const notebookVisible = app.page === "notebook";
-	const notebookPageCount = useStoreSnapshot(
-		notebookStore,
-		() => notebookStore.pages.length,
-		workbenchLayout && notebookVisible,
-	);
+	const notebookPageCount = useNotebookStore((s) => (workbenchLayout && notebookVisible ? s.pages.length : 0));
 	const desktopSidebarPage = chatVisible || notebookVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface, !isDesktopWindow);

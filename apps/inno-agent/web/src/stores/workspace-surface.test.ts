@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appStore } from "./app-store.js";
 import { btwStore } from "./btw-store.js";
-import { sessionsStore } from "./sessions-store.js";
+import { useSessionsStore } from "./sessions-store.js";
 import { terminalStore } from "./terminal-store.js";
 import { isStartTab, workspaceStore } from "./workspace-store.js";
 import {
@@ -23,7 +23,7 @@ describe("workspace-surface", () => {
 
 	beforeEach(async () => {
 		appStore.workspaceMode = "half";
-		sessionsStore.currentSessionId = "s1";
+		useSessionsStore.setState({ currentSessionId: "s1", pendingNewSession: false });
 		workspaceStore.previewTabs = [];
 		workspaceStore.activePreviewPath = null;
 		workspaceStore.streamingPreview = null;

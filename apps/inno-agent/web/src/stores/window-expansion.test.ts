@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./app-store.js", () => ({ appStore: mocks.appStore }));
 
-import { settingsStore } from "./settings-store.js";
+import { useSettingsStore } from "./settings-store.js";
 import { ensureWindowForPanel } from "./window-expansion.js";
 
 	describe("ensureWindowForPanel", () => {
@@ -192,8 +192,10 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 	});
 
 	it("skips native expansion when narrowWindowPanelMode is direct", async () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = { ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, narrowWindowPanelMode: "direct" } } as typeof previousSettings;
+		const previousSettings = useSettingsStore.getState().settings;
+		useSettingsStore.setState({
+			settings: { ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, narrowWindowPanelMode: "direct" } } as typeof previousSettings,
+		});
 		try {
 			mocks.appStore.sidebarCollapsed = true;
 			const viewport = {
@@ -214,7 +216,7 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 			await expect(ensureWindowForPanel("right", 520, "half")).resolves.toBe("ready");
 			expect(viewport.innoDesktop.expandWindowWidth).not.toHaveBeenCalled();
 		} finally {
-			settingsStore.settings = previousSettings;
+			useSettingsStore.setState({ settings: previousSettings });
 		}
 	});
 });

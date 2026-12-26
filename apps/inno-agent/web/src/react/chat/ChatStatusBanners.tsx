@@ -3,7 +3,7 @@ import { ChevronDown, ListOrdered, X } from "lucide-react";
 import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { chatStore } from "../../stores/chat-store.js";
 import type { ChatQueueItem } from "../../api/chat.js";
 import { Button, Collapsible, IconButton } from "../ui/index.js";
@@ -65,7 +65,7 @@ export function BusyBlocker({
 					variant="primary"
 					size="xs"
 					shape="pill"
-					onClick={() => void sessionsStore.stopBusyBlockerAndRetry()}
+					onClick={() => void useSessionsStore.getState().stopBusyBlockerAndRetry()}
 				>
 					{t("common.sessionBusyStop")}
 				</Button>
@@ -73,7 +73,7 @@ export function BusyBlocker({
 					variant="ghost"
 					size="xs"
 					shape="pill"
-					onClick={() => sessionsStore.dismissBusyBlocker()}
+					onClick={() => useSessionsStore.getState().dismissBusyBlocker()}
 				>
 					{t("common.sessionBusyDismiss")}
 				</Button>
@@ -173,7 +173,7 @@ export function QueuePanel({
 												variant="secondary"
 												size="xs"
 												shape="pill"
-												onClick={() => void sessionsStore.openSession(queueBlocker.sessionId)}
+												onClick={() => void useSessionsStore.getState().openSession(queueBlocker.sessionId)}
 											>
 												{t(queueBlocker.questionPending ? "common.queueBusyGoToSession" : "common.queueBusyViewSession")}
 											</Button>
@@ -232,7 +232,7 @@ export function QueuePanel({
 													aria-label={isCurrent ? `${name} (${t("common.queueItemCurrent")})` : name}
 													aria-current={isCurrent ? "true" : undefined}
 													onClick={() => {
-														if (!isCurrent) void sessionsStore.openSession(item.sessionId);
+														if (!isCurrent) void useSessionsStore.getState().openSession(item.sessionId);
 													}}
 												>
 													<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${itemDot}`} aria-hidden="true" />

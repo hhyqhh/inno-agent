@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
 import { chatStore } from "../stores/chat-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { btwStore } from "../stores/btw-store.js";
 import { useShallow } from "zustand/react/shallow";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
@@ -70,15 +70,17 @@ export const ChatCenter = memo(function ChatCenter({
 		blockerResolved: chatStore.blockerResolved,
 		chatQueue: chatStore.chatQueue,
 	}));
-	const sessions = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-		openingSessionId: sessionsStore.openingSessionId,
-		contextUsageRevision: sessionsStore.contextUsageRevision,
-		preselectedWorkspaceId: sessionsStore.preselectedWorkspaceId,
-		busyBlocker: sessionsStore.busyBlocker,
-		isWelcome: sessionsStore.isWelcomeView,
-		list: sessionsStore.sessions,
-	}));
+	const sessions = useSessionsStore(
+		useShallow((s) => ({
+			currentSessionId: s.currentSessionId,
+			openingSessionId: s.openingSessionId,
+			contextUsageRevision: s.contextUsageRevision,
+			preselectedWorkspaceId: s.preselectedWorkspaceId,
+			busyBlocker: s.busyBlocker,
+			isWelcome: s.isWelcomeView(),
+			list: s.sessions,
+		})),
+	);
 	const workspaces = useWorkspacesStore(
 		useShallow((s) => ({
 			list: s.workspaces,
@@ -178,7 +180,7 @@ export const ChatCenter = memo(function ChatCenter({
 	}, []);
 
 	const openReferencedSession = useCallback((sessionId: string) => {
-		void sessionsStore.openSession(sessionId);
+		void useSessionsStore.getState().openSession(sessionId);
 	}, []);
 
 	const openSmartFilePreview = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
@@ -357,7 +359,7 @@ export const ChatCenter = memo(function ChatCenter({
 								composerRef.current?.focusInput();
 							}}
 							onOpenSession={(sessionId) => {
-								void sessionsStore.openSession(sessionId);
+								void useSessionsStore.getState().openSession(sessionId);
 							}}
 							onCreate={() => setConfigurationWorkspace("new")}
 							onEdit={setConfigurationWorkspace}

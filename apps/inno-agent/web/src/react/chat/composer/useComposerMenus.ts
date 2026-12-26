@@ -7,7 +7,7 @@ import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n
 import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
 import { useShallow } from "zustand/react/shallow";
 import { appStore } from "../../../stores/app-store.js";
-import { sessionsStore } from "../../../stores/sessions-store.js";
+import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useSkillsStore } from "../../../stores/skills-store.js";
 import { workspaceStore } from "../../../stores/workspace-store.js";
 import type { InteractionBehavior } from "../../../types/settings.js";
@@ -283,8 +283,8 @@ export function useComposerMenus({
 			switch (entry.action) {
 				case "new-chat": {
 					const workspaceId = workspaceStore.activeWorkspaceId;
-					if (workspaceId) sessionsStore.beginNewSessionIn(workspaceId);
-					else sessionsStore.beginNewSession();
+					if (workspaceId) useSessionsStore.getState().beginNewSessionIn(workspaceId);
+					else useSessionsStore.getState().beginNewSession();
 					break;
 				}
 				case "model":

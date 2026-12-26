@@ -9,7 +9,7 @@ import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, Cha
 import type { InnoModelInfo } from "../../types/settings.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
 import { chatStore } from "../../stores/chat-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { appStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
@@ -360,7 +360,7 @@ export const ChatConversation = memo(function ChatConversation({
 	const conversationTurns = useMemo(() => buildConversationTurns(chat.messages), [chat.messages]);
 	const firstMessage = chat.messages[0];
 	// Derive the progressive history window scope from the loaded message list
-	// itself (not sessionsStore.currentSessionId, which updates one render before
+	// itself (not useSessionsStore.getState().currentSessionId, which updates one render before
 	// chatStore swaps messages on session switch). Using renderKey keeps the
 	// scope stable when an optimistic first user message turns canonical.
 	const historyScopeKey = firstMessage
@@ -775,9 +775,8 @@ export const ChatConversation = memo(function ChatConversation({
 		return false;
 	}, [chat.messages]);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
-	const availableModels = useStoreSnapshot(
-		settingsStore,
-		() => settingsStore.settings?.availableModels ?? settingsStore.settings?.configuredModels ?? EMPTY_MODELS,
+	const availableModels = useSettingsStore(
+		(s) => s.settings?.availableModels ?? s.settings?.configuredModels ?? EMPTY_MODELS,
 	);
 	const documentsByOwner = useMemo(() => {
 		const result = new Map<number, OfficeDeliverable[]>();
@@ -867,7 +866,7 @@ export const ChatConversation = memo(function ChatConversation({
 								const rowTurnIndex = turnStart !== undefined ? turnIndexByStartMessage.get(turnStart) : turnIndex;
 								const hidePreloadedSkills = rowTurnIndex !== undefined && rowTurnIndex > 0;
 								// Prefer message.renderKey (preserved across optimistic -> canonical
-								// handoff) or entryId/timestamp, independent of sessionsStore.currentSessionId
+								// handoff) or entryId/timestamp, independent of useSessionsStore.getState().currentSessionId
 								// so switching sessions never remounts the outgoing session's messages
 								// during the frame before chatStore loads the target session.
 								const messageKey = `${message.renderKey ?? message.entryId ?? message.timestamp}-${index}`;

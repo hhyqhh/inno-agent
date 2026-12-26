@@ -26,8 +26,7 @@ import {
 } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { settingsStore } from "../../stores/settings-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { IconButton, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
@@ -654,9 +653,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const reducedMotion = useReducedMotion();
 	const { t, i18n } = useTranslation();
 	const locale = i18n?.language;
-	const taskProcessDisplay = useStoreSnapshot(
-		settingsStore,
-		() => settingsStore.settings?.ui?.taskProcessDisplay ?? "summary",
+	const taskProcessDisplay = useSettingsStore(
+		(s) => s.settings?.ui?.taskProcessDisplay ?? "summary",
 	);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);

@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from "react"
 import { useTranslation } from "react-i18next";
 import { QrCode as QrCodeIcon, CheckCircle, Wifi, WifiOff } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { feishuQrRegister, feishuQrStatus, wechatQrLogin, wechatQrStatus, wechatStatus } from "../../api/settings.js";
 import type { InnoSettings, ChannelsSettingsPayload, PersonalBridgeChannelConfig } from "../../types/settings.js";
 import { Button, Checkbox, Input, Switch, Textarea } from "../ui/index.js";
@@ -200,7 +200,7 @@ function FeishuChannel({ settings, state, onStateChange }: {
 						onStateChange({ enabled: true });
 						if (qrPollRef.current) clearInterval(qrPollRef.current);
 						// Refresh settings to get new appId
-						settingsStore.load();
+						void useSettingsStore.getState().load();
 					} else if (res.status === "expired") {
 						setQrState("expired");
 						if (qrPollRef.current) clearInterval(qrPollRef.current);
@@ -511,7 +511,7 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 			if (bridgeToken.trim()) {
 				payload.bridge = { token: bridgeToken.trim() };
 			}
-			await settingsStore.saveChannels(payload);
+			await useSettingsStore.getState().saveChannels(payload);
 			setSaveMsg(t("settings.channels.saved"));
 			setTimeout(() => setSaveMsg(null), 3000);
 		} catch (err) {

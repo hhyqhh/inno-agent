@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { Check, Copy, CornerUpLeft, FileText, Loader2, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { sessionsStore } from "../../stores/sessions-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { workspaceStore } from "../../stores/workspace-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { AgentTraceTimeline } from "../chat/AgentTraceTimeline.js";
@@ -132,7 +132,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 											if (ref.type === "file" && ref.path) {
 												void workspaceStore.selectFile(ref.path, undefined, ref.workspaceId ?? null);
 											} else if (ref.type === "session" && ref.sessionId) {
-												void sessionsStore.openSession(ref.sessionId);
+												void useSessionsStore.getState().openSession(ref.sessionId);
 											}
 										}}
 									>

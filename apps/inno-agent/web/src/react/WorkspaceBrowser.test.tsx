@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ARBORIST_INTERNAL_ROOT_ID, toArboristNodes } from "../types/workspace.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
@@ -66,7 +66,7 @@ describe("Sidebar workspace browser", () => {
 		workspaceStore.isLoadingTree = false;
 		workspaceStore.isMutating = false;
 		workspaceStore.activeWorkspaceId = null;
-		sessionsStore.currentSessionId = null;
+		useSessionsStore.setState({ currentSessionId: null });
 		vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
 		vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 		useWorkspacesStore.setState({ load: vi.fn(async () => undefined) });

@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { notebookStore } from "../../stores/notebook-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { useShallow } from "zustand/react/shallow";
+import { filterNotebookPages, useNotebookStore, type NotebookView } from "../../stores/notebook-store.js";
+import type { WikiPageSummary, WikiPageType } from "../../types/wiki.js";
 import { Button, IconButton, Input, promptConfirm, Spinner } from "../ui/index.js";
 import { getTypeBadgeStyle, getTypeColor, graphCategory, SIDEBAR_FILTER_TYPES } from "./wiki-type-meta.js";
+
+const HIDDEN_SIDEBAR_STATE = {
+	allPages: [] as WikiPageSummary[],
+	filterType: "all" as WikiPageType | "all",
+	searchQuery: "",
+	currentPagePath: null as string | null,
+	selectedNodeId: null as string | null,
+	view: "page" as NotebookView,
+	isLoadingPages: false,
+	isDeletingPage: false,
+};
 
 export interface NotebookSidebarProps {
 	/** Called after a page is selected (e.g. navigate to notebook & close preview). */
@@ -28,22 +40,28 @@ export function NotebookSidebar({
 	const listScrollRef = useRef<HTMLDivElement | null>(null);
 	const lastRevealedPathRef = useRef<string | null>(null);
 
-	const state = useStoreSnapshot(
-		notebookStore,
-		() => ({
-			pages: notebookStore.filteredPages,
-			allPages: notebookStore.pages,
-			totalPages: notebookStore.pages.length,
-			filterType: notebookStore.filterType,
-			searchQuery: notebookStore.searchQuery,
-			currentPagePath: notebookStore.currentPage?.path ?? null,
-			selectedNodeId: notebookStore.selectedNodeId,
-			view: notebookStore.view,
-			isLoadingPages: notebookStore.isLoadingPages,
-			isDeletingPage: notebookStore.isDeletingPage,
-		}),
-		visible,
+	const state = useNotebookStore(
+		useShallow((s) =>
+			visible
+				? {
+					allPages: s.pages,
+					filterType: s.filterType,
+					searchQuery: s.searchQuery,
+					currentPagePath: s.currentPage?.path ?? null,
+					selectedNodeId: s.selectedNodeId,
+					view: s.view,
+					isLoadingPages: s.isLoadingPages,
+					isDeletingPage: s.isDeletingPage,
+				}
+				: HIDDEN_SIDEBAR_STATE,
+		),
 	);
+
+	const pages = useMemo(
+		() => filterNotebookPages(state.allPages, state.filterType, state.searchQuery),
+		[state.allPages, state.filterType, state.searchQuery],
+	);
+	const totalPages = state.allPages.length;
 
 	const typeCounts = useMemo(() => {
 		const counts: Record<string, number> = { all: state.allPages.length };
@@ -67,7 +85,7 @@ export function NotebookSidebar({
 			lastRevealedPathRef.current = null;
 			return;
 		}
-		if (!state.pages.some((p) => p.path === activePath)) return;
+		if (!pages.some((p) => p.path === activePath)) return;
 		if (lastRevealedPathRef.current === activePath) return;
 		lastRevealedPathRef.current = activePath;
 
@@ -122,16 +140,17 @@ export function NotebookSidebar({
 		return () => {
 			if (frameId !== null) window.cancelAnimationFrame(frameId);
 		};
-	}, [visible, activePath, state.pages]);
+	}, [visible, activePath, pages]);
 
 	useEffect(() => {
-		if (visible && notebookStore.pages.length === 0 && !notebookStore.isLoadingPages) {
-			void notebookStore.loadPages();
+		const notebook = useNotebookStore.getState();
+		if (visible && notebook.pages.length === 0 && !notebook.isLoadingPages) {
+			void notebook.loadPages();
 		}
 	}, [visible]);
 
 	async function confirmDiscardIfDirty(): Promise<boolean> {
-		if (!notebookStore.hasUnsavedChanges) return true;
+		if (!useNotebookStore.getState().hasUnsavedChanges()) return true;
 		return promptConfirm({
 			message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃并切换吗？"),
 			confirmLabel: t("common.confirm", "确定"),
@@ -147,27 +166,28 @@ export function NotebookSidebar({
 		});
 		if (!ok) return;
 		try {
-			await notebookStore.deletePage(path);
+			await useNotebookStore.getState().deletePage(path);
 		} catch {
 			// store logs the error; nothing else to do
 		}
 	}
 
 	function handleSelect(path: string, forceOpenPage = false) {
-		if (!forceOpenPage && notebookStore.view === "graph") {
-			notebookStore.selectNode(path);
+		const notebook = useNotebookStore.getState();
+		if (!forceOpenPage && notebook.view === "graph") {
+			notebook.selectNode(path);
 			onSelectPage?.(path);
 			return;
 		}
-		if (notebookStore.currentPage?.path !== path && notebookStore.hasUnsavedChanges) {
+		if (notebook.currentPage?.path !== path && notebook.hasUnsavedChanges()) {
 			void confirmDiscardIfDirty().then((ok) => {
 				if (!ok) return;
-				void notebookStore.selectPage(path);
+				void useNotebookStore.getState().selectPage(path);
 				onSelectPage?.(path);
 			});
 			return;
 		}
-		void notebookStore.selectPage(path);
+		void notebook.selectPage(path);
 		onSelectPage?.(path);
 	}
 
@@ -190,7 +210,7 @@ export function NotebookSidebar({
 						className="w-full min-w-0 rounded-full bg-[var(--inno-surface)] text-xs"
 						placeholder={t("notebook.search") ?? ""}
 						value={state.searchQuery}
-						onChange={(event) => notebookStore.setSearchQuery(event.target.value)}
+						onChange={(event) => useNotebookStore.getState().setSearchQuery(event.target.value)}
 					/>
 					{state.searchQuery ? (
 						<IconButton
@@ -199,7 +219,7 @@ export function NotebookSidebar({
 							className="absolute right-1.5 top-1/2 -translate-y-1/2"
 							title={t("common.clear", "清空")}
 							aria-label={t("common.clear", "清空")}
-							onClick={() => notebookStore.setSearchQuery("")}
+							onClick={() => useNotebookStore.getState().setSearchQuery("")}
 						>
 							<X size={12} />
 						</IconButton>
@@ -212,7 +232,7 @@ export function NotebookSidebar({
 						title={t("common.refresh", "刷新")}
 						aria-label={t("common.refresh", "刷新")}
 						disabled={state.isLoadingPages}
-						onClick={() => void notebookStore.loadAll({ force: true })}
+						onClick={() => void useNotebookStore.getState().loadAll({ force: true })}
 					>
 						<RefreshCw size={14} className={state.isLoadingPages ? "animate-spin" : undefined} />
 					</IconButton>
@@ -249,7 +269,7 @@ export function NotebookSidebar({
 							}`}
 							aria-label={label}
 							aria-pressed={active}
-							onClick={() => notebookStore.setFilterType(type)}
+							onClick={() => useNotebookStore.getState().setFilterType(type)}
 						>
 							{type !== "all" ? (
 								<span
@@ -285,11 +305,11 @@ export function NotebookSidebar({
 						if (scrolled !== listScrolled) setListScrolled(scrolled);
 					}}
 				>
-					{state.isLoadingPages && state.totalPages === 0 ? (
+					{state.isLoadingPages && totalPages === 0 ? (
 						<div className="flex items-center justify-center py-8">
 							<Spinner size={16} className="text-[var(--inno-border-strong)]" />
 						</div>
-					) : state.pages.length === 0 ? (
+					) : pages.length === 0 ? (
 						<div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
 							<p className="text-xs text-[var(--inno-text-subtle)]">
 								{isFiltered ? t("notebook.noMatchingPages", "当前筛选条件下暂无笔记") : t("notebook.noPages")}
@@ -300,8 +320,9 @@ export function NotebookSidebar({
 									size="xs"
 									shape="pill"
 									onClick={() => {
-										notebookStore.setFilterType("all");
-										notebookStore.setSearchQuery("");
+										const notebook = useNotebookStore.getState();
+										notebook.setFilterType("all");
+										notebook.setSearchQuery("");
 									}}
 								>
 									{t("notebook.clearFilters", "清空筛选")}
@@ -310,7 +331,7 @@ export function NotebookSidebar({
 						</div>
 					) : (
 						<div className="flex flex-col">
-							{state.pages.map((page) => {
+							{pages.map((page) => {
 								const selected = state.view === "graph"
 									? state.selectedNodeId === page.path
 									: state.currentPagePath === page.path || state.selectedNodeId === page.path;

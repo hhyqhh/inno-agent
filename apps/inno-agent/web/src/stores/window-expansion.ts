@@ -1,5 +1,5 @@
 import { appStore, type WorkspaceMode } from "./app-store.js";
-import { settingsStore } from "./settings-store.js";
+import { useSettingsStore } from "./settings-store.js";
 import {
 	CHAT_BASELINE_WIDTH,
 	getEffectiveWorkspaceWidth,
@@ -171,7 +171,7 @@ export async function ensureWindowForPanel(
 
 	// When the user prefers opening panels directly in narrow desktop windows,
 	// skip native window expansion and let callers fall back to overlay/full-width modes.
-	if (isDesktop && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+	if (isDesktop && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
 		return "unavailable";
 	}
 

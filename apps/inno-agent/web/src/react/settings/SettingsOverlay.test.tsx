@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { SettingsOverlay } from "./SettingsOverlay.js";
 import { appStore } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { InnoSettings } from "../../types/settings.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
@@ -26,25 +26,27 @@ afterEach(() => {
 	cleanup();
 	appStore.closeSettings();
 	appStore.setSettingsTab("general");
-	settingsStore.settings = null;
+	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
 describe("SettingsOverlay", () => {
 	it("renders four navigation groups and switches between categorized tabs", () => {
-		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
-		settingsStore.settings = {
-			defaultProvider: "openai",
-			defaultModel: "gpt-4o",
-			providers: {},
-			availableModels: [],
-			configuredModels: [],
-			memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
-			smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
-			computerUse: { enabled: false, explicit: null, isDesktop: true },
-			codemode: { enabled: false },
-			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
-		} as InnoSettings;
+		useSettingsStore.setState({
+			load: vi.fn(async () => undefined),
+			settings: {
+				defaultProvider: "openai",
+				defaultModel: "gpt-4o",
+				providers: {},
+				availableModels: [],
+				configuredModels: [],
+				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+				smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
+				computerUse: { enabled: false, explicit: null, isDesktop: true },
+				codemode: { enabled: false },
+				smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+			} as InnoSettings,
+		});
 
 		appStore.openSettings("general");
 		render(<SettingsOverlay />);
@@ -66,19 +68,21 @@ describe("SettingsOverlay", () => {
 	});
 
 	it("reveals the sticky header title on scroll and resets when switching tabs", () => {
-		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
-		settingsStore.settings = {
-			defaultProvider: "openai",
-			defaultModel: "gpt-4o",
-			providers: {},
-			availableModels: [],
-			configuredModels: [],
-			memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
-			smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
-			computerUse: { enabled: false, explicit: null, isDesktop: true },
-			codemode: { enabled: false },
-			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
-		} as InnoSettings;
+		useSettingsStore.setState({
+			load: vi.fn(async () => undefined),
+			settings: {
+				defaultProvider: "openai",
+				defaultModel: "gpt-4o",
+				providers: {},
+				availableModels: [],
+				configuredModels: [],
+				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+				smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
+				computerUse: { enabled: false, explicit: null, isDesktop: true },
+				codemode: { enabled: false },
+				smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+			} as InnoSettings,
+		});
 
 		appStore.openSettings("general");
 		const { container } = render(<SettingsOverlay />);
@@ -98,7 +102,7 @@ describe("SettingsOverlay", () => {
 	});
 
 	it("keeps the floating two-column modal with compact vertical sidebar on narrow desktop windows", () => {
-		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		useSettingsStore.setState({ load: vi.fn(async () => undefined) });
 		appStore.openSettings("general");
 		const { container } = render(<SettingsOverlay />);
 
@@ -119,7 +123,7 @@ describe("SettingsOverlay", () => {
 	});
 
 	it("ignores backdrop clicks started inside the modal and Escape when a top-layer dialog is open", () => {
-		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		useSettingsStore.setState({ load: vi.fn(async () => undefined) });
 		appStore.openSettings("general");
 		const { container } = render(<SettingsOverlay />);
 		const backdrop = container.querySelector(".inno-modal-backdrop") as HTMLElement;

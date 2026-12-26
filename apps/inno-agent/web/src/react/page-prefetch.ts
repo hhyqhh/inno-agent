@@ -1,7 +1,7 @@
 import type { AppPage } from "../stores/app-store.js";
 import { useJobsStore } from "../stores/jobs-store.js";
 import { useLearnerStore } from "../stores/learner-store.js";
-import { notebookStore } from "../stores/notebook-store.js";
+import { useNotebookStore } from "../stores/notebook-store.js";
 import { usePluginsStore } from "../stores/plugins-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 
@@ -41,11 +41,13 @@ export function preloadModuleChunk(id: PreloadableModuleId): void {
 export function prefetchPage(page: FeaturePageId): void {
 	preloadModuleChunk(page);
 	switch (page) {
-		case "notebook":
-			if (!notebookStore.hasLoadedPages && !notebookStore.isLoadingPages) {
-				void notebookStore.loadAll();
+		case "notebook": {
+			const notebook = useNotebookStore.getState();
+			if (!notebook.hasLoadedPages && !notebook.isLoadingPages) {
+				void notebook.loadAll();
 			}
 			break;
+		}
 		case "skills": {
 			const skills = useSkillsStore.getState();
 			if (!skills.hasLoaded && !skills.isLoading) {

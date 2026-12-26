@@ -5,7 +5,7 @@ import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 const officeEditorRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@earendil-works/pi-web-ui", () => ({}));
@@ -58,8 +58,7 @@ it("does not re-render mounted preview-pane editors on session switches or file-
     const rendersAfterOpen = officeEditorRenders.count;
     const emitChange = (store: object) => (store as { emit(event: "change", payload: undefined): void }).emit("change", undefined);
     act(() => {
-        sessionsStore.currentSessionId = "session-b.jsonl";
-        emitChange(sessionsStore);
+        useSessionsStore.setState({ currentSessionId: "session-b.jsonl" });
         workspaceStore.isLoadingTree = true;
         emitChange(workspaceStore);
         workspaceStore.isLoadingTree = false;

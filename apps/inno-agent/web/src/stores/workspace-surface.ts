@@ -1,6 +1,6 @@
 import { appStore } from "./app-store.js";
 import { btwStore, resolveBtwSessionId } from "./btw-store.js";
-import { sessionsStore } from "./sessions-store.js";
+import { useSessionsStore } from "./sessions-store.js";
 import { terminalStore } from "./terminal-store.js";
 import {
 	btwTabIdFromKey,
@@ -13,9 +13,9 @@ import {
 	workspaceStore,
 } from "./workspace-store.js";
 
-function getWorkspaceSurfaceAvailability(sessionId: string | null = sessionsStore.currentSessionId) {
+function getWorkspaceSurfaceAvailability(sessionId: string | null = useSessionsStore.getState().currentSessionId) {
 	const hasFiles = workspaceStore.previewTabs.length > 0 || Boolean(workspaceStore.streamingPreview);
-	const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+	const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 	const hasBtw = btwStore.docked && btwStore.dockedTabsFor(btwSessionId).length > 0;
 	const hasTerminal = terminalStore.dockedTabs.length > 0;
 	return { hasFiles, hasBtw, hasTerminal, btwSessionId };
@@ -26,8 +26,8 @@ function getWorkspaceSurfaceAvailability(sessionId: string | null = sessionsStor
  * pages, docked btw tabs, and docked terminal tabs. Newly opened/docked tabs
  * are appended to the right regardless of type.
  */
-export function getOrderedWorkspaceTabKeys(sessionId: string | null = sessionsStore.currentSessionId): string[] {
-	const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+export function getOrderedWorkspaceTabKeys(sessionId: string | null = useSessionsStore.getState().currentSessionId): string[] {
+	const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 	const liveKeys: string[] = [
 		...workspaceStore.previewTabs.map((tab) => previewTabKey(tab)),
 		...(btwStore.docked ? btwStore.dockedTabsFor(btwSessionId).map((tab) => btwTabKey(tab.id)) : []),
@@ -40,12 +40,12 @@ export function getOrderedWorkspaceTabKeys(sessionId: string | null = sessionsSt
 // so cross-store creation sequences preserve exact creation order even before
 // React re-renders.
 const syncOrderFromCurrentSession = () => {
-	getOrderedWorkspaceTabKeys(sessionsStore.currentSessionId);
+	getOrderedWorkspaceTabKeys(useSessionsStore.getState().currentSessionId);
 };
 workspaceStore.on("change", syncOrderFromCurrentSession);
 btwStore.on("change", syncOrderFromCurrentSession);
 terminalStore.on("change", syncOrderFromCurrentSession);
-sessionsStore.on("change", syncOrderFromCurrentSession);
+useSessionsStore.subscribe(syncOrderFromCurrentSession);
 
 /** Pick the visual neighbor (right first, else left) for a closing tab key. */
 export function pickNeighborWorkspaceTabKey(orderedKeys: readonly string[], closingKey: string): string | null {
@@ -55,9 +55,9 @@ export function pickNeighborWorkspaceTabKey(orderedKeys: readonly string[], clos
 }
 
 /** Activate a closable workspace tab by its unified key if it is currently open. */
-export function activateWorkspaceTabKey(key: string, sessionId: string | null = sessionsStore.currentSessionId): boolean {
+export function activateWorkspaceTabKey(key: string, sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
 	if (isBtwTabKey(key)) {
-		const btwSessionId = resolveBtwSessionId(sessionId, sessionsStore.isWelcomeView);
+		const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 		const tabId = btwTabIdFromKey(key);
 		if (!btwStore.docked || !btwStore.dockedTabsFor(btwSessionId).some((tab) => tab.id === tabId)) return false;
 		btwStore.selectTab(btwSessionId, tabId);
@@ -77,7 +77,7 @@ export function activateWorkspaceTabKey(key: string, sessionId: string | null = 
 }
 
 /** Whether the right workspace currently holds any open file, stream, btw, or terminal tab. */
-export function hasWorkspaceContent(sessionId: string | null = sessionsStore.currentSessionId): boolean {
+export function hasWorkspaceContent(sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
 	return hasFiles || hasBtw || hasTerminal;
 }
@@ -87,7 +87,7 @@ export function hasWorkspaceContent(sessionId: string | null = sessionsStore.cur
  * Opens a start page ONLY when the workspace has no open tabs of any kind;
  * otherwise restores an existing surface without injecting a start page.
  */
-export function ensureWorkspaceOpenSurface(sessionId: string | null = sessionsStore.currentSessionId): boolean {
+export function ensureWorkspaceOpenSurface(sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
 	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
 	if (!hasFiles && !hasBtw && !hasTerminal) {
 		workspaceStore.setActiveSurface("preview");
@@ -110,7 +110,7 @@ export function ensureWorkspaceOpenSurface(sessionId: string | null = sessionsSt
  * the last tab leaves.
  */
 export function reconcileWorkspaceAfterTabRemoved(
-	sessionId: string | null = sessionsStore.currentSessionId,
+	sessionId: string | null = useSessionsStore.getState().currentSessionId,
 	preferredNextKey?: string | null,
 ): void {
 	getOrderedWorkspaceTabKeys(sessionId);

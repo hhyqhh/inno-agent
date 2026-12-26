@@ -252,12 +252,21 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 			}
 
 			const occurrenceId = isLearningJob(job) && checkInStore
-				? checkInStore.resolveOccurrence(job.id)?.occurrenceId
+				? (await (checkInStore.resolveOccurrenceAsync
+					? checkInStore.resolveOccurrenceAsync(job.id)
+					: Promise.resolve(checkInStore.resolveOccurrence(job.id))))?.occurrenceId
 				: undefined;
 			let claimed = false;
 			if (occurrenceId && checkInStore) {
 				registeredDeferredHooks?.cancelDeferredRun(occurrenceId);
-				if (registeredDeferredHooks?.isDeferredExecuting(occurrenceId) || !checkInStore.claimOccurrence(occurrenceId)) {
+				const ok = checkInStore.claimOccurrenceAsync
+					? await checkInStore.claimOccurrenceAsync(occurrenceId)
+					: checkInStore.claimOccurrence(occurrenceId);
+				if (registeredDeferredHooks?.isDeferredExecuting(occurrenceId) || !ok) {
+					if (ok) {
+						if (checkInStore.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
+						else checkInStore.releaseOccurrenceClaim(occurrenceId);
+					}
 					return {
 						content: [{
 							type: "text" as const,
@@ -279,9 +288,15 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					checkInStore,
 					occurrenceId ? { occurrenceId } : undefined,
 				);
-				if (claimed && !result.success) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				if (claimed && !result.success) {
+					if (checkInStore?.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId!);
+					else checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				}
 			} catch (err) {
-				if (claimed) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				if (claimed) {
+					if (checkInStore?.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId!);
+					else checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				}
 				throw err;
 			}
 			return {

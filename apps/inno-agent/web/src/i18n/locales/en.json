@@ -1152,14 +1152,14 @@
 			"once": "Once on {{date}} {{time}}"
 		},
 		"pending": {
-			"title": "Scheduled job \"{{name}}\" is ready",
-			"countdown": "Auto-starts in {{seconds}}s",
-			"starting": "Starting…",
-			"syncMeta": "Server-synced countdown",
+			"title": "Scheduled job \"{{name}}\" is due",
+			"repeatTitle": "Reminder #{{count}}: \"{{name}}\" is still pending",
+			"countdown": "Dismisses in {{seconds}}s",
+			"syncMeta": "Reminds every 15 min if unhandled",
+			"syncMetaFinal": "Final reminder — unanswered counts as incomplete",
 			"runNow": "Run now",
 			"skip": "Skip",
 			"startedReceipt": "Started \"{{name}}\" in a new conversation",
-			"autoStartedReceipt": "Countdown finished — running \"{{name}}\"",
 			"skippedReceipt": "Skipped this scheduled slot"
 		}
 	},

@@ -4,6 +4,7 @@ import type { CheckInStore } from "../../checkins/check-in-store.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import { computeNextRunAt } from "../../scheduler/cron-utils.js";
 import { cancelDeferredRun, listDeferredRuns } from "../../scheduler/deferred-runs.js";
+import { resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { json, readBody } from "../http-helpers.js";
 
 export interface CheckInsRouteContext {
@@ -31,14 +32,13 @@ export async function handleCheckInsRoutes(
 		return true;
 	}
 
-	// Fired-but-not-yet-started interactive slots, for the in-app banner.
-	// Slots that already settled today are filtered out — no reminder for a
-	// completed task even if a stale deferred entry is still armed.
+	// Fired-but-not-yet-started interactive slots, for the in-app reminder banner.
+	// Pass run.scheduledAt so post-midnight follow-ups still check the original day's slot.
 	if (method === "GET" && url === "/api/checkins/pending-runs") {
 		const pending = listDeferredRuns();
 		const runs = (await Promise.all(pending.map(async (run) => {
 			if (!ctx.checkInStore) return run;
-			const occurrence = await ctx.checkInStore.getOccurrenceAsync(run.jobId, run.occurrenceId);
+			const occurrence = await ctx.checkInStore.getOccurrenceAsync(run.jobId, run.occurrenceId, new Date(run.scheduledAt));
 			return !occurrence || (occurrence.status !== "success" && occurrence.status !== "skipped") ? run : null;
 		}))).filter((run): run is NonNullable<typeof run> => run !== null);
 		json(res, 200, runs);
@@ -60,7 +60,7 @@ export async function handleCheckInsRoutes(
 			// another tab). The slot is already settled, so report success and
 			// let the client's settled-slot pre-check quietly stand down instead
 			// of surfacing a spurious failure.
-			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId);
+			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
 			if (occurrence?.status === "skipped") {
 				json(res, 200, { skipped: true, alreadySkipped: true });
 				return true;
@@ -68,9 +68,16 @@ export async function handleCheckInsRoutes(
 			json(res, 409, { error: "This slot is no longer pending." });
 			return true;
 		}
-		// Hold a short-lived handoff reservation so the 5s scheduler tick cannot
-		// re-arm the deferred run before the client opens /api/jobs/:id/run/stream.
-		ctx.checkInStore.reserveOccurrence(occurrenceId);
+		// Hold a short-lived cross-process handoff reservation so neither the 5s
+		// scheduler tick nor a sibling process can re-arm/execute the slot before
+		// the client opens /api/jobs/:id/run/stream.
+		const reserved = ctx.checkInStore.reserveOccurrenceAsync
+			? await ctx.checkInStore.reserveOccurrenceAsync(occurrenceId)
+			: ctx.checkInStore.reserveOccurrence(occurrenceId);
+		if (!reserved) {
+			json(res, 409, { error: "This slot is already being handled." });
+			return true;
+		}
 		json(res, 200, { claimed: true });
 		return true;
 	}
@@ -92,7 +99,7 @@ export async function handleCheckInsRoutes(
 			// already persisted the slot. Treat a repeated skip for that same
 			// slot as success so the client cannot resurrect the banner by
 			// retrying (a plain 409 would look like "auto-execution won").
-			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId);
+			const occurrence = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
 			if (occurrence?.status === "skipped") {
 				json(res, 200, { skipped: true, alreadySkipped: true });
 				return true;
@@ -107,7 +114,8 @@ export async function handleCheckInsRoutes(
 				return true;
 			}
 		}
-		ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
+		if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
+		else ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
 		const finishedAt = new Date().toISOString();
 		const runId = `skip_${randomUUID().slice(0, 8)}`;
 		await ctx.checkInStore.recordOccurrenceAsync({

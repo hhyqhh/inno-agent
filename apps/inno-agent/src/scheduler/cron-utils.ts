@@ -109,6 +109,11 @@ export function dateKeyForTimeZone(date: Date, timezone: string): string {
 	return `${values.year}-${values.month}-${values.day}`;
 }
 
+/** UTC instant corresponding to 24:00 (next local midnight) for `date` in `timezone`. */
+export function endOfDayForTimeZone(date: Date, timezone: string): Date {
+	return zonedDateKeyToUtc(nextDateKey(dateKeyForTimeZone(date, timezone)), timezone);
+}
+
 /** Return the next Gregorian calendar date for a validated date key. */
 function nextDateKey(dateKey: string): string {
 	const [year, month, day] = dateKey.split("-").map(Number);

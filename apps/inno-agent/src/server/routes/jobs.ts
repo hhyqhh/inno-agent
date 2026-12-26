@@ -7,7 +7,7 @@ import { executeJob, type JobRunResult } from "../../scheduler/job-runner.js";
 import { resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
 import { json, matchRoute, readBody } from "../http-helpers.js";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
-import { isLearningJob } from "../../shared/checkin-contract.js";
+import { isLearningJob, resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { logger } from "../../logger.js";
 import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
@@ -258,7 +258,11 @@ export async function handleJobsRoutes(
 		// from the job list) so we still cancel any pending deferred timer and
 		// acquire the per-slot execution lock instead of double-running.
 		const effectiveOccurrenceId = explicitOccurrenceId
-			|| (isLearningJob(job) && ctx.checkInStore ? ctx.checkInStore.resolveOccurrence(job.id)?.occurrenceId ?? "" : "");
+			|| (isLearningJob(job) && ctx.checkInStore
+				? (await (ctx.checkInStore.resolveOccurrenceAsync
+					? ctx.checkInStore.resolveOccurrenceAsync(job.id)
+					: Promise.resolve(ctx.checkInStore.resolveOccurrence(job.id))))?.occurrenceId ?? ""
+				: "");
 		let claimedOccurrenceId = "";
 		if (effectiveOccurrenceId) {
 			cancelDeferredRun(effectiveOccurrenceId);
@@ -268,14 +272,25 @@ export async function handleJobsRoutes(
 				return true;
 			}
 			if (isLearningJob(job) && ctx.checkInStore) {
-				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
+				const claimed = ctx.checkInStore.claimOccurrenceAsync
+					? await ctx.checkInStore.claimOccurrenceAsync(effectiveOccurrenceId)
+					: ctx.checkInStore.claimOccurrence(effectiveOccurrenceId);
+				if (!claimed) {
 					streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "This slot is already being handled." });
 					return true;
 				}
-				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
-					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
-					streamRegistry.releaseSessionRun(sessionId, runTurnId);
+				const slotReferenceDate = resolveSlotReferenceDate(effectiveOccurrenceId);
+				const resolved = ctx.checkInStore.resolveOccurrenceAsync
+					? await ctx.checkInStore.resolveOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate)
+					: ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId, slotReferenceDate);
+				if (!resolved) {
+					try {
+						if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(effectiveOccurrenceId);
+						else ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
+					} finally {
+						streamRegistry.releaseSessionRun(sessionId, runTurnId);
+					}
 					json(res, 409, { error: "Learning schedule slot is no longer pending." });
 					return true;
 				}
@@ -374,11 +389,17 @@ export async function handleJobsRoutes(
 			logger.info({ jobId: job.id, sessionId, runId: result.runId, success: result.success }, "Manual job run stream finished");
 			// A fulfilled slot keeps its claim; a failed one is released so the
 			// check-in card can retry it.
-			if (claimedOccurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			if (claimedOccurrenceId && !result.success) {
+				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
+				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			}
 			if (!disconnected) writeJobStreamEvent(res, { type: "job_result", result });
 		} catch (err) {
 			logger.error({ err, jobId: job.id, sessionId }, "Manual job run stream failed");
-			if (claimedOccurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			if (claimedOccurrenceId) {
+				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
+				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			}
 			if (!disconnected) {
 				writeJobStreamEvent(res, { type: "error", message: err instanceof Error ? err.message : String(err) });
 			}
@@ -415,7 +436,11 @@ export async function handleJobsRoutes(
 			return true;
 		}
 		const effectiveOccurrenceId = explicitOccurrenceId
-			|| (isLearningJob(job) && ctx.checkInStore ? ctx.checkInStore.resolveOccurrence(job.id)?.occurrenceId ?? "" : "");
+			|| (isLearningJob(job) && ctx.checkInStore
+				? (await (ctx.checkInStore.resolveOccurrenceAsync
+					? ctx.checkInStore.resolveOccurrenceAsync(job.id)
+					: Promise.resolve(ctx.checkInStore.resolveOccurrence(job.id))))?.occurrenceId ?? ""
+				: "");
 		let claimedOccurrenceId = "";
 		if (effectiveOccurrenceId) {
 			cancelDeferredRun(effectiveOccurrenceId);
@@ -425,14 +450,25 @@ export async function handleJobsRoutes(
 				return true;
 			}
 			if (isLearningJob(job) && ctx.checkInStore) {
-				if (!ctx.checkInStore.claimOccurrence(effectiveOccurrenceId)) {
+				const claimed = ctx.checkInStore.claimOccurrenceAsync
+					? await ctx.checkInStore.claimOccurrenceAsync(effectiveOccurrenceId)
+					: ctx.checkInStore.claimOccurrence(effectiveOccurrenceId);
+				if (!claimed) {
 					if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 					json(res, 409, { error: "This slot is already being handled." });
 					return true;
 				}
-				if (!ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId)) {
-					ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
-					if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
+				const slotReferenceDate = resolveSlotReferenceDate(effectiveOccurrenceId);
+				const resolved = ctx.checkInStore.resolveOccurrenceAsync
+					? await ctx.checkInStore.resolveOccurrenceAsync(job.id, effectiveOccurrenceId, slotReferenceDate)
+					: ctx.checkInStore.resolveOccurrence(job.id, effectiveOccurrenceId, slotReferenceDate);
+				if (!resolved) {
+					try {
+						if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(effectiveOccurrenceId);
+						else ctx.checkInStore.releaseOccurrenceClaim(effectiveOccurrenceId);
+					} finally {
+						if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
+					}
 					json(res, 409, { error: "Learning schedule slot is no longer pending." });
 					return true;
 				}
@@ -455,10 +491,16 @@ export async function handleJobsRoutes(
 					}
 					: undefined,
 			);
-			if (claimedOccurrenceId && !result.success) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			if (claimedOccurrenceId && !result.success) {
+				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
+				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			}
 			json(res, 200, result);
 		} catch (err) {
-			if (claimedOccurrenceId) ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			if (claimedOccurrenceId) {
+				if (ctx.checkInStore?.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(claimedOccurrenceId);
+				else ctx.checkInStore?.releaseOccurrenceClaim(claimedOccurrenceId);
+			}
 			throw err;
 		} finally {
 			if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);

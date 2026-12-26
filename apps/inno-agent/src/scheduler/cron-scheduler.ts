@@ -83,9 +83,9 @@ export class CronScheduler {
 					? (+new Date(job.runAt) <= +now ? job.runAt : undefined)
 					: getCronDueAt(job.cron, job.timezone, job.lastRunAt, now);
 				if (scheduledAt) {
-					// Interactive (learning) jobs never run headless: notify + arm the
-					// short grace period, then auto-execute in a fresh conversation.
-					// The defer bookkeeping also suppresses re-firing every tick.
+					// Interactive (learning) jobs never execute automatically: notify + start
+					// the reminder countdown, repeating every 15m until midnight (or 3 follow-ups).
+					// The reminder bookkeeping also suppresses re-firing every tick.
 					if (this.checkInStore && isLearningJob(job)) {
 						const occurrenceId = occurrenceIdFor(job.id, scheduledAt);
 						// Slot already settled today (completed early or skipped)? Advance
@@ -102,6 +102,13 @@ export class CronScheduler {
 									...(nextRunAt ? { nextRunAt } : {}),
 								};
 							});
+							continue;
+						}
+						const claimed = this.checkInStore.isOccurrenceClaimedAsync
+							? await this.checkInStore.isOccurrenceClaimedAsync(occurrenceId)
+							: this.checkInStore.isOccurrenceClaimed(occurrenceId);
+						if (claimed) {
+							logger.debug({ jobId: job.id, occurrenceId }, "scheduler skipping learning reminder: slot claimed");
 							continue;
 						}
 						logger.info({ jobId: job.id, jobName: job.name }, "scheduler deferring learning job for user start");

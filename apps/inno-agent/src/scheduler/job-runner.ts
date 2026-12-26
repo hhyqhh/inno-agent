@@ -14,7 +14,7 @@ import {
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
-import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
+import { occurrenceIdFor, resolveSlotReferenceDate, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { registerJobExecutor } from "./scheduler-tools.js";
 
 export interface JobRunResult {
@@ -69,11 +69,18 @@ export async function executeJob(
 	const oneShot = isReminderJob && (Boolean(job.runAt) || isOneShotCron(job.cron));
 	const requestedOccurrenceId = options?.occurrenceId
 		?? (options?.scheduledAt ? occurrenceIdFor(job.id, options.scheduledAt) : undefined);
+	// Post-midnight follow-up reminders execute under the original day's slot ID;
+	// resolve against that slot's date (within ±24h) rather than `startedAt`.
+	const explicitScheduledDate = options?.scheduledAt ? new Date(options.scheduledAt) : undefined;
+	const slotReferenceDate = (explicitScheduledDate && Number.isFinite(explicitScheduledDate.getTime())
+		? explicitScheduledDate
+		: (requestedOccurrenceId ? resolveSlotReferenceDate(requestedOccurrenceId, startedAt) : undefined))
+		?? startedAt;
 	const requestedOccurrence = !isReminderJob && checkInStore && requestedOccurrenceId
-		? checkInStore.getOccurrence(job.id, requestedOccurrenceId, startedAt)
+		? checkInStore.getOccurrence(job.id, requestedOccurrenceId, slotReferenceDate)
 		: undefined;
 	const checkInOccurrence = !isReminderJob && checkInStore
-		? checkInStore.resolveOccurrence(job.id, requestedOccurrenceId, startedAt)
+		? checkInStore.resolveOccurrence(job.id, requestedOccurrenceId, slotReferenceDate)
 		: undefined;
 	// A selected slot must still belong to today's live plan. The route also
 	// validates this before execution, but keeping the guard here prevents an

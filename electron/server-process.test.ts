@@ -64,7 +64,12 @@ describe("electron/server-process", () => {
 		expect(spawnImpl).toHaveBeenCalledWith(
 			expect.any(String),
 			["/app/dist/server.js", "--server", "--host", "127.0.0.1", "--port", "3123"],
-			expect.any(Object),
+			expect.objectContaining({
+				env: expect.objectContaining({
+					INNO_DESKTOP: "1",
+					INNO_PARENT_PID: String(process.pid),
+				}),
+			}),
 		);
 		expect(manager.getPort()).toBe(3123);
 		expect(manager.isReady()).toBe(false);

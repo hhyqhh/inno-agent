@@ -25,7 +25,16 @@ import {
 
 const CHECKINS_FILE = "checkins.json";
 const OCCURRENCES_FILE = "occurrences.json";
+const CLAIMS_FILE = "claims.json";
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+interface OccurrenceClaimRecord {
+	pid: number;
+	kind: "reserved" | "claimed";
+	updatedAt: number;
+	expiresAt?: number;
+}
+type OccurrenceClaimMap = Record<string, OccurrenceClaimRecord>;
 
 export interface CheckInRecord {
 	date: string;
@@ -46,6 +55,7 @@ interface OccurrenceRecord extends RecordCheckInOccurrenceInput {
 export class CheckInStore implements CheckInStorePort {
 	private readonly filePath: string;
 	private readonly occurrencesFilePath: string;
+	private readonly claimsFilePath: string;
 	readonly timezone: string;
 
 	constructor(
@@ -57,6 +67,7 @@ export class CheckInStore implements CheckInStorePort {
 		ensureDir(checkinsDir);
 		this.filePath = join(checkinsDir, CHECKINS_FILE);
 		this.occurrencesFilePath = join(checkinsDir, OCCURRENCES_FILE);
+		this.claimsFilePath = join(checkinsDir, CLAIMS_FILE);
 		this.timezone = timezone || DEFAULT_SCHEDULER_TIMEZONE;
 	}
 
@@ -396,6 +407,73 @@ export class CheckInStore implements CheckInStorePort {
 		return this.claimedOccurrences.has(occurrenceId) || this.reservedOccurrences.has(occurrenceId);
 	}
 
+	async reserveOccurrenceAsync(occurrenceId: string, ttlMs = 30_000): Promise<boolean> {
+		const nowMs = Date.now();
+		let acquired = false;
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			if (claims[occurrenceId]) return claims;
+			claims[occurrenceId] = {
+				pid: process.pid,
+				kind: "reserved",
+				updatedAt: nowMs,
+				expiresAt: nowMs + ttlMs,
+			};
+			acquired = true;
+			return claims;
+		});
+		if (acquired) {
+			this.reservedOccurrences.set(occurrenceId, nowMs + ttlMs);
+		}
+		return acquired;
+	}
+
+	/**
+	 * Cross-process atomic claim backed by claims.json so multiple server
+	 * instances sharing the same dataDir cannot auto-execute or manually start
+	 * the same occurrenceId concurrently.
+	 */
+	async claimOccurrenceAsync(occurrenceId: string): Promise<boolean> {
+		const nowMs = Date.now();
+		let acquired = false;
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			const existing = claims[occurrenceId];
+			if (existing?.kind === "claimed") return claims;
+			if (existing?.kind === "reserved" && existing.pid !== process.pid) return claims;
+			claims[occurrenceId] = { pid: process.pid, kind: "claimed", updatedAt: nowMs };
+			acquired = true;
+			return claims;
+		});
+		if (acquired) {
+			this.reservedOccurrences.delete(occurrenceId);
+			this.claimedOccurrences.add(occurrenceId);
+		}
+		return acquired;
+	}
+
+	async releaseOccurrenceClaimAsync(occurrenceId: string): Promise<void> {
+		const nowMs = Date.now();
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			const existing = claims[occurrenceId];
+			// Never drop an active claim owned by another live process.
+			if (existing && existing.pid === process.pid) {
+				delete claims[occurrenceId];
+			}
+			return claims;
+		});
+		this.claimedOccurrences.delete(occurrenceId);
+		this.reservedOccurrences.delete(occurrenceId);
+	}
+
+	async isOccurrenceClaimedAsync(occurrenceId: string): Promise<boolean> {
+		if (this.isOccurrenceClaimed(occurrenceId)) return true;
+		const nowMs = Date.now();
+		const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(await readJsonAsync<unknown>(this.claimsFilePath, {})), nowMs);
+		return Boolean(claims[occurrenceId]);
+	}
+
 	/**
 	 * Find a user-selected occurrence, or the first pending/failed occurrence
 	 * for the legacy generic "Run now" action. Skipped and successful slots are
@@ -403,6 +481,17 @@ export class CheckInStore implements CheckInStorePort {
 	 */
 	resolveOccurrence(jobId: string, occurrenceId?: string, now: Date = new Date()): CheckInOccurrence | undefined {
 		const candidates = this.getTodayPlan(now).jobs
+			.find((job) => job.jobId === jobId)
+			?.occurrences ?? [];
+		if (occurrenceId) {
+			const selected = candidates.find((occurrence) => occurrence.occurrenceId === occurrenceId);
+			return selected && selected.status !== "success" && selected.status !== "skipped" ? selected : undefined;
+		}
+		return candidates.find((occurrence) => occurrence.status === "pending" || occurrence.status === "error");
+	}
+
+	async resolveOccurrenceAsync(jobId: string, occurrenceId?: string, now: Date = new Date()): Promise<CheckInOccurrence | undefined> {
+		const candidates = (await this.getTodayPlanAsync(now)).jobs
 			.find((job) => job.jobId === jobId)
 			?.occurrences ?? [];
 		if (occurrenceId) {
@@ -531,6 +620,45 @@ function isOccurrenceRecord(value: unknown): value is OccurrenceRecord {
 		&& typeof record.date === "string"
 		&& DATE_KEY_RE.test(record.date)
 		&& typeof record.updatedAt === "string";
+}
+
+function isPidAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function parseOccurrenceClaimMap(value: unknown): OccurrenceClaimMap {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	const result: OccurrenceClaimMap = {};
+	for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as Partial<OccurrenceClaimRecord>;
+		if (typeof entry.pid !== "number" || !Number.isInteger(entry.pid) || entry.pid <= 0) continue;
+		if (entry.kind !== "reserved" && entry.kind !== "claimed") continue;
+		if (typeof entry.updatedAt !== "number") continue;
+		result[id] = {
+			pid: entry.pid,
+			kind: entry.kind,
+			updatedAt: entry.updatedAt,
+			...(typeof entry.expiresAt === "number" ? { expiresAt: entry.expiresAt } : {}),
+		};
+	}
+	return result;
+}
+
+function pruneOccurrenceClaims(claims: OccurrenceClaimMap, nowMs: number): OccurrenceClaimMap {
+	const next: OccurrenceClaimMap = {};
+	for (const [id, entry] of Object.entries(claims)) {
+		if (entry.kind === "reserved" && (entry.expiresAt ?? 0) <= nowMs) continue;
+		if (entry.kind === "claimed" && !isPidAlive(entry.pid)) continue;
+		next[id] = entry;
+	}
+	return next;
 }
 
 function areSameStrings(a: string[], b: string[]): boolean {

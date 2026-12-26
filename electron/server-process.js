@@ -188,6 +188,8 @@ export function createServerProcessManager({
       INNO_DESKTOP_GRANT_SECRET: desktopGrantSecret,
       ELECTRON_RUN_AS_NODE: "1",
       INNO_DESKTOP: "1",
+      // Let the detached backend self-terminate if Electron crashes or is SIGKILLed.
+      INNO_PARENT_PID: String(process.pid),
       INNO_EAGER_BOOT: "1",
       // Enable multi-process worker-pool concurrency by default on desktop
       // while keeping conservative memory bounds (overridable via env).

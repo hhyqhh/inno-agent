@@ -252,6 +252,42 @@ describe("CheckInStore daily plan", () => {
 		expect(checkInStore.isOccurrenceClaimed(occId)).toBe(false);
 	});
 
+	it("prevents duplicate claims across separate CheckInStore instances and reclaims dead-PID locks", async () => {
+		const occId = "job_1:2026-09-10T13:29:00.000Z";
+		const siblingStore = new CheckInStore(join(dir, "data"), "Asia/Shanghai", jobStore);
+		expect(await checkInStore.reserveOccurrenceAsync(occId, 30_000)).toBe(true);
+		expect(await siblingStore.isOccurrenceClaimedAsync(occId)).toBe(true);
+		expect(await siblingStore.reserveOccurrenceAsync(occId, 30_000)).toBe(false);
+		expect(await checkInStore.claimOccurrenceAsync(occId)).toBe(true);
+		expect(await siblingStore.claimOccurrenceAsync(occId)).toBe(false);
+		await checkInStore.releaseOccurrenceClaimAsync(occId);
+		expect(await siblingStore.claimOccurrenceAsync(occId)).toBe(true);
+		await siblingStore.releaseOccurrenceClaimAsync(occId);
+
+		// A stale claim left behind by a dead PID must be reclaimable.
+		const deadOccId = "job_1:2026-09-10T14:00:00.000Z";
+		writeJson(join(dir, "data", "checkins", "claims.json"), {
+			[deadOccId]: { pid: 999999, kind: "claimed", updatedAt: Date.now() },
+		});
+		expect(await checkInStore.claimOccurrenceAsync(deadOccId)).toBe(true);
+		await checkInStore.releaseOccurrenceClaimAsync(deadOccId);
+	});
+
+	it("resolves a post-midnight slot against its original day's plan within the grace window", async () => {
+		const job = createJob({ name: "late-review", cron: "40 23 * * *" });
+		const dec25Slot = "2026-12-25T15:40:00.000Z"; // 2026-12-25 23:40+08:00
+		const occurrenceId = occurrenceIdFor(job.id, dec25Slot);
+		const afterMidnight = new Date("2026-12-25T16:12:00.000Z"); // 2026-12-26 00:12+08:00
+		const { resolveSlotReferenceDate } = await import("../shared/checkin-contract.js");
+
+		expect(await checkInStore.resolveOccurrenceAsync(job.id, occurrenceId, afterMidnight)).toBeUndefined();
+		const refDate = resolveSlotReferenceDate(occurrenceId, afterMidnight);
+		expect(refDate?.toISOString()).toBe(dec25Slot);
+		expect((await checkInStore.resolveOccurrenceAsync(job.id, occurrenceId, refDate))?.occurrenceId).toBe(occurrenceId);
+		// Historical IDs older than 24h are rejected instead of resolving old days.
+		expect(resolveSlotReferenceDate(occurrenceId, new Date("2026-12-28T00:00:00.000Z"))).toBeUndefined();
+	});
+
 	it("serializes concurrent recordOccurrenceAsync updates under cross-process lock", async () => {
 		const j1 = createJob({ name: "morning", cron: "0 9 * * *" });
 		const j2 = createJob({ name: "evening", cron: "0 18 * * *" });

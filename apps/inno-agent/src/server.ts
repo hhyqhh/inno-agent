@@ -8,6 +8,7 @@ import { stopWordPreviews } from "./office/word-preview.js";
 import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createServerApp } from "./server-app.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
+import { logger } from "./logger.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
 
 // bodyTimeout: 15 min safety net for LLM provider requests.
@@ -61,6 +62,7 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	wss: app.wss,
 	exitTimeoutMs: serverCloseTimeoutMs,
 	cleanup: () => {
+		clearParentWatchdog();
 		app.cleanupSync();
 	},
 	exit: (code) => {
@@ -70,7 +72,41 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	},
 });
 
-process.once("exit", stopWordPreviews);
+// Desktop Electron spawns server.js detached so force-kill can reap the whole
+// process group. Watch INNO_PARENT_PID so an abrupt parent crash/SIGKILL cannot
+// leave an orphan backend running CronScheduler against the shared dataDir.
+const parentPidRaw = isDesktopShutdown ? Number.parseInt(process.env.INNO_PARENT_PID ?? "", 10) : Number.NaN;
+const parentPid = Number.isInteger(parentPidRaw) && parentPidRaw > 0 ? parentPidRaw : null;
+let parentWatchTimer: ReturnType<typeof setInterval> | null = null;
+function clearParentWatchdog(): void {
+	if (parentWatchTimer !== null) {
+		clearInterval(parentWatchTimer);
+		parentWatchTimer = null;
+	}
+}
+function isParentProcessGone(pid: number): boolean {
+	if (process.platform !== "win32" && process.ppid !== pid) return true;
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "ESRCH";
+	}
+}
+if (parentPid !== null) {
+	parentWatchTimer = setInterval(() => {
+		if (!isParentProcessGone(parentPid)) return;
+		clearParentWatchdog();
+		logger.warn({ parentPid, ppid: process.ppid }, "Parent desktop process exited; shutting down backend");
+		gracefulShutdown();
+	}, 2_000);
+	parentWatchTimer.unref();
+}
+
+process.once("exit", () => {
+	clearParentWatchdog();
+	stopWordPreviews();
+});
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 

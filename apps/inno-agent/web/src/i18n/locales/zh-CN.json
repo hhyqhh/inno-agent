@@ -1152,14 +1152,14 @@
 			"once": "{{date}} {{time}}"
 		},
 		"pending": {
-			"title": "定时任务「{{name}}」已就绪",
-			"countdown": "{{seconds}} 秒后自动开始",
-			"starting": "正在自动开始…",
-			"syncMeta": "服务端同步倒计时",
+			"title": "定时任务「{{name}}」已到时间",
+			"repeatTitle": "再次提醒：「{{name}}」待开始（第 {{count}} 次）",
+			"countdown": "{{seconds}} 秒后收起提醒",
+			"syncMeta": "未处理将每 15 分钟再提醒",
+			"syncMetaFinal": "本次为最后一次提醒，未处理将记为未完成",
 			"runNow": "立即执行",
 			"skip": "跳过",
 			"startedReceipt": "已开启新对话执行「{{name}}」",
-			"autoStartedReceipt": "倒计时结束，已自动开始执行「{{name}}」",
 			"skippedReceipt": "已跳过本次学习计划时段"
 		}
 	},

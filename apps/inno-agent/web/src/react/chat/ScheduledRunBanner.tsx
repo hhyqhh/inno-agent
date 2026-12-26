@@ -1,26 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { claimOccurrence, getPendingRuns, skipOccurrence, type PendingRun } from "../../api/checkins.js";
+import { getPendingRuns, skipOccurrence, type PendingRun } from "../../api/checkins.js";
 import { ApiError } from "../../api/client.js";
 import { chatStore } from "../../stores/chat-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
 import { findJobById, runJobInConversation } from "../jobs/runJobInConversation.js";
 import { dismissNotice, morphNotice, upsertNotice } from "../ui/index.js";
 
-/** Claim the slot slightly before the deadline so the client wins the race
- *  against the server-side headless auto-execution. */
-const TAKEOVER_LEAD_MS = 1_200;
+const REMINDER_BANNER_DURATION_MS = 60_000;
 
 function noticeIdFor(occurrenceId: string): string {
 	return `scheduled:${occurrenceId}`;
 }
 
 /**
- * Headless controller that syncs fired interactive scheduled slots into the
+ * Headless controller that syncs fired interactive scheduled reminders into the
  * unified top-center `NoticeHost` as countdown Action Banners.
  *
- * Uses Plan A in-place morph on 立即执行 / 跳过 so the banner transitions
- * smoothly into a compact receipt toast without jump or ghost gap.
+ * Countdown expiry only dismisses the current reminder window — it never
+ * auto-executes. Unanswered occurrences resurface when the server pushes the
+ * next repeat reminder (same occurrenceId, fresh future deadline).
  */
 export function ScheduledRunBanner() {
 	const { t } = useTranslation();
@@ -33,36 +32,6 @@ export function ScheduledRunBanner() {
 	const [tick, setTick] = useState(0);
 	runsRef.current = runs;
 	busyRef.current = busyId;
-
-	const takeOver = useCallback(async (run: PendingRun): Promise<void> => {
-		setBusyId(run.occurrenceId);
-		try {
-			await claimOccurrence(run.occurrenceId);
-			const job = await findJobById(run.jobId);
-			if (!job) {
-				activeNoticeIdsRef.current.delete(run.occurrenceId);
-				dismissNotice(noticeIdFor(run.occurrenceId));
-				void sessionsStore.refresh();
-				return;
-			}
-			activeNoticeIdsRef.current.delete(run.occurrenceId);
-			morphNotice(noticeIdFor(run.occurrenceId), {
-				tone: "accent",
-				title: t("jobs.pending.autoStartedReceipt", "倒计时结束，已自动开始执行「{{name}}」", { name: run.jobName }),
-				duration: 2400,
-			});
-			setRuns((prev) => prev.filter((candidate) => candidate.occurrenceId !== run.occurrenceId));
-			await runJobInConversation(job, t, run.occurrenceId);
-		} catch {
-			// Server already started it (or the slot settled) — just resync.
-			activeNoticeIdsRef.current.delete(run.occurrenceId);
-			dismissNotice(noticeIdFor(run.occurrenceId));
-			setRuns((prev) => prev.filter((candidate) => candidate.occurrenceId !== run.occurrenceId));
-			void sessionsStore.refresh();
-		} finally {
-			setBusyId(null);
-		}
-	}, [t]);
 
 	const handleRun = useCallback(async (run: PendingRun): Promise<void> => {
 		if (busyRef.current) return;
@@ -124,7 +93,12 @@ export function ScheduledRunBanner() {
 		let disposed = false;
 		const poll = async (): Promise<void> => {
 			try {
-				const next = (await getPendingRuns()).filter((run) => !handledRef.current.has(run.occurrenceId));
+				const now = Date.now();
+				// Filter out expired deadlines instead of adding them to handledRef so
+				// subsequent repeat reminders for the same occurrenceId can reappear.
+				const next = (await getPendingRuns()).filter(
+					(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) > now,
+				);
 				if (disposed) return;
 				const nextIds = new Set(next.map((run) => run.occurrenceId));
 				const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
@@ -137,28 +111,30 @@ export function ScheduledRunBanner() {
 		void poll();
 		const pollTimer = setInterval(poll, 2_000);
 		const tickTimer = setInterval(() => {
-			setTick((value) => value + 1);
-			for (const run of runsRef.current) {
-				if (handledRef.current.has(run.occurrenceId)) continue;
-				if (Date.parse(run.deadline) - Date.now() > TAKEOVER_LEAD_MS) continue;
-				if (chatStore.isSending || chatStore.jobStreaming || busyRef.current) continue;
-				handledRef.current.add(run.occurrenceId);
-				void takeOver(run);
+			const now = Date.now();
+			const hasExpired = runsRef.current.some(
+				(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) <= now,
+			);
+			if (hasExpired) {
+				setRuns((prev) => prev.filter(
+					(run) => handledRef.current.has(run.occurrenceId) || Date.parse(run.deadline) > now,
+				));
 			}
+			setTick((value) => value + 1);
 		}, 500);
 		return () => {
 			disposed = true;
 			clearInterval(pollTimer);
 			clearInterval(tickTimer);
 		};
-	}, [takeOver]);
+	}, []);
 
-	// Sync active pending runs into NoticeHost
+	// Sync active pending reminders into NoticeHost
 	useEffect(() => {
 		const liveIds = new Set(runs.map((run) => run.occurrenceId));
 		for (const id of [...activeNoticeIdsRef.current]) {
-			// Keep banners that are mid-action (skip/run/takeover) alive until the
-			// handler settles them via morphNotice/dismissNotice; otherwise a 2s poll
+			// Keep banners that are mid-action (skip/run) alive until the handler
+			// settles them via morphNotice/dismissNotice; otherwise a 2s poll
 			// filtering out handledRef ids dismisses the banner early and morphNotice
 			// falls back to pushing a second toast below the collapsing banner.
 			if (!liveIds.has(id) && !handledRef.current.has(id)) {
@@ -169,17 +145,24 @@ export function ScheduledRunBanner() {
 		for (const run of runs) {
 			const deadlineMs = Date.parse(run.deadline);
 			const secondsLeft = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+			if (secondsLeft <= 0 && !handledRef.current.has(run.occurrenceId)) continue;
+			const followUpCount = run.followUpCount ?? 0;
 			activeNoticeIdsRef.current.add(run.occurrenceId);
 			upsertNotice(noticeIdFor(run.occurrenceId), {
 				kind: "banner",
 				tone: "accent",
-				title: t("jobs.pending.title", { name: run.jobName }),
-				description: secondsLeft > 0
-					? t("jobs.pending.countdown", { seconds: secondsLeft })
-					: t("jobs.pending.starting"),
-				meta: t("jobs.pending.syncMeta", "服务端同步倒计时"),
+				title: followUpCount > 0
+					? t("jobs.pending.repeatTitle", "再次提醒：「{{name}}」待开始（第 {{count}} 次）", {
+						name: run.jobName,
+						count: followUpCount,
+					})
+					: t("jobs.pending.title", "定时任务「{{name}}」已到时间", { name: run.jobName }),
+				description: t("jobs.pending.countdown", "{{seconds}} 秒后收起提醒", { seconds: secondsLeft }),
+				meta: run.isFinalReminder
+					? t("jobs.pending.syncMetaFinal", "本次为最后一次提醒，未处理将记为未完成")
+					: t("jobs.pending.syncMeta", "未处理将每 15 分钟再提醒"),
 				deadlineMs,
-				duration: 15_000,
+				duration: REMINDER_BANNER_DURATION_MS,
 				pauseOnHover: false,
 				dismissible: false,
 				action: {

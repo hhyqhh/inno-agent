@@ -49,22 +49,28 @@
 
 | 角色 | 语义变量 / Tailwind 类 | 舒适 | 高效 |
 | --- | --- | ---: | ---: |
-| 极紧凑角标/微按钮 | `--inno-font-size-2xs` | 10px | 9px |
-| 微型辅助标签 | `--inno-font-size-micro` | 11px | 10px |
+| 纯英文/数字角标与键帽（禁用中文） | `--inno-font-size-2xs` | 10px | 10px |
+| 微型辅助标签（**中文下限**） | `--inno-font-size-micro` | 11px | 11px |
 | 极弱辅助信息 | `--inno-font-size-body-xs` / `text-xs` | 12px | 11px |
 | 次级说明/过程行/胶囊 | `--inno-font-size-caption` | 13px | 12px |
 | 默认正文与常规控件 | `--inno-font-size-body-sm` / `text-sm` | 14px | 13px |
 | 主要列表标题 | `--inno-font-size-body-md` / `text-base` | 16px | 15px |
-| 区块标题 | `--inno-font-size-body-lg` / `text-lg` | 18px | 17px |
-| 页面大标题 | `--text-xl` / `text-xl` | 20px | 19px |
+| 区块标题 | `--inno-font-size-body-lg` / `text-lg` | 18px | 16px |
+| 页面大标题 | `--text-xl` / `text-xl` | 20px | 18px |
+| 统计/展示标题 | `--text-2xl` / `text-2xl` | 24px | 22px |
 
-新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**。
+新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**；`--inno-font-size-2xs` 仅用于纯英文/数字/符号徽章与键帽，中文可见文本最低 `11px`（`--inno-font-size-micro`）。
 
-- **数字等宽**：`styles/base.css` 在 `body` 默认启用 `font-variant-numeric: tabular-nums`，保证时间、计数、角标、文件大小、token 用量与状态数值纵列对齐不抖动；`.inno-markdown` 正文回退 `font-variant-numeric: normal` 以保持长文阅读字距自然，`.inno-markdown :where(table)` 单独保持 `tabular-nums`。新写普通 UI 组件无需重复手写 `tabular-nums`（仅在 `.inno-markdown` 内部自定义数值控件时按需显式声明）。
+- **字重、等宽回退与对比度**：
+  - 全站仅使用 `400` / `500` / `600` 标准整数字重（`--inno-font-weight-*` 已联动 Tailwind `--font-weight-*`），禁止 `550` / `620` / `650` 等非标字重、小字 `700`、中文斜体（`font-style: italic`）以及在 Tab / 筛选胶囊 / 分段控件选中态切换字重引起位移。
+  - `styles/base.css` 覆写未分层 `--font-mono` / `--default-mono-font-family` 追加中文回退栈，确保代码与 `<pre>` 内中英文混排观感一致。
+  - 深色 `--inno-text-subtle`（`#ababab`）、浅色 `--inno-warning`（`#9a5200`）与 `--inno-danger`（`#be1f1c`）满足 WCAG AA（≥4.5:1）；不得对已弱化的 `--inno-text-subtle` 再叠加低 `opacity` 或 `color-mix`。
+  - `.inno-markdown` 默认行高舒适 `1.64` / 高效 `1.62`，禁止在 `.inno-markdown--compact` 上叠乘 `0.96em` 缩字。
+- **数字等宽**：`styles/base.css` 在 `body` 默认启用 `font-variant-numeric: tabular-nums`，保证时间、计数、角标、文件大小、token 用量与状态数值纵列对齐不抖动；`.inno-markdown` 正文与 `.inno-trace-work-status` 回退 `font-variant-numeric: normal` 以保持阅读字距自然，`.inno-markdown :where(table)` 单独保持 `tabular-nums`。新写普通 UI 组件无需重复手写 `tabular-nums`（仅在 `.inno-markdown` 内部自定义数值控件时按需显式声明）。
 
 ### 间距、尺寸、圆角与阴影
 
-- **间距与尺寸**：以 4px 为基准（4 / 8 / 12 / 16 / 24px）。常用图标 14 / 16 / 18 / 20px；常规控件高度 28 / 32 / 36px（`Button` `compact` 固定 20px 仅用于高密度辅助区；主要/触控操作从 `xs` 28px 起）。
+- **间距与尺寸**：以 4px 为基准（4 / 8 / 12 / 16 / 24px）。常用图标 14 / 16 / 18 / 20px；常规控件高度 28 / 32 / 36px（`Button` `compact` 文本按钮舒适 `min-height: 24px` / 高效 `22px`、字号 `12/11px`，仅用于高密度辅助区；`compact` 图标按钮保持 `20px`；主要/触控操作从 `xs` 28px 起）。
 - **圆角层级**：
   - `rounded-md`（6px）：极紧凑行与小控件；
   - `rounded-lg`（8px）：普通表单控件（`Input`/`Textarea`/`Select`/`Button`）与紧凑列表项卡片；

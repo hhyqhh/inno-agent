@@ -33,10 +33,10 @@ export function OptionRow({
 }) {
 	return (
 		<label
-			className={`inno-question-option flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${readOnly ? "cursor-default" : "cursor-pointer"} ${
+			className={`inno-question-option flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${readOnly ? "cursor-default" : "cursor-pointer"} ${
 				selected
 					? "is-selected border-[color-mix(in_srgb,var(--inno-accent)_40%,var(--inno-border))] bg-[var(--inno-accent-soft)] text-[var(--inno-text)]"
-					: `border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text)] ${readOnly ? "is-readonly-unselected opacity-60" : "hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-muted)]"}`
+					: `border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text)] ${readOnly ? "is-readonly-unselected opacity-75" : "hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-muted)]"}`
 			}`}
 			onMouseEnter={onFocus}
 		>
@@ -58,8 +58,8 @@ export function OptionRow({
 				) : null}
 			</span>
 			<span className="min-w-0 flex-1">
-				<MarkdownArtifact compact plainCode className="inno-question-option-label font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(label)} />
-				{description ? <MarkdownArtifact compact plainCode className="inno-question-option-desc mt-0.5 text-xs text-[var(--inno-text-muted)]" content={normalizeMarkdownMath(description)} /> : null}
+				<MarkdownArtifact compact plainCode className="inno-question-option-label text-[var(--inno-text)]" content={normalizeMarkdownMath(label)} />
+				{description ? <MarkdownArtifact compact plainCode className="inno-question-option-desc mt-0.5 text-[var(--inno-text-muted)]" content={normalizeMarkdownMath(description)} /> : null}
 			</span>
 		</label>
 	);
@@ -106,7 +106,7 @@ export function AnsweredQuestionCard({ questionnaire, restored = false, createdA
 	const selectedLabels = new Set(answer?.selected ?? (answer?.kind === "option" && answer.answer ? [answer.answer] : []));
 	const cardBody = (
 		<div className="min-w-0 space-y-2">
-			<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(question.question)} />
+			<MarkdownArtifact compact plainCode className="inno-question-prompt text-[var(--inno-text)]" content={normalizeMarkdownMath(question.question)} />
 			<div className="space-y-1.5">
 				{question.options.map((option) => (
 					<OptionRow key={option.label} label={option.label} description={option.description}
@@ -223,7 +223,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 			collapsedSummary={collapsedSummary}
 		>
 			<div className="min-w-0 space-y-2">
-				<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(tabQuestion.question)} />
+				<MarkdownArtifact compact plainCode className="inno-question-prompt text-[var(--inno-text)]" content={normalizeMarkdownMath(tabQuestion.question)} />
 				<div className="space-y-1.5">
 					{tabQuestion.options.map((option) => (
 						<OptionRow key={option.label} label={option.label} description={option.description}

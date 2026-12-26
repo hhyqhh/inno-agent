@@ -15,10 +15,10 @@ export const WORKBENCH_PAGE_TAB_COUNT_CLASS =
 	"text-sm font-medium leading-none translate-y-[0.08em] text-[var(--inno-text-subtle)] tabular-nums";
 
 export function workbenchPageTabClass(active: boolean): string {
-	return `inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap py-1.5 text-base tabular-nums transition-colors ${
+	return `inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap py-1.5 text-base font-medium tabular-nums transition-colors ${
 		active
-			? "font-semibold text-[var(--inno-text)]"
-			: "font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+			? "text-[var(--inno-text)]"
+			: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 	}`;
 }
 

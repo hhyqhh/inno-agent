@@ -135,6 +135,7 @@
 	   numerals add extra sidebearing around narrow digits like "1", making the
 	   gap before the duration look noticeably wider than the rest of the row.
 	   Live ticking timers still get tabular-nums on .inno-trace-live-footer. */
+	font-variant-numeric: normal;
 }
 
 .inno-trace-settled-header > .inno-trace-work-status {
@@ -355,40 +356,54 @@
 	margin-bottom: 0;
 }
 
-/* Compact, refined typography for <markdown-block> inside questionnaire cards.
-   mini-lit's .markdown-content injects larger base font sizes and paragraph
-   margins that otherwise bloat option rows and misalign radio/checkbox marks. */
-.inno-question-card markdown-block.markdown-content {
-	font-size: inherit;
-	line-height: 1.45;
+/* Refined typography for React <MarkdownArtifact> inside questionnaire cards.
+   Includes standalone class selectors so embedded cancelled cards (which omit
+   .inno-question-card) share identical sizing. Higher specificity than
+   .inno-markdown--compact prevents double-downshifting below the card scale. */
+:is(.inno-question-prompt, .inno-question-option-label, .inno-question-option-desc).inno-markdown {
 	color: inherit;
 }
 
-.inno-question-card .inno-question-prompt.markdown-content {
-	font-size: var(--text-sm);
-	line-height: 1.45;
+.inno-question-prompt.inno-markdown {
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 21px;
+	font-weight: 500;
 }
 
-.inno-question-card .inno-question-option-label.markdown-content {
-	font-size: var(--text-sm);
-	line-height: 1.35;
+:root[data-ui-scale="compact"] .inno-question-prompt.inno-markdown {
+	line-height: 20px;
 }
 
-.inno-question-card .inno-question-option-desc.markdown-content {
-	font-size: var(--text-xs);
-	line-height: 1.4;
+.inno-question-option-label.inno-markdown {
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 20px;
+	font-weight: 500;
 }
 
-.inno-question-card markdown-block.markdown-content p {
+:root[data-ui-scale="compact"] .inno-question-option-label.inno-markdown {
+	line-height: 19px;
+}
+
+.inno-question-option-desc.inno-markdown {
+	font-size: var(--inno-font-size-caption);
+	line-height: 18px;
+	font-weight: 400;
+}
+
+:root[data-ui-scale="compact"] .inno-question-option-desc.inno-markdown {
+	line-height: 17px;
+}
+
+:is(.inno-question-prompt, .inno-question-option-label, .inno-question-option-desc).inno-markdown p {
 	margin: 0;
 }
 
-.inno-question-card markdown-block.markdown-content p + p {
+:is(.inno-question-prompt, .inno-question-option-label, .inno-question-option-desc).inno-markdown p + p {
 	margin-top: 4px;
 }
 
-.inno-question-card markdown-block.markdown-content code {
-	font-size: 0.9em;
+:is(.inno-question-prompt, .inno-question-option-label, .inno-question-option-desc).inno-markdown code {
+	font-size: 0.92em;
 	padding: 0.5px 4px;
 	border-radius: 4px;
 	background: var(--inno-surface-muted);
@@ -398,12 +413,25 @@
 	box-shadow: var(--inno-ring);
 }
 
+.inno-question-card-header {
+	min-height: 36px;
+}
+
+:root[data-ui-scale="compact"] .inno-question-card-header {
+	min-height: 32px;
+}
+
 .inno-question-card-header--collapsible {
 	border-radius: 16px 16px 0 0;
 }
 
 .inno-question-card-header--collapsible > .inno-ui-button {
+	min-height: 36px;
 	border-radius: 16px 16px 0 0;
+}
+
+:root[data-ui-scale="compact"] .inno-question-card-header--collapsible > .inno-ui-button {
+	min-height: 32px;
 }
 
 .inno-question-card-header .inno-question-collapse-icon,
@@ -435,7 +463,8 @@
 	background: transparent;
 	color: var(--inno-text-subtle);
 	font-size: var(--inno-font-size-body-xs);
-	line-height: 1;
+	font-weight: 500;
+	line-height: 20px;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -444,11 +473,12 @@
 	color: var(--inno-text);
 }
 
+/* Steady weight=500 avoids tab-width jitter when switching questions. */
 .inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"],
 .inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
-	background: transparent;
+	background: var(--inno-surface-muted);
 	color: var(--inno-text);
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .inno-question-card-header .inno-question-header-tabs {
@@ -462,8 +492,9 @@
 	border-radius: 0;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-sm);
+	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
+	line-height: 18px;
 }
 
 .inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger::after {
@@ -479,7 +510,8 @@
 .inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
 	background: transparent;
 	color: var(--inno-text);
-	font-weight: 600;
+	font-weight: 500;
+	box-shadow: inset 0 -1.5px 0 var(--inno-accent);
 }
 
 /* Flat process lines (WorkBuddy anatomy): a light-gray one-liner with a 14px
@@ -572,7 +604,7 @@
 	overflow: hidden;
 	white-space: nowrap;
 	color: var(--inno-text-subtle);
-	opacity: 0.78;
+	opacity: 0.9;
 }
 
 /* Keep the inner roll unshrunk horizontally so StreamingSummaryLine's
@@ -598,6 +630,10 @@
 	--inno-trace-row-line-height: 18px;
 	color: var(--inno-text-subtle);
 	font-size: var(--inno-font-size-body-xs);
+}
+
+:root[data-ui-scale="compact"] .inno-trace-row.is-system {
+	--inno-trace-row-line-height: 16px;
 }
 
 .inno-trace-row.is-system .inno-trace-icon svg {

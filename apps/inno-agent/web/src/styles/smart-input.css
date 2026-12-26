@@ -51,7 +51,7 @@
 	border-radius: 9999px;
 	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
 	background: color-mix(in srgb, var(--inno-accent-soft) 82%, var(--inno-surface));
-	font-weight: 600;
+	font-weight: 500;
 	font-size: var(--inno-font-size-micro);
 	line-height: 18px;
 	transition: background var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
@@ -135,7 +135,7 @@ button.inno-smart-ref-chip:hover {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-text-subtle);
 }
 .inno-smart-panel--status .inno-smart-panel-list {
@@ -177,7 +177,7 @@ button.inno-smart-ref-chip:hover {
 }
 .inno-smart-src-tag {
 	flex-shrink: 0;
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	padding: 0 4px;
 	border-radius: 4px;
 	background: color-mix(in srgb, var(--inno-text-subtle) 12%, transparent);
@@ -186,7 +186,7 @@ button.inno-smart-ref-chip:hover {
 .inno-smart-panel-caption {
 	margin-top: 6px;
 	padding: 0 4px;
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 	color: var(--inno-text-subtle);
@@ -202,11 +202,10 @@ button.inno-smart-ref-chip:hover {
 }
 .inno-smart-attach-menu-caption {
 	padding: 6px 10px 4px;
-	font-size: var(--inno-font-size-2xs);
-	font-weight: 600;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
 	color: var(--inno-text-subtle);
 	text-transform: none;
-	letter-spacing: 0.02em;
 }
 
 /* ── OS-file drag-over affordance on the composer ── */
@@ -356,7 +355,7 @@ button.inno-smart-ref-chip:hover {
 	visibility: hidden;
 	white-space: pre;
 	font-size: var(--inno-font-size-micro);
-	font-weight: 600;
+	font-weight: 500;
 	line-height: 18px;
 	font-family: inherit;
 	padding: 0 6px;
@@ -419,7 +418,7 @@ button.inno-smart-ref-chip:hover {
 	height: 20px;
 	border-radius: 9999px;
 	font-size: var(--inno-font-size-micro);
-	font-weight: 600;
+	font-weight: 500;
 	line-height: 18px;
 	cursor: grab;
 	touch-action: none;
@@ -507,8 +506,8 @@ button.inno-smart-ref-chip:hover {
 	border-radius: 9999px;
 	background: var(--inno-accent);
 	color: var(--inno-on-accent, #fff);
-	font-size: calc(var(--inno-ui-font-size) - 5px);
-	font-weight: 700;
+	font-size: var(--inno-font-size-2xs);
+	font-weight: 600;
 	line-height: 14px;
 	white-space: nowrap;
 	pointer-events: none;
@@ -538,15 +537,15 @@ button.inno-smart-ref-chip:hover {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 11px;
-	height: 11px;
-	padding: 0 2.5px;
+	min-width: 13px;
+	height: 13px;
+	padding: 0 3px;
 	box-sizing: border-box;
 	border-radius: 9999px;
 	background: var(--smart-bc, var(--inno-accent));
 	color: var(--inno-on-accent, #fff);
-	font-size: 8px;
-	font-weight: 700;
+	font-size: var(--inno-font-size-2xs);
+	font-weight: 600;
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
 	box-shadow: 0 0 0 1px var(--inno-surface);
@@ -683,7 +682,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	border-radius: 4px;
 	background: var(--inno-surface);
 	color: var(--inno-text-subtle);
-	font-size: calc(var(--inno-ui-font-size) - 5px);
+	font-size: var(--inno-font-size-2xs);
 	font-weight: 600;
 	letter-spacing: 0.03em;
 }
@@ -1184,8 +1183,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 }
 .inno-smart-set-empty {
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
-	font-style: italic;
+	font-size: var(--inno-font-size-micro);
 	line-height: 20px;
 }
 .inno-smart-set-ext {
@@ -1274,7 +1272,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	display: inline-flex;
 	align-items: center;
 	margin-left: 8px;
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-text-subtle);
 }
 .inno-smart-set-delete {

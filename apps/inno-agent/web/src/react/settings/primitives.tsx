@@ -163,7 +163,7 @@ export function SettingsCollapsibleCard({
 						</p>
 					) : null}
 					{summary ? (
-						<p className={`mt-1.5 break-all font-mono text-xs leading-relaxed text-[var(--inno-text-subtle)] transition-opacity duration-150 ${open ? "opacity-65" : "opacity-100"}`}>
+						<p className={`mt-1.5 break-all font-mono text-xs leading-relaxed text-[var(--inno-text-subtle)] transition-opacity duration-150 ${open ? "opacity-80" : "opacity-100"}`}>
 							{summary}
 						</p>
 					) : null}

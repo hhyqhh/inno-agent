@@ -27,7 +27,7 @@
 
 .inno-markdown :where(h1, h2, h3, h4, h5, h6) {
 	color: var(--inno-text);
-	font-weight: 650;
+	font-weight: 600;
 	line-height: 1.35;
 	text-wrap: balance;
 }
@@ -37,9 +37,14 @@
 	border-bottom: 1px solid var(--inno-border);
 }
 
-.inno-markdown h1 { font-size: 1.55em; }
-.inno-markdown h2 { font-size: 1.32em; }
-.inno-markdown h3 { font-size: 1.15em; }
+/* Explicitly cap all heading levels in em so h4-h6 never inherit Streamdown's
+   fixed text-lg/base/sm utilities and invert above h1-h3 in compact surfaces. */
+.inno-markdown h1 { font-size: 1.45em; font-weight: 600; }
+.inno-markdown h2 { font-size: 1.25em; font-weight: 600; }
+.inno-markdown h3 { font-size: 1.12em; font-weight: 600; }
+.inno-markdown h4,
+.inno-markdown h5,
+.inno-markdown h6 { font-size: 1.05em; font-weight: 500; }
 
 .inno-markdown :where(p, li) {
 	text-wrap: pretty;
@@ -66,6 +71,7 @@
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
+	font-size: 0.92em;
 }
 
 /* Streamdown's Mermaid renderer is kept as a compatibility path for callers
@@ -150,13 +156,22 @@
 }
 
 .inno-markdown :where(table) {
-	font-size: 0.94em;
+	font-size: var(--inno-font-size-caption);
 	font-variant-numeric: tabular-nums;
+}
+
+.inno-markdown :where(th, td) {
+	font-size: var(--inno-font-size-caption);
+	line-height: 19px;
+}
+
+:root[data-ui-scale="compact"] .inno-markdown :where(th, td) {
+	line-height: 18px;
 }
 
 .inno-markdown :where(th) {
 	background: var(--inno-surface-muted);
-	font-weight: 650;
+	font-weight: 500;
 }
 
 .inno-markdown :where(blockquote) {
@@ -181,7 +196,11 @@
 }
 
 .inno-markdown--compact {
-	font-size: 0.96em;
+	font-size: inherit;
+	line-height: 1.64;
+}
+
+:root[data-ui-scale="compact"] .inno-markdown--compact {
 	line-height: 1.62;
 }
 
@@ -282,7 +301,7 @@
 	white-space: nowrap;
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-xs);
-	font-weight: 650;
+	font-weight: 500;
 }
 
 .inno-markdown-content-status {
@@ -354,7 +373,7 @@
 
 .inno-markdown-toolbar-button-label {
 	font-size: var(--inno-font-size-micro);
-	font-weight: 550;
+	font-weight: 500;
 	line-height: 1;
 }
 
@@ -407,7 +426,7 @@
 	margin-left: 0;
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-xs);
-	font-weight: 650;
+	font-weight: 500;
 }
 
 .inno-markdown [data-streamdown="code-block-header"]:not(.inno-markdown-content-header) > span:empty::before {
@@ -523,7 +542,7 @@
 	min-width: 100%;
 	border-collapse: collapse;
 	color: var(--inno-text);
-	font-size: 0.94em;
+	font-size: var(--inno-font-size-caption);
 }
 
 .inno-markdown-table thead {
@@ -542,7 +561,7 @@
 
 .inno-markdown-table th {
 	color: var(--inno-text);
-	font-weight: 650;
+	font-weight: 500;
 	white-space: nowrap;
 }
 

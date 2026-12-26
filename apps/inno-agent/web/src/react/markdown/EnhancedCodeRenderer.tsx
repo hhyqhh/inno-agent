@@ -147,7 +147,7 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 	const result = !skipHighlight && highlighted?.key === requestKey ? highlighted.result : rawResult;
 	const codeClassName = streamdownContext.lineNumbers ? "[counter-increment:line_0] [counter-reset:line]" : undefined;
 	const lineClassName = streamdownContext.lineNumbers
-		? "block before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-6 before:mr-4 before:text-[13px] before:text-right before:text-muted-foreground/50 before:font-mono before:select-none"
+		? "block before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-6 before:mr-4 before:text-[1em] before:text-right before:text-muted-foreground/50 before:font-mono before:select-none"
 		: "block";
 
 	// Mount ResizeObserver once per maxHeight/callback and coalesce overflow

@@ -85,7 +85,7 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 		});
 		const headerCells = table.querySelectorAll("thead th, tr:first-child td");
 		headerCells.forEach((th) => {
-			(th as HTMLElement).className = "border border-[var(--inno-border)] px-3 py-1.5 text-xs font-semibold bg-[var(--inno-surface-muted)] text-[var(--inno-text)] sticky top-0";
+			(th as HTMLElement).className = "border border-[var(--inno-border)] px-3 py-1.5 text-xs font-medium bg-[var(--inno-surface-muted)] text-[var(--inno-text)] sticky top-0";
 		});
 		// Re-run when loading or error clears so a freshly mounted tableRef receives tableHtml.
 	}, [tableHtml, loading, error]);

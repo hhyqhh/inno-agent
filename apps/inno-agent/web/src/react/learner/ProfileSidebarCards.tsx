@@ -261,8 +261,8 @@ export function MisconceptionsCard({
 									onClick={() => setFilter(opt.value)}
 									className={
 										active
-											? "!font-semibold text-[var(--inno-text)]"
-											: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+											? "text-[var(--inno-text)]"
+											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 									}
 								>
 									{opt.label}

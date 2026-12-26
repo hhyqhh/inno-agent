@@ -36,10 +36,16 @@
 	font-size: var(--inno-font-size-body-xs);
 }
 
+/* Keep text-bearing compact buttons at or above the 11px CJK readability floor
+   (12px comfortable / 11px compact) instead of --inno-font-size-2xs (10/9px). */
 .inno-ui-button--compact {
-	min-height: 20px;
-	padding: 0 6px;
-	font-size: var(--inno-font-size-2xs);
+	min-height: 24px;
+	padding: 0 8px;
+	font-size: var(--inno-font-size-body-xs);
+}
+
+:root[data-ui-scale="compact"] .inno-ui-button--compact {
+	min-height: 22px;
 }
 
 .inno-ui-button--sm {
@@ -274,32 +280,6 @@
 	color: var(--inno-text);
 }
 
-.inno-sidebar-nav-button {
-	width: 100%;
-	justify-content: flex-start;
-	border-radius: 10px;
-	padding: 8px 14px;
-	text-align: left;
-	font-size: var(--inno-font-size-caption);
-	line-height: 1.35;
-	color: var(--inno-text);
-}
-
-.app-layout--desktop .inno-sidebar-nav-button {
-	padding-left: 4px;
-}
-
-.inno-sidebar-nav-button:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-.inno-sidebar-nav-button[aria-current="page"],
-.inno-sidebar-nav-button[aria-current="page"]:hover:not(:disabled) {
-	background: var(--inno-sidebar-active);
-	color: var(--inno-text);
-}
-
 .inno-sidebar-user-trigger {
 	width: 100%;
 	justify-content: flex-start;
@@ -327,59 +307,6 @@
 
 .inno-sidebar-workspace-move:disabled {
 	opacity: 0.25;
-}
-
-.inno-sidebar-session-actions {
-	transition: opacity var(--inno-dur-ui) var(--inno-ease-out);
-}
-
-/* Keep both text rows and hover actions vertically centered, including cards
-   with an empty preview; allow rename fields to grow beyond the normal height. */
-.app-layout--desktop .inno-sidebar-session-card {
-	display: flex;
-	min-height: 44px;
-	flex-direction: column;
-	justify-content: center;
-}
-
-:root[data-ui-scale="compact"] .app-layout--desktop .inno-sidebar-session-card {
-	min-height: 40px;
-	padding-top: 4px;
-	padding-bottom: 4px;
-}
-
-.inno-sidebar-group-sessions::before {
-	content: "";
-	position: absolute;
-	left: 12.5px;
-	top: 3px;
-	bottom: 4px;
-	width: 1px;
-	background: color-mix(in srgb, var(--inno-border) 75%, transparent);
-	pointer-events: none;
-}
-
-.inno-sidebar-session-actions-container {
-	transition: min-width var(--inno-dur-ui) var(--inno-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-	.inno-sidebar-session-card:hover .inno-sidebar-session-actions-container {
-		min-width: 64px;
-	}
-}
-
-/* Keep card layout/style isolated without content-visibility: auto, which can
-   skip painting card text while the sidebar animates out of clip-path. */
-.inno-sidebar-session-card {
-	contain: layout style;
-}
-
-.inno-sidebar-session-workspace-badge {
-	display: inline-flex;
-	max-width: 100%;
-	align-items: center;
-	gap: 4px;
 }
 
 .inno-danger-button {
@@ -732,7 +659,7 @@
 	border: none;
 	background: var(--inno-settings-control-bg, var(--inno-surface));
 	color: var(--inno-text);
-	font-weight: 600;
+	font-weight: 500;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
@@ -749,6 +676,15 @@
 .inno-ui-segmented-control--compact .inno-ui-segmented-control__option {
 	min-height: 24px;
 	padding: 0 10px;
+}
+
+.inno-ui-segmented-control--full-width {
+	display: flex;
+	width: 100%;
+}
+
+.inno-ui-segmented-control--full-width .inno-ui-segmented-control__option {
+	flex: 1 1 0%;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -911,7 +847,7 @@
 	border: 0;
 	border-radius: 0.4rem;
 	font-size: var(--inno-font-size-micro);
-	font-weight: 550;
+	font-weight: 500;
 	color: var(--inno-text-muted);
 }
 

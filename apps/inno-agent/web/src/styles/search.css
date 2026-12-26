@@ -159,6 +159,11 @@
 	color: var(--inno-text-subtle);
 	font-size: var(--text-xs);
 	font-weight: 500;
+	line-height: 18px;
+}
+
+:root[data-ui-scale="compact"] .inno-search-group-title {
+	line-height: 16px;
 }
 
 .inno-search-group-title span {
@@ -167,13 +172,19 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* Match exact 2-line budget (pad 8+8 + title 22/20 + gap 4 + snippet 18/16)
+   so single-line and two-line search results share consistent spacing. */
 .inno-search-result {
 	align-items: center;
 	width: 100%;
 	min-width: 0;
-	min-height: 56px;
+	min-height: 60px;
 	padding: 8px;
 	text-align: left;
+}
+
+:root[data-ui-scale="compact"] .inno-search-result {
+	min-height: 56px;
 }
 
 .inno-search-result-icon {
@@ -209,8 +220,12 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: var(--text-sm);
-	line-height: var(--text-sm--line-height);
+	line-height: 22px;
 	font-weight: 500;
+}
+
+:root[data-ui-scale="compact"] .inno-search-result-title {
+	line-height: 20px;
 }
 
 .inno-search-result-subtitle,
@@ -219,9 +234,13 @@
 	overflow: hidden;
 	color: var(--inno-text-muted);
 	font-size: var(--text-xs);
-	line-height: var(--text-xs--line-height);
+	line-height: 18px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+:root[data-ui-scale="compact"] :is(.inno-search-result-subtitle, .inno-search-result-snippet, .inno-search-result-time) {
+	line-height: 16px;
 }
 
 .inno-search-result-time {
@@ -252,6 +271,7 @@
 	padding: 8px;
 	color: var(--inno-danger);
 	font-size: var(--text-xs);
+	line-height: 18px;
 }
 
 .inno-search-footer {
@@ -264,6 +284,11 @@
 	border-top: 1px solid var(--inno-border);
 	color: var(--inno-text-subtle);
 	font-size: var(--text-xs);
+	line-height: 18px;
+}
+
+:root[data-ui-scale="compact"] :is(.inno-search-page-error, .inno-search-footer) {
+	line-height: 16px;
 }
 
 .inno-search-window-root .inno-search-footer {

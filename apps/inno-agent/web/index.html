@@ -25,6 +25,8 @@
 					document.documentElement.setAttribute("data-theme", t);
 					document.documentElement.style.colorScheme = t;
 					if (t === "dark") document.documentElement.classList.add("dark");
+					var uiScale = localStorage.getItem("inno-ui-scale");
+					document.documentElement.dataset.uiScale = uiScale === "compact" ? "compact" : "comfortable";
 					// Electron 搜索窗或上层有 WebContentsView 启动遮罩时，跳过内部 #loading 避免双层遮挡
 					if (windowKind === "search" || isElectronOverlay) {
 						document.documentElement.classList.add("inno-skip-startup");

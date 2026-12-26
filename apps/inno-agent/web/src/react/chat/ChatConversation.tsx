@@ -796,7 +796,7 @@ export const ChatConversation = memo(function ChatConversation({
 		<header className={`inno-conversation-header relative z-[5] flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-chat-bg)_85%,transparent)] pr-4 backdrop-blur-md ${workspaceCollapsed ? "pr-14" : ""} ${sidebarCollapsed ? "inno-conversation-header--sidebar-collapsed" : "pl-4"}`}>
 			<div className="inno-conversation-heading flex min-w-0 items-center gap-2.5">
 				{!titleIsTab ? <Tooltip label={visibleSessionTitle} tier="passive" onlyWhenTruncated>
-					<motion.span layout={desktopHeaderHost ? "position" : false} layoutId={desktopHeaderHost ? "inno-conversation-title" : undefined} layoutDependency={mode} transition={transition} className="inno-conversation-title min-w-0 truncate text-[14.5px] font-semibold text-[var(--inno-text)]">{visibleSessionTitle}</motion.span>
+					<motion.span layout={desktopHeaderHost ? "position" : false} layoutId={desktopHeaderHost ? "inno-conversation-title" : undefined} layoutDependency={mode} transition={transition} className="inno-conversation-title min-w-0 truncate text-[length:calc(var(--inno-ui-font-size)+1px)] font-semibold text-[var(--inno-text)]">{visibleSessionTitle}</motion.span>
 				</Tooltip> : null}
 				{workspaceControl ? <div aria-hidden={titleIsTab || undefined} inert={titleIsTab} className="inno-conversation-workspace-control shrink-0">{workspaceControl}</div> : null}
 			</div>
@@ -818,7 +818,7 @@ export const ChatConversation = memo(function ChatConversation({
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
-					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
+					className="chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
 					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (

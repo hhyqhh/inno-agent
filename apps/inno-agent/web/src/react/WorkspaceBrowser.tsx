@@ -714,8 +714,8 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 								shape="pill"
 								className={`inno-filter-button h-6 shrink-0 !px-2.5 text-xs ${
 									active
-										? "!font-semibold text-[var(--inno-text)]"
-										: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+										? "text-[var(--inno-text)]"
+										: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 								}`}
 								aria-pressed={active}
 								onClick={() => setTypeFilter(filter)}

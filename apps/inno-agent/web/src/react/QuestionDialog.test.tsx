@@ -31,8 +31,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("uses a labelled multiline answer and keyboard-accessible question tabs", () => {
 	render(<QuestionDialog pending={pending} />);
-	expect(document.querySelector(".inno-question-prompt")?.classList.contains("text-xs")).toBe(true);
-	expect(screen.getByRole("radio", { name: "缩减题量" }).closest("label")?.classList.contains("text-xs")).toBe(true);
+	const prompt = document.querySelector(".inno-question-prompt");
+	expect(prompt?.classList.contains("inno-markdown")).toBe(true);
+	expect(prompt?.classList.contains("text-xs")).toBe(false);
+	const optionRow = screen.getByRole("radio", { name: "缩减题量" }).closest("label");
+	expect(optionRow?.classList.contains("inno-question-option")).toBe(true);
+	expect(optionRow?.classList.contains("text-xs")).toBe(false);
+	expect(optionRow?.querySelector(".inno-question-option-label.inno-markdown")).not.toBeNull();
+	expect(optionRow?.querySelector(".inno-question-option-desc.inno-markdown")).not.toBeNull();
 	const input = screen.getByRole("textbox", { name: "question.customAnswer" });
 	expect(input.tagName).toBe("TEXTAREA");
 	expect(input.getAttribute("rows")).toBe("1");
@@ -125,10 +131,15 @@ it("keeps historical answers visible and read-only", () => {
 	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[28rem]")).toBe(true);
 	expect(screen.getByText("页数取舍").classList.contains("text-xs")).toBe(true);
 	expect(screen.queryByText("1 / 1")).toBeNull();
-	expect(document.querySelector(".inno-question-prompt")?.classList.contains("text-xs")).toBe(true);
+	const prompt = document.querySelector(".inno-question-prompt");
+	expect(prompt?.classList.contains("inno-markdown")).toBe(true);
+	expect(prompt?.classList.contains("text-xs")).toBe(false);
 	const option = screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement;
 	const row = option.closest("label");
-	expect(row?.classList.contains("text-xs")).toBe(true);
+	expect(row?.classList.contains("inno-question-option")).toBe(true);
+	expect(row?.classList.contains("text-xs")).toBe(false);
+	expect(row?.querySelector(".inno-question-option-label.inno-markdown")).not.toBeNull();
+	expect(row?.querySelector(".inno-question-option-desc.inno-markdown")).not.toBeNull();
 	expect(row?.querySelector(".inno-question-indicator")?.classList.contains("bg-[var(--inno-accent)]")).toBe(true);
 	expect(option.checked).toBe(true);
 	expect(option.disabled).toBe(true);
@@ -234,4 +245,15 @@ it("annotates multiple questions on cancelled question cards and collapses witho
 	expect(toggle.getAttribute("aria-expanded")).toBe("false");
 	fireEvent.click(toggle);
 	expect(document.querySelectorAll(".inno-question-card-header")).toHaveLength(1);
+	expect(document.querySelector(".inno-question-prompt.inno-markdown")).not.toBeNull();
+	expect(document.querySelector(".inno-question-option-label.inno-markdown")).not.toBeNull();
+	expect(document.querySelector(".inno-question-option-desc.inno-markdown")).not.toBeNull();
+});
+
+it("keeps embedded cancelled cards on live question markdown classes without .inno-question-card", () => {
+	render(<AnsweredQuestionCard questionnaire={{ questions: pending.params.questions.slice(0, 1), result: { cancelled: true, answers: [] } }} />);
+	expect(document.querySelector(".inno-question-card")).toBeNull();
+	expect(document.querySelector(".inno-question-prompt.inno-markdown")?.classList.contains("text-xs")).toBe(false);
+	expect(document.querySelector(".inno-question-option-label.inno-markdown")).not.toBeNull();
+	expect(document.querySelector(".inno-question-option-desc.inno-markdown")).not.toBeNull();
 });

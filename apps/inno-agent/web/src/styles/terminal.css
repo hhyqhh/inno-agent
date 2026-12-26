@@ -110,7 +110,6 @@
 	background: var(--inno-terminal-tab-active-bg);
 	border-color: var(--inno-border-strong);
 	color: var(--inno-text);
-	font-weight: 600;
 	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 

@@ -38,8 +38,8 @@ export function ProviderIcon({ providerId, baseUrl, size = 28 }: { providerId: s
 	const icon = preset?.iconSrc ? { src: preset.iconSrc, darkSrc: preset.iconDarkSrc } : undefined;
 	return (
 		<span
-			className="flex shrink-0 items-center justify-center overflow-hidden rounded-md font-semibold text-white"
-			style={{ width: size, height: size, backgroundColor: icon ? "transparent" : color, fontSize: Math.round(size * 0.38) }}
+			className="flex shrink-0 items-center justify-center overflow-hidden rounded-md font-medium text-white"
+			style={{ width: size, height: size, backgroundColor: icon ? "transparent" : color, fontSize: Math.max(10, Math.round(size * 0.42)) }}
 		>
 			{icon ? <BrandIcon icon={icon} size={size} className="h-full w-full" /> : glyph}
 		</span>

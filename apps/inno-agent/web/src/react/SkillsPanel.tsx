@@ -657,7 +657,7 @@ export function SkillsPanel() {
 											variant={categoryFilter === null ? "secondary" : "ghost"}
 											size="xs"
 											shape="pill"
-											className={`shrink-0 ${categoryFilter === null ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+											className={`shrink-0 ${categoryFilter === null ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
 											aria-pressed={categoryFilter === null}
 											onClick={() => setCategoryFilter(null)}
 										>
@@ -670,7 +670,7 @@ export function SkillsPanel() {
 												variant={categoryFilter === cat ? "secondary" : "ghost"}
 												size="xs"
 												shape="pill"
-												className={`shrink-0 ${categoryFilter === cat ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+												className={`shrink-0 ${categoryFilter === cat ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
 												aria-pressed={categoryFilter === cat}
 												onClick={() => setCategoryFilter(cat)}
 											>
@@ -689,7 +689,7 @@ export function SkillsPanel() {
 											variant={hideInstalled ? "secondary" : "ghost"}
 											size="xs"
 											shape="pill"
-											className={`shrink-0 ${hideInstalled ? "!font-medium text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}`}
+											className={`shrink-0 ${hideInstalled ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
 											aria-pressed={hideInstalled}
 											onClick={() => setHideInstalled((prev) => !prev)}
 										>

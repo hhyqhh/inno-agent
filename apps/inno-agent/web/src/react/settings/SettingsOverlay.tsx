@@ -250,7 +250,7 @@ export function SettingsOverlay() {
 					<div
 						ref={scrollRef}
 						onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 32)}
-						className="inno-centered-scroll min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] px-[clamp(14px,3.5vw,32px)] pb-10 pt-1 max-[440px]:px-4 max-[440px]:pt-5 max-[440px]:pb-[calc(32px+env(safe-area-inset-bottom,0px))]"
+						className="inno-centered-scroll inno-scroll-corner-fade min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] px-[clamp(14px,3.5vw,32px)] pb-10 pt-1 max-[440px]:px-4 max-[440px]:pt-5 max-[440px]:pb-[calc(32px+env(safe-area-inset-bottom,0px))]"
 					>
 						<div className="mx-auto w-full max-w-[680px]">
 							{!settings && isLoading ? (

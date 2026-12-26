@@ -133,7 +133,7 @@ export function DesktopWindowChrome({
 						<span className="inno-window-chrome-page-title inline-flex items-center gap-1.5">
 							<span>{pageTitle}</span>
 							{pageTitleCount && pageTitleCount > 0 ? (
-								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-xs font-medium tabular-nums text-[var(--inno-text-muted)]">
+								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
 									{pageTitleCount}
 								</span>
 							) : null}

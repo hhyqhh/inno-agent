@@ -17,6 +17,8 @@
 	--inno-sidebar-expanded-bg: #f8fafd;
 	--inno-sidebar-preview-bg: #f5f7fa;
 	--inno-sidebar-active: #dde3ea;
+	--inno-sidebar-title-rest: #34373a;
+	--inno-sidebar-title-active: #000000;
 	--inno-chat-bg: #fdfdfe;
 	--inno-window-chrome-bg: #f8fafd;
 	--inno-workspace-bg: #f8fafd;
@@ -30,8 +32,9 @@
 	--inno-accent-soft: #e8f0fe;
 	--inno-tech: #0b57d0;
 	--inno-success: #137333;
-	--inno-warning: #b06000;
-	--inno-danger: #c5221f;
+	/* Keep >= 4.5:1 WCAG AA contrast on #dde3ea, #f1f4f9, #f8fafd, #e9eef6, #f7f7f8. */
+	--inno-warning: #9a5200;
+	--inno-danger: #be1f1c;
 	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
 	--inno-shadow-panel: 0 0 0 1px rgba(60, 64, 67, 0.08), 0 0 6px rgba(60, 64, 67, 0.08), 0 2px 6px rgba(60, 64, 67, 0.08);
 	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
@@ -81,7 +84,10 @@
 	--inno-sidebar-expanded-bg: #202020;
 	--inno-sidebar-preview-bg: #202020;
 	--inno-sidebar-rail-bg: #282828;
-	--inno-sidebar-active: #3a3a3a;
+	/* Slightly lifted from #3a3a3a so the active pill reads clearly on #202020. */
+	--inno-sidebar-active: #3f3f3f;
+	--inno-sidebar-title-rest: #b8b8b8;
+	--inno-sidebar-title-active: #ffffff;
 	--inno-chat-bg: #171717;
 	--inno-window-chrome-bg: #282828;
 	--inno-workspace-bg: #202020;
@@ -90,7 +96,8 @@
 	--inno-border-strong: #555555;
 	--inno-text: #ececec;
 	--inno-text-muted: #c5c5c5;
-	--inno-text-subtle: #979797;
+	/* Raised from #979797 to >= 4.59:1 on #3f3f3f / >= 4.95:1 on #3a3a3a / >= 5.11:1 on #383838. */
+	--inno-text-subtle: #ababab;
 	--inno-accent: #aecbfa;
 	--inno-accent-soft: #2d333c;
 	--inno-tech: #aecbfa;
@@ -135,4 +142,33 @@
 	--inno-send-fg: #1d2024;
 	--inno-send-bg-hover: #ffffff;
 	color-scheme: dark;
+}
+
+/* Session live-status and channel indicator accents only; surface, border, and
+   text tokens inherit the unified light/dark desktop sidebar palette. */
+:root :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
+	--inno-session-completed: #197951;
+	--inno-session-waiting: #0ea5e9;
+	--inno-session-waiting-beacon: #ff5a36;
+	--inno-session-waiting-restored: #b2b9c2;
+	--inno-session-running: #3969c4;
+	--inno-session-queued: #5c6394;
+	--inno-session-pending: #7055a9;
+	--inno-session-draft: #b45309;
+	--inno-wechat-icon: #0b944e;
+	--inno-feishu-wing: #00a995;
+	--inno-qq-scarf: #d9423e;
+}
+:root[data-theme="dark"] :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
+	--inno-session-completed: #84dcb1;
+	--inno-session-waiting: #38bdf8;
+	--inno-session-waiting-beacon: #ff7a59;
+	--inno-session-waiting-restored: #6b7280;
+	--inno-session-running: #94bcff;
+	--inno-session-queued: #b6bce3;
+	--inno-session-pending: #c8b7ef;
+	--inno-session-draft: #fbbf24;
+	--inno-wechat-icon: #6bda99;
+	--inno-feishu-wing: #70dbc7;
+	--inno-qq-scarf: #f67878;
 }

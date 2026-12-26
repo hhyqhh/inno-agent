@@ -128,7 +128,7 @@ export function EnhancedLink({
 							target="_blank"
 							rel="noopener noreferrer"
 							aria-label={isCitation ? t("markdown.citationAt", "引用 {{index}}：{{host}}", { index: childText, host: url.hostname }) : props["aria-label"]}
-							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[length:var(--inno-font-size-2xs)] font-semibold leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
+							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
 							onClick={handleClick}
 						>
 							{isCitation ? childText : children}

@@ -155,14 +155,14 @@ export function ReviewView({ reviews, onOpenPage }: ReviewViewProps) {
 									shape="pill"
 									className={`shrink-0 gap-1.5 ${
 										active
-											? "!font-semibold text-[var(--inno-text)]"
-											: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+											? "text-[var(--inno-text)]"
+											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 									}`}
 									aria-pressed={active}
 									onClick={() => setFilter(key)}
 								>
 									<span>{t(`notebook.reviews.types.${key}`, { defaultValue: key })}</span>
-									<span className="tabular-nums opacity-65">{count}</span>
+									<span className="tabular-nums text-[var(--inno-text-subtle)]">{count}</span>
 								</Button>
 							);
 						})}

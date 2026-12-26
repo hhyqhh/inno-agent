@@ -102,7 +102,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 				<thead className="sticky top-0 z-10">
 					<tr>
 						{header.map((cell, i) => (
-							<th key={i} className="border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2 py-1 text-left font-semibold text-[var(--inno-text)]">
+							<th key={i} className="border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-2 py-1 text-left font-medium text-[var(--inno-text)]">
 								{cell}
 							</th>
 						))}
@@ -120,7 +120,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 					))}
 				</tbody>
 			</table>
-			<div className="mt-2 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
+			<div className="mt-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
 		</div>
 	);
 }
@@ -193,7 +193,7 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 				{pages.map((p) => (
 					<div key={p.pageNumber} className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
 						{pages.length > 1 ? (
-							<div className="mb-2 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
+							<div className="mb-2 text-[length:var(--inno-font-size-micro)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
 								{t("preview.page", "Page")} {p.pageNumber}
 							</div>
 						) : null}
@@ -408,7 +408,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					<span className={`inno-stream-status-dot ${isStreaming ? "is-streaming" : ""}`} />
 					<div className="min-w-0">
 						<div className="truncate text-sm font-medium">{preview.title}</div>
-						<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
+						<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
 							{statusLabel}
 							{preview.path ? ` · ${preview.path}` : ""}
 							{lineCount ? ` · ${lineCount} ${t("preview.streamingLines", "行")}` : ""}
@@ -442,7 +442,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 				</div>
 			</div>
 			<div ref={scrollRef} className="workspace-scroll min-h-0 flex-1 overflow-auto bg-[var(--inno-surface)]">
-				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
+				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
 					<Sparkles size={12} className="shrink-0 text-[var(--inno-accent)]" />
 					<span className="truncate">{t("preview.streamingHint", "长内容正在右侧生成，聊天区只保留摘要。")}</span>
 				</div>

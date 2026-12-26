@@ -55,7 +55,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 		<div className="flex flex-col gap-5">
 			<div className="flex justify-end">
 				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] max-md:max-w-[88%]" : "max-w-[85%]"}`}>
-					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.65]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
+					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.64]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-caption)] leading-[1.62]"}`}>
 						{exchange.question}
 					</div>
 					<div className="inno-message-actions">
@@ -74,7 +74,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 					</div>
 				</div>
 			</div>
-			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[1.75]" : "text-[length:var(--inno-font-size-body-xs)] leading-relaxed"}`}>
+			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[1.64]" : "text-[length:var(--inno-font-size-caption)] leading-[1.62]"}`}>
 				{exchange.status === "pending" ? (
 					<div className="inno-trace-shell">
 						<AgentTraceTimeline

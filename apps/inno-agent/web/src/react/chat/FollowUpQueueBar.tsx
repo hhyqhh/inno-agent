@@ -64,7 +64,7 @@ export function FollowUpQueueBar({
 						<Button
 							type="button"
 							variant="primary"
-							size="compact"
+							size="xs"
 							shape="pill"
 							onClick={onResume}
 						>
@@ -76,7 +76,7 @@ export function FollowUpQueueBar({
 						<Button
 							type="button"
 							variant="ghost"
-							size="compact"
+							size="xs"
 							shape="pill"
 							onClick={onClearAll}
 						>

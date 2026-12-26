@@ -24,8 +24,10 @@
 	border-radius: 9999px;
 	border: 1px solid color-mix(in srgb, var(--smart-bc, var(--inno-smart-agent-bc)) 60%, transparent);
 	background: color-mix(in srgb, var(--smart-bc, var(--inno-smart-agent-bc)) 12%, var(--inno-surface));
-	font-size: 11.5px;
-	font-weight: 600;
+	/* Match .inno-smart-session-surface and .inno-smart-chip-probe so measured
+	   and rendered chip widths stay identical in both comfortable and compact. */
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
 	line-height: 18px;
 	white-space: nowrap;
 	color: color-mix(in srgb, var(--smart-bc, var(--inno-smart-agent-bc)) 78%, var(--inno-text));
@@ -82,7 +84,7 @@ button.inno-smart-agent-ref-bubble {
 	border: 1px solid color-mix(in srgb, var(--inno-smart-session-bc) 60%, transparent);
 	background: color-mix(in srgb, var(--inno-smart-session-bc) 12%, var(--inno-surface));
 	font-size: var(--inno-font-size-micro);
-	font-weight: 600;
+	font-weight: 500;
 	line-height: 18px;
 	white-space: nowrap;
 	color: color-mix(in srgb, var(--inno-smart-session-bc) 78%, var(--inno-text));
@@ -129,7 +131,7 @@ button.inno-smart-session-ref-bubble {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 10.5px;
+	font-size: var(--inno-font-size-micro);
 	color: var(--inno-text-subtle);
 }
 
@@ -141,7 +143,7 @@ button.inno-smart-session-ref-bubble {
 }
 .inno-smart-agent-mark {
 	flex: 0 0 auto;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 	line-height: 1;
 	display: block;
 }

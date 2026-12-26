@@ -118,7 +118,7 @@
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-micro);
-	font-weight: var(--inno-font-weight-semibold);
+	font-weight: var(--inno-font-weight-medium);
 	user-select: none;
 }
 
@@ -223,7 +223,7 @@
 	gap: 9px;
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
+	line-height: 1.4;
 }
 
 .inno-workspace-switcher-menu .inno-ui-searchable-select-option[data-selected="true"],
@@ -259,8 +259,8 @@
 .inno-workspace-menu-heading {
 	padding: 0 6px;
 	color: var(--inno-text);
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 600;
+	font-size: var(--inno-font-size-caption);
+	font-weight: 500;
 }
 
 .inno-workspace-create-row {
@@ -642,14 +642,14 @@
 
 .inno-notebook-tabs .inno-ui-tabs__trigger {
 	border-bottom-color: transparent;
-	font-weight: 400;
+	font-weight: 500;
 	line-height: 1.3;
 }
 
 .inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] {
 	border-bottom-color: transparent;
 	color: var(--inno-text);
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .inno-notebook-tabs .inno-ui-tabs__trigger[aria-selected="true"] svg {
@@ -726,37 +726,12 @@
 	}
 }
 
-/* Sidebar uses its own subtle typography baseline so compact stays crisp at the
-   original 14px scale (12 / 10 / 9px) while comfortable lifts cleanly to 14.5px
-   (12.5 / 10.5 / 9.5px) without affecting the global 14px / 13px main scale. */
+/* Sidebar inherits base.css integer typography tokens (14px comfortable /
+   13px compact) rather than pinning a static 14.5px scale. Form controls
+   inherit via @layer base so .inno-sidebar-nav-button, .inno-sidebar-workspace-title,
+   .inno-sidebar-more, and Tailwind text utilities are never clobbered. */
 .inno-sidebar-scope {
-	--inno-ui-font-size: 14.5px;
-	--inno-sidebar-badge-font-size: 9.5px;
-	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
-	--inno-font-size-2xs: 10.5px;
-	--inno-font-size-micro: 11.5px;
-	--inno-font-size-body-xs: 12.5px;
-	--inno-font-size-caption: 13.5px;
-	--inno-font-size-body-sm: 14.5px;
-	--inno-font-size-body-md: 16.5px;
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1.35;
-}
-
-.inno-sidebar-scope .text-xs {
-	font-size: var(--inno-font-size-micro);
-	line-height: 1.3;
-}
-
-.inno-sidebar-scope .text-sm {
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1.35;
-}
-
-.inno-sidebar-scope button,
-.inno-sidebar-scope input,
-.inno-sidebar-scope select,
-.inno-sidebar-scope textarea {
+	--inno-sidebar-workspace-font-size: var(--inno-font-size-caption);
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
@@ -771,105 +746,16 @@
 	line-height: 1.2;
 }
 
-/* Workspace group titles are transparent at rest; the row surface only
-   appears on hover. Remove the native button face from the title control. */
-.inno-sidebar-scope button.inno-sidebar-workspace-button {
-	-webkit-appearance: none;
-	appearance: none;
-	border: 0;
-	background: transparent;
-	padding: 0;
-	text-align: left;
-}
-
-.inno-sidebar-scope .inno-sidebar-workspace-title--collapsed {
-	color: color-mix(in srgb, var(--inno-text-subtle) 82%, var(--inno-sidebar-bg));
-}
-
-.inno-sidebar-scope .inno-sidebar-workspace-header {
-	min-height: 36px;
-}
-
-.inno-sidebar-scope .inno-sidebar-workspace-header--compact {
-	height: 34px;
-	min-height: 34px;
-}
-
-/* Compact ("高效") sidebar density: uses the exact 14px baseline tokens
-   (12 / 10 / 9px) while tightening every row tier proportionally (28 / 31 / 40px). */
-:root[data-ui-scale="compact"] .inno-sidebar-scope {
-	--inno-ui-font-size: 14px;
-	--inno-sidebar-badge-font-size: 9px;
-	--inno-sidebar-workspace-font-size: calc(var(--inno-ui-font-size) - 1.5px);
-	--inno-font-size-2xs: 10px;
-	--inno-font-size-micro: 11px;
-	--inno-font-size-body-xs: 12px;
-	--inno-font-size-caption: 13px;
-	--inno-font-size-body-sm: 14px;
-	--inno-font-size-body-md: 16px;
-}
-
-:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-section-header {
-	height: 26px;
-	min-height: 26px;
-}
-
-:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header {
-	min-height: 32px;
-}
-
-:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-workspace-header--compact {
-	height: 31px;
-	min-height: 31px;
-}
-
-:root[data-ui-scale="compact"] .inno-sidebar-scope .inno-sidebar-nav-button {
-	min-height: 32px;
-	padding-top: 5px;
-	padding-bottom: 5px;
-}
-
 .inno-workspace-scope {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.4;
 }
 
-/* Exclude docked "Ask on the side" (.inno-btw-docked) and the workspace start
-   page (.inno-workspace-start) at the selector boundary so both inherit the
-   main typography & Tailwind utilities directly with zero specificity clashes
-   against .inno-workspace-scope's compact overrides. Otherwise start-page text
-   suffers a double downshift under [data-ui-scale="compact"] (11px/10px). */
-.inno-workspace-scope .text-xs:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	font-size: var(--inno-font-size-micro);
-	line-height: 1.35;
-}
-
-.inno-workspace-scope .text-sm:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1.45;
-}
-
-.inno-workspace-scope .text-base:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	font-size: var(--inno-font-size-caption);
-	line-height: 1.35;
-}
-
-.inno-workspace-scope .text-lg:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	font-size: calc(var(--inno-ui-font-size) + 1px);
-	line-height: 1.25;
-}
-
-.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *),
-.inno-workspace-scope input:not(.inno-btw-docked *):not(.inno-workspace-start *),
-.inno-workspace-scope select:not(.inno-btw-docked *):not(.inno-workspace-start *),
-.inno-workspace-scope textarea:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1.35;
-}
-
-.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *) {
-	white-space: nowrap;
-}
+/* Broad unlayered .text-xs/.text-sm/.text-base/.text-lg and button/input/select/textarea
+   overrides were removed here because they double-downshifted workspace copy in both
+   comfortable and compact modes, collapsed Button sm/md and Tabs compact, forced
+   white-space: nowrap onto custom buttons (e.g. RunsPanel), and leaked into
+   MarkdownArtifact and scoped Dialogs. Components now consume base.css tokens directly. */
 
 .inno-workspace-scope button.inno-settings-card-toggle {
 	white-space: normal;
@@ -888,20 +774,6 @@
 	line-height: var(--inno-line-height-body-sm);
 }
 
-
-.inno-sidebar-workspace-title {
-	font-size: var(--inno-sidebar-workspace-font-size);
-	line-height: 1.3;
-}
-
-.inno-sidebar-title {
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1.25;
-}
-
-:root:not([data-ui-scale="compact"]) .inno-sidebar-session-subrow {
-	margin-top: 3.5px;
-}
 
 .inno-sidebar-title-fade {
 	-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.72) calc(100% - 5px), transparent 100%);
@@ -943,24 +815,6 @@
 .inno-sidebar-meta {
 	font-size: var(--inno-font-size-2xs);
 	line-height: 1.2;
-}
-
-/* Keep sidebar channel pills one step below the 10.5px/10px meta row (9.5px
-   comfortable / 9px compact) so badge text does not crowd the pill edges;
-   commit fdcf78b7 lifted them to --inno-font-size-2xs (10.5px) by mistake. */
-.inno-sidebar-channel-badge {
-	font-size: var(--inno-sidebar-badge-font-size, 9.5px);
-	line-height: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-	.inno-sidebar-live-dot {
-		animation: inno-sidebar-breathe 3s ease-in-out infinite;
-	}
-}
-
-@keyframes inno-sidebar-breathe {
-	50% { opacity: 0.4; }
 }
 
 .vertical-label {
@@ -1071,13 +925,6 @@
 }
 
 
-/* Sidebar scrollbar */
-.sidebar-scroll {
-	scrollbar-width: thin;
-	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
-	scrollbar-gutter: stable;
-}
-
 /*
  * @uiw/react-md-editor renders the caret in an invisible <textarea>
  * (.w-md-editor-text-input) overlaid on a syntax-highlighted <pre>
@@ -1137,9 +984,9 @@
 	color: var(--inno-text);
 	font-family: inherit;
 }
-.inno-word-save-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); }
+.inno-word-save-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--inno-text-subtle); font-size: var(--text-xs, 12px); font-weight: 500; }
 .inno-word-save-dot { width: 6px; height: 6px; border-radius: 9999px; flex-shrink: 0; background: var(--inno-success); }
-.inno-word-save-state.is-dirty { color: var(--inno-warning); font-weight: 500; }
+.inno-word-save-state.is-dirty { color: var(--inno-warning); }
 .inno-word-save-state.is-dirty .inno-word-save-dot { background: var(--inno-warning); }
 .inno-filebar-divider { width: 1px; height: 14px; background: var(--inno-border-strong); flex-shrink: 0; }
 /* High-contrast neutral ink pill for the primary "Edit" CTA in preview headers. */

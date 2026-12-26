@@ -80,7 +80,7 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 			className={`inno-smart-agent-skill-title${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
 		>
 			<span
-				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-medium text-[var(--inno-text)]`}
+				className={`${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} text-[length:var(--inno-font-size-caption)] leading-[18px] font-medium text-[var(--inno-text)]`}
 				style={marqueeActive ? ({
 					"--inno-title-shift": `-${marqueeShift}px`,
 					"--inno-title-duration": `${titleMarqueeDuration}s`,
@@ -89,7 +89,7 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 				{name}
 				{titleOverflowing ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
 			</span>
-			<span ref={titleMeasureRef} aria-hidden="true" className="inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-medium">
+			<span ref={titleMeasureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap text-[length:var(--inno-font-size-caption)] leading-[18px] font-medium">
 				{name}
 			</span>
 		</span>

@@ -423,7 +423,6 @@
 	-webkit-line-clamp: 2;
 	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
-	letter-spacing: -0.01em;
 	line-height: 1.35;
 	color: var(--inno-text);
 	overflow: hidden;
@@ -508,7 +507,7 @@
 	flex: none;
 	font-size: var(--inno-font-size-micro);
 	font-variant-numeric: tabular-nums;
-	opacity: 0.72;
+	opacity: 0.85;
 	white-space: nowrap;
 }
 .inno-home-session-arrow {
@@ -555,7 +554,7 @@
 	flex: none;
 	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 	font-size: var(--inno-font-size-micro);
-	opacity: 0.55;
+	opacity: 0.85;
 }
 .inno-home-detail-icon {
 	flex: none;
@@ -682,7 +681,7 @@
 	border-radius: 8px;
 	background: transparent;
 	color: var(--inno-text-muted);
-	font-weight: 400;
+	font-weight: 500;
 	text-align: start;
 	cursor: pointer;
 	transition:
@@ -696,7 +695,6 @@
 .inno-ws-nav-item.is-active {
 	background: var(--inno-settings-nav-active, var(--inno-surface));
 	color: var(--inno-text);
-	font-weight: 500;
 }
 .inno-ws-nav-item:focus-visible {
 	outline: none;
@@ -1046,7 +1044,7 @@
 	border-radius: 6px;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-weight: 400;
+	font-weight: 500;
 	cursor: pointer;
 	transition:
 		background-color var(--inno-dur-fast) var(--inno-ease-out),
@@ -1059,7 +1057,6 @@
 .inno-ws-filter-tab.is-active {
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
-	font-weight: 500;
 }
 .inno-ws-filter-tab:focus-visible {
 	outline: none;
@@ -1234,13 +1231,17 @@
 .inno-ws-badge {
 	display: inline-flex;
 	align-items: center;
-	height: 18px;
+	min-height: 20px;
 	padding: 0 6px;
 	border-radius: 4px;
 	background: var(--inno-surface-muted);
 	color: var(--inno-text-subtle);
-	line-height: 1;
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.2;
 	white-space: nowrap;
+}
+:root[data-ui-scale="compact"] .inno-ws-badge {
+	min-height: 18px;
 }
 .inno-ws-badge--accent {
 	background: var(--inno-accent-soft);
@@ -1286,14 +1287,11 @@
 }
 
 .inno-ws-link-name {
-	font-weight: 400;
+	font-weight: 500;
 	color: var(--inno-text);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.inno-ws-link-row:has(input:checked) .inno-ws-link-name {
-	font-weight: 500;
 }
 
 .inno-ws-link-trailing {
@@ -1469,7 +1467,7 @@
 
 .inno-home-picker-group-count {
 	font-variant-numeric: tabular-nums;
-	opacity: 0.72;
+	opacity: 0.85;
 }
 
 .inno-home-picker-items {

@@ -19,7 +19,7 @@
 	--sd-ink: #14171f;
 	--sd-ink-body: #2e3440;
 	--sd-ink-muted: #5c6473;
-	--sd-ink-subtle: #8891a2;
+	--sd-ink-subtle: #646b78;
 	--sd-control-bg: var(--inno-surface);
 	--sd-control-border: var(--inno-border);
 	--sd-control-hover-bg: rgba(15, 23, 42, 0.045);
@@ -55,7 +55,7 @@
 	--sd-ink: #f2f4f8;
 	--sd-ink-body: #d3d7e0;
 	--sd-ink-muted: #98a0b0;
-	--sd-ink-subtle: #6e7687;
+	--sd-ink-subtle: #9aa2b1;
 	--sd-control-bg: var(--inno-surface-muted);
 	--sd-control-border: var(--inno-border);
 	--sd-control-hover-bg: rgba(255, 255, 255, 0.07);
@@ -113,7 +113,7 @@
 	border-radius: 999px;
 	background: transparent;
 	color: var(--sd-ink-muted);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
 	cursor: pointer;
 	transition: background-color 140ms ease, color 140ms ease;
@@ -144,7 +144,7 @@
 	align-items: center;
 	gap: 8px;
 	margin-right: 2px;
-	font-size: 12.5px;
+	font-size: var(--inno-font-size-caption);
 	color: var(--sd-ink-muted);
 	cursor: pointer;
 	user-select: none;
@@ -162,9 +162,8 @@
 	border-radius: 999px;
 	background: var(--sd-cta-bg);
 	color: var(--sd-cta-fg);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
-	letter-spacing: -0.005em;
 	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.12);
 	cursor: pointer;
 	transition: background-color 140ms ease, transform 100ms ease, opacity 140ms ease;
@@ -238,10 +237,10 @@
 
 .sd-hero-title {
 	margin: 0;
-	font-size: 22px;
-	font-weight: 650;
+	font-size: calc(var(--inno-ui-font-size) + 8px);
+	font-weight: 600;
 	line-height: 1.28;
-	letter-spacing: -0.025em;
+	letter-spacing: -0.02em;
 	color: var(--sd-ink);
 }
 
@@ -253,14 +252,14 @@
 	border-radius: 999px;
 	background: var(--sd-chip-bg);
 	color: var(--sd-ink-muted);
-	font-size: 11.5px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 500;
 }
 
 .sd-hero-desc {
 	margin: 6px 0 0;
 	max-width: 66ch;
-	font-size: 14px;
+	font-size: var(--inno-font-size-body-sm);
 	line-height: 1.62;
 	color: var(--sd-ink-muted);
 }
@@ -271,7 +270,7 @@
 	align-items: center;
 	gap: 8px;
 	margin-top: 10px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	color: var(--sd-ink-subtle);
 }
 
@@ -347,8 +346,8 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 12px;
-	font-weight: 600;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
 	letter-spacing: 0.01em;
 	color: var(--sd-ink-subtle);
 }
@@ -362,7 +361,7 @@
 	padding: 0 5px;
 	border-radius: 999px;
 	background: var(--sd-chip-bg);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 	color: var(--sd-ink-muted);
 }
@@ -391,7 +390,8 @@
 	border-radius: 9px;
 	background: transparent;
 	color: var(--sd-ink-muted);
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: 400;
 	text-align: left;
 	cursor: pointer;
 	user-select: none;
@@ -408,7 +408,6 @@
 	background: var(--sd-nav-active-bg);
 	box-shadow: var(--sd-nav-active-shadow);
 	color: var(--sd-ink);
-	font-weight: 500;
 }
 
 .sd-tree-chevron {
@@ -443,9 +442,8 @@
 .sd-tree-size {
 	flex-shrink: 0;
 	white-space: nowrap;
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	color: var(--sd-ink-subtle);
-	opacity: 0.78;
 }
 
 /* Elevated White Document Sheet */
@@ -488,7 +486,7 @@
 	min-width: 0;
 	align-items: center;
 	gap: 6px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 }
 
 .sd-breadcrumb-dir {
@@ -507,7 +505,7 @@
 .sd-breadcrumb-size {
 	flex-shrink: 0;
 	white-space: nowrap;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	color: var(--sd-ink-subtle);
 }
 
@@ -518,7 +516,7 @@
 	padding: 0 8px;
 	border-radius: 999px;
 	background: var(--sd-chip-bg);
-	font-size: 11px;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 500;
 	color: var(--sd-ink-muted);
 	flex-shrink: 0;
@@ -535,7 +533,7 @@
 	border: 1px solid transparent;
 	background: transparent;
 	color: var(--sd-ink-muted);
-	font-size: 12.5px;
+	font-size: var(--inno-font-size-caption);
 	font-weight: 500;
 	cursor: pointer;
 	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -585,8 +583,12 @@
 
 .sd-prose .inno-markdown {
 	color: var(--sd-ink-body);
-	font-size: 14.5px;
-	line-height: 1.8;
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 1.68;
+}
+
+:root[data-ui-scale="compact"] .sd-prose .inno-markdown {
+	line-height: 1.62;
 }
 
 .sd-prose .inno-markdown > :first-child {
@@ -594,9 +596,9 @@
 }
 
 .sd-prose .inno-markdown :where(h1) {
-	font-size: 1.32rem;
-	font-weight: 650;
-	letter-spacing: -0.02em;
+	font-size: calc(var(--inno-ui-font-size) + 6px);
+	font-weight: 600;
+	letter-spacing: -0.015em;
 	color: var(--sd-ink);
 	border-bottom: 0;
 	padding-bottom: 0;
@@ -604,9 +606,9 @@
 }
 
 .sd-prose .inno-markdown :where(h2) {
-	font-size: 1.06rem;
-	font-weight: 620;
-	letter-spacing: -0.015em;
+	font-size: var(--inno-font-size-body-md);
+	font-weight: 600;
+	letter-spacing: 0;
 	color: var(--sd-ink);
 	border-bottom: 1px solid var(--sd-hairline);
 	padding-bottom: 0.35em;
@@ -615,7 +617,7 @@
 }
 
 .sd-prose .inno-markdown :where(h3) {
-	font-size: 0.98rem;
+	font-size: calc(var(--inno-ui-font-size) + 1px);
 	font-weight: 600;
 	color: var(--sd-ink);
 	margin-top: 1.4em;
@@ -647,7 +649,7 @@
 	justify-content: center;
 	gap: 10px;
 	min-height: 280px;
-	font-size: 12.5px;
+	font-size: var(--inno-font-size-caption);
 	color: var(--sd-ink-subtle);
 }
 
@@ -707,6 +709,6 @@
 	}
 
 	.sd-hero-title {
-		font-size: 19px;
+		font-size: calc(var(--inno-ui-font-size) + 5px);
 	}
 }

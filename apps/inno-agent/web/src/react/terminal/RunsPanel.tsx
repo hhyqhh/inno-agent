@@ -129,7 +129,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 									<Tooltip label={r.command}>
 										<div className="truncate font-mono text-[var(--inno-text)]">{r.command}</div>
 									</Tooltip>
-									<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{formatTime(r.startedAt)} · {formatDuration(r.startedAt, r.endedAt)}{r.sourceFile ? ` · ${r.sourceFile}` : ""}</div>
+									<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{formatTime(r.startedAt)} · {formatDuration(r.startedAt, r.endedAt)}{r.sourceFile ? ` · ${r.sourceFile}` : ""}</div>
 								</div>
 								<ChevronRight size={12} className="mt-0.5 shrink-0 text-[var(--inno-text-subtle)]" />
 							</button>
@@ -147,7 +147,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 									exit={detail.exitCode ?? "(none)"} · {formatDuration(detail.startedAt, detail.endedAt)} · {detail.sourceFile ? t("terminal.runs.source", { file: detail.sourceFile }) : t("terminal.runs.noSource")}
 								</div>
 								<Tooltip label={`cwd: ${detail.cwd}`}>
-									<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">cwd: {detail.cwd}</div>
+									<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">cwd: {detail.cwd}</div>
 								</Tooltip>
 							</div>
 							<div className="flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2 py-1">
@@ -161,7 +161,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 									<Archive size={12} />
 									{archiveBusy ? t("terminal.runs.archiving") : t("terminal.runs.archiveAsNote")}
 								</Button>
-								{archiveMsg ? <span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
+								{archiveMsg ? <span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
 							</div>
 							<pre className="inno-stable-scroll min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--inno-surface-muted)] p-3 font-mono text-[length:var(--inno-font-size-micro)] leading-snug text-[var(--inno-text)]">
 								{detail.outputTail || t("terminal.runs.noOutput")}

@@ -182,7 +182,7 @@
 .inno-permission-menu-note {
 	margin: 5px 2px 1px;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
+	font-size: var(--inno-font-size-micro);
 	line-height: 1.45;
 }
 
@@ -200,8 +200,8 @@
 	position: relative;
 	min-height: 32px;
 	padding: 6px 8px;
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 18px;
+	font-size: var(--inno-font-size-caption);
+	line-height: 1.4;
 	user-select: none;
 }
 
@@ -224,7 +224,7 @@
 }
 
 .inno-ui-menu-option-row {
-	min-height: 36px;
+	min-height: 32px;
 	align-items: center;
 	gap: 8px;
 	padding: 6px 8px;
@@ -314,7 +314,7 @@
 .inno-ui-menu-choice-label {
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
+	line-height: 1.4;
 }
 
 .inno-ui-menu-choice-description {
@@ -483,7 +483,7 @@
 	gap: 9px;
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
+	line-height: 1.4;
 	text-align: left;
 	outline: none;
 }
@@ -548,8 +548,8 @@
 	min-width: 0;
 	overflow: hidden;
 	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
-	line-height: 13px;
+	font-size: var(--inno-font-size-micro);
+	line-height: 1.35;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -589,7 +589,7 @@
 	gap: 9px;
 	font-size: var(--inno-font-size-caption);
 	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
+	line-height: 1.4;
 }
 
 .inno-ui-searchable-select-action .inno-ui-searchable-select-label {
@@ -649,7 +649,7 @@
 	border-radius: 6px;
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-xs);
-	line-height: 18px;
+	line-height: 1.4;
 	outline: none;
 	user-select: none;
 }
@@ -776,10 +776,15 @@
 	background: linear-gradient(to right, transparent, var(--inno-accent), transparent);
 }
 
-.inno-ui-resize-handle:hover::after,
+.inno-ui-resize-handle:hover::after {
+	opacity: 1;
+	transition-delay: 140ms;
+}
+
 :root:not([data-inno-input-modality="pointer"]) .inno-ui-resize-handle:focus-visible::after,
 .inno-ui-resize-handle[data-resizing]::after {
 	opacity: 1;
+	transition-delay: 0s;
 }
 
 /* Pointer capture focuses the splitter; Chromium can retain :focus-visible
@@ -1107,7 +1112,7 @@ dialog.inno-dialog--scoped[open],
 	border: none;
 	background: var(--inno-settings-control-bg);
 	color: var(--inno-text);
-	font-weight: 600;
+	font-weight: 500;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 

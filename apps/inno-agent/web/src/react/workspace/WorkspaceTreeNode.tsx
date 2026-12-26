@@ -272,7 +272,7 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			) : (
 				<>
 					<FileName name={node.data.name} className="min-w-0 flex-1" />
-					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[length:var(--inno-font-size-2xs)] opacity-50"}>{formatSize(node.data.size)}</span>}
+					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]"}>{formatSize(node.data.size)}</span>}
 				</>
 			)}
 		</div>

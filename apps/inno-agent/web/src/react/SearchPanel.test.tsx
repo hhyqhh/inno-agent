@@ -151,6 +151,18 @@ describe("SearchPanel", () => {
 		expect(navigate).toHaveBeenCalledExactlyOnceWith(result("second"));
 	});
 
+	it("renders clear and view-all text buttons at size xs instead of compact", async () => {
+		mocks.search.mockResolvedValueOnce({ results: [result("first")], total: 2, counts: { workspace: 2 } });
+		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
+		type("needle"); await flush();
+		const clearBtn = screen.getByRole("button", { name: "globalSearch.clear" });
+		const viewAllBtn = screen.getByRole("button", { name: "globalSearch.viewAll" });
+		expect(clearBtn.classList.contains("inno-ui-button--xs")).toBe(true);
+		expect(viewAllBtn.classList.contains("inno-ui-button--xs")).toBe(true);
+		expect(clearBtn.classList.contains("inno-ui-button--compact")).toBe(false);
+		expect(viewAllBtn.classList.contains("inno-ui-button--compact")).toBe(false);
+	});
+
 	it("keeps loaded results after a page failure and lets the user retry", async () => {
 		mocks.search.mockResolvedValueOnce({ results: [result("first")], total: 2, counts: { workspace: 2 }, nextOffset: 1 })
 			.mockRejectedValueOnce(new Error("Page unavailable"))

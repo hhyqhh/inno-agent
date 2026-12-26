@@ -384,7 +384,7 @@ export function JobsPanel() {
 											size="xs"
 											shape="pill"
 											aria-pressed={active}
-											className={active ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}
+											className={active ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}
 											onClick={() => setFilter(opt.value)}
 										>
 											{opt.label}

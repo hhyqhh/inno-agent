@@ -109,7 +109,7 @@ function QuestionTab({
 
 	return (
 		<div className="min-w-0 space-y-2.5">
-			<MarkdownArtifact compact plainCode className="inno-question-prompt text-xs font-medium text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
+			<MarkdownArtifact compact plainCode className="inno-question-prompt text-[var(--inno-text)]" content={normalizeMarkdownMath(q.question)} />
 
 			<div className={hasPreview ? "grid min-w-0 gap-2.5 @min-[520px]:grid-cols-2" : "min-w-0"}>
 				<div className="min-w-0 space-y-1.5" role="group" aria-label={t(isMulti ? "question.multiSelect" : "question.singleSelect")}>

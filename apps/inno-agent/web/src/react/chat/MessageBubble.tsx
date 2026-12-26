@@ -133,8 +133,8 @@ const CHANNEL_BADGE_CLASS: Record<string, string> = {
 	web: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
 	feishu: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 	scheduler: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]",
-	qq: "bg-cyan-50 text-cyan-500",
-	wechat: "bg-lime-50 text-lime-500",
+	qq: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
+	wechat: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 };
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -151,7 +151,7 @@ export function ChannelBadge({ channel }: { channel: string }) {
 	// resolve it through i18n like the rest of the UI.
 	const label = channel === "scheduler" ? t("sidebar.channelScheduler") : CHANNEL_LABEL[channel] ?? channel;
 	return (
-		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
+		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
 			{label}
 		</span>
 	);
@@ -582,7 +582,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 					</div>
 					<div className="min-w-0 flex-1">
 						<div className="flex items-center justify-between gap-2">
-							<span className="text-xs font-semibold text-[var(--inno-text)]">
+							<span className="text-sm font-medium text-[var(--inno-text)]">
 								{t("notice.scheduledReminderTitle", "站内定时提醒")}
 							</span>
 							{messageTime ? (
@@ -591,7 +591,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 								</time>
 							) : null}
 						</div>
-						<div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text-muted)]">
+						<div className="mt-1 whitespace-pre-wrap text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text-muted)]">
 							{message.content}
 						</div>
 					</div>
@@ -606,7 +606,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.75] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}

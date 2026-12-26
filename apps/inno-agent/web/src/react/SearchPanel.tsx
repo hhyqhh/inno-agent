@@ -211,7 +211,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						autoComplete="off"
 						spellCheck={false}
 					/>
-					{query ? <Button variant="ghost" size="compact" onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
+					{query ? <Button variant="ghost" size="xs" onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
 						{t("globalSearch.clear")}
 					</Button> : null}
 				</div>
@@ -244,7 +244,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						<div className="inno-search-group-heading">
 							<h2 className="inno-search-group-title">{categoryNames[group.category]} <span>({counts?.[group.category] ?? group.results.length})</span></h2>
 							{category === "all" && (counts?.[group.category] ?? 0) > group.results.length ? (
-								<Button variant="ghost" size="compact" onClick={() => { setCategory(group.category); inputRef.current?.focus(); }}>
+								<Button variant="ghost" size="xs" onClick={() => { setCategory(group.category); inputRef.current?.focus(); }}>
 									{t("globalSearch.viewAll")}
 								</Button>
 							) : null}

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { readAppCss } from "./read-app-css.test-helper.js";
 
@@ -233,10 +234,25 @@ describe("window resize paint and clip-path guards", () => {
 		const css = await readAppCss();
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-bottom-fade\s*\{[^}]*mask-image:\s*none/);
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-edge-fade\s*\{[^}]*mask-image:\s*none/);
+		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-corner-fade\s*\{[^}]*mask-image:\s*none/);
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-home-card\s*\{[^}]*box-shadow:\s*none;[^}]*transition:\s*none/);
 		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
 		expect(css).toMatch(/\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*clip-path:\s*none/);
 		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\):not\(\.is-collapsing\):not\(\.is-expanding\)\s+\.inno-sidebar-view\s*\{[^}]*content-visibility:\s*hidden/);
+	});
+});
+
+describe("scrollbar corner feathering", () => {
+	it("feathers only the right scrollbar lane at top and bottom corners without dimming body content", async () => {
+		const css = await readAppCss();
+		const cornerRule = css.match(/\.inno-scroll-corner-fade\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(cornerRule).toContain("--inno-scroll-corner-fade-width: 10px;");
+		expect(cornerRule).toContain("--inno-scroll-corner-fade-size: 16px;");
+		expect(cornerRule).toMatch(/mask-image:\s*linear-gradient\(#000,\s*#000\),\s*linear-gradient\(/);
+		expect(cornerRule).toContain("calc(100% - var(--inno-scroll-corner-fade-width)) 100%");
+		expect(cornerRule).toContain("var(--inno-scroll-corner-fade-width) 100%");
+		expect(cornerRule).toContain("mask-position: 0 0, 100% 0;");
+		expect(cornerRule).toContain("mask-repeat: no-repeat, no-repeat;");
 	});
 });
 
@@ -332,5 +348,94 @@ describe("menu option data-disabled compatibility", () => {
 		expect(css).toContain('.inno-menu-option[data-disabled]:not([data-disabled="false"])');
 		expect(css).toContain('.inno-menu-option:hover:not(:disabled):not([data-disabled=""]):not([data-disabled="true"]):not([aria-disabled="true"])');
 		expect(css).toContain(':not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])');
+	});
+});
+
+describe("typography scale, weights, mono fallback, and contrast tokens", () => {
+	it("defines integer-px comfortable and compact scales with an 11px CJK floor", async () => {
+		const css = await readAppCss();
+		// Match block up to closing brace at column 0 because the comment inside :root mentions `html { font-size }`.
+		const rootScale = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const compactScale = css.match(/:root\[data-ui-scale="compact"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		for (const decl of [
+			"--inno-font-size-2xs: 10px;",
+			"--inno-font-size-micro: 11px;",
+			"--inno-font-size-body-xs: 12px;",
+			"--inno-font-size-caption: 13px;",
+			"--inno-font-size-body-sm: 14px;",
+			"--inno-font-size-body-md: 16px;",
+			"--inno-font-size-body-lg: 18px;",
+			"--inno-line-height-body-xs: 16px;",
+			"--inno-line-height-body-sm: 20px;",
+			"--inno-line-height-body-md: 24px;",
+			"--inno-line-height-body-lg: 26px;",
+			"--text-xl: 20px;",
+			"--text-xl--line-height: 28px;",
+			"--text-2xl: 24px;",
+			"--text-2xl--line-height: 32px;",
+		]) {
+			expect(rootScale).toContain(decl);
+		}
+
+		for (const decl of [
+			"--inno-ui-font-size: 13px;",
+			"--inno-font-size-2xs: 10px;",
+			"--inno-font-size-micro: 11px;",
+			"--inno-font-size-body-xs: 11px;",
+			"--inno-font-size-caption: 12px;",
+			"--inno-font-size-body-sm: 13px;",
+			"--inno-font-size-body-md: 15px;",
+			"--inno-font-size-body-lg: 16px;",
+			"--inno-line-height-body-xs: 16px;",
+			"--inno-line-height-body-sm: 19px;",
+			"--inno-line-height-body-md: 22px;",
+			"--inno-line-height-body-lg: 22px;",
+			"--text-xl: 18px;",
+			"--text-xl--line-height: 24px;",
+			"--text-2xl: 22px;",
+			"--text-2xl--line-height: 28px;",
+		]) {
+			expect(compactScale).toContain(decl);
+		}
+
+		expect(rootScale).toContain("--font-weight-normal: var(--inno-font-weight-regular);");
+		expect(rootScale).toContain("--font-weight-medium: var(--inno-font-weight-medium);");
+		expect(rootScale).toContain("--font-weight-semibold: var(--inno-font-weight-semibold);");
+		expect(rootScale).toContain("--font-weight-bold: var(--inno-font-weight-bold);");
+		expect(rootScale).toMatch(/--font-mono:[^;]*PingFang SC[^;]*Microsoft YaHei UI[^;]*Microsoft YaHei[^;]*Noto Sans CJK SC[^;]*monospace;/);
+		expect(rootScale).toContain("--default-mono-font-family: var(--font-mono);");
+	});
+
+	it("harmonizes markdown line-height across comfortable and compact scales", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/\.inno-markdown\s*\{[^}]*line-height:\s*1\.64;/);
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-markdown\s*\{[^}]*line-height:\s*1\.62;/);
+	});
+
+	it("keeps accessible contrast values for subtle dark text and light warning/danger tokens", async () => {
+		const css = await readAppCss();
+		const themesCss = await readFile(new URL("./themes.css", import.meta.url), "utf8");
+		// readAppCss() only inlines ./styles/*.css, so read ./themes.css directly.
+		const lightTheme = themesCss.match(/:root\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+		const darkTheme = themesCss.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		expect(lightTheme).toContain("--inno-warning: #9a5200;");
+		expect(lightTheme).toContain("--inno-danger: #be1f1c;");
+		expect(lightTheme).toContain("--inno-sidebar-title-rest: #34373a;");
+		expect(lightTheme).toContain("--inno-sidebar-title-active: #000000;");
+		expect(darkTheme).toContain("--inno-text-subtle: #ababab;");
+		expect(darkTheme).toContain("--inno-sidebar-title-rest: #b8b8b8;");
+		expect(darkTheme).toContain("--inno-sidebar-title-active: #ffffff;");
+		expect(css).toContain("--inno-warning: #9a5200;");
+		expect(css).toContain("--inno-danger: #be1f1c;");
+		expect(css).toContain("--inno-sidebar-title-rest: #34373a;");
+		expect(css).toContain("--inno-sidebar-title-active: #000000;");
+	});
+
+	it("hydrates data-ui-scale before first paint in index.html", async () => {
+		const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+		expect(html).toContain('localStorage.getItem("inno-ui-scale")');
+		expect(html).toContain('document.documentElement.dataset.uiScale = uiScale === "compact" ? "compact" : "comfortable";');
 	});
 });

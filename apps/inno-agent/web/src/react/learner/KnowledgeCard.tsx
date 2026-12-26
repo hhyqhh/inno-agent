@@ -223,12 +223,12 @@ export function KnowledgeCard({
 										onClick={() => setFilter(opt.value)}
 										className={`gap-1 ${
 											active
-												? "!font-semibold text-[var(--inno-text)]"
-												: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+												? "text-[var(--inno-text)]"
+												: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 										}`}
 									>
 										<span>{opt.label}</span>
-										<span className="tabular-nums opacity-60">{opt.count}</span>
+										<span className="tabular-nums text-[var(--inno-text-subtle)]">{opt.count}</span>
 									</Button>
 								);
 							})}
@@ -262,9 +262,7 @@ export function KnowledgeCard({
 										<div className="min-w-0 flex-1 space-y-1">
 											<div className="flex items-center gap-2">
 												<span
-													className={`truncate text-sm ${
-														selected ? "font-semibold text-[var(--inno-text)]" : "font-medium text-[var(--inno-text)]"
-													}`}
+													className="truncate text-sm font-medium text-[var(--inno-text)]"
 												>
 													{item.concept_name}
 												</span>
@@ -455,9 +453,9 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 										}}
 									/>
 									<span
-										className={`inline-flex items-center gap-1 text-xs transition-colors ${
+										className={`inline-flex items-center gap-1 text-xs font-medium transition-colors ${
 											current
-												? "font-semibold text-[var(--inno-text)]"
+												? "text-[var(--inno-text)]"
 												: "text-[var(--inno-text-subtle)] group-hover:text-[var(--inno-text)]"
 										}`}
 									>

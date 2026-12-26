@@ -101,9 +101,17 @@ describe("workspaces security routes", () => {
 					headers: { Range: badRange },
 				});
 				expect(unsatisfiable.status).toBe(416);
+				expect(unsatisfiable.headers.get("content-length")).toBe("0");
 				expect(unsatisfiable.headers.get("content-range")).toMatch(/^bytes \*\/\d+$/);
 				await unsatisfiable.text();
 			}
+
+			// Obsolete If-Range must fall back to 200 full representation instead of a torn 206.
+			const staleIfRange = await fetch(`${srv.baseUrl}/api/workspace/raw?workspaceId=owner&path=page.html`, {
+				headers: { Range: "bytes=0-4", "If-Range": 'W/"0-0"' },
+			});
+			expect(staleIfRange.status).toBe(200);
+			await staleIfRange.text();
 		} finally {
 			await srv.close();
 		}

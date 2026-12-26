@@ -2,7 +2,6 @@ import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { logger } from "../../logger.js";
 import { convertPptxToSvg, MAX_PPTX_BYTES } from "../../office/pptx-svg.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
@@ -18,8 +17,8 @@ import {
 } from "../../utils/file-helpers.js";
 import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
 import { readWorkspaceTree, workspaceRelativePath, zipDirectory } from "../../workspace/workspace-fs.js";
+import { streamRangeFile } from "../file-response.js";
 import { honoJson, type HttpApp } from "../hono-helpers.js";
-import { ifNoneMatchMatches } from "../http-helpers.js";
 import { servePdf } from "../pdf-response.js";
 
 export interface WorkspacePreviewRouteContext {
@@ -114,8 +113,9 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 	});
 
 	app.on(["GET", "HEAD"], "/api/workspace/raw", async (c) => {
+		const incoming = c.env?.incoming;
 		const res = c.env?.outgoing;
-		if (!res) return honoJson(c, 500, { error: "Streaming response requires Node HTTP" });
+		if (!incoming || !res) return honoJson(c, 500, { error: "Streaming response requires Node HTTP" });
 		const requestedPath = c.req.query("path") ?? "";
 		const wantsDownload = c.req.query("download") === "1";
 		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
@@ -132,72 +132,23 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			if (!fileStat.isFile()) return honoJson(c, 404, { error: "Workspace file not found" });
 			const filePath = opened.resolvedPath;
 			const etag = `W/"${fileStat.size}-${Math.floor(fileStat.mtimeMs)}"`;
-			const ifNoneMatch = (c.req.header("if-none-match") ?? "").trim();
-			if (!wantsDownload && ifNoneMatchMatches(ifNoneMatch, etag)) {
-				res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache" });
-				res.end();
-				return RESPONSE_ALREADY_SENT;
-			}
-			const baseHeaders = rawFileHeaders(
+			const headers = rawFileHeaders(
 				filePath,
 				contentTypeForWorkspaceFile(filePath),
 				fileStat.size,
 				{ wantsDownload, cacheControl: wantsDownload ? "no-store" : "no-cache" },
 			);
-			const headers: Record<string, string | number> = {
-				...baseHeaders,
-				ETag: etag,
-				"Accept-Ranges": "bytes",
-			};
-			const rangeHeader = (c.req.header("range") ?? "").trim();
-			if (rangeHeader && fileStat.size > 0) {
-				const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
-				const hasStart = Boolean(match?.[1]);
-				const hasEnd = Boolean(match?.[2]);
-				const start = match && hasStart
-					? Number.parseInt(match[1], 10)
-					: match && hasEnd
-						? Math.max(0, fileStat.size - Number.parseInt(match[2], 10))
-						: Number.NaN;
-				const end = match && hasStart
-					? (hasEnd ? Math.min(fileStat.size - 1, Number.parseInt(match[2], 10)) : fileStat.size - 1)
-					: fileStat.size - 1;
-				const satisfiable = Boolean(
-					match &&
-					(hasStart || hasEnd) &&
-					Number.isSafeInteger(start) &&
-					Number.isSafeInteger(end) &&
-					start >= 0 &&
-					start <= end &&
-					start < fileStat.size &&
-					(hasStart || Number.parseInt(match[2], 10) > 0),
-				);
-				if (!satisfiable) {
-					// `rawFileHeaders` already sets Content-Length to the full file size;
-					// override it to 0 so keep-alive clients do not hang waiting for a body.
-					res.writeHead(416, { ...headers, "Content-Length": 0, "Content-Range": `bytes */${fileStat.size}` });
-					res.end();
-					return RESPONSE_ALREADY_SENT;
-				}
-				headers["Content-Length"] = end - start + 1;
-				headers["Content-Range"] = `bytes ${start}-${end}/${fileStat.size}`;
-				res.writeHead(206, headers);
-				if (c.req.method === "HEAD") {
-					res.end();
-					return RESPONSE_ALREADY_SENT;
-				}
-				await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res).catch((error) => {
-					if (!res.destroyed) logger.warn({ err: error, path: filePath }, "workspace raw range stream failed");
-				});
-				return RESPONSE_ALREADY_SENT;
-			}
-			res.writeHead(200, headers);
-			if (c.req.method === "HEAD") {
-				res.end();
-				return RESPONSE_ALREADY_SENT;
-			}
-			await pipeline(opened.handle.createReadStream({ start: 0, autoClose: false }), res).catch((error) => {
-				if (!res.destroyed) logger.warn({ err: error, path: filePath }, "workspace raw stream failed");
+			await streamRangeFile(incoming, res, {
+				size: fileStat.size,
+				etag,
+				headers,
+				notModifiedHeaders: { ETag: etag, "Cache-Control": "no-cache" },
+				ignoreIfNoneMatch: wantsDownload,
+				head: c.req.method === "HEAD",
+				createReadStream: ({ start, end }) => opened.handle.createReadStream({ start, end, autoClose: false }),
+				onStreamError: (error) => {
+					logger.warn({ err: error, path: filePath }, "workspace raw stream failed");
+				},
 			});
 			return RESPONSE_ALREADY_SENT;
 		} finally {

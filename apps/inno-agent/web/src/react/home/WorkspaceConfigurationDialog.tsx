@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { motion } from "motion/react";
 import {
 	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, Folder, FolderCog, FolderOpen, FolderPlus,
@@ -134,8 +135,8 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	const [error, setError] = useState("");
 	const [saving, setSaving] = useState(false);
 
-	const canPickFolder = Boolean(window.innoDesktop?.pickWorkspaceDirectory);
-	const canOpenFolder = Boolean(window.innoDesktop?.openWorkspaceFolder);
+	const canPickFolder = Boolean(getDesktopBridge()?.pickWorkspaceDirectory);
+	const canOpenFolder = Boolean(getDesktopBridge()?.openWorkspaceFolder);
 	const [locationInfo, setLocationInfo] = useState<WorkspaceLocationInfo | null>(
 		workspace?.externalPath
 			? { id: workspace.id, absolutePath: workspace.externalPath, isExternal: true, hasFiles: false }
@@ -350,11 +351,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	}
 
 	async function pickFolderForCreate() {
-		if (!window.innoDesktop?.pickWorkspaceDirectory || busy || pickingFolder) return;
+		const pickWorkspaceDirectory = getDesktopBridge()?.pickWorkspaceDirectory;
+		if (!pickWorkspaceDirectory || busy || pickingFolder) return;
 		setError("");
 		setPickingFolder(true);
 		try {
-			const picked = await window.innoDesktop.pickWorkspaceDirectory({
+			const picked = await pickWorkspaceDirectory({
 				defaultPath: pickedDirectory?.path,
 			});
 			if (picked.canceled) return;
@@ -375,11 +377,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	}
 
 	async function pickFolderForRebind() {
-		if (!workspace || !window.innoDesktop?.pickWorkspaceDirectory || busy || pickingFolder) return;
+		const pickWorkspaceDirectory = getDesktopBridge()?.pickWorkspaceDirectory;
+		if (!workspace || !pickWorkspaceDirectory || busy || pickingFolder) return;
 		setError("");
 		setPickingFolder(true);
 		try {
-			const picked = await window.innoDesktop.pickWorkspaceDirectory({
+			const picked = await pickWorkspaceDirectory({
 				defaultPath: locationInfo?.absolutePath ?? workspace.externalPath,
 			});
 			if (picked.canceled) return;
@@ -725,7 +728,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											</div>
 											<div className="flex shrink-0 items-center gap-1">
 												{canOpenFolder ? (
-													<Button variant="ghost" size="xs" disabled={busy} onClick={() => void window.innoDesktop?.openWorkspaceFolder?.(workspace.id)}>
+													<Button variant="ghost" size="xs" disabled={busy} onClick={() => void getDesktopBridge()?.openWorkspaceFolder?.(workspace.id)}>
 														{t("workspace.openFolder")}
 													</Button>
 												) : null}

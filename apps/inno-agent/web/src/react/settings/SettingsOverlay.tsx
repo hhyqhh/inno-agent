@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
 import { appStore, type SettingsTab } from "../../stores/app-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
@@ -101,7 +102,7 @@ export function SettingsOverlay() {
 	// reserve top clearance on desktop so the floating modal never covers them,
 	// and reserve a drag titlebar strip if a tiny phone viewport (<=440px) goes full-screen.
 	const hasMacWindowControls = Boolean(
-		typeof window !== "undefined" && window.innoDesktop && /Mac/i.test(window.navigator.platform),
+		isMacDesktop(),
 	);
 
 	return (

@@ -2,6 +2,7 @@ import { composeFontConfiguration, createFontSource, defineFontResolver, type Fo
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import { cjkFonts } from "@docx-editor.dev/fonts-cjk/browser";
 import type { FontSource } from "@docx-editor.dev/core/contracts/editor";
+import { apiRawFetch } from "../../api/client.js";
 
 export interface LocalFontFace {
 	family: string;
@@ -17,7 +18,7 @@ const faceBytes = new Map<string, Promise<Uint8Array>>();
 function readFace(face: LocalFontFace): Promise<Uint8Array> {
 	let pending = faceBytes.get(face.id);
 	if (!pending) {
-		pending = fetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
+		pending = apiRawFetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
 			if (!response.ok) throw new Error("Local font unavailable");
 			return new Uint8Array(await response.arrayBuffer());
 		}).catch(error => { faceBytes.delete(face.id); throw error; });
@@ -88,7 +89,7 @@ function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
 		try {
 			const sources: FontSource[] = [];
 			for (const [index, family] of MATH_DELIM_FAMILIES.entries()) {
-				const response = await fetch(`/fonts/math/KaTeX_Size${index + 1}-Regular.ttf`);
+				const response = await apiRawFetch(`/fonts/math/KaTeX_Size${index + 1}-Regular.ttf`);
 				if (!response.ok) return null;
 				const created = createFontSource(
 					new Uint8Array(await response.arrayBuffer()),
@@ -112,7 +113,7 @@ async function loadFonts() {
 	let degraded = false;
 	const onFailure = () => { degraded = true; pending = undefined; };
 	const western = packagedFonts({ onFailure });
-	const catalog = await fetch("/api/settings/fonts").then(async response => {
+	const catalog = await apiRawFetch("/api/settings/fonts").then(async response => {
 			if (!response.ok) return [] as LocalFontFace[];
 			return (await response.json() as { faces: LocalFontFace[] }).faces;
 		}).catch(() => [] as LocalFontFace[]);

@@ -33,6 +33,19 @@ function normalizeHeadersRecord(initHeaders?: HeadersInit): Record<string, strin
 	return out;
 }
 
+export async function apiRawFetch(url: string, options?: RequestInit): Promise<Response> {
+	return options === undefined ? fetch(url) : fetch(url, options);
+}
+
+export async function checkBackendHealth(signal?: AbortSignal): Promise<boolean> {
+	try {
+		const res = await apiRawFetch("/api/health", signal ? { signal } : undefined);
+		return res.ok;
+	} catch {
+		return false;
+	}
+}
+
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 	// Spread `options` BEFORE `headers` so caller-supplied headers merge with
 	// the JSON default instead of silently overwriting `Content-Type`. Keep a

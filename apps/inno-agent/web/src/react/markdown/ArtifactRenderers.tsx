@@ -1,3 +1,4 @@
+import { apiRawFetch } from "../../api/client.js";
 import {
 	AlertTriangle,
 	Check,
@@ -676,7 +677,7 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 	const [approvedSource, setApprovedSource] = useState<string | null>(null);
 	const renderer = useCallback(async (source: string, signal: AbortSignal) => {
 		const { default: plantumlEncoder } = await import("plantuml-encoder");
-		const response = await fetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
+		const response = await apiRawFetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
 		if (!response.ok) {
 			throw new Error(response.status === 400
 				? t("markdown.plantumlSyntaxError", "PlantUML 语法有误，无法生成图表。")

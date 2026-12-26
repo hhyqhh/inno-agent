@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { BrandLogo, Button } from "./ui/index.js";
 
 const MENUS = ["file", "edit", "view", "window"] as const;
@@ -13,7 +14,7 @@ export function WindowsTitleBar({ onNewChat }: { onNewChat: () => void }) {
 		const rect = trigger?.getBoundingClientRect();
 		const x = rect ? Math.round(rect.left) : 0;
 		const y = rect ? Math.round(rect.bottom) : 36;
-		window.innoDesktop?.openDesktopMenu?.(id, x, y);
+		getDesktopBridge()?.openDesktopMenu?.(id, x, y);
 	};
 
 	useEffect(() => {

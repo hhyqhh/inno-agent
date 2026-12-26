@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
+import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeTableHtml } from "../../utils/sanitize-markup.js";
 
@@ -35,7 +36,7 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 		setActive(0);
 		(async () => {
 			try {
-				const res = await fetch(file.url as string);
+				const res = await apiRawFetch(file.url as string);
 				if (!res.ok) throw new Error(res.statusText);
 				const buf = await res.arrayBuffer();
 				if (cancelled) return;

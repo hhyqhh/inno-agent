@@ -6,6 +6,7 @@ import { math } from "@silurus/ooxml/math";
 import { appStore } from "../../stores/app-store.js";
 import { pluginsStore } from "../../stores/plugins-store.js";
 import type { PptxPreviewResult, PptxSlide, WorkspaceFileDetail } from "../../types/workspace.js";
+import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import { useStoreSnapshot } from "../hooks.js";
@@ -562,7 +563,7 @@ function PptxPdfPreview({
 		(async () => {
 			try {
 				const sep = pdfPreviewUrl.includes("?") ? "&" : "?";
-				const response = await fetch(`${pdfPreviewUrl}${sep}metadata=1`, { signal: controller.signal, cache: "no-store" });
+				const response = await apiRawFetch(`${pdfPreviewUrl}${sep}metadata=1`, { signal: controller.signal, cache: "no-store" });
 				if (!response.ok) {
 					const body = await response.json().catch(() => ({})) as { code?: string };
 					throw new Error(body.code ?? "WORD_PREVIEW_FAILED");
@@ -660,7 +661,7 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 		setLoading(true);
 		setError("");
 		setSlides([]);
-		fetch(file.previewUrl)
+		apiRawFetch(file.previewUrl)
 			.then(async (res) => {
 				if (!res.ok) {
 					const body = await res.json().catch(() => ({}));

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Download, ExternalLink, RotateCw, CheckCircle2, FileDown } from "lucide-react";
+import { checkBackendHealth } from "../../api/client.js";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { getWikiStats } from "../../api/wiki.js";
 import { checkAppVersion, fetchDiagnosticsBundle } from "../../api/settings.js";
 import { settingsStore } from "../../stores/settings-store.js";
@@ -37,13 +39,13 @@ export function AboutSettings() {
 	const skipUpdateCheck = state.settings?.ui?.skipUpdateCheck === true;
 
 	useEffect(() => {
-		void fetch("/api/health").then((res) => setHealthOk(res.ok)).catch(() => setHealthOk(false));
+		void checkBackendHealth().then(setHealthOk);
 		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}, []);
 
 	// Sync live updater state when running inside Electron desktop.
 	useEffect(() => {
-		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		const desktop = getDesktopBridge();
 		if (!desktop?.getUpdateState || !desktop?.onUpdateState) return;
 		let active = true;
 		void desktop.getUpdateState().then((initial) => {
@@ -60,7 +62,7 @@ export function AboutSettings() {
 
 	function handleRefresh() {
 		void settingsStore.load();
-		void fetch("/api/health").then((res) => setHealthOk(res.ok)).catch(() => setHealthOk(false));
+		void checkBackendHealth().then(setHealthOk);
 		void getWikiStats().then(setWikiStats).catch(() => setWikiStats(null));
 	}
 
@@ -74,7 +76,7 @@ export function AboutSettings() {
 			}));
 			return;
 		}
-		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		const desktop = getDesktopBridge();
 		setUpdateState((prev) => ({ ...prev, status: "checking", error: null }));
 		try {
 			if (desktop?.checkForUpdates) {
@@ -94,14 +96,14 @@ export function AboutSettings() {
 	}
 
 	async function handleDownloadUpdate() {
-		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		const desktop = getDesktopBridge();
 		if (!desktop?.downloadUpdate) return;
 		const next = await desktop.downloadUpdate();
 		if (next) setUpdateState(next);
 	}
 
 	async function handleInstallUpdate() {
-		const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+		const desktop = getDesktopBridge();
 		if (!desktop?.installUpdate) return;
 		await desktop.installUpdate();
 	}

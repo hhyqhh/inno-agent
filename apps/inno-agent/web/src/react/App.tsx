@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { Terminal as TerminalIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { appStore, pageFromSearch, type AppPage, type WorkspaceMode } from "../stores/app-store.js";
 import { settingsStore } from "../stores/settings-store.js";
 import { themeStore } from "../stores/theme-store.js";
@@ -67,14 +68,14 @@ function initializeApp(): Promise<void> {
 
 function MainApp() {
 	const { t } = useTranslation();
-	const isDesktopWindow = Boolean(window.innoDesktop);
+	const isDesktopWindow = isDesktopApp();
 	const [workbenchLayout, setWorkbenchLayout] = useState(() => hasWorkbenchSidebar(window.innerWidth, isDesktopWindow));
 	const isWindowsDesktop = isDesktopWindow && /Win/i.test(window.navigator.platform);
 	const [isMacFullScreen, setIsMacFullScreen] = useState(false);
 	const [workspaceResizing, setWorkspaceResizing] = useState(false);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
 	useEffect(() => {
-		const desktop = window.innoDesktop;
+		const desktop = getDesktopBridge();
 		if (!desktop?.isFullScreen || !desktop.onFullScreenChange || !/Mac/i.test(window.navigator.platform)) return;
 		let active = true;
 		const unsubscribe = desktop.onFullScreenChange(setIsMacFullScreen);
@@ -179,7 +180,7 @@ function MainApp() {
 		const notifyReady = () => {
 			if (cancelled || notified) return;
 			notified = true;
-			window.innoDesktop?.notifyStartupReady?.();
+			getDesktopBridge()?.notifyStartupReady?.();
 			// Warm lazy page chunks during idle time after first paint settles.
 			cancelIdlePreload = scheduleIdlePagePreload();
 		};
@@ -523,8 +524,9 @@ function MainApp() {
 
 	const openSearch = useCallback(() => {
 		sessionsStore.setSearchQuery("");
-		if (window.innoDesktop) {
-			void window.innoDesktop.openSearchWindow(themeStore.current);
+		const desktop = getDesktopBridge();
+		if (desktop) {
+			void desktop.openSearchWindow(themeStore.current);
 			return;
 		}
 		setSearchOpen(true);
@@ -548,7 +550,7 @@ function MainApp() {
 		return () => window.removeEventListener("keydown", onKeyDown, true);
 	}, [isDesktopWindow, openSearch]);
 
-	useEffect(() => window.innoDesktop?.onSearchNavigation((result) => {
+	useEffect(() => getDesktopBridge()?.onSearchNavigation((result) => {
 		void openSearchResult(result);
 	}), [openSearchResult]);
 
@@ -675,7 +677,7 @@ function MainApp() {
 		})();
 	}, [app.workspaceMode, beginRightWindowExpansion, isDesktopWindow, isDirectNarrowMode, showWorkspaceNarrowHint]);
 	// Native menus send semantic actions back to the existing renderer owners.
-	useEffect(() => window.innoDesktop?.onDesktopMenuAction?.((action) => {
+	useEffect(() => getDesktopBridge()?.onDesktopMenuAction?.((action) => {
 		switch (action) {
 			case "newChat": startNewChat(); break;
 			case "openWorkspace":
@@ -833,8 +835,8 @@ function MainApp() {
 }
 
 function SearchWindow() {
-	const close = useCallback(() => window.innoDesktop?.closeSearchWindow(), []);
-	const navigate = useCallback((result: SearchResult) => window.innoDesktop?.openSearchResult(result), []);
+	const close = useCallback(() => getDesktopBridge()?.closeSearchWindow(), []);
+	const navigate = useCallback((result: SearchResult) => getDesktopBridge()?.openSearchResult(result), []);
 	const macTitlebarInset = new URL(window.location.href).searchParams.get("macTitlebar") === "1";
 	return (
 		<Suspense fallback={null}>
@@ -844,6 +846,6 @@ function SearchWindow() {
 }
 
 export function App() {
-	const isSearchWindow = Boolean(window.innoDesktop) && new URL(window.location.href).searchParams.get("window") === "search";
+	const isSearchWindow = isDesktopApp() && new URL(window.location.href).searchParams.get("window") === "search";
 	return isSearchWindow ? <SearchWindow /> : <MainApp />;
 }

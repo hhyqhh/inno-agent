@@ -3,6 +3,7 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowLeft, Check, Download, MoreHorizontal, Save } from "lucide-react";
+import { apiRawFetch } from "../../api/client.js";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
 import { DocxEditor, type DocxEditorRef } from "@docx-editor.dev/react";
 import type { DocumentChange, EditorFontError } from "@docx-editor.dev/core/contracts/editor";
@@ -101,7 +102,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 			try {
 				if (!file.url) throw new Error(t("officeEditor.docUrlMissing", "文档地址缺失"));
 				const [res, loadedFonts] = await Promise.all([
-					fetch(file.url, { signal: controller.signal }),
+					apiRawFetch(file.url, { signal: controller.signal }),
 					loadWordEditorFonts(),
 				]);
 				if (!res.ok) throw new Error(`${t("officeEditor.docLoadFailed", "文档加载失败")} (${res.status})`);

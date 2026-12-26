@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { isProgrammaticWindowExpanding } from "../stores/window-expansion.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
@@ -14,10 +15,10 @@ function isMacOS(): boolean {
  *  macOS already provides generous native outer resize hit areas with compositor-level
  *  responsiveness, so intercepting edges via JS+IPC there only adds latency. */
 export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: boolean }) {
-	const desktop = Boolean(window.innoDesktop);
+	const desktop = isDesktopApp();
 	const mac = isMacOS();
-	const handlesEnabled = Boolean(window.innoDesktop?.resizeWindow) && !disabled && !mac;
-	const resizeWindow = window.innoDesktop?.resizeWindow;
+	const resizeWindow = getDesktopBridge()?.resizeWindow;
+	const handlesEnabled = Boolean(resizeWindow) && !disabled && !mac;
 	const gesture = useRef<{ pointerId: number; element: HTMLElement } | null>(null);
 	const frame = useRef(0);
 	const finish = useCallback((action: ResizeAction) => {

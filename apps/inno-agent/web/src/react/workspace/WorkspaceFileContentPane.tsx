@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../../stores/workspace-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
@@ -209,8 +210,8 @@ export const FileContentPane = memo(function FileContentPane({
 					path={state.file.path}
 					workspaceId={state.fileWorkspaceId}
 					disabled={state.isLoadingFile}
-					allowDownload={!window.innoDesktop?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
-					onOpenPreview={window.innoDesktop?.openWorkspaceFile ? undefined : () => {
+					allowDownload={!getDesktopBridge()?.openWorkspaceFile || !/\.docx?$/i.test(state.file.name)}
+					onOpenPreview={getDesktopBridge()?.openWorkspaceFile ? undefined : () => {
 						if (state.activePreviewPath) workspaceStore.activatePreview(state.activePreviewPath);
 					}}
 				/> : null}

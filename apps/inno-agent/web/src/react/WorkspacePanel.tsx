@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
+import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { appStore } from "../stores/app-store.js";
@@ -67,7 +68,7 @@ function getBrowserFullscreenWidth(panel: HTMLElement | null): number {
 
 function getMaximumSplitWidth(mode: WorkspaceMode, viewportWidth = window.innerWidth): number {
 	return getMaximumWorkspaceWidth(viewportWidth, appStore.sidebarCollapsed, mode,
-		hasWorkbenchSidebar(viewportWidth, Boolean(window.innoDesktop)), appStore.sidebarWidth);
+		hasWorkbenchSidebar(viewportWidth, isDesktopApp()), appStore.sidebarWidth);
 }
 
 function waitForWindowLayoutToSettle(): Promise<void> {
@@ -240,7 +241,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	const formatResizeLabel = useCallback((dragWidth: number, fullscreenReady: boolean) => {
 		if (fullscreenReady) return t("workspace.releaseToFullscreen");
 		const displayW = dragWidth - resizeBoundsRef.current.widthOffset;
-		const contentW = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, hasWorkbenchSidebar(window.innerWidth, Boolean(window.innoDesktop)), appStore.sidebarWidth));
+		const contentW = Math.max(1, window.innerWidth - getSidebarLayoutWidth(appStore.sidebarCollapsed, hasWorkbenchSidebar(window.innerWidth, isDesktopApp()), appStore.sidebarWidth));
 		return `${t("workspace.resize")} (${Math.min(100, Math.round(displayW / contentW * 100))}%)`;
 	}, [t]);
 	// Keep writeDragGeometry referentially stable so re-renders (e.g. fullscreen
@@ -623,7 +624,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// disabled (see window-expansion.ts), so skip capacity lookup and keep
 		// the drag capped at the current window's split limit.
 		const allowsWindowExpansion = settingsStore.settings?.ui?.narrowWindowPanelMode !== "direct";
-		const getWindowWidthCapacity = allowsWindowExpansion ? window.innoDesktop?.getWindowWidthCapacity : undefined;
+		const getWindowWidthCapacity = allowsWindowExpansion ? getDesktopBridge()?.getWindowWidthCapacity : undefined;
 		if (getWindowWidthCapacity) {
 			void getWindowWidthCapacity("left").catch(() => 0).then((leftCapacity) => {
 				const active = resizeStartRef.current;

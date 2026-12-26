@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isDesktopApp } from "../../platform/desktop-bridge.js";
 import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
@@ -298,7 +299,7 @@ function MarkdownMathToggle() {
 
 export function GeneralSettings() {
 	const { t } = useTranslation();
-	const isDesktopWindow = typeof window !== "undefined" && Boolean(window.innoDesktop);
+	const isDesktopWindow = isDesktopApp();
 	return (
 		<SettingsSection
 			title={t("settings.tabs.general")}

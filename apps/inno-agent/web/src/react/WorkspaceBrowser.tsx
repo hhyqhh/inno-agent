@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { useTranslation } from "react-i18next";
 import { Tree, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
 import { AlertTriangle, RefreshCw, FolderOpen, Folder, Save, PanelLeftClose, Sparkles, ListChecks, Trash2, Search, X } from "lucide-react";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { workspaceStore, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
@@ -586,14 +587,14 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const busy = state.isMutating || state.isLoadingTree;
 	const treeToolbarActions = (
 		<>
-			{window.innoDesktop?.openWorkspaceFolder && state.activeWorkspaceId ? (
+			{getDesktopBridge()?.openWorkspaceFolder && state.activeWorkspaceId ? (
 				<IconButton
 					variant="ghost"
 					size="xs"
 					disabled={busy}
 					title={t("workspace.openFolderInManager", "Open folder in file manager")}
 					aria-label={t("workspace.openFolderInManager", "Open folder in file manager")}
-					onClick={() => { if (state.activeWorkspaceId) void window.innoDesktop?.openWorkspaceFolder?.(state.activeWorkspaceId); }}
+					onClick={() => { if (state.activeWorkspaceId) void getDesktopBridge()?.openWorkspaceFolder?.(state.activeWorkspaceId); }}
 				>
 					<FolderOpen size={14} />
 				</IconButton>

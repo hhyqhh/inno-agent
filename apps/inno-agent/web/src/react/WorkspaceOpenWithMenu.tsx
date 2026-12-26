@@ -3,6 +3,7 @@ import { AppWindow, ChevronDown, Download, ExternalLink, FolderOpen, MoreHorizon
 import { useTranslation } from "react-i18next";
 import type { FileApplication, FileApplications } from "../../../src/shared/desktop-files.js";
 import { triggerDownload, workspaceFileUrl } from "../api/workspace.js";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { readFileOpenPreference, rememberFileOpenPreference } from "../utils/file-open-preference.js";
 import { Button, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Spinner } from "./ui/index.js";
 
@@ -52,7 +53,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 	const [listing, setListing] = useState<{ key: string; value: FileApplications } | null>(null);
 	const cacheKey = JSON.stringify([workspaceId, path]);
 	const result = listing?.key === cacheKey ? listing.value : null;
-	const desktop = window.innoDesktop;
+	const desktop = getDesktopBridge();
 	const canOpenNative = !!desktop?.openWorkspaceFile;
 	useEffect(() => {
 		if (!open || !desktop?.openWorkspaceFile) return;

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { darkThemeVariables, init as initWorkbookWasm, IronCalc } from "@ironcalc/workbook";
 import "@ironcalc/workbook/style.css";
 import initXlsxWasm, { Model as XlsxModel } from "@ironcalc/wasm-xlsx";
+import { apiRawFetch } from "../../api/client.js";
 import { themeStore } from "../../stores/theme-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
@@ -47,7 +48,7 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 			try {
 				if (!file.url) throw new Error(tRef.current("officeEditor.workbookUrlMissing", "表格地址缺失"));
 				const [res] = await Promise.all([
-					fetch(file.url, { signal: abort.signal }),
+					apiRawFetch(file.url, { signal: abort.signal }),
 					ensureIronCalcReady(),
 				]);
 				if (!res.ok) throw new Error(`${tRef.current("officeEditor.workbookLoadFailed", "表格加载失败")} (${res.status})`);

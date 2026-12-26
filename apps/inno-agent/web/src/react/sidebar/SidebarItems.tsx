@@ -1,4 +1,5 @@
 import { PanelDragHandle } from "../ui/PanelDrag.js";
+import { getDesktopBridge, isDesktopApp } from "../../platform/desktop-bridge.js";
 import { memo, useEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -181,10 +182,10 @@ export function GroupHeader({
 		...(isPinned && canMoveDown
 			? [{ label: menuLabel(<ChevronDown size={14} aria-hidden="true" />, t("sidebar.movePinnedWorkspaceDown")), onSelect: onMoveDown }]
 			: []),
-		...(group.manageable && window.innoDesktop?.openWorkspaceFolder
+		...(group.manageable && getDesktopBridge()?.openWorkspaceFolder
 			? [{
 				label: menuLabel(<FolderOpen size={14} aria-hidden="true" />, t("workspace.openFolder")),
-				onSelect: () => { void window.innoDesktop?.openWorkspaceFolder?.(group.id); },
+				onSelect: () => { void getDesktopBridge()?.openWorkspaceFolder?.(group.id); },
 			}]
 			: []),
 		...(group.manageable
@@ -402,7 +403,7 @@ function SessionPreview({ session, workspace, channel, status, waitingRestored, 
 				) : null}
 				<div>
 					<dt><SidebarIcon name="device" />{t("sidebar.previewClient")}</dt>
-					<dd>{t(window.innoDesktop ? "sidebar.desktopClient" : "sidebar.browserClient")}</dd>
+					<dd>{t(isDesktopApp() ? "sidebar.desktopClient" : "sidebar.browserClient")}</dd>
 				</div>
 				<div>
 					<dt><SidebarIcon name="closed" />{t("sidebar.projects")}</dt>

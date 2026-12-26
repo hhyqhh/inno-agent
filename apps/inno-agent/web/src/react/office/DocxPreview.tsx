@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, FileText, Maximize, Minus, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { DocxScrollViewer } from "@silurus/ooxml/docx";
 import { math } from "@silurus/ooxml/math";
+import { apiRawFetch } from "../../api/client.js";
 import { appStore } from "../../stores/app-store.js";
 import { pluginsStore } from "../../stores/plugins-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
@@ -263,7 +264,7 @@ function OoxmlDocxPreview({
 		});
 		viewerRef.current = viewer;
 
-		void fetch(sourceUrl, { signal: controller.signal })
+		void apiRawFetch(sourceUrl, { signal: controller.signal })
 			.then(async (res) => {
 				if (!res.ok) throw new Error(res.statusText || "DOCX_FAILED");
 				const raw = await res.arrayBuffer();
@@ -475,7 +476,7 @@ function WordPdfPreview({
 		(async () => {
 			try {
 				if (!file.previewUrl) throw new Error("WORD_PREVIEW_FAILED");
-				const response = await fetch(`${file.previewUrl}&metadata=1`, { signal: controller.signal, cache: "no-store" });
+				const response = await apiRawFetch(`${file.previewUrl}&metadata=1`, { signal: controller.signal, cache: "no-store" });
 				if (!response.ok) {
 					const body = await response.json().catch(() => ({})) as { code?: string };
 					throw new Error(body.code ?? "WORD_PREVIEW_FAILED");

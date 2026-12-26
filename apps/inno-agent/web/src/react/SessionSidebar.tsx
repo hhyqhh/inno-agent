@@ -1,3 +1,4 @@
+import { isDesktopApp } from "../platform/desktop-bridge.js";
 import {
 	Spinner,
 	IconButton,
@@ -76,7 +77,7 @@ export function startNewChat(): void {
 		appStore.setPage("chat");
 		appStore.setRightPanelTab("preview");
 		appStore.setWorkspaceMode("collapsed");
-		if (typeof window !== "undefined" && !window.innoDesktop && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
+		if (typeof window !== "undefined" && !isDesktopApp() && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
 			appStore.setSidebarCollapsed(true);
 		}
 	})();

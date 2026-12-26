@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import {
 	ArrowUpCircle,
 	Globe,
@@ -230,7 +231,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 			duration: 0,
 		});
 		try {
-			const desktop = typeof window !== "undefined" ? window.innoDesktop : undefined;
+			const desktop = getDesktopBridge();
 			const next = desktop?.checkForUpdates
 				? await desktop.checkForUpdates({ skipUpdateCheck: false })
 				: { ...(await checkAppVersion()), canAutoInstall: false };

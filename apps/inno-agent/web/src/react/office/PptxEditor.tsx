@@ -1,6 +1,7 @@
 /** PPTist bridge with correlated exports and deterministic teardown. */
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { apiRawFetch } from "../../api/client.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 interface PendingExport {
@@ -38,7 +39,7 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
             if (data.type === "pptist:ready" && !importStarted) {
                 importStarted = true;
                 try {
-                    const response = await fetch(file.url ?? "", { signal: abort.signal });
+                    const response = await apiRawFetch(file.url ?? "", { signal: abort.signal });
                     if (!response.ok) throw new Error(`${tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败")} (${response.status})`);
                     const buffer = await response.arrayBuffer();
                     if (!cancelled) source.current = new Uint8Array(buffer.slice(0));

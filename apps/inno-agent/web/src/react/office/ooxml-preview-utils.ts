@@ -1,5 +1,6 @@
 import { unzipSync, zipSync, type Zippable } from "fflate";
 import { fontResolver, officeFontSubstitutions, type FontSource } from "@silurus/ooxml/docx";
+import { apiRawFetch } from "../../api/client.js";
 import type { LocalFontFace } from "./word-editor-fonts.js";
 
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -11,7 +12,7 @@ let cachedCatalog: Promise<readonly LocalFontFace[]> | null = null;
 
 function getLocalFontCatalog(): Promise<readonly LocalFontFace[]> {
 	if (!cachedCatalog) {
-		cachedCatalog = fetch("/api/settings/fonts")
+		cachedCatalog = apiRawFetch("/api/settings/fonts")
 			.then(async (res) => {
 				if (!res.ok) return [] as LocalFontFace[];
 				const data = await res.json() as { faces?: LocalFontFace[] };

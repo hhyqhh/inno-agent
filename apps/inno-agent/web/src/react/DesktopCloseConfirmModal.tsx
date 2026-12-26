@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { settingsStore } from "../stores/settings-store.js";
 import { Checkbox, ConfirmCard, Dialog, PromptButton } from "./ui/index.js";
 
@@ -16,7 +17,7 @@ export function DesktopCloseConfirmModal() {
 	const [remember, setRemember] = useState(false);
 
 	useEffect(() => {
-		return window.innoDesktop?.onCloseRequest?.(() => {
+		return getDesktopBridge()?.onCloseRequest?.(() => {
 			setRemember(false);
 			setOpen(true);
 		});
@@ -24,7 +25,7 @@ export function DesktopCloseConfirmModal() {
 
 	const respond = useCallback((action: CloseAction) => {
 		setOpen(false);
-		const pending = window.innoDesktop?.respondCloseRequest?.(action, remember);
+		const pending = getDesktopBridge()?.respondCloseRequest?.(action, remember);
 		if (remember && action === "hide") {
 			// Wait for the main process to finish persisting closeBehavior before reloading settings.
 			if (pending && typeof (pending as PromiseLike<unknown>).then === "function") {

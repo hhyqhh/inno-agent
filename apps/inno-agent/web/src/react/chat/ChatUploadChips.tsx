@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import type { PendingUpload } from "./composer-utils.js";
 import type { SmartInputRule } from "../../types/settings.js";
 import { anyActiveRuleMatches, kindFromName } from "./smart-input/kinds.js";
@@ -107,8 +108,9 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 			onOpenWorkspaceFile?.(item.path);
 			return;
 		}
-		if (item.file && window.innoDesktop?.openLocalFile) {
-			void window.innoDesktop.openLocalFile(item.file);
+		const desktop = getDesktopBridge();
+		if (item.file && desktop?.openLocalFile) {
+			void desktop.openLocalFile(item.file);
 			return;
 		}
 		// Browser fallback: preview the picked file in a new tab.

@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Sparkles, X } from "lucide-react";
+import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
@@ -144,7 +145,7 @@ export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 		setLoading(true);
 		setError("");
 		setData(null);
-		fetch(file.previewUrl)
+		apiRawFetch(file.previewUrl)
 			.then(async (res) => {
 				if (!res.ok) {
 					const body = await res.json().catch(() => ({}));

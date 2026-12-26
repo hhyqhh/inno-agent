@@ -1,3 +1,4 @@
+import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import {
 	Check,
 	Copy,
@@ -239,7 +240,7 @@ export function MarkdownFullscreenDialog({
 	const backdropPointerDownRef = useRef(false);
 	if (!open || typeof document === "undefined") return null;
 	const hasMacWindowControls = Boolean(
-		window.innoDesktop && /Mac/i.test(window.navigator.platform),
+		isMacDesktop(),
 	);
 	return createPortal(
 		<div

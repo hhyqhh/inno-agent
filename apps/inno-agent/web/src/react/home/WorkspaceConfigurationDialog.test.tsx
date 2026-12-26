@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	clearNotices();
 	cleanup();
 });
@@ -51,7 +52,7 @@ async function generate(theme: "light" | "dark") {
 	fireEvent.change(screen.getByRole("textbox", { name: "home.description" }), { target: { value: "Math lesson planning" } });
 	fireEvent.click(screen.getByRole("button", { name: "home.generate" }));
 	await screen.findByText("home.reviewBannerTitle");
-	fireEvent.click(screen.getByRole("button", { name: /workspace\.navSkills/ }));
+	fireEvent.click(screen.getByRole("tab", { name: /workspace\.navSkills/ }));
 	return screen.findByRole("button", { name: `home.importSkill ${librarySkill.name}` });
 }
 
@@ -80,6 +81,42 @@ describe("workspace skill recommendations", () => {
 		})));
 	});
 
+	it("shows the enabled catalog in all mode even with recommendations, then restores the selection", async () => {
+		await generate("light");
+		const changeScope = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+		fireEvent.click(screen.getByRole("checkbox", { name: "class-exam-review home.alternativeSkill" }));
+		changeScope("home.skillScopeAll");
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.queryByRole("button", { name: /home.importSkill/ })).toBeNull();
+		expect(screen.queryByRole("tab", { name: "home.skillFilterRecommended" })).toBeNull();
+		expect(screen.getByRole("button", { name: "workspace.skillDetail local-lesson" })).toBeTruthy();
+		changeScope("home.skillScopeSelected");
+		expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "class-exam-review home.alternativeSkill" }).checked).toBe(true);
+		expect(screen.getByRole("button", { name: "home.importSkill Exam2Knowledge" })).toBeTruthy();
+		changeScope("home.skillScopeAll");
+		fireEvent.click(screen.getByRole("button", { name: "workspace.createDirectly" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ skillScope: "all" })));
+	});
+
+	it("searches linked workspaces by purpose and preserves links across filters", async () => {
+		const existing = { id: "science", name: "Lab", relPath: "science", isTemp: false, purpose: "Physics", createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><WorkspaceConfigurationDialog
+			workspaces={[existing, { ...existing, id: "math", name: "Math", purpose: "Geometry" }]}
+			onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+		fireEvent.change(screen.getByRole("textbox", { name: /home.name/ }), { target: { value: "Notes" } });
+		fireEvent.click(screen.getByRole("tab", { name: "workspace.navLinks" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "workspace.searchPlaceholder" }), { target: { value: "physics" } });
+		expect(screen.queryByRole("checkbox", { name: "Math" })).toBeNull();
+		fireEvent.click(screen.getByText("Lab"));
+		fireEvent.click(screen.getByRole("button", { name: "home.clearSearch" }));
+		fireEvent.click(screen.getByRole("radio", { name: "home.linkedCount 1" }));
+		expect(screen.queryByRole("checkbox", { name: "Math" })).toBeNull();
+		expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Lab" }).checked).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.newWorkspace" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ linkedWorkspaceIds: ["science"] })));
+	});
+
 	it("saves the local recommendation without importing an unselected library skill", async () => {
 		await generate("light");
 		fireEvent.click(screen.getByRole("button", { name: "workspace.nextStep" }));
@@ -91,10 +128,10 @@ describe("workspace skill recommendations", () => {
 	it("defaults pin-to-home to checked and fills description from starter prompts", async () => {
 		const onSaved = vi.fn();
 		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
-		fireEvent.click(screen.getByRole("button", { name: "home.starterLesson" }));
+		fireEvent.click(screen.getByRole("button", { name: /home.starterLessonTitle/ }));
 		expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "home.description" }).value).toBe("home.starterLesson");
 
-		fireEvent.click(screen.getByRole("button", { name: "workspace.navGeneral" }));
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
 		const pinCheckbox = screen.getByRole<HTMLInputElement>("checkbox", { name: "home.pin" });
 		expect(pinCheckbox.checked).toBe(true);
 
@@ -110,7 +147,7 @@ describe("workspace skill recommendations", () => {
 		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
 
 		expect(screen.queryByRole("button", { name: "workspace.navAiDescribe" })).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: /workspace\.navSkills/ }));
+		fireEvent.click(screen.getByRole("tab", { name: /workspace\.navSkills/ }));
 		expect(screen.getByText("lean-setup")).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "home.aiRecommendSkills" }));
@@ -128,12 +165,72 @@ describe("workspace skill recommendations", () => {
 		expect(screen.queryByText(/workspace\.createdNotice/)).toBeNull();
 	});
 
-	it("renders sidebar navigation with Describe selected by default in create mode", () => {
+	it("opens manual setup without AI, supports jumping, going back and undoing a reset", async () => {
 		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
-		const header = screen.getByRole("banner");
-		const closeButton = screen.getByRole("button", { name: "common.close" });
-		expect(closeButton.parentElement).toBe(header);
-		const describeNav = screen.getByRole("button", { name: "workspace.navAiDescribe" });
-		expect(describeNav.getAttribute("aria-current")).toBe("page");
+		const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+		expect(screen.queryByRole("tablist")).toBeNull();
+		click(/workspace.customize/);
+		expect(within(screen.getByRole("banner")).getAllByRole("tab")).toHaveLength(3);
+		fireEvent.change(screen.getByRole("textbox", { name: /home.name/ }), { target: { value: "Manual" } });
+		fireEvent.click(screen.getByRole("tab", { name: "workspace.navLinks" }));
+		click("workspace.prevStep");
+		expect(screen.getByRole("tab", { name: "workspace.navSkills", selected: true })).toBeTruthy();
+		click("workspace.prevStep");
+		click("workspace.backToStart");
+		click(/workspace.customize/);
+		click("workspace.resetDraft");
+		click("workspace.undoReset");
+		expect(screen.getByRole<HTMLInputElement>("textbox", { name: /home.name/ }).value).toBe("Manual");
+		expect(mocks.generateWorkspaceDraft).not.toHaveBeenCalled();
+		click("workspace.createDirectly");
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ name: "Manual" })));
+	});
+
+	it("keeps manual and generated drafts independent and resumes without a second request", async () => {
+		await generate("light");
+		fireEvent.click(screen.getByRole("button", { name: "home.reviseDescription" }));
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+		expect(screen.getByRole<HTMLInputElement>("textbox", { name: /home.name/ }).value).toBe("");
+		fireEvent.click(screen.getByRole("button", { name: "workspace.backToStart" }));
+		fireEvent.click(screen.getByRole("button", { name: "workspace.resume" }));
+		expect(screen.getByRole<HTMLInputElement>("textbox", { name: /home.name/ }).value).toBe("Math");
+		expect(mocks.generateWorkspaceDraft).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a native folder selection across mode changes and sends its grant only in local mode", async () => {
+		const pickWorkspaceDirectory = vi.fn().mockResolvedValue({ canceled: false, path: "/example/Notes", grantToken: "grant" });
+		vi.stubGlobal("innoDesktop", { pickWorkspaceDirectory });
+		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+		const mode = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+		mode("workspace.locationModeExternal");
+		fireEvent.click(screen.getByRole("button", { name: "workspace.chooseFolder" }));
+		await screen.findByText("/example/Notes");
+		mode("workspace.locationModeManaged");
+		expect(screen.queryByText("/example/Notes")).toBeNull();
+		mode("workspace.locationModeExternal");
+		expect(screen.getByText("/example/Notes")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "workspace.createDirectly" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+			name: "Notes", externalPath: "/example/Notes", grantToken: "grant",
+		})));
+	});
+
+	it("renders the intro CTA and dialog actions as pill buttons with the accent CTA class", () => {
+		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		const cta = screen.getByRole("button", { name: "home.generate" });
+		expect(cta.className).toContain("inno-ui-button--pill");
+		expect(cta.className).toContain("inno-ws-generate-btn");
+
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+		expect(screen.getByRole("button", { name: "workspace.createDirectly" }).className).toContain("inno-ui-button--pill");
+		expect(screen.getByRole("button", { name: "workspace.nextStep" }).className).toContain("inno-ui-button--pill");
+
+		const highlight = document.querySelector<HTMLElement>(".inno-ws-highlight");
+		expect(highlight).toBeTruthy();
+		expect(highlight?.closest('[role="tab"]')).toBeNull();
+		expect(highlight?.style.transform).toBe("translateX(0%)");
+		fireEvent.click(screen.getByRole("tab", { name: "workspace.navLinks" }));
+		expect(highlight?.style.transform).toBe("translateX(200%)");
 	});
 });

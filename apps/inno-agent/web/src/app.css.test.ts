@@ -218,14 +218,15 @@ describe("fullscreen preview toolbar layout", () => {
 });
 
 describe("workspace configuration dialog narrow layout", () => {
-	it("collapses the two-pane navigation to a scrollable top strip on narrow screens", async () => {
+	it("keeps three equal steps visible and stacks prompts and the folder action on narrow screens", async () => {
 		const css = await readAppCss();
 		const narrowBlock = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n\n\/\* Add Card Picker Dialog \*\//)?.[1] ?? "";
-		expect(narrowBlock).toMatch(/\.inno-ws-shell\s*\{[^}]*flex-direction:\s*column/);
-		expect(narrowBlock).toMatch(/\.inno-ws-nav\s*\{[^}]*flex-direction:\s*row[^}]*overflow-x:\s*auto/);
-		expect(narrowBlock).toMatch(/\.inno-ws-choice-grid,\s*\.inno-ws-skill-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+		expect(css).toMatch(/\.inno-ui-tabs--steps\s*\{[^}]*grid-auto-columns:\s*minmax\(0, 1fr\)/);
+		expect(narrowBlock).toMatch(/\.inno-ws-starter-list\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+		expect(narrowBlock).toMatch(/\.inno-ws-location > \.inno-ui-button\s*\{[^}]*grid-column:\s*1\/-1/);
 		expect(css).toMatch(/\.inno-ws-describe-meta\s*\{[^}]*flex-wrap:\s*wrap/);
 		expect(css).toMatch(/\.inno-ws-ai-inline-row > \.inno-ui-button\s*\{[^}]*flex:\s*none/);
+		expect(css).toMatch(/\.inno-ui-tabs--steps \.inno-ui-tabs__trigger:hover:not\(\[aria-selected="true"\]\):not\(:disabled\) \.inno-ws-step-art/);
 	});
 });
 

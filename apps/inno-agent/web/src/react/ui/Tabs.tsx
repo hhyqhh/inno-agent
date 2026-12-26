@@ -37,7 +37,7 @@ export interface TabsProps<Value extends string> extends SelectableControlProps<
 	id: string;
 	size?: "compact" | "sm";
 	spacing?: "compact" | "comfortable";
-	variant?: "underline" | "pill" | "browser";
+	variant?: "underline" | "pill" | "browser" | "steps";
 }
 
 export function getTabTriggerId(id: string, value: string): string {

@@ -60,6 +60,8 @@
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #6b93ff;
+	--inno-art-gold: var(--color-amber-500);
+	--inno-art-mint: var(--color-teal-600);
 	--inno-brand-2: #584cff;
 	--inno-user-bubble-bg: #e9eef6;
 	--inno-card-bg: #ffffff;
@@ -131,6 +133,8 @@
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #8ab4f8;
+	--inno-art-gold: var(--color-amber-400);
+	--inno-art-mint: var(--color-teal-400);
 	--inno-brand-2: #c58af9;
 	--inno-user-bubble-bg: #303030;
 	--inno-card-bg: #2a2a2a;

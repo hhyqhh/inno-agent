@@ -627,111 +627,91 @@
 .inno-home-loading { flex: 1; min-height: 224px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--inno-text-muted); }
 .inno-ws-loading-logo { width: 56px; height: 42px; color: var(--inno-text); }
 
-/* WorkspaceConfigurationDialog — spacious two-pane settings layout */
+/* Workspace creation and settings share a single full-width panel. */
 .inno-ws-dialog {
 	width: min(760px, calc(100vw - 32px));
-	height: min(584px, calc(100dvh - 48px));
-	border-radius: 16px;
-	background: var(--inno-background);
+	height: min(584px, calc(100dvh - 32px));
+	max-height: calc(100dvh - 32px);
 	box-shadow: var(--inno-shadow-panel);
-	overflow: hidden;
 }
 
-.inno-ws-dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 14px 20px;
-	gap: 12px;
-	border-bottom: 1px solid var(--inno-border);
-	flex-wrap: nowrap;
+.inno-ws-dialog.is-intro {
+	background: radial-gradient(ellipse 68% 40% at 84% 0%, var(--inno-accent-soft), transparent), var(--inno-background);
 }
+.inno-ws-dialog-header { padding: 12px 16px; flex-wrap: nowrap; }
+.is-intro .inno-ws-dialog-header { border-bottom: 0; padding: 16px 20px; }
+.inno-ws-dialog-close { flex: none; }
 
-.inno-ws-dialog-close {
-	flex: none;
-}
-
-.inno-ws-shell {
-	display: flex;
+.inno-ws-steps-wrap {
+	position: relative;
+	isolation: isolate;
 	flex: 1;
 	min-width: 0;
-	min-height: 0;
-	overflow: hidden;
 }
-
-.inno-ws-nav {
-	display: flex;
-	flex-direction: column;
+.inno-ws-steps-wrap > .inno-ui-tabs--steps {
+	position: relative;
+	z-index: 1;
+}
+.inno-ws-highlight {
+	position: absolute;
+	inset-block: 0;
+	left: 0;
+	z-index: 0;
+	border-radius: 12px;
+	background: var(--inno-accent-soft);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--inno-accent) 16%, transparent);
+	pointer-events: none;
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+.inno-ws-number {
+	display: grid;
+	place-items: center;
 	flex: none;
-	width: 184px;
-	padding: 12px 10px;
-	gap: 2px;
-	background: var(--inno-settings-bg, var(--inno-surface-muted));
-	border-right: 1px solid var(--inno-border);
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	background: var(--inno-surface-muted);
+	font-size: var(--inno-font-size-caption);
+	font-weight: 600;
+	transition: background var(--inno-dur-ui) var(--inno-ease-out);
 }
-
-.inno-ws-nav-item {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	height: 34px;
-	padding: 0 10px;
-	border: 0;
-	border-radius: 8px;
-	background: transparent;
-	color: var(--inno-text-muted);
-	font-weight: 500;
+[aria-selected="true"] .inno-ws-number {
+	background: var(--inno-accent);
+	color: var(--inno-background);
+}
+.inno-ws-caption {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 4px;
 	text-align: start;
-	cursor: pointer;
-	transition:
-		background-color var(--inno-dur-fast) var(--inno-ease-out),
-		color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-nav-item:hover:not(:disabled) {
-	background: var(--inno-settings-nav-hover, var(--inno-surface-raised));
-	color: var(--inno-text);
-}
-.inno-ws-nav-item.is-active {
-	background: var(--inno-settings-nav-active, var(--inno-surface));
-	color: var(--inno-text);
-}
-.inno-ws-nav-item:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
-}
-.inno-ws-nav-item:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.inno-ws-nav-icon {
-	flex: none;
-	opacity: 0.78;
-}
-.inno-ws-nav-item.is-active .inno-ws-nav-icon {
-	opacity: 1;
-}
-
-.inno-ws-nav-label {
+	font-weight: 600;
 	min-width: 0;
-	flex: 1;
+	overflow-wrap: anywhere;
+}
+.inno-ws-hint {
+	max-width: 96px;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 400;
 }
-
-.inno-ws-nav-meta {
+/* Drive icon tilt from the full tab trigger so icon-edge hovers never jitter. */
+.inno-ws-step-art {
 	flex: none;
-	color: var(--inno-text-subtle);
-	font-variant-numeric: tabular-nums;
+	transition: transform var(--inno-dur-ui) var(--inno-ease-out);
 }
-
-.inno-ws-nav-divider {
-	height: 1px;
-	margin: 6px 8px;
-	background: var(--inno-border);
+.inno-ui-tabs--steps .inno-ui-tabs__trigger[aria-selected="true"] .inno-ws-step-art {
+	transform: translateY(-2px) rotate(5deg);
 }
+@media (prefers-reduced-motion: no-preference) {
+	.inno-ui-tabs--steps .inno-ui-tabs__trigger:hover:not([aria-selected="true"]):not(:disabled) .inno-ws-step-art {
+		transform: translateY(-2px) rotate(-6deg);
+	}
+}
+.inno-ws-art { width: 56px; flex: none; color: var(--inno-brand-1); overflow: visible; }
+.inno-ws-art.is-mini { width: 38px; }
+.inno-ws-art.is-external { color: var(--inno-art-gold); }
 
 .inno-ws-main {
 	display: flex;
@@ -739,10 +719,10 @@
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
-	padding: 20px 24px;
+	padding: 20px 32px;
+	overflow-x: hidden;
 	overflow-y: auto;
 	scrollbar-gutter: stable;
-	background: var(--inno-background);
 }
 
 .inno-ws-stage {
@@ -767,90 +747,19 @@
 	flex-wrap: wrap;
 }
 
-.inno-ws-choice-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+.inno-ws-location {
+	--folder-color: var(--inno-brand-1);
+	display: flex;
+	align-items: center;
 	gap: 12px;
-}
-
-.inno-ws-choice-card {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	padding: 12px 14px;
+	min-height: 84px;
 	border: 1px solid var(--inno-border);
-	border-radius: 10px;
-	background: var(--inno-surface);
-	text-align: start;
-	cursor: pointer;
-	transition:
-		border-color var(--inno-dur-fast) var(--inno-ease-out),
-		box-shadow var(--inno-dur-fast) var(--inno-ease-out),
-		opacity var(--inno-dur-fast) var(--inno-ease-out);
+	border-radius: 12px;
+	padding: 12px 16px;
+	background: linear-gradient(108deg, color-mix(in srgb, var(--folder-color) 10%, var(--inno-background)), var(--inno-surface-raised) 75%);
 }
-.inno-ws-choice-card:not(.is-selected) {
-	opacity: 0.72;
-}
-.inno-ws-choice-card:hover {
-	opacity: 1;
-	border-color: var(--inno-border-strong);
-}
-.inno-ws-choice-card.is-selected {
-	opacity: 1;
-	border-color: var(--inno-border-strong);
-	background: var(--inno-surface);
-	box-shadow: 0 1px 3px color-mix(in srgb, var(--inno-text) 7%, transparent);
-}
-.inno-ws-choice-card:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
-}
-
-.inno-ws-choice-head {
-	display: flex;
-	align-items: center;
-	gap: 7px;
-}
-
-.inno-ws-choice-badge {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	color: var(--inno-text-muted);
-	transition: color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-choice-card.is-selected .inno-ws-choice-badge,
-.inno-ws-choice-badge.is-active {
-	color: var(--inno-text);
-}
-
-.inno-ws-choice-check {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 16px;
-	height: 16px;
-	margin-inline-start: auto;
-	border-radius: 999px;
-	border: 1.5px solid var(--inno-border-strong);
-	color: var(--inno-primary-fg);
-	transition:
-		background-color var(--inno-dur-fast) var(--inno-ease-out),
-		border-color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-choice-card.is-selected .inno-ws-choice-check {
-	border-color: var(--inno-text);
-	background: var(--inno-text);
-}
-
-.inno-ws-location-inline {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 8px 2px 2px;
-}
+.inno-ws-location[data-mode="external"] { --folder-color: var(--inno-art-gold); }
+.inno-ws-location > .inno-ui-button { flex: none; }
 
 .inno-ws-location-summary {
 	display: flex;
@@ -861,135 +770,122 @@
 	background: var(--inno-surface-muted);
 }
 
-.inno-ws-ai-strip {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	width: 100%;
+/* Keep scope, counts and search visible as a long catalog scrolls. */
+.inno-ws-main:has(.inno-ws-catalog) {
+	padding-top: 0;
+	--inno-scroll-fade-top: 0px;
 }
-.inno-ws-ai-strip > .inno-ws-ai-inline {
-	width: 100%;
+.inno-ws-catalog { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.inno-ws-catalog-top {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	padding: 20px 0 16px;
+	background: var(--inno-background);
 }
-
 .inno-ws-skill-controls {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 	flex-wrap: wrap;
 }
-
-/* High-density unified skill list (stable order, zero layout jump) */
-.inno-ws-skill-rows {
+.inno-ws-skill-controls .inno-ws-search-wrap { flex: 1 1 200px; min-width: 0; }
+.inno-ws-card-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-content: start;
+	gap: 10px;
+}
+.inno-ws-skill-summary, .inno-ws-skill-choice {
+	display: flex;
+	min-width: 0;
+	width: 100%;
+	gap: 12px;
+	align-items: center;
+	text-align: start;
+	white-space: normal;
+	line-height: 1.4;
+	padding-block: 12px;
+}
+.inno-ws-skill-summary { min-height: 80px; }
+.inno-ws-choice-copy {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
 	min-width: 0;
+	flex: 1;
+	gap: 3px;
+	color: var(--inno-text);
 }
-
+.inno-ws-choice-desc, .inno-ws-link-purpose {
+	color: var(--inno-text-subtle);
+	font-weight: 400;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	line-height: 1.5;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+.inno-ws-selection-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 6px;
+}
+.inno-ws-skill-item, .inno-ws-link-card {
+	min-width: 0;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface);
+	border-radius: 12px;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out);
+}
 .inno-ws-skill-item {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	min-width: 0;
-	padding: 9px 10px;
-	border-radius: 8px;
-	transition: background-color var(--inno-dur-fast) var(--inno-ease-out);
+	gap: 8px;
+	padding: 0 12px;
 }
-.inno-ws-skill-item:hover {
-	background: var(--inno-surface-muted);
+.inno-ws-skill-item .inno-ws-skill-choice { flex: 1; min-height: 64px; padding-block: 10px; }
+.inno-ws-skill-item .inno-ws-choice-desc { -webkit-line-clamp: 1; }
+.inno-ws-skill-item label { cursor: pointer; }
+.inno-ws-skill-choice:has(input:disabled) { cursor: default; }
+.inno-ws-skill-item:hover, .inno-ws-link-card:hover {
+	background: var(--inno-surface-raised);
+	border-color: var(--inno-border-strong);
 }
-.inno-ws-skill-item.is-selected {
-	background: transparent;
+.inno-ws-skill-item[data-checked="true"], .inno-ws-link-card:has(input:checked) {
+	background: color-mix(in srgb, var(--inno-accent) 6%, var(--inno-background));
+	border-color: color-mix(in srgb, var(--inno-accent) 35%, var(--inno-border));
 }
-.inno-ws-skill-item.is-selected:hover {
-	background: var(--inno-surface-muted);
-}
-.inno-ws-skill-item.is-disabled {
-	opacity: 0.55;
-}
-
-.inno-ws-private-icon {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	border-radius: 8px;
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
-}
-
-.inno-ws-skill-item-body {
+.inno-ws-selection-list > .inno-ui-button .inno-ws-skill-summary { min-height: 56px; }
+.inno-ws-link-card {
 	display: flex;
 	flex-direction: column;
-	flex: 1;
-	min-width: 0;
-	gap: 2px;
-}
-
-.inno-ws-skill-item-top {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-}
-
-.inno-ws-skill-item-name {
-	font-weight: 500;
-	color: var(--inno-text);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.inno-ws-skill-item-desc {
-	color: var(--inno-text-subtle);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.inno-ws-skill-item-trailing {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex: none;
-}
-
-.inno-ws-skill-item-status {
-	color: var(--inno-text-subtle);
-	white-space: nowrap;
-}
-
-.inno-ws-detail-trigger {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	height: 26px;
-	padding: 0 6px;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--inno-text-subtle);
 	cursor: pointer;
-	opacity: 0.72;
-	transition:
-		opacity var(--inno-dur-fast) var(--inno-ease-out),
-		background-color var(--inno-dur-fast) var(--inno-ease-out),
-		color var(--inno-dur-fast) var(--inno-ease-out);
+	gap: 8px;
+	padding: 14px 16px;
+	min-height: 100px;
 }
-.inno-ws-skill-item:hover .inno-ws-detail-trigger,
-.inno-ws-detail-trigger:focus-visible {
-	opacity: 1;
-	color: var(--inno-text);
+.inno-ws-link-card:has(input:checked) .inno-home-folder-svg {
+	--inno-home-folder-back: var(--inno-accent);
+	--inno-home-folder-top: color-mix(in srgb, var(--inno-accent) 50%, var(--inno-surface));
+	--inno-home-folder-bot: var(--inno-accent);
 }
-.inno-ws-detail-trigger:hover {
-	background: var(--inno-surface);
+.inno-ws-empty {
+	display: flex;
+	flex-direction: column;
+	grid-column: 1/-1;
+	gap: 12px;
+	align-items: center;
+	justify-content: center;
+	padding: 32px 12px;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-caption);
 }
-.inno-ws-detail-trigger:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
+@media (max-height: 580px) {
+	.inno-ws-catalog-top { position: static; }
 }
 
 /* Inline skill detail view */
@@ -1035,147 +931,99 @@
 	flex-wrap: wrap;
 }
 
-.inno-ws-filter-tab {
-	display: inline-flex;
-	align-items: center;
-	height: 26px;
-	padding: 0 10px;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	font-weight: 500;
-	cursor: pointer;
-	transition:
-		background-color var(--inno-dur-fast) var(--inno-ease-out),
-		color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-filter-tab:hover {
-	color: var(--inno-text);
-	background: var(--inno-surface-muted);
-}
-.inno-ws-filter-tab.is-active {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-.inno-ws-filter-tab:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
-}
-
-.inno-ws-dialog-footer {
-	padding: 12px 20px;
-	justify-content: space-between;
-	border-top: 1px solid var(--inno-border);
-	background: transparent;
-}
-
-.inno-ws-dialog-footer-left,
+.inno-ws-dialog-footer { padding: 14px 24px; justify-content: space-between; }
 .inno-ws-dialog-footer-right {
 	display: flex;
 	align-items: center;
+	justify-content: flex-end;
 	flex-wrap: wrap;
 	gap: 8px;
-}
-
-.inno-ws-dialog-footer-right {
 	margin-inline-start: auto;
 }
-
-.inno-ws-dialog-footer .inno-ui-button {
-	flex: none;
+.inno-ws-dialog-footer .inno-ui-button { flex: none; }
+.is-intro .inno-ws-dialog-footer { background: var(--inno-surface-raised); }
+/* Footer padding used to leave a dead strip around the manual action. */
+.inno-ws-dialog-footer:has(.inno-ws-manual-action) { padding: 0; }
+.inno-ws-dialog-footer .inno-ws-manual-action {
+	width: 100%;
+	padding: 20px 28px;
+	border-radius: 0;
 }
-.inno-ws-footer-secondary {
-	min-width: 84px;
-	justify-content: center;
-}
-.inno-ws-footer-primary {
-	min-width: 96px;
-	justify-content: center;
-}
-
-/* Describe step */
-.inno-ws-describe {
+.inno-ws-manual-action:focus-visible { outline: 2px solid var(--inno-accent); outline-offset: -3px; }
+.is-intro .inno-ws-main { padding-block: 0 12px; }
+.inno-ws-describe { display: flex; flex-direction: column; gap: 16px; }
+.inno-ws-hero { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.inno-ws-art.is-hero { width: min(31%, 184px); }
+.inno-ws-composer {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	padding: 16px;
+	gap: 12px;
+	border: 1px solid var(--inno-border);
+	border-radius: 16px;
+	background: var(--inno-surface);
+	box-shadow: var(--inno-shadow-composer);
 }
-
-.inno-ws-describe-intro {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-
+.inno-ws-composer:focus-within { border-color: var(--inno-border-strong); }
 .inno-ws-describe-meta {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin-top: 6px;
 	color: var(--inno-text-subtle);
 }
-.inno-ws-describe-meta > :last-child {
-	flex: none;
-	white-space: nowrap;
-	margin-inline-start: auto;
+/* Soften --inno-accent with --inno-surface to hit a balanced mid-saturation blue
+   in both light (#3775d8, hsl 217 68% 53%) and dark (#97afd6) themes. */
+.inno-ws-dialog .inno-ws-generate-btn {
+	padding-inline: 18px;
+	background: color-mix(in srgb, var(--inno-accent) 82%, var(--inno-surface));
+	color: var(--inno-primary-fg);
+	box-shadow: 0 2px 8px color-mix(in srgb, var(--inno-accent) 16%, transparent);
 }
-
-.inno-ws-starters {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
+.inno-ws-dialog .inno-ws-generate-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--inno-accent) 92%, var(--inno-surface));
+	color: var(--inno-primary-fg);
+	box-shadow: 0 3px 10px color-mix(in srgb, var(--inno-accent) 22%, transparent);
 }
-
+.inno-ws-starters { display: grid; gap: 10px; }
 .inno-ws-starter-list {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
 }
-
-.inno-ws-starter-chip {
-	display: inline-flex;
+.inno-ws-example {
+	display: grid;
+	grid-template-columns: auto minmax(0,1fr) auto;
+	width: 100%;
+	gap: 8px;
 	align-items: center;
-	max-width: 100%;
-	padding: 6px 10px;
-	border: 1px solid var(--inno-border);
-	border-radius: 8px;
-	background: var(--inno-surface-raised);
-	color: var(--inno-text-muted);
+	padding-block: 12px;
 	text-align: start;
+	white-space: normal;
 	line-height: 1.4;
-	cursor: pointer;
-	transition:
-		border-color var(--inno-dur-ui) var(--inno-ease-out),
-		background-color var(--inno-dur-ui) var(--inno-ease-out),
-		color var(--inno-dur-ui) var(--inno-ease-out);
 }
-.inno-ws-starter-chip:hover {
-	border-color: var(--inno-border-strong);
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-.inno-ws-starter-chip:focus-visible {
-	outline: none;
-	border-color: var(--inno-accent);
-	box-shadow: var(--inno-ring);
-}
-
-/* Review banner & form sections */
-.inno-ws-review-banner {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 8px 12px;
+.inno-ws-glyph {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
 	border-radius: 8px;
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-	line-height: 1.4;
+	background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.inno-ws-review-banner-icon {
-	flex: none;
-	color: var(--inno-text-muted);
+.inno-ws-example-hint { grid-column: 1/-1; }
+.inno-ws-manual {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 12px;
+	white-space: normal;
+	text-align: start;
+}
+@media (prefers-reduced-motion: no-preference) {
+	:is(.inno-ws-example, .inno-ws-manual) > svg { transition: transform var(--inno-dur-ui) var(--inno-ease-out); }
+	.inno-ws-example:hover > svg:last-of-type { transform: translate(2px, -2px); }
+	.inno-ws-manual-action:hover .inno-ws-manual > svg { transform: translateX(4px); }
 }
 
 .inno-ws-field {
@@ -1255,57 +1103,6 @@
 	color: var(--inno-text-subtle);
 }
 
-/* Linked workspaces compact single-column list */
-.inno-ws-link-list {
-	display: flex;
-	flex-direction: column;
-	border: 1px solid var(--inno-border);
-	border-radius: 8px;
-	background: var(--inno-surface);
-	overflow: hidden;
-}
-
-.inno-ws-link-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	min-height: 38px;
-	padding: 6px 12px;
-	border-bottom: 1px solid var(--inno-border);
-	cursor: pointer;
-	transition: background-color var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-ws-link-row:last-child {
-	border-bottom: 0;
-}
-.inno-ws-link-row:hover {
-	background: var(--inno-surface-muted);
-}
-.inno-ws-link-row:has(input:checked) {
-	background: var(--inno-accent-soft);
-}
-
-.inno-ws-link-name {
-	font-weight: 500;
-	color: var(--inno-text);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.inno-ws-link-trailing {
-	display: inline-flex;
-	align-items: center;
-	flex: none;
-	gap: 10px;
-}
-
-.inno-ws-link-meta {
-	color: var(--inno-text-subtle);
-	white-space: nowrap;
-}
-
 .inno-ws-pin-label {
 	display: inline-flex;
 	align-items: center;
@@ -1316,37 +1113,29 @@
 }
 
 @media (max-width: 640px) {
-	.inno-ws-shell {
-		flex-direction: column;
-	}
-	.inno-ws-nav {
-		flex-direction: row;
-		width: auto;
-		padding: 8px 12px;
-		gap: 4px;
-		border-right: 0;
-		border-bottom: 1px solid var(--inno-border);
-		overflow-x: auto;
-	}
-	.inno-ws-nav-item {
-		width: auto;
-		flex: none;
-	}
-	.inno-ws-nav-divider {
-		width: 1px;
-		height: 20px;
-		margin: auto 4px;
-	}
-	.inno-ws-main {
-		padding: 16px;
-	}
-	.inno-ws-choice-grid,
-	.inno-ws-skill-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.inno-ws-dialog-footer {
-		padding: 12px 16px;
-	}
+	.inno-ws-dialog-header { gap: 4px; padding-inline: 8px; }
+	.inno-ws-step-art, .inno-ws-hint { display: none; }
+	.inno-ws-dialog .inno-ui-tabs--steps .inno-ui-tabs__label { flex-direction: column; gap: 4px; }
+	.inno-ws-caption { text-align: center; font-size: var(--inno-font-size-body-xs); }
+	.inno-ws-main { padding: 16px; }
+	.inno-ws-dialog-footer { padding: 12px; }
+	.inno-ws-starter-list { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+	.inno-ws-example { padding-block: 12px; }
+	.inno-ws-dialog-footer .inno-ws-manual-action { padding: 16px; }
+	.inno-ws-card-grid { grid-template-columns: minmax(0, 1fr); }
+	.inno-ws-link-card { min-height: 0; }
+	.inno-ws-skill-item, .inno-ws-skill-item .inno-ws-skill-choice { gap: 6px; }
+	.inno-ws-skill-item { padding-inline: 8px; }
+	.inno-ws-skill-item .inno-ws-choice-copy > :first-child { flex-wrap: wrap; gap: 4px; }
+	.inno-ws-skill-item .inno-ws-choice-desc { -webkit-line-clamp: 2; }
+	.inno-ws-catalog-top { padding-block: 12px; position: static; }
+	.inno-ws-example-hint { display: none; }
+	.inno-ws-hero { margin-top: 12px; }
+	.inno-ws-location { display: grid; grid-template-columns: auto minmax(0,1fr); padding: 12px; }
+	.inno-ws-location .inno-ws-art { width: 40px; }
+	.inno-ws-location > .inno-ui-button { grid-column: 1/-1; }
+	.inno-ws-location-summary { flex-wrap: wrap; }
+	.inno-ws-location-summary > :last-child { flex-wrap: wrap; max-width: 100%; }
 }
 
 /* Add Card Picker Dialog */
@@ -1638,6 +1427,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.inno-ws-highlight,
+	.inno-ws-step-art,
 	.inno-home-card-menu,
 	.inno-home-session-arrow { transition: none; }
 	.inno-home-card-session-btn:hover:not(:disabled) .inno-home-session-arrow,

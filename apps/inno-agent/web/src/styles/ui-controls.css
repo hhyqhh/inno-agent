@@ -425,6 +425,29 @@
 	color: var(--inno-accent);
 }
 
+.inno-ui-tabs--steps {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
+}
+.inno-ui-tabs--steps .inno-ui-tabs__trigger {
+	position: relative;
+	border: 0;
+	border-radius: 12px;
+	min-height: 60px;
+	padding: 6px;
+	white-space: normal;
+}
+.inno-ui-tabs--steps .inno-ui-tabs__trigger:hover:not([aria-selected="true"]):not(:disabled) {
+	background: color-mix(in srgb, var(--inno-surface-muted) 65%, transparent);
+}
+.inno-ui-tabs--steps .inno-ui-tabs__label {
+	overflow: visible;
+	white-space: normal;
+	line-height: 1.25;
+	gap: 10px;
+}
+
 .inno-ui-tabs--pill .inno-ui-tabs__trigger {
 	max-width: 100%;
 	justify-content: flex-start;

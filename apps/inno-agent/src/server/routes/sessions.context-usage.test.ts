@@ -80,7 +80,7 @@ describe("GET session context usage", () => {
 
 		// 1. Persisted snapshot hits after restart (memory empty): seeds memory and skips worker inspection.
 		const fromDisk = await request("s1.jsonl");
-		expect(fromDisk.data).toEqual(sample);
+		expect(fromDisk.body).toEqual(sample);
 		expect(readPersisted).toHaveBeenCalledWith("s1.jsonl", "deepseek:v4");
 		expect(seedCached).toHaveBeenCalledWith("s1.jsonl", sample, "deepseek:v4");
 		expect(inspect).not.toHaveBeenCalled();
@@ -90,12 +90,12 @@ describe("GET session context usage", () => {
 		const inspectedPayload = { ...sample, tokens: 3072, percent: 4.8 };
 		inspect.mockResolvedValueOnce(inspectedPayload);
 		const fromWorker = await request("s1.jsonl");
-		expect(fromWorker.data).toEqual(inspectedPayload);
+		expect(fromWorker.body).toEqual(inspectedPayload);
 		expect(inspect).toHaveBeenCalledWith("s1.jsonl", join(dir, "sessions", "s1.jsonl"), expect.any(Object));
 
 		// 3. When all three miss (e.g. worker pool busy), falls back to inactive.
 		inspect.mockResolvedValueOnce(null);
 		const fallback = await request("s1.jsonl");
-		expect(fallback.data.status).toBe("inactive");
+		expect(fallback.body.status).toBe("inactive");
 	});
 });

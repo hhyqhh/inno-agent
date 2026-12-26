@@ -461,6 +461,41 @@
 	display: none;
 }
 
+/* Single-row inline lists (temporary chats and flat sessions view): let active
+   or transient live statuses occupy the timestamp slot so titles gain width,
+   and hide them on hover/focus/menu-open only when actions are mounted. Keep
+   timestamps for non-Web channel badges, drafts, restored waiting_answer, and
+   workspace-grouped rows whose icons sit on the left guide line. */
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time {
+	width: 0;
+	min-width: 0;
+	margin-left: -0.375rem;
+}
+
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time > span {
+	display: none;
+}
+
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time {
+	width: auto;
+	min-width: 26px;
+	margin-left: 0;
+}
+
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time > span {
+	display: inline;
+}
+
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+	opacity: 1;
+	pointer-events: auto;
+}
+
 .inno-sidebar-activity,
 .inno-sidebar-channel-badge {
 	position: relative;
@@ -703,6 +738,12 @@
 	.inno-session-view .inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {
 		display: inline;
 		opacity: 1;
+	}
+	/* Touch keeps the 44px more button permanently visible in its own slot, so
+	   inline active statuses stay visible to its left while time stays hidden. */
+	.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.inno-sidebar-session-actions .inno-ui-icon-button,
 	.inno-sidebar-session-card[data-row-mode="double"] .inno-sidebar-session-actions .inno-ui-icon-button,

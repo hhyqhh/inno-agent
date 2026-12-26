@@ -216,17 +216,20 @@
 
 /* Stagger opacity relative to grid-template-rows so the collapsing edge never
    visibly slices text mid-line: fade out quickly (120ms) before the track
-   closes, and fade in after a 60ms head start as the track opens. */
+   closes, and fade in after a 60ms head start as the track opens. Use standard
+   cubic-bezier(0.42, 0, 0.58, 1) (1.72x peak slope / ~13% max 60Hz frame jump)
+   instead of --inno-ease-in-out (0.77,0,0.175,1: 4.95x / ~33% spike right at
+   t=97-117ms while visible) or --inno-ease-out (~81% blank lead on 1-row). */
 .inno-trace-collapsible {
 	min-width: 0;
 	transition:
-		grid-template-rows var(--inno-dur-modal) var(--inno-ease-out),
+		grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1),
 		opacity var(--inno-dur-fast) var(--inno-ease-out);
 }
 
 .inno-trace-collapsible[data-state="open"] {
 	transition:
-		grid-template-rows var(--inno-dur-modal) var(--inno-ease-out),
+		grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1),
 		opacity var(--inno-dur-ui) var(--inno-ease-out) 60ms;
 }
 
@@ -302,10 +305,15 @@
 	max-width: 100%;
 	margin: 4px 0 12px;
 	color: var(--inno-text);
-	/* Match plain assistant prose (body-sm / 1.75) so trace-backed replies and
-	   direct Markdown replies share identical typography. */
+	/* Match .inno-markdown's integer px line-height (23px comfortable ~= 14*1.64,
+	   21px compact ~= 13*1.62) so wrapped lines share one subpixel phase during
+	   TraceCollapsible height transitions instead of wobbling by 1 device px. */
 	font-size: var(--inno-font-size-body-sm);
-	line-height: 1.75;
+	line-height: 23px;
+}
+
+:root[data-ui-scale="compact"] .inno-trace-body {
+	line-height: 21px;
 }
 
 /* Flex .inno-trace-flow disables margin collapsing; zero out the final body's
@@ -761,7 +769,7 @@
 	border-left: 1px solid var(--inno-border);
 	color: var(--inno-text-muted);
 	font-size: var(--text-xs);
-	/* Keep detail line-heights on integer CSS pixels (20px comfortable / 19px compact)
+	/* Keep detail line-heights on integer CSS pixels (16px comfortable/compact)
 	   so wrapped lines inside a Collapsible share the same subpixel phase and never
 	   cross Chromium's .5 rounding boundary independently on the final animation frame. */
 	line-height: var(--inno-line-height-body-xs);

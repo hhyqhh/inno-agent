@@ -932,6 +932,99 @@ describe("SmartInputEngine token editing", () => {
 		}
 	});
 
+	it("omits plain-filename tooltips on filled file bubbles and suppresses tooltips while a panel is open or context menu opens", () => {
+		vi.useFakeTimers();
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		let panelOpen = false;
+		const filledSlot: Slot = {
+			id: 1,
+			word: "pdf",
+			rule: makeRule("pdf"),
+			files: [{ uid: 1, name: "report.pdf", path: "/ws/report.pdf", source: "workspace", state: "workspace", pct: 100 }],
+		};
+		const emptySlot: Slot = { id: 2, word: "pdf", rule: makeRule("pdf"), files: [] };
+		const filledToken = `{${slotChar(filledSlot.id)}}\u00A0\u00A0`;
+		const emptyToken = `{${slotChar(emptySlot.id)}}\u00A0\u00A0`;
+		textarea.value = `查看 ${filledToken} 和 ${emptyToken} 以及 pdf`;
+		document.body.append(textarea, mirror, hitLayer);
+		try {
+			const engine = new SmartInputEngine({
+				textarea,
+				mirror,
+				hitLayer,
+				labels: () => ({
+					kwHitTitle: "点击转为气泡",
+					emptyBubbleTitle: "拖入文件，或点击选择",
+					removeBubble: "删除气泡",
+				}),
+				data: {
+					getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: false }),
+					getRules: () => [makeRule("pdf")],
+					takeAttachment: () => undefined,
+					returnAttachment: () => undefined,
+				},
+				callbacks: {
+					onChange: () => undefined,
+					onSlotsSnapshot: () => undefined,
+					onOpenStatusPanel: () => undefined,
+					onOpenFillMenu: () => undefined,
+					onBubbleContextMenu: () => undefined,
+					isPanelOpen: () => panelOpen,
+					onWorkspaceHighlight: () => undefined,
+				},
+			});
+			engine.adoptSlots([filledSlot, emptySlot]);
+			engine.attach();
+
+			const filledChip = hitLayer.querySelector<HTMLElement>(`.inno-smart-chip[data-slot-id="${filledSlot.id}"]`);
+			const emptyChip = hitLayer.querySelector<HTMLElement>(`.inno-smart-chip[data-slot-id="${emptySlot.id}"]`);
+			const kwHit = hitLayer.querySelector<HTMLElement>(".inno-smart-kw-hit");
+			expect(filledChip?.getAttribute("aria-label")).toBe("pdf: report.pdf");
+
+			// Filled file bubbles rely on the status panel; neither hover nor focus opens a plain-filename tooltip.
+			filledChip!.dispatchEvent(new Event("mouseenter"));
+			filledChip!.dispatchEvent(new Event("focus"));
+			vi.advanceTimersByTime(400);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			// Empty bubble tooltips dismiss immediately on contextmenu.
+			emptyChip!.dispatchEvent(new Event("mouseenter"));
+			vi.advanceTimersByTime(400);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")?.textContent).toBe("拖入文件，或点击选择");
+			emptyChip!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			// hideTooltip() dismisses an active tooltip, and isPanelOpen suppresses subsequent hover/focus hints.
+			kwHit!.dispatchEvent(new Event("mouseenter"));
+			vi.advanceTimersByTime(400);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")?.textContent).toBe("点击转为气泡");
+			panelOpen = true;
+			engine.hideTooltip();
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			kwHit!.dispatchEvent(new Event("mouseenter"));
+			emptyChip!.dispatchEvent(new Event("focus"));
+			vi.advanceTimersByTime(400);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			// Pending tooltip timer is also aborted if a panel opens before the delay expires.
+			panelOpen = false;
+			kwHit!.dispatchEvent(new Event("mouseenter"));
+			panelOpen = true;
+			vi.advanceTimersByTime(400);
+			expect(document.body.querySelector(".inno-tooltip-content.inno-smart-tooltip")).toBeNull();
+
+			engine.detach();
+		} finally {
+			vi.useRealTimers();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
 	it("reuses a single text node on plain-text typing and skips mirror rebuild on collapsed caret moves", () => {
 		const { engine, textarea, mirror, hitLayer } = makeEngine("hello world");
 		try {

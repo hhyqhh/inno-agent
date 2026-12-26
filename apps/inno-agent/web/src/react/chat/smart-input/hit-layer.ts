@@ -267,7 +267,8 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 	if (count > 0) {
 		const fileNames = slot.files.map((file) => file.name).filter(Boolean);
 		if (fileNames.length > 0) {
-			host.tooltip.bind(chip, fileNames.join("\n"));
+			// Filled file bubbles open `.inno-smart-panel--status` on hover; binding a
+			// separate plain-filename tooltip causes duplicate overlapping popovers.
 			chip.setAttribute("aria-label", `${slot.word}: ${fileNames.join(", ")}`);
 		}
 	}

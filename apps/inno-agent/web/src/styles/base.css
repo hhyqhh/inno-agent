@@ -82,6 +82,14 @@
 	mask-image: none;
 }
 
+/* Suspend the 2-layer corner mask while trace disclosures animate height so
+   Chromium does not recomposite/re-rasterize a full-viewport masked RenderSurface
+   every frame (Chrome 160 A/B cut RasterTask.maxMs from 1.15ms to 0.11ms). */
+.inno-scroll-corner-fade[data-disclosure-animating="true"] {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+
 :root {
 	/* UI typography scale — single source of truth following ZCode's --ui-font-size
 	   pattern. Never mutate html { font-size }; scale interface text strictly via
@@ -378,12 +386,15 @@ select:focus-visible {
 	/* Restore proportional figures for flowing Markdown prose; tables opt back
 	   into tabular-nums in markdown.css. */
 	font-variant-numeric: normal;
-	line-height: 1.64;
+	/* Use integer CSS px matching ~1.64 comfortable (14*1.64=22.96) and ~1.62
+	   compact (13*1.62=21.06): fractional unitless line-heights oscillate line
+	   gaps by 1 device px (e.g. [46,45] at DPR=2) during TraceCollapsible sweeps. */
+	line-height: 23px;
 	overflow-wrap: anywhere;
 }
 
 :root[data-ui-scale="compact"] .inno-markdown {
-	line-height: 1.62;
+	line-height: 21px;
 }
 
 

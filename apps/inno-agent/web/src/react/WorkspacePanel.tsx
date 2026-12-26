@@ -176,13 +176,23 @@ class WorkspaceContentErrorBoundary extends Component<
 	}
 }
 
+type PanelSurface = "preview" | "btw" | "terminal";
+
+// Keep the default lazy wrapper at module scope so remounting after switching
+// away from btw/terminal never resets React.lazy state and flashes the skeleton.
+const DefaultWorkspaceBrowser = lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser })));
+
 // Drag tooltip updates must not reconcile the file tree and office editor.
 // Their own store subscriptions still deliver content/selection changes.
-const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, showFileTree }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; showFileTree: boolean }) {
-	const Browser = useMemo(
-		() => lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser }))),
-		[retryKey],
-	);
+const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({
+	Browser,
+	onPreviewFile,
+	showFileTree,
+}: {
+	Browser: typeof DefaultWorkspaceBrowser;
+	onPreviewFile: WorkspacePanelProps["onPreviewFile"];
+	showFileTree: boolean;
+}) {
 	return (
 		<Suspense fallback={<WorkspaceContentFallback />}>
 			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} />
@@ -320,6 +330,24 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	);
 	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
 	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
+	// While activeSurface === "conversation" hides the fullscreen panel, keep rendering
+	// the surface the user just left instead of falling through to WorkspaceBrowser and
+	// cross-fading WorkspacePanelSkeleton over the main chat during the opacity exit.
+	const [lastPanelSurface, setLastPanelSurface] = useState<PanelSurface>(
+		activeSurface === "conversation" ? "preview" : activeSurface,
+	);
+	if (activeSurface !== "conversation" && activeSurface !== lastPanelSurface) {
+		setLastPanelSurface(activeSurface);
+	}
+	const renderedSurface = activeSurface === "conversation" ? lastPanelSurface : activeSurface;
+	// Scope manual-retry lazy wrappers to WorkspacePanelContent so toggling btw/terminal
+	// while contentRetryKey > 0 also avoids creating a fresh uninitialized lazy wrapper.
+	const browserComponent = useMemo(
+		() => (contentRetryKey === 0
+			? DefaultWorkspaceBrowser
+			: lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser })))),
+		[contentRetryKey],
+	);
 	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
 	const hasOpenConversation = useStoreSnapshot(
 		sessionsStore,
@@ -805,14 +833,12 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			>
 				{shouldMountContent ? (
 					<WorkspaceContentErrorBoundary resetKey={errorBoundaryResetKey} onRetry={retryContent} t={t}>
-						{activeSurface === "btw" ? (
+						{renderedSurface === "btw" ? (
 							<BtwDockedPanel />
-						) : activeSurface === "terminal" ? (
+						) : renderedSurface === "terminal" ? (
 							<TerminalDockedPanel />
 						) : (
-							<Suspense fallback={<WorkspaceContentFallback />}>
-								<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} showFileTree={showFileTree} />
-							</Suspense>
+							<WorkspaceBrowserContent Browser={browserComponent} onPreviewFile={onPreviewFile} showFileTree={showFileTree} />
 						)}
 					</WorkspaceContentErrorBoundary>
 				) : null}

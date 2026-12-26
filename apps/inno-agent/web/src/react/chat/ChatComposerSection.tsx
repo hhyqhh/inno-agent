@@ -571,9 +571,14 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 				if (smartPanelRef.current?.slotId === slot.id) updateSmartPanel(null);
 			},
 			onChipHover: handleChipHover,
+			isPanelOpen: () => smartPanelRef.current !== null,
 			onUploadLimitExceeded: notifyUploadLimitExceeded,
 			onWorkspaceHighlight: highlightWorkspace,
 		});
+
+		useEffect(() => {
+			if (smartPanel) engineRef.current?.hideTooltip(true);
+		}, [smartPanel, engineRef]);
 
 		useEffect(() => {
 			const syncFromRuntime = () => {

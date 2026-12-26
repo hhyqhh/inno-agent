@@ -7,6 +7,7 @@ import {
 	clampPinToDisclosureAnchor,
 	distanceFromScrollBottom,
 	findConversationDisclosureAnchorTarget,
+	isUserScrollGestureActive,
 	resolveChatScrollUpdate,
 } from "./chat-scroll.js";
 import { observeConversationLayout } from "./conversation-layout.js";
@@ -38,13 +39,22 @@ export function useChatScroll({
 	const [showLatestButton, setShowLatestButton] = useState(false);
 
 	const stickToBottomFrameRef = useRef<number | null>(null);
-	const disclosureAnchorRef = useRef<{ element: Element; minTopOffset: number } | null>(null);
+	const disclosureAnchorRef = useRef<{
+		element: Element;
+		minTopOffset: number;
+		initialTopOffset: number;
+		initialScrollHeight: number;
+		lastScrollHeight: number;
+	} | null>(null);
 	const disclosureAnchorTimerRef = useRef<number | null>(null);
+	const activeDisclosureTransitionsRef = useRef<Set<Element>>(new Set());
+	const disclosureAnimatingTimerRef = useRef<number | null>(null);
 	const pendingQuestionIdRef = useRef<string | null>(null);
 	pendingQuestionIdRef.current = pendingQuestion?.questionId ?? null;
 	const prevPendingQuestionIdRef = useRef<string | null>(null);
 	const pendingQuestionAnchorRef = useRef<{ questionId: string; cardIndex: number; topOffset: number } | null>(null);
 	const lastUserScrollGestureRef = useRef(0);
+	const disclosureGestureCutoffRef = useRef(0);
 	const scrollbarDragRef = useRef(false);
 
 	const capturePendingQuestionAnchor = useCallback(() => {
@@ -74,15 +84,33 @@ export function useChatScroll({
 		}
 	}, []);
 
+	const clearDisclosureAnimating = useCallback((scroll = scrollRef.current) => {
+		activeDisclosureTransitionsRef.current.clear();
+		if (disclosureAnimatingTimerRef.current !== null) {
+			window.clearTimeout(disclosureAnimatingTimerRef.current);
+			disclosureAnimatingTimerRef.current = null;
+		}
+		scroll?.removeAttribute("data-disclosure-animating");
+	}, []);
+
 	const pinBottomWithinDisclosureCeiling = useCallback((scroll: HTMLElement) => {
+		const scrollHeight = scroll.scrollHeight;
 		// Pin on any positive bottom gap (> 0) so small per-frame increments
-		// (<= 1px during Collapsible ease-in-out transitions) don't let prose
-		// drop 1px and snap back on the next frame.
-		if (distanceFromScrollBottom(scroll) > 0) {
-			scroll.scrollTop = scroll.scrollHeight;
+		// (<= 1px during Collapsible transitions) don't let prose drop 1px and
+		// snap back on the next frame.
+		if (scrollHeight - scroll.scrollTop - scroll.clientHeight > 0) {
+			scroll.scrollTop = scrollHeight;
 		}
 		const anchor = disclosureAnchorRef.current;
 		if (!anchor || !anchor.element.isConnected) return;
+		// Skip the two synchronous getBoundingClientRect() reads right after
+		// writing scrollTop while scrollHeight grows monotonically and the
+		// lower-bound header offset stays safely below the top gutter.
+		const grown = scrollHeight - anchor.initialScrollHeight;
+		const canSkipMeasure = scrollHeight >= anchor.lastScrollHeight
+			&& anchor.initialTopOffset - grown > anchor.minTopOffset + 1;
+		anchor.lastScrollHeight = scrollHeight;
+		if (canSkipMeasure) return;
 		const anchorTopOffset = anchor.element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
 		const clamped = clampPinToDisclosureAnchor({
 			scrollTop: scroll.scrollTop,
@@ -142,16 +170,50 @@ export function useChatScroll({
 		shouldStickToBottomRef.current = true;
 		setShowLatestButton(false);
 		clearDisclosureAnchor();
+		clearDisclosureAnimating();
+		disclosureGestureCutoffRef.current = 0;
 		pendingQuestionAnchorRef.current = null;
 		prevPendingQuestionIdRef.current = null;
 		onSessionChange?.();
-	}, [currentSessionId, clearDisclosureAnchor, onSessionChange]);
+	}, [currentSessionId, clearDisclosureAnchor, clearDisclosureAnimating, onSessionChange]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		const armDisclosureAnimating = () => {
+			el.setAttribute("data-disclosure-animating", "true");
+			if (disclosureAnimatingTimerRef.current !== null) {
+				window.clearTimeout(disclosureAnimatingTimerRef.current);
+			}
+			// Safety timeout clears the flag even if transitionend never fires
+			// (e.g. unmounted element, WAAPI-only steer toggle, or interrupted click).
+			disclosureAnimatingTimerRef.current = window.setTimeout(() => {
+				clearDisclosureAnimating(el);
+			}, 400);
+		};
+		const syncDisclosureAnimating = () => {
+			for (const node of activeDisclosureTransitionsRef.current) {
+				if (!node.isConnected) activeDisclosureTransitionsRef.current.delete(node);
+			}
+			if (activeDisclosureTransitionsRef.current.size === 0) {
+				clearDisclosureAnimating(el);
+			}
+		};
+		const onTransitionRun = (event: TransitionEvent) => {
+			if (event.propertyName !== "grid-template-rows") return;
+			if (!(event.target instanceof Element) || !event.target.classList.contains("inno-trace-collapsible")) return;
+			activeDisclosureTransitionsRef.current.add(event.target);
+			armDisclosureAnimating();
+		};
+		const onTransitionFinish = (event: TransitionEvent) => {
+			if (event.propertyName !== "grid-template-rows") return;
+			if (!(event.target instanceof Element)) return;
+			if (!activeDisclosureTransitionsRef.current.delete(event.target)) return;
+			syncDisclosureAnimating();
+		};
 		const mark = () => {
 			lastUserScrollGestureRef.current = performance.now();
+			disclosureGestureCutoffRef.current = 0;
 			clearDisclosureAnchor();
 		};
 		const onPointerDown = (event: globalThis.PointerEvent) => {
@@ -168,6 +230,16 @@ export function useChatScroll({
 			if (["PageUp", "Home", "ArrowUp", "PageDown", "End", "ArrowDown", " "].includes(event.key)) mark();
 		};
 		const onClickCapture = (event: MouseEvent) => {
+			if (event.target instanceof Element) {
+				const traceToggle = event.target.closest(
+					".inno-trace-process-toggle[aria-expanded], .inno-trace-row-toggle[aria-expanded]",
+				);
+				const reducedMotion = typeof window.matchMedia === "function"
+					&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				if (traceToggle && !reducedMotion) {
+					armDisclosureAnimating();
+				}
+			}
 			if (!shouldStickToBottomRef.current) return;
 			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
 			if (!anchorEl) return;
@@ -180,10 +252,18 @@ export function useChatScroll({
 				return;
 			}
 			clearDisclosureAnchor();
+			// Invalidate any pre-click scroll gesture so async scroll events from a
+			// tall disclosure expanding or hitting the top gutter ceiling cannot
+			// reverse direction mid-animation (a new gesture in `mark` clears this).
+			disclosureGestureCutoffRef.current = Math.max(performance.now(), lastUserScrollGestureRef.current);
 			const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
+			const initialScrollHeight = el.scrollHeight;
 			disclosureAnchorRef.current = {
 				element: anchorEl,
 				minTopOffset: Math.min(currentTopOffset, DISCLOSURE_TOP_GUTTER_PX),
+				initialTopOffset: currentTopOffset,
+				initialScrollHeight,
+				lastScrollHeight: initialScrollHeight,
 			};
 			disclosureAnchorTimerRef.current = window.setTimeout(() => {
 				disclosureAnchorRef.current = null;
@@ -196,26 +276,37 @@ export function useChatScroll({
 		el.addEventListener("pointerdown", onPointerDown);
 		el.addEventListener("keydown", onKeyDown);
 		el.addEventListener("click", onClickCapture, true);
+		el.addEventListener("transitionrun", onTransitionRun);
+		el.addEventListener("transitionend", onTransitionFinish);
+		el.addEventListener("transitioncancel", onTransitionFinish);
 		window.addEventListener("pointerup", onPointerUp);
 		return () => {
 			clearDisclosureAnchor();
+			clearDisclosureAnimating(el);
 			el.removeEventListener("wheel", mark);
 			el.removeEventListener("touchstart", mark);
 			el.removeEventListener("touchmove", mark);
 			el.removeEventListener("pointerdown", onPointerDown);
 			el.removeEventListener("keydown", onKeyDown);
 			el.removeEventListener("click", onClickCapture, true);
+			el.removeEventListener("transitionrun", onTransitionRun);
+			el.removeEventListener("transitionend", onTransitionFinish);
+			el.removeEventListener("transitioncancel", onTransitionFinish);
 			window.removeEventListener("pointerup", onPointerUp);
 		};
-	}, [currentSessionId, isWelcome, clearDisclosureAnchor]);
+	}, [currentSessionId, isWelcome, clearDisclosureAnchor, clearDisclosureAnimating]);
 
 	const handleChatScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
 		capturePendingQuestionAnchor();
 		const distanceFromBottom = distanceFromScrollBottom(el);
-		const gestureActive =
-			scrollbarDragRef.current || performance.now() - lastUserScrollGestureRef.current < 1200;
+		const gestureActive = isUserScrollGestureActive({
+			now: performance.now(),
+			lastGestureAt: lastUserScrollGestureRef.current,
+			disclosureGestureCutoffAt: disclosureGestureCutoffRef.current,
+			scrollbarDragging: scrollbarDragRef.current,
+		});
 		const next = resolveChatScrollUpdate({
 			distanceFromBottom,
 			shouldStickToBottom: shouldStickToBottomRef.current,

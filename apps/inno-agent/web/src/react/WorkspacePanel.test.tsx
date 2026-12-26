@@ -20,6 +20,9 @@ import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const previewRenders = vi.hoisted(() => vi.fn());
 const throwInBrowser = vi.hoisted(() => ({ current: false }));
+vi.mock("./BtwPanel.js", () => ({
+	BtwDockedPanel: () => <div data-testid="btw-docked">btw</div>,
+}));
 vi.mock("./WorkspaceBrowser.js", () => ({
 	WorkspaceBrowser: ({ variant }: { variant: string }) => {
 		previewRenders();
@@ -966,5 +969,83 @@ describe("Workspace deferred resize handoff", () => {
 
 		expect(await screen.findByLabelText("File preview")).toBeTruthy();
 		consoleError.mockRestore();
+	});
+
+	it.each(["btw", "terminal"] as const)("keeps the outgoing %s surface when switching to conversation without flashing the skeleton", (surface) => {
+		const prevSessionId = sessionsStore.currentSessionId;
+		const prevSurface = workspaceStore.activeSurface;
+		try {
+			sessionsStore.currentSessionId = "session-1";
+			workspaceStore.setActiveSurface(surface);
+			previewRenders.mockClear();
+
+			const { container } = render(
+				<InnoDndProvider>
+					<WorkspacePanel
+						mode="full"
+						width={640}
+						merged
+						showFileTree={false}
+						onModeChange={vi.fn()}
+						onWidthChange={vi.fn()}
+						onPreviewFile={vi.fn()}
+					/>
+				</InnoDndProvider>,
+			);
+			if (surface === "btw") {
+				expect(screen.getByTestId("btw-docked")).toBeTruthy();
+			}
+
+			act(() => {
+				workspaceStore.setActiveSurface("conversation");
+			});
+
+			const aside = container.querySelector("#workspace-preview");
+			expect(aside?.hasAttribute("inert")).toBe(true);
+			expect(aside?.getAttribute("aria-hidden")).toBe("true");
+			expect(container.querySelector('[role="status"][aria-busy="true"]')).toBeNull();
+			expect(previewRenders).not.toHaveBeenCalled();
+			if (surface === "btw") {
+				expect(screen.getByTestId("btw-docked")).toBeTruthy();
+			}
+		} finally {
+			sessionsStore.currentSessionId = prevSessionId;
+			workspaceStore.setActiveSurface(prevSurface);
+		}
+	});
+
+	it("reuses the resolved WorkspaceBrowser lazy wrapper when returning from btw to preview", async () => {
+		const prevSurface = workspaceStore.activeSurface;
+		try {
+			workspaceStore.setActiveSurface("preview");
+			const { container } = render(
+				<InnoDndProvider>
+					<WorkspacePanel
+						mode="half"
+						width={520}
+						merged
+						showFileTree={false}
+						onModeChange={vi.fn()}
+						onWidthChange={vi.fn()}
+						onPreviewFile={vi.fn()}
+					/>
+				</InnoDndProvider>,
+			);
+			expect(await screen.findByLabelText("File preview")).toBeTruthy();
+
+			act(() => {
+				workspaceStore.setActiveSurface("btw");
+			});
+			expect(screen.getByTestId("btw-docked")).toBeTruthy();
+
+			act(() => {
+				workspaceStore.setActiveSurface("preview");
+			});
+			// Must render synchronously without suspending back to WorkspacePanelSkeleton.
+			expect(screen.getByLabelText("File preview")).toBeTruthy();
+			expect(container.querySelector('[role="status"][aria-busy="true"]')).toBeNull();
+		} finally {
+			workspaceStore.setActiveSurface(prevSurface);
+		}
 	});
 });

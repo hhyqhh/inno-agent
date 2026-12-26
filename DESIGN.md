@@ -36,7 +36,7 @@
 | 浮起表面 | `--inno-surface-raised` | 抬起卡片、标签、提示条 |
 | 结构区域 | `--inno-sidebar-bg` / `expanded-bg` / `preview-bg` / `rail-bg` / `active`、`--inno-window-chrome-bg`、`--inno-chat-bg`、`--inno-workspace-bg` / `chrome` | 对应布局区域与状态，禁止跨语义泛用 |
 | 边界与文本 | `--inno-border`、`--inno-border-strong`、`--inno-text`、`--inno-text-muted`、`--inno-text-subtle` | 细边界与三层文字对比 |
-| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色 |
+| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色（局部例外：新建工作区入口 CTA `.inno-ws-generate-btn` 以 `color-mix` 柔和蓝呼应插画） |
 | 滑杆与开关 | `--inno-slider-fill` / `fill-max` / `thumb`、`--inno-switch-on` / `off` | 离散滑杆与 `Switch` 轨道 |
 | 设置面板层级 | `--inno-settings-bg` / `card-bg` / `card-hover` / `control-bg` / `control-shadow` / `divider` / `nav-active` / `nav-hover` | 设置弹窗专用纯白/深灰画布与无边框卡片层级 |
 | 状态色 | `--inno-success`、`--inno-warning`、`--inno-danger`（及自动派生的 `*-bg`、`*-border`） | 仅用于真实状态，不作装饰色 |
@@ -65,7 +65,7 @@
   - 全站仅使用 `400` / `500` / `600` 标准整数字重（`--inno-font-weight-*` 已联动 Tailwind `--font-weight-*`），禁止 `550` / `620` / `650` 等非标字重、小字 `700`、中文斜体（`font-style: italic`）以及在 Tab / 筛选胶囊 / 分段控件选中态切换字重引起位移。
   - `styles/base.css` 覆写未分层 `--font-mono` / `--default-mono-font-family` 追加中文回退栈，确保代码与 `<pre>` 内中英文混排观感一致。
   - 深色 `--inno-text-subtle`（`#ababab`）、浅色 `--inno-warning`（`#9a5200`）与 `--inno-danger`（`#be1f1c`）满足 WCAG AA（≥4.5:1）；不得对已弱化的 `--inno-text-subtle` 再叠加低 `opacity` 或 `color-mix`。
-  - `.inno-markdown` 默认行高舒适 `1.64` / 高效 `1.62`，禁止在 `.inno-markdown--compact` 上叠乘 `0.96em` 缩字。
+  - `.inno-markdown` 与 `.inno-trace-body` 默认行高锁定整数像素（舒适 `23px` ≈ `1.64` / 高效 `21px` ≈ `1.62`，避免 `TraceCollapsible` 过渡期间子像素抖动），禁止在 `.inno-markdown--compact` 上叠乘 `0.96em` 缩字。
 - **数字等宽**：`styles/base.css` 在 `body` 默认启用 `font-variant-numeric: tabular-nums`，保证时间、计数、角标、文件大小、token 用量与状态数值纵列对齐不抖动；`.inno-markdown` 正文与 `.inno-trace-work-status` 回退 `font-variant-numeric: normal` 以保持阅读字距自然，`.inno-markdown :where(table)` 单独保持 `tabular-nums`。新写普通 UI 组件无需重复手写 `tabular-nums`（仅在 `.inno-markdown` 内部自定义数值控件时按需显式声明）。
 
 ### 间距、尺寸、圆角与阴影
@@ -87,9 +87,9 @@
 
 | 语义场景 | 强制复用组件 | 核心规则 |
 | --- | --- | --- |
-| 按钮 / 图标按钮 | `Button` / `IconButton` | 使用 `primary` / `secondary` / `ghost` / `danger` 与 `compact` / `xs` / `sm` / `md`；筛选项用 `primary` 表示已选 + `aria-pressed`；`IconButton` 必传 `aria-label`；按下仅变色不默认缩放；键盘保留焦点环、程序化恢复聚焦不显焦点环 |
-| 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(350ms) / `info`(550ms) / `passive`(700ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
-| 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
+| 按钮 / 图标按钮 | `Button` / `IconButton` | 使用 `primary` / `secondary` / `ghost` / `danger`、`compact` / `xs` / `sm` / `md` 与可选 `shape="pill"`；筛选项用 `primary` 表示已选 + `aria-pressed`；`IconButton` 必传 `aria-label`；按下仅变色不默认缩放；键盘保留焦点环、程序化恢复聚焦不显焦点环 |
+| 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(220ms) / `info`(380ms) / `passive`(520ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
+| 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser` / `steps`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
 | 输入、日期与开关 | `Input` / `Textarea` / `Switch` / `Checkbox` / `Radio` / `DatePicker` / `TimePicker` | 聚焦用中性加深边界（不用蓝框/外发光）；外层已有输入面时内层用 `variant="bare"`，禁用双层焦点环；带图标用 `hasLeadingAdornment` / `hasTrailingAdornment`；设置表单包裹 `react/settings/primitives.tsx` 的 `SettingsFieldTile`；操作区右对齐「左次右主」 |
 | 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；22px 内凹圆角方槽（7px 圆角）+ 每档 1 根垂直刻度柱 + 18×18px 方帽推块（28px 命中区）；`RollingLabel` 支持升/降双向滚动；最高档采用纯双色右向极光、中轴细弦、一箭穿星与推块竖线充能（全部仅动画 `transform`/`opacity`，按需挂载并在 `prefers-reduced-motion` 下关闭） |
 | 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；常规菜单当前选中保持正文色 + 右侧中性勾选标记（局部例外：`ModelPicker` 模型面板采用顶部标题+管理入口、`--inno-accent-soft` 轻强调选中行与独立思考强度胶囊）；含滑杆等复杂交互面板用 `Popover`；禁止业务代码自建 portal / outside-click / 原生 `<select>` |

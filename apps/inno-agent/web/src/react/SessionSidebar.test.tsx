@@ -1445,6 +1445,17 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		expect(sidebarCss).not.toContain("color-mix(in srgb, var(--inno-text-subtle) 80%, transparent)");
 		// Queued badge wrapper matches 18px SVG.
 		expect(sidebarCss).toMatch(/\.inno-sidebar-activity\[data-live="queued"\]\s*\{[^}]*width:\s*18px;\s*height:\s*18px;/);
+		// Single-row inline active statuses replace the timestamp slot while drafts,
+		// restored waiting_answer, channel badges, and guide-line rows keep timestamps.
+		const activeLiveSelector = String.raw`\.inno-sidebar-activity:is\(\[data-live="running"\],\s*\[data-live="waiting_answer"\]:not\(\[data-live-restored="true"\]\),\s*\[data-live="queued"\],\s*\[data-live="pending_takeover"\],\s*\[data-live="completed"\]\)`;
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time\s*\{\s*width:\s*0;\s*min-width:\s*0;\s*margin-left:\s*-0\.375rem;\s*\}`));
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time > span\s*\{\s*display:\s*none;\s*\}`));
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*0;\s*pointer-events:\s*none;\s*\}`));
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \[data-sidebar-list-view="workspaces"\] \.inno-sidebar-group-sessions \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time\s*\{\s*width:\s*auto;\s*min-width:\s*26px;\s*margin-left:\s*0;\s*\}`));
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \[data-sidebar-list-view="workspaces"\] \.inno-sidebar-group-sessions \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time > span\s*\{\s*display:\s*inline;\s*\}`));
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \[data-sidebar-list-view="workspaces"\] \.inno-sidebar-group-sessions \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;\s*\}`));
+		const touchBlock = sidebarCss.slice(sidebarCss.indexOf("@media (hover: none), (pointer: coarse)"));
+		expect(touchBlock).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;\s*\}`));
 		// Session opening no longer swaps actions/spinner in place via [aria-busy].
 		expect(sidebarCss).not.toContain("[aria-busy]");
 		// Preview card clamps long copy to 4 lines and wraps unbroken tokens.

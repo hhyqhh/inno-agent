@@ -24,6 +24,7 @@ export interface UseSmartInputOptions {
 	onBubbleContextMenu: EngineCallbacks["onBubbleContextMenu"];
 	onBubbleClose?: EngineCallbacks["onBubbleClose"];
 	onChipHover?: EngineCallbacks["onChipHover"];
+	isPanelOpen?: EngineCallbacks["isPanelOpen"];
 	onUploadLimitExceeded?: EngineCallbacks["onUploadLimitExceeded"];
 	onWorkspaceHighlight: EngineCallbacks["onWorkspaceHighlight"];
 }
@@ -109,6 +110,7 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				onBubbleContextMenu: (...args) => optionsRef.current.onBubbleContextMenu(...args),
 				onBubbleClose: (...args) => optionsRef.current.onBubbleClose?.(...args),
 				onChipHover: (...args) => optionsRef.current.onChipHover?.(...args),
+				isPanelOpen: () => optionsRef.current.isPanelOpen?.() === true,
 				onUploadLimitExceeded: (...args) => optionsRef.current.onUploadLimitExceeded?.(...args),
 				onWorkspaceHighlight: (paths) => optionsRef.current.onWorkspaceHighlight(paths),
 			},

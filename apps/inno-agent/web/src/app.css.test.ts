@@ -254,6 +254,7 @@ describe("scrollbar corner feathering", () => {
 		expect(cornerRule).toContain("var(--inno-scroll-corner-fade-width) 100%");
 		expect(cornerRule).toContain("mask-position: 0 0, 100% 0;");
 		expect(cornerRule).toContain("mask-repeat: no-repeat, no-repeat;");
+		expect(css).toMatch(/\.inno-scroll-corner-fade\[data-disclosure-animating="true"\]\s*\{[^}]*-webkit-mask-image:\s*none;[^}]*mask-image:\s*none;/);
 	});
 });
 
@@ -304,6 +305,21 @@ describe("agent trace timeline row alignment and height stability", () => {
 		const css = await readAppCss();
 		expect(css).toMatch(/\.inno-trace-flow > \.inno-trace-body:not\(:has\(~ :not\(\.inno-trace-collapsible\)\)\)[\s\S]*?margin-bottom:\s*0/);
 		expect(css).toMatch(/\.inno-trace-flow > \.inno-trace-body:not\(:has\(~ :not\(\.inno-trace-collapsible\)\)\) \+ \.inno-trace-collapsible > \.inno-trace-collapsible-inner::before\s*\{[^}]*height:\s*12px/);
+	});
+
+	it("eases trace collapsible tracks with gentle cubic-bezier(0.42, 0, 0.58, 1) and locks trace body line-height to integer px", async () => {
+		const css = await readAppCss();
+		const collapsedRule = css.match(/(?<![\w -])\.inno-trace-collapsible\s*\{([^}]*)\}/)?.[1] ?? "";
+		const openRule = css.match(/\.inno-trace-collapsible\[data-state="open"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+		const bodyRule = css.match(/(?<![\w -])\.inno-trace-body\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(collapsedRule).toContain("grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1)");
+		expect(collapsedRule).not.toContain("var(--inno-ease-in-out)");
+		expect(collapsedRule).not.toContain("grid-template-rows var(--inno-dur-modal) var(--inno-ease-out)");
+		expect(openRule).toContain("grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1)");
+		expect(openRule).not.toContain("var(--inno-ease-in-out)");
+		expect(openRule).not.toContain("grid-template-rows var(--inno-dur-modal) var(--inno-ease-out)");
+		expect(bodyRule).toContain("line-height: 23px;");
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-body\s*\{[^}]*line-height:\s*21px;/);
 	});
 });
 
@@ -408,10 +424,10 @@ describe("typography scale, weights, mono fallback, and contrast tokens", () => 
 		expect(rootScale).toContain("--default-mono-font-family: var(--font-mono);");
 	});
 
-	it("harmonizes markdown line-height across comfortable and compact scales", async () => {
+	it("harmonizes markdown line-height across comfortable and compact scales on integer pixels", async () => {
 		const css = await readAppCss();
-		expect(css).toMatch(/\.inno-markdown\s*\{[^}]*line-height:\s*1\.64;/);
-		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-markdown\s*\{[^}]*line-height:\s*1\.62;/);
+		expect(css).toMatch(/\.inno-markdown\s*\{[^}]*line-height:\s*23px;/);
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-markdown\s*\{[^}]*line-height:\s*21px;/);
 	});
 
 	it("keeps accessible contrast values for subtle dark text and light warning/danger tokens", async () => {
@@ -438,5 +454,14 @@ describe("typography scale, weights, mono fallback, and contrast tokens", () => 
 		const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 		expect(html).toContain('localStorage.getItem("inno-ui-scale")');
 		expect(html).toContain('document.documentElement.dataset.uiScale = uiScale === "compact" ? "compact" : "comfortable";');
+	});
+});
+
+describe("desktop sidebar divider", () => {
+	it("keeps the expanded chat sidebar right divider visible since the chat pane has no border-left", async () => {
+		const css = await readAppCss();
+		const pinnedSidebarRule = css.match(/\.app-layout--desktop\.app-layout--notebook\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned,\s*\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(pinnedSidebarRule).toContain("border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;");
+		expect(css).not.toMatch(/\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*border-right-color:\s*transparent/);
 	});
 });

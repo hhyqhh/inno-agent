@@ -3,7 +3,9 @@ import { useReducedMotion } from "motion/react";
 
 const COLLAPSE_FALLBACK_MS = {
 	ui: 180,
-	modal: 240,
+	// Leave 100ms headroom over the 220ms modal transition so 1-2 dropped frames
+	// never trigger setSettled(true) / unmount mid-animation before transitionend.
+	modal: 320,
 } as const;
 
 export interface CollapsibleProps {

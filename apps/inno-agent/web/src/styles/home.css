@@ -1003,14 +1003,6 @@
 	white-space: normal;
 	line-height: 1.4;
 }
-.inno-ws-glyph {
-	display: grid;
-	place-items: center;
-	width: 32px;
-	height: 32px;
-	border-radius: 8px;
-	background: color-mix(in srgb, currentColor 12%, transparent);
-}
 .inno-ws-example-hint { grid-column: 1/-1; }
 .inno-ws-manual {
 	display: flex;
@@ -1021,9 +1013,10 @@
 	text-align: start;
 }
 @media (prefers-reduced-motion: no-preference) {
-	:is(.inno-ws-example, .inno-ws-manual) > svg { transition: transform var(--inno-dur-ui) var(--inno-ease-out); }
+	:is(.inno-ws-example, .inno-ws-manual) > svg:last-of-type { transition: transform var(--inno-dur-ui) var(--inno-ease-out); }
 	.inno-ws-example:hover > svg:last-of-type { transform: translate(2px, -2px); }
-	.inno-ws-manual-action:hover .inno-ws-manual > svg { transform: translateX(4px); }
+	/* Only nudge the trailing arrow now that FolderCog is also a direct SVG child. */
+	.inno-ws-manual-action:hover .inno-ws-manual > svg:last-of-type { transform: translateX(4px); }
 }
 
 .inno-ws-field {

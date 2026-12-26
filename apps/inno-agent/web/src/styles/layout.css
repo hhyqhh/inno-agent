@@ -619,12 +619,6 @@ inno-app-shell {
 		visibility 0s linear var(--inno-dur-modal);
 }
 
-/* Avoid a double divider beside the chat panel's own border-left; notebook
-   content has no left border, so keep the sidebar's right divider there. */
-.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned {
-	border-right-color: transparent;
-}
-
 .app-layout--desktop.app-layout--notebook.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible,
 .app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned.is-visible {
 	transition-delay: 0s;

@@ -239,4 +239,56 @@ describe("ConversationMinimap", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("skips per-frame active-turn rAF reads while a disclosure animates and resyncs afterward", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame");
+			const scrollEl = document.createElement("div");
+			let scrollTop = 0;
+			Object.defineProperty(scrollEl, "scrollTop", {
+				configurable: true,
+				get: () => scrollTop,
+				set: (value: number) => { scrollTop = value; },
+			});
+			const scrollRef = { current: scrollEl };
+			render(
+				<ConversationMinimap
+					turns={makeTurns(4)}
+					firstVisibleTurn={0}
+					scrollContainerRef={scrollRef}
+				/>,
+			);
+			const buttons = screen.getAllByRole("button");
+			expect(buttons[0]?.getAttribute("aria-current")).toBe("location");
+			rafSpy.mockClear();
+
+			scrollEl.dataset.disclosureAnimating = "true";
+			scrollTop = 1990; // Near bottom -> active turn should jump to Turn 4 once synced.
+			act(() => {
+				fireEvent.scroll(scrollEl);
+			});
+			expect(rafSpy).not.toHaveBeenCalled();
+			expect(screen.getAllByRole("button")[0]?.getAttribute("aria-current")).toBe("location");
+
+			// Debounced fallback syncs activeIndex even if no ResizeObserver tick fires.
+			act(() => {
+				vi.advanceTimersByTime(120);
+			});
+			expect(rafSpy).toHaveBeenCalledTimes(1);
+			expect(screen.getAllByRole("button")[3]?.getAttribute("aria-current")).toBe("location");
+
+			// Normal scrolling resumes immediately once data-disclosure-animating is cleared.
+			rafSpy.mockClear();
+			delete scrollEl.dataset.disclosureAnimating;
+			scrollTop = 0;
+			act(() => {
+				fireEvent.scroll(scrollEl);
+			});
+			expect(rafSpy).toHaveBeenCalledTimes(1);
+			expect(screen.getAllByRole("button")[0]?.getAttribute("aria-current")).toBe("location");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

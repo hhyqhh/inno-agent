@@ -5,6 +5,7 @@ import { WorkspaceConfigurationDialog } from "./WorkspaceConfigurationDialog.js"
 
 const mocks = vi.hoisted(() => ({
 	listSkills: vi.fn(), listSkillLibrary: vi.fn(), generateWorkspaceDraft: vi.fn(),
+	getWorkspaceLocation: vi.fn(),
 	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(),
 }));
 
@@ -12,7 +13,10 @@ vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string, params?: { name?: string; count?: number }) => params?.name ? `${key} ${params.name}` : params?.count !== undefined ? `${key} ${params.count}` : key }),
 }));
 vi.mock("../../api/skills.js", () => ({ listSkills: mocks.listSkills, listSkillLibrary: mocks.listSkillLibrary }));
-vi.mock("../../api/workspaces.js", () => ({ generateWorkspaceDraft: mocks.generateWorkspaceDraft }));
+vi.mock("../../api/workspaces.js", () => ({
+	generateWorkspaceDraft: mocks.generateWorkspaceDraft,
+	getWorkspaceLocation: mocks.getWorkspaceLocation,
+}));
 vi.mock("../../stores/skills-store.js", () => ({ skillsStore: { importFromLibrary: mocks.importFromLibrary } }));
 vi.mock("../../stores/workspaces-store.js", () => ({ workspacesStore: { create: mocks.createWorkspace, update: mocks.updateWorkspace } }));
 
@@ -232,5 +236,18 @@ describe("workspace skill recommendations", () => {
 		expect(highlight?.style.transform).toBe("translateX(0%)");
 		fireEvent.click(screen.getByRole("tab", { name: "workspace.navLinks" }));
 		expect(highlight?.style.transform).toBe("translateX(200%)");
+	});
+
+	it("uses Tooltip instead of native title on the edit-mode location path and falls back to relPath", async () => {
+		vi.stubGlobal("innoDesktop", { openWorkspaceFolder: vi.fn() });
+		mocks.getWorkspaceLocation.mockResolvedValue({ id: "ws-edit", absolutePath: "", isExternal: false, hasFiles: false });
+		const existing = { id: "ws-edit", name: "Math Studio", relPath: "workspaces/math-studio", isTemp: false, purpose: "Study", skillNames: [], privateSkillNames: [], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
+		render(<TooltipProvider delayDuration={0}><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+
+		const pathEl = await screen.findByText("workspaces/math-studio");
+		await waitFor(() => expect(mocks.getWorkspaceLocation).toHaveBeenCalledWith("ws-edit"));
+		expect(pathEl.getAttribute("title")).toBeNull();
+		fireEvent.pointerMove(pathEl);
+		expect(await screen.findByRole("tooltip")).toHaveProperty("textContent", "workspaces/math-studio");
 	});
 });

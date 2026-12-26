@@ -21,7 +21,8 @@
 
 .inno-smart-tooltip {
 	position: fixed;
-	z-index: 260;
+	/* Inherit `.inno-tooltip-content` z-index (110) from ui-overlays.css so smart
+	   tooltips sit above `.inno-smart-panel` (60) without covering drag/search layers. */
 	pointer-events: none;
 	white-space: pre-line;
 	animation: inno-smart-fade-in var(--inno-dur-fast) var(--inno-ease-out);

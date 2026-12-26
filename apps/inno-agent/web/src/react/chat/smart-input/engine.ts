@@ -71,6 +71,8 @@ export interface EngineCallbacks {
 	onBubbleClose?: (slot: Slot, anchor: HTMLElement) => void;
 	/** Filled-chip hover — drives the 250ms hover-open of the status panel. */
 	onChipHover?: (slot: Slot, anchor: HTMLElement, entering: boolean) => void;
+	/** Suppress smart tooltips while a floating smart-input panel or menu is open. */
+	isPanelOpen?: () => boolean;
 	onUploadLimitExceeded?: (count: number) => void;
 	onWorkspaceHighlight: (paths: string[] | null) => void;
 }
@@ -125,7 +127,7 @@ export class SmartInputEngine {
 	private resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
 	private composing = false;
 	private detached = false;
-	private readonly tooltip = new SmartTooltipController();
+	private readonly tooltip: SmartTooltipController;
 	private readonly dragFollowerCtrl: DragFollowerController;
 	private readonly pointerReorder: BubblePointerReorderController;
 	private readonly clipboard: SmartClipboardHandler;
@@ -143,6 +145,9 @@ export class SmartInputEngine {
 		this.ta = options.textarea;
 		this.mirror = options.mirror;
 		this.hit = options.hitLayer;
+		this.tooltip = new SmartTooltipController({
+			shouldSuppress: () => this.opts.callbacks.isPanelOpen?.() === true,
+		});
 		this.dragFollowerCtrl = new DragFollowerController({
 			getDragMeta: () => this.dragMeta,
 			getLabels: () => this.opts.labels(),
@@ -763,6 +768,11 @@ export class SmartInputEngine {
 
 	stopDwellFollower(): void {
 		this.dragFollowerCtrl.stopDwellFollower();
+	}
+
+	/** Hide any active or pending smart-input tooltip (e.g. when a floating panel opens). */
+	hideTooltip(immediate = true): void {
+		this.tooltip.hide(immediate);
 	}
 
 	trackDragPosition(x: number, y: number): void {

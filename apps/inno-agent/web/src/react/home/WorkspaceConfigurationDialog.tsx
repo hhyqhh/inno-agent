@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import {
-	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, Folder, FolderOpen, FolderPlus,
-	NotebookPen, Plus, RotateCcw, SlidersHorizontal, Sparkles, Terminal, X,
+	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, Folder, FolderCog, FolderOpen, FolderPlus,
+	NotebookPen, Plus, RotateCcw, Sparkles, Terminal, X,
 } from "lucide-react";
 import { ApiError } from "../../api/client.js";
 import {
@@ -32,6 +32,7 @@ import {
 	SegmentedControl,
 	Spinner,
 	Textarea,
+	Tooltip,
 	useScrollEdgeFade,
 	getTabTriggerId,
 	Tabs,
@@ -140,6 +141,9 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			? { id: workspace.id, absolutePath: workspace.externalPath, isExternal: true, hasFiles: false }
 			: null,
 	);
+	const displayedLocationPath = workspace
+		? locationInfo?.absolutePath || workspace.externalPath || workspace.relPath
+		: "";
 	const [pendingLocationChange, setPendingLocationChange] = useState<PendingLocationChange | null>(null);
 	const [changingLocation, setChangingLocation] = useState(false);
 	const [pickingFolder, setPickingFolder] = useState(false);
@@ -711,11 +715,13 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											</span>
 											<div className="min-w-0 flex-1">
 												<div className="truncate text-sm font-medium text-[var(--inno-text)]">
-													{folderBaseName(locationInfo?.absolutePath || workspace.externalPath || workspace.relPath) || workspace.name}
+													{folderBaseName(displayedLocationPath) || workspace.name}
 												</div>
-												<div className="truncate text-xs text-[var(--inno-text-subtle)]" title={locationInfo?.absolutePath ?? workspace.externalPath ?? ""}>
-													{locationInfo?.absolutePath || workspace.externalPath || workspace.relPath}
-												</div>
+												<Tooltip label={displayedLocationPath} tier="passive" onlyWhenTruncated disabled={!displayedLocationPath}>
+													<div className="truncate text-xs text-[var(--inno-text-subtle)]">
+														{displayedLocationPath}
+													</div>
+												</Tooltip>
 											</div>
 											<div className="flex shrink-0 items-center gap-1">
 												{canOpenFolder ? (
@@ -929,12 +935,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 					) : section === "ai" ? (
 						<Button className="inno-ws-manual-action" variant="ghost" onClick={() => openDraft("manual")}>
 							<span className="inno-ws-manual">
-								<span className="inno-ws-glyph"><SlidersHorizontal size={18} /></span>
+								<FolderCog size={18} strokeWidth={1.65} className="shrink-0 text-[var(--inno-text-muted)]" aria-hidden="true" />
 								<span className="flex-1">
 									<span className="block text-sm font-semibold">{t("workspace.customize")}</span>
 									<span className="block text-xs text-[var(--inno-text-subtle)]">{t("workspace.manualHint")}</span>
 								</span>
-								<ArrowRight size={18} />
+								<ArrowRight size={18} aria-hidden="true" />
 							</span>
 						</Button>
 					) : workspace ? (

@@ -1,5 +1,31 @@
 export const STICK_TO_BOTTOM_THRESHOLD_PX = 96;
 export const DISCLOSURE_TOP_GUTTER_PX = 16;
+export const USER_SCROLL_GESTURE_WINDOW_MS = 1200;
+
+/**
+ * True while a user-initiated scroll gesture is still active. Gestures that
+ * began before clicking a disclosure toggle are invalidated by
+ * `disclosureGestureCutoffAt` so async scroll events from the disclosure's own
+ * expansion cannot reverse direction mid-animation or falsely re-pin after
+ * ceiling clamping; any gesture started after the click still takes effect.
+ */
+export function isUserScrollGestureActive({
+	now,
+	lastGestureAt,
+	disclosureGestureCutoffAt,
+	scrollbarDragging,
+	windowMs = USER_SCROLL_GESTURE_WINDOW_MS,
+}: {
+	now: number;
+	lastGestureAt: number;
+	disclosureGestureCutoffAt: number;
+	scrollbarDragging: boolean;
+	windowMs?: number;
+}): boolean {
+	if (scrollbarDragging) return true;
+	if (lastGestureAt <= 0 || lastGestureAt <= disclosureGestureCutoffAt) return false;
+	return now - lastGestureAt < windowMs;
+}
 
 export interface ConversationSearchTarget {
 	sessionId: string;

@@ -6,6 +6,7 @@ import {
 	clampPinToDisclosureAnchor,
 	distanceFromScrollBottom,
 	findConversationDisclosureAnchorTarget,
+	isUserScrollGestureActive,
 	resolveChatScrollUpdate,
 } from "./chat-scroll.js";
 
@@ -171,5 +172,56 @@ describe("resolveChatScrollUpdate", () => {
 
 	it("calculates distance from scroll bottom", () => {
 		expect(distanceFromScrollBottom({ scrollHeight: 1200, scrollTop: 500, clientHeight: 500 })).toBe(200);
+	});
+});
+
+describe("isUserScrollGestureActive", () => {
+	it("suppresses pre-click gestures during and after disclosure expansion", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 1000,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
+		expect(
+			isUserScrollGestureActive({
+				now: 1200,
+				lastGestureAt: 1200,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
+	});
+
+	it("honors post-click scroll gestures and active scrollbar drags immediately", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 1300,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(true);
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 0,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: true,
+			}),
+		).toBe(true);
+	});
+
+	it("expires stale gestures after the gesture window", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 2500,
+				lastGestureAt: 1300,
+				disclosureGestureCutoffAt: 0,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
 	});
 });

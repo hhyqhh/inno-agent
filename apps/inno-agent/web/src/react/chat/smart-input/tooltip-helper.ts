@@ -14,11 +14,21 @@ const EXIT_MS = 120;
 const SIDE_OFFSET_PX = 6;
 const VIEWPORT_MARGIN_PX = 8;
 
+export interface SmartTooltipOptions {
+	/** Suppress scheduling/showing tooltips while a higher-priority floating panel is open. */
+	shouldSuppress?: (target: HTMLElement) => boolean;
+}
+
 export class SmartTooltipController {
 	private el: HTMLDivElement | null = null;
 	private timer: number | null = null;
 	private exitTimer: number | null = null;
 	private activeTarget: HTMLElement | null = null;
+	private readonly options: SmartTooltipOptions;
+
+	constructor(options: SmartTooltipOptions = {}) {
+		this.options = options;
+	}
 
 	bind(target: HTMLElement, text: string | undefined): void {
 		const content = text?.trim();
@@ -30,6 +40,7 @@ export class SmartTooltipController {
 		target.addEventListener("blur", () => this.hideIfTarget(target));
 		target.addEventListener("pointerdown", () => this.hide(true));
 		target.addEventListener("click", () => this.hide(true));
+		target.addEventListener("contextmenu", () => this.hide(true));
 	}
 
 	hide(immediate = false): void {
@@ -70,10 +81,15 @@ export class SmartTooltipController {
 
 	private schedule(target: HTMLElement, text: string, delay: number): void {
 		this.hide(true);
+		if (this.options.shouldSuppress?.(target)) return;
 		this.activeTarget = target;
 		this.timer = window.setTimeout(() => {
 			this.timer = null;
 			if (this.activeTarget !== target || !target.isConnected) return;
+			if (this.options.shouldSuppress?.(target)) {
+				this.activeTarget = null;
+				return;
+			}
 			this.show(target, text);
 		}, delay);
 	}

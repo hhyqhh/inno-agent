@@ -314,7 +314,28 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		const trackElement = trackRef.current;
 		if (!scrollElement || !trackElement) return;
 
+		let resizeDebounceTimer: number | null = null;
+		const scheduleResizeMeasure = () => {
+			// Debounce ResizeObserver re-measurements so rapid window dragging
+			// does not run a full getBoundingClientRect pass over all turns every frame.
+			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
+			resizeDebounceTimer = window.setTimeout(() => {
+				resizeDebounceTimer = null;
+				scheduleMeasure();
+			}, 120);
+		};
 		const handleScroll = () => {
+			// Skip per-frame scrollHeight/scrollTop reads (and wheel-focus state
+			// clears) while a trace disclosure animates; coalesce through the
+			// debounced measure timer so activeIndex still syncs once settled.
+			if (scrollElement.dataset.disclosureAnimating === "true") {
+				if (scrollFrameRef.current !== null) {
+					cancelAnimationFrame(scrollFrameRef.current);
+					scrollFrameRef.current = null;
+				}
+				scheduleResizeMeasure();
+				return;
+			}
 			setWheelFocusOffset(null);
 			wheelDeltaRef.current = 0;
 			if (scrollFrameRef.current !== null) return;
@@ -326,16 +347,6 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 				scrollFrameRef.current = null;
 				updateActiveTurn();
 			});
-		};
-		let resizeDebounceTimer: number | null = null;
-		const scheduleResizeMeasure = () => {
-			// Debounce ResizeObserver re-measurements so rapid window dragging
-			// does not run a full getBoundingClientRect pass over all turns every frame.
-			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
-			resizeDebounceTimer = window.setTimeout(() => {
-				resizeDebounceTimer = null;
-				scheduleMeasure();
-			}, 120);
 		};
 		const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
 		resizeObserver.observe(scrollElement);

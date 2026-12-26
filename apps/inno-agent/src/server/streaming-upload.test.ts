@@ -6,7 +6,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Type } from "typebox";
+import { obj, str } from "@earendil-works/pi-schema";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { createRouter, honoJson, parseHonoValidatedBody, type HttpApp } from "./hono-helpers.js";
 import { registerSkillsRoutes, type SkillsRouteContext } from "./routes/skills.js";
@@ -233,7 +233,7 @@ describe("dual-protocol streaming upload routes", () => {
 	});
 
 	it("returns 400 JSON from parseHonoValidatedBody on invalid field types and 413 with Connection: close when oversized", async () => {
-		const schema = Type.Object({ name: Type.String() });
+		const schema = obj({ name: str() });
 		const app = createRouter();
 		app.post("/check", async (c) => honoJson(c, 200, await parseHonoValidatedBody(c, schema, { maxBytes: 16 })));
 

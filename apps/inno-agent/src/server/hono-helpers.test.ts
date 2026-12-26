@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
-import { Type } from "typebox";
+import { obj, str } from "@earendil-works/pi-schema";
 import { ContainedFileEscapeError } from "../utils/path-safety.js";
 import {
 	honoJson,
@@ -18,7 +18,7 @@ import { JsonObjectSchema } from "./route-schemas.js";
 describe("Hono request helpers", () => {
 	const app = routeTestApp((router) => {
 		router.post("/body", async (c) => honoJson(c, 200, await parseHonoJsonBody(c, { maxBytes: 12 })));
-		router.post("/validated", async (c) => honoJson(c, 200, await parseHonoValidatedBody(c, Type.Object({ name: Type.String() }))));
+		router.post("/validated", async (c) => honoJson(c, 200, await parseHonoValidatedBody(c, obj({ name: str() }))));
 		router.post("/object", async (c) => honoJson(c, 200, await parseHonoValidatedBody(c, JsonObjectSchema)));
 		router.post("/double-read", async (c) => {
 			await parseHonoJsonBody(c);

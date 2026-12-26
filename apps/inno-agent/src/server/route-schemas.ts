@@ -1,234 +1,239 @@
 /**
- * TypeBox request-body schemas for high-traffic write routes.
+ * `@earendil-works/pi-schema` request-body schemas for high-traffic write routes.
  *
  * Schemas validate structural types (e.g. strings/booleans/arrays) while
  * leaving route-specific business rules and legacy error messages intact so
  * existing client contracts and unit tests remain 100% compatible.
+ *
+ * All route object schemas use `{ open: true }` so unrecognized client fields
+ * remain tolerated just like the previous TypeBox `Type.Object()` behavior.
  */
-import { Type } from "typebox";
+import { arr, bool, lit, map, nullable, num, obj, oneOf, opt, str, union, unknown, type Properties } from "@earendil-works/pi-schema";
+
+const openObj = <const P extends Properties>(properties: P) => obj(properties, { open: true });
 
 /**
  * Shared plain-object guard for dynamic or loosely-typed JSON endpoints.
  * Rejects `null`, arrays, and primitives with 400 while preserving `{}` for
  * empty request bodies and keeping existing route-level business validation.
  */
-export const JsonObjectSchema = Type.Record(Type.String(), Type.Unknown());
+export const JsonObjectSchema = map(unknown());
 
-const InlineImageSchema = Type.Object({
-	data: Type.String(),
-	mimeType: Type.String(),
+const InlineImageSchema = openObj({
+	data: str(),
+	mimeType: str(),
 });
 
 // --- Chat routes ---
 
-export const ChatRequestSchema = Type.Object({
-	prompt: Type.Optional(Type.String()),
-	sessionId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	images: Type.Optional(Type.Array(Type.Unknown())),
-	attachments: Type.Optional(Type.Unknown()),
+export const ChatRequestSchema = openObj({
+	prompt: opt(str()),
+	sessionId: opt(nullable(str())),
+	images: opt(arr(unknown())),
+	attachments: opt(unknown()),
 });
 
-export const ChatStreamRequestSchema = Type.Object({
-	prompt: Type.Optional(Type.String()),
-	sessionId: Type.Optional(Type.String()),
-	clientRequestId: Type.Optional(Type.String()),
-	takeover: Type.Optional(Type.Boolean()),
-	restoredQuestionId: Type.Optional(Type.String()),
-	images: Type.Optional(Type.Array(Type.Unknown())),
-	attachments: Type.Optional(Type.Unknown()),
+export const ChatStreamRequestSchema = openObj({
+	prompt: opt(str()),
+	sessionId: opt(str()),
+	clientRequestId: opt(str()),
+	takeover: opt(bool()),
+	restoredQuestionId: opt(str()),
+	images: opt(arr(unknown())),
+	attachments: opt(unknown()),
 });
 
-export const ChatSteerRequestSchema = Type.Object({
-	prompt: Type.Optional(Type.String()),
-	images: Type.Optional(Type.Array(Type.Union([InlineImageSchema, Type.Unknown()]))),
-	attachments: Type.Optional(Type.Unknown()),
+export const ChatSteerRequestSchema = openObj({
+	prompt: opt(str()),
+	images: opt(arr(union([InlineImageSchema, unknown()]))),
+	attachments: opt(unknown()),
 });
 
-export const QuestionResponseRequestSchema = Type.Object({
-	sessionId: Type.Optional(Type.String()),
-	turnId: Type.Optional(Type.String()),
-	questionId: Type.Optional(Type.String()),
-	anchorEntryId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	result: Type.Optional(Type.Unknown()),
+export const QuestionResponseRequestSchema = openObj({
+	sessionId: opt(str()),
+	turnId: opt(str()),
+	questionId: opt(str()),
+	anchorEntryId: opt(nullable(str())),
+	result: opt(unknown()),
 });
 
-export const PermissionResponseRequestSchema = Type.Object({
-	sessionId: Type.Optional(Type.String()),
-	turnId: Type.Optional(Type.String()),
-	requestId: Type.Optional(Type.String()),
-	decision: Type.Optional(Type.Unknown()),
-	reason: Type.Optional(Type.String()),
+export const PermissionResponseRequestSchema = openObj({
+	sessionId: opt(str()),
+	turnId: opt(str()),
+	requestId: opt(str()),
+	decision: opt(unknown()),
+	reason: opt(str()),
 });
 
 // --- Session routes ---
 
-export const UpdateSessionTopicSchema = Type.Object({
-	name: Type.Optional(Type.String()),
-	generated: Type.Optional(Type.Boolean()),
+export const UpdateSessionTopicSchema = openObj({
+	name: opt(str()),
+	generated: opt(bool()),
 });
 
-export const BranchBeforeMessageSchema = Type.Object({
-	entryId: Type.Optional(Type.String()),
+export const BranchBeforeMessageSchema = openObj({
+	entryId: opt(str()),
 });
 
 // --- Settings / Provider routes ---
 
-export const SwitchModelRequestSchema = Type.Object({
-	provider: Type.Optional(Type.String()),
-	model: Type.Optional(Type.String()),
+export const SwitchModelRequestSchema = openObj({
+	provider: opt(str()),
+	model: opt(str()),
 });
 
-export const ThinkingLevelRequestSchema = Type.Object({
-	provider: Type.Optional(Type.String()),
-	model: Type.Optional(Type.String()),
-	level: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+export const ThinkingLevelRequestSchema = openObj({
+	provider: opt(str()),
+	model: opt(str()),
+	level: opt(nullable(str())),
 });
 
-export const ProbeModelsRequestSchema = Type.Object({
-	baseUrl: Type.Optional(Type.String()),
-	api: Type.Optional(Type.String()),
-	apiKey: Type.Optional(Type.String()),
-	providerId: Type.Optional(Type.String()),
+export const ProbeModelsRequestSchema = openObj({
+	baseUrl: opt(str()),
+	api: opt(str()),
+	apiKey: opt(str()),
+	providerId: opt(str()),
 });
 
 // --- Workspace mutation routes ---
 
-export const WorkspaceCreateItemSchema = Type.Object({
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	path: Type.Optional(Type.String()),
-	type: Type.Optional(Type.Union([Type.Literal("file"), Type.Literal("directory"), Type.String()])),
+export const WorkspaceCreateItemSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	path: opt(str()),
+	type: opt(union([lit("file"), lit("directory"), str()])),
 });
 
-export const WorkspaceRenameItemSchema = Type.Object({
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	oldPath: Type.Optional(Type.String()),
-	newPath: Type.Optional(Type.String()),
+export const WorkspaceRenameItemSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	oldPath: opt(str()),
+	newPath: opt(str()),
 });
 
-export const WorkspaceDeleteItemSchema = Type.Object({
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	path: Type.Optional(Type.String()),
+export const WorkspaceDeleteItemSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	path: opt(str()),
 });
 
-export const WorkspaceMoveItemSchema = Type.Object({
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	sourcePath: Type.Optional(Type.String()),
-	targetDir: Type.Optional(Type.String()),
+export const WorkspaceMoveItemSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	sourcePath: opt(str()),
+	targetDir: opt(str()),
 });
 
-export const WorkspaceDraftRequestSchema = Type.Object({
-	description: Type.Optional(Type.String()),
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+export const WorkspaceDraftRequestSchema = openObj({
+	description: opt(str()),
+	workspaceId: opt(nullable(str())),
 });
 
-export const CreateWorkspaceRequestSchema = Type.Object({
-	name: Type.Optional(Type.String()),
-	isTemp: Type.Optional(Type.Boolean()),
-	purpose: Type.Optional(Type.String()),
-	skillNames: Type.Optional(Type.Array(Type.Unknown())),
-	skillScope: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("selected")])),
-	linkedWorkspaceIds: Type.Optional(Type.Array(Type.Unknown())),
-	externalPath: Type.Optional(Type.String()),
-	grantToken: Type.Optional(Type.String()),
+export const CreateWorkspaceRequestSchema = openObj({
+	name: opt(str()),
+	isTemp: opt(bool()),
+	purpose: opt(str()),
+	skillNames: opt(arr(unknown())),
+	skillScope: opt(oneOf(["all", "selected"])),
+	linkedWorkspaceIds: opt(arr(unknown())),
+	externalPath: opt(str()),
+	grantToken: opt(str()),
 });
 
-export const AuthorizeDirectoryRequestSchema = Type.Object({
-	path: Type.String(),
+export const AuthorizeDirectoryRequestSchema = openObj({
+	path: str(),
 });
 
-export const UpdateWorkspaceLocationRequestSchema = Type.Object({
-	externalPath: Type.Union([Type.String(), Type.Null()]),
-	grantToken: Type.Optional(Type.String()),
-	migrateFiles: Type.Optional(Type.Boolean()),
+export const UpdateWorkspaceLocationRequestSchema = openObj({
+	externalPath: nullable(str()),
+	grantToken: opt(str()),
+	migrateFiles: opt(bool()),
 });
 
 // --- MCP routes ---
 
-export const UpdateMcpServerSchema = Type.Object({
-	command: Type.Optional(Type.String()),
-	args: Type.Optional(Type.Array(Type.String())),
-	socket: Type.Optional(Type.String()),
-	env: Type.Optional(Type.Record(Type.String(), Type.String())),
-	cwd: Type.Optional(Type.String()),
-	url: Type.Optional(Type.String()),
-	headers: Type.Optional(Type.Record(Type.String(), Type.String())),
-	auth: Type.Optional(Type.Union([Type.Literal("oauth"), Type.Literal("bearer"), Type.Literal(false)])),
-	bearerToken: Type.Optional(Type.String()),
-	bearerTokenEnv: Type.Optional(Type.String()),
-	disabled: Type.Optional(Type.Boolean()),
+export const UpdateMcpServerSchema = openObj({
+	command: opt(str()),
+	args: opt(arr(str())),
+	socket: opt(str()),
+	env: opt(map(str())),
+	cwd: opt(str()),
+	url: opt(str()),
+	headers: opt(map(str())),
+	auth: opt(oneOf(["oauth", "bearer", false])),
+	bearerToken: opt(str()),
+	bearerTokenEnv: opt(str()),
+	disabled: opt(bool()),
 });
 
-export const PatchMcpServerSchema = Type.Object({
-	disabled: Type.Optional(Type.Boolean()),
+export const PatchMcpServerSchema = openObj({
+	disabled: opt(bool()),
 });
 
 // --- Channel & bridge routes ---
 
-export const ChannelDefaultTargetSchema = Type.Object({
-	chatId: Type.Optional(Type.String()),
+export const ChannelDefaultTargetSchema = openObj({
+	chatId: opt(str()),
 });
 
-export const ChannelTestPushSchema = Type.Object({
-	text: Type.Optional(Type.String()),
+export const ChannelTestPushSchema = openObj({
+	text: opt(str()),
 });
 
-export const BridgeMessageRequestSchema = Type.Object({
-	channel: Type.Optional(Type.String()),
-	messageId: Type.Optional(Type.String()),
-	chatId: Type.Optional(Type.String()),
-	userId: Type.Optional(Type.String()),
-	text: Type.Optional(Type.String()),
-	attachments: Type.Optional(Type.Array(Type.Unknown())),
-	raw: Type.Optional(Type.Unknown()),
+export const BridgeMessageRequestSchema = openObj({
+	channel: opt(str()),
+	messageId: opt(str()),
+	chatId: opt(str()),
+	userId: opt(str()),
+	text: opt(str()),
+	attachments: opt(arr(unknown())),
+	raw: opt(unknown()),
 });
 
 // --- Check-in routes ---
 
-export const CheckInClaimSchema = Type.Object({
-	occurrenceId: Type.Optional(Type.String()),
+export const CheckInClaimSchema = openObj({
+	occurrenceId: opt(str()),
 });
 
-export const CheckInSkipSchema = Type.Object({
-	occurrenceId: Type.Optional(Type.String()),
-	manual: Type.Optional(Type.Boolean()),
+export const CheckInSkipSchema = openObj({
+	occurrenceId: opt(str()),
+	manual: opt(bool()),
 });
 
 // --- Side-question (btw) routes ---
 
-export const BtwAskRequestSchema = Type.Object({
-	sessionId: Type.Optional(Type.String()),
-	question: Type.Optional(Type.String()),
-	thread: Type.Optional(Type.Array(Type.Unknown())),
-	investigate: Type.Optional(Type.Boolean()),
-	activeWorkspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	scopedWorkspaceIds: Type.Optional(Type.Array(Type.Unknown())),
-	modelOverride: Type.Optional(Type.Unknown()),
-	thinkingLevelOverride: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	systemPromptOverride: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+export const BtwAskRequestSchema = openObj({
+	sessionId: opt(str()),
+	question: opt(str()),
+	thread: opt(arr(unknown())),
+	investigate: opt(bool()),
+	activeWorkspaceId: opt(nullable(str())),
+	scopedWorkspaceIds: opt(arr(unknown())),
+	modelOverride: opt(unknown()),
+	thinkingLevelOverride: opt(nullable(str())),
+	systemPromptOverride: opt(nullable(str())),
 });
 
-export const BtwBringBackSchema = Type.Object({
-	sessionId: Type.Optional(Type.String()),
-	question: Type.Optional(Type.String()),
-	answer: Type.Optional(Type.String()),
+export const BtwBringBackSchema = openObj({
+	sessionId: opt(str()),
+	question: opt(str()),
+	answer: opt(str()),
 });
 
 // --- Practice / terminal / wiki routes ---
 
-export const CreateTerminalSessionSchema = Type.Object({
-	sessionId: Type.Optional(Type.String()),
-	workspaceId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	clientTabId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	cols: Type.Optional(Type.Number()),
-	rows: Type.Optional(Type.Number()),
+export const CreateTerminalSessionSchema = openObj({
+	sessionId: opt(str()),
+	workspaceId: opt(nullable(str())),
+	clientTabId: opt(nullable(str())),
+	cols: opt(num()),
+	rows: opt(num()),
 });
 
-export const ArchiveRunRequestSchema = Type.Object({
-	title: Type.Optional(Type.String()),
-	note: Type.Optional(Type.String()),
+export const ArchiveRunRequestSchema = openObj({
+	title: opt(str()),
+	note: opt(str()),
 });
 
-export const WikiPageWriteSchema = Type.Object({
-	path: Type.Optional(Type.String()),
-	content: Type.Optional(Type.String()),
+export const WikiPageWriteSchema = openObj({
+	path: opt(str()),
+	content: opt(str()),
 });

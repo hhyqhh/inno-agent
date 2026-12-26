@@ -18,6 +18,7 @@
 	"dependencies": {
 		"@earendil-works/pi-ai": "^1.7.0",
 		"@earendil-works/pi-coding-agent": "^1.7.0",
+		"@earendil-works/pi-schema": "^1.7.0",
 		"@gotgenes/pi-permission-system": "^46.1.0",
 		"@hono/node-server": "^2.1.11",
 		"@hyzyla/pdfium": "^3.0.0",

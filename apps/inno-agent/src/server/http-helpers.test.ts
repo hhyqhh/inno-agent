@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq } from "node:http";
 import { describe, expect, it } from "vitest";
-import { Type } from "typebox";
+import { obj, str } from "@earendil-works/pi-schema";
 import {
 	DEFAULT_MAX_BODY_BYTES,
 	HttpError,
@@ -97,10 +97,10 @@ describe("readBody", () => {
 		await expectHttpError(body, 400);
 	});
 
-	it("validates parsed JSON against a TypeBox schema via readValidatedBody", async () => {
-		const schema = Type.Object({
-			provider: Type.String({ minLength: 1 }),
-			model: Type.String({ minLength: 1 }),
+	it("validates parsed JSON against a pi-schema schema via readValidatedBody", async () => {
+		const schema = obj({
+			provider: str({ minLength: 1 }),
+			model: str({ minLength: 1 }),
 		});
 
 		const validReq = fakeReq();

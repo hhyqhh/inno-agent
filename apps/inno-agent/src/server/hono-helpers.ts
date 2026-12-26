@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { TSchema } from "typebox";
+import type { Schema } from "@earendil-works/pi-schema";
 import { createLogger } from "../logger.js";
 import { ContainedFileEscapeError } from "../utils/path-safety.js";
 import { HttpError, readBody, readValidatedBody, rejectBinaryUpload, type RequestBodyStream } from "./http-helpers.js";
@@ -104,7 +104,7 @@ export function parseHonoJsonBody(c: HttpContext, options?: { maxBytes?: number 
 	return readBody(requestBodyStream(c), options);
 }
 
-export function parseHonoValidatedBody<T extends TSchema>(c: HttpContext, schema: T, options?: { maxBytes?: number }) {
+export function parseHonoValidatedBody<T extends Schema>(c: HttpContext, schema: T, options?: { maxBytes?: number }) {
 	return readValidatedBody(requestBodyStream(c), schema, options);
 }
 

@@ -6,8 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { Static, TSchema } from "typebox";
-import { Value } from "typebox/value";
+import { compile, type Schema, type Static, type Validator } from "@earendil-works/pi-schema";
 
 /**
  * Shared HTTP helpers for the server route domains.
@@ -260,24 +259,36 @@ export function readBody(req: BodyStream, options?: { maxBytes?: number }): Prom
 	});
 }
 
+const compiledValidators = new WeakMap<object, Validator<unknown>>();
+
+function getValidator<T extends Schema>(schema: T): Validator<Static<T>> {
+	let validator = compiledValidators.get(schema);
+	if (!validator) {
+		validator = compile(schema);
+		compiledValidators.set(schema, validator);
+	}
+	return validator as Validator<Static<T>>;
+}
+
 /**
- * Parse a JSON request body and validate it against a TypeBox schema.
- * Throws `HttpError(400)` with a readable field pointer when validation fails.
+ * Parse a JSON request body and validate it against a `@earendil-works/pi-schema` schema.
+ * Compiled validators are cached per schema object and throw `HttpError(400)` with a
+ * readable field pointer when validation fails.
  */
-export async function readValidatedBody<T extends TSchema>(
+export async function readValidatedBody<T extends Schema>(
 	req: BodyStream,
 	schema: T,
 	options?: { maxBytes?: number },
 ): Promise<Static<T>> {
 	const raw = await readBody(req, options);
-	if (!Value.Check(schema, raw)) {
-		const errors = [...Value.Errors(schema, raw)];
-		const first = errors[0];
-		const path = first?.instancePath ? ` (${first.instancePath})` : "";
+	const result = getValidator(schema).validate(raw);
+	if (!result.ok) {
+		const first = result.errors[0];
+		const path = first?.path ? ` (${first.path})` : "";
 		const detail = first?.message ?? "Request body failed schema validation";
 		throw new HttpError(400, `Invalid request body${path}: ${detail}`);
 	}
-	return raw as Static<T>;
+	return result.value;
 }
 
 function json(res: ServerResponse, status: number, data: unknown): void {

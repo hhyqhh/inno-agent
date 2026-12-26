@@ -1,0 +1,65 @@
+{
+	"$schema": "https://unpkg.com/knip@5/schema.json",
+	"ignore": [
+		"runtime/**",
+		"workspace/**",
+		"dist/**",
+		"dist-electron/**",
+		"vendor/**",
+		"scripts/content-hub-server/**",
+		"apps/inno-agent/presets/**",
+		"apps/inno-agent/scripts/**"
+	],
+	"workspaces": {
+		".": {
+			"entry": [
+				"electron/main.js",
+				"electron/preload.cjs",
+				"scripts/*.{js,cjs,mjs,ts}"
+			],
+			"project": [
+				"electron/**/*.{js,cjs,ts}",
+				"scripts/**/*.{js,cjs,mjs,ts}"
+			],
+			"ignoreDependencies": [
+				"inno-agent",
+				"shx",
+				"tsx",
+				"tailwindcss",
+				"@tailwindcss/vite",
+				"xlsx"
+			]
+		},
+		"apps/inno-agent": {
+			"entry": [
+				"src/cli.ts",
+				"src/server.ts",
+				"src/agent/worker-entry.ts"
+			],
+			"project": [
+				"src/**/*.ts"
+			]
+		},
+		"apps/inno-agent/web": {
+			"entry": [
+				"src/main.tsx",
+				"vite.config.ts"
+			],
+			"project": [
+				"src/**/*.{ts,tsx}"
+			],
+			"ignoreDependencies": [
+				"@tailwindcss/vite"
+			]
+		},
+		"apps/showcase": {
+			"entry": [
+				"src/main.tsx",
+				"vite.config.ts"
+			],
+			"project": [
+				"src/**/*.{ts,tsx}"
+			]
+		}
+	}
+}

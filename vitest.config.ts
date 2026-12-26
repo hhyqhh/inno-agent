@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	test: {
-		exclude: ["**/node_modules/**", "runtime/**", "workspace/**"],
+		exclude: ["**/node_modules/**", "runtime/**", "workspace/**", "**/*.integration.test.{ts,tsx}"],
 		setupFiles: ["./vitest.setup.ts"],
 		// Component tests (*.test.tsx) render real DOM; pure store/util tests
 		// (*.test.ts) stay in the faster node environment.

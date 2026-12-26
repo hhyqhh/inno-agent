@@ -13,7 +13,11 @@
 	"main": "electron/main.js",
 	"scripts": {
 		"lint": "biome lint .",
+		"knip": "knip",
+		"verify": "node scripts/verify.mjs",
+		"check:translations": "node scripts/check-translations.mjs",
 		"test": "vitest run",
+		"test:integration": "vitest run --config vitest.integration.config.ts",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
 		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
 		"start": "npm --workspace inno-agent run start --",
@@ -37,7 +41,7 @@
 		"version:sync": "node scripts/sync-version.cjs",
 		"icons:generate": "node scripts/generate-icons.mjs",
 		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
-		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs"
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs scripts/check-translations.test.mjs scripts/verify.test.mjs"
 	},
 	"engines": {
 		"node": ">=22.19.0"
@@ -74,6 +78,7 @@
 			"!node_modules/.vite-temp/**/*",
 			"!node_modules/.vitest-cache/**/*",
 			"!node_modules/@biomejs{,/**/*}",
+			"!node_modules/knip{,/**/*}",
 			"!node_modules/electron{,/**/*}",
 			"!node_modules/electron-builder{,/**/*}",
 			"!node_modules/app-builder-lib{,/**/*}",
@@ -189,6 +194,7 @@
 		"electron": "^45.5.0",
 		"electron-builder": "^26.18.0",
 		"jsdom": "^31.0.1",
+		"knip": "^6.58.0",
 		"shx": "^0.4.0",
 		"tailwindcss": "^4.1.7",
 		"tsx": "^4.23.15",

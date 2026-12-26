@@ -2,6 +2,7 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResizeHandle } from "./ResizeHandle.js";
+import * as hooks from "../hooks.js";
 
 function pointer(target: HTMLElement | Window, type: string, clientX: number, pointerId = 1, buttons = 0, clientY = 100) {
 	const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY });
@@ -170,5 +171,26 @@ describe("ResizeHandle", () => {
 		maxBound = 400;
 		fireEvent.keyDown(handle, { key: "End" });
 		expect(handle.getAttribute("aria-valuenow")).toBe("400");
+	});
+
+	it("flushes shared resize callbacks on x-axis release but not y-axis release", () => {
+		const flushSpy = vi.spyOn(hooks, "flushSharedResizeCallbacks");
+		const { unmount: unmountX } = render(<Splitter />);
+		pointer(screen.getByRole("separator", { name: "Resize" }), "pointerdown", 300);
+		pointer(window, "pointerup", 320);
+		expect(flushSpy).toHaveBeenCalledTimes(1);
+		unmountX();
+
+		flushSpy.mockClear();
+		function RowSplitter() {
+			const [height, setHeight] = useState(288);
+			return <ResizeHandle axis="y" aria-label="Height" value={height} min={160} max={960} onValueChange={setHeight} />;
+		}
+		const { unmount: unmountY } = render(<RowSplitter />);
+		pointer(screen.getByRole("separator", { name: "Height" }), "pointerdown", 200);
+		pointer(window, "pointerup", 200, 1, 0, 220);
+		expect(flushSpy).not.toHaveBeenCalled();
+		unmountY();
+		flushSpy.mockRestore();
 	});
 });

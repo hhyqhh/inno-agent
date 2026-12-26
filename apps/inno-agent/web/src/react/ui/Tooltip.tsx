@@ -130,6 +130,9 @@ export interface TooltipProps {
 	delayDuration?: number;
 	/** Only open the tooltip when the trigger text is actually truncated/overflowing. */
 	onlyWhenTruncated?: boolean;
+	/** Allow moving the pointer across the gap into a rich preview. */
+	hoverable?: boolean;
+	disabled?: boolean;
 	/** Keep feedback visible for an active gesture, independently of hover. */
 	open?: boolean;
 }
@@ -147,6 +150,8 @@ export function Tooltip({
 	tier = "action",
 	delayDuration,
 	onlyWhenTruncated = false,
+	hoverable = false,
+	disabled = false,
 	open: controlledOpen,
 }: TooltipProps) {
 	const [open, setOpen] = useState(false);
@@ -213,7 +218,7 @@ export function Tooltip({
 		},
 		onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
 			childProps.onPointerLeave?.(event);
-			setOpen(false);
+			if (!hoverable) setOpen(false);
 		},
 		onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
 			// Avoid forced synchronous layout (getBoundingClientRect) on every
@@ -225,6 +230,10 @@ export function Tooltip({
 			childProps.onPointerMove?.(event);
 		},
 	} as never);
+
+	useEffect(() => {
+		if (disabled) setOpen(false);
+	}, [disabled]);
 
 	useEffect(() => {
 		if (!watchPointerMovement) return;
@@ -264,9 +273,10 @@ export function Tooltip({
 	return (
 		<TooltipPrimitive.Root
 			delayDuration={resolvedDelayDuration}
-			open={controlledOpen ?? open}
+			disableHoverableContent={hoverable ? false : undefined}
+			open={!disabled && (controlledOpen ?? open)}
 			onOpenChange={(nextOpen) => {
-				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
+				if (nextOpen && (disabled || suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
 				if (nextOpen && onlyWhenTruncated && !isElementTruncated(triggerNodeRef.current)) return;
 				setOpen(nextOpen);
 			}}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowUp,
@@ -34,12 +34,16 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
 	Input,
 	MenuOption,
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+	SegmentedControl,
+	Separator,
 	Tooltip,
 	pushNotice,
 } from "./ui/index.js";
@@ -121,6 +125,12 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const [scope, setScope] = useState<"current" | "all">("current");
 	const [kind, setKind] = useState<FileFilter>("all");
 	const [folderFilter, setFolderFilter] = useState<string | null>(null);
+	const [filterOpen, setFilterOpen] = useState(false);
+	const [lockedFilterSide, setLockedFilterSide] = useState<"top" | "bottom" | null>(null);
+	// Track the portaled popover element via state because Radix Portal renders null on its
+	// initial pass before its own useLayoutEffect sets mounted=true; a plain ref stays null
+	// when the parent useLayoutEffect first runs, so the observer would never attach.
+	const [filterPopoverNode, setFilterPopoverNode] = useState<HTMLDivElement | null>(null);
 	const [expanded, setExpanded] = useState(false);
 	const [btwDraft, setBtwDraft] = useState("");
 	const [btwInvestigate, setBtwInvestigate] = useState(true);
@@ -169,6 +179,33 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	useEffect(() => {
 		setExpanded(false);
 	}, [state.workspaceId, query, scope, kind, folderFilter]);
+	useLayoutEffect(() => {
+		if (!filterOpen || lockedFilterSide !== null || !filterPopoverNode) return;
+		const wrapper = filterPopoverNode.parentElement;
+		if (!wrapper) return;
+
+		// Radix Popover omits Popper's onPlaced from its public TS type, so observe the
+		// wrapper leaving its pre-placement offscreen transform ("translate(0, -200%)")
+		// and lock the initial placed data-side for the lifetime of this open popover.
+		const lockIfPlaced = (): boolean => {
+			const transform = wrapper.style.transform;
+			if (!transform || /translate\(\s*0(?:px)?\s*,\s*-200%\s*\)/.test(transform)) return false;
+			const placedSide = filterPopoverNode.getAttribute("data-side");
+			if (placedSide === "top" || placedSide === "bottom") {
+				setLockedFilterSide(placedSide);
+				return true;
+			}
+			return false;
+		};
+
+		if (lockIfPlaced()) return;
+		const observer = new MutationObserver(() => {
+			if (lockIfPlaced()) observer.disconnect();
+		});
+		observer.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
+		observer.observe(filterPopoverNode, { attributes: true, attributeFilter: ["data-side"] });
+		return () => observer.disconnect();
+	}, [filterOpen, lockedFilterSide, filterPopoverNode]);
 
 	const workspaceName = (id: string | null) =>
 		id === null
@@ -866,86 +903,135 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 									) : null}
 								</div>
 
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
+								<Popover
+									open={filterOpen}
+									onOpenChange={(open) => {
+										// Reset only on reopen so close transitions keep the locked side;
+										// keep Popover controlled so the reset batches with the open render
+										// instead of firing in Radix's uncontrolled post-commit effect.
+										if (open) setLockedFilterSide(null);
+										setFilterOpen(open);
+									}}
+								>
+									<PopoverTrigger asChild>
 										<Button
 											variant="secondary"
 											size="sm"
 											shape="pill"
-											aria-label="筛选"
+											aria-label={t("workspaceStart.filter", "筛选")}
 											className={activeFilterCount > 0 ? "bg-[var(--inno-surface-muted)] border-[var(--inno-border-strong)]" : ""}
 										>
 											<SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />
-											<span>筛选</span>
+											<span>{t("workspaceStart.filter", "筛选")}</span>
 											{activeFilterCount > 0 ? (
 												<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeFilterCount}</span>
 											) : null}
 										</Button>
-									</DropdownMenuTrigger>
-									<DropdownMenuContent align="end" sideOffset={4} className="max-h-[360px] min-w-[188px] overflow-y-auto">
-										<DropdownMenuLabel>范围</DropdownMenuLabel>
-										<DropdownMenuItem onSelect={() => setScope("current")}>
-											<span className="flex-1 truncate">{t("workspaceStart.scopeCurrent")}</span>
-											{scope === "current" ? <Check size={14} className="shrink-0" /> : null}
-										</DropdownMenuItem>
-										<DropdownMenuItem
-											onSelect={() => {
-												setScope("all");
-												setFolderFilter(null);
-											}}
-										>
-											<span className="flex-1 truncate">{t("workspaceStart.scopeAll")}</span>
-											{scope === "all" ? <Check size={14} className="shrink-0" /> : null}
-										</DropdownMenuItem>
-
-										<DropdownMenuSeparator />
-										<DropdownMenuLabel>类型</DropdownMenuLabel>
-										{FILE_FILTERS.map((value) => (
-											<DropdownMenuItem key={value} onSelect={() => setKind(value)}>
-												<span className="flex-1 truncate">
-													{t(`workspaceStart.types.${value}`, value === "code" ? "代码" : value)}
-												</span>
-												{kind === value ? <Check size={14} className="shrink-0" /> : null}
-											</DropdownMenuItem>
-										))}
-
-										{scope === "current" && topFolders.length > 0 ? (
-											<>
-												<DropdownMenuSeparator />
-												<DropdownMenuLabel>目录</DropdownMenuLabel>
-												<DropdownMenuItem onSelect={() => setFolderFilter(null)}>
-													<span className="flex-1 truncate">全部目录</span>
-													{folderFilter === null ? <Check size={14} className="shrink-0" /> : null}
-												</DropdownMenuItem>
-												{topFolders.map((dir) => (
-													<DropdownMenuItem
-														key={dir.path}
-														onSelect={() => setFolderFilter((prev) => (prev === dir.path ? null : dir.path))}
-													>
-														<FolderClosed size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-														<span className="flex-1 truncate">{dir.name}</span>
-														{folderFilter === dir.path ? <Check size={14} className="shrink-0" /> : null}
-													</DropdownMenuItem>
-												))}
-											</>
-										) : null}
-
-										{activeFilterCount > 0 ? (
-											<>
-												<DropdownMenuSeparator />
-												<DropdownMenuItem
-													onSelect={() => {
+									</PopoverTrigger>
+									<PopoverContent
+										ref={setFilterPopoverNode}
+										align="end"
+										side={lockedFilterSide ?? undefined}
+										avoidCollisions={lockedFilterSide === null}
+										sideOffset={6}
+										aria-label={t("workspaceStart.filter", "筛选")}
+										className="inno-stable-scroll flex w-[280px] max-h-[min(420px,var(--radix-popover-content-available-height))] flex-col gap-2.5 overflow-y-auto p-3"
+									>
+										<div className="flex items-center justify-between">
+											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filter", "筛选")}</span>
+											{activeFilterCount > 0 ? (
+												<Button
+													variant="ghost"
+													size="compact"
+													onClick={() => {
 														setScope("current");
 														setKind("all");
 														setFolderFilter(null);
 													}}
 												>
-													<span className="flex-1 truncate text-[var(--inno-text-muted)]">重置筛选</span>
-												</DropdownMenuItem>
+													{t("workspaceStart.resetFilter", "重置")}
+												</Button>
+											) : null}
+										</div>
+
+										<div className="flex flex-col gap-1.5">
+											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterScope", "范围")}</span>
+											<SegmentedControl<"current" | "all">
+												size="compact"
+												shape="pill"
+												fullWidth
+												value={scope}
+												ariaLabel={t("workspaceStart.scope")}
+												items={[
+													{ value: "current", label: t("workspaceStart.scopeCurrent") },
+													{ value: "all", label: t("workspaceStart.scopeAll") },
+												]}
+												onValueChange={(nextScope) => {
+													setScope(nextScope);
+													if (nextScope === "all") setFolderFilter(null);
+												}}
+											/>
+										</div>
+
+										<div className="flex flex-col gap-1.5">
+											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterType", "类型")}</span>
+											<div role="group" aria-label={t("workspaceStart.fileType")} className="grid grid-cols-3 gap-1.5">
+												{FILE_FILTERS.map((value) => {
+													const selected = kind === value;
+													return (
+														<Button
+															key={value}
+															variant={selected ? "primary" : "secondary"}
+															size="xs"
+															shape="pill"
+															aria-pressed={selected}
+															className="w-full px-2"
+															onClick={() => setKind(value)}
+														>
+															<span className="truncate">
+																{t(`workspaceStart.types.${value}`, value === "code" ? "代码" : value)}
+															</span>
+														</Button>
+													);
+												})}
+											</div>
+										</div>
+
+										{scope === "current" && topFolders.length > 0 ? (
+											<>
+												<Separator />
+												<div className="flex min-h-0 flex-col gap-1.5">
+													<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.folder", "目录")}</span>
+													<div role="group" aria-label={t("workspaceStart.folder", "目录")} className="inno-stable-scroll flex max-h-[144px] min-h-0 flex-col gap-0.5 overflow-y-auto">
+														<MenuOption
+															aria-pressed={folderFilter === null}
+															className={`min-h-7 rounded-lg px-2 py-1 text-xs ${folderFilter === null ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
+															onClick={() => setFolderFilter(null)}
+														>
+															<span className="min-w-0 flex-1 truncate">{t("workspaceStart.allFolders", "全部目录")}</span>
+															{folderFilter === null ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
+														</MenuOption>
+														{topFolders.map((dir) => {
+															const selected = folderFilter === dir.path;
+															return (
+																<MenuOption
+																	key={dir.path}
+																	aria-pressed={selected}
+																	className={`min-h-7 rounded-lg px-2 py-1 text-xs ${selected ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
+																	onClick={() => setFolderFilter((prev) => (prev === dir.path ? null : dir.path))}
+																>
+																	<FolderClosed size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+																	<span className="min-w-0 flex-1 truncate">{dir.name}</span>
+																	{selected ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
+																</MenuOption>
+															);
+														})}
+													</div>
+												</div>
 											</>
 										) : null}
-									</DropdownMenuContent>
-								</DropdownMenu>
+									</PopoverContent>
+								</Popover>
 							</div>
 
 							{activeFilterCount > 0 ? (

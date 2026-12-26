@@ -152,3 +152,18 @@ it("cancels long-press on early release or pointer leave and supports resting sh
 		vi.useRealTimers();
 	}
 });
+
+it("applies the full-width modifier class only when fullWidth is enabled", () => {
+	const props = {
+		value: "current",
+		ariaLabel: "Scope",
+		onValueChange: vi.fn(),
+		items: [{ value: "current", label: "Current" }, { value: "all", label: "All" }],
+	};
+	const { rerender } = render(<SegmentedControl {...props} />);
+	const group = screen.getByRole("radiogroup", { name: "Scope" });
+	expect(group.classList.contains("inno-ui-segmented-control--full-width")).toBe(false);
+
+	rerender(<SegmentedControl {...props} fullWidth />);
+	expect(group.classList.contains("inno-ui-segmented-control--full-width")).toBe(true);
+});

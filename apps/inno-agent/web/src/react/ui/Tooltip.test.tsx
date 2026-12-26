@@ -122,4 +122,33 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 			document.body.removeAttribute("data-window-layout-resizing");
 		}
 	});
+
+	it("resets open state when disabled toggles true while hoverable so it does not reopen on re-enable", async () => {
+		const { rerender } = render(
+			<Tooltip label="Preview" hoverable disabled={false}>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		const trigger = screen.getByRole("button", { name: "Session row" });
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => trigger.focus());
+		expect(await screen.findByRole("tooltip")).toBeTruthy();
+
+		// Leave while hoverable (open stays true until disabled resets it).
+		fireEvent.pointerLeave(trigger);
+		rerender(
+			<Tooltip label="Preview" hoverable disabled>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		expect(screen.queryByRole("tooltip")).toBeNull();
+
+		// Re-enabling must keep the tooltip closed until the user interacts again.
+		rerender(
+			<Tooltip label="Preview" hoverable disabled={false}>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		expect(screen.queryByRole("tooltip")).toBeNull();
+	});
 });

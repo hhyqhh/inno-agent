@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, BellRing, Check, Info, X, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isLiveLayoutResizing } from "../hooks.js";
 import { Button, IconButton } from "./Button.js";
 
 export type NoticeTone = "neutral" | "accent" | "success" | "warning" | "danger";
@@ -509,6 +510,16 @@ interface AnchorBox {
 	maxWidth: number;
 }
 
+const ANCHOR_WATCH_SELECTOR = [
+	".inno-settings-dialog",
+	"#workspace-preview",
+	".inno-desktop-chat-content",
+	".inno-chat-shell",
+	".inno-desktop-notebook-content",
+	".inno-btw-window",
+	".inno-feature-page-panel",
+].join(", ");
+
 function isVisibleRegion(el: HTMLElement | null): el is HTMLElement {
 	if (!el || !el.isConnected) return false;
 	if (el.getAttribute("aria-hidden") === "true" || el.hasAttribute("inert") || el.hidden) return false;
@@ -558,8 +569,15 @@ function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
 	return findFeaturePanel() ?? findChat() ?? findNotebook() ?? findWorkspace();
 }
 
-function measureScopeAnchor(scope: NoticeScope): AnchorBox | null {
-	const el = resolveScopeAnchorElement(scope);
+function nodeTouchesAnchor(node: Node): boolean {
+	if (node.nodeType !== 1) return false;
+	const el = node as Element;
+	if (el.classList.contains("inno-notice-host") || el.closest(".inno-notice-host")) return false;
+	if (el.matches(ANCHOR_WATCH_SELECTOR)) return true;
+	return el.firstElementChild !== null && el.querySelector(ANCHOR_WATCH_SELECTOR) !== null;
+}
+
+function measureScopeAnchorBox(el: HTMLElement | null): AnchorBox | null {
 	if (!el) return null;
 	const rect = el.getBoundingClientRect();
 	// Compute the exact left edge for the centered host instead of passing the
@@ -608,9 +626,20 @@ function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems
 			return;
 		}
 		let rafId: number | null = null;
-		const measure = () => {
+		let deferTimer: number | null = null;
+		let observedEl: HTMLElement | null = null;
+		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleMeasure) : null;
+		function measure() {
 			rafId = null;
-			const next = measureScopeAnchor(scope);
+			const nextEl = resolveScopeAnchorElement(scope);
+			// Re-bind ResizeObserver when route/modal switches swap the active anchor
+			// while a notice stays mounted (same scope & count), e.g. chat → jobs.
+			if (nextEl !== observedEl) {
+				if (observedEl && observer) observer.unobserve(observedEl);
+				observedEl = nextEl;
+				if (observedEl && observer) observer.observe(observedEl);
+			}
+			const next = measureScopeAnchorBox(nextEl);
 			setAnchorStyle((prev) => (
 				prev === next || (
 					prev !== null && next !== null
@@ -621,27 +650,91 @@ function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems
 					? prev
 					: next
 			));
-		};
-		const scheduleMeasure = () => {
+		}
+		function scheduleMeasure() {
+			// Defer anchor layout reads (getComputedStyle/getBoundingClientRect)
+			// while dragging a splitter or resizing the window.
+			if (isLiveLayoutResizing()) {
+				if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
+					window.cancelAnimationFrame(rafId);
+					rafId = null;
+				}
+				if (deferTimer !== null) window.clearTimeout(deferTimer);
+				deferTimer = window.setTimeout(() => {
+					deferTimer = null;
+					scheduleMeasure();
+				}, 150);
+				return;
+			}
+			if (deferTimer !== null) {
+				window.clearTimeout(deferTimer);
+				deferTimer = null;
+			}
 			if (typeof window.requestAnimationFrame !== "function") {
 				measure();
 				return;
 			}
 			if (rafId !== null) return;
 			rafId = window.requestAnimationFrame(measure);
-		};
+		}
 		measure();
 		// Re-measure on the next frame in case the triggering action also switched
 		// tabs or mounted a toolbar (e.g. "存为笔记" opening a preview file bar).
 		scheduleMeasure();
-		const anchorEl = resolveScopeAnchorElement(scope);
-		const observer = typeof ResizeObserver !== "undefined" && anchorEl ? new ResizeObserver(scheduleMeasure) : null;
-		if (observer && anchorEl) observer.observe(anchorEl);
+		const mutationObserver = typeof MutationObserver !== "undefined"
+			? new MutationObserver((mutations) => {
+				if (rafId !== null) return;
+				for (const mutation of mutations) {
+					if (mutation.type === "attributes") {
+						const target = mutation.target;
+						if (!(target instanceof Element) || target.closest(".inno-notice-host")) continue;
+						const attr = mutation.attributeName;
+						// Ignore class toggles on body (e.g. resize-cursor classes) that
+						// cannot change anchor selection.
+						if (attr === "class" && target === document.body) continue;
+						const isVisibilityAttr = attr === "aria-hidden" || attr === "inert" || attr === "hidden";
+						if (
+							target.matches(ANCHOR_WATCH_SELECTOR)
+							|| (observedEl !== null && target.contains(observedEl))
+							|| (observedEl === null && isVisibilityAttr && target.firstElementChild !== null && target.querySelector(ANCHOR_WATCH_SELECTOR) !== null)
+						) {
+							scheduleMeasure();
+							return;
+						}
+						continue;
+					}
+					if (mutation.type === "childList") {
+						for (const node of mutation.addedNodes) {
+							if (nodeTouchesAnchor(node)) {
+								scheduleMeasure();
+								return;
+							}
+						}
+						for (const node of mutation.removedNodes) {
+							if (nodeTouchesAnchor(node)) {
+								scheduleMeasure();
+								return;
+							}
+						}
+					}
+				}
+			})
+			: null;
+		mutationObserver?.observe(document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ["class", "data-state", "aria-hidden", "inert", "hidden"],
+		});
 		window.addEventListener("resize", scheduleMeasure);
 		return () => {
 			if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
 				window.cancelAnimationFrame(rafId);
 			}
+			if (deferTimer !== null) {
+				window.clearTimeout(deferTimer);
+			}
+			mutationObserver?.disconnect();
 			observer?.disconnect();
 			window.removeEventListener("resize", scheduleMeasure);
 		};

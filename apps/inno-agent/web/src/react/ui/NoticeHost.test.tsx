@@ -314,4 +314,161 @@ describe("NoticeHost", () => {
 			chatPane.remove();
 		}
 	});
+
+	it("re-centers an open auto-scoped notice when navigating from chat to a feature page or opening settings", async () => {
+		const chatPane = document.createElement("main");
+		chatPane.className = "inno-desktop-chat-content";
+		chatPane.getBoundingClientRect = () => ({
+			left: 300,
+			top: 40,
+			right: 1100,
+			bottom: 840,
+			width: 800,
+			height: 800,
+			x: 300,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		document.body.append(chatPane);
+
+		const jobsPanel = document.createElement("div");
+		jobsPanel.className = "inno-feature-page-panel";
+		jobsPanel.getBoundingClientRect = () => ({
+			left: 48,
+			top: 44,
+			right: 1248,
+			bottom: 840,
+			width: 1200,
+			height: 796,
+			x: 48,
+			y: 44,
+			toJSON: () => ({}),
+		});
+
+		const settingsDialog = document.createElement("div");
+		settingsDialog.className = "inno-settings-dialog";
+		settingsDialog.getBoundingClientRect = () => ({
+			left: 150,
+			top: 60,
+			right: 1130,
+			bottom: 740,
+			width: 980,
+			height: 680,
+			x: 150,
+			y: 60,
+			toJSON: () => ({}),
+		});
+
+		const flush = async () => {
+			await act(async () => {
+				await Promise.resolve();
+				await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+			});
+		};
+
+		try {
+			render(<NoticeHost />);
+			act(() => {
+				upsertNotice("scheduled:occ-route", {
+					kind: "banner",
+					tone: "accent",
+					title: "定时任务已就绪",
+					description: "10 秒后自动开始",
+					duration: 15_000,
+				});
+			});
+
+			const host = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="auto"]');
+			expect(host?.style.left).toBe("420px");
+			expect(host?.style.top).toBe("50px");
+
+			chatPane.remove();
+			document.body.append(jobsPanel);
+			await flush();
+
+			// jobsPanel width=1200 => maxWidth=560, left=48+(1200-560)/2=368, top=44+10=54
+			expect(host?.style.left).toBe("368px");
+			expect(host?.style.top).toBe("54px");
+			expect(host?.style.width).toBe("560px");
+
+			document.body.append(settingsDialog);
+			await flush();
+
+			expect(host?.style.left).toBe("");
+			expect(host?.style.top).toBe("");
+
+			settingsDialog.remove();
+			await flush();
+
+			expect(host?.style.left).toBe("368px");
+			expect(host?.style.top).toBe("54px");
+		} finally {
+			chatPane.remove();
+			jobsPanel.remove();
+			settingsDialog.remove();
+		}
+	});
+
+	it("recovers anchoring when a previously hidden ancestor becomes visible again", async () => {
+		const wrapper = document.createElement("div");
+		wrapper.setAttribute("aria-hidden", "true");
+		const jobsPanel = document.createElement("div");
+		jobsPanel.className = "inno-feature-page-panel";
+		// Start collapsed so resolveScopeAnchorElement returns null (observedEl === null).
+		Object.defineProperty(jobsPanel, "getBoundingClientRect", {
+			configurable: true,
+			value: () => ({
+				left: 48,
+				top: 44,
+				right: 1248,
+				bottom: 840,
+				width: 0,
+				height: 0,
+				x: 48,
+				y: 44,
+				toJSON: () => ({}),
+			}),
+		});
+		wrapper.append(jobsPanel);
+		document.body.append(wrapper);
+
+		const flush = async () => {
+			await act(async () => {
+				await Promise.resolve();
+				await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+			});
+		};
+
+		try {
+			render(<NoticeHost />);
+			act(() => {
+				pushNotice({ scope: "window", title: "恢复锚定测试" });
+			});
+			const host = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="window"]');
+			expect(host?.style.left).toBe("");
+
+			// Ancestor becomes visible and panel gets layout dimensions.
+			Object.defineProperty(jobsPanel, "getBoundingClientRect", {
+				configurable: true,
+				value: () => ({
+					left: 48,
+					top: 44,
+					right: 1248,
+					bottom: 840,
+					width: 1200,
+					height: 796,
+					x: 48,
+					y: 44,
+					toJSON: () => ({}),
+				}),
+			});
+			wrapper.removeAttribute("aria-hidden");
+			await flush();
+
+			expect(host?.style.left).toBe("368px");
+			expect(host?.style.top).toBe("54px");
+		} finally {
+			wrapper.remove();
+		}
+	});
 });

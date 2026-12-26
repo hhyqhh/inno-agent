@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSharedResizeCallbacks } from "../hooks.js";
 import { Separator } from "./Separator.js";
 
 export interface ResizePoint { clientX: number; clientY: number }
@@ -110,6 +111,8 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		return () => {
 			if (frame !== 0) cancelAnimationFrame(frame);
 			document.body.classList.remove(bodyClass);
+			// Clear stale overflow fade masks right on release instead of waiting for the 150ms drag debounce.
+			if (axis === "x") flushSharedResizeCallbacks();
 			window.removeEventListener("pointermove", move);
 			window.removeEventListener("pointerup", up);
 			window.removeEventListener("pointercancel", cancel);

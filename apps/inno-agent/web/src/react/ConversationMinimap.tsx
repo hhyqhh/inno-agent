@@ -411,11 +411,13 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 	const schedulePreviewClose = useCallback(() => {
 		keepPreviewOpen();
+		// Short bridge avoids flicker when sweeping vertically across adjacent
+		// ticks while dismissing promptly once the pointer leaves the rail.
 		hideTimerRef.current = window.setTimeout(() => {
 			setHoveredIndex(null);
 			setWheelFocusOffset(null);
 			wheelDeltaRef.current = 0;
-		}, 90);
+		}, 35);
 	}, [keepPreviewOpen]);
 
 	const jumpToTurn = useCallback((turn: ConversationTurn) => {
@@ -540,20 +542,21 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 					{hoveredTurn ? (
 						<motion.div
 							key={hoveredTurn.id}
-							className="pointer-events-auto absolute left-10 z-30"
+							// Preview is non-interactive; keep pointer-events-none so moving
+							// rightward off a tick into the chat closes it immediately instead
+							// of trapping the pointer across the 360px card.
+							className="pointer-events-none absolute left-10 z-30"
 							style={{
 								top: tooltipY,
 								width: "min(360px, calc(100cqw - 56px))",
 							}}
 							initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -10, scale: 0.97 }}
 							animate={{ opacity: 1, x: 0, scale: 1 }}
-							exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.985 }}
+							exit={reduceMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: -6, scale: 0.985, transition: { duration: 0.1, ease: [0.23, 1, 0.32, 1] } }}
 							transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 32, mass: 0.55 }}
-							onMouseEnter={keepPreviewOpen}
-							onMouseLeave={schedulePreviewClose}
 						>
 							<div className="max-h-[216px] -translate-y-1/2 overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-surface)_94%,transparent)] p-3.5 text-left shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-xl">
-							<div className="mb-2 flex items-center gap-2 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-[0.08em] text-[var(--inno-text-subtle)]">
+							<div className="mb-2 flex items-center gap-2 text-[length:var(--inno-font-size-micro)] font-medium uppercase text-[var(--inno-text-subtle)]">
 								<span>{t("chat.minimap.turn", { count: hoveredTurn.index + 1 })}</span>
 								<span className="h-0.5 w-0.5 rounded-full bg-[var(--inno-border-strong)]" />
 								<span className="inline-flex items-center gap-1 normal-case tracking-normal">
@@ -566,7 +569,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 								<div className="mt-2 line-clamp-3 text-xs leading-5 text-[var(--inno-text-muted)]">{answerPreview}</div>
 							) : null}
 							{fileNames.length > 0 || toolNames.length > 0 || imageCount > 0 ? (
-								<div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--inno-border)] pt-2.5 text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">
+								<div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--inno-border)] pt-2.5 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
 									{fileNames.slice(0, 2).map((fileName) => (
 										<span key={fileName} className="inline-flex max-w-[150px] items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] px-1.5 py-1">
 											<FileText size={12} className="shrink-0" />

@@ -209,4 +209,34 @@ describe("ConversationMinimap", () => {
 			expect(resetLabels).toEqual(initialLabels);
 		});
 	});
+
+	it("closes the non-interactive preview promptly after leaving a marker", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const scrollEl = document.createElement("div");
+			const scrollRef = { current: scrollEl };
+			const { container } = render(
+				<ConversationMinimap
+					turns={makeTurns(4)}
+					firstVisibleTurn={0}
+					scrollContainerRef={scrollRef}
+				/>,
+			);
+			const firstMarker = screen.getAllByRole("button")[0]!;
+			fireEvent.mouseEnter(firstMarker);
+			const preview = container.querySelector(".conversation-minimap .left-10");
+			expect(preview).toBeTruthy();
+			expect(preview?.classList.contains("pointer-events-none")).toBe(true);
+			fireEvent.mouseLeave(firstMarker);
+			act(() => {
+				vi.advanceTimersByTime(40);
+			});
+			vi.useRealTimers();
+			await waitFor(() => {
+				expect(container.querySelector(".conversation-minimap .left-10")).toBeNull();
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

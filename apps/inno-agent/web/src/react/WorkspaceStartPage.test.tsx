@@ -112,21 +112,28 @@ describe("File start page", () => {
 		expect(screen.getByText("budget - 副本.xlsx")).toBeTruthy();
 	});
 
-	it("filters by path and unified filter dropdown (directory) and hides dot/internal folders", () => {
+	it("filters by path and unified filter popover (directory) and hides dot/internal folders", () => {
 		workspaceStore.tree!.children.push(
 			{ name: ".skills", path: ".skills", type: "directory", children: [] },
 			{ name: "__REACT_ARBORIST_INTERNAL_ROOT__", path: "__REACT_ARBORIST_INTERNAL_ROOT__", type: "directory", children: [] },
 		);
 		render(<WorkspaceStartPage />);
-		const filterTrigger = screen.getByRole("button", { name: "筛选" });
-		fireEvent.keyDown(filterTrigger, { key: "Enter" });
-		expect(screen.queryByRole("menuitem", { name: ".skills" })).toBeNull();
-		expect(screen.queryByRole("menuitem", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
-		fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+		const filterTrigger = screen.getByRole("button", { name: "workspaceStart.filter" });
+		fireEvent.click(filterTrigger);
+		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+		expect(within(panel).queryByRole("button", { name: ".skills" })).toBeNull();
+		expect(within(panel).queryByRole("button", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
+		const docsButton = within(panel).getByRole("button", { name: "docs" });
+		fireEvent.click(docsButton);
+		expect(docsButton.getAttribute("aria-pressed")).toBe("true");
 		expect(screen.queryByText("recent.ts")).toBeNull();
 		expect(screen.getByText("newer.md")).toBeTruthy();
-		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
-		fireEvent.click(screen.getByRole("menuitem", { name: "全部目录" }));
+		// Popover stays open so multiple filters can be combined; reset clears them all.
+		fireEvent.click(within(panel).getByRole("button", { name: "workspaceStart.allFolders" }));
+		expect(screen.getByText("recent.ts")).toBeTruthy();
+		fireEvent.click(docsButton);
+		fireEvent.click(within(panel).getByRole("button", { name: "workspaceStart.resetFilter" }));
+		expect(screen.getByText("recent.ts")).toBeTruthy();
 		const search = screen.getByRole("textbox", { name: "workspaceStart.search" });
 		fireEvent.change(search, { target: { value: "unmatched" } });
 		expect(screen.getByRole("status").textContent).toBe("workspaceStart.noMatches");
@@ -135,8 +142,9 @@ describe("File start page", () => {
 	it("uploads dropped files into the currently selected folder", async () => {
 		const upload = vi.spyOn(workspaceStore, "uploadFiles").mockResolvedValue();
 		render(<WorkspaceStartPage />);
-		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
-		fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.filter" }));
+		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+		fireEvent.click(within(panel).getByRole("button", { name: "docs" }));
 		const file = new File(["hello"], "note.txt", { type: "text/plain" });
 		const region = screen.getByRole("region", { name: "workspaceStart.recent" });
 		fireEvent.drop(region, { dataTransfer: { files: [file], types: ["Files"], getData: () => "" } });
@@ -174,8 +182,10 @@ describe("File start page", () => {
 	it("shows other-workspace history only in All and opens with its owner", () => {
 		const select = vi.spyOn(workspaceStore, "selectFile").mockResolvedValue();
 		render(<WorkspaceStartPage />);
-		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
-		fireEvent.click(screen.getByRole("menuitem", { name: "workspaceStart.scopeAll" }));
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.filter" }));
+		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+		fireEvent.click(within(panel).getByRole("radio", { name: "workspaceStart.scopeAll" }));
+		expect(within(panel).queryByRole("group", { name: "目录" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: /private.md/ }));
 		expect(select).toHaveBeenCalledWith("private.md", undefined, "other", { replaceStartTab: true });
 		expect(workspaceStore.activeWorkspaceId).toBe("current");
@@ -236,13 +246,17 @@ describe("File start page", () => {
 		const names = ["report.DOCX", "guide.pdf", "slides.pptx", "table.xlsx", "photo.png", "lab.py"];
 		workspaceStore.recentFiles = names.map((name) => ({ workspaceId: "current", path: name, name, openedAt: Date.now() }));
 		render(<WorkspaceStartPage />);
-		fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
-		fireEvent.click(screen.getByRole("menuitem", { name: "workspaceStart.types.code" }));
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.filter" }));
+		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+		const codeButton = within(panel).getByRole("button", { name: "workspaceStart.types.code" });
+		fireEvent.click(codeButton);
+		expect(codeButton.getAttribute("aria-pressed")).toBe("true");
 		expect(screen.getByText("lab.py")).toBeTruthy();
 		expect(screen.queryByText("slides.pptx")).toBeNull();
 		for (const [kind, file] of [["ppt", "slides.pptx"], ["xls", "table.xlsx"], ["image", "photo.png"]]) {
-			fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
-			fireEvent.click(screen.getByRole("menuitem", { name: `workspaceStart.types.${kind}` }));
+			const button = within(panel).getByRole("button", { name: `workspaceStart.types.${kind}` });
+			fireEvent.click(button);
+			expect(button.getAttribute("aria-pressed")).toBe("true");
 			expect(screen.getByText(file)).toBeTruthy();
 			expect(screen.queryByText("draft.md")).toBeNull();
 		}
@@ -255,5 +269,88 @@ describe("File start page", () => {
 		expect(screen.getByRole("button", { name: /取消置顶 recent.ts/ })).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: /取消置顶 recent.ts/ }));
 		expect(screen.queryByRole("button", { name: /取消置顶 recent.ts/ })).toBeNull();
+	});
+
+	it("locks the filter popover side while open across scope height changes and recalculates on reopen", async () => {
+		let viewportHeight = 650;
+		const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+		const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+		const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+		const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+		const origGetRect = Element.prototype.getBoundingClientRect;
+		const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+			({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) } as DOMRect);
+		const floatingHeight = (el: Element) => (el.querySelector('[role="group"][aria-label="workspaceStart.folder"]') ? 280 : 100);
+
+		Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+			configurable: true,
+			get() {
+				return this === document.documentElement ? viewportHeight : 0;
+			},
+		});
+		Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+			configurable: true,
+			get() {
+				return this.hasAttribute("data-radix-popper-content-wrapper") ? 280 : 0;
+			},
+		});
+		Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+			configurable: true,
+			get() {
+				return this.hasAttribute("data-radix-popper-content-wrapper") ? floatingHeight(this) : 0;
+			},
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			get: () => viewportHeight,
+		});
+		Element.prototype.getBoundingClientRect = function () {
+			if (this.getAttribute("aria-label") === "workspaceStart.filter" && this.tagName === "BUTTON") {
+				return rect(500, 500, 72, 32);
+			}
+			if (this.hasAttribute("data-radix-popper-content-wrapper")) {
+				return rect(292, 0, 280, floatingHeight(this));
+			}
+			return rect(0, 0, 0, 0);
+		};
+
+		try {
+			render(<WorkspaceStartPage />);
+			const trigger = screen.getByRole("button", { name: "workspaceStart.filter" });
+			fireEvent.click(trigger);
+			const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+			await vi.waitFor(() => {
+				expect(panel.getAttribute("data-side")).toBe("top");
+			});
+
+			// Switching to "all" unmounts the directory group (shorter panel), which fits below
+			// the trigger, yet the side must stay locked to "top" until the popover closes.
+			fireEvent.click(within(panel).getByRole("radio", { name: "workspaceStart.scopeAll" }));
+			expect(within(panel).queryByRole("group", { name: "workspaceStart.folder" })).toBeNull();
+			// Explicitly trigger Floating UI autoUpdate's resize listener so an unlocked
+			// popover (avoidCollisions=true) would flip back to "bottom" immediately.
+			window.dispatchEvent(new Event("resize"));
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			expect(panel.getAttribute("data-side")).toBe("top");
+
+			// Closing and reopening with ample bottom space should measure fresh and open below.
+			fireEvent.click(trigger);
+			viewportHeight = 900;
+			fireEvent.click(trigger);
+			const reopened = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+			await vi.waitFor(() => {
+				expect(reopened.getAttribute("data-side")).toBe("bottom");
+			});
+		} finally {
+			Element.prototype.getBoundingClientRect = origGetRect;
+			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+			else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+			if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight);
+			else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+			if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffsetWidth);
+			else Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+			if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+			else Reflect.deleteProperty(window, "innerHeight");
+		}
 	});
 });

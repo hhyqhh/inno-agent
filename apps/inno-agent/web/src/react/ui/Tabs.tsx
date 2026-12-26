@@ -203,6 +203,8 @@ export type SegmentedControlProps<Value extends string> = SelectableControlProps
 	tooltipSideOffset?: number;
 	/** Hide resting hover tooltips (e.g. while a rail preview popover is open). */
 	suppressTooltip?: boolean;
+	/** Stretch the control across its container and divide width evenly across options. */
+	fullWidth?: boolean;
 };
 
 /** Single-choice control with radio semantics and arrow-key selection. */
@@ -221,6 +223,7 @@ export function SegmentedControl<Value extends string>({
 	tooltipSide,
 	tooltipSideOffset,
 	suppressTooltip = false,
+	fullWidth = false,
 	className = "",
 }: SegmentedControlProps<Value>) {
 	const groupRef = useRef<HTMLDivElement | null>(null);
@@ -282,7 +285,7 @@ export function SegmentedControl<Value extends string>({
 		const observer = new ResizeObserver(measure);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [variant, orientation, selectedIndex, items.length]);
+	}, [variant, orientation, selectedIndex, items.length, fullWidth]);
 
 	const resolvedShape = shape ?? (variant === "default" ? "pill" : "default");
 
@@ -296,7 +299,7 @@ export function SegmentedControl<Value extends string>({
 			data-option-count={visibleItems.length}
 			data-selected-index={selectedIndex}
 			data-has-thumb={thumb ? "true" : undefined}
-			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${resolvedShape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${className ? ` ${className}` : ""}`}
+			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${resolvedShape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${fullWidth ? " inno-ui-segmented-control--full-width" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{thumb ? (
 				<span

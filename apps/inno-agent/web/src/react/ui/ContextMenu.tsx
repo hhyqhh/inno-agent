@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "./Menu.js";
 
@@ -14,11 +14,13 @@ interface ContextMenuProps {
 	x: number;
 	y: number;
 	items: ContextMenuItem[];
+	/** Optional toggle trigger so clicking it dismisses cleanly instead of closing on pointerdown and reopening on click. */
+	triggerRef?: RefObject<HTMLElement | null>;
 	onClose: () => void;
 }
 
 /** Fixed-coordinate context actions using the shared menu behavior and styling. */
-export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, items, triggerRef, onClose }: ContextMenuProps) {
 	// Portal the fixed-position trigger anchor to document.body: callers pass
 	// viewport coordinates (clientX/clientY), while ancestors such as
 	// .inno-desktop-sidebar-panel use `contain: layout` / `transform` and would
@@ -41,6 +43,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 				collisionPadding={8}
 				className="inno-smart-menu"
 				onCloseAutoFocus={(event) => event.preventDefault()}
+				onInteractOutside={(event) => {
+					if (triggerRef?.current && event.target instanceof Node && triggerRef.current.contains(event.target)) {
+						event.preventDefault();
+					}
+				}}
 			>
 				{items.map((item, index) => (
 					<Fragment key={index}>

@@ -69,7 +69,6 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 	activeDockedTabId: string | null = null;
 
 	private tabRecords: TerminalTabRecord[] = [];
-	private nextTabNumber = 1;
 	private idCounter = 1;
 
 	// ─── Multi-tab getters ───
@@ -159,7 +158,6 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 		for (let i = 0; i < this.tabRecords.length; i += 1) {
 			this.tabRecords[i].number = i + 1;
 		}
-		this.nextTabNumber = this.tabRecords.length + 1;
 	}
 
 	private createRecord(placement: TerminalPlacement): TerminalTabRecord {
@@ -181,7 +179,6 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 			outputBuffer: "",
 		};
 		this.tabRecords.push(record);
-		this.nextTabNumber = this.tabRecords.length + 1;
 		if (placement === "drawer") {
 			this.activeDrawerTabId = record.id;
 			this.drawerOpen = true;
@@ -560,7 +557,6 @@ class TerminalStoreImpl extends EventEmitter<TerminalStoreEvents> {
 		const existing = this.tabRecords.splice(0, this.tabRecords.length);
 		this.activeDrawerTabId = null;
 		this.activeDockedTabId = null;
-		this.nextTabNumber = 1;
 		this.emit("change", undefined);
 		await Promise.all(existing.map((record) => this.teardownRecord(record, { preserveQueue: false, emitChange: false })));
 	}

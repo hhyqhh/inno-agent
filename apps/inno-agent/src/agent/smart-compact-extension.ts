@@ -103,7 +103,7 @@ async function readSmartCompactFileAsync(): Promise<SmartCompactFile | null> {
 }
 
 export function isSmartCompactPreset(value: unknown): value is SmartCompactPreset {
-	return typeof value === "string" && Object.prototype.hasOwnProperty.call(SMART_COMPACT_PRESETS, value);
+	return typeof value === "string" && Object.hasOwn(SMART_COMPACT_PRESETS, value);
 }
 
 function buildSmartCompactSettingsView(config: InnoConfig, file: SmartCompactFile | null): SmartCompactSettingsView {

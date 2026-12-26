@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { buildContextUsage } from "./context-usage.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildContextUsage, clearSessionSpeedMetrics, getSessionSpeedMetrics, recordSessionSpeedSample } from "./context-usage.js";
+import { createPromptObserver } from "./observability-extension.js";
 
 type Input = Parameters<typeof buildContextUsage>[1];
 function fixture(overrides: Partial<Input> = {}): Input {
@@ -54,4 +55,157 @@ describe("buildContextUsage", () => {
 		expect(buildContextUsage("s", fixture({ getContextUsage: () => undefined })).status).toBe("unavailable");
 		expect(buildContextUsage("s", fixture({ getContextUsage: () => ({ tokens: NaN, percent: NaN, contextWindow: 1000 }) })).status).toBe("unavailable");
 	});
+	it("computes cumulative and latest cache hit rates including cacheWrite in denominator", () => {
+		const result = buildContextUsage("s-cache", fixture({
+			messages: [
+				{ role: "assistant", content: [{ type: "text", text: "turn1" }], stopReason: "stop",
+					usage: { input: 200, output: 100, cacheRead: 0, cacheWrite: 800 } },
+				{ role: "assistant", content: [{ type: "text", text: "aborted" }], stopReason: "aborted",
+					usage: { input: 9999, output: 1, cacheRead: 0, cacheWrite: 0 } },
+				{ role: "assistant", content: [{ type: "text", text: "turn2" }], stopReason: "stop",
+					usage: { input: 100, output: 150, cacheRead: 900, cacheWrite: 0 } },
+			] as never,
+		}));
+		// Total prompt = (200+800) + (100+900) = 2000; read = 900 => 45.0%
+		// Latest prompt = 100 + 900 = 1000; read = 900 => 90.0%
+		expect(result.cache).toEqual({
+			hitPercent: 45,
+			latestHitPercent: 90,
+			readTokens: 900,
+			writeTokens: 800,
+			inputTokens: 300,
+			outputTokens: 250,
+			turns: 2,
+		});
+	});
+	it("reports null cache hit percent when provider omits cache telemetry", () => {
+		const result = buildContextUsage("s-nocache", fixture());
+		expect(result.cache).toMatchObject({
+			hitPercent: null,
+			latestHitPercent: null,
+			inputTokens: 64000,
+			outputTokens: 1700,
+			turns: 1,
+		});
+	});
+	it("tracks weighted streaming speed and TTFT while ignoring ultra-short burst samples", () => {
+		clearSessionSpeedMetrics();
+		recordSessionSpeedSample("s-speed", { outputTokens: 100, ttftMs: 1200, genDurationMs: 2000 });
+		recordSessionSpeedSample("s-speed", { outputTokens: 200, ttftMs: 800, genDurationMs: 2000 });
+		// Ultra-short 1-token burst still records TTFT? No, 1 token < min tokens: TTFT counts, speed skipped.
+		recordSessionSpeedSample("s-speed", { outputTokens: 1, ttftMs: 1000, genDurationMs: 10 });
+		const metrics = getSessionSpeedMetrics("s-speed");
+		expect(metrics).toEqual({
+			latestTokensPerSec: 100,
+			avgTokensPerSec: 75,
+			latestTtftMs: 1000,
+			avgTtftMs: 1000,
+			samples: 3,
+		});
+		const result = buildContextUsage("s-speed", fixture());
+		expect(result.speed).toEqual(metrics);
+		clearSessionSpeedMetrics();
+	});
+});
+
+describe("createPromptObserver TTFT and speed telemetry", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		clearSessionSpeedMetrics();
+	});
+
+	it("anchors TTFT on pre-request turn boundary rather than post-header assistant message_start", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(10_000);
+		const observe = createPromptObserver({ promptStartTime: 10_000, sessionId: "s-ttft" });
+
+		observe({ type: "turn_start" } as never);
+		// User message flushes 10ms after turn_start, right before streamAssistantResponse.
+		vi.advanceTimersByTime(10);
+		observe({ type: "message_start", message: { role: "user" } } as never);
+		observe({ type: "message_end", message: { role: "user" } } as never);
+
+		// Provider prefill + HTTP header latency: 850ms before assistant message_start.
+		vi.advanceTimersByTime(850);
+		observe({ type: "message_start", message: { role: "assistant", provider: "p", model: "m" } } as never);
+
+		// First text delta arrives 50ms after HTTP headers (900ms total TTFT).
+		vi.advanceTimersByTime(50);
+		observe({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", delta: "Hello" },
+		} as never);
+
+		// Pure generation lasts 2000ms for 100 output tokens => 50 tok/s.
+		vi.advanceTimersByTime(2_000);
+		observe({
+			type: "message_end",
+			message: {
+				role: "assistant",
+				stopReason: "stop",
+				usage: { input: 500, output: 100, cacheRead: 0, cacheWrite: 0 },
+			},
+		} as never);
+
+		expect(getSessionSpeedMetrics("s-ttft")).toEqual({
+			latestTokensPerSec: 50,
+			avgTokensPerSec: 50,
+			latestTtftMs: 900,
+			avgTtftMs: 900,
+			samples: 1,
+		});
+	});
+
+	it("excludes failed retry backoff and post-assistant tool execution from next turn TTFT", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(20_000);
+		const observe = createPromptObserver({ promptStartTime: 20_000, sessionId: "s-retry" });
+
+		// Failed attempt followed by 5s retry backoff must not be recorded or bleed into next turn.
+		observe({ type: "turn_start" } as never);
+		vi.advanceTimersByTime(500);
+		observe({ type: "message_start", message: { role: "assistant" } } as never);
+		observe({ type: "message_end", message: { role: "assistant", stopReason: "error", usage: { input: 100, output: 0 } } } as never);
+		observe({ type: "turn_end", message: { role: "assistant", stopReason: "error" }, toolResults: [] } as never);
+		vi.advanceTimersByTime(5_000);
+
+		// Retry attempt succeeds with 600ms TTFT and 1000ms generation for 80 tokens (80 tok/s).
+		observe({ type: "turn_start" } as never);
+		vi.advanceTimersByTime(550);
+		observe({ type: "message_start", message: { role: "assistant" } } as never);
+		vi.advanceTimersByTime(50);
+		observe({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "..." } } as never);
+		vi.advanceTimersByTime(1_000);
+		observe({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "toolUse", usage: { input: 100, output: 80 } },
+		} as never);
+		// Tool runs for 3000ms and emits toolResult message_end before turn_end.
+		vi.advanceTimersByTime(3_000);
+		observe({ type: "message_end", message: { role: "toolResult", toolName: "read" } } as never);
+		observe({ type: "turn_end", message: { role: "assistant", stopReason: "toolUse" }, toolResults: [] } as never);
+
+		// Next turn takes 400ms TTFT and 1000ms generation for 120 tokens (120 tok/s).
+		observe({ type: "turn_start" } as never);
+		vi.advanceTimersByTime(400);
+		observe({ type: "message_start", message: { role: "assistant" } } as never);
+		observe({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Done" } } as never);
+		vi.advanceTimersByTime(1_000);
+		observe({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "stop", usage: { input: 200, output: 120 } },
+		} as never);
+
+		expect(getSessionSpeedMetrics("s-retry")).toEqual({
+			latestTokensPerSec: 120,
+			avgTokensPerSec: 100,
+			latestTtftMs: 400,
+			avgTtftMs: 500,
+			samples: 2,
+		});
+	});
+});
+
+afterEach(() => {
+	clearSessionSpeedMetrics();
 });

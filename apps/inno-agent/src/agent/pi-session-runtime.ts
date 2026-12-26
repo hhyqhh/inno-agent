@@ -786,7 +786,7 @@ export class PiSessionRuntime {
 			let loopGuard = new LLMReplyLoopGuard();
 			let loopTripped = false;
 
-			const promptObserver = createPromptObserver({ promptStartTime });
+			const promptObserver = createPromptObserver({ promptStartTime, sessionId });
 			const obsUnsub = session.subscribe(promptObserver);
 
 			const unsubscribe = session.subscribe((event) => {

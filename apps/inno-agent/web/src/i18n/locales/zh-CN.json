@@ -190,6 +190,23 @@
 		"note": "总量由 Pi SDK 根据模型用量及后续消息估算。分类为按总量校准的估算值，占比以完整上下文窗口为分母；工具返回内容计入对话消息。",
 		"estimatedNote": "尚无模型用量回报，总量和分类均为估算，包含系统提示词、工具定义与消息。占比以完整上下文窗口为分母。",
 		"unknownNote": "未知用量不会显示为 0%。会话激活、模型响应或连接恢复后自动更新。",
+		"tooltipCache": "缓存命中 {{percent}}",
+		"tooltipSpeed": "{{speed}} tok/s",
+		"metrics": {
+			"sectionTitle": "缓存与性能",
+			"turns": "{{count}} 次响应",
+			"cacheHit": "缓存命中",
+			"latestHit": "本轮 {{percent}}",
+			"noCacheReported": "当前模型未上报",
+			"cacheDetail": "命中读 {{read}} · 缓存写入 {{write}} · 新输入 {{fresh}}",
+			"outputSpeed": "输出速度",
+			"avgSpeed": "均速 {{speed}}",
+			"ttft": "首字延迟",
+			"avgTtft": "均值 {{latency}}",
+			"awaitingNext": "下次模型响应后更新",
+			"cumulative": "累计用量",
+			"cumulativeDetail": "输入 {{input}}（缓存读 {{cached}}）· 输出 {{output}}"
+		},
 		"categories": {
 			"system": "系统提示词",
 			"tools": "工具及子智能体",

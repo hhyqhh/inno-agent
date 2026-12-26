@@ -86,6 +86,55 @@ function normalizeQuestionMetadata(
 
 const VALID_CONTEXT_BREAKDOWN_IDS = new Set(["system", "tools", "messages", "mcp", "skills"]);
 
+function parseOptionalNonNegNumber(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function parseOptionalNullableNonNeg(value: unknown): number | null | undefined {
+	if (value === null) return null;
+	const parsed = parseOptionalNonNegNumber(value);
+	return parsed === null ? undefined : parsed;
+}
+
+function parsePersistedCacheMetrics(value: unknown): SessionContextUsage["cache"] | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as Record<string, unknown>;
+	const hitPercent = parseOptionalNullableNonNeg(raw.hitPercent);
+	const latestHitPercent = parseOptionalNullableNonNeg(raw.latestHitPercent);
+	const readTokens = parseOptionalNonNegNumber(raw.readTokens);
+	const writeTokens = parseOptionalNonNegNumber(raw.writeTokens);
+	const inputTokens = parseOptionalNonNegNumber(raw.inputTokens);
+	const outputTokens = parseOptionalNonNegNumber(raw.outputTokens);
+	const turns = parseOptionalNonNegNumber(raw.turns);
+	if (
+		hitPercent === undefined || latestHitPercent === undefined
+		|| readTokens === null || writeTokens === null
+		|| inputTokens === null || outputTokens === null
+		|| turns === null
+	) {
+		return undefined;
+	}
+	return { hitPercent, latestHitPercent, readTokens, writeTokens, inputTokens, outputTokens, turns };
+}
+
+function parsePersistedSpeedMetrics(value: unknown): SessionContextUsage["speed"] | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as Record<string, unknown>;
+	const latestTokensPerSec = parseOptionalNullableNonNeg(raw.latestTokensPerSec);
+	const avgTokensPerSec = parseOptionalNullableNonNeg(raw.avgTokensPerSec);
+	const latestTtftMs = parseOptionalNullableNonNeg(raw.latestTtftMs);
+	const avgTtftMs = parseOptionalNullableNonNeg(raw.avgTtftMs);
+	const samples = parseOptionalNonNegNumber(raw.samples);
+	if (
+		latestTokensPerSec === undefined || avgTokensPerSec === undefined
+		|| latestTtftMs === undefined || avgTtftMs === undefined
+		|| samples === null
+	) {
+		return undefined;
+	}
+	return { latestTokensPerSec, avgTokensPerSec, latestTtftMs, avgTtftMs, samples };
+}
+
 function parsePersistedContextUsage(raw: string, expectedSessionId: string): SessionContextUsage | null {
 	try {
 		const parsed = JSON.parse(raw) as Partial<SessionContextUsage> | null;
@@ -118,6 +167,8 @@ function parsePersistedContextUsage(raw: string, expectedSessionId: string): Ses
 			}
 			breakdown.push({ id: part.id, tokens: part.tokens, percent: part.percent });
 		}
+		const cache = parsePersistedCacheMetrics(parsed.cache);
+		const speed = parsePersistedSpeedMetrics(parsed.speed);
 		return {
 			sessionId: expectedSessionId,
 			status: parsed.status,
@@ -126,6 +177,8 @@ function parsePersistedContextUsage(raw: string, expectedSessionId: string): Ses
 			contextWindow,
 			percent: parsed.status === "ready" ? parsed.percent! : null,
 			breakdown,
+			...(cache ? { cache } : {}),
+			...(speed ? { speed } : {}),
 		};
 	} catch {
 		return null;

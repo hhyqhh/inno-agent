@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { ArrowUpDown, Gauge, Timer, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Tooltip, useTooltipDelay } from "../ui/index.js";
 import { useContextUsage } from "./useContextUsage.js";
@@ -9,6 +9,17 @@ export function formatContextTokens(value: number): string {
 	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
 	if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
 	return String(Math.round(value));
+}
+
+export function formatLatencyMs(ms: number): string {
+	if (ms >= 10_000) return `${(ms / 1_000).toFixed(1)}s`;
+	if (ms >= 1_000) return `${(ms / 1_000).toFixed(2).replace(/0$/, "")}s`;
+	return `${Math.round(ms)}ms`;
+}
+
+export function formatTokensPerSec(rate: number): string {
+	if (rate >= 100) return String(Math.round(rate));
+	return rate.toFixed(1);
 }
 
 function formatSummaryTokens(value: number): string {
@@ -99,7 +110,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			const viewportWidth = view?.width ?? window.innerWidth;
 			const width = Math.min(open ? 336 : known ? 240 : 180, viewportWidth - 16);
 			const maxHeight = Math.max(0, (view?.height ?? window.innerHeight) - 16);
-			const height = Math.min(panel.current?.offsetHeight || (open ? 380 : 40), maxHeight);
+			const height = Math.min(panel.current?.offsetHeight || (open ? 480 : 40), maxHeight);
 			const maxTop = viewportTop + maxHeight + 8 - height;
 			const above = rect.top - height - 10;
 			const maxLeft = viewportLeft + viewportWidth - width - 8;
@@ -148,6 +159,41 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	}, [open]);
 
 	const fill = known ? Math.max(0, Math.min(100, percent)) : 0;
+	const cache = data?.status === "ready" ? data.cache : undefined;
+	const speed = data?.status === "ready" ? data.speed : undefined;
+	const hasMetrics = Boolean(known && (cache || speed));
+	const cacheHit = cache?.hitPercent ?? null;
+	const latestCacheHit = cache?.latestHitPercent ?? null;
+	const cacheTone = cacheHit === null ? "muted" : cacheHit >= 70 ? "good" : cacheHit < 30 ? "warn" : "neutral";
+	const totalInputAll = cache ? cache.inputTokens + cache.readTokens + cache.writeTokens : 0;
+	const totalCumulative = cache ? totalInputAll + cache.outputTokens : 0;
+
+	const tooltipPerfParts: string[] = [];
+	if (cacheHit !== null) {
+		tooltipPerfParts.push(t("contextUsage.tooltipCache", { percent: `${cacheHit.toFixed(1)}%` }));
+	}
+	if (speed?.latestTokensPerSec != null) {
+		tooltipPerfParts.push(t("contextUsage.tooltipSpeed", { speed: formatTokensPerSec(speed.latestTokensPerSec) }));
+	}
+	const tooltipPerfLine = tooltipPerfParts.join(" · ");
+
+	// Only render token breakdown tooltip when cache telemetry was actually reported;
+	// otherwise let the Tooltip fall back to `noCacheReported`.
+	const cacheTooltipText = cache && cacheHit !== null
+		? t("contextUsage.metrics.cacheDetail", {
+			read: cache.readTokens.toLocaleString(),
+			write: cache.writeTokens.toLocaleString(),
+			fresh: cache.inputTokens.toLocaleString(),
+		})
+		: "";
+	const cumulativeTooltipText = cache
+		? t("contextUsage.metrics.cumulativeDetail", {
+			input: totalInputAll.toLocaleString(),
+			cached: cache.readTokens.toLocaleString(),
+			output: cache.outputTokens.toLocaleString(),
+		})
+		: "";
+
 	return <>
 		<button ref={trigger} type="button" className="inno-context-trigger" aria-label={`${t("contextUsage.title")} · ${summary}`}
 			aria-haspopup={known ? "dialog" : undefined} aria-expanded={known ? open : undefined} aria-controls={open ? id : undefined}
@@ -166,7 +212,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 					strokeWidth="2.5" strokeLinecap="round" pathLength="100" strokeDasharray={`${fill} 100`} transform="rotate(-90 12 12)" opacity={fill ? 1 : 0} />
 			</svg>
 		</button>
-		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface inno-context-panel" data-side={side} style={position}>
+		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface inno-context-panel inno-stable-scroll" data-side={side} style={position}>
 			<div className="inno-context-header"><h3 id={`${id}-title`}>{t("contextUsage.title")}</h3>
 				<button ref={closeButton} type="button" className="inno-context-close" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></button>
 			</div>
@@ -180,7 +226,92 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 				<span className={`inno-context-dot inno-context-color-${part.id}`} /><span>{t(`contextUsage.categories.${part.id}`)}</span>
 				<Tooltip label={`${part.tokens.toLocaleString()} tokens`} tier="passive"><span className="inno-context-part-value">{part.percent.toFixed(1)}%</span></Tooltip>
 			</li>)}</ul>}
+			{hasMetrics && <section className="inno-context-metrics" aria-label={t("contextUsage.metrics.sectionTitle")}>
+				<div className="inno-context-metrics-head">
+					<span>{t("contextUsage.metrics.sectionTitle")}</span>
+					{cache && cache.turns > 0 && <span className="inno-context-metrics-turns">{t("contextUsage.metrics.turns", { count: cache.turns })}</span>}
+				</div>
+				<ul className="inno-context-metrics-list">
+					<li className="inno-context-metric-row" data-tone={cacheTone}>
+						<span className="inno-context-metric-label">
+							<Zap size={13} aria-hidden="true" />
+							<span>{t("contextUsage.metrics.cacheHit")}</span>
+						</span>
+						<Tooltip label={cacheTooltipText || t("contextUsage.metrics.noCacheReported")} tier="passive">
+							<span className="inno-context-metric-values">
+								<span className="inno-context-metric-primary">
+									{cacheHit !== null ? `${cacheHit.toFixed(1)}%` : "—"}
+								</span>
+								{latestCacheHit !== null && <span className="inno-context-metric-secondary">
+									{t("contextUsage.metrics.latestHit", { percent: `${latestCacheHit.toFixed(1)}%` })}
+								</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row">
+						<span className="inno-context-metric-label">
+							<Gauge size={13} aria-hidden="true" />
+							<span>{t("contextUsage.metrics.outputSpeed")}</span>
+						</span>
+						<Tooltip label={speed?.latestTokensPerSec == null ? t("contextUsage.metrics.awaitingNext") : ""} tier="passive" disabled={speed?.latestTokensPerSec != null}>
+							<span className="inno-context-metric-values">
+								{speed?.latestTokensPerSec != null ? <>
+									<span className="inno-context-metric-primary">
+										{formatTokensPerSec(speed.latestTokensPerSec)}
+										<span className="inno-context-metric-unit"> tok/s</span>
+									</span>
+									{speed.avgTokensPerSec != null && speed.samples > 1 && <span className="inno-context-metric-secondary">
+										{t("contextUsage.metrics.avgSpeed", { speed: formatTokensPerSec(speed.avgTokensPerSec) })}
+									</span>}
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row">
+						<span className="inno-context-metric-label">
+							<Timer size={13} aria-hidden="true" />
+							<span>{t("contextUsage.metrics.ttft")}</span>
+						</span>
+						<Tooltip label={speed?.latestTtftMs == null ? t("contextUsage.metrics.awaitingNext") : ""} tier="passive" disabled={speed?.latestTtftMs != null}>
+							<span className="inno-context-metric-values">
+								{speed?.latestTtftMs != null ? <>
+									<span className="inno-context-metric-primary">
+										{formatLatencyMs(speed.latestTtftMs)}
+									</span>
+									{speed.avgTtftMs != null && speed.samples > 1 && <span className="inno-context-metric-secondary">
+										{t("contextUsage.metrics.avgTtft", { latency: formatLatencyMs(speed.avgTtftMs) })}
+									</span>}
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row">
+						<span className="inno-context-metric-label">
+							<ArrowUpDown size={13} aria-hidden="true" />
+							<span>{t("contextUsage.metrics.cumulative")}</span>
+						</span>
+						<Tooltip label={cumulativeTooltipText || t("contextUsage.metrics.awaitingNext")} tier="passive">
+							<span className="inno-context-metric-values">
+								{cache ? <>
+									<span className="inno-context-metric-primary">
+										{formatContextTokens(totalCumulative)}
+									</span>
+									<span className="inno-context-metric-secondary">
+										↑{formatContextTokens(totalInputAll)} ↓{formatContextTokens(cache.outputTokens)}
+									</span>
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+				</ul>
+			</section>}
 			<p className="inno-context-note">{known ? t(data?.source === "estimated" ? "contextUsage.estimatedNote" : "contextUsage.note") : t("contextUsage.unknownNote")}</p>
-		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip" style={position}>{summary}</div>, document.body)}
+		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip" style={position}>
+			<div>{summary}</div>
+			{tooltipPerfLine && <div className="inno-context-tooltip-perf">{tooltipPerfLine}</div>}
+		</div>, document.body)}
 	</>;
 }

@@ -1,7 +1,146 @@
 import { estimateTokens, type AgentSession } from "@earendil-works/pi-coding-agent";
-import type { SessionContextUsage } from "../shared/context-usage.js";
+import type { SessionCacheMetrics, SessionContextUsage, SessionSpeedMetrics } from "../shared/context-usage.js";
 
 type ContextSession = Pick<AgentSession, "getContextUsage" | "systemPrompt" | "messages" | "getAllTools" | "getActiveToolNames">;
+
+const MAX_TRACKED_SPEED_SESSIONS = 64;
+const MIN_SPEED_OUTPUT_TOKENS = 2;
+const MIN_SPEED_DURATION_MS = 80;
+
+interface SpeedBucket {
+	totalOutputTokens: number;
+	totalGenMs: number;
+	speedSamples: number;
+	latestTokensPerSec: number | null;
+	totalTtftMs: number;
+	ttftSamples: number;
+	latestTtftMs: number | null;
+}
+
+const speedBuckets = new Map<string, SpeedBucket>();
+
+function roundOneDecimal(value: number): number {
+	return Math.round(value * 10) / 10;
+}
+
+export interface SpeedSampleInput {
+	outputTokens: number;
+	ttftMs: number;
+	genDurationMs: number;
+}
+
+/** Record streaming timing for one valid assistant response (in-memory LRU per session). */
+export function recordSessionSpeedSample(sessionId: string, sample: SpeedSampleInput): void {
+	if (!sessionId) return;
+	const hasTtft = Number.isFinite(sample.ttftMs) && sample.ttftMs >= 0;
+	const hasSpeed = Number.isFinite(sample.outputTokens) && sample.outputTokens >= MIN_SPEED_OUTPUT_TOKENS
+		&& Number.isFinite(sample.genDurationMs) && sample.genDurationMs >= MIN_SPEED_DURATION_MS;
+	if (!hasTtft && !hasSpeed) return;
+
+	let bucket = speedBuckets.get(sessionId);
+	if (bucket) {
+		speedBuckets.delete(sessionId);
+	} else {
+		bucket = {
+			totalOutputTokens: 0,
+			totalGenMs: 0,
+			speedSamples: 0,
+			latestTokensPerSec: null,
+			totalTtftMs: 0,
+			ttftSamples: 0,
+			latestTtftMs: null,
+		};
+	}
+
+	if (hasTtft) {
+		const ttft = Math.round(sample.ttftMs);
+		bucket.totalTtftMs += ttft;
+		bucket.ttftSamples += 1;
+		bucket.latestTtftMs = ttft;
+	}
+	if (hasSpeed) {
+		bucket.totalOutputTokens += sample.outputTokens;
+		bucket.totalGenMs += sample.genDurationMs;
+		bucket.speedSamples += 1;
+		bucket.latestTokensPerSec = roundOneDecimal(sample.outputTokens / (sample.genDurationMs / 1000));
+	}
+
+	speedBuckets.set(sessionId, bucket);
+	while (speedBuckets.size > MAX_TRACKED_SPEED_SESSIONS) {
+		const oldest = speedBuckets.keys().next().value;
+		if (oldest === undefined) break;
+		speedBuckets.delete(oldest);
+	}
+}
+
+export function getSessionSpeedMetrics(sessionId: string): SessionSpeedMetrics | undefined {
+	const bucket = speedBuckets.get(sessionId);
+	if (!bucket || (bucket.speedSamples === 0 && bucket.ttftSamples === 0)) return undefined;
+	return {
+		latestTokensPerSec: bucket.latestTokensPerSec,
+		avgTokensPerSec: bucket.totalGenMs > 0 ? roundOneDecimal(bucket.totalOutputTokens / (bucket.totalGenMs / 1000)) : null,
+		latestTtftMs: bucket.latestTtftMs,
+		avgTtftMs: bucket.ttftSamples > 0 ? Math.round(bucket.totalTtftMs / bucket.ttftSamples) : null,
+		samples: Math.max(bucket.speedSamples, bucket.ttftSamples),
+	};
+}
+
+export function clearSessionSpeedMetrics(sessionId?: string): void {
+	if (sessionId) speedBuckets.delete(sessionId);
+	else speedBuckets.clear();
+}
+
+function finiteNonNeg(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function summarizeCacheMetrics(messages: ContextSession["messages"]): SessionCacheMetrics | undefined {
+	let inputTokens = 0;
+	let outputTokens = 0;
+	let readTokens = 0;
+	let writeTokens = 0;
+	let turns = 0;
+	let latestInput = 0;
+	let latestRead = 0;
+	let latestWrite = 0;
+
+	for (const m of messages) {
+		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") continue;
+		const usage = m.usage;
+		if (!usage) continue;
+		const input = finiteNonNeg(usage.input);
+		const output = finiteNonNeg(usage.output);
+		const cacheRead = finiteNonNeg(usage.cacheRead);
+		const cacheWrite = finiteNonNeg(usage.cacheWrite);
+		if (input + output + cacheRead + cacheWrite <= 0) continue;
+
+		inputTokens += input;
+		outputTokens += output;
+		readTokens += cacheRead;
+		writeTokens += cacheWrite;
+		turns += 1;
+		latestInput = input;
+		latestRead = cacheRead;
+		latestWrite = cacheWrite;
+	}
+
+	if (turns === 0) return undefined;
+	// Standard prompt-cache formula: cacheRead / (input + cacheRead + cacheWrite).
+	// When neither reads nor writes were reported across the whole session, return null
+	// instead of a misleading 0% for providers/gateways that omit cache telemetry.
+	const hasCacheActivity = readTokens > 0 || writeTokens > 0;
+	const totalPrompt = inputTokens + readTokens + writeTokens;
+	const latestPrompt = latestInput + latestRead + latestWrite;
+	return {
+		hitPercent: hasCacheActivity && totalPrompt > 0 ? roundOneDecimal((readTokens / totalPrompt) * 100) : null,
+		latestHitPercent: hasCacheActivity && latestPrompt > 0 ? roundOneDecimal((latestRead / latestPrompt) * 100) : null,
+		readTokens: Math.round(readTokens),
+		writeTokens: Math.round(writeTokens),
+		inputTokens: Math.round(inputTokens),
+		outputTokens: Math.round(outputTokens),
+		turns,
+	};
+}
 
 export function unavailableContextUsage(sessionId: string, status: "inactive" | "unavailable"): SessionContextUsage {
 	return { sessionId, status, source: "sdk", tokens: null, contextWindow: null, percent: null, breakdown: [] };
@@ -11,7 +150,11 @@ export function unavailableContextUsage(sessionId: string, status: "inactive" | 
  * Tool results stay in messages; tool schemas are counted only once. MCP attribution
  * uses extension provenance as well as names (direct MCP tools can have any prefix).
  */
-export function buildContextUsage(sessionId: string, session: ContextSession): SessionContextUsage {
+export function buildContextUsage(
+	sessionId: string,
+	session: ContextSession,
+	speedOverride?: SessionSpeedMetrics,
+): SessionContextUsage {
 	const usage = session.getContextUsage();
 	if (!usage || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) {
 		return unavailableContextUsage(sessionId, "unavailable");
@@ -39,8 +182,8 @@ export function buildContextUsage(sessionId: string, session: ContextSession): S
 	const weightTotal = entries.reduce((sum, [, value]) => sum + value, 0);
 	// Before the first successful provider response the SDK only estimates messages,
 	// omitting the system prompt and schemas. Include them in the initial estimate.
-	const hasUsage = session.messages.some((m) => m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted"
-		&& m.usage.input + m.usage.output + m.usage.cacheRead + m.usage.cacheWrite > 0);
+	const cache = summarizeCacheMetrics(session.messages);
+	const hasUsage = cache !== undefined;
 	const rawTotal = hasUsage ? usage.tokens : weightTotal;
 	if (!Number.isFinite(rawTotal) || rawTotal < 0) return unavailableContextUsage(sessionId, "unavailable");
 	const tokens = Math.round(rawTotal);
@@ -53,9 +196,12 @@ export function buildContextUsage(sessionId: string, session: ContextSession): S
 	for (const part of [...parts].sort((a, b) => b.remainder - a.remainder)) {
 		if (remaining-- > 0) part.tokens++;
 	}
+	const speed = speedOverride ?? getSessionSpeedMetrics(sessionId);
 	return {
 		...base, status: "ready", source: hasUsage ? "sdk" : "estimated", tokens,
 		percent: tokens / usage.contextWindow * 100,
 		breakdown: parts.map(({ id, tokens }) => ({ id, tokens, percent: tokens / usage.contextWindow * 100 })),
+		...(cache ? { cache } : {}),
+		...(speed ? { speed } : {}),
 	};
 }

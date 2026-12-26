@@ -119,6 +119,22 @@ describe("SessionMetadataStore", () => {
 				{ id: "system" as const, tokens: 1200, percent: 0.9375 },
 				{ id: "messages" as const, tokens: 3000, percent: 2.34375 },
 			],
+			cache: {
+				hitPercent: 84.5,
+				latestHitPercent: 91.2,
+				readTokens: 12000,
+				writeTokens: 1200,
+				inputTokens: 1000,
+				outputTokens: 850,
+				turns: 3,
+			},
+			speed: {
+				latestTokensPerSec: 64.2,
+				avgTokensPerSec: 58.7,
+				latestTtftMs: 1120,
+				avgTtftMs: 1340,
+				samples: 3,
+			},
 		};
 
 		store.writeSessionContextUsage(snapshot, "deepseek:v4");

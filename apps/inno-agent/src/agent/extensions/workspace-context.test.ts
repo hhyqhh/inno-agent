@@ -127,6 +127,24 @@ describe("observability extractUsage cacheHitRatio", () => {
 			cacheHitRatio: 0.8,
 		});
 	});
+	it("includes cacheWrite in cacheHitRatio denominator", () => {
+		const summary = extractUsage({
+			role: "assistant",
+			usage: {
+				input: 100,
+				output: 40,
+				cacheRead: 600,
+				cacheWrite: 300,
+				totalTokens: 1040,
+				cost: { total: 0.01 },
+			},
+		});
+		expect(summary).toMatchObject({
+			cacheReadTokens: 600,
+			cacheWriteTokens: 300,
+			cacheHitRatio: 0.6,
+		});
+	});
 });
 
 describe("workspace-guard worker fail-closed and snapshot enforcement", () => {

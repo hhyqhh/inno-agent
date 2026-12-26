@@ -190,6 +190,23 @@
 		"note": "Pi SDK estimates the total from model usage and subsequent messages. Categories are estimates scaled to that total; percentages use the full context window. Tool results count as messages.",
 		"estimatedNote": "No model usage reported yet. Total and categories are estimates including the system prompt, tool definitions and messages. Percentages use the full context window.",
 		"unknownNote": "Unknown usage is not shown as 0%. Updates automatically after session activation, a model response or reconnection.",
+		"tooltipCache": "Cache {{percent}}",
+		"tooltipSpeed": "{{speed}} tok/s",
+		"metrics": {
+			"sectionTitle": "Cache & speed",
+			"turns": "{{count}} replies",
+			"cacheHit": "Cache hit",
+			"latestHit": "Last {{percent}}",
+			"noCacheReported": "Not reported",
+			"cacheDetail": "Read {{read}} · Write {{write}} · Fresh {{fresh}}",
+			"outputSpeed": "Output speed",
+			"avgSpeed": "Avg {{speed}}",
+			"ttft": "First token",
+			"avgTtft": "Avg {{latency}}",
+			"awaitingNext": "Updates after next reply",
+			"cumulative": "Total tokens",
+			"cumulativeDetail": "Input {{input}} (cached {{cached}}) · Output {{output}}"
+		},
 		"categories": {
 			"system": "System prompt",
 			"tools": "Tools & subagents",

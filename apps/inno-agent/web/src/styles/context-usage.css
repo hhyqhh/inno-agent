@@ -15,36 +15,125 @@
 	position: fixed; z-index: 180; box-sizing: border-box; overflow: auto;
 }
 .inno-context-panel {
-	padding: 20px;
+	padding: 18px;
 	transform-origin: bottom center;
 }
 .inno-context-panel[data-side="bottom"] {
 	transform-origin: top center;
 }
-.inno-context-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.inno-context-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .inno-context-header h3 { margin: 0; font-size: var(--inno-font-size-body-sm); font-weight: 500; }
 .inno-context-close { width: 28px; height: 28px; margin-right: -6px; }
 .inno-context-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font-variant-numeric: tabular-nums; }
 .inno-context-total strong { font-size: calc(var(--inno-ui-font-size) * 2 + 2px); line-height: 1.2; font-weight: 600; letter-spacing: -1px; }
 .inno-context-total > span { color: var(--inno-text-muted); font-size: var(--inno-font-size-body-xs); }
-.inno-context-bar { display: flex; height: 9px; margin-top: 13px; overflow: hidden; border-radius: 99px; background: var(--inno-surface-muted); }
+.inno-context-bar { display: flex; height: 8px; margin-top: 12px; overflow: hidden; border-radius: 99px; background: var(--inno-surface-muted); }
 .inno-context-bar > span { flex-shrink: 0; }
 .inno-context-bar > span + span { box-shadow: -1px 0 0 var(--inno-surface); }
-.inno-context-breakdown { list-style: none; padding: 0; margin: 20px 0 0; }
-.inno-context-breakdown li { display: flex; align-items: center; gap: 11px; padding: 8px 0; font-size: var(--inno-font-size-body-sm); }
-.inno-context-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.inno-context-breakdown { list-style: none; padding: 0; margin: 14px 0 0; }
+.inno-context-breakdown li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: var(--inno-font-size-body-sm); }
+.inno-context-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .inno-context-part-value { margin-left: auto; color: var(--inno-text-muted); font-variant-numeric: tabular-nums; }
 .inno-context-color-system { background: #08b99a; }
 .inno-context-color-tools { background: #e9b563; }
 .inno-context-color-messages { background: #8657ff; }
 .inno-context-color-mcp { background: #27c4d8; }
 .inno-context-color-skills { background: #5383ff; }
-.inno-context-note { margin: 16px 0 0; font-size: var(--inno-font-size-micro); line-height: 1.6; color: var(--inno-text-muted); }
+
+.inno-context-metrics {
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--inno-border);
+}
+.inno-context-metrics-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 6px;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
+	color: var(--inno-text-subtle);
+}
+.inno-context-metrics-turns {
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+.inno-context-metrics-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.inno-context-metric-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 5px 0;
+	font-size: var(--inno-font-size-body-sm);
+}
+.inno-context-metric-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--inno-text);
+}
+.inno-context-metric-label svg {
+	flex-shrink: 0;
+	color: var(--inno-text-subtle);
+}
+.inno-context-metric-values {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.inno-context-metric-primary {
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 500;
+	color: var(--inno-text);
+}
+.inno-context-metric-row[data-tone="good"] .inno-context-metric-primary {
+	font-weight: 600;
+	color: var(--inno-success);
+}
+.inno-context-metric-row[data-tone="warn"] .inno-context-metric-primary {
+	font-weight: 600;
+	color: var(--inno-warning);
+}
+.inno-context-metric-row[data-tone="muted"] .inno-context-metric-primary,
+.inno-context-metric-empty {
+	font-weight: 400;
+	color: var(--inno-text-subtle);
+}
+.inno-context-metric-unit {
+	font-size: var(--inno-font-size-micro);
+	font-weight: 400;
+	color: var(--inno-text-muted);
+}
+.inno-context-metric-secondary {
+	font-size: var(--inno-font-size-micro);
+	color: var(--inno-text-subtle);
+}
+
+.inno-context-note { margin: 12px 0 0; font-size: var(--inno-font-size-micro); line-height: 1.55; color: var(--inno-text-muted); }
 .inno-context-tooltip {
 	border: 1px solid var(--inno-border); background: var(--inno-surface); color: var(--inno-text);
 	box-shadow: var(--inno-shadow-soft);
 	padding: 9px 12px; border-radius: 8px; font-size: var(--inno-font-size-body-xs); line-height: 1.45; text-align: center; white-space: pre-line; pointer-events: none;
 }
+.inno-context-tooltip-perf {
+	margin-top: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--inno-border);
+	font-size: var(--inno-font-size-micro);
+	color: var(--inno-text-muted);
+	font-variant-numeric: tabular-nums;
+}
 @media (prefers-reduced-motion: reduce) {
-	.inno-context-trigger, .inno-context-close { transition: none; }
+	.inno-context-trigger,
+	.inno-context-close { transition: none; }
 }

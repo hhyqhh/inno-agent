@@ -12,6 +12,7 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { createLogger, sanitizeHomePath } from "../logger.js";
+import { recordSessionSpeedSample } from "./context-usage.js";
 
 // ---------------------------------------------------------------------------
 // Child logger — also exported so pi-runner.ts can use it for auto_retry events
@@ -119,7 +120,9 @@ export function extractUsage(m: unknown): Record<string, unknown> | null {
   const cost = usage.cost as Record<string, number> | undefined;
   const inputTokens = typeof usage.input === "number" ? usage.input : undefined;
   const cacheReadTokens = typeof usage.cacheRead === "number" ? usage.cacheRead : undefined;
-  const promptBase = (inputTokens ?? 0) + (cacheReadTokens ?? 0);
+  const cacheWriteTokens = typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined;
+  // Include cacheWrite in the denominator so cold-start / re-cached turns are not inflated.
+  const promptBase = (inputTokens ?? 0) + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0);
   const cacheHitRatio = promptBase > 0 && cacheReadTokens !== undefined
     ? Math.round((cacheReadTokens / promptBase) * 10000) / 10000
     : undefined;
@@ -249,12 +252,21 @@ export function createObservabilityExtension(): ExtensionFactory {
 export interface PromptObserverOptions {
   /** Timestamp (ms) when the prompt started, used for elapsedMs in retries. */
   promptStartTime: number;
+  /** Active session id for recording in-memory streaming speed and TTFT metrics. */
+  sessionId?: string;
 }
 
 export function createPromptObserver(
   opts: PromptObserverOptions,
 ): (event: AgentSessionEvent) => void {
-  const { promptStartTime } = opts;
+  const { promptStartTime, sessionId } = opts;
+  // pi-ai providers emit stream "start" (mapped to assistant message_start) only
+  // after HTTP response headers arrive, so TTFT must anchor on the pre-request
+  // boundary (turn_start / preceding non-assistant message_end) rather than
+  // assistant message_start; otherwise network RTT and server prefill are omitted.
+  let turnRequestStartedAt: number | null = null;
+  let assistantStartedAt: number | null = null;
+  let assistantFirstDeltaAt: number | null = null;
 
   return (event: AgentSessionEvent) => {
     try {
@@ -278,12 +290,18 @@ export function createPromptObserver(
           break;
 
         case "turn_start":
+          turnRequestStartedAt = Date.now();
+          assistantStartedAt = null;
+          assistantFirstDeltaAt = null;
           obsLogger.info({
             event: "turn_start",
           });
           break;
 
         case "turn_end": {
+          turnRequestStartedAt = null;
+          assistantStartedAt = null;
+          assistantFirstDeltaAt = null;
           const msg = event.message as unknown as Record<string, unknown> | undefined;
           const usage = extractUsage(msg);
           obsLogger.info({
@@ -306,6 +324,8 @@ export function createPromptObserver(
             role: m?.role,
           };
           if (m?.role === "assistant") {
+            assistantStartedAt = Date.now();
+            assistantFirstDeltaAt = null;
             logObj.provider = m.provider;
             logObj.model = m.model;
           } else if (m?.role === "toolResult") {
@@ -315,10 +335,39 @@ export function createPromptObserver(
           break;
         }
 
+        case "message_update": {
+          if (assistantStartedAt !== null && assistantFirstDeltaAt === null) {
+            const ev = event.assistantMessageEvent as unknown as Record<string, unknown> | undefined;
+            const evType = typeof ev?.type === "string" ? ev.type : "";
+            if (
+              (evType === "text_delta" || evType === "thinking_delta" || evType === "toolcall_delta")
+              && typeof ev?.delta === "string" && ev.delta.length > 0
+            ) {
+              assistantFirstDeltaAt = Date.now();
+            }
+          }
+          break;
+        }
+
         case "message_end": {
           const m = event.message as unknown as Record<string, unknown> | undefined;
           if (m?.role === "assistant") {
+            const requestStartedAt = turnRequestStartedAt ?? assistantStartedAt;
+            const streamStartedAt = assistantStartedAt;
+            const firstDeltaAt = assistantFirstDeltaAt;
+            turnRequestStartedAt = null;
+            assistantStartedAt = null;
+            assistantFirstDeltaAt = null;
             const usage = extractUsage(m);
+            if (sessionId && requestStartedAt !== null && m.stopReason !== "error" && m.stopReason !== "aborted") {
+              const endedAt = Date.now();
+              const outputTokens = typeof usage?.outputTokens === "number" ? usage.outputTokens : 0;
+              const ttftMs = Math.max(0, (firstDeltaAt ?? endedAt) - requestStartedAt);
+              const genDurationMs = firstDeltaAt !== null
+                ? Math.max(0, endedAt - firstDeltaAt)
+                : Math.max(0, endedAt - (streamStartedAt ?? requestStartedAt));
+              recordSessionSpeedSample(sessionId, { outputTokens, ttftMs, genDurationMs });
+            }
             obsLogger.info({
               event: "message_end",
               role: "assistant",
@@ -329,6 +378,11 @@ export function createPromptObserver(
               errorMessage: m.errorMessage || undefined,
             });
           } else {
+            // Advance pre-request anchor past user/system messages emitted right
+            // before streamAssistantResponse, while ignoring post-assistant toolResults.
+            if (turnRequestStartedAt !== null && assistantStartedAt === null) {
+              turnRequestStartedAt = Date.now();
+            }
             obsLogger.info({
               event: "message_end",
               role: m?.role ?? "unknown",
@@ -378,6 +432,9 @@ export function createPromptObserver(
           break;
 
         case "compaction_end":
+          if (turnRequestStartedAt !== null && assistantStartedAt === null) {
+            turnRequestStartedAt = Date.now();
+          }
           obsLogger.info({
             event: "compaction_end",
             reason: event.reason,

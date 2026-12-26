@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render as rawRender, screen, waitFor } from "@
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/index.js";
-import { ContextUsage, formatContextTokens } from "./ContextUsage.js";
+import { ContextUsage, formatContextTokens, formatLatencyMs, formatTokensPerSec } from "./ContextUsage.js";
 import { CONTEXT_USAGE_CACHE_STORAGE_KEY } from "./useContextUsage.js";
 import { fetchSessionContextUsage, type SessionContextUsage } from "../../api/sessions.js";
 vi.mock("../../api/sessions.js", () => ({ fetchSessionContextUsage: vi.fn() }));
@@ -161,9 +161,74 @@ describe("ContextUsage", () => {
 		act(() => { vi.advanceTimersByTime(380); });
 		expect(screen.getByRole("tooltip")).toBeTruthy();
 	});
-	it("formats tokens", () => {
+	it("formats tokens, latency and throughput", () => {
 		expect(formatContextTokens(262144)).toBe("262.1K");
 		expect(formatContextTokens(2000000)).toBe("2.0M");
 		expect(formatContextTokens(0)).toBe("0");
+		expect(formatLatencyMs(640)).toBe("640ms");
+		expect(formatLatencyMs(1250)).toBe("1.25s");
+		expect(formatLatencyMs(1200)).toBe("1.2s");
+		expect(formatLatencyMs(12340)).toBe("12.3s");
+		expect(formatTokensPerSec(62.44)).toBe("62.4");
+		expect(formatTokensPerSec(148.6)).toBe("149");
+	});
+	it("renders cache hit, throughput, TTFT and cumulative cards when telemetry is available", async () => {
+		fetchUsage.mockResolvedValue({
+			...data,
+			cache: {
+				hitPercent: 88.4,
+				latestHitPercent: 94.1,
+				readTokens: 128400,
+				writeTokens: 14200,
+				inputTokens: 6100,
+				outputTokens: 6200,
+				turns: 4,
+			},
+			speed: {
+				latestTokensPerSec: 62.4,
+				avgTokensPerSec: 58.1,
+				latestTtftMs: 1200,
+				avgTtftMs: 1500,
+				samples: 4,
+			},
+		});
+		renderUsage();
+		const trigger = await screen.findByRole("button", { name: /25.1%/ });
+		fireEvent.mouseEnter(trigger);
+		expect(screen.getByRole("tooltip").querySelector(".inno-context-tooltip-perf")).toBeTruthy();
+		fireEvent.click(trigger);
+		const panel = screen.getByRole("dialog");
+		expect(panel.textContent).toContain("88.4%");
+		expect(panel.textContent).toContain("62.4");
+		expect(panel.textContent).toContain("tok/s");
+		expect(panel.textContent).toContain("1.2s");
+		expect(panel.textContent).toContain("154.9K");
+		expect(panel.querySelector('.inno-context-metric-row[data-tone="good"]')).toBeTruthy();
+	});
+	it("gracefully shows dash when provider does not report cache hit rate", async () => {
+		fetchUsage.mockResolvedValue({
+			...data,
+			cache: {
+				hitPercent: null,
+				latestHitPercent: null,
+				readTokens: 0,
+				writeTokens: 0,
+				inputTokens: 5000,
+				outputTokens: 400,
+				turns: 1,
+			},
+		});
+		renderUsage();
+		const trigger = await screen.findByRole("button", { name: /25.1%/ });
+		fireEvent.click(trigger);
+		const panel = screen.getByRole("dialog");
+		const cacheRow = panel.querySelector('.inno-context-metric-row[data-tone="muted"]');
+		expect(cacheRow?.textContent).toContain("—");
+		const cacheValues = cacheRow?.querySelector(".inno-context-metric-values");
+		expect(cacheValues).toBeTruthy();
+		fireEvent.pointerMove(cacheValues!);
+		await waitFor(() => {
+			expect(screen.getByRole("tooltip").textContent).toBe("contextUsage.metrics.noCacheReported");
+		});
 	});
 });

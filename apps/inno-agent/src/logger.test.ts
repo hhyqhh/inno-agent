@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
@@ -212,9 +212,29 @@ describe("logger", () => {
 		}
 		await rotateStream.flush();
 
-		await expect.poll(() => readdirSync(dir).some((name) => /^server-2026-06-09\.\d+\.log$/.test(name))).toBe(true);
-		const removed = await enforceLogQuota(dir, 200, "server", "server-2026-06-09.5.log");
-		expect(removed).toBeGreaterThan(0);
+		// Wait for both same-day shard creation and the stream's async quota sweep
+		// rather than racing against it with a second manual enforceLogQuota call.
+		await expect.poll(() => {
+			const serverFiles = readdirSync(dir).filter((name) => /^server-2026-06-09(?:\.\d+)?\.log$/.test(name));
+			const hasNumberedShard = serverFiles.some((name) => /^server-2026-06-09\.\d+\.log$/.test(name));
+			const totalBytes = serverFiles.reduce((sum, name) => sum + statSync(join(dir, name)).size, 0);
+			return hasNumberedShard && totalBytes > 0 && totalBytes <= 260;
+		}).toBe(true);
 		expect(readdirSync(dir)).toContain("channels-2026-06-08.log");
+
+		// Deterministic unit check for enforceLogQuota itself: deletes oldest shards
+		// first, preserves the active shard, and leaves unrelated prefixes intact.
+		const quotaDir = makeTempDir();
+		writeFileSync(join(quotaDir, "channels-2026-06-08.log"), "x".repeat(500));
+		writeFileSync(join(quotaDir, "server-2026-06-09.log"), "a".repeat(120));
+		writeFileSync(join(quotaDir, "server-2026-06-09.1.log"), "b".repeat(120));
+		writeFileSync(join(quotaDir, "server-2026-06-09.2.log"), "c".repeat(120));
+
+		const removed = await enforceLogQuota(quotaDir, 200, "server", "server-2026-06-09.2.log");
+		expect(removed).toBe(2);
+		expect(readdirSync(quotaDir).sort()).toEqual([
+			"channels-2026-06-08.log",
+			"server-2026-06-09.2.log",
+		]);
 	});
 });

@@ -6,8 +6,10 @@
  */
 
 import { tavily, type TavilySearchResponse } from "@tavily/core";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { bool, num, opt, str } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { logger } from "../logger.js";
 
@@ -39,41 +41,34 @@ function formatResults(resp: TavilySearchResponse): string {
 }
 
 export function createTavilyTools(configHolder: ConfigHolder): ToolDefinition[] {
-	const tool = defineTool({
+	const tool = defineInnoTool({
 		name: "web_search",
 		label: "联网搜索 (Tavily)",
 		description:
 			"通过 Tavily 搜索引擎联网检索最新信息，返回结果标题、URL、内容摘要和可选的综合答案。" +
 			"当用户的问题涉及时事、最新资讯、超出知识截止日期的事实，或明确要求联网查询时使用。" +
 			"优先用用户的语言构造 query；复杂或时效性强的查询可将 searchDepth 设为 advanced。",
-		parameters: Type.Object({
-			query: Type.String({ description: "搜索查询词" }),
-			searchDepth: Type.Optional(
-				Type.Union([Type.Literal("basic"), Type.Literal("advanced")], {
+		parameters: toolObj({
+			query: str({ description: "搜索查询词" }),
+			searchDepth: opt(
+				StringEnum(["basic", "advanced"] as const, {
 					description: "检索深度：basic 快速（默认），advanced 更全但更慢更贵",
 				}),
 			),
-			maxResults: Type.Optional(
-				Type.Number({ description: `返回结果条数（1-${MAX_RESULTS_LIMIT}，默认 ${DEFAULT_MAX_RESULTS}）` }),
+			maxResults: opt(
+				num({ description: `返回结果条数（1-${MAX_RESULTS_LIMIT}，默认 ${DEFAULT_MAX_RESULTS}）` }),
 			),
-			topic: Type.Optional(
-				Type.Union([Type.Literal("general"), Type.Literal("news"), Type.Literal("finance")], {
+			topic: opt(
+				StringEnum(["general", "news", "finance"] as const, {
 					description: "搜索主题：general（默认）/ news / finance",
 				}),
 			),
-			includeAnswer: Type.Optional(
-				Type.Boolean({ description: "是否返回 Tavily 综合摘要答案（默认 true）" }),
+			includeAnswer: opt(
+				bool({ description: "是否返回 Tavily 综合摘要答案（默认 true）" }),
 			),
 		}),
 		async execute(_toolCallId, params) {
-			const typed = params as {
-				query: string;
-				searchDepth?: "basic" | "advanced";
-				maxResults?: number;
-				topic?: "general" | "news" | "finance";
-				includeAnswer?: boolean;
-			};
-			const query = String(typed.query ?? "").trim();
+			const query = String(params.query ?? "").trim();
 			if (!query) {
 				return {
 					content: [{ type: "text" as const, text: "请提供 query（搜索查询词）。" }],
@@ -93,17 +88,17 @@ export function createTavilyTools(configHolder: ConfigHolder): ToolDefinition[] 
 			}
 
 			const maxResults = Math.min(
-				Math.max(Math.floor(typed.maxResults ?? DEFAULT_MAX_RESULTS), 1),
+				Math.max(Math.floor(params.maxResults ?? DEFAULT_MAX_RESULTS), 1),
 				MAX_RESULTS_LIMIT,
 			);
 
 			try {
 				const client = tavily({ apiKey });
 				const resp = await client.search(query, {
-					searchDepth: typed.searchDepth ?? "basic",
-					topic: typed.topic ?? "general",
+					searchDepth: params.searchDepth ?? "basic",
+					topic: params.topic ?? "general",
 					maxResults,
-					includeAnswer: typed.includeAnswer ?? true,
+					includeAnswer: params.includeAnswer ?? true,
 					timeout: REQUEST_TIMEOUT_S,
 				});
 

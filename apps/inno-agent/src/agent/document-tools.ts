@@ -1,7 +1,8 @@
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { bool, opt, str } from "@earendil-works/pi-schema";
 import { access } from "node:fs/promises";
 import { basename } from "node:path";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { parseDocument, screenshotDocument, DocumentParseError } from "../utils/document-parser.js";
 import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
@@ -12,37 +13,32 @@ import { logger } from "../logger.js";
 export function createDocumentTools(
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
 ): ToolDefinition[] {
-	const parseDocumentTool = defineTool({
+	const parseDocumentTool = defineInnoTool({
 		name: "parse_document",
 		label: "解析文档",
 		description:
 			"解析 PDF、Word、Excel、PPT 或图片文件，提取文本内容。" +
 			"用户想查看文件内容、提取文本、或需要先预览再决定是否归档时调用。" +
 			"支持格式：.pdf, .docx, .xlsx, .pptx, .png, .jpg, .jpeg, .gif, .webp, .tiff",
-		parameters: Type.Object({
-			filePath: Type.String({ description: "文件路径（绝对路径或相对于工作目录的路径）" }),
-			includePageDetails: Type.Optional(
-				Type.Boolean({
+		parameters: toolObj({
+			filePath: str({ description: "文件路径（绝对路径或相对于工作目录的路径）" }),
+			includePageDetails: opt(
+				bool({
 					description: "为 true 时返回每页的文本，默认只返回合并后的全文",
 				}),
 			),
-			includeScreenshots: Type.Optional(
-				Type.Boolean({
+			includeScreenshots: opt(
+				bool({
 					description: "为 true 时返回每页的 PNG 截图（仅 PDF 支持），默认 false",
 				}),
 			),
 		}),
 		async execute(_toolCallId, params, _signal, onUpdate, ctx) {
-			const typed = params as {
-				filePath: string;
-				includePageDetails?: boolean;
-				includeScreenshots?: boolean;
-			};
 			const reportProgress = (text: string, phase: string): void => {
 				try {
 					onUpdate?.({
 						content: [{ type: "text" as const, text }],
-						details: { phase, filePath: typed.filePath },
+						details: { phase, filePath: params.filePath },
 					});
 				} catch {
 					// Progress reporting is best-effort and must never fail parsing.
@@ -54,10 +50,10 @@ export function createDocumentTools(
 			// workspace bound to the current chat session.
 			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
 			const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
-			const resolvedPath = await resolveAllowedReadPathAsync(typed.filePath, [workspaceDir, ...extraDirs]);
+			const resolvedPath = await resolveAllowedReadPathAsync(params.filePath, [workspaceDir, ...extraDirs]);
 			if (!resolvedPath) {
 				return {
-					content: [{ type: "text" as const, text: `文件路径不在允许的工作区或附件目录内，已拒绝: ${typed.filePath}` }],
+					content: [{ type: "text" as const, text: `文件路径不在允许的工作区或附件目录内，已拒绝: ${params.filePath}` }],
 					details: { error: "path_outside_workspace", filePath: "", pageCount: 0, textLength: 0 },
 				};
 			}
@@ -68,7 +64,7 @@ export function createDocumentTools(
 				await access(resolvedPath);
 			} catch {
 				return {
-					content: [{ type: "text" as const, text: `文件不存在: ${typed.filePath}` }],
+					content: [{ type: "text" as const, text: `文件不存在: ${params.filePath}` }],
 					details: { error: "file_not_found", filePath: resolvedPath, pageCount: 0, textLength: 0 },
 				};
 			}
@@ -93,7 +89,7 @@ export function createDocumentTools(
 
 			// Build response
 			const lines: string[] = [
-				`文件: ${typed.filePath}`,
+				`文件: ${params.filePath}`,
 				`页数: ${parsed.pageCount}`,
 				`文本长度: ${parsed.text.length} 字符`,
 				"",
@@ -101,7 +97,7 @@ export function createDocumentTools(
 				parsed.text,
 			];
 
-			if (typed.includePageDetails && parsed.pages.length > 1) {
+			if (params.includePageDetails && parsed.pages.length > 1) {
 				lines.push("", "--- 逐页文本 ---");
 				for (const page of parsed.pages) {
 					lines.push(``, `[第 ${page.pageNumber} 页]`, page.text);
@@ -113,7 +109,7 @@ export function createDocumentTools(
 			];
 
 			// Screenshots
-			if (typed.includeScreenshots) {
+			if (params.includeScreenshots) {
 				try {
 					reportProgress("正在生成页面截图", "screenshots");
 					const screenshots = await screenshotDocument(resolvedPath);

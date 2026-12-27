@@ -26,8 +26,10 @@
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, bool, map, num, opt, str, unknown } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { logger } from "../logger.js";
 import { getOfficeEngine, type OfficeEngine } from "../office/engine-locator.js";
 import { getUnoSidecar, type UnoCallResult } from "../office/uno-sidecar.js";
@@ -97,13 +99,13 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		return textResult("文档句柄不属于当前会话/工作区，请在当前工作区重新打开文档。", { error: "handle_rejected" });
 	}
 
-	const engineStatus = defineTool({
+	const engineStatus = defineInnoTool({
 		name: "office_engine_status",
 		label: "Office 引擎状态",
 		description:
 			"检查 LibreOffice 文档引擎是否可用（随包内置或系统安装），返回版本与来源。" +
 			"在处理 Word/Excel/PPT 文档前可先调用以确认能力；不可用时会给出安装指引。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			let engine: OfficeEngine;
 			try {
@@ -131,7 +133,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		},
 	});
 
-	const createDocument = defineTool({
+	const createDocument = defineInnoTool({
 		name: "office_create_document",
 		label: "生成 Office 文档",
 		description:
@@ -139,22 +141,19 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 			DOCX_HTML_CONTRACT + "\n" + PPTX_DSL_CONTRACT + "\n" +
 			'xlsx：sheets 数组 [{"name":"表名","rows":[[首行表头...],[数据行...]]}]，首行自动加粗。\n' +
 			"生成后用 office_render_document 的默认 check 模式检查排版，临时图片不落入工作区；完成后只交付目标文档卡片。",
-		parameters: Type.Object({
-			path: Type.String({ description: "目标文件（工作区内，扩展名决定类型：.docx/.pptx/.xlsx/.odt/.odp/.ods）" }),
-			html: Type.Optional(Type.String({ description: "docx：完整 HTML 文档（受限标签集）" })),
-			slides: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+		parameters: toolObj({
+			path: str({ description: "目标文件（工作区内，扩展名决定类型：.docx/.pptx/.xlsx/.odt/.odp/.ods）" }),
+			html: opt(str({ description: "docx：完整 HTML 文档（受限标签集）" })),
+			slides: opt(arr(map(unknown()), {
 				description: "pptx：幻灯片 DSL 数组",
 			})),
-			accent: Type.Optional(Type.String({ description: "pptx：主题色 #RRGGBB（默认 #2563EB）" })),
-			sheets: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+			accent: opt(str({ description: "pptx：主题色 #RRGGBB（默认 #2563EB）" })),
+			sheets: opt(arr(map(unknown()), {
 				description: "xlsx：[{name, rows}]",
 			})),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, html, slides, accent, sheets } = params as {
-				path: string; html?: string; slides?: Record<string, unknown>[];
-				accent?: string; sheets?: Record<string, unknown>[];
-			};
+			const { path: rawPath, html, slides, accent, sheets } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const ext = /\.([a-z]+)$/i.exec(resolved.path)?.[1]?.toLowerCase() ?? "";
@@ -189,19 +188,19 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		},
 	});
 
-	const openDocument = defineTool({
+	const openDocument = defineInnoTool({
 		name: "office_open_document",
 		label: "打开 Office 文档",
 		description:
 			"用 LibreOffice 引擎打开工作区内的 docx/xlsx/pptx（也支持 odt/ods/odp）文档，" +
 			"返回 docId、文档类型和结构大纲（段落列表 / 工作表列表 / 幻灯片列表）。" +
 			"之后用 office_edit_document 基于 docId 做原子编辑，用 office_close_document 关闭。",
-		parameters: Type.Object({
-			path: Type.String({ description: "工作区内文档路径（相对或绝对）" }),
-			readOnly: Type.Optional(Type.Boolean({ description: "只读打开（默认 false）" })),
+		parameters: toolObj({
+			path: str({ description: "工作区内文档路径（相对或绝对）" }),
+			readOnly: opt(bool({ description: "只读打开（默认 false）" })),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, readOnly } = params as { path: string; readOnly?: boolean };
+			const { path: rawPath, readOnly } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const sidecar = getUno();
@@ -225,25 +224,23 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		},
 	});
 
-	const editDocument = defineTool({
+	const editDocument = defineInnoTool({
 		name: "office_edit_document",
 		label: "编辑 Office 文档",
 		description:
 			"对已打开的文档执行一批原子编辑操作（按顺序执行，单个失败不中断后续），" +
 			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑。\n" +
 			"支持的操作：\n" + OP_VOCABULARY,
-		parameters: Type.Object({
-			docId: Type.String({ description: "office_open_document 返回的 docId" }),
-			ops: Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+		parameters: toolObj({
+			docId: str({ description: "office_open_document 返回的 docId" }),
+			ops: arr(map(unknown()), {
 				description: "原子操作列表，如 [{\"op\":\"replace_text\",\"find\":\"旧\",\"replace\":\"新\"}]",
 			}),
-			save: Type.Optional(Type.Boolean({ description: "编辑后保存到原文件（默认 false）" })),
-			saveAs: Type.Optional(Type.String({ description: "另存为工作区内路径（优先于 save）" })),
+			save: opt(bool({ description: "编辑后保存到原文件（默认 false）" })),
+			saveAs: opt(str({ description: "另存为工作区内路径（优先于 save）" })),
 		}),
 		async execute(_toolCallId, params) {
-			const { docId, ops, save, saveAs } = params as {
-				docId: string; ops: Record<string, unknown>[]; save?: boolean; saveAs?: string;
-			};
+			const { docId, ops, save, saveAs } = params;
 			if (!docId) return textResult("缺少 docId。", { error: "missing_doc_id" });
 			if (!(await checkHandle(docId))) return handleRejected();
 			if (!Array.isArray(ops) || ops.length === 0) {
@@ -288,27 +285,25 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		},
 	});
 
-	const renderDocument = defineTool({
+	const renderDocument = defineInnoTool({
 		name: "office_render_document",
 		label: "渲染 Office 文档",
 		description:
 			"生成或编辑 Office 文档后检查排版。默认 mode=check：在系统临时目录渲染，直接返回页面图片供模型检查，" +
 			"返回后自动清理 PDF/PNG，不在工作区留下预览文件，也无需 read。按 nextPage 分批检查到末页。" +
 			"只有用户明确要求导出 PDF 或页面图片文件时才用 mode=export，将文件保存到工作区。",
-		parameters: Type.Object({
-			path: Type.String({ description: "工作区内文档路径（相对或绝对）" }),
-			mode: Type.Optional(Type.Union([Type.Literal("check"), Type.Literal("export")], { description: "默认 check 临时排版检查；export 显式导出文件" })),
-			format: Type.Optional(Type.Union([Type.Literal("pdf"), Type.Literal("png")], {
+		parameters: toolObj({
+			path: str({ description: "工作区内文档路径（相对或绝对）" }),
+			mode: opt(StringEnum(["check", "export"] as const, { description: "默认 check 临时排版检查；export 显式导出文件" })),
+			format: opt(StringEnum(["pdf", "png"] as const, {
 				description: "export 模式的输出格式，默认 pdf；check 模式始终返回页面图片",
 			})),
-			maxPages: Type.Optional(Type.Number({ description: "每批最多渲染页数，默认 5，上限 20" })),
-			startPage: Type.Optional(Type.Number({ description: "起始页码，从 1 开始；按返回的 nextPage 继续检查" })),
-			outDir: Type.Optional(Type.String({ description: "仅 export 模式使用，工作区内输出目录，默认工作区根目录" })),
+			maxPages: opt(num({ description: "每批最多渲染页数，默认 5，上限 20" })),
+			startPage: opt(num({ description: "起始页码，从 1 开始；按返回的 nextPage 继续检查" })),
+			outDir: opt(str({ description: "仅 export 模式使用，工作区内输出目录，默认工作区根目录" })),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, mode, format, maxPages, startPage, outDir } = params as {
-				path: string; mode?: "check" | "export"; format?: "pdf" | "png"; maxPages?: number; startPage?: number; outDir?: string;
-			};
+			const { path: rawPath, mode, format, maxPages, startPage, outDir } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const checking = mode !== "export";
@@ -365,17 +360,17 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		},
 	});
 
-	const closeDocument = defineTool({
+	const closeDocument = defineInnoTool({
 		name: "office_close_document",
 		label: "关闭 Office 文档",
 		description:
 			"关闭 office_open_document 打开的文档句柄，释放 LibreOffice 内存。" +
 			"编辑任务结束后调用；未保存的修改会丢失（需要保存请用 office_edit_document 的 save/saveAs）。",
-		parameters: Type.Object({
-			docId: Type.String({ description: "要关闭的 docId" }),
+		parameters: toolObj({
+			docId: str({ description: "要关闭的 docId" }),
 		}),
 		async execute(_toolCallId, params) {
-			const { docId } = params as { docId: string };
+			const { docId } = params;
 			if (!docId) return textResult("缺少 docId。", { error: "missing_doc_id" });
 			if (!(await checkHandle(docId))) return handleRejected();
 			const sidecar = getUno();

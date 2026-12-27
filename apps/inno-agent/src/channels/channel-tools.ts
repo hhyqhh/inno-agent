@@ -1,12 +1,13 @@
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { opt, str } from "@earendil-works/pi-schema";
 import { ChannelRegistry, FileSendNotSupportedError } from "./channel.js";
 import type { ChannelName } from "./types.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { incCounter } from "../telemetry/local-telemetry.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { channelsLogger as logger } from "../logger.js";
@@ -143,7 +144,7 @@ function resolveWorkspaceDir(deps: ChannelToolsDeps): string {
  * pushes a workspace file out to a chat channel (Feishu, etc.).
  */
 export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
-	const sendFileTool = defineTool({
+	const sendFileTool = defineInnoTool({
 		name: "send_file_to_channel",
 		label: "发送文件到渠道",
 		description:
@@ -151,18 +152,18 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 			"当用户说「把 xxx 文件发给我」「发送到飞书/微信」「整理好后推给我」时调用。" +
 			"filePath 是相对于当前工作区的路径。channel 可选，缺省时使用消息来源渠道的默认推送目标。" +
 			"注意：微信(iLink) 渠道暂不支持发送文件；如果用户未配置任何渠道，会返回提示让用户去配置。",
-		parameters: Type.Object({
-			filePath: Type.String({ description: "要发送的文件路径（相对于当前工作区）" }),
-			channel: Type.Optional(
+		parameters: toolObj({
+			filePath: str({ description: "要发送的文件路径（相对于当前工作区）" }),
+			channel: opt(
 				StringEnum(["feishu", "wechat", "qq", "wecom"] as const, {
 					description: "目标渠道（可选）。缺省时使用已注册渠道的默认推送目标。",
 				}),
 			),
-			chatId: Type.Optional(
-				Type.String({ description: "推送目标 chat_id（可选）。缺省时使用该渠道的默认目标。" }),
+			chatId: opt(
+				str({ description: "推送目标 chat_id（可选）。缺省时使用该渠道的默认目标。" }),
 			),
-			fileName: Type.Optional(
-				Type.String({ description: "发送时显示的文件名（可选），默认用文件本身的名字。" }),
+			fileName: opt(
+				str({ description: "发送时显示的文件名（可选），默认用文件本身的名字。" }),
 			),
 		}),
 		async execute(toolCallId, params) {

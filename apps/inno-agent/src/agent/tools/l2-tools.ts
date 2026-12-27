@@ -1,9 +1,10 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, bool, opt, str } from "@earendil-works/pi-schema";
 import { randomUUID, createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { unlinkSync } from "node:fs";
+import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 
 import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
 import { saveRaw, saveRawFile } from "../../memory/l2/raw-store.js";
@@ -80,31 +81,31 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 1: l2_archive ----
-	const archiveTool = defineTool({
+	const archiveTool = defineInnoTool({
 		name: "l2_archive",
 		label: "归档到 L2 Wiki",
 		description:
 			"将学习资料归档到 L2 Wiki 知识库。用户说「归档」「保存到知识库」「帮我记下来」或上传资料要求学习/总结时调用。" +
 			"支持文本(text)、Markdown(markdown)、对话片段(conversation)、PDF(pdf)、Word 文档(word)、图片(image)。" +
 			"文本类内容传 content 参数；文件类内容传 filePath 参数。",
-		parameters: Type.Object({
-			title: Type.String({ description: "资料标题" }),
-			content: Type.Optional(Type.String({ description: "要归档的文本内容（与 filePath 二选一）" })),
-			filePath: Type.Optional(Type.String({ description: "要归档的文件路径（PDF/Word/Image），与 content 二选一" })),
-			sourceIdentity: Type.Optional(Type.String({ description: "原资料的稳定相对路径；默认从 filePath 文件名推导" })),
-			folderContext: Type.Optional(Type.String({ description: "资料所在目录的组织语义，例如 AI研究 > 论文" })),
+		parameters: toolObj({
+			title: str({ description: "资料标题" }),
+			content: opt(str({ description: "要归档的文本内容（与 filePath 二选一）" })),
+			filePath: opt(str({ description: "要归档的文件路径（PDF/Word/Image），与 content 二选一" })),
+			sourceIdentity: opt(str({ description: "原资料的稳定相对路径；默认从 filePath 文件名推导" })),
+			folderContext: opt(str({ description: "资料所在目录的组织语义，例如 AI研究 > 论文" })),
 			sourceType: StringEnum(["text", "markdown", "conversation", "pdf", "word", "image"] as const, {
 				description: "资料类型：text（纯文本）、markdown、conversation（对话片段）、pdf、word、image",
 			}),
-			tags: Type.Optional(Type.Array(Type.String(), { description: "标签列表，如 ['python', 'async']" })),
-			origin: Type.Optional(
+			tags: opt(arr(str(), { description: "标签列表，如 ['python', 'async']" })),
+			origin: opt(
 				StringEnum(["user_upload", "conversation", "web", "research", "agent_inferred"] as const, {
 					description: "来源类型，默认根据 sourceType 自动推断",
 				}),
 			),
-			url: Type.Optional(Type.String({ description: "来源 URL（网页、论文链接等）" })),
-			sessionId: Type.Optional(Type.String({ description: "关联的会话 ID" })),
-			force: Type.Optional(Type.Boolean({ description: "为 true 时跳过重复检查，强制归档" })),
+			url: opt(str({ description: "来源 URL（网页、论文链接等）" })),
+			sessionId: opt(str({ description: "关联的会话 ID" })),
+			force: opt(bool({ description: "为 true 时跳过重复检查，强制归档" })),
 		}),
 			async execute(_toolCallId, params, signal, onUpdate, ctx) {
 				if (isEnabled && !isEnabled()) return l2DisabledResult();
@@ -463,16 +464,16 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 2: l2_query ----
-	const queryTool = defineTool({
+	const queryTool = defineInnoTool({
 		name: "l2_query",
 		label: "查询 L2 Wiki",
 		description:
 			"查询 L2 Wiki 知识库。当需要回答与已归档学习资料相关的问题时调用。" +
 			"先读取索引，再定位和读取相关页面，综合回答。" +
 			"参数 query 可省略或留空字符串，此时返回 Wiki 索引概览（用于查看有哪些内容）。",
-		parameters: Type.Object({
-			query: Type.Optional(
-				Type.String({
+		parameters: toolObj({
+			query: opt(
+				str({
 					default: "",
 					description:
 						"查询关键词或问题，如「Python async」「上次读的论文」。留空或省略则返回 Wiki 索引概览。",
@@ -493,11 +494,11 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 3: l2_lint ----
-	const lintTool = defineTool({
+	const lintTool = defineInnoTool({
 		name: "l2_lint",
 		label: "检查 L2 Wiki",
 		description: "只读检查 L2 Wiki 的 frontmatter、双链、来源追溯、manifest 和 index 一致性。不会修改或自动修复文件。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return l2DisabledResult();
 			const report = runL2Lint(l2DataDir);

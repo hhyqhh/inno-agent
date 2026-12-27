@@ -46,7 +46,6 @@
 		"pino-caller": "^4.0.0",
 		"sharp": "^0.35.6",
 		"source-map-support": "^0.5.21",
-		"typebox": "^1.4.7",
 		"undici": "^8.14.0",
 		"ws": "^8.23.1",
 		"yaml": "^2.9.1"

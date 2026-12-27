@@ -1,12 +1,7 @@
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-
-// pi-ai@1.7+ StringEnum returns @earendil-works/pi-schema Schema<T> instead of TypeBox TUnsafe<T>,
-// which breaks TypeBox Static<> inference inside Type.Object(). Keep a TypeBox-typed helper.
-const StringEnum = <T extends readonly string[]>(
-	values: T,
-	options?: { description?: string; default?: T[number] },
-) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { bool, opt, str } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 import type { ChannelRegistry } from "../channels/channel.js";
@@ -61,14 +56,14 @@ export function registerDeferredRunHooks(hooks: DeferredRunHooks): void {
  * Works in both CLI and server contexts.
  */
 export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStorePort): ToolDefinition[] {
-	const createJobTool = defineTool({
+	const createJobTool = defineInnoTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
 		description:
 			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。check_in_reminder 会在用户当天已完成全部学习计划后自动跳过提醒，学习打卡本身由今日学习任务的成功执行自动完成。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
-		parameters: Type.Object({
-			name: Type.String({ description: "任务名称" }),
-			cron: Type.String({ description: "Cron 表达式，如 '0 21 * * *'" }),
+		parameters: toolObj({
+			name: str({ description: "任务名称" }),
+			cron: str({ description: "Cron 表达式，如 '0 21 * * *'" }),
 			taskType: StringEnum([
 				"daily_review",
 				"weekly_summary",
@@ -78,11 +73,11 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				"push_reminder",
 				"custom_prompt",
 			] as const, { description: "任务类型" }),
-			prompt: Type.String({ description: "执行时发送给 agent 的提示词" }),
-			channel: Type.Optional(StringEnum(["feishu", "qq", "wechat", "wecom"] as const, {
+			prompt: str({ description: "执行时发送给 agent 的提示词" }),
+			channel: opt(StringEnum(["feishu", "qq", "wechat", "wecom"] as const, {
 				description: "结果推送的频道（可选）",
 			})),
-			chatId: Type.Optional(Type.String({ description: "推送目标的 chat_id（可选）" })),
+			chatId: opt(str({ description: "推送目标的 chat_id（可选）" })),
 		}),
 		async execute(_toolCallId, params) {
 			const cronCheck = validateCron(params.cron);
@@ -128,11 +123,11 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const listJobsTool = defineTool({
+	const listJobsTool = defineInnoTool({
 		name: "list_scheduled_jobs",
 		label: "List Scheduled Jobs",
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			const jobs = await jobStore.listAsync();
 			if (jobs.length === 0) {
@@ -153,16 +148,16 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const updateJobTool = defineTool({
+	const updateJobTool = defineInnoTool({
 		name: "update_scheduled_job",
 		label: "Update Scheduled Job",
 		description: "更新或禁用一个定时任务。可以修改名称、cron、启用状态、提示词等。",
-		parameters: Type.Object({
-			id: Type.String({ description: "任务 ID" }),
-			name: Type.Optional(Type.String({ description: "新名称" })),
-			cron: Type.Optional(Type.String({ description: "新 Cron 表达式" })),
-			enabled: Type.Optional(Type.Boolean({ description: "是否启用" })),
-			prompt: Type.Optional(Type.String({ description: "新提示词" })),
+		parameters: toolObj({
+			id: str({ description: "任务 ID" }),
+			name: opt(str({ description: "新名称" })),
+			cron: opt(str({ description: "新 Cron 表达式" })),
+			enabled: opt(bool({ description: "是否启用" })),
+			prompt: opt(str({ description: "新提示词" })),
 		}),
 		async execute(_toolCallId, params) {
 			const { id, ...patch } = params;
@@ -195,12 +190,12 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const deleteJobTool = defineTool({
+	const deleteJobTool = defineInnoTool({
 		name: "delete_scheduled_job",
 		label: "Delete Scheduled Job",
 		description: "删除一个定时任务。",
-		parameters: Type.Object({
-			id: Type.String({ description: "要删除的任务 ID" }),
+		parameters: toolObj({
+			id: str({ description: "要删除的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
 			const deleted = await jobStore.deleteAsync(params.id);
@@ -215,13 +210,13 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const runJobTool = defineTool({
+	const runJobTool = defineInnoTool({
 		name: "run_scheduled_job",
 		label: "Run Scheduled Job",
 		description:
 			"立即执行一个定时任务。当用户说「执行那个复习任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
-		parameters: Type.Object({
-			id: Type.String({ description: "要执行的任务 ID" }),
+		parameters: toolObj({
+			id: str({ description: "要执行的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
 			const job = jobStore.get(params.id);

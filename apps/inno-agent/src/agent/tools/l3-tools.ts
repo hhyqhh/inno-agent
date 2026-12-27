@@ -1,7 +1,8 @@
-import { Type } from "typebox";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { num, opt, str } from "@earendil-works/pi-schema";
 import { logger } from "../../logger.js";
 import { formatRecallForPrompt, type L3Memory } from "../../memory/l3/l3-memory.js";
+import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 
 /**
  * Register the `l3_recall` tool. The agent calls this to deliberately search
@@ -12,19 +13,19 @@ export function createL3Tools(
 	getCurrentSessionId?: () => string,
 	isEnabled?: () => boolean,
 ): ToolDefinition[] {
-	const recallTool = defineTool({
+	const recallTool = defineInnoTool({
 		name: "l3_recall",
 		label: "回忆历史对话",
 		description:
 			"在过往会话记录（L3）中按语义/关键词检索，召回与当前问题相关的历史对话片段。" +
 			"当用户提到「上次」「之前聊过」「我们讨论过」「你还记得吗」等指向过去对话的线索，" +
 			"或你需要跨对话的上下文来连续地帮助用户时调用。结果带相关度，仅返回足够相关的片段。",
-		parameters: Type.Object({
-			query: Type.String({
+		parameters: toolObj({
+			query: str({
 				description: "检索关键词或问题，如「上次说的学习计划」「之前的 Python 报错」。",
 			}),
-			limit: Type.Optional(
-				Type.Number({ description: "最多返回片段数，默认 4。", default: 4 }),
+			limit: opt(
+				num({ description: "最多返回片段数，默认 4。", default: 4 }),
 			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -34,8 +35,8 @@ export function createL3Tools(
 					details: { results: 0, disabled: true },
 				};
 			}
-			const query = String((params as { query?: string }).query ?? "").trim();
-			const limit = Number((params as { limit?: number }).limit ?? 4);
+			const query = String(params.query ?? "").trim();
+			const limit = Number(params.limit ?? 4);
 			if (!query) {
 				return {
 					content: [{ type: "text" as const, text: "请提供检索关键词或问题。" }],

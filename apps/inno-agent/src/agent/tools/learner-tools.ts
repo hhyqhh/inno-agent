@@ -1,12 +1,7 @@
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-
-// pi-ai@1.7+ StringEnum returns @earendil-works/pi-schema Schema<T> instead of TypeBox TUnsafe<T>,
-// which breaks TypeBox Static<> inference inside Type.Object(). Keep a TypeBox-typed helper.
-const StringEnum = <T extends readonly string[]>(
-	values: T,
-	options?: { description?: string; default?: T[number] },
-) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, bool, int, map, num, opt, str, unknown } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 import {
 	loadEventsAsync,
 	loadProfileAsync,
@@ -27,63 +22,63 @@ import { evaluateTeachingEntry, formatTeachingEntryDecision } from "../../memory
 import { logger } from "../../logger.js";
 
 // ============================================================================
-// TypeBox Schemas for complex types
+// Schemas for complex types
 // ============================================================================
 
-const LearningGoalSchema = Type.Object({
-	goal_id: Type.String({ description: "Unique goal identifier" }),
-	title: Type.String({ description: "Goal title" }),
+const LearningGoalSchema = toolObj({
+	goal_id: str({ description: "Unique goal identifier" }),
+	title: str({ description: "Goal title" }),
 	type: StringEnum(["skill", "concept", "project", "exam", "habit"] as const),
-	priority: Type.Number({ description: "Priority 0-1, higher is more important", minimum: 0, maximum: 1 }),
+	priority: num({ description: "Priority 0-1, higher is more important", minimum: 0, maximum: 1 }),
 	status: StringEnum(["active", "paused", "completed", "archived"] as const),
-	success_criteria: Type.Array(Type.String(), { description: "Measurable success criteria" }),
+	success_criteria: arr(str(), { description: "Measurable success criteria" }),
 	source: StringEnum(["user_declared", "agent_inferred", "imported"] as const),
-	updated_at: Type.String({ description: "ISO 8601 timestamp" }),
+	updated_at: str({ description: "ISO 8601 timestamp" }),
 });
 
-const KnowledgeStateSchema = Type.Object({
-	concept_id: Type.String({ description: "Unique concept identifier, e.g. python.list_comprehension" }),
-	concept_name: Type.String({ description: "Human-readable concept name" }),
-	domain: Type.String({ description: "Knowledge domain, e.g. programming.python" }),
-	mastery: Type.Number({ description: "Mastery level 0-1", minimum: 0, maximum: 1 }),
-	confidence: Type.Number({ description: "Confidence in mastery estimate 0-1", minimum: 0, maximum: 1 }),
-	stability: Type.Number({ description: "Knowledge stability 0-1", minimum: 0, maximum: 1 }),
-	estimate_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-	stability_days: Type.Optional(Type.Number({ minimum: 0.25 })),
-	retrievability: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-	state_label: Type.Optional(StringEnum(["unknown", "learning", "fragile", "review_due", "stable", "misconception"] as const)),
-	last_evidence_at: Type.Optional(Type.String()),
-	last_successful_retrieval_at: Type.Optional(Type.String()),
-	last_result: Type.Optional(StringEnum(["correct", "partial", "incorrect", "unknown"] as const)),
-	exposure_count: Type.Optional(Type.Integer({ minimum: 0 })),
-	retrieval_count: Type.Optional(Type.Integer({ minimum: 0 })),
-	lapse_count: Type.Optional(Type.Integer({ minimum: 0 })),
-	successful_transfer_count: Type.Optional(Type.Integer({ minimum: 0 })),
-	last_practiced_at: Type.Optional(Type.String({ description: "ISO 8601 timestamp" })),
-	review_due_at: Type.Optional(Type.String({ description: "ISO 8601 timestamp for next review" })),
-	evidence_ids: Type.Array(Type.String(), { description: "IDs of supporting learning events" }),
-	diagnosis: Type.String({ description: "Current diagnosis of learner state on this concept" }),
-	next_actions: Type.Array(Type.String(), { description: "Recommended next learning actions" }),
+const KnowledgeStateSchema = toolObj({
+	concept_id: str({ description: "Unique concept identifier, e.g. python.list_comprehension" }),
+	concept_name: str({ description: "Human-readable concept name" }),
+	domain: str({ description: "Knowledge domain, e.g. programming.python" }),
+	mastery: num({ description: "Mastery level 0-1", minimum: 0, maximum: 1 }),
+	confidence: num({ description: "Confidence in mastery estimate 0-1", minimum: 0, maximum: 1 }),
+	stability: num({ description: "Knowledge stability 0-1", minimum: 0, maximum: 1 }),
+	estimate_confidence: opt(num({ minimum: 0, maximum: 1 })),
+	stability_days: opt(num({ minimum: 0.25 })),
+	retrievability: opt(num({ minimum: 0, maximum: 1 })),
+	state_label: opt(StringEnum(["unknown", "learning", "fragile", "review_due", "stable", "misconception"] as const)),
+	last_evidence_at: opt(str()),
+	last_successful_retrieval_at: opt(str()),
+	last_result: opt(StringEnum(["correct", "partial", "incorrect", "unknown"] as const)),
+	exposure_count: opt(int({ minimum: 0 })),
+	retrieval_count: opt(int({ minimum: 0 })),
+	lapse_count: opt(int({ minimum: 0 })),
+	successful_transfer_count: opt(int({ minimum: 0 })),
+	last_practiced_at: opt(str({ description: "ISO 8601 timestamp" })),
+	review_due_at: opt(str({ description: "ISO 8601 timestamp for next review" })),
+	evidence_ids: arr(str(), { description: "IDs of supporting learning events" }),
+	diagnosis: str({ description: "Current diagnosis of learner state on this concept" }),
+	next_actions: arr(str(), { description: "Recommended next learning actions" }),
 });
 
-const MisconceptionSchema = Type.Object({
-	misconception_id: Type.String({ description: "Unique misconception identifier" }),
-	concept_id: Type.String({ description: "Related concept ID" }),
-	description: Type.String({ description: "Description of the misconception" }),
+const MisconceptionSchema = toolObj({
+	misconception_id: str({ description: "Unique misconception identifier" }),
+	concept_id: str({ description: "Related concept ID" }),
+	description: str({ description: "Description of the misconception" }),
 	status: StringEnum(["active", "repairing", "resolved", "stale"] as const),
-	severity: Type.Number({ description: "Severity 0-1", minimum: 0, maximum: 1 }),
-	confidence: Type.Number({ description: "Confidence in this diagnosis 0-1", minimum: 0, maximum: 1 }),
-	first_seen_at: Type.String({ description: "ISO 8601 timestamp" }),
-	last_seen_at: Type.String({ description: "ISO 8601 timestamp" }),
-	evidence_ids: Type.Array(Type.String(), { description: "IDs of supporting learning events" }),
-	repair_strategy: Type.String({ description: "Strategy to fix this misconception" }),
+	severity: num({ description: "Severity 0-1", minimum: 0, maximum: 1 }),
+	confidence: num({ description: "Confidence in this diagnosis 0-1", minimum: 0, maximum: 1 }),
+	first_seen_at: str({ description: "ISO 8601 timestamp" }),
+	last_seen_at: str({ description: "ISO 8601 timestamp" }),
+	evidence_ids: arr(str(), { description: "IDs of supporting learning events" }),
+	repair_strategy: str({ description: "Strategy to fix this misconception" }),
 });
 
-const PreferencesSchema = Type.Object({
-	explanation_style: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (example_first, code_first, theory_first, visual, step_by_step, concise) or concise user-language phrases" })),
-	practice_style: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (small_steps, bite_sized_units, immediate_feedback, spaced_repetition, project_based) or concise user-language phrases" })),
-	feedback_tone: Type.Optional(Type.Array(Type.String(), { description: "Standard keys (direct, encouraging, socratic, gentle) or concise user-language phrases" })),
-	avoid: Type.Optional(Type.Array(Type.String(), { description: "Things to avoid in teaching; prefer concise user-language phrases (e.g. 中文短语) instead of ad-hoc snake_case" })),
+const PreferencesSchema = toolObj({
+	explanation_style: opt(arr(str(), { description: "Standard keys (example_first, code_first, theory_first, visual, step_by_step, concise) or concise user-language phrases" })),
+	practice_style: opt(arr(str(), { description: "Standard keys (small_steps, bite_sized_units, immediate_feedback, spaced_repetition, project_based) or concise user-language phrases" })),
+	feedback_tone: opt(arr(str(), { description: "Standard keys (direct, encouraging, socratic, gentle) or concise user-language phrases" })),
+	avoid: opt(arr(str(), { description: "Things to avoid in teaching; prefer concise user-language phrases (e.g. 中文短语) instead of ad-hoc snake_case" })),
 });
 
 // ============================================================================
@@ -109,12 +104,12 @@ export function createLearnerTools(
 		details: { disabled: true } as Record<string, unknown>,
 	});
 
-	const getLearnerContextTool = defineTool({
+	const getLearnerContextTool = defineInnoTool({
 		name: "get_learner_context",
 		label: "Get Learner Context",
 		description:
 			"读取当前学习者上下文包，包含活跃目标、相关概念掌握度、活跃误区和教学提示。在开始新对话或需要了解学习者状态时调用。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
 			const [profile, events] = await Promise.all([loadProfileAsync(dataDir), loadEventsAsync(dataDir)]);
@@ -126,12 +121,12 @@ export function createLearnerTools(
 		},
 	});
 
-	const recordLearningEventTool = defineTool({
+	const recordLearningEventTool = defineInnoTool({
 		name: "record_learning_event",
 		label: "Record Learning Event",
 		description:
 			"记录一个结构化的学习事件，并自动把确定性信号合入 L1 学习者画像。当观察到学习者声明/停止/切换目标、完成练习、接受讲解、自我评估、表达偏好、接收反馈或达到里程碑时调用。",
-		parameters: Type.Object({
+		parameters: toolObj({
 			event_type: StringEnum([
 				"goal_declared",
 				"exercise_attempt",
@@ -141,20 +136,20 @@ export function createLearnerTools(
 				"feedback_received",
 				"milestone_reached",
 			] as const, { description: "Type of learning event" }),
-			context: Type.Object({
-				goal_id: Type.Optional(Type.String({ description: "Related goal ID" })),
-				concept_ids: Type.Optional(Type.Array(Type.String(), { description: "Related concept IDs" })),
-				session_id: Type.Optional(Type.String({ description: "Current session ID" })),
+			context: toolObj({
+				goal_id: opt(str({ description: "Related goal ID" })),
+				concept_ids: opt(arr(str(), { description: "Related concept IDs" })),
+				session_id: opt(str({ description: "Current session ID" })),
 			}),
-				payload: Type.Record(Type.String(), Type.Unknown(), {
-					description:
-						"Event-specific data. For stopping a goal, include goal_description/action/reason such as { goal_description: '不再学习 Rust', action: 'archived' }. For switching goals, include previous_goal and goal.",
-				}),
-			derived_signals: Type.Optional(
-				Type.Object({
-					misconception_candidates: Type.Optional(Type.Array(Type.String(), { description: "Observed learner misconceptions or error patterns, e.g. ['thinks Rust ownership means the variable is destroyed after borrow']" })),
-					affect: Type.Optional(Type.String({ description: "Detected affect, e.g. frustrated, confident" })),
-					preference_candidates: Type.Optional(Type.Array(Type.String(), { description: "Observed learner preferences, e.g. ['prefers code-first explanations', '避免长篇理论']" })),
+			payload: map(unknown(), {
+				description:
+					"Event-specific data. For stopping a goal, include goal_description/action/reason such as { goal_description: '不再学习 Rust', action: 'archived' }. For switching goals, include previous_goal and goal.",
+			}),
+			derived_signals: opt(
+				toolObj({
+					misconception_candidates: opt(arr(str(), { description: "Observed learner misconceptions or error patterns, e.g. ['thinks Rust ownership means the variable is destroyed after borrow']" })),
+					affect: opt(str({ description: "Detected affect, e.g. frustrated, confident" })),
+					preference_candidates: opt(arr(str(), { description: "Observed learner preferences, e.g. ['prefers code-first explanations', '避免长篇理论']" })),
 				}),
 			),
 		}),
@@ -165,7 +160,7 @@ export function createLearnerTools(
 					learnerId,
 					params.event_type,
 					params.context,
-					params.payload as Record<string, unknown>,
+					params.payload,
 					params.derived_signals,
 				);
 				const profile = await recordEventAndUpdateProfileAsync(dataDir, event);
@@ -183,15 +178,15 @@ export function createLearnerTools(
 				throw err;
 			}
 		},
-		});
+	});
 
-	const recordLearningEvidenceTool = defineTool({
+	const recordLearningEvidenceTool = defineInnoTool({
 		name: "record_learning_evidence",
 		label: "Record Learning Evidence",
 		description:
 			"记录学生实际表现形成的结构化证据。用于诊断题、独立回忆、应用或迁移后的结果；讲解完成本身只能记录 exposure，不能当作掌握。不要用它猜测学生会不会。",
-		parameters: Type.Object({
-			concept_id: Type.String({ description: "Stable concept ID, e.g. physics.force_decomposition" }),
+		parameters: toolObj({
+			concept_id: str({ description: "Stable concept ID, e.g. physics.force_decomposition" }),
 			kind: StringEnum([
 				"exposure",
 				"recognition",
@@ -203,19 +198,19 @@ export function createLearnerTools(
 				"manual_override",
 			] as const),
 			result: StringEnum(["correct", "partial", "incorrect", "unknown"] as const),
-			score: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-			hint_level: Type.Optional(Type.Integer({ minimum: 0, maximum: 3, description: "0 无提示；3 表示答案已揭示" })),
-			delay_seconds: Type.Optional(Type.Number({ minimum: 0 })),
-			transfer_distance: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-			learner_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+			score: opt(num({ minimum: 0, maximum: 1 })),
+			hint_level: opt(int({ minimum: 0, maximum: 3, description: "0 无提示；3 表示答案已揭示" })),
+			delay_seconds: opt(num({ minimum: 0 })),
+			transfer_distance: opt(num({ minimum: 0, maximum: 1 })),
+			learner_confidence: opt(num({ minimum: 0, maximum: 1 })),
 			evaluator: StringEnum(["deterministic", "rubric", "model", "teacher", "self"] as const),
-			evaluator_confidence: Type.Number({ minimum: 0, maximum: 1 }),
-			session_id: Type.Optional(Type.String()),
-			misconception_id: Type.Optional(Type.String({
+			evaluator_confidence: num({ minimum: 0, maximum: 1 }),
+			session_id: opt(str()),
+			misconception_id: opt(str({
 				description: "修复检查所针对的已知误区 ID；仅在 assess_learning_prerequisites 返回该 ID 时填写。",
 			})),
-			dedupe_key: Type.Optional(Type.String({ description: "Stable key for retry-safe writes" })),
-			metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+			dedupe_key: opt(str({ description: "Stable key for retry-safe writes" })),
+			metadata: opt(map(unknown())),
 		}),
 		async execute(_toolCallId, params) {
 			try {
@@ -259,26 +254,26 @@ export function createLearnerTools(
 		},
 	});
 
-	const assessLearningPrerequisitesTool = defineTool({
+	const assessLearningPrerequisitesTool = defineInnoTool({
 		name: "assess_learning_prerequisites",
 		label: "Assess Learning Prerequisites",
 		description:
 			"在正式讲解学习问题前评估必要前置知识。先识别当前任务所需的最小前置集合；L2 显式关系会自动读取，缺失时可提交少量低置信模型推断。若目标已是基础原子概念，设置 is_atomic=true 并直接教学。",
-		parameters: Type.Object({
-			target_concept_id: Type.String(),
-			task_scope: Type.Optional(Type.String({ description: "当前题型、难度和讲解目标" })),
+		parameters: toolObj({
+			target_concept_id: str(),
+			task_scope: opt(str({ description: "当前题型、难度和讲解目标" })),
 			mode: StringEnum(["learning", "direct_task", "urgent"] as const),
-			is_atomic: Type.Boolean({ description: "目标是否已达到本次教学无需继续追溯的原子概念边界" }),
-			skip_diagnosis: Type.Optional(Type.Boolean()),
-			prerequisites: Type.Optional(Type.Array(Type.Object({
-				concept_id: Type.String(),
-				relation: Type.Optional(StringEnum(["required", "supporting"] as const)),
-				required_level: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-				importance: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-				source: Type.Optional(StringEnum(["curated", "teacher", "imported", "model_inferred"] as const)),
-				source_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-				rationale: Type.Optional(Type.String()),
-				scope: Type.Optional(Type.String()),
+			is_atomic: bool({ description: "目标是否已达到本次教学无需继续追溯的原子概念边界" }),
+			skip_diagnosis: opt(bool()),
+			prerequisites: opt(arr(toolObj({
+				concept_id: str(),
+				relation: opt(StringEnum(["required", "supporting"] as const)),
+				required_level: opt(num({ minimum: 0, maximum: 1 })),
+				importance: opt(num({ minimum: 0, maximum: 1 })),
+				source: opt(StringEnum(["curated", "teacher", "imported", "model_inferred"] as const)),
+				source_confidence: opt(num({ minimum: 0, maximum: 1 })),
+				rationale: opt(str()),
+				scope: opt(str()),
 			}))),
 		}),
 		async execute(_toolCallId, params) {
@@ -319,26 +314,26 @@ export function createLearnerTools(
 		},
 	});
 
-	const patchLearnerProfileTool = defineTool({
+	const patchLearnerProfileTool = defineInnoTool({
 		name: "patch_learner_profile",
 		label: "Patch Learner Profile",
 		description:
 			"低成本局部更新 L1 学习者画像。用于在一次学习互动后调整某个概念的掌握度/诊断/复习时间，追加偏好或画像摘要；不需要提交完整知识状态对象。",
-		parameters: Type.Object({
-			concept_id: Type.Optional(Type.String({ description: "Concept ID to create or patch, e.g. rust.ownership" })),
-			concept_name: Type.Optional(Type.String({ description: "Human-readable concept name" })),
-			domain: Type.Optional(Type.String({ description: "Knowledge domain, e.g. programming.rust" })),
-			mastery_delta: Type.Optional(Type.Number({ description: "Small mastery adjustment, e.g. 0.03 or -0.02" })),
-			mastery: Type.Optional(Type.Number({ description: "Absolute mastery 0-1", minimum: 0, maximum: 1 })),
-			confidence: Type.Optional(Type.Number({ description: "Confidence 0-1", minimum: 0, maximum: 1 })),
-			stability_delta: Type.Optional(Type.Number({ description: "Knowledge stability adjustment" })),
-			diagnosis: Type.Optional(Type.String({ description: "Updated diagnosis for this concept" })),
-			next_actions_append: Type.Optional(Type.Array(Type.String(), { description: "Next actions to append" })),
-			evidence_ids_append: Type.Optional(Type.Array(Type.String(), { description: "Supporting event IDs to append" })),
-			last_practiced_at: Type.Optional(Type.String({ description: "ISO 8601 timestamp" })),
-			review_due_at: Type.Optional(Type.String({ description: "ISO 8601 timestamp" })),
-			preferences_append: Type.Optional(PreferencesSchema),
-			profile_summary_append: Type.Optional(Type.String({ description: "One concise sentence to append to profile summary" })),
+		parameters: toolObj({
+			concept_id: opt(str({ description: "Concept ID to create or patch, e.g. rust.ownership" })),
+			concept_name: opt(str({ description: "Human-readable concept name" })),
+			domain: opt(str({ description: "Knowledge domain, e.g. programming.rust" })),
+			mastery_delta: opt(num({ description: "Small mastery adjustment, e.g. 0.03 or -0.02" })),
+			mastery: opt(num({ description: "Absolute mastery 0-1", minimum: 0, maximum: 1 })),
+			confidence: opt(num({ description: "Confidence 0-1", minimum: 0, maximum: 1 })),
+			stability_delta: opt(num({ description: "Knowledge stability adjustment" })),
+			diagnosis: opt(str({ description: "Updated diagnosis for this concept" })),
+			next_actions_append: opt(arr(str(), { description: "Next actions to append" })),
+			evidence_ids_append: opt(arr(str(), { description: "Supporting event IDs to append" })),
+			last_practiced_at: opt(str({ description: "ISO 8601 timestamp" })),
+			review_due_at: opt(str({ description: "ISO 8601 timestamp" })),
+			preferences_append: opt(PreferencesSchema),
+			profile_summary_append: opt(str({ description: "One concise sentence to append to profile summary" })),
 		}),
 		async execute(_toolCallId, params) {
 			try {
@@ -360,17 +355,17 @@ export function createLearnerTools(
 		},
 	});
 
-	const updateLearnerProfileTool = defineTool({
+	const updateLearnerProfileTool = defineInnoTool({
 		name: "update_learner_profile",
 		label: "Update Learner Profile",
 		description:
 			"更新学习者画像的特定字段。可以更新目标、知识状态、误区、偏好和画像摘要。数组字段按 ID 合并（已存在则替换，不存在则新增）。",
-		parameters: Type.Object({
-			goals: Type.Optional(Type.Array(LearningGoalSchema)),
-			knowledge_states: Type.Optional(Type.Array(KnowledgeStateSchema)),
-			misconceptions: Type.Optional(Type.Array(MisconceptionSchema)),
-			preferences: Type.Optional(PreferencesSchema),
-			profile_summary: Type.Optional(Type.String({ description: "Updated profile summary text" })),
+		parameters: toolObj({
+			goals: opt(arr(LearningGoalSchema)),
+			knowledge_states: opt(arr(KnowledgeStateSchema)),
+			misconceptions: opt(arr(MisconceptionSchema)),
+			preferences: opt(PreferencesSchema),
+			profile_summary: opt(str({ description: "Updated profile summary text" })),
 		}),
 		async execute(_toolCallId, params) {
 			try {
@@ -392,12 +387,12 @@ export function createLearnerTools(
 		},
 	});
 
-	const reviewLearnerProfileTool = defineTool({
+	const reviewLearnerProfileTool = defineInnoTool({
 		name: "review_learner_profile",
 		label: "Review Learner Profile",
 		description:
 			"展示完整的学习者画像，供用户查看、修正或删除。当用户请求查看自己的学习状态时调用。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
 			const profile = await loadProfileAsync(dataDir);

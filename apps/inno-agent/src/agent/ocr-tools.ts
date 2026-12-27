@@ -16,8 +16,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { isIP } from "node:net";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { str } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
@@ -275,7 +276,7 @@ export function createOcrTools(
 	configHolder: ConfigHolder,
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
 ): ToolDefinition[] {
-	const tool = defineTool({
+	const tool = defineInnoTool({
 		name: "ocr_image",
 		label: "图片文字识别 (OCR)",
 		description:
@@ -283,14 +284,13 @@ export function createOcrTools(
 			"当当前接入的模型不支持图片识别，或图片识别失败时调用。" +
 			"filePath 可以是工作区相对路径，也可以是 http(s) URL。" +
 			"支持 PNG / JPG / JPEG / GIF / WEBP / TIFF / PDF 等常见格式。",
-		parameters: Type.Object({
-			filePath: Type.String({
+		parameters: toolObj({
+			filePath: str({
 				description: "要识别的图片路径（工作区相对路径、绝对路径或 http(s) URL）",
 			}),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const typed = params as { filePath: string };
-			const filePath = String(typed.filePath ?? "").trim();
+			const filePath = String(params.filePath ?? "").trim();
 			if (!filePath) {
 				return {
 					content: [{ type: "text" as const, text: "请提供 filePath（图片路径或 URL）。" }],

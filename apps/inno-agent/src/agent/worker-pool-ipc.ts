@@ -1,0 +1,644 @@
+import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { InnoConfig } from "../config.js";
+import { getLogContext, logger } from "../logger.js";
+import type { RuntimePaths } from "../runtime.js";
+import type { SessionContextUsage } from "../shared/context-usage.js";
+import type { PermissionBridge } from "./permission-bridge.js";
+import type { StreamEventCallback } from "./pi-runner.js";
+import type { QuestionBridge } from "./question-bridge.js";
+import { SessionEditError, type SessionEditErrorCode } from "./session-file-ops.js";
+import type { HostRpcDispatchFn } from "./worker-host-rpc.js";
+import {
+	finalizePromptRun,
+	isQueueTaskCancelled,
+	type PromptRunLifecycle,
+	type PromptRunOutcome,
+} from "./prompt-queue.js";
+import {
+	killWorkerProcessTree,
+	modelKeyFromTarget,
+	type ActiveTurnHandle,
+	type WorkerRecord,
+} from "./worker-pool-types.js";
+import type {
+	MasterToWorkerMessage,
+	RemoteToolDescriptor,
+	SessionOpKind,
+	TurnTargetModel,
+	TurnWorkspaceSnapshot,
+	WorkerToMasterMessage,
+} from "./worker-protocol.js";
+
+export interface WorkerMessageHost {
+	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
+	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
+	onActiveTurnCompleted: (turnId: string) => void;
+	cacheSessionContextUsage: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void;
+	qBridge: QuestionBridge;
+	pBridge: PermissionBridge;
+	hostRpc: HostRpcDispatchFn;
+}
+
+export interface WorkerExitHost {
+	isShuttingDown: () => boolean;
+	removeWorker: (workerId: string) => void;
+	removeActiveTurn: (turnId: string) => void;
+	recordUnexpectedExit: () => void;
+	onAfterUnexpectedExit: () => void;
+}
+
+export interface SpawnWorkerParams {
+	id: string;
+	workerEntryPath: string;
+	maxOldSpaceMb: number;
+	config: InnoConfig;
+	paths: RuntimePaths;
+	sandbox: boolean;
+	disableLocalMcp: boolean;
+	remoteTools?: RemoteToolDescriptor[];
+	mcpTools?: RemoteToolDescriptor[];
+	registerWorker: (record: WorkerRecord) => void;
+	messageHost: WorkerMessageHost;
+	exitHost: WorkerExitHost;
+}
+
+export function sendWorkerMessage(worker: WorkerRecord, msg: MasterToWorkerMessage): boolean {
+	if (worker.exited || !worker.child.connected) return false;
+	try {
+		return worker.child.send(msg);
+	} catch (err) {
+		logger.warn({ err, workerId: worker.id, msgType: msg.type }, "worker IPC send failed");
+		return false;
+	}
+}
+
+export function sendDirectWorkerSessionOp<T>(
+	worker: WorkerRecord,
+	op: SessionOpKind,
+	payload?: Record<string, unknown>,
+	timeoutMs = 30_000,
+	sessionPath?: string,
+): Promise<T> {
+	const reqId = randomUUID();
+	return new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(() => {
+			if (worker.pendingOps.delete(reqId)) {
+				reject(new Error(`Worker session op "${op}" timed out after ${timeoutMs}ms`));
+			}
+		}, timeoutMs);
+		timer.unref?.();
+		worker.pendingOps.set(reqId, {
+			resolve: (data) => {
+				clearTimeout(timer);
+				resolve(data as T);
+			},
+			reject: (err) => {
+				clearTimeout(timer);
+				reject(err);
+			},
+		});
+		const sent = sendWorkerMessage(worker, { type: "session:op", reqId, op, sessionPath, payload });
+		if (!sent) {
+			clearTimeout(timer);
+			worker.pendingOps.delete(reqId);
+			reject(new Error(`Worker disconnected before session op "${op}" dispatch`));
+		}
+	});
+}
+
+export function dispatchWorkerMessage(
+	worker: WorkerRecord,
+	msg: WorkerToMasterMessage,
+	resolveReady: () => void,
+	rejectReady: (err: Error) => void,
+	host: WorkerMessageHost,
+): void {
+	switch (msg.type) {
+		case "worker:ready": {
+			worker.ready = true;
+			logger.info({ workerId: worker.id, workerPid: msg.pid, startupMs: msg.startupMs }, "agent worker ready");
+			resolveReady();
+			return;
+		}
+		case "worker:fatal": {
+			logger.error({ workerId: worker.id, message: msg.message }, "agent worker fatal error");
+			rejectReady(new Error(msg.message));
+			return;
+		}
+		case "turn:event": {
+			const handle = worker.activeTurn;
+			if (!handle || handle.turnId !== msg.turnId) return;
+			try {
+				host.onPromptEvent?.(msg.event as AgentSessionEvent, msg.sessionPath);
+			} catch (err) {
+				logger.warn({ err, workerId: worker.id }, "prompt event observer failed");
+			}
+			handle.onEvent(msg.event as AgentSessionEvent);
+			return;
+		}
+		case "turn:done": {
+			const handle = worker.activeTurn;
+			if (!handle || handle.turnId !== msg.turnId) return;
+			worker.activeTurn = null;
+			host.onActiveTurnCompleted(msg.turnId);
+			if (msg.contextUsage) {
+				host.cacheSessionContextUsage(msg.sessionId, msg.contextUsage, handle.modelKey);
+			}
+			if (!handle.abortController.signal.aborted) {
+				handle.abortController.abort("turn_finished");
+			}
+			handle.resolve({
+				status: msg.status,
+				fullText: msg.fullText,
+				errorMessage: msg.errorMessage,
+				reason: msg.reason,
+			});
+			if (host.onTurnFinished && msg.status === "completed") {
+				void Promise.resolve(host.onTurnFinished(msg.sessionId, msg.sessionPath)).catch((err) => {
+					logger.warn({ err, sessionId: msg.sessionId }, "onTurnFinished callback failed");
+				});
+			}
+			return;
+		}
+		case "turn:steer_result": {
+			const pending = worker.pendingSteers.get(msg.reqId);
+			if (!pending) return;
+			clearTimeout(pending.timer);
+			worker.pendingSteers.delete(msg.reqId);
+			pending.resolve(msg.ok === true);
+			return;
+		}
+		case "session:op_result": {
+			const op = worker.pendingOps.get(msg.reqId);
+			if (!op) return;
+			worker.pendingOps.delete(msg.reqId);
+			if (msg.ok) {
+				op.resolve(msg.data);
+			} else if (
+				msg.errorCode === "entry_not_found"
+				|| msg.errorCode === "not_user_message"
+				|| msg.errorCode === "not_active_branch"
+			) {
+				op.reject(new SessionEditError(msg.errorCode as SessionEditErrorCode, msg.error || "Session edit failed"));
+			} else {
+				op.reject(new Error(msg.error || "Worker session op failed"));
+			}
+			return;
+		}
+		case "bridge:question_ask": {
+			void host.qBridge
+				.askForTurn({ sessionId: msg.sessionId, turnId: msg.turnId }, msg.params, msg.toolCallId, msg.questionId)
+				.then((result) => {
+					sendWorkerMessage(worker, { type: "bridge:question_response", questionId: msg.questionId, result });
+				});
+			return;
+		}
+		case "bridge:permission_ask": {
+			void host.pBridge
+				.authorizeForTurn({ sessionId: msg.sessionId, turnId: msg.turnId }, msg.details)
+				.then((verdict) => {
+					sendWorkerMessage(worker, { type: "bridge:permission_response", requestId: msg.requestId, verdict });
+				});
+			return;
+		}
+		case "host_rpc:call": {
+			const turnSignal = worker.activeTurn && (!msg.turnId || worker.activeTurn.turnId === msg.turnId)
+				? worker.activeTurn.abortController.signal
+				: undefined;
+			void host.hostRpc(msg.service, msg.method, msg.params, {
+				sessionId: msg.sessionId,
+				turnId: msg.turnId,
+				...(turnSignal ? { signal: turnSignal } : {}),
+			}).then(
+				(data) => sendWorkerMessage(worker, { type: "host_rpc:result", rpcId: msg.rpcId, ok: true, data }),
+				(err) =>
+					sendWorkerMessage(worker, {
+						type: "host_rpc:result",
+						rpcId: msg.rpcId,
+						ok: false,
+						error: err instanceof Error ? err.message : String(err),
+					}),
+			);
+			return;
+		}
+	}
+}
+
+export function cleanupExitedWorker(
+	worker: WorkerRecord,
+	code: number | null,
+	signal: NodeJS.Signals | null,
+	rejectReady: (err: Error) => void,
+	host: WorkerExitHost,
+): void {
+	if (worker.exited) return;
+	worker.exited = true;
+	if (worker.idleTimer) {
+		clearTimeout(worker.idleTimer);
+		worker.idleTimer = null;
+	}
+	host.removeWorker(worker.id);
+
+	const exitErr = new Error(`Agent worker ${worker.id} exited unexpectedly (code=${code}, signal=${signal})`);
+	if (!worker.ready) rejectReady(exitErr);
+
+	if (worker.activeTurn) {
+		const turn = worker.activeTurn;
+		worker.activeTurn = null;
+		host.removeActiveTurn(turn.turnId);
+		if (!turn.abortController.signal.aborted) {
+			turn.abortController.abort("worker_exited");
+		}
+		turn.resolve({
+			status: "error",
+			fullText: "",
+			errorMessage: exitErr.message,
+		});
+	}
+
+	for (const [reqId, op] of worker.pendingOps) {
+		worker.pendingOps.delete(reqId);
+		op.reject(exitErr);
+	}
+	for (const [reqId, steer] of worker.pendingSteers) {
+		clearTimeout(steer.timer);
+		worker.pendingSteers.delete(reqId);
+		steer.resolve(false);
+	}
+
+	if (!host.isShuttingDown()) {
+		if (!worker.stale && (code !== 0 || signal !== null)) {
+			host.recordUnexpectedExit();
+		}
+		logger.warn({ workerId: worker.id, code, signal }, "agent worker exited; draining waiters");
+		host.onAfterUnexpectedExit();
+	}
+}
+
+export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	// Critical for packaged Electron builds: process.execPath is the Electron binary,
+	// so children MUST inherit ELECTRON_RUN_AS_NODE=1 or macOS/Windows will launch a GUI window.
+	if (process.env.ELECTRON_RUN_AS_NODE || process.versions.electron) {
+		env.ELECTRON_RUN_AS_NODE = "1";
+	}
+	const execArgv = process.execArgv.filter((arg) => !arg.startsWith("--max-old-space-size="));
+	execArgv.push(`--max-old-space-size=${params.maxOldSpaceMb}`);
+
+	const child = fork(params.workerEntryPath, [], {
+		env,
+		execArgv,
+		stdio: ["ignore", "pipe", "pipe", "ipc"],
+		// Place each Unix worker in its own process group so force-reaping via
+		// `-pid` terminates descendant bash/sandbox/subagent trees too.
+		detached: process.platform !== "win32",
+	});
+
+	let resolveReady!: () => void;
+	let rejectReady!: (err: Error) => void;
+	const readyPromise = new Promise<void>((resolve, reject) => {
+		resolveReady = resolve;
+		rejectReady = reject;
+	});
+	// Prevent unhandled rejection if a warm worker fails before anyone awaits it.
+	readyPromise.catch(() => {});
+
+	const record: WorkerRecord = {
+		id: params.id,
+		child,
+		ready: false,
+		readyPromise,
+		busy: false,
+		stale: false,
+		lastSessionId: null,
+		lastUsedAt: Date.now(),
+		idleTimer: null,
+		activeTurn: null,
+		pendingOps: new Map(),
+		pendingSteers: new Map(),
+		exited: false,
+	};
+	params.registerWorker(record);
+
+	child.stdout?.on("data", (chunk: Buffer) => {
+		logger.debug({ workerId: params.id, output: chunk.toString("utf-8").slice(0, 500) }, "worker stdout");
+	});
+	child.stderr?.on("data", (chunk: Buffer) => {
+		logger.debug({ workerId: params.id, output: chunk.toString("utf-8").slice(0, 500) }, "worker stderr");
+	});
+
+	child.on("message", (raw: unknown) => {
+		if (!raw || typeof raw !== "object" || typeof (raw as { type?: unknown }).type !== "string") return;
+		dispatchWorkerMessage(record, raw as WorkerToMasterMessage, resolveReady, rejectReady, params.messageHost);
+	});
+
+	child.on("exit", (code, signal) => {
+		cleanupExitedWorker(record, code, signal, rejectReady, params.exitHost);
+	});
+
+	child.on("error", (err) => {
+		logger.warn({ err, workerId: params.id }, "worker process error");
+		// Route spawn/IPC errors through cleanupExitedWorker so a worker that
+		// emits `error` without `exit` never leaks a busy pool slot.
+		cleanupExitedWorker(record, null, null, rejectReady, params.exitHost);
+	});
+
+	sendWorkerMessage(record, {
+		type: "worker:init",
+		workerId: params.id,
+		config: params.config,
+		paths: params.paths,
+		sandbox: params.sandbox,
+		...(params.disableLocalMcp ? { disableLocalMcp: true } : {}),
+		...(params.remoteTools && params.remoteTools.length > 0 ? { remoteTools: params.remoteTools } : {}),
+		...(params.mcpTools && params.mcpTools.length > 0 ? { mcpTools: params.mcpTools } : {}),
+	});
+
+	return record;
+}
+
+export interface DispatchWorkerTurnParams {
+	worker: WorkerRecord;
+	turnId: string;
+	sessionId: string;
+	sessionPath: string;
+	cwd?: string;
+	prompt: string;
+	images?: ImageContent[];
+	imageFallbackPrompt?: string;
+	attachmentContext?: string;
+	mode: "prompt" | "compact";
+	workspaceSnapshot?: TurnWorkspaceSnapshot | null;
+	targetModel?: TurnTargetModel;
+	modelKey?: string;
+	onEvent: StreamEventCallback;
+	registerActiveTurn: (turnId: string, worker: WorkerRecord) => void;
+	unregisterActiveTurn: (turnId: string) => void;
+}
+
+export function dispatchWorkerTurn(params: DispatchWorkerTurnParams): Promise<{
+	status: "completed" | "aborted" | "error";
+	fullText: string;
+	errorMessage?: string;
+	reason?: string;
+}> {
+	const {
+		worker,
+		turnId,
+		sessionId,
+		sessionPath,
+		cwd,
+		prompt,
+		images,
+		imageFallbackPrompt,
+		attachmentContext,
+		mode,
+		workspaceSnapshot,
+		targetModel,
+		modelKey,
+		onEvent,
+		registerActiveTurn,
+		unregisterActiveTurn,
+	} = params;
+
+	return new Promise((resolve) => {
+		const handle: ActiveTurnHandle = {
+			turnId,
+			sessionId,
+			sessionPath,
+			modelKey,
+			onEvent,
+			abortController: new AbortController(),
+			resolve,
+		};
+		worker.activeTurn = handle;
+		registerActiveTurn(turnId, worker);
+		const logContext = getLogContext();
+		const sent = sendWorkerMessage(worker, {
+			type: "turn:run",
+			turnId,
+			sessionId,
+			sessionPath,
+			cwd,
+			prompt,
+			images,
+			imageFallbackPrompt,
+			attachmentContext,
+			mode,
+			...(workspaceSnapshot ? { workspaceSnapshot } : {}),
+			...(targetModel ? { targetModel } : {}),
+			...(logContext ? { logContext } : {}),
+		});
+		if (!sent) {
+			if (worker.activeTurn === handle) worker.activeTurn = null;
+			unregisterActiveTurn(turnId);
+			resolve({
+				status: "error",
+				fullText: "",
+				errorMessage: "Worker disconnected before turn dispatch",
+			});
+		}
+	});
+}
+
+export function steerWorkerTurn(
+	worker: WorkerRecord,
+	token: string,
+	prompt: string,
+	steerTimeoutMs: number,
+	images?: ImageContent[],
+	attachmentContext?: string,
+): Promise<boolean> {
+	if (worker.exited || !worker.activeTurn || worker.activeTurn.turnId !== token) {
+		return Promise.resolve(false);
+	}
+	const reqId = randomUUID();
+	const sessionId = worker.activeTurn.sessionId;
+	return new Promise<boolean>((resolve) => {
+		const timer = setTimeout(() => {
+			if (worker.pendingSteers.delete(reqId)) {
+				logger.warn({ workerId: worker.id, turnId: token, reqId }, "turn:steer timed out awaiting worker ACK");
+				resolve(false);
+			}
+		}, steerTimeoutMs);
+		timer.unref?.();
+		worker.pendingSteers.set(reqId, { resolve, timer });
+		sendWorkerMessage(worker, {
+			type: "turn:steer",
+			reqId,
+			turnId: token,
+			sessionId,
+			prompt,
+			images,
+			...(attachmentContext ? { attachmentContext } : {}),
+		});
+	});
+}
+
+export interface ExecutePoolTurnParams {
+	mode: "prompt" | "compact";
+	sessionId: string;
+	sessionPath: string;
+	prompt: string;
+	onEvent: StreamEventCallback;
+	images?: ImageContent[];
+	lifecycle?: PromptRunLifecycle;
+	cwdOverride?: string;
+	imageFallbackPrompt?: string;
+	attachmentContext?: string;
+	acquireWorker: (sessionId: string, turnId: string) => Promise<WorkerRecord>;
+	releaseWorker: (worker: WorkerRecord) => void;
+	resolveWorkspaceSnapshot?: (
+		sessionId: string,
+		sessionPath: string,
+		cwdOverride?: string,
+	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
+	resolveCwd?: (sessionPath: string) => string | null;
+	resolveTargetModel: (sessionId: string) => TurnTargetModel | undefined;
+	registerActiveTurn: (turnId: string, worker: WorkerRecord) => void;
+	unregisterActiveTurn: (turnId: string) => void;
+}
+
+export async function executePoolTurn(params: ExecutePoolTurnParams): Promise<string> {
+	const {
+		mode,
+		sessionId,
+		sessionPath,
+		prompt,
+		onEvent,
+		images,
+		lifecycle,
+		cwdOverride,
+		imageFallbackPrompt,
+		attachmentContext,
+	} = params;
+
+	const turnId = lifecycle?.token || randomUUID();
+	let outcome: PromptRunOutcome = { type: "error", error: new Error("Turn did not start") };
+
+	if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+		outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+	} else {
+		let worker: WorkerRecord | null = null;
+		try {
+			worker = await params.acquireWorker(sessionId, turnId);
+		} catch (error) {
+			if (isQueueTaskCancelled(error) || lifecycle?.isCancellationRequested?.()) {
+				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+			} else {
+				outcome = { type: "error", error, fullText: "" };
+			}
+		}
+		if (worker) {
+			try {
+				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+				} else {
+					await lifecycle?.onStart?.();
+					const workspaceSnapshot = params.resolveWorkspaceSnapshot
+						? await params.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
+						: null;
+					const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? params.resolveCwd?.(sessionPath) ?? undefined;
+					const targetModel = params.resolveTargetModel(sessionId);
+					const modelKey = modelKeyFromTarget(targetModel);
+					const result = await dispatchWorkerTurn({
+						worker,
+						turnId,
+						sessionId,
+						sessionPath,
+						cwd: resolvedCwd,
+						prompt,
+						images,
+						imageFallbackPrompt,
+						attachmentContext,
+						mode,
+						workspaceSnapshot,
+						targetModel,
+						modelKey,
+						onEvent,
+						registerActiveTurn: params.registerActiveTurn,
+						unregisterActiveTurn: params.unregisterActiveTurn,
+					});
+					// Check cancellation/abort BEFORE `completed` so a turn that was
+					// cancelled during execution is never misclassified as completed.
+					if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
+						outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
+					} else if (result.status === "completed") {
+						outcome = { type: "completed", fullText: result.fullText };
+					} else {
+						outcome = {
+							type: "error",
+							error: new Error(result.errorMessage || "Worker turn failed"),
+							fullText: result.fullText,
+						};
+					}
+				}
+			} catch (error) {
+				outcome = lifecycle?.isCancellationRequested?.()
+					? { type: "aborted", reason: "cancelled", error, fullText: "" }
+					: { type: "error", error, fullText: "" };
+			} finally {
+				params.releaseWorker(worker);
+			}
+		}
+	}
+
+	await finalizePromptRun(outcome, lifecycle, sessionPath);
+	if (outcome.type === "error") {
+		throw outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
+	}
+	return outcome.fullText ?? "";
+}
+
+export function terminateWorkerProcess(worker: WorkerRecord, reason: string, shutdownGraceMs: number): void {
+	if (worker.exited) return;
+	sendWorkerMessage(worker, { type: "worker:shutdown", reason });
+	const killTimer = setTimeout(() => {
+		if (!worker.exited) {
+			killWorkerProcessTree(worker.child);
+		}
+	}, shutdownGraceMs);
+	killTimer.unref?.();
+}
+
+export async function shutdownWorkerRecords(
+	workers: Iterable<WorkerRecord>,
+	shutdownGraceMs: number,
+): Promise<void> {
+	const live: WorkerRecord[] = [];
+	for (const worker of workers) {
+		if (worker.activeTurn && !worker.activeTurn.abortController.signal.aborted) {
+			worker.activeTurn.abortController.abort("pool_shutdown");
+		}
+		if (!worker.exited) live.push(worker);
+	}
+	if (live.length === 0) return;
+
+	await Promise.all(
+		live.map(
+			(worker) =>
+				new Promise<void>((resolve) => {
+					if (worker.exited) {
+						resolve();
+						return;
+					}
+					const done = () => {
+						clearTimeout(timer);
+						resolve();
+					};
+					worker.child.once("exit", done);
+					const timer = setTimeout(() => {
+						if (!worker.exited) {
+							killWorkerProcessTree(worker.child);
+						}
+						resolve();
+					}, shutdownGraceMs);
+					timer.unref?.();
+					sendWorkerMessage(worker, { type: "worker:shutdown", reason: "master_shutdown" });
+				}),
+		),
+	);
+}

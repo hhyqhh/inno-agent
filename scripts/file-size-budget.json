@@ -9,7 +9,6 @@
 	],
 	"overrides": {
 		"apps/inno-agent/src/agent/pi-session-runtime.ts": 1067,
-		"apps/inno-agent/src/agent/worker-pool.ts": 1428,
 		"apps/inno-agent/src/memory/l2/wiki-generator.ts": 823,
 		"apps/inno-agent/src/memory/l2/wiki-linker.ts": 813,
 		"apps/inno-agent/src/server-app.ts": 937,

@@ -224,9 +224,9 @@ export function ChatComposer({
 		inlineImages.length > 0 ? (
 			<div className="flex flex-wrap gap-1.5">
 				{inlineImages.map((img, index) => (
-					<span key={`${img.name}-${index}`} className="inno-inline-image-card">
-						<span className="inno-inline-image-preview" aria-hidden="true">
-							<img src={img.previewUrl} alt="" />
+					<span key={`${img.name}-${index}`} className="inno-inline-image-card group/img relative inline-flex h-[52px] w-[52px] items-center justify-center rounded-xl border border-inno-border bg-inno-surface-muted p-[3px] shadow-[0_1px_2px_rgba(31,35,40,0.06)]">
+						<span className="inno-inline-image-preview pointer-events-none invisible absolute bottom-[calc(100%+8px)] left-1/2 z-40 flex max-h-[280px] max-w-[min(280px,calc(100vw-32px))] origin-bottom items-center justify-center rounded-xl border border-inno-border bg-inno-surface p-[5px] opacity-0 shadow-[0_10px_30px_rgba(31,35,40,0.2),0_2px_6px_rgba(31,35,40,0.1)] [transform:translate(-50%,6px)_scale(0.96)] transition-[opacity,transform,visibility] duration-[var(--inno-dur-fast)] ease-inno-out group-hover/img:visible group-hover/img:opacity-100 group-hover/img:[transform:translate(-50%,0)_scale(1)] group-focus-within/img:visible group-focus-within/img:opacity-100 group-focus-within/img:[transform:translate(-50%,0)_scale(1)]" aria-hidden="true">
+							<img src={img.previewUrl} alt="" className="block max-h-[268px] max-w-[268px] rounded-md object-contain" />
 						</span>
 						<img src={img.previewUrl} alt={img.name} className="h-12 w-12 rounded object-cover" />
 						<Tooltip label={t("chat.removeImage")}>
@@ -293,7 +293,7 @@ export function ChatComposer({
 
 	const renderComposerAttachments = () => (
 		uploadChips || inlineImages.length > 0 || pasteBlocks.length > 0 ? (
-			<div className="inno-composer-attachments mb-0 flex min-w-0 flex-wrap items-start gap-2 px-1 pt-0.5">
+			<div className="inno-composer-attachments relative mb-0 flex min-w-0 flex-wrap items-start gap-2 overflow-visible px-1 pt-0.5">
 				{uploadChips}
 				{renderInlineImagePreviews()}
 				{pasteBlocks.map(renderPasteBlock)}
@@ -354,7 +354,7 @@ export function ChatComposer({
 	};
 	return (
 		<div
-			className={`inno-composer relative ${conversationMode ? "inno-composer--conversation" : ""}`}
+			className={`inno-composer relative flex min-w-0 flex-col gap-2.5 [container-type:inline-size] ${conversationMode ? "inno-composer--conversation" : ""}`}
 			onDragOverCapture={handleComposerDragOver}
 			onDragOver={handleComposerDragOver}
 			onDragLeave={(event) => {
@@ -365,7 +365,7 @@ export function ChatComposer({
 		>
 			<Popover open={Boolean(slashPalette || actionMenu)}>
 			<PopoverAnchor asChild>
-			<div className={`inno-composer-card relative px-2.5 py-2 ${osFileDragOver ? "is-osfile-over" : ""}`}>
+			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface px-2.5 py-2 transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]"}`}>
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
 				{renderComposerAttachments()}
@@ -375,7 +375,7 @@ export function ChatComposer({
 						ref={inputRef}
 						id="chat-input"
 						defaultValue={defaultValue}
-						className="inno-composer-textarea w-full resize-none border-0 bg-transparent px-2 py-2 text-sm leading-5 text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)] disabled:opacity-60"
+						className="inno-composer-textarea block min-h-16 max-h-none w-full flex-none resize-none overflow-hidden rounded-none border-0 bg-transparent px-2 py-2 align-top text-sm leading-5 text-[var(--inno-text)] shadow-none outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-0 focus:shadow-none focus:outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:outline-none disabled:opacity-60"
 						placeholder={placeholder}
 						rows={2}
 						onKeyDown={onKeyDown}
@@ -387,7 +387,7 @@ export function ChatComposer({
 					/>
 					{smartInputEnabled ? <div ref={hitRef} className="inno-smart-hit" /> : null}
 				</div>
-				<div className="inno-composer-toolbar flex shrink-0 items-center justify-between gap-2">
+				<div className="inno-composer-toolbar flex min-h-9 shrink-0 select-none items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-2">
 						{renderAttachMenu()}
 						{conversationMode ? permissionControl : null}
@@ -472,7 +472,7 @@ export function ChatComposer({
 			{slashPalette ?? actionMenu}
 			</Popover>
 			{conversationMode ? null : (
-				<div className="inno-composer-subrow">
+				<div className="inno-composer-subrow flex select-none items-center gap-2 px-1">
 					{workspaceControl}
 					{permissionControl}
 					<span className="flex-1" aria-hidden="true" />

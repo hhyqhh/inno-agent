@@ -230,7 +230,7 @@ export function WorkspaceSwitcher({
 						disabled={disabled || busy}
 					>
 						<span className="inno-workspace-switcher-folder inline-flex flex-none items-center justify-center text-inno-text-subtle [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true"><Folder size={15} /></span>
-						<span className="inno-workspace-switcher-label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{triggerLabel}</span>
+						<span className="inno-workspace-switcher-label block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{triggerLabel}</span>
 						{busy ? <LoaderCircle size={13} className="inno-workspace-switcher-spinner flex-none animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none" aria-hidden="true" /> : (
 							<motion.span
 								className="inno-workspace-switcher-chevron inline-flex shrink-0"

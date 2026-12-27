@@ -30,7 +30,7 @@ export interface ChatUploadChipsProps {
 	onOpenWorkspaceFile?: (path: string) => void;
 }
 
-function AttachmentImagePreview({ item, workspaceId }: { item: PendingUpload; workspaceId?: string }) {
+function AttachmentImagePreview({ item, workspaceId, dragging }: { item: PendingUpload; workspaceId?: string; dragging: boolean }) {
 	const [localUrl, setLocalUrl] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -47,11 +47,14 @@ function AttachmentImagePreview({ item, workspaceId }: { item: PendingUpload; wo
 	if (!src) return null;
 	return (
 		<>
-			<span className="inno-upload-image-thumb" aria-hidden="true">
-				<img src={src} alt="" decoding="async" />
+			<span className="inno-upload-image-thumb inline-flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-lg border border-inno-border bg-inno-surface" aria-hidden="true">
+				<img src={src} alt="" decoding="async" className="block h-full w-full object-cover" />
 			</span>
-			<span className="inno-upload-image-preview" aria-hidden="true">
-				<img src={src} alt="" loading="lazy" decoding="async" />
+			<span
+				className={`inno-upload-image-preview pointer-events-none invisible absolute bottom-[calc(100%+8px)] left-1/2 z-[80] flex w-max max-h-[280px] max-w-[min(280px,calc(100vw-32px))] origin-bottom items-center justify-center rounded-xl border border-inno-border bg-inno-surface p-[5px] opacity-0 shadow-[0_10px_30px_rgba(31,35,40,0.2),0_2px_6px_rgba(31,35,40,0.1)] [transform:translate(-50%,6px)_scale(0.96)] transition-[opacity,transform,visibility] duration-[var(--inno-dur-fast)] ease-inno-out ${dragging ? "" : "group-hover/img:visible group-hover/img:opacity-100 group-hover/img:[transform:translate(-50%,0)_scale(1)] group-focus-within/img:visible group-focus-within/img:opacity-100 group-focus-within/img:[transform:translate(-50%,0)_scale(1)]"}`}
+				aria-hidden="true"
+			>
+				<img src={src} alt="" loading="lazy" decoding="async" className="block max-h-[268px] max-w-[268px] rounded-md object-contain" />
 			</span>
 		</>
 	);
@@ -179,10 +182,10 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 							if ((event.target as HTMLElement).closest("button")) return;
 							openUpload(file);
 						}}
-						className={`inno-upload-chip inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs shadow-sm cursor-grab ${
-							draggingId === file.id ? "is-dragging" : ""
+						className={`inno-upload-chip box-border inline-flex h-[30px] min-h-[30px] cursor-grab items-center gap-1.5 border px-2 py-1 text-xs shadow-sm ${
+							draggingId === file.id ? "is-dragging cursor-grabbing opacity-50" : ""
 						} ${
-							kind === "image" ? "inno-upload-image-card" : ""
+							kind === "image" ? "inno-upload-image-card group/img relative overflow-visible rounded-xl" : "rounded-full"
 						} ${
 							failed
 								? "border-[var(--inno-danger-border)] bg-[var(--inno-danger-bg)]"
@@ -190,7 +193,7 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 						}`}
 					>
 						{kind === "image" ? (
-							<AttachmentImagePreview item={file} workspaceId={workspaceId} />
+							<AttachmentImagePreview item={file} workspaceId={workspaceId} dragging={draggingId === file.id} />
 						) : (
 							<FileTypeIcon kind={kind} size={14} />
 						)}

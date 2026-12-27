@@ -168,12 +168,12 @@ function TerminalStatusFooter({
 function TouchKeyBar({ tabId }: { tabId: string }) {
 	const { t } = useTranslation();
 	return (
-		<div className="inno-terminal-keybar" role="toolbar" aria-label={t("terminal.title")}>
+		<div className="inno-terminal-keybar hidden items-center gap-1.5 overflow-x-auto pb-1.5 [@media(pointer:coarse)]:flex" role="toolbar" aria-label={t("terminal.title")}>
 			{TOUCH_KEY_BAR.map((key) => (
 				<Tooltip key={key.label} label={key.title}>
 					<button
 						type="button"
-						className="inno-terminal-key"
+						className="inno-terminal-key h-8 min-w-9 flex-none touch-manipulation rounded-md border border-inno-border bg-inno-surface px-2 font-[inherit] text-inno-caption text-inno-text-muted active:bg-inno-surface-muted active:text-inno-text"
 						onClick={() => useTerminalStore.getState().input(key.data, tabId)}
 					>
 						{key.label}

@@ -93,7 +93,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 						type="button"
 						className={variant === "pill"
 							? `inno-composer-subpill inno-composer-subrow-control shrink-0 disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full" : ""}`
-							: `inno-composer-permission-inline shrink-0 disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full" : ""}`}
+							: `inno-composer-permission-inline ml-0 inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-inno-caption font-normal leading-[18px] transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full text-inno-danger enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger aria-[expanded=true]:bg-inno-danger-bg aria-[expanded=true]:text-inno-danger" : "text-inno-text-muted enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text"}`}
 						aria-label={t("settings.permissions.title")}
 						disabled={state.isSaving}
 					>

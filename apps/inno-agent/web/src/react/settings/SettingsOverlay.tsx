@@ -207,10 +207,9 @@ export function SettingsOverlay() {
 											>
 												<span className={active ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)]"}>{icon}</span>
 												<span className="truncate">{t(`settings.tabs.${id}`)}</span>
-												{/* Wrap with a plain span so unlayered `.inno-smart-beta { display: inline-flex }` does not override Tailwind's `hidden` utility on narrow viewports. */}
 												{id === "lab" ? (
 													<span className="ml-auto max-[440px]:hidden">
-														<span className="inno-smart-beta">Beta</span>
+														<span className="inno-smart-beta ml-0.5 inline-flex select-none items-center rounded-full bg-[color-mix(in_srgb,var(--inno-accent)_9%,transparent)] px-[7px] py-0.5 align-[0.14em] text-inno-2xs font-semibold leading-none tracking-[0.04em] text-inno-accent uppercase -translate-y-[1.5px]">Beta</span>
 													</span>
 												) : null}
 											</button>

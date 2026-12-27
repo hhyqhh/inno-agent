@@ -17,10 +17,12 @@ export function RollingLabel({
 	label,
 	direction = "up",
 	className = "",
+	textClassName = "",
 }: {
 	label: string;
 	direction?: RollingLabelDirection;
 	className?: string;
+	textClassName?: string;
 }) {
 	const reduced = useReducedMotion();
 	const [track, setTrack] = useState<{
@@ -71,7 +73,7 @@ export function RollingLabel({
 					aria-hidden="true"
 					onAnimationEnd={() => clearPrevious(previousId)}
 				>
-					<span className="inno-ui-rolling-label__text inline-block whitespace-nowrap">{track.previous.text}</span>
+					<span className={cn("inno-ui-rolling-label__text inline-block whitespace-nowrap", textClassName)}>{track.previous.text}</span>
 				</span>
 			) : null}
 			<span
@@ -81,7 +83,7 @@ export function RollingLabel({
 					!reduced && track.current.id > 0 && "is-entering",
 				)}
 			>
-				<span className="inno-ui-rolling-label__text inline-block whitespace-nowrap">{track.current.text}</span>
+				<span className={cn("inno-ui-rolling-label__text inline-block whitespace-nowrap", textClassName)}>{track.current.text}</span>
 			</span>
 		</span>
 	);

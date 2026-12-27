@@ -20,12 +20,6 @@
 	--smart-kw-strong: color-mix(in srgb, var(--inno-danger) 85%, var(--inno-text));
 }
 
-/* OS-file drag-over affordance on the composer (stays unlayered until composer.css migrates). */
-.inno-composer-card.is-osfile-over {
-	border-color: color-mix(in srgb, var(--inno-success) 45%, transparent);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--inno-success) 12%, transparent);
-}
-
 /* Imperative workspace-tree highlight hook toggled via classList during smart-input drags. */
 .inno-smart-ws-hl {
 	background: color-mix(in srgb, var(--inno-accent) 12%, transparent) !important;

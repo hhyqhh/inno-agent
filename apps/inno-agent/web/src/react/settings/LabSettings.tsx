@@ -78,7 +78,7 @@ export function LabSettings() {
 			title={
 				<span className="inline-flex items-center gap-2">
 					{t("settings.tabs.lab")}
-					<span className="inno-smart-beta inno-smart-beta--settings">Beta</span>
+					<span className="inno-smart-beta inno-smart-beta--settings ml-1.5 inline-flex select-none items-center rounded-full bg-[color-mix(in_srgb,var(--inno-accent)_9%,transparent)] px-[7px] py-0.5 align-[0.14em] text-inno-2xs font-semibold leading-none tracking-[0.04em] text-inno-accent uppercase -translate-y-[1.5px]">Beta</span>
 				</span>
 			}
 			description={t("settings.sections.lab.desc", "实验性 Agent 能力与便捷输入设置")}

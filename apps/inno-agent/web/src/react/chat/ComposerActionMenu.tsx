@@ -140,6 +140,12 @@ export function ComposerActionMenu({
 		renderedGroups.splice(addIdx + 1, 0, { group: "skills", items: [] });
 	}
 
+	const optionClass = (isActive: boolean) =>
+		`inno-composer-action-option min-h-9 gap-2.5 rounded-lg px-2.5 py-1.5 text-sm leading-5 ${isActive ? "is-selected" : ""}`;
+	const iconClass = "inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-inno-text-muted";
+	const titleClass = "inno-composer-action-title max-w-[55%] shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-medium text-inno-text";
+	const descClass = "inno-composer-action-desc min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-inno-text-subtle";
+
 	const renderRow = (entry: ComposerActionEntry, index: number) => {
 		const isActive = index === activeIndex;
 		switch (entry.kind) {
@@ -150,13 +156,13 @@ export function ComposerActionMenu({
 						role="option"
 						aria-selected={isActive}
 						data-active={isActive}
-						className={`inno-composer-action-option ${isActive ? "is-selected" : ""}`}
+						className={optionClass(isActive)}
 						onClick={() => onSelect(entry)}
 					>
-						<span className="inno-composer-action-icon" aria-hidden="true">
+						<span className={iconClass} aria-hidden="true">
 							<Paperclip size={16} />
 						</span>
-						<span className="inno-composer-action-title">{t("chat.actionMenu.attachment")}</span>
+						<span className={titleClass}>{t("chat.actionMenu.attachment")}</span>
 					</MenuOption>
 				);
 			case "skill":
@@ -166,15 +172,15 @@ export function ComposerActionMenu({
 						role="option"
 						aria-selected={isActive}
 						data-active={isActive}
-						className={`inno-composer-action-option ${isActive ? "is-selected" : ""}`}
+						className={optionClass(isActive)}
 						onClick={() => onSelect(entry)}
 					>
-						<span className="inno-composer-action-icon" aria-hidden="true">
+						<span className={iconClass} aria-hidden="true">
 							{renderSkillIcon(entry.skill.name)}
 						</span>
-						<span className="inno-composer-action-title">{entry.skill.displayName}</span>
+						<span className={titleClass}>{entry.skill.displayName}</span>
 						{entry.skill.description ? (
-							<span className="inno-composer-action-desc">{entry.skill.description}</span>
+							<span className={descClass}>{entry.skill.description}</span>
 						) : null}
 					</MenuOption>
 				);
@@ -185,15 +191,15 @@ export function ComposerActionMenu({
 						role="option"
 						aria-selected={isActive}
 						data-active={isActive}
-						className={`inno-composer-action-option ${isActive ? "is-selected" : ""}`}
+						className={optionClass(isActive)}
 						onClick={() => onSelect(entry)}
 					>
-						<span className="inno-composer-action-icon" aria-hidden="true">
+						<span className={iconClass} aria-hidden="true">
 							<FileTypeIcon kind={kindFromName(entry.file.name)} size={16} />
 						</span>
-						<FileName name={entry.file.name} className="inno-composer-action-title" />
+						<FileName name={entry.file.name} className={titleClass} />
 						{entry.file.path !== entry.file.name ? (
-							<span className="inno-composer-action-desc">{entry.file.path}</span>
+							<span className={descClass}>{entry.file.path}</span>
 						) : null}
 					</MenuOption>
 				);
@@ -204,13 +210,13 @@ export function ComposerActionMenu({
 						role="option"
 						aria-selected={isActive}
 						data-active={isActive}
-						className={`inno-composer-action-option ${isActive ? "is-selected" : ""}`}
+						className={optionClass(isActive)}
 						onClick={() => onSelect(entry)}
 					>
-						<span className="inno-composer-action-icon" aria-hidden="true">
+						<span className={iconClass} aria-hidden="true">
 							<MessageSquare size={16} />
 						</span>
-						<span className="inno-composer-action-title">{entry.session.name}</span>
+						<span className={titleClass}>{entry.session.name}</span>
 					</MenuOption>
 				);
 		}
@@ -220,7 +226,7 @@ export function ComposerActionMenu({
 
 	return (
 		<PopoverContent
-			className="inno-composer-action-menu"
+			className="inno-composer-action-menu flex w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-content-available-width)] max-h-[min(28rem,var(--radix-popover-content-available-height))] flex-col overflow-hidden p-0"
 			side={side}
 			sideOffset={8}
 			avoidCollisions={false}
@@ -241,9 +247,9 @@ export function ComposerActionMenu({
 			role="listbox"
 			aria-label={ariaLabel}
 		>
-			<div ref={listRef} className="inno-composer-action-list">
+			<div ref={listRef} className="inno-composer-action-list min-h-0 max-h-96 flex-1 overflow-y-auto p-2">
 				{renderedGroups.length === 0 ? (
-					<div className="inno-composer-action-empty">
+					<div className="inno-composer-action-empty px-2.5 py-2 text-xs text-inno-text-muted">
 						{mode === "context"
 							? t("chat.actionMenu.contextEmpty", { query })
 							: query
@@ -252,10 +258,10 @@ export function ComposerActionMenu({
 					</div>
 				) : (
 					renderedGroups.map((section) => (
-						<div key={section.group} className="inno-composer-action-section">
-							<div className="inno-composer-action-heading">{t(groupLabelKey(section.group))}</div>
+						<div key={section.group} className="inno-composer-action-section [&+.inno-composer-action-section]:mt-1.5">
+							<div className="inno-composer-action-heading px-2.5 pt-1.5 pb-1 text-xs font-medium leading-4 text-inno-text-subtle">{t(groupLabelKey(section.group))}</div>
 							{section.items.length === 0 ? (
-								<div className="inno-composer-action-empty">{t("chat.actionMenu.skillsEmpty")}</div>
+								<div className="inno-composer-action-empty px-2.5 py-2 text-xs text-inno-text-muted">{t("chat.actionMenu.skillsEmpty")}</div>
 							) : (
 								section.items.map(({ entry, index }) => renderRow(entry, index))
 							)}
@@ -264,28 +270,28 @@ export function ComposerActionMenu({
 				)}
 			</div>
 			{showFooter ? (
-				<div className="inno-composer-action-footer" aria-hidden="true">
+				<div className="inno-composer-action-footer flex select-none flex-wrap items-center gap-x-4 gap-y-2 border-t border-inno-border px-3.5 py-2.5 text-xs leading-[18px] text-inno-text-muted" aria-hidden="true">
 					{mode === "plus" ? (
 						<>
-							<span className="inno-composer-action-hint-item">
-								<kbd className="inno-composer-action-kbd">@</kbd>
+							<span className="inno-composer-action-hint-item inline-flex items-center gap-1.5 whitespace-nowrap">
+								<kbd className="inno-composer-action-kbd inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-inno-surface-muted px-[5px] font-[inherit] text-xs font-medium leading-none text-inno-text">@</kbd>
 								<span>{t("chat.actionMenu.footerContext")}</span>
 							</span>
-							<span className="inno-composer-action-hint-item">
-								<kbd className="inno-composer-action-kbd">/</kbd>
+							<span className="inno-composer-action-hint-item inline-flex items-center gap-1.5 whitespace-nowrap">
+								<kbd className="inno-composer-action-kbd inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-inno-surface-muted px-[5px] font-[inherit] text-xs font-medium leading-none text-inno-text">/</kbd>
 								<span>{t("chat.actionMenu.footerCommand")}</span>
 							</span>
-							<span className="inno-composer-action-hint-item">
-								<kbd className="inno-composer-action-kbd">$</kbd>
+							<span className="inno-composer-action-hint-item inline-flex items-center gap-1.5 whitespace-nowrap">
+								<kbd className="inno-composer-action-kbd inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-inno-surface-muted px-[5px] font-[inherit] text-xs font-medium leading-none text-inno-text">$</kbd>
 								<span>{t("chat.actionMenu.footerSkill")}</span>
 							</span>
-							<span className="inno-composer-action-hint-item inno-composer-action-hint-note">
+							<span className="inno-composer-action-hint-item inno-composer-action-hint-note inline-flex items-center gap-1.5 whitespace-nowrap text-inno-text-subtle">
 								<Info size={14} />
 								<span>{t("chat.actionMenu.footerHint")}</span>
 							</span>
 						</>
 					) : (
-						<span className="inno-composer-action-hint-item inno-composer-action-hint-note">
+						<span className="inno-composer-action-hint-item inno-composer-action-hint-note inline-flex items-center gap-1.5 whitespace-nowrap text-inno-text-subtle">
 							<Info size={14} />
 							<span>{t("chat.actionMenu.contextFooterHint")}</span>
 						</span>

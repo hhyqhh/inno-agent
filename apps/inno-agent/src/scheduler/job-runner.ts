@@ -11,7 +11,8 @@ import {
 } from "../agent/pi-runner.js";
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
-import { logger } from "../logger.js";
+import { logger, runWithLogContext } from "../logger.js";
+import { telemetry } from "../telemetry/local-telemetry.js";
 import { occurrenceIdFor, resolveSlotReferenceDate, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { registerJobExecutor } from "./scheduler-tools.js";
 
@@ -61,6 +62,11 @@ export async function executeJob(
 	options?: JobExecutionOptions,
 ): Promise<JobRunResult> {
 	const runId = `run_${randomUUID().slice(0, 8)}`;
+	return runWithLogContext(
+		{ runId, ...(job.channel ? { channel: job.channel } : {}) },
+		() => telemetry.startSpan(
+			{ name: "scheduler.job", attributes: { jobId: job.id, trigger } },
+			async () => {
 	const startedAt = new Date();
 	const isCheckInReminder = job.taskType === "check_in_reminder";
 	const isReminderJob = job.taskType === "push_reminder" || isCheckInReminder;
@@ -392,6 +398,8 @@ export async function executeJob(
 		}));
 		return { jobId: job.id, runId, success: false, error, checkInStatus };
 	}
+		}),
+	);
 }
 
 function checkInRunFields(occurrence: CheckInOccurrence | undefined): Pick<JobRunResult, never> & { occurrenceId?: string; scheduledAt?: string } {

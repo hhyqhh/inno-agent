@@ -24,6 +24,7 @@ import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
 import { isCodemodeEnabled, isCodemodeReadOnly } from "../config.js";
 import { logger, runWithLogContext } from "../logger.js";
+import { telemetry } from "../telemetry/local-telemetry.js";
 import type { RuntimePaths } from "../runtime.js";
 import {
 	COMPACT_NOW_COMMAND,
@@ -776,7 +777,15 @@ export class PiSessionRuntime {
 		const { session, prompt, images, imageFallbackPrompt, attachmentContext, onEvent, logLabel, logMeta, logAutoRetry = true } = params;
 		const sessionId = session.sessionFile ? basename(session.sessionFile) : undefined;
 		const turnId = this.activePromptToken ?? undefined;
-		return runWithLogContext({ sessionId, turnId }, async () => {
+		return runWithLogContext({ sessionId, turnId }, () => telemetry.startSpan(
+			{
+				name: "agent.turn",
+				attributes: {
+					...(sessionId ? { sessionId } : {}),
+					...(turnId ? { turnId } : {}),
+				},
+			},
+			async () => {
 			let output = "";
 			let streamError: string | undefined;
 			const promptStartTime = Date.now();
@@ -900,7 +909,7 @@ export class PiSessionRuntime {
 			}
 
 			return { output, streamError };
-		});
+		}));
 	}
 
 	async runPrompt(

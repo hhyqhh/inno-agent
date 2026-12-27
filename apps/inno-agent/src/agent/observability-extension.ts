@@ -234,10 +234,11 @@ export function createObservabilityExtension(): ExtensionFactory {
     pi.on(
       "thinking_level_select",
       safeHandler("thinking_level_select", (event) => {
+        // Avoid Pino's reserved `level` envelope key, which would overwrite numeric log level in JSON.
         obsLogger.info({
           event: "thinking_level_select",
-          level: event.level,
-          previousLevel: event.previousLevel,
+          thinkingLevel: event.level,
+          previousThinkingLevel: event.previousLevel,
         });
       }),
     );

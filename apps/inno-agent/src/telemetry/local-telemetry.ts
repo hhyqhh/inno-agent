@@ -29,7 +29,7 @@ import {
 	type TelemetrySpan,
 	type TelemetryUpDownCounter,
 } from "@earendil-works/pi-telemetry";
-import { runWithLogContext } from "../logger.js";
+import { getLogContext, runWithLogContext } from "../logger.js";
 
 export interface MetricSummary {
 	count: number;
@@ -69,6 +69,36 @@ export const INNO_TELEMETRY_SCHEMA = defineTelemetrySchema({
 			},
 			endAttributes: {},
 			status: { default: "ok", errorWhen: "Tool execution throws" },
+		},
+		"agent.turn": {
+			description: "Agent session prompt turn execution",
+			parents: { kind: "any" },
+			startAttributes: {
+				sessionId: { type: "string", description: "Session identifier", required: false, cardinality: "high" },
+				turnId: { type: "string", description: "Turn identifier", required: false, cardinality: "high" },
+			},
+			endAttributes: {},
+			status: { default: "ok", errorWhen: "Turn execution throws" },
+		},
+		"scheduler.job": {
+			description: "Scheduled or manual job execution",
+			parents: { kind: "any" },
+			startAttributes: {
+				jobId: { type: "string", description: "Job identifier", required: false, cardinality: "low" },
+				trigger: { type: "string", description: "Trigger source", required: false, cardinality: "low" },
+			},
+			endAttributes: {},
+			status: { default: "ok", errorWhen: "Job execution throws" },
+		},
+		"channel.turn": {
+			description: "Inbound IM channel message turn",
+			parents: { kind: "any" },
+			startAttributes: {
+				channel: { type: "string", description: "Channel name", required: false, cardinality: "low" },
+				runId: { type: "string", description: "Channel run identifier", required: false, cardinality: "high" },
+			},
+			endAttributes: {},
+			status: { default: "ok", errorWhen: "Channel dispatch throws" },
 		},
 	},
 	metrics: {
@@ -283,7 +313,10 @@ class LocalTelemetryAdapter implements TelemetryContext {
 	}
 
 	startSpan<T>(options: SpanOptions, callback: (span: TelemetrySpan) => T | Promise<T>): Promise<T> {
-		return this.runSpan(options, callback);
+		// Inherit active traceId/spanId from AsyncLocalStorage so nested spans and
+		// worker IPC turns stay correlated under the same trace.
+		const active = getLogContext();
+		return this.runSpan(options, callback, active?.traceId, active?.spanId);
 	}
 
 	recentSpans(limit = 20): StoredSpan[] {

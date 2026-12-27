@@ -8,6 +8,7 @@ import { ChannelRunLog, generateRunId } from "./run-log.js";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { channelsLogger as logger, runWithLogContext } from "../logger.js";
+import { telemetry } from "../telemetry/local-telemetry.js";
 import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
 
 const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
@@ -158,7 +159,9 @@ export class PersonalChannelDispatcher {
 		const startedAt = new Date();
 		const boundSessionId = targetSessionPath ? basename(targetSessionPath) : undefined;
 
-		return runWithLogContext({ runId, sessionId: boundSessionId }, async () => {
+		return runWithLogContext({ runId, sessionId: boundSessionId }, () => telemetry.startSpan(
+			{ name: "channel.turn", attributes: { channel: msg.channel, runId } },
+			async () => {
 		try {
 			let output: string;
 
@@ -223,7 +226,7 @@ export class PersonalChannelDispatcher {
 			logger.error({ err }, "dispatcher agent error");
 			await this.safeReply(channel, msg, "这次处理失败了，请稍后重试。");
 		}
-		});
+		}));
 		});
 	}
 

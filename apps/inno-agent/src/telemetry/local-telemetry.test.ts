@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { getLogContext } from "../logger.js";
+import { getLogContext, runWithLogContext } from "../logger.js";
 import {
 	incCounter,
 	metricsSnapshot,
@@ -95,5 +95,30 @@ describe("local @earendil-works/pi-telemetry adapter", () => {
 		expect(text).toContain("# TYPE inno_turns_completed_total counter\ninno_turns_completed_total 7");
 		expect(text).toContain("# TYPE inno_workers_ready gauge\ninno_workers_ready 2");
 		expect(text).toContain("# TYPE inno_http_api_duration_ms summary\ninno_http_api_duration_ms_count 1");
+	});
+
+	it("inherits active traceId and parentId from AsyncLocalStorage across nested/IPC spans", async () => {
+		const inheritedTraceId = "0123456789abcdef0123456789abcdef";
+		const inheritedSpanId = "fedcba9876543210";
+		let childTraceId: string | undefined;
+		let childSpanId: string | undefined;
+
+		await runWithLogContext({ requestId: "req-42", traceId: inheritedTraceId, spanId: inheritedSpanId }, async () => {
+			await telemetry.startSpan({ name: "agent.turn", attributes: { sessionId: "sess-1" } }, async () => {
+				const ctx = getLogContext();
+				childTraceId = ctx?.traceId;
+				childSpanId = ctx?.spanId;
+				expect(ctx?.requestId).toBe("req-42");
+			});
+		});
+
+		expect(childTraceId).toBe(inheritedTraceId);
+		expect(childSpanId).toMatch(/^[0-9a-f]{16}$/);
+		expect(childSpanId).not.toBe(inheritedSpanId);
+
+		const [span] = recentSpans(1);
+		expect(span.name).toBe("agent.turn");
+		expect(span.traceId).toBe(inheritedTraceId);
+		expect(span.parentId).toBe(inheritedSpanId);
 	});
 });

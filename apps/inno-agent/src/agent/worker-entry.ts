@@ -10,7 +10,7 @@ import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
-import { logger } from "../logger.js";
+import { logger, runWithLogContext } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
 import {
@@ -210,85 +210,89 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "turn:run": {
-			const turnState = {
-				turnId: msg.turnId,
-				sessionId: msg.sessionId,
-				workspaceSnapshot: msg.workspaceSnapshot ?? null,
-				cancelled: false,
-			};
-			activeTurn = turnState;
-			try {
-				if (msg.targetModel) {
-					await alignWorkerModel(msg.targetModel);
-				}
-				const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
-				const fullText = await runner(
-					msg.sessionPath,
-					msg.prompt,
-					(event) => {
+			return runWithLogContext(
+				{ ...msg.logContext, sessionId: msg.sessionId, turnId: msg.turnId },
+				async () => {
+					const turnState = {
+						turnId: msg.turnId,
+						sessionId: msg.sessionId,
+						workspaceSnapshot: msg.workspaceSnapshot ?? null,
+						cancelled: false,
+					};
+					activeTurn = turnState;
+					try {
+						if (msg.targetModel) {
+							await alignWorkerModel(msg.targetModel);
+						}
+						const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
+						const fullText = await runner(
+							msg.sessionPath,
+							msg.prompt,
+							(event) => {
+								sendToMaster({
+									type: "turn:event",
+									turnId: msg.turnId,
+									sessionId: msg.sessionId,
+									sessionPath: msg.sessionPath,
+									event: sanitizeDisplayPiEvent(event),
+								});
+							},
+							msg.images,
+							{
+								token: msg.turnId,
+								isCancellationRequested: () => turnState.cancelled,
+								onFinish: (outcome) => {
+									if (outcome.type === "aborted") turnState.cancelled = true;
+								},
+								onFinalizeFailure: () => {},
+							},
+							msg.cwd,
+							msg.imageFallbackPrompt,
+							msg.attachmentContext,
+						);
+						let contextUsage: ReturnType<typeof buildContextUsage> | undefined;
+						try {
+							const session = getSessionIfInitialized();
+							if (session) contextUsage = buildContextUsage(msg.sessionId, session);
+						} catch {
+							// Context usage snapshot is best-effort telemetry.
+						}
+						if (turnState.cancelled && msg.mode !== "compact") {
+							// Flush any pending user turn directly inside the worker BEFORE
+							// emitting `turn:done` so Master's `confirmPersistence` sees it
+							// immediately without an unacquired-worker RPC race.
+							try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
+						}
 						sendToMaster({
-							type: "turn:event",
+							type: "turn:done",
 							turnId: msg.turnId,
 							sessionId: msg.sessionId,
 							sessionPath: msg.sessionPath,
-							event: sanitizeDisplayPiEvent(event),
+							status: turnState.cancelled ? "aborted" : "completed",
+							fullText,
+							...(turnState.cancelled ? { reason: "cancelled" } : {}),
+							...(contextUsage ? { contextUsage } : {}),
 						});
-					},
-					msg.images,
-					{
-						token: msg.turnId,
-						isCancellationRequested: () => turnState.cancelled,
-						onFinish: (outcome) => {
-							if (outcome.type === "aborted") turnState.cancelled = true;
-						},
-						onFinalizeFailure: () => {},
-					},
-					msg.cwd,
-					msg.imageFallbackPrompt,
-					msg.attachmentContext,
-				);
-				let contextUsage: ReturnType<typeof buildContextUsage> | undefined;
-				try {
-					const session = getSessionIfInitialized();
-					if (session) contextUsage = buildContextUsage(msg.sessionId, session);
-				} catch {
-					// Context usage snapshot is best-effort telemetry.
-				}
-				if (turnState.cancelled && msg.mode !== "compact") {
-					// Flush any pending user turn directly inside the worker BEFORE
-					// emitting `turn:done` so Master's `confirmPersistence` sees it
-					// immediately without an unacquired-worker RPC race.
-					try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
-				}
-				sendToMaster({
-					type: "turn:done",
-					turnId: msg.turnId,
-					sessionId: msg.sessionId,
-					sessionPath: msg.sessionPath,
-					status: turnState.cancelled ? "aborted" : "completed",
-					fullText,
-					...(turnState.cancelled ? { reason: "cancelled" } : {}),
-					...(contextUsage ? { contextUsage } : {}),
-				});
-			} catch (err) {
-				if (msg.mode !== "compact") {
-					try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
-				}
-				sendToMaster({
-					type: "turn:done",
-					turnId: msg.turnId,
-					sessionId: msg.sessionId,
-					sessionPath: msg.sessionPath,
-					status: turnState.cancelled ? "aborted" : "error",
-					fullText: "",
-					errorMessage: err instanceof Error ? err.message : String(err),
-					errorCode: turnState.cancelled ? "ABORTED" : "INTERNAL",
-				});
-			} finally {
-				if (activeTurn === turnState) activeTurn = null;
-				rejectAllPendingBridges("turn_finished");
-			}
-			return;
+					} catch (err) {
+						if (msg.mode !== "compact") {
+							try { persistPendingUserTurn(msg.sessionId); } catch { /* best effort */ }
+						}
+						sendToMaster({
+							type: "turn:done",
+							turnId: msg.turnId,
+							sessionId: msg.sessionId,
+							sessionPath: msg.sessionPath,
+							status: turnState.cancelled ? "aborted" : "error",
+							fullText: "",
+							errorMessage: err instanceof Error ? err.message : String(err),
+							errorCode: turnState.cancelled ? "ABORTED" : "INTERNAL",
+						});
+					} finally {
+						if (activeTurn === turnState) activeTurn = null;
+						rejectAllPendingBridges("turn_finished");
+					}
+				},
+			);
 		}
 
 		case "turn:abort": {

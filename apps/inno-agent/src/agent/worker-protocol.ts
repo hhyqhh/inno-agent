@@ -7,6 +7,7 @@
  */
 import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
+import type { LogContext } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridge.js";
@@ -82,6 +83,8 @@ export type MasterToWorkerMessage =
 			mode: "prompt" | "compact";
 			workspaceSnapshot?: TurnWorkspaceSnapshot;
 			targetModel?: TurnTargetModel;
+			/** Correlation context propagated from Master (requestId, traceId, spanId, channel, runId). */
+			logContext?: LogContext;
 	  }
 	| {
 			type: "turn:abort";

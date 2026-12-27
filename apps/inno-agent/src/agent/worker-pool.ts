@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { resolveMaxWorkersLimit, type InnoConfig } from "../config.js";
-import { logger } from "../logger.js";
+import { getLogContext, logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
@@ -645,7 +645,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		switch (msg.type) {
 			case "worker:ready": {
 				worker.ready = true;
-				logger.info({ workerId: worker.id, pid: msg.pid, startupMs: msg.startupMs }, "agent worker ready");
+				logger.info({ workerId: worker.id, workerPid: msg.pid, startupMs: msg.startupMs }, "agent worker ready");
 				resolveReady();
 				return;
 			}
@@ -1026,6 +1026,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 								};
 								worker!.activeTurn = handle;
 								this.activeTurnToWorker.set(turnId, worker!);
+								const logContext = getLogContext();
 								const sent = this.send(worker!, {
 									type: "turn:run",
 									turnId,
@@ -1039,6 +1040,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 									mode,
 									...(workspaceSnapshot ? { workspaceSnapshot } : {}),
 									...(targetModel ? { targetModel } : {}),
+									...(logContext ? { logContext } : {}),
 								});
 								if (!sent) {
 									if (worker!.activeTurn === handle) worker!.activeTurn = null;

@@ -94,7 +94,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				params: { page_size: 20 },
 			});
 			if (resp.code !== 0) {
-				logger.warn({ code: resp.code, msg: resp.msg }, "[feishu] chat.list failed");
+				logger.warn({ code: resp.code, apiMsg: resp.msg }, "[feishu] chat.list failed");
 				return null;
 			}
 			const items = resp.data?.items;

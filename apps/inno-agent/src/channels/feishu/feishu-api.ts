@@ -94,7 +94,7 @@ export class FeishuAPI {
 				},
 			});
 			if (resp.code !== 0) {
-				logger.error({ code: resp.code, msg: resp.msg, part: i + 1, total: posts.length }, "Feishu reply error");
+				logger.error({ code: resp.code, apiMsg: resp.msg, part: i + 1, total: posts.length }, "Feishu reply error");
 				throw new Error(`Feishu reply failed: ${resp.msg} (code: ${resp.code})`);
 			}
 		}
@@ -121,7 +121,7 @@ export class FeishuAPI {
 				},
 			});
 			if (resp.code !== 0) {
-				logger.error({ code: resp.code, msg: resp.msg, part: i + 1, total: posts.length }, "Feishu push send error");
+				logger.error({ code: resp.code, apiMsg: resp.msg, part: i + 1, total: posts.length }, "Feishu push send error");
 				throw new Error(`Feishu send failed: ${resp.msg} (code: ${resp.code})`);
 			}
 		}
@@ -328,7 +328,7 @@ export class FeishuAPI {
 		});
 		if ((resp as any).code !== 0) {
 			const r = resp as any;
-			logger.warn({ code: r.code, msg: r.msg, messageId }, "Feishu card patch failed");
+			logger.warn({ code: r.code, apiMsg: r.msg, messageId }, "Feishu card patch failed");
 		}
 	}
 

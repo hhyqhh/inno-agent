@@ -48,7 +48,7 @@ import {
 	createQuestionBridgePersistence,
 	createTurnLedgerAdapter,
 } from "./server/state-bridges.js";
-import { incCounter, observeMs } from "./telemetry/local-telemetry.js";
+import { incCounter, observeMs, telemetry } from "./telemetry/local-telemetry.js";
 import { resolveContainedPathAsync } from "./utils/path-safety.js";
 import { safeJoinReal } from "./utils/file-helpers.js";
 import {
@@ -82,7 +82,7 @@ import {
 } from "./shared/session-parser.js";
 import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
 import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
-import { flushAllLoggers, logger, runWithLogContext, sanitizeHomePath } from "./logger.js";
+import { flushAllLoggers, getLogContext, logger, runWithLogContext, sanitizeHomePath } from "./logger.js";
 import type { RuntimePaths } from "./runtime.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
 import { ContentHubCatalog } from "./content-source/catalog-service.js";
@@ -720,34 +720,59 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			const method = req.method ?? "GET";
 			const path = url.split("?", 1)[0];
 			const isProbe = path === "/health" || path === "/healthz" || path === "/readyz" || path === "/api/health";
-			const logLevel = path.startsWith("/api/") && !isProbe ? "info" : "debug";
+			const isApi = path.startsWith("/api/") && !isProbe;
+			const logLevel = isApi ? "info" : "debug";
 
-			res.once("error", (err) => logger.debug({ err, requestId }, "HTTP response stream error"));
-			let accessLogged = false;
-			const logAccess = () => {
-				if (accessLogged) return;
-				accessLogged = true;
-				const durationMs = performance.now() - startedAt;
-				if (path.startsWith("/api/") && !isProbe) {
-					incCounter("inno_http_api_requests_total");
-					observeMs("inno_http_api_duration_ms", durationMs);
-					if (res.statusCode >= 500) {
-						incCounter("inno_http_api_errors_total");
+			const handleRequest = async (setSpanStatus?: (statusCode: number) => void) => {
+				// Capture active context (including traceId/spanId) so response finish/close
+				// listeners inherit the same correlation fields despite EventEmitter detachment.
+				const activeCtx = getLogContext() ?? { requestId };
+				res.once("error", (err) => {
+					runWithLogContext(activeCtx, () => logger.debug({ err, requestId }, "HTTP response stream error"));
+				});
+				let accessLogged = false;
+				const logAccess = () => {
+					if (accessLogged) return;
+					accessLogged = true;
+					const durationMs = performance.now() - startedAt;
+					setSpanStatus?.(res.statusCode);
+					if (isApi) {
+						incCounter("inno_http_api_requests_total");
+						observeMs("inno_http_api_duration_ms", durationMs);
+						if (res.statusCode >= 500) {
+							incCounter("inno_http_api_errors_total");
+						}
 					}
-				}
-				logger[logLevel]({
-					method,
-					path,
-					statusCode: res.statusCode,
-					durationMs: Math.round(durationMs),
-					requestId,
-					outcome: res.writableFinished ? "finished" : "disconnected",
-				}, "HTTP request");
-			};
-			res.once("finish", logAccess);
-			res.once("close", logAccess);
+					runWithLogContext(activeCtx, () => {
+						logger[logLevel]({
+							method,
+							path,
+							statusCode: res.statusCode,
+							durationMs: Math.round(durationMs),
+							requestId,
+							outcome: res.writableFinished ? "finished" : "disconnected",
+						}, "HTTP request");
+					});
+				};
+				res.once("finish", logAccess);
+				res.once("close", logAccess);
 
-			return listener(req, res);
+				await listener(req, res);
+				setSpanStatus?.(res.statusCode);
+			};
+
+			if (!isApi) {
+				return handleRequest();
+			}
+			return telemetry.startSpan(
+				{ name: "http.request", attributes: { method, path } },
+				(span) => handleRequest((statusCode) => {
+					span.setAttributes({ status: statusCode });
+					if (statusCode >= 500) {
+						span.setStatus({ status: "error", error: { name: "HttpError", message: `HTTP ${statusCode}` } });
+					}
+				}),
+			);
 		});
 	});
 

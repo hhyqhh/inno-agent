@@ -237,4 +237,34 @@ describe("logger", () => {
 			"server-2026-06-09.2.log",
 		]);
 	});
+
+	it("protects Pino reserved envelope keys from being overwritten by payload objects", () => {
+		const { stream, lines, entries } = createMemoryStream();
+		const log = createAppLogger({ stream, level: "info" });
+
+		log.info({ level: "xhigh", pid: 99999, time: "fake", hostname: "other", msg: "inner" }, "outer message");
+		log.info({ msg: "solo-msg-only", level: "high" });
+
+		const rawLines = lines();
+		const parsed = entries();
+		expect(parsed).toHaveLength(2);
+
+		// First entry: numeric level, process pid, and outer msg stay intact; colliding keys are renamed.
+		expect(parsed[0].level).toBe(30);
+		expect(parsed[0].pid).toBe(process.pid);
+		expect(parsed[0].msg).toBe("outer message");
+		expect(parsed[0].payloadLevel).toBe("xhigh");
+		expect(parsed[0].payloadPid).toBe(99999);
+		expect(parsed[0].payloadTime).toBe("fake");
+		expect(parsed[0].payloadHostname).toBe("other");
+		expect(parsed[0].payloadMsg).toBe("inner");
+		expect(rawLines[0].match(/"level":/g)).toHaveLength(1);
+		expect(rawLines[0].match(/"pid":/g)).toHaveLength(1);
+		expect(rawLines[0].match(/"msg":/g)).toHaveLength(1);
+
+		// Second entry: solo { msg } without a message string still sets msg normally, while level is protected.
+		expect(parsed[1].level).toBe(30);
+		expect(parsed[1].msg).toBe("solo-msg-only");
+		expect(parsed[1].payloadLevel).toBe("high");
+	});
 });

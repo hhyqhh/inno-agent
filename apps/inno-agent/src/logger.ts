@@ -479,6 +479,49 @@ export interface CreateAppLoggerOptions {
 	redactValues?: boolean;
 }
 
+const PINO_RESERVED_KEYS: Readonly<Record<string, string>> = {
+	level: "payloadLevel",
+	time: "payloadTime",
+	pid: "payloadPid",
+	hostname: "payloadHostname",
+};
+
+/**
+ * Prevent caller payload objects from overwriting Pino's envelope fields
+ * (`level`, `time`, `pid`, `hostname`, or `msg` when a message string is also passed).
+ * Zero-allocation fast path when no reserved key is present.
+ */
+function sanitizeLogArgs(inputArgs: unknown[]): unknown[] {
+	const first = inputArgs[0];
+	if (typeof first !== "object" || first === null || first instanceof Error || Array.isArray(first)) {
+		return inputArgs;
+	}
+	const record = first as Record<string, unknown>;
+	const hasMsgArg = typeof inputArgs[1] === "string";
+	let hasCollision = hasMsgArg && Object.hasOwn(record, "msg");
+	if (!hasCollision) {
+		for (const key of Object.keys(PINO_RESERVED_KEYS)) {
+			if (Object.hasOwn(record, key)) {
+				hasCollision = true;
+				break;
+			}
+		}
+	}
+	if (!hasCollision) return inputArgs;
+
+	const safe: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (key === "msg" && hasMsgArg) {
+			safe.payloadMsg = value;
+		} else if (Object.hasOwn(PINO_RESERVED_KEYS, key)) {
+			safe[PINO_RESERVED_KEYS[key]] = value;
+		} else {
+			safe[key] = value;
+		}
+	}
+	return [safe, ...inputArgs.slice(1)];
+}
+
 /**
  * Create a Pino logger configured with ISO timestamps, key + value secret
  * redaction, AsyncLocalStorage correlation mixin, and opt-in caller tracking.
@@ -493,6 +536,12 @@ export function createAppLogger(options: CreateAppLoggerOptions = {}): pino.Logg
 			redact: {
 				paths: LOG_REDACT_PATHS,
 				censor: "[REDACTED]",
+			},
+			hooks: {
+				logMethod(inputArgs, method) {
+					const safeArgs = sanitizeLogArgs(inputArgs);
+					return method.apply(this, safeArgs as Parameters<typeof method>);
+				},
 			},
 			mixin(mergeObject) {
 				const ctx = logContextStorage.getStore();

@@ -1,22 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	ArrowUp,
 	Check,
 	ChevronDown,
 	ChevronUp,
 	Code2,
-	FilePlus2,
 	FolderClosed,
 	PanelLeftClose,
 	PanelLeftOpen,
 	Pin,
 	RefreshCw,
-	Search,
-	SlidersHorizontal,
-	Sparkles,
-	TerminalSquare,
-	Upload,
 	X,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -25,90 +18,34 @@ import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import type { WorkspaceTreeNode } from "../types/workspace.js";
 import { FileTypeIcon } from "./FileTypeIcon.js";
-import { extensionOf, kindFromName } from "./chat/smart-input/kinds.js";
+import { kindFromName } from "./chat/smart-input/kinds.js";
 import {
 	Button,
-	Dialog,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
 	MenuOption,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-	SegmentedControl,
-	Separator,
 	Tooltip,
 	pushNotice,
 } from "./ui/index.js";
-
-const COLLAPSED_COUNT = 6;
-const FILE_FILTERS = ["all", "doc", "ppt", "xls", "image", "code"] as const;
-type FileFilter = typeof FILE_FILTERS[number];
-type FileEvent = "opened" | "modified" | "aiUpdated";
-
-interface StartFile {
-	name: string;
-	path: string;
-	workspaceId: string | null;
-}
-
-interface RecentFile extends StartFile {
-	occurredAt: number;
-	event: FileEvent;
-	size?: number;
-	sessionId?: string;
-}
-
-const CODE_EXTENSIONS = new Set([
-	".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".yaml", ".yml",
-	".toml", ".sh", ".bash", ".zsh", ".go", ".rs", ".java", ".c", ".cpp", ".h",
-	".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".sql", ".html", ".css", ".scss", ".xml",
-]);
-
-function isCodeFile(name: string): boolean {
-	return CODE_EXTENSIONS.has(extensionOf(name));
-}
-
-function collectFiles(nodes: WorkspaceTreeNode[]): WorkspaceTreeNode[] {
-	return nodes.flatMap((node) => (node.type === "file" ? [node] : collectFiles(node.children ?? [])));
-}
-
-function formatFileSize(bytes?: number): string {
-	if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "";
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function pinStorageKey(workspaceId: string | null): string {
-	return `inno-start-pins:${workspaceId ?? "__temp__"}`;
-}
-
-function readPins(workspaceId: string | null): string[] {
-	try {
-		const raw = window.localStorage.getItem(pinStorageKey(workspaceId));
-		if (!raw) return [];
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-	} catch {
-		return [];
-	}
-}
-
-function writePins(workspaceId: string | null, pins: string[]): void {
-	try {
-		window.localStorage.setItem(pinStorageKey(workspaceId), JSON.stringify(pins));
-	} catch {
-		// Ignore storage quota or private-mode failures.
-	}
-}
+import { StartPageFilterBar } from "./workspace/StartPageFilterBar.js";
+import { CreateFolderDialog, StartPageLaunchpad } from "./workspace/StartPageLaunchpad.js";
+import {
+	COLLAPSED_COUNT,
+	collectFiles,
+	formatFileSize,
+	isCodeFile,
+	readPins,
+	writePins,
+	type FileEvent,
+	type FileFilter,
+	type RecentFile,
+	type StartFile,
+} from "./workspace/start-page-utils.js";
 
 /**
  * Workspace start page ("起始页"):
@@ -125,12 +62,6 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const [scope, setScope] = useState<"current" | "all">("current");
 	const [kind, setKind] = useState<FileFilter>("all");
 	const [folderFilter, setFolderFilter] = useState<string | null>(null);
-	const [filterOpen, setFilterOpen] = useState(false);
-	const [lockedFilterSide, setLockedFilterSide] = useState<"top" | "bottom" | null>(null);
-	// Track the portaled popover element via state because Radix Portal renders null on its
-	// initial pass before its own useLayoutEffect sets mounted=true; a plain ref stays null
-	// when the parent useLayoutEffect first runs, so the observer would never attach.
-	const [filterPopoverNode, setFilterPopoverNode] = useState<HTMLDivElement | null>(null);
 	const [expanded, setExpanded] = useState(false);
 	const [btwDraft, setBtwDraft] = useState("");
 	const [btwInvestigate, setBtwInvestigate] = useState(true);
@@ -184,33 +115,6 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	useEffect(() => {
 		setExpanded(false);
 	}, [state.workspaceId, query, scope, kind, folderFilter]);
-	useLayoutEffect(() => {
-		if (!filterOpen || lockedFilterSide !== null || !filterPopoverNode) return;
-		const wrapper = filterPopoverNode.parentElement;
-		if (!wrapper) return;
-
-		// Radix Popover omits Popper's onPlaced from its public TS type, so observe the
-		// wrapper leaving its pre-placement offscreen transform ("translate(0, -200%)")
-		// and lock the initial placed data-side for the lifetime of this open popover.
-		const lockIfPlaced = (): boolean => {
-			const transform = wrapper.style.transform;
-			if (!transform || /translate\(\s*0(?:px)?\s*,\s*-200%\s*\)/.test(transform)) return false;
-			const placedSide = filterPopoverNode.getAttribute("data-side");
-			if (placedSide === "top" || placedSide === "bottom") {
-				setLockedFilterSide(placedSide);
-				return true;
-			}
-			return false;
-		};
-
-		if (lockIfPlaced()) return;
-		const observer = new MutationObserver(() => {
-			if (lockIfPlaced()) observer.disconnect();
-		});
-		observer.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
-		observer.observe(filterPopoverNode, { attributes: true, attributeFilter: ["data-side"] });
-		return () => observer.disconnect();
-	}, [filterOpen, lockedFilterSide, filterPopoverNode]);
 
 	const workspaceName = (id: string | null) =>
 		id === null
@@ -559,8 +463,6 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		);
 	};
 
-	const activeFilterCount = (scope === "all" ? 1 : 0) + (kind !== "all" ? 1 : 0) + (folderFilter ? 1 : 0);
-
 	return (
 		<div
 			className="inno-workspace-start inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
@@ -598,42 +500,18 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				</div>
 			) : null}
 
-			{createDirOpen ? (
-				<Dialog scoped label={t("workspaceStart.newFolder", "新建文件夹")} onClose={() => { if (!creatingDir) setCreateDirOpen(false); }}>
-					<form
-						className="flex w-full max-w-[360px] flex-col gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-4 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-						onSubmit={(event) => {
-							event.preventDefault();
-							void handleConfirmCreateDir();
-						}}
-					>
-						<div className="flex items-center gap-2 text-sm font-medium">
-							<FolderClosed size={16} className="text-[var(--inno-text-muted)]" aria-hidden="true" />
-							<span>{t("workspaceStart.newFolder", "新建文件夹")}</span>
-						</div>
-						<Input
-							data-autofocus
-							value={newDirName}
-							onChange={(event) => {
-								setNewDirName(event.target.value);
-								if (createDirError) setCreateDirError("");
-							}}
-							placeholder={t("workspaceStart.folderNamePlaceholder", "输入文件夹名称…")}
-							aria-label={t("workspaceStart.folderNameLabel", "文件夹名称")}
-							disabled={creatingDir}
-						/>
-						{createDirError ? <p role="alert" className="text-xs text-[var(--inno-danger)]">{createDirError}</p> : null}
-						<div className="flex items-center justify-end gap-2 pt-1">
-							<Button type="button" size="sm" shape="pill" variant="secondary" disabled={creatingDir} onClick={() => setCreateDirOpen(false)}>
-								{t("common.cancel", "取消")}
-							</Button>
-							<Button type="submit" size="sm" shape="pill" variant="primary" disabled={creatingDir || !newDirName.trim()}>
-								{creatingDir ? t("workspaceStart.creating", "创建中…") : t("workspaceStart.createAndOpen", "创建并打开")}
-							</Button>
-						</div>
-					</form>
-				</Dialog>
-			) : null}
+			<CreateFolderDialog
+				open={createDirOpen}
+				name={newDirName}
+				error={createDirError}
+				creating={creatingDir}
+				onNameChange={(value) => {
+					setNewDirName(value);
+					if (createDirError) setCreateDirError("");
+				}}
+				onClose={() => setCreateDirOpen(false)}
+				onConfirm={() => { void handleConfirmCreateDir(); }}
+			/>
 
 			{/* Fixed padding avoids a 4px vertical/horizontal jump when expanding a narrow desktop window across the 640px (sm:) viewport breakpoint. */}
 			<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
@@ -689,146 +567,20 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 						</div>
 					</header>
 
-					{/* Standalone "随便问问" Composer Card (lightweight, border-only) */}
-					<section aria-label={t("btw.title")}>
-						<div className="flex flex-col gap-2.5 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-2.5 transition-colors focus-within:border-[var(--inno-border-strong)]">
-							<input
-								type="text"
-								value={btwDraft}
-								onChange={(event) => setBtwDraft(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Enter" && !event.shiftKey) {
-										event.preventDefault();
-										void submitStartBtw();
-									}
-								}}
-								placeholder="随便问问，检索全局文件与历史对话…"
-								aria-label="随便问问"
-								className="w-full min-w-0 bg-transparent text-sm text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)]"
-							/>
-							<div className="flex items-center justify-between gap-2">
-								<div className="flex min-w-0 items-center gap-2">
-									<Tooltip label="开启后可只读检索全局工作区文件、历史会话与知识库，不会修改任何文件" tier="info">
-										<button
-											type="button"
-											aria-pressed={btwInvestigate}
-											className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 -ml-1.5 text-xs transition-colors hover:bg-[var(--inno-surface-muted)] ${
-												btwInvestigate
-													? "font-medium text-[var(--inno-text-muted)] hover:text-[var(--inno-text)]"
-													: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-											}`}
-											onClick={() => setBtwInvestigate((prev) => !prev)}
-										>
-											<Sparkles size={12} aria-hidden="true" />
-											<span>{btwInvestigate ? "全局调查" : "纯快问"}</span>
-										</button>
-									</Tooltip>
-									{recentBtwTab && recentBtwTab.exchanges[0]?.question ? (
-										<button
-											type="button"
-											className="min-w-0 truncate text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] hover:underline"
-											onClick={openDockedBtw}
-										>
-											继续：{recentBtwTab.exchanges[0].question}
-										</button>
-									) : null}
-								</div>
-								<button
-									type="button"
-									aria-label={t("btw.send")}
-									disabled={!btwDraft.trim()}
-									onClick={() => void submitStartBtw()}
-									className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--inno-primary-bg)] text-[var(--inno-primary-fg)] transition-opacity disabled:opacity-25"
-								>
-									<ArrowUp size={14} strokeWidth={2} aria-hidden="true" />
-								</button>
-							</div>
-						</div>
-					</section>
-
-					{/* Section 1: "打开" — 3 Clean Launchpad Rows (borderless soft-pill actions) */}
-					<section aria-label="打开" className="flex flex-col gap-2">
-						<h3 className="text-sm font-semibold text-[var(--inno-text)]">打开</h3>
-						<div className="flex flex-col gap-0.5">
-							<div className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--inno-surface-muted)]/60">
-								<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]">
-									<TerminalSquare size={18} strokeWidth={1.75} aria-hidden="true" />
-								</span>
-								<div className="min-w-0 flex-1">
-									<div className="flex items-center gap-1.5">
-										<span className="truncate text-sm font-medium text-[var(--inno-text)]">终端</span>
-										{terminalTabs.length > 0 ? (
-											<span className="inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
-												<span className="h-1.5 w-1.5 rounded-full bg-[var(--inno-success)]" aria-hidden="true" />
-												{terminalTabs.length}
-											</span>
-										) : null}
-									</div>
-									<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">运行命令和查看输出。</p>
-								</div>
-								<Button
-									size="xs"
-									variant="ghost"
-									shape="pill"
-									aria-label="打开终端"
-									className="min-w-[64px] shrink-0 bg-[var(--inno-surface-muted)] px-3 text-[var(--inno-text)] hover:bg-[var(--inno-sidebar-active)]"
-									onClick={openWorkspaceTerminal}
-								>
-									打开
-								</Button>
-							</div>
-
-							<div className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--inno-surface-muted)]/60">
-								<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]">
-									<Upload size={18} strokeWidth={1.75} aria-hidden="true" />
-								</span>
-								<div className="min-w-0 flex-1">
-									<div className="truncate text-sm font-medium text-[var(--inno-text)]">上传文件</div>
-									<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">从本机选择文件添加到当前工作区。</p>
-								</div>
-								<Button
-									size="xs"
-									variant="ghost"
-									shape="pill"
-									aria-label="上传文件"
-									className="min-w-[64px] shrink-0 bg-[var(--inno-surface-muted)] px-3 text-[var(--inno-text)] hover:bg-[var(--inno-sidebar-active)]"
-									onClick={() => uploadInputRef.current?.click()}
-								>
-									上传
-								</Button>
-							</div>
-
-							<div className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--inno-surface-muted)]/60">
-								<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]">
-									<FilePlus2 size={18} strokeWidth={1.75} aria-hidden="true" />
-								</span>
-								<div className="min-w-0 flex-1">
-									<div className="truncate text-sm font-medium text-[var(--inno-text)]">新建</div>
-									<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">创建文档、代码文件或文件夹。</p>
-								</div>
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
-										<Button
-											size="xs"
-											variant="ghost"
-											shape="pill"
-											className="min-w-[64px] shrink-0 gap-0.5 bg-[var(--inno-surface-muted)] px-3 text-[var(--inno-text)] hover:bg-[var(--inno-sidebar-active)]"
-										>
-											<span>新建</span>
-											<ChevronDown size={12} className="text-[var(--inno-text-subtle)]" aria-hidden="true" />
-										</Button>
-									</DropdownMenuTrigger>
-									<DropdownMenuContent align="end" sideOffset={4} className="min-w-[152px]">
-										<DropdownMenuItem onSelect={() => void handleCreateQuickItem("md")}>Markdown 文档</DropdownMenuItem>
-										<DropdownMenuItem onSelect={() => void handleCreateQuickItem("code")}>代码文件 (.py)</DropdownMenuItem>
-										<DropdownMenuItem onSelect={() => void handleCreateQuickItem("dir")}>新建文件夹</DropdownMenuItem>
-										<DropdownMenuSeparator />
-										<DropdownMenuItem onSelect={openNewTerminalTab}>新建终端</DropdownMenuItem>
-									</DropdownMenuContent>
-								</DropdownMenu>
-							</div>
-						</div>
-					</section>
+					<StartPageLaunchpad
+						btwDraft={btwDraft}
+						onBtwDraftChange={setBtwDraft}
+						btwInvestigate={btwInvestigate}
+						onToggleBtwInvestigate={() => setBtwInvestigate((prev) => !prev)}
+						recentBtwQuestion={recentBtwTab?.exchanges[0]?.question}
+						onSubmitBtw={() => { void submitStartBtw(); }}
+						onOpenDockedBtw={openDockedBtw}
+						terminalCount={terminalTabs.length}
+						onOpenTerminal={openWorkspaceTerminal}
+						onTriggerUpload={() => uploadInputRef.current?.click()}
+						onCreateQuickItem={(mode) => { void handleCreateQuickItem(mode); }}
+						onOpenNewTerminalTab={openNewTerminalTab}
+					/>
 
 					{/* Section 2: "最近文件" — Minimal search + single unified filter dropdown */}
 					<div className="flex flex-col gap-3 border-t border-[var(--inno-border)] pt-5">
@@ -885,199 +637,17 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							</div>
 						) : null}
 
-						<div className="flex flex-col gap-2">
-							<div className="flex items-center gap-2">
-								<div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 transition-colors focus-within:border-[var(--inno-border-strong)]">
-									<Search size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-									<input
-										type="text"
-										value={query}
-										onChange={(event) => setQuery(event.target.value)}
-										aria-label={t("workspaceStart.search")}
-										placeholder="搜索文件…"
-										className="min-w-0 flex-1 bg-transparent text-sm text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)]"
-									/>
-									{query ? (
-										<IconButton
-											size="compact"
-											variant="ghost"
-											aria-label="清空搜索"
-											onClick={() => setQuery("")}
-										>
-											<X size={13} aria-hidden="true" />
-										</IconButton>
-									) : null}
-								</div>
-
-								<Popover
-									open={filterOpen}
-									onOpenChange={(open) => {
-										// Reset only on reopen so close transitions keep the locked side;
-										// keep Popover controlled so the reset batches with the open render
-										// instead of firing in Radix's uncontrolled post-commit effect.
-										if (open) setLockedFilterSide(null);
-										setFilterOpen(open);
-									}}
-								>
-									<PopoverTrigger asChild>
-										<Button
-											variant="secondary"
-											size="sm"
-											shape="pill"
-											aria-label={t("workspaceStart.filter", "筛选")}
-											className={activeFilterCount > 0 ? "bg-[var(--inno-surface-muted)] border-[var(--inno-border-strong)]" : ""}
-										>
-											<SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />
-											<span>{t("workspaceStart.filter", "筛选")}</span>
-											{activeFilterCount > 0 ? (
-												<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeFilterCount}</span>
-											) : null}
-										</Button>
-									</PopoverTrigger>
-									<PopoverContent
-										ref={setFilterPopoverNode}
-										align="end"
-										side={lockedFilterSide ?? undefined}
-										avoidCollisions={lockedFilterSide === null}
-										sideOffset={6}
-										aria-label={t("workspaceStart.filter", "筛选")}
-										className="inno-stable-scroll flex w-[280px] max-h-[min(420px,var(--radix-popover-content-available-height))] flex-col gap-2.5 overflow-y-auto p-3"
-									>
-										<div className="flex items-center justify-between">
-											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filter", "筛选")}</span>
-											{activeFilterCount > 0 ? (
-												<Button
-													variant="ghost"
-													size="compact"
-													onClick={() => {
-														setScope("current");
-														setKind("all");
-														setFolderFilter(null);
-													}}
-												>
-													{t("workspaceStart.resetFilter", "重置")}
-												</Button>
-											) : null}
-										</div>
-
-										<div className="flex flex-col gap-1.5">
-											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterScope", "范围")}</span>
-											<SegmentedControl<"current" | "all">
-												size="compact"
-												shape="pill"
-												fullWidth
-												value={scope}
-												ariaLabel={t("workspaceStart.scope")}
-												items={[
-													{ value: "current", label: t("workspaceStart.scopeCurrent") },
-													{ value: "all", label: t("workspaceStart.scopeAll") },
-												]}
-												onValueChange={(nextScope) => {
-													setScope(nextScope);
-													if (nextScope === "all") setFolderFilter(null);
-												}}
-											/>
-										</div>
-
-										<div className="flex flex-col gap-1.5">
-											<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterType", "类型")}</span>
-											<div role="group" aria-label={t("workspaceStart.fileType")} className="grid grid-cols-3 gap-1.5">
-												{FILE_FILTERS.map((value) => {
-													const selected = kind === value;
-													return (
-														<Button
-															key={value}
-															variant={selected ? "primary" : "secondary"}
-															size="xs"
-															shape="pill"
-															aria-pressed={selected}
-															className="w-full px-2"
-															onClick={() => setKind(value)}
-														>
-															<span className="truncate">
-																{t(`workspaceStart.types.${value}`, value === "code" ? "代码" : value)}
-															</span>
-														</Button>
-													);
-												})}
-											</div>
-										</div>
-
-										{scope === "current" && topFolders.length > 0 ? (
-											<>
-												<Separator />
-												<div className="flex min-h-0 flex-col gap-1.5">
-													<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.folder", "目录")}</span>
-													<div role="group" aria-label={t("workspaceStart.folder", "目录")} className="inno-stable-scroll flex max-h-[144px] min-h-0 flex-col gap-0.5 overflow-y-auto">
-														<MenuOption
-															aria-pressed={folderFilter === null}
-															className={`min-h-7 rounded-lg px-2 py-1 text-xs ${folderFilter === null ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
-															onClick={() => setFolderFilter(null)}
-														>
-															<span className="min-w-0 flex-1 truncate">{t("workspaceStart.allFolders", "全部目录")}</span>
-															{folderFilter === null ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
-														</MenuOption>
-														{topFolders.map((dir) => {
-															const selected = folderFilter === dir.path;
-															return (
-																<MenuOption
-																	key={dir.path}
-																	aria-pressed={selected}
-																	className={`min-h-7 rounded-lg px-2 py-1 text-xs ${selected ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
-																	onClick={() => setFolderFilter((prev) => (prev === dir.path ? null : dir.path))}
-																>
-																	<FolderClosed size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-																	<span className="min-w-0 flex-1 truncate">{dir.name}</span>
-																	{selected ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
-																</MenuOption>
-															);
-														})}
-													</div>
-												</div>
-											</>
-										) : null}
-									</PopoverContent>
-								</Popover>
-							</div>
-
-							{activeFilterCount > 0 ? (
-								<div className="flex flex-wrap items-center gap-2 text-xs text-[var(--inno-text-muted)]">
-									{scope === "all" ? (
-										<Button
-											variant="ghost"
-											size="compact"
-											shape="pill"
-											onClick={() => setScope("current")}
-										>
-											<span>{t("workspaceStart.scopeAll")}</span>
-											<X size={11} aria-hidden="true" />
-										</Button>
-									) : null}
-									{kind !== "all" ? (
-										<Button
-											variant="ghost"
-											size="compact"
-											shape="pill"
-											onClick={() => setKind("all")}
-										>
-											<span>{t(`workspaceStart.types.${kind}`, kind === "code" ? "代码" : kind)}</span>
-											<X size={11} aria-hidden="true" />
-										</Button>
-									) : null}
-									{folderFilter ? (
-										<Button
-											variant="ghost"
-											size="compact"
-											shape="pill"
-											onClick={() => setFolderFilter(null)}
-										>
-											<span>{folderFilter}/</span>
-											<X size={11} aria-hidden="true" />
-										</Button>
-									) : null}
-								</div>
-							) : null}
-						</div>
+						<StartPageFilterBar
+							query={query}
+							onQueryChange={setQuery}
+							scope={scope}
+							onScopeChange={setScope}
+							kind={kind}
+							onKindChange={setKind}
+							folderFilter={folderFilter}
+							onFolderFilterChange={setFolderFilter}
+							topFolders={topFolders}
+						/>
 
 						{state.error ? <p role="alert" className="text-sm text-[var(--inno-danger)]">{t("workspaceStart.loadFailed")}</p> : null}
 

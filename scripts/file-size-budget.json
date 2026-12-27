@@ -29,7 +29,6 @@
 		"apps/inno-agent/web/src/react/ui/NoticeHost.tsx": 976,
 		"apps/inno-agent/web/src/react/WorkspaceBrowser.tsx": 1018,
 		"apps/inno-agent/web/src/react/WorkspacePanel.tsx": 862,
-		"apps/inno-agent/web/src/react/WorkspaceStartPage.tsx": 1124,
 		"apps/inno-agent/web/src/stores/btw-store.ts": 922,
 		"apps/inno-agent/web/src/stores/workspace-store.ts": 909,
 		"apps/inno-agent/web/src/utils/chat-trace.ts": 881,

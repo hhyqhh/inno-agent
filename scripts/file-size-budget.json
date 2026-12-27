@@ -1,0 +1,40 @@
+{
+	"maxLines": 800,
+	"ratchetReminderDelta": 20,
+	"scanRoots": [
+		"apps/inno-agent/src",
+		"apps/inno-agent/web/src",
+		"electron",
+		"apps/showcase/src"
+	],
+	"overrides": {
+		"apps/inno-agent/src/agent/pi-session-runtime.ts": 1067,
+		"apps/inno-agent/src/agent/worker-pool.ts": 1428,
+		"apps/inno-agent/src/memory/l2/wiki-generator.ts": 823,
+		"apps/inno-agent/src/memory/l2/wiki-linker.ts": 813,
+		"apps/inno-agent/src/server-app.ts": 937,
+		"apps/inno-agent/src/server/routes/sessions.ts": 936,
+		"apps/inno-agent/src/showcase/case-exporter.ts": 884,
+		"apps/inno-agent/src/storage/state-db.ts": 1069,
+		"apps/inno-agent/src/workspace/workspace-registry.ts": 806,
+		"apps/inno-agent/web/src/react/App.tsx": 861,
+		"apps/inno-agent/web/src/react/chat/AgentTraceTimeline.tsx": 1460,
+		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 990,
+		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 1067,
+		"apps/inno-agent/web/src/react/chat/smart-input/engine.ts": 1159,
+		"apps/inno-agent/web/src/react/home/WorkspaceConfigurationDialog.tsx": 1047,
+		"apps/inno-agent/web/src/react/markdown/ArtifactRenderers.tsx": 911,
+		"apps/inno-agent/web/src/react/notebook/GraphView.tsx": 1069,
+		"apps/inno-agent/web/src/react/SessionSidebar.tsx": 1057,
+		"apps/inno-agent/web/src/react/sidebar/SidebarItems.tsx": 824,
+		"apps/inno-agent/web/src/react/SkillsPanel.tsx": 890,
+		"apps/inno-agent/web/src/react/ui/NoticeHost.tsx": 976,
+		"apps/inno-agent/web/src/react/WorkspaceBrowser.tsx": 1018,
+		"apps/inno-agent/web/src/react/WorkspacePanel.tsx": 862,
+		"apps/inno-agent/web/src/react/WorkspaceStartPage.tsx": 1124,
+		"apps/inno-agent/web/src/stores/btw-store.ts": 922,
+		"apps/inno-agent/web/src/stores/workspace-store.ts": 909,
+		"apps/inno-agent/web/src/utils/chat-trace.ts": 881,
+		"electron/main.js": 982
+	}
+}

@@ -479,7 +479,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 	return (
 		<nav
-			className={`conversation-minimap pointer-events-none absolute inset-y-4 left-0 z-20 w-10 ${hasOverflow ? "" : "invisible"}`}
+			className={`conversation-minimap hidden @min-[42rem]/conversation-stage:block pointer-events-none absolute inset-y-4 left-0 z-20 w-10 ${hasOverflow ? "" : "invisible"}`}
 			aria-label={t("chat.minimap.navigation")}
 			aria-hidden={hasOverflow ? undefined : true}
 		>

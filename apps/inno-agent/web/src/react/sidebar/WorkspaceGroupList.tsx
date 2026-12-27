@@ -228,7 +228,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						<Button
 							variant="ghost"
 							size="xs"
-							className="inno-sidebar-more"
+							className="inno-sidebar-more ml-0 gap-2.5 pl-[calc(var(--session-guide)-6px)] pr-2 text-xs font-normal leading-[18px] text-inno-text-subtle enabled:hover:text-inno-text [html[data-ui-scale=compact]_&]:leading-[16px] [[data-sidebar-list-view=workspaces]_&]:mb-1.5 [[data-sidebar-list-view=sessions]_&]:gap-1.5 [[data-sidebar-list-view=sessions]_&]:pl-0 aria-[expanded=true]:[&_svg]:rotate-180"
 							aria-expanded={visibleCount >= group.sessions.length}
 							onClick={() => onShowMoreGroupSessions(group.id, visibleCount >= group.sessions.length ? SESSIONS_PAGE_SIZE : group.sessions.length)}
 						>
@@ -255,10 +255,10 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const workspaceSortControl = isCustomSorting ? (
 		<div className="flex shrink-0 items-center gap-0.5">
-			<Button variant="ghost" size="xs" shape="pill" className="inno-sidebar-sort-action" onClick={onCancelCustomSort}>
+			<Button variant="ghost" size="xs" shape="pill" className="inno-sidebar-sort-action text-xs font-medium leading-[16px]" onClick={onCancelCustomSort}>
 				{t("common.cancel")}
 			</Button>
-			<Button variant="primary" size="xs" shape="pill" className="inno-sidebar-sort-action" onClick={onFinishCustomSort}>
+			<Button variant="primary" size="xs" shape="pill" className="inno-sidebar-sort-action text-xs font-medium leading-[16px]" onClick={onFinishCustomSort}>
 				{t("common.done")}
 			</Button>
 		</div>
@@ -304,7 +304,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	const projectSection = (
 		<section aria-label={t("sidebar.projects")}>
-			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
+			<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
 				<button
 					type="button"
 					className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
@@ -347,7 +347,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 				{([
 					pinnedGroups.length > 0 ? (
 						<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
 								<button
 									type="button"
 									className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
@@ -381,7 +381,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					) : null,
 					<Fragment key="projects">{projectSection}</Fragment>,
 					<section key="recent" aria-label={t("sidebar.recent")}>
-						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
+						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
 							{recentSessions.length > 0 ? (
 								<button
 									type="button"
@@ -413,7 +413,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 							{recentSessions.length > recentVisibleCount ? (
 								<button
 									type="button"
-									className="inno-sidebar-recent-more mb-1 pl-2 pr-3 py-1 text-left text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+									className="inno-sidebar-recent-more mb-1 py-1 pl-2 pr-3 text-left text-xs font-normal leading-[18px] text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[16px]"
 									onClick={onShowMoreRecent}
 								>
 									{t("sidebar.showMore")}
@@ -423,7 +423,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					</section>,
 					groups.some((group) => group.section === "channels") ? (
 						<section key="channels" aria-label={t("sidebar.channels")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
 								<span className="text-xs">{t("sidebar.channels")}</span>
 							</div>
 							<div className="mt-0.5 flex flex-col gap-0.5">
@@ -463,7 +463,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						</div>
 					) : (
 						<>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pr-0 text-[var(--inno-text-subtle)]">
+							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-[var(--inno-text-subtle)] [&>button]:ml-0 [&>button]:gap-1.5 [&>button]:pl-0 [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
 								<Button variant="ghost" size="xs" aria-expanded={!flatCollapsed} onClick={onToggleFlat}>
 									<span className="text-xs">{t("sidebar.recentSessions")}</span>
 									<motion.span className="inline-flex" animate={{ rotate: flatCollapsed ? -90 : 0 }} transition={uiTransition}>

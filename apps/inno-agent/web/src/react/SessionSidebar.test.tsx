@@ -1454,28 +1454,29 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 
 	it("keeps double-row hover height locked, avoids compact overflow, and preserves AA subtitle ink", () => {
 		const sidebarCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/session-sidebar.css"), "utf8");
+		const sidebarItemsTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SidebarItems.tsx"), "utf8");
+		const sidebarChromeTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SidebarChrome.tsx"), "utf8");
+		const sessionSidebarTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/SessionSidebar.tsx"), "utf8");
+		const workspaceGroupListTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/WorkspaceGroupList.tsx"), "utf8");
 		const searchPanelTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/SearchPanel.tsx"), "utf8");
 
 		// S1: timestamp, subrow, and double-row actions share exact 18px (comfy) / 16px (compact) line boxes.
-		expect(sidebarCss).toMatch(/\.inno-session-time\s*\{[^}]*line-height:\s*18px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-session-time\s*\{[^}]*line-height:\s*16px;/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-subrow\s*\{[^}]*min-height:\s*18px;[^}]*line-height:\s*18px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-subrow\s*\{[^}]*min-height:\s*16px;\s*line-height:\s*16px;/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\{[^}]*height:\s*18px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\{[^}]*height:\s*16px;/);
+		expect(sidebarItemsTsx).toMatch(/inno-session-time[^"]*leading-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
+		expect(sidebarItemsTsx).toMatch(/inno-sidebar-session-subrow[^"]*min-h-\[18px\][^"]*leading-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:min-h-4[^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
+		expect(sidebarItemsTsx).toMatch(/inno-sidebar-session-actions[^"]*group-data-\[row-mode=double\]\/scard:h-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:group-data-\[row-mode=double\]\/scard:h-4/);
 
 		// Exact double-row budgets: comfy 5+18+2+18+5=48px, compact 4+16+2+16+4=42px.
 		expect(sidebarCss).toContain("--session-double-height: 48px;");
 		expect(sidebarCss).toContain("--session-double-height: 42px;");
 		// S3: hover action buttons overhang exactly 2px (= gap: 2px).
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\.inno-ui-icon-button\s*\{[^}]*width:\s*22px;\s*min-height:\s*22px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\[data-row-mode="double"\]\s*\.inno-sidebar-session-actions\s*\.inno-ui-icon-button\s*\{[^}]*width:\s*20px;\s*min-height:\s*20px;/);
-		// S5: compact section header accommodates 28px size="xs" buttons.
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-section-header\s*\{[^}]*height:\s*28px;\s*min-height:\s*28px;/);
+		expect(sidebarItemsTsx).toContain("w-[22px] min-h-[22px] [html[data-ui-scale=compact]_&]:w-5 [html[data-ui-scale=compact]_&]:min-h-5");
+		// S5: section header accommodates 28px size="xs" buttons (h-7 min-h-7).
+		expect(workspaceGroupListTsx).toMatch(/inno-sidebar-section-header[^"]*h-7 min-h-7/);
 		// AA contrast: 80% alpha color-mix removed from subtitle row.
 		expect(sidebarCss).not.toContain("color-mix(in srgb, var(--inno-text-subtle) 80%, transparent)");
+		expect(sidebarItemsTsx).not.toContain("color-mix(in srgb, var(--inno-text-subtle) 80%, transparent)");
 		// Queued badge wrapper matches 18px SVG.
-		expect(sidebarCss).toMatch(/\.inno-sidebar-activity\[data-live="queued"\]\s*\{[^}]*width:\s*18px;\s*height:\s*18px;/);
+		expect(sidebarItemsTsx).toContain("data-[live=queued]:h-[18px] data-[live=queued]:w-[18px]");
 		// Single-row inline active statuses replace the timestamp slot while drafts,
 		// restored waiting_answer, channel badges, and guide-line rows keep timestamps.
 		const activeLiveSelector = String.raw`\.inno-sidebar-activity:is\(\[data-live="running"\],\s*\[data-live="waiting_answer"\]:not\(\[data-live-restored="true"\]\),\s*\[data-live="queued"\],\s*\[data-live="pending_takeover"\],\s*\[data-live="completed"\]\)`;
@@ -1490,27 +1491,25 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		// Session opening no longer swaps actions/spinner in place via [aria-busy].
 		expect(sidebarCss).not.toContain("[aria-busy]");
 		// Preview card clamps long copy to 4 lines and wraps unbroken tokens.
-		expect(sidebarCss).toMatch(/\.inno-session-preview\s+p\s*\{[^}]*-webkit-line-clamp:\s*4;[^}]*overflow:\s*hidden;[^}]*overflow-wrap:\s*anywhere;/);
+		expect(sidebarItemsTsx).toMatch(/<p className="[^"]*line-clamp-4[^"]*overflow-hidden[^"]*\[overflow-wrap:anywhere\]/);
 		// Expand-remaining chevron centers on --session-guide (16px) and label aligns with titles (32px).
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*button\.inno-sidebar-more\s*\{[^}]*margin-left:\s*0;[^}]*padding-inline:\s*calc\(var\(--session-guide\)\s*-\s*6px\)\s*8px;[^}]*gap:\s*10px;/);
+		expect(workspaceGroupListTsx).toMatch(/inno-sidebar-more[^"]*ml-0[^"]*gap-2\.5[^"]*pl-\[calc\(var\(--session-guide\)-6px\)\][^"]*pr-2/);
 
 		// Nav & session titles use monochrome ink tokens (--inno-sidebar-title-rest → --inno-sidebar-title-active) with steady weight 400.
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\s*\{[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*line-height:\s*18px;[^}]*color:\s*var\(--inno-sidebar-title-rest\);/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\s*\{[^}]*line-height:\s*16px;/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button:hover:not\(:disabled\)\s*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\[aria-current="page"\][^{]*\{[^}]*background:\s*var\(--inno-sidebar-active\);[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
-		expect(sidebarCss).not.toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\[aria-current="page"\][^{]*\{[^}]*font-weight:\s*500;/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-nav-button\.inno-sidebar-new-chat-button[^{]*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarChromeTsx).toContain("text-inno-caption font-normal leading-[18px] text-[var(--inno-sidebar-title-rest)]");
+		expect(sidebarChromeTsx).toContain("[html[data-ui-scale=compact]_&]:leading-[16px]");
+		expect(sidebarChromeTsx).toContain("enabled:hover:text-[var(--inno-sidebar-title-active)]");
+		expect(sidebarChromeTsx).toContain("aria-[current=page]:bg-inno-sidebar-active aria-[current=page]:text-[var(--inno-sidebar-title-active)]");
+		expect(sidebarChromeTsx).not.toContain("aria-[current=page]:font-medium");
+		expect(sessionSidebarTsx).toMatch(/inno-sidebar-new-chat-button[^"]*text-\[var\(--inno-sidebar-title-active\)\]/);
 		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*:hover[^)]*\)\s*\{[^}]*color-mix\(in srgb,\s*var\(--inno-sidebar-active\)\s*50%,\s*var\(--inno-sidebar-bg\)\);/);
 		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-active="true"\]\s*\{[^}]*background:\s*var\(--inno-sidebar-active\);/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\s*\.inno-sidebar-title\s*\{[^}]*color:\s*var\(--inno-sidebar-title-rest\);[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*line-height:\s*18px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\s*\{[^}]*line-height:\s*16px;/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*\[data-active="true"\][^)]*\)\s*\.inno-sidebar-title[^{]*\{[^}]*color:\s*var\(--inno-sidebar-title-active\);/);
+		expect(sidebarItemsTsx).toMatch(/inno-sidebar-title[^"]*text-inno-caption leading-\[18px\] text-\[var\(--inno-sidebar-title-rest\)\] \[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
+		expect(sidebarItemsTsx).toContain("[&:is(:hover,:focus-within,[data-menu-open],[data-state$='-open'],[data-active=true])_.inno-sidebar-title]:text-[var(--inno-sidebar-title-active)]");
 		expect(sidebarCss).not.toMatch(/\.inno-sidebar-(?:nav-button|title)[^}]*var\(--inno-accent\)/);
 
 		// Nav items, workspace titles, and session titles share var(--inno-font-size-caption) (13/18 comfy, 12/16 compact).
-		expect(sidebarCss).toMatch(/\.inno-sidebar-scope\s*\.inno-sidebar-workspace-title\s*\{[^}]*font-size:\s*var\(--inno-font-size-caption\);[^}]*font-weight:\s*500;[^}]*line-height:\s*18px;/);
-		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-sidebar-scope\s*\.inno-sidebar-workspace-title\s*\{[^}]*line-height:\s*16px;/);
+		expect(sidebarItemsTsx).toMatch(/inno-sidebar-workspace-title[^"]*text-inno-caption font-medium leading-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
 		// Single-row mode lifts all three together to body-sm (14/20 comfy, 13/18 compact).
 		expect(sidebarCss).toMatch(/\.inno-session-view\[data-sidebar-row-mode="single"\]\s*:is\(\.inno-sidebar-nav-button,\s*\.inno-sidebar-workspace-title,\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\)\s*\{[^}]*font-size:\s*var\(--inno-font-size-body-sm\);[^}]*line-height:\s*20px;/);
 		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-session-view\[data-sidebar-row-mode="single"\]\s*:is\(\.inno-sidebar-nav-button,\s*\.inno-sidebar-workspace-title,\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\)\s*\{[^}]*line-height:\s*18px;/);

@@ -1,10 +1,9 @@
 {
-	"maxTotalLines": 10606,
+	"maxTotalLines": 9747,
 	"ratchetReminderDelta": 200,
 	"allowedFiles": [
 		"app.css",
 		"styles/base.css",
-		"styles/chat-stage.css",
 		"styles/composer.css",
 		"styles/home.css",
 		"styles/layout.css",

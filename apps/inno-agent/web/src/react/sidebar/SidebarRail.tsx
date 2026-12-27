@@ -128,9 +128,9 @@ export function SidebarRail({
 							{
 								value: "messages",
 								label: (
-									<span className="inno-rail-icon-wrap">
+									<span className="inno-rail-icon-wrap relative inline-flex items-center justify-center">
 										<MessageSquareText size={18} strokeWidth={1.85} />
-										{showWelcomeDraftDot ? <span className="inno-rail-draft-dot" aria-hidden="true" /> : null}
+										{showWelcomeDraftDot ? <span className="inno-rail-draft-dot pointer-events-none absolute -top-0.5 -right-[3px] h-[7px] w-[7px] rounded-full border-[1.5px] border-[var(--inno-sidebar-rail-bg,var(--inno-sidebar-bg))] bg-[var(--inno-session-draft)]" aria-hidden="true" /> : null}
 									</span>
 								),
 								longPressLabel: <Home size={18} strokeWidth={1.85} />,

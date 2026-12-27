@@ -126,27 +126,27 @@ export function QueuePanel({
 		: t("common.queueSummaryRunning", { count: chatQueue.length });
 	return (
 		<aside
-			className="inno-chat-queue absolute top-3 right-4 z-20 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] p-1 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-shadow-soft)]"
+			className="inno-chat-queue group/queue absolute top-3 right-4 z-20 w-[38px] max-w-[calc(100%-2rem)] rounded-[1.25rem] border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] p-1 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-shadow-soft)] transition-[width,border-radius] duration-[var(--inno-dur-ui)] ease-inno-in-out motion-reduce:transition-none data-[expanded=true]:w-[min(20rem,calc(100%-2rem))] data-[expanded=true]:overflow-hidden data-[expanded=true]:rounded-lg data-[expanded=true]:p-0"
 			data-expanded={expanded}
 		>
 			{!expanded && chatQueue.length > 0 ? (
-				<div className="inno-chat-queue-ring pointer-events-none absolute top-0.5 right-0.5 grid" aria-hidden="true">
+				<div className="inno-chat-queue-ring pointer-events-none absolute top-0.5 right-0.5 grid motion-reduce:[&_svg]:animate-none motion-reduce:[&_circle]:animate-none motion-reduce:[&_circle:last-child]:[stroke-dasharray:25_75]" aria-hidden="true">
 					<Ring size={32} stroke={2} speed={1.6} bgOpacity={0.18} color="var(--inno-accent)" />
 				</div>
 			) : null}
 			<IconButton
 				size="xs"
 				shape={expanded ? "default" : "pill"}
-				className="inno-chat-queue-toggle"
+				className="inno-chat-queue-toggle flex w-full justify-start gap-0 overflow-hidden group-data-[expanded=true]/queue:min-h-[36px] group-data-[expanded=true]/queue:rounded-none group-data-[expanded=true]/queue:px-1.5 [&[aria-expanded=true]:not(:hover):not(:disabled)]:bg-transparent [&[aria-expanded=true]:not(:hover):not(:disabled)]:text-inno-text-muted"
 				aria-label={queueLabel}
 				aria-expanded={expanded}
 				aria-controls={panelId}
 				onClick={() => setExpanded((open) => !open)}
 			>
 				<span className="grid w-[26px] shrink-0 place-items-center">
-					<ListOrdered size={18} className="inno-chat-queue-icon" aria-hidden="true" />
+					<ListOrdered size={18} className="inno-chat-queue-icon transition-transform duration-[var(--inno-dur-ui)] ease-inno-in-out motion-reduce:transition-none group-data-[expanded=true]/queue:scale-[0.778]" aria-hidden="true" />
 				</span>
-				<span className="inno-chat-queue-label flex min-w-0 flex-1 items-center gap-1 overflow-hidden pr-2" aria-hidden="true">
+				<span className="inno-chat-queue-label flex min-w-0 flex-1 items-center gap-1 overflow-hidden pr-2 opacity-0 transition-opacity duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none group-data-[expanded=true]/queue:opacity-100" aria-hidden="true">
 					<span className="min-w-0 flex-1 truncate text-left">{queueLabel}</span>
 					<ChevronDown size={14} className="rotate-180 shrink-0" />
 				</span>

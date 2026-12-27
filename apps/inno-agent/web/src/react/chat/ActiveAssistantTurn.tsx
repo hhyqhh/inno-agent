@@ -193,7 +193,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	const animateStreamingText = !effectiveStream?.isResumedStream;
 	return (
 		<div
-			className="inno-active-assistant-turn"
+			className="inno-active-assistant-turn [contain:layout_style]"
 			data-conversation-turn={turnIndex}
 			data-entry-id={useLiveSource ? undefined : settledMessage?.entryId}
 		>

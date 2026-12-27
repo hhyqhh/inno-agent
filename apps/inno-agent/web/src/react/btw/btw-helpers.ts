@@ -48,14 +48,14 @@ export interface ResizeState extends GeometryInteractionState {
 }
 
 export const RESIZE_HANDLES: Array<{ edge: BtwResizeEdge; className: string }> = [
-	{ edge: "n", className: "inno-btw-resize-handle-n" },
-	{ edge: "ne", className: "inno-btw-resize-handle-ne" },
-	{ edge: "e", className: "inno-btw-resize-handle-e" },
-	{ edge: "se", className: "inno-btw-resize-handle-se" },
-	{ edge: "s", className: "inno-btw-resize-handle-s" },
-	{ edge: "sw", className: "inno-btw-resize-handle-sw" },
-	{ edge: "w", className: "inno-btw-resize-handle-w" },
-	{ edge: "nw", className: "inno-btw-resize-handle-nw" },
+	{ edge: "n", className: "inno-btw-resize-handle-n inset-x-4 top-0 h-[10px] cursor-n-resize" },
+	{ edge: "ne", className: "inno-btw-resize-handle-ne top-0 right-0 w-4 h-4 cursor-nesw-resize" },
+	{ edge: "e", className: "inno-btw-resize-handle-e inset-y-4 right-0 w-[10px] cursor-e-resize" },
+	{ edge: "se", className: "inno-btw-resize-handle-se right-0 bottom-0 w-4 h-4 cursor-nwse-resize" },
+	{ edge: "s", className: "inno-btw-resize-handle-s inset-x-4 bottom-0 h-[10px] cursor-s-resize" },
+	{ edge: "sw", className: "inno-btw-resize-handle-sw left-0 bottom-0 w-4 h-4 cursor-nesw-resize" },
+	{ edge: "w", className: "inno-btw-resize-handle-w inset-y-4 left-0 w-[10px] cursor-w-resize" },
+	{ edge: "nw", className: "inno-btw-resize-handle-nw top-0 left-0 w-4 h-4 cursor-nwse-resize" },
 ];
 
 export function formatExchangeTime(iso?: string): string {

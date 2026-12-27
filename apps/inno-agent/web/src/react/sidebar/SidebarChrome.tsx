@@ -22,6 +22,7 @@ import type { UiScale } from "../../types/settings.js";
 import packageJson from "../../../package.json";
 import {
 	Button,
+	cn,
 	DropdownMenu,
 	DropdownMenuActionItem,
 	DropdownMenuContent,
@@ -55,7 +56,14 @@ export function NavItem({
 		<Button
 			variant="ghost"
 			size="sm"
-			className={className ? `inno-sidebar-nav-button ${className}` : "inno-sidebar-nav-button"}
+			className={cn(
+				"inno-sidebar-nav-button w-full min-h-8 justify-start gap-2 rounded-lg px-2 py-1.5 text-left text-inno-caption font-normal leading-[18px] text-[var(--inno-sidebar-title-rest)]",
+				"[html[data-ui-scale=compact]_&]:min-h-7 [html[data-ui-scale=compact]_&]:py-1 [html[data-ui-scale=compact]_&]:leading-[16px]",
+				"enabled:hover:bg-inno-surface-muted enabled:hover:text-[var(--inno-sidebar-title-active)] enabled:hover:[&>span:first-child]:text-current",
+				"aria-[current=page]:bg-inno-sidebar-active aria-[current=page]:text-[var(--inno-sidebar-title-active)] aria-[current=page]:[&>span:first-child]:text-current",
+				"aria-[current=page]:enabled:hover:bg-inno-sidebar-active aria-[current=page]:enabled:hover:text-[var(--inno-sidebar-title-active)]",
+				className,
+			)}
 			aria-current={active ? "page" : undefined}
 			onClick={onClick}
 		>

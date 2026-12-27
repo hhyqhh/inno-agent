@@ -472,7 +472,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				id={isDocked ? "btw-docked-tabs-panel" : "btw-tabs-panel"}
 				labelledBy={isDocked ? undefined : getTabTriggerId("btw-tabs", activeTab.id)}
 				ref={listRef}
-				className={`inno-btw-thread-list inno-stable-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${isDocked ? "px-6 pb-6 pt-8" : "px-4 py-4"}`}
+				className={`inno-btw-thread-list inno-stable-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain ${isDocked ? "px-6 pb-6 pt-8" : "px-4 py-4"}`}
 				onScroll={(event) => {
 					const list = event.currentTarget;
 					nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -590,7 +590,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					key="btw-window"
 					role="dialog"
 					aria-label={t("btw.title")}
-					className="inno-btw-window inno-btw-floating-card absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden"
+					className="inno-btw-window inno-btw-floating-card box-border [contain:layout_paint] absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden"
 					style={{
 						left: renderGeometry.x,
 						top: renderGeometry.y,
@@ -608,7 +608,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					}}
 				>
 					<div
-						className="inno-btw-titlebar inno-btw-floating-header relative flex h-11 shrink-0 cursor-grab items-center justify-between gap-2 px-3 active:cursor-grabbing"
+						className="inno-btw-titlebar inno-btw-floating-header relative flex h-11 shrink-0 touch-none select-none cursor-grab items-center justify-between gap-2 px-3 active:cursor-grabbing"
 						onPointerDown={beginDrag}
 						onPointerMove={moveDrag}
 						onPointerUp={endDrag}
@@ -654,7 +654,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					{RESIZE_HANDLES.map(({ edge, className }) => (
 						<div
 							key={edge}
-							className={`inno-btw-resize-handle ${className}`}
+							className={`inno-btw-resize-handle absolute z-10 touch-none ${className}`}
 							role="presentation"
 							aria-hidden="true"
 							onPointerDown={(event) => beginResize(event, edge)}

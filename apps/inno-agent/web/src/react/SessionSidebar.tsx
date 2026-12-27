@@ -726,7 +726,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 							</div>
 						) : null}
 						<div className="min-w-0">
-							<h1 className="inno-sidebar-app-title truncate font-semibold text-[var(--inno-text)]">
+							<h1 className="inno-sidebar-app-title truncate text-[length:calc(var(--inno-ui-font-size)+2px)] font-semibold leading-[22px] tracking-[-0.025em] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[20px]">
 								Inno Agent
 							</h1>
 						</div>
@@ -772,10 +772,10 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 					icon={<SquarePen size={16} strokeWidth={1.65} />}
 					label={t("nav.newChat")}
 					active={false}
-					className="inno-sidebar-new-chat-button"
+					className="inno-sidebar-new-chat-button text-[var(--inno-sidebar-title-active)] enabled:hover:text-[var(--inno-sidebar-title-active)] [&>span:first-child]:text-current"
 					trailing={hasWelcomeDraft ? (
 						<Tooltip label={t("sidebar.statusDraft")} side="right">
-							<span className="inno-sidebar-draft-badge" data-live="draft">
+							<span className="inno-sidebar-draft-badge ml-auto inline-flex h-4 w-4 flex-none items-center justify-center text-[var(--inno-session-draft)]" data-live="draft">
 								<SidebarIcon name="draft" size={14} />
 								<span className="sr-only">{t("sidebar.statusDraft")}</span>
 							</span>
@@ -936,7 +936,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						/>
 					) : null}
 				>
-					<div className="inno-sidebar-view inno-session-view" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
+					<div className="inno-sidebar-view inno-session-view bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
 						{sidebarContent}
 					</div>
 					{hasOpenedFiles ? (
@@ -1048,7 +1048,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						</IconButton>
 					</div>
 				</div>
-				<div className="inno-sidebar-view inno-session-view" data-sidebar-row-mode={groupState.rowMode} hidden={sidebarView !== "messages"}>{sidebarContent}</div>
+				<div className="inno-sidebar-view inno-session-view bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={sidebarView !== "messages"}>{sidebarContent}</div>
 				{hasOpenedFiles ? <div className="inno-sidebar-view" hidden={sidebarView !== "files"}>{sidebarFiles}</div> : null}
 			</aside>
 			{workbenchContent}

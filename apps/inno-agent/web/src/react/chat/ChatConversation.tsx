@@ -280,7 +280,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 		[pendingQuestion],
 	);
 	return (
-		<div className="inno-history-message-row" data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
+		<div className="inno-history-message-row [contain:layout_style]" data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
 			<MessageBubble
 				message={message}
 				collapseUserToFirstLine={collapseUserToFirstLine}
@@ -835,7 +835,7 @@ export const ChatConversation = memo(function ChatConversation({
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{renderedConversationHeader}
-			<div className="conversation-stage relative flex-1 min-h-0">
+			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:calc(12px+env(safe-area-inset-bottom,0px))]">
 				{queuePanel}
 				<div
 					ref={scrollRef}
@@ -1025,7 +1025,7 @@ export const ChatConversation = memo(function ChatConversation({
 					</div>
 				</div>
 				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
-				<div className="inno-conversation-composer-layer">
+				<div className="inno-conversation-composer-layer pointer-events-none absolute inset-x-0 bottom-[var(--inno-conversation-composer-bottom)] z-10">
 					{showLatestButton ? (
 						<div className="inno-latest-row">
 							<button
@@ -1044,7 +1044,7 @@ export const ChatConversation = memo(function ChatConversation({
 							</button>
 						</div>
 					) : null}
-					<div className="inno-conversation-composer-content mx-auto max-w-[780px]">
+					<div className="inno-conversation-composer-content pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-[780px] [&>*]:pointer-events-auto has-[>.inno-conversation-status]:[background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]">
 						{questionHint || busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
 								{questionHint}
@@ -1053,13 +1053,13 @@ export const ChatConversation = memo(function ChatConversation({
 						) : null}
 						<LiveTodoWidget messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
 						{wsError ? <p className="mb-2 text-xs text-[var(--inno-danger)]">{wsError}</p> : null}
-						<div className="inno-conversation-composer-wrap">
-							<div className="inno-conversation-composer-mask" aria-hidden="true" />
+						<div className="inno-conversation-composer-wrap relative isolate [&>.inno-composer]:relative [&>.inno-composer]:z-[1]">
+							<div className="inno-conversation-composer-mask pointer-events-none absolute -inset-x-0.5 top-1/2 -bottom-3 z-0 [background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg)_32%)]" aria-hidden="true" />
 							{composer}
 						</div>
 					</div>
 				</div>
-				{btwPanel ? <div className="inno-conversation-btw-layer">{btwPanel}</div> : null}
+				{btwPanel ? <div className="inno-conversation-btw-layer pointer-events-none absolute inset-0 z-30 [&>*]:pointer-events-auto">{btwPanel}</div> : null}
 			</div>
 			<TerminalDrawer />
 		</section>

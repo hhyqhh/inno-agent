@@ -219,11 +219,11 @@ export function GroupHeader({
 			onBlurCapture={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
 			}}
-			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-2 pr-1 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
+			className={`inno-sidebar-workspace-header group/wsh relative flex min-h-8 w-full items-center gap-1 rounded-lg pl-2 pr-1 [html[data-ui-scale=compact]_&]:h-7 [html[data-ui-scale=compact]_&]:min-h-7 ${compactGroup ? "inno-sidebar-workspace-header--compact h-8" : "py-2"} transition-opacity`}
 		>
 			<button
 				data-panel-drag-activator={dragHandleRef ? true : undefined}
-				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-2 text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
+				className={`inno-sidebar-workspace-button group/wsb appearance-none self-stretch border-0 bg-transparent p-0 text-left flex min-w-0 flex-1 items-center gap-2 text-inno-caption font-medium text-inno-text-subtle transition-colors hover:text-inno-text [&>[data-sidebar-icon=arrow]]:hidden [&:is(:hover,:focus-visible)>svg:first-child]:hidden [&:is(:hover,:focus-visible)>[data-sidebar-icon=arrow]]:block aria-[expanded=false]:[&>[data-sidebar-icon=arrow]]:-rotate-90 ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
 				aria-label={group.name}
 				aria-expanded={!collapsed}
 				onClick={() => {
@@ -237,7 +237,7 @@ export function GroupHeader({
 					{editing ? (
 						<Input
 							size="sm"
-							className="inno-sidebar-workspace-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-[length:var(--inno-font-size-caption)] font-medium normal-case text-[var(--inno-text)] outline-none"
+							className="inno-sidebar-workspace-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-inno-caption font-normal leading-[18px] normal-case text-[var(--inno-text)] outline-none [html[data-ui-scale=compact]_&]:leading-[16px]"
 							value={editingName}
 							autoFocus
 							onClick={(e) => { e.stopPropagation(); }}
@@ -251,7 +251,7 @@ export function GroupHeader({
 						/>
 					) : (
 						<span
-							className={`inno-sidebar-workspace-title block min-w-0 truncate${group.section === "projects" && collapsed ? " inno-sidebar-workspace-title--collapsed" : ""}`}
+							className={`inno-sidebar-workspace-title block min-w-0 truncate text-inno-caption font-medium leading-[18px] text-inno-text-subtle transition-colors group-hover/wsb:text-inno-text group-focus-visible/wsb:text-inno-text [html[data-ui-scale=compact]_&]:leading-[16px]${group.section === "projects" && collapsed ? " inno-sidebar-workspace-title--collapsed" : ""}`}
 						>
 							{group.name}
 						</span>
@@ -262,7 +262,7 @@ export function GroupHeader({
 			{/* Keep PanelDragHandle inside actions so pinned handles appear only on hover/drag and stay aligned on the right edge. */}
 			<div className="inno-sidebar-workspace-trailing relative flex shrink-0 items-center">
 				{!editing && group.sessions.length > 0 ? (
-					<span className={`inno-sidebar-count${actionsFlow ? " inno-sidebar-count--hidden" : ""}`}>
+					<span className={`inno-sidebar-count flex-none min-w-[18px] pr-1 text-right text-inno-micro font-normal leading-[18px] tabular-nums text-inno-text-subtle [html[data-ui-scale=compact]_&]:leading-[16px]${actionsFlow ? " inno-sidebar-count--hidden hidden" : ""}`}>
 						{group.sessions.length}
 					</span>
 				) : null}
@@ -270,7 +270,7 @@ export function GroupHeader({
 					{group.canCreate ? (
 						<IconButton
 							size="compact"
-							className="inno-sidebar-workspace-action"
+							className="inno-sidebar-workspace-action w-[26px] min-h-[26px] [html[data-ui-scale=compact]_&]:min-h-[26px]"
 							aria-label={t("sidebar.newChatInWorkspace")}
 							title={t("sidebar.newChatInWorkspace")}
 							onClick={(event) => { event.stopPropagation(); onNewChat(); }}
@@ -282,7 +282,7 @@ export function GroupHeader({
 						<IconButton
 							ref={moreButtonRef}
 							size="compact"
-							className="inno-sidebar-workspace-action"
+							className="inno-sidebar-workspace-action w-[26px] min-h-[26px] [html[data-ui-scale=compact]_&]:min-h-[26px]"
 							aria-label={t("sidebar.workspaceActions")}
 							aria-haspopup="menu"
 							aria-expanded={Boolean(menu)}
@@ -358,7 +358,7 @@ function SessionIndicator({ channel, status, waitingRestored, queueIndex }: Sess
 	const label = status ? statusLabel(status, queueIndex, t, waitingRestored) : channelLabel(channel, t);
 	return (
 		<span
-			className={status ? "inno-sidebar-activity" : "inno-sidebar-channel-badge"}
+			className={`${status ? "inno-sidebar-activity" : "inno-sidebar-channel-badge"} relative isolate inline-flex h-4 w-4 flex-none items-center justify-center text-inno-text-subtle data-[live=queued]:h-[18px] data-[live=queued]:w-[18px]`}
 			data-live={status}
 			data-live-restored={status === "waiting_answer" && waitingRestored ? "true" : undefined}
 		>
@@ -385,36 +385,36 @@ function SessionPreview({ session, workspace, channel, status, waitingRestored, 
 	const { t, i18n } = useTranslation();
 	const preview = formatSessionPreview(session.preview, t);
 	return (
-		<>
-			<strong>{session.name}</strong>
-			{preview && preview !== session.name.trim() ? <p>{preview}</p> : null}
-			<dl>
+		<div className="font-normal">
+			<strong className="block text-base font-semibold leading-[22px]">{session.name}</strong>
+			{preview && preview !== session.name.trim() ? <p className="mt-1.5 line-clamp-4 overflow-hidden leading-[19px] text-inno-text-subtle [overflow-wrap:anywhere]">{preview}</p> : null}
+			<dl className="mt-3 grid gap-2 border-t border-inno-border pt-3 leading-[18px]">
 				{status ? (
-					<div data-live={status} data-live-restored={status === "waiting_answer" && waitingRestored ? "true" : undefined}>
-						<dt><SidebarIcon name={status} rank={queueIndex} />{t("sidebar.previewStatus")}</dt>
+					<div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2" data-live={status} data-live-restored={status === "waiting_answer" && waitingRestored ? "true" : undefined}>
+						<dt className="flex items-center self-start gap-[7px] text-inno-text-subtle"><SidebarIcon name={status} rank={queueIndex} />{t("sidebar.previewStatus")}</dt>
 						<dd>{statusLabel(status, queueIndex, t, waitingRestored)}</dd>
 					</div>
 				) : null}
 				{channel !== "web" ? (
-					<div>
-						<dt><SidebarIcon name={channel} />{t("sidebar.previewSource")}</dt>
+					<div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2">
+						<dt className="flex items-center self-start gap-[7px] text-inno-text-subtle"><SidebarIcon name={channel} />{t("sidebar.previewSource")}</dt>
 						<dd>{channelLabel(channel, t)}</dd>
 					</div>
 				) : null}
-				<div>
-					<dt><SidebarIcon name="device" />{t("sidebar.previewClient")}</dt>
+				<div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2">
+					<dt className="flex items-center self-start gap-[7px] text-inno-text-subtle"><SidebarIcon name="device" />{t("sidebar.previewClient")}</dt>
 					<dd>{t(isDesktopApp() ? "sidebar.desktopClient" : "sidebar.browserClient")}</dd>
 				</div>
-				<div>
-					<dt><SidebarIcon name="closed" />{t("sidebar.projects")}</dt>
+				<div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2">
+					<dt className="flex items-center self-start gap-[7px] text-inno-text-subtle"><SidebarIcon name="closed" />{t("sidebar.projects")}</dt>
 					<dd>{workspace && !workspace.isTemp ? workspace.name : t("sidebar.noWorkspace")}</dd>
 				</div>
-				<div>
-					<dt><SidebarIcon name="time" />{t("sidebar.previewUpdated")}</dt>
+				<div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2">
+					<dt className="flex items-center self-start gap-[7px] text-inno-text-subtle"><SidebarIcon name="time" />{t("sidebar.previewUpdated")}</dt>
 					<dd>{formatFullTime(session.updatedAt, i18n.language)}</dd>
 				</div>
 			</dl>
-		</>
+		</div>
 	);
 }
 
@@ -575,7 +575,7 @@ function SessionTitleOverflowText({ text, weightClass }: { text: string; weightC
 	return (
 		<div
 			ref={textRef}
-			className={`inno-sidebar-title min-w-0 flex-1 overflow-hidden whitespace-nowrap ${weightClass}${isOverflowing ? " inno-session-overflow-fade" : ""}`}
+			className={`inno-sidebar-title min-w-0 flex-1 overflow-hidden whitespace-nowrap text-inno-caption leading-[18px] text-[var(--inno-sidebar-title-rest)] [html[data-ui-scale=compact]_&]:leading-[16px] ${weightClass}${isOverflowing ? " inno-session-overflow-fade [mask-image:linear-gradient(to_right,#000_0,#000_calc(100%-24px),transparent_100%)]" : ""}`}
 			data-overflowing={isOverflowing ? "true" : undefined}
 		>
 			<span
@@ -601,7 +601,7 @@ function SessionSubtitle({ text, isWorkspaceBadge }: { text: string; isWorkspace
 	return (
 		<span
 			ref={ref}
-			className={`min-w-0 flex-1 overflow-hidden whitespace-nowrap${overflowing ? " inno-session-overflow-fade" : ""}${isWorkspaceBadge ? " inno-sidebar-session-workspace-badge" : ""}`}
+			className={`min-w-0 flex-1 overflow-hidden whitespace-nowrap${overflowing ? " inno-session-overflow-fade [mask-image:linear-gradient(to_right,#000_0,#000_calc(100%-24px),transparent_100%)]" : ""}${isWorkspaceBadge ? " inno-sidebar-session-workspace-badge" : ""}`}
 			data-overflowing={overflowing ? "true" : undefined}
 		>
 			{text}
@@ -670,16 +670,19 @@ export const SessionCard = memo(function SessionCard({
 	const titleWeightClass = "font-normal";
 	const indicator = <SessionIndicator channel={channel} status={liveStatus} waitingRestored={waitingRestored} queueIndex={queueIndex} />;
 	const pinLabel = t(pinned ? "sidebar.unpin" : "sidebar.pin");
+	const actionButtonSizeClass = rowMode === "double"
+		? "w-[22px] min-h-[22px] [html[data-ui-scale=compact]_&]:w-5 [html[data-ui-scale=compact]_&]:min-h-5"
+		: "w-6 min-h-6 [html[data-ui-scale=compact]_&]:w-[22px] [html[data-ui-scale=compact]_&]:min-h-[22px]";
 	const timeSlot = (
-		<div className="inno-session-time relative shrink-0 text-right tabular-nums">
+		<div className="inno-session-time relative min-w-[26px] flex-none whitespace-nowrap text-right text-inno-micro font-normal leading-[18px] tabular-nums text-inno-text-subtle [html[data-ui-scale=compact]_&]:leading-[16px]">
 			<span>{formatTime(session.updatedAt, t)}</span>
 			{!editing ? (
-				<div className="inno-sidebar-session-actions">
+				<div className="inno-sidebar-session-actions pointer-events-none absolute top-1/2 -right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-[var(--inno-dur-ui)] ease-inno-out group-data-[row-mode=double]/scard:h-[18px] group-data-[row-mode=double]/scard:transition-none [html[data-ui-scale=compact]_&]:group-data-[row-mode=double]/scard:h-4">
 					{rowMode === "double" ? (
 						<Tooltip label={pinLabel} side="top">
 							<IconButton
 								size="compact"
-								className="inno-sidebar-session-quick-action"
+								className={`inno-sidebar-session-quick-action ${actionButtonSizeClass}`}
 								aria-label={pinLabel}
 								aria-pressed={pinned}
 								onClick={(event) => { event.stopPropagation(); onTogglePin(session.id); }}
@@ -691,6 +694,7 @@ export const SessionCard = memo(function SessionCard({
 					<IconButton
 						ref={moreButtonRef}
 						size="compact"
+						className={actionButtonSizeClass}
 						aria-label={t("sidebar.sessionActions")}
 						aria-haspopup="menu"
 						aria-expanded={Boolean(menu)}
@@ -754,7 +758,7 @@ export const SessionCard = memo(function SessionCard({
 				hoverable
 				disabled={editing || !!menu || opening}
 				label={<SessionPreview session={session} workspace={workspaceBadge} channel={channel} status={liveStatus} waitingRestored={waitingRestored} queueIndex={queueIndex} />}
-				contentClassName="inno-session-preview"
+				contentClassName="inno-session-preview [--sidebar-icon-cutout:var(--inno-surface)] block w-[292px] max-h-[var(--radix-tooltip-content-available-height)] overflow-y-auto [scrollbar-gutter:stable] rounded-[15px] bg-inno-surface p-4 tabular-nums select-text"
 				side="right"
 				sideOffset={12}
 				delayDuration={270}
@@ -766,7 +770,7 @@ export const SessionCard = memo(function SessionCard({
 					data-row-mode={rowMode}
 					data-menu-open={menu ? "true" : undefined}
 					aria-busy={opening || undefined}
-					className="inno-sidebar-session-card relative mb-0.5 w-full cursor-pointer select-none rounded-lg text-left transition-colors"
+					className="inno-sidebar-session-card group/scard relative mb-0.5 flex min-h-[var(--session-single-height)] w-full cursor-pointer select-none flex-col justify-center gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors [contain:layout_style] [html[data-ui-scale=compact]_&]:py-[5px] data-[row-mode=double]:min-h-[var(--session-double-height)] data-[row-mode=double]:py-[5px] [html[data-ui-scale=compact]_&]:data-[row-mode=double]:py-1 [&:is(:hover,:focus-within,[data-menu-open],[data-state$='-open'],[data-active=true])_.inno-sidebar-title]:text-[var(--inno-sidebar-title-active)]"
 					role="button"
 					tabIndex={0}
 					onClick={() => onOpen(session)}
@@ -787,7 +791,7 @@ export const SessionCard = memo(function SessionCard({
 						{editing ? (
 							<Input
 								size="sm"
-								className="inno-sidebar-title min-w-0 flex-1"
+								className="inno-sidebar-title min-w-0 flex-1 text-inno-caption leading-[18px] text-[var(--inno-sidebar-title-active)] [html[data-ui-scale=compact]_&]:leading-[16px]"
 								value={editingName}
 								autoFocus
 								onClick={(event) => event.stopPropagation()}
@@ -807,7 +811,7 @@ export const SessionCard = memo(function SessionCard({
 						{rowMode === "single" ? timeSlot : null}
 					</div>
 					{rowMode === "double" ? (
-						<div className="inno-sidebar-session-subrow flex min-w-0 items-center gap-1.5">
+						<div className="inno-sidebar-session-subrow flex min-h-[18px] min-w-0 items-center gap-1.5 text-xs leading-[18px] text-inno-text-subtle [html[data-ui-scale=compact]_&]:min-h-4 [html[data-ui-scale=compact]_&]:leading-[16px]">
 							<SessionSubtitle text={workspaceSubtitle ?? formatSessionPreview(session.preview, t) ?? ""} isWorkspaceBadge={!!workspaceSubtitle} />
 							{timeSlot}
 						</div>

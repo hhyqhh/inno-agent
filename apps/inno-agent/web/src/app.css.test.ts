@@ -32,10 +32,11 @@ describe("message actions", () => {
 
 describe("conversation footer", () => {
 	it("leaves the dock bar upper arc transparent while masking the status-to-composer gap with the themed chat background", async () => {
-		const css = await readAppCss();
-		const footer = css.match(/\.inno-conversation-composer-content:has\(> \.inno-conversation-status\)\s*\{([^}]*)\}/)?.[1];
-		expect(footer).toContain("linear-gradient(to bottom, transparent 0, transparent 16px, var(--inno-chat-bg) 28px)");
-		expect(footer).not.toContain("border-radius");
+		const conversationTsx = await readFile(new URL("./react/chat/ChatConversation.tsx", import.meta.url), "utf8");
+		expect(conversationTsx).toContain(
+			"has-[>.inno-conversation-status]:[background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]",
+		);
+		expect(conversationTsx).not.toMatch(/inno-conversation-composer-content[^"]*rounded-/);
 	});
 });
 
@@ -403,11 +404,14 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 			const body = css.match(selector)?.[1] ?? "";
 			expect(body).not.toMatch(/\bcursor:\s*pointer\b/);
 		}
-		// Hover feedback on legacy-styled inputs, sidebar more button, and settings card controls.
+		// Hover feedback on legacy-styled inputs and settings card controls; sidebar-more
+		// migrated to Tailwind so unlayered CSS must not shadow Button's hover text color.
+		const workspaceGroupListTsx = await readFile(new URL("./react/sidebar/WorkspaceGroupList.tsx", import.meta.url), "utf8");
 		expect(css).toContain(".inno-workspace-search-input:hover:not(:disabled)");
 		expect(css).toContain(".inno-smart-set-keyword-input:hover:not(:disabled)");
 		expect(css).toContain(".inno-smart-set-ext-input:hover:not(:disabled)");
-		expect(css).toContain(".inno-sidebar-scope button.inno-sidebar-more:hover:not(:disabled)");
+		expect(css).not.toMatch(/button\.inno-sidebar-more\s*\{[^}]*\bcolor\s*:/);
+		expect(workspaceGroupListTsx).toMatch(/inno-sidebar-more[^"]*text-inno-text-subtle[^"]*enabled:hover:text-inno-text/);
 		expect(css).toContain(".inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):hover:not(:disabled)");
 		// Resting `box-shadow: none` must not swallow keyboard `:focus-visible` rings.
 		expect(css).toContain(".inno-danger-button.inno-ui-icon-button:not(:focus-visible)");

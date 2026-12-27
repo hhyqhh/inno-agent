@@ -34,15 +34,14 @@ General-purpose coding agents optimize for open-ended software engineering. Educ
 - **An open, correctable learner model** — the L1 profile is inspectable and editable by the learner; unevidenced labels are forbidden.
 - **The SDK kernel is never modified** — all learning behavior is added through registered tools and one extension hook, keeping the runtime upstream-compatible.
 
-### Non-goals
+### Scope & Non-goals
 
-Inno Agent is a **personal** agent, and the architecture deliberately reflects that:
+Inno Agent is a **personal** learning agent and local workbench, and the architecture reflects that:
 
-- **One process, one active agent session.** A single in-memory prompt queue serializes all work; sessions, workspaces, and channels share it. Session switching swaps session files in place — there is no per-session agent pool.
-- **No multi-user concurrency, no horizontal scaling.** There is no auth model, no tenant isolation, and no sharded state. If you need a team deployment, run one instance per person.
-- **Backpressure is a feature, not a bug.** When the queue is busy (e.g. another session's long turn or an unanswered question card), cross-session operations answer `409 session_busy` with blocker details instead of silently queueing for minutes — the UI surfaces this so you can finish or abort the blocking turn. See [issue #124](https://github.com/hhyqhh/inno-agent/issues/124) for the design discussion.
+- **Single-user personal workbench (no multi-tenant isolation).** There is no multi-user auth model, tenant isolation, or horizontal scaling. If you need a multi-tenant cloud deployment (Better Auth + PostgreSQL + `pi-durable`), see [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server).
+- **Two execution modes (`INNO_EXECUTION_MODE`).** The Electron desktop app defaults to `worker-pool` (Master control plane + per-session isolated worker processes for concurrent sessions and crash isolation). Standalone CLI/server runs default to `in-process` unless `INNO_EXECUTION_MODE=worker-pool` is set — in `in-process` mode, a single serialized queue backs all sessions and cross-session contention answers `409 session_busy`.
 
-These constraints keep the memory layers, scheduler, and channels simple enough to reason about — which matters more for a tool that watches how you learn than for one that serves a crowd.
+These boundaries keep local memory, scheduler, Practice Lab, and desktop capabilities straightforward to run and inspect on your own machine.
 
 ## Features
 
@@ -191,26 +190,26 @@ The skill library and Simple Mode presets are fetched from a remote **content hu
 
 ## Architecture
 
-Four layers: **user interfaces → application layer → Pi agent runtime → layered memory.**
+Four layers: **user interfaces → application control plane → Pi agent runtime (`in-process` / `worker-pool`) → layered memory & local state.**
 
 ```text
 User Interfaces      CLI · Web UI (React) · Desktop · Feishu · WeChat
         ↓
-Application Layer    Channel adapters · HTTP API (SSE) · Memory orchestration
-                     Cron scheduler · Practice Lab · WebSocket terminal
+Application Layer    Hono HTTP API (SSE) · TurnOrchestrator · Channel adapters
+                     Cron scheduler · Practice Lab · WebSocket terminal · StateDb
         ↓
-Agent Runtime        Pi AgentSession · registered tools · inno extension
-(Pi SDK, unmodified) General LLM provider  ──or──  distilled educational model
+Agent Runtime        AgentExecutor (WorkerPoolExecutor | InProcessAgentExecutor)
+(Pi SDK, unmodified) PiSessionRuntime · domain extensions · Master HostRpc & McpHub
         ↓
 Layered Memory       L1 learner profile · L2 native wiki · L3 session records
 ```
 
-- **Agent core** — `@earendil-works/pi-coding-agent` provides the loop. [`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) registers providers and tools (L1/L2/L3, scheduler, practice lab, documents, OCR, Office engine, skill generator, and optional literature review) and a `before_agent_start` hook that injects the L1 context pack and threshold-gated L3 recall into the system prompt.
-- **Memory** — L1 (`src/memory/learner/`): evidence-driven profile + event log. L2 (`src/memory/l2/`): structured wiki with graph, summarizer, ingestion, and hybrid retrieval; exposed via agent tools and `/api/wiki/*`. L3 (`src/memory/l3/`): a SQLite FTS5 index layered over Pi session JSONL files.
+- **Agent runtime & extensions** — `@earendil-works/pi-coding-agent` provides the loop. [`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) routes execution between `WorkerPoolExecutor` (`INNO_EXECUTION_MODE=worker-pool`, Electron default) and the legacy `InProcessAgentExecutor` (`in-process` default). Domain capabilities live in [`agent/extensions/`](./apps/inno-agent/src/agent/extensions) (`workspace-context`, `workspace-guard`, `domain-tools`, `bundled-plugins`), while Master proxies shared host services (`UnoSidecar`, `ChannelRegistry`, `PiMcpAdapterHub`, L3 write indexing) over [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts). See [docs/architecture/protocol.md](./docs/architecture/protocol.md) and [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md).
+- **Memory & local state** — L1 (`src/memory/learner/`): evidence-driven learner profile + event log (`events.jsonl`) with progressive v2 state-engine & prerequisite-gate slices. L2 (`src/memory/l2/`): structured wiki with graph, summarizer, ingestion, and hybrid retrieval; exposed via agent tools and `/api/wiki/*`. L3 (`src/memory/l3/`): SQLite FTS5 index over Pi session JSONL files. Turn ledgers, operation idempotency, and metadata caches reside in unified `<dataDir>/state.db` (`src/storage/state-db.ts`).
 - **Scheduler** (`src/scheduler/`) — cron jobs persisted to `jobs.json` + `runs.jsonl`.
 - **Channels** (`src/channels/`) — `ChannelRegistry` with Feishu, WeChat (iLink / bridge), and QQ (bridge).
-- **HTTP server** (`src/server.ts`) — Hono HTTP API (`@hono/node-server` + `@earendil-works/pi-schema` validation) with SSE chat streaming and a WebSocket terminal; route table in [`apps/inno-agent/README.md`](./apps/inno-agent/README.md).
-- **Web UI** (`web/src/`) — React 19 + Tailwind 4. Zustand stores in `web/src/stores/`; REST/SSE calls in `web/src/api/`.
+- **HTTP server** (`src/server.ts`, `src/server-app.ts`, `src/server/routes/`) — Hono HTTP API (`@hono/node-server` + `@earendil-works/pi-schema` validation) with SSE chat streaming and a WebSocket terminal; route table in [`apps/inno-agent/README.md`](./apps/inno-agent/README.md).
+- **Web UI** (`web/src/`) — React 19 + Tailwind 4. Zustand v5 stores in `web/src/stores/`; REST/SSE calls in `web/src/api/`.
 
 ## Repository Layout
 

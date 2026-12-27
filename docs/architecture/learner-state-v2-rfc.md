@@ -1,12 +1,12 @@
 # 学习状态引擎设计
 
-状态：Draft
+状态：Implemented (L1 Learner State v2 垂直闭环已落地)
 
 目标版本：L1 Learner State v2
 
 适用范围：`apps/inno-agent/src/memory/learner/`、学习者上下文注入、学习者画像 API 与前端学习面板
 
-实现进度（`codex/learner-state-prerequisite-gate`）：首个后端纵向切片已实现，包括结构化证据、紧凑状态快照回写、动态 Context Pack、L2 显式前置关系、教学入口判断和 Agent 工具。前端状态面板、完整历史投影迁移、前置关系编辑界面及真实数据校准仍未实现。
+实现进度：后端状态引擎与投影（`clock.ts`、`evidence.ts`、`state-engine.ts`、`projection-store.ts`、`review-policy.ts`、`prerequisite-store.ts`、`prerequisite-resolver.ts`、`teaching-entry-gate.ts`）、`manual_override` 审计事件与全量确定性重建、`patch_learner_profile` 废弃 `mastery_delta`、REST API（`/api/learner/{state,review-queue,concepts/:id/evidence,evidence,prerequisites/:id,prerequisite-assessment,rebuild}`）及前端学习面板（`state_label`、长期掌握度 vs 当前唤醒度 `retrievability`、证据时间线、前置要求与投影重建入口）已落地；前置关系图形编辑器与长期预测校准分析留待后续增强。
 
 ## 1. 背景
 

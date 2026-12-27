@@ -2,6 +2,8 @@
 
 **版本** v0.2.3 · 2026-06-07 · 华东师范大学上海智能教育研究院
 
+> **阅读提示**：本文以「英语备考工作区」演示 `agent.md` 与 `.skills/` 的核心机制（该机制在现行版本中完全适用）；文内截图与早期菜单文字来自 v0.2.3 界面，当前新版界面入口见 [chat-and-notebook.md](../features/chat-and-notebook.md) 与 [workspace-and-office-editors.md](../features/workspace-and-office-editors.md)，L1 学习事件工具已迭代为结构化证据契约（已去除旧版 `mastery_delta`）。
+
 本文以「英语备考工作区」为例，说明如何用 `agent.md` 定义工作区上下文，用 `.skills/` 添加专项能力，在一个具体工作区里搭建有专属行为的学习 Agent。
 
 ---
@@ -139,7 +141,7 @@ ubiquitous;adj. 无处不在的 | Smartphones have become ubiquitous in daily li
 ### 记忆联动
 
 - 来源文章调用 `l2_archive` 归档，标题格式 `[雅思阅读] 文章主题`
-- 调用 `record_learning_event` 记录 `concept_explained` 事件，`mastery_delta` 设为 0.01
+- 调用 `record_learning_event` 记录 `concept_explained` 事件（或调用 `record_learning_evidence` 记录 `kind: "exposure"`），仅记录接触事实；真正做完回忆或仿写练习后再调用 `record_learning_evidence` 记录 `free_recall` / `application` 证据
 ````
 
 ### 4.2 上传到 workspace

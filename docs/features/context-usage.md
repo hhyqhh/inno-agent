@@ -10,9 +10,9 @@ The welcome composer does not display session usage.
 `Cache-Control: no-store`. It never activates a session or exposes prompt text,
 message content, tool schemas, credentials, or filesystem paths.
 
-- `ready`: current context tokens, model context window, percentage and breakdown.
-- `pending`: Pi has compacted the context and has not yet reported a new total.
-- `inactive`: the requested session is not the singleton runtime's current session.
+- `ready`: current context tokens, model context window, percentage, breakdown, plus optional `cache` (`SessionCacheMetrics`) and `speed` (`SessionSpeedMetrics`) telemetry.
+- `pending`: Pi has compacted the context and has not yet reported a new total (when session fields are available, `buildContextUsage` computes a local estimate with `source: "estimated"` and `postCompaction: true`).
+- `inactive`: in `in-process` execution mode, the requested session is not the singleton runtime's active session (and no persisted snapshot exists in `state.db`). In `worker-pool` mode, `SessionContextUsageCache` (`agent/worker-pool-context-usage.ts`) serves cached or `state.db`-persisted snapshots and can inspect an immediate idle/affinity worker without blocking active turns.
 - `unavailable`: no usable context window or usage data.
 
 Unknown values are `null`, not zero. Missing sessions return HTTP 404. The UI

@@ -50,6 +50,5 @@ npm run showcase:export -- --session <文件名子串> --title 标题 --tags 标
 - 主应用 `web/src/react/chat/` 下的组件必须保持纯 props 驱动，**不得 import store 或 api 层**——这是 showcase 能复用的前提。
 - showcase 复用的是真实 store + 组件，因此主应用 store 的**公开方法签名**(`send` / `loadHistory` / `detach` / `openSession` 等）、**SSE 事件协议**(`ChatStreamEvent`,`web/src/types/chat.ts`）和 `/api/*` 的**响应结构**若发生 breaking change，需同步调整 driver / streaming.ts / mock 后端。
 - 若 `ChatMessage` / `ChatToolRecord` 类型发生 breaking change，需同步调整导出脚本。
-- **dev 模式的 optimizeDeps 陷阱**：pi-web-ui 只经 alias 在运行时触达，Vite dep 扫描发现不了它，必须 `optimizeDeps.include` 显式列出；又因为 mini-lit 被 exclude（打 marked 补丁用），它深引用的 `highlight.js/lib/core` 等 9 个子路径也必须逐个 include，否则 dev 下 CJS 裸导入直接白屏崩溃（生产 build 不受影响）。详见 `vite.config.ts` 注释。
 - **headless 验证注意**：默认 800×600 视口会触发真实 App 的窄屏媒体查询把右侧面板强制收起，验证面板联动必须 `--window-size=1440,900`;`--virtual-time-budget` 会冻结 WAAPI/motion 动画（气泡停在 opacity:0)，截图里消息"消失"是伪影，要看 DOM；同一 Chromium 二进制的多次 headless 运行共享 profile,localStorage 会恢复上次案例，验证特定案例务必带 `#/case/<id>`。
 

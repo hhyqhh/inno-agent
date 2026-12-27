@@ -1,13 +1,17 @@
 # Memory, Storage, Scheduler & Channels
 
-## Storage Layer (`apps/inno-agent/src/storage/file-store.ts`)
+## Storage Layer (`apps/inno-agent/src/storage/`)
 
-`file-store.ts` is the sole JSON/JSONL persistence layer and has zero dependencies on sibling modules (enforced by `architecture.test.ts`):
+`storage/` has zero dependencies on sibling modules (enforced by `architecture.test.ts`):
 
-- **Atomic writes**: Unique `<path>.<pid>.<uuid>.tmp` + `rename` (`writeJson`, `writeText`, `writeJsonAsync`, `writeTextAsync`), with optional `mode` (e.g., `0o600` for credential files).
-- **Cross-process file locking**: Cooperative `O_CREAT | O_EXCL` `.lock` files via `withFileLockAsync` and `updateJsonLockedAsync` / `scheduleJsonUpdate` so CLI, HTTP server, and Electron safely share `INNO_HOME` / `dataDir`.
-- **Cache invalidation**: `size:mtimeMs` stamps (`getFileRevision`, `getFileRevisionAsync`).
-- **Hot-path constraint**: Request-time routes and helpers must use `*Async` APIs only (guarded by `server/routes/no-sync-fs.test.ts`).
+- **`file-store.ts`** (sole JSON/JSONL persistence layer):
+  - **Atomic writes**: Unique `<path>.<pid>.<uuid>.tmp` + `rename` (`writeJson`, `writeText`, `writeJsonAsync`, `writeTextAsync`), with optional `mode` (e.g., `0o600` for credential files).
+  - **Cross-process file locking**: Cooperative `O_CREAT | O_EXCL` `.lock` files via `withFileLockAsync` and `updateJsonLockedAsync` / `scheduleJsonUpdate` so CLI, HTTP server, and Electron safely share `INNO_HOME` / `dataDir`.
+  - **Cache invalidation**: `size:mtimeMs` stamps (`getFileRevision`, `getFileRevisionAsync`).
+  - **Hot-path constraint**: Request-time routes and helpers must use `*Async` APIs only (guarded by `server/routes/no-sync-fs.test.ts` and Biome `noRestrictedImports`).
+- **`state-db.ts`** (`StateDb` over `node:sqlite`, `<dataDir>/state.db`):
+  - Unified Master-owned runtime SQLite database (with one-time legacy JSON sidecar import), persisting: `turn_ledger` (in-flight turn tracking & crash recovery `recoverInterruptedTurns()`), `operation_ledger` (idempotent settlement for `question` / `permission` / channel outbox), `session_topics`, `session_channels`, `session_archives`, `session_context_usage`, and `workspace_file_access`.
+  - `StateDb` is operational runtime state, **not** a fourth memory layer.
 
 ---
 
@@ -16,15 +20,16 @@
 All three layers store state under `dataDir` and are gated individually by `memory.l1Enabled`, `memory.l2Enabled`, and `memory.l3Enabled`:
 
 1. **L1 Learner Profile (`src/memory/learner/`)**
-   - Evidence-driven profile + event log (`profile-store.ts`, `profile-updater.ts`, `auto-profile.ts`).
-   - Summarized into a `ContextPack` (`context-pack.ts`) injected before every turn; editable directly by the learner.
-   - Ongoing evolution design: [learner-state-v2-rfc.md](./learner-state-v2-rfc.md) (`Draft`).
+   - Evidence-driven profile + immutable event ledger (`profile-store.ts`, `profile-updater.ts`, `auto-profile.ts`) with deterministic projection & rebuild (`projection-store.ts`, `review-policy.ts`, `clock.ts`, `evidence.ts`, `state-engine.ts`, `prerequisite-store.ts`, `prerequisite-resolver.ts`, `teaching-entry-gate.ts`).
+   - Summarized into a `ContextPack` (`context-pack.ts`) injected before every turn; editable directly by the learner (`PATCH /api/learner/profile/knowledge/:conceptId` records auditable `manual_override` events).
+   - **v2 Agent Tools & HTTP API**: `record_learning_evidence` and `assess_learning_prerequisites` drive structured updates; `patch_learner_profile` no longer exposes `mastery_delta` (`ProfilePatch.mastery_delta` is deprecated and converted into a `manual_override` event for legacy callers). HTTP API exposes `/api/learner/{state,review-queue,concepts/:id/evidence,evidence,prerequisites/:id,prerequisite-assessment,rebuild}` consumed by `LearnerProfilePanel.tsx` (`KnowledgeCard.tsx`, `OverviewStrip.tsx`, `ConceptEvidenceSection.tsx`); see [learner-state-v2-rfc.md](./learner-state-v2-rfc.md) and [migration-roadmap.md](../guidelines/migration-roadmap.md).
 2. **L2 Wiki Memory (`src/memory/l2/`)**
-   - Structured markdown wiki with frontmatter (`manifest-store.ts`, `raw-store.ts`, `wiki-maintainer.ts`, `wiki-linker.ts`, `wiki-links.ts`, `wiki-query.ts`).
-   - Knowledge graph via `graphology` + community detection via `graphology-communities-louvain` (`wiki-graph.ts`).
-   - Indexing & retrieval (`l2-index-store.ts`, `l2-indexer.ts`, `l2-search.ts`, `l2-memory.ts`, async file walk in `wiki-page-files.ts`); ingestion converters (`summarizer.ts`, `source-converter.ts`, `document-parser.ts`); agent tools in `l2-tools.ts`; HTTP API under `/api/wiki/*`.
+   - Structured markdown wiki with frontmatter (`manifest-store.ts`, `raw-store.ts`, `wiki-maintainer.ts`, `wiki-linker.ts`, `wiki-links.ts`, `wiki-query.ts`, `l2-lint.ts`).
+   - Knowledge graph via `graphology` + community detection via `graphology-communities-louvain` (`wiki-graph.ts`), with logical forward-slash path helpers (`wiki-paths.ts`) for cross-platform safety.
+   - Indexing & retrieval (`l2-index-store.ts`, `l2-indexer.ts`, `l2-search.ts`, `l2-memory.ts`, async file walk in `wiki-page-files.ts`); ingestion converters (`summarizer.ts`, `source-converter.ts`, `document-parser.ts`); agent tools in `agent/tools/l2-tools.ts`; HTTP API under `/api/wiki/*`.
 3. **L3 Cross-Conversation Recall (`src/memory/l3/`)**
-   - Indexes PI session JSONL files into SQLite (`node:sqlite` + FTS5) for lexical retrieval (`sqlite-store.ts` handles schema migrations and index versions; `indexer.ts` extracts the active conversation branch asynchronously; `recall.ts` enforces length/relevance thresholds for `l3_recall`; `l3-tools.ts` serializes backfill/updates).
+   - Indexes PI session JSONL files into SQLite (`node:sqlite` + FTS5) for lexical retrieval (`sqlite-store.ts` handles schema migrations and index versions; `indexer.ts` extracts the active conversation branch asynchronously; `recall.ts` enforces length/relevance thresholds for `l3_recall`; `agent/tools/l3-tools.ts` serializes backfill/updates).
+   - **Multi-process write convergence**: In `worker-pool` mode, SQLite runs with WAL and writes converge onto Master's long-lived L3 store (`onTurnFinished` in `server/agent-runtime-bootstrap.ts`) to avoid multi-worker write contention.
    - Gracefully disables when `node:sqlite`/FTS5 is unavailable. Note: UI keyword search (`/api/search`) reads current source files directly rather than L2/L3 indexes so recent edits and exact substrings match immediately.
 
 ---

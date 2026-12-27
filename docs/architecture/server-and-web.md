@@ -1,16 +1,17 @@
 # HTTP Server, Workspaces, Terminal & Web UI
 
-## HTTP Server (`apps/inno-agent/src/server.ts`)
+## HTTP Server (`apps/inno-agent/src/server.ts` & `src/server-app.ts`)
 
-Hono HTTP application (`src/server/http-app.ts` + `@hono/node-server` + `src/server/hono-helpers.ts`) mounted on Node's HTTP server (which also hosts static assets, SSE long-lived streams, and `/api/terminal` WebSocket upgrades).
+Thin process entrypoint (`src/server.ts`, handling CLI args, proxy dispatcher, shutdown deadlines, parent watchdog) wraps `createServerApp` (`src/server-app.ts`), which composes a Hono HTTP application (`src/server/http-app.ts` + `@hono/node-server` + `src/server/hono-helpers.ts`) on Node's HTTP server (also hosting static assets, SSE streams, and `/api/terminal` WebSocket upgrades):
 
-- **Routing & Validation**: Domain routers under `src/server/routes/` (`chat`, `wiki`, `workspaces`, `skills`, `plugins`, `channels`, `jobs`, `checkins`, `sessions`, `settings`, `learner`, `practice`, `presets`, `commands`, `btw`, `search`, `mcp`, `fonts`) are mounted through `src/server/routes/index.ts`. Security middleware enforces Host/Origin DNS-rebinding checks and Bearer/query API token auth; high-traffic write routes validate JSON bodies with `@earendil-works/pi-schema` schemas in `src/server/route-schemas.ts`. `/api/diagnostics` serves runtime JSON snapshots and Prometheus metrics.
-- **Session Parsing & Metadata**: Shared presentation parser lives in `src/shared/session-parser.ts` (async readers + revision cache); sidecar stores live under `src/server/` (`session-metadata-store.ts`, `workspace-activity-store.ts`, `config-store.ts`, `skill-registry.ts`, `archive-importer.ts`, `skill-display-copy.ts`, `queue-guard.ts`).
+- **Routing, Security & Validation**: Domain routers under `src/server/routes/` (`chat`, `chat-stream`, `wiki`, `workspaces`, `workspace-files`, `workspace-preview`, `skills`, `plugins`, `channels`, `jobs`, `checkins`, `sessions`, `settings`, `settings-providers`, `settings-ui`, `learner`, `practice`, `presets`, `commands`, `btw`, `search`, `mcp`, `fonts`) mount through `src/server/routes/index.ts`. Security middleware enforces Host/Origin DNS-rebinding checks and Bearer/query API token auth; high-traffic write routes validate JSON bodies with `@earendil-works/pi-schema` (`openObj` in `src/server/route-schemas.ts`). `/readyz` and `/api/diagnostics` (JSON + Prometheus) + `/api/diagnostics/bundle` report readiness and telemetry.
+- **Bootstrap & State Bridges**: `src/server/agent-runtime-bootstrap.ts` initializes `WorkerPoolExecutor` + Master `PiMcpAdapterHub` (when `INNO_EXECUTION_MODE=worker-pool`) or `in-process` `initSession`, plus `PersonalChannelDispatcher` and `CronScheduler`. `src/server/state-bridges.ts` connects `StreamRegistry`, `QuestionBridge`, and `PermissionBridge` to `StateDb`. `src/server/queue-guard.ts` remains active only for `in-process` cross-session contention (`409 session_busy`), and is bypassed in `worker-pool`.
+- **Session Parsing & Metadata**: Shared presentation parser lives in `src/shared/session-parser.ts` (async readers + revision cache); sidecar stores live under `src/server/` (`session-metadata-store.ts`, `workspace-activity-store.ts`, `config-store.ts`, `skill-registry.ts`, `archive-importer.ts`, `skill-display-copy.ts`, `attachments-store.ts`).
 - **Static & Streaming**: `src/server/static-serve.ts` serves `apps/inno-agent/web/dist` asynchronously with Brotli/gzip sibling negotiation and immutable cache headers for hashed assets. Every request gets an `x-request-id` header and single-line access log (`info` for `/api/*`, `debug` for static/health).
-- **Graceful Shutdown**: `createGracefulShutdownHandler` (`src/utils/process-fallback.ts`) handles `SIGTERM`/`SIGINT`, closes terminal WebSockets with code `1001`, flushes pending JSON writes, closes servers, and force-exits after 8 s (Electron waits up to 4.5 s on `before-quit`).
-- **Key Streaming & Side-Question Endpoints**:
-  - `POST /api/chat/stream` & `GET /api/chat/events/:id` (SSE replay via in-memory `SessionEventBroadcaster`);
-  - `POST /api/btw/ask` (stateless side question over recent session digest; never touches transcript or prompt queue) and `POST /api/btw/bring-back` (appends Q/A as assistant notification);
+- **Graceful Shutdown**: `createGracefulShutdownHandler` (`src/utils/process-fallback.ts`) handles `SIGTERM`/`SIGINT`, closes terminal WebSockets with code `1001`, shuts down `WorkerPoolExecutor` / `McpHub` / `StateDb`, flushes pending JSON writes, and respects Desktop's bounded exit budget (< 4.5 s in Electron).
+- **Key Streaming & Side-Question Endpoints**: Detailed SSE/IPC/Bridge contracts are documented in [protocol.md](./protocol.md).
+  - `POST /api/chat/stream` & `GET /api/chat/events/:id` (SSE replay via `SessionEventBroadcaster` / `StreamRegistry`);
+  - `POST /api/btw/ask`, `POST /api/btw/ask/stream`, `GET/PUT /api/btw/state/:sessionId`, and `POST /api/btw/bring-back`;
   - `GET /api/search` (literal, case-insensitive, paginated 12-item search reading live session/wiki/workspace files directly without L2/L3 index lag);
   - WebSocket upgrade on `/api/terminal` for `xterm.js`.
 
@@ -25,9 +26,9 @@ Hono HTTP application (`src/server/http-app.ts` + `@hono/node-server` + `src/ser
 
 ## Web UI (`apps/inno-agent/web/src/`)
 
-Hybrid React 19 + legacy Lit (mounts `main.tsx` → `react/App.tsx`). All new components live under `web/src/react/`, with shared UI primitives exported from `web/src/react/ui/index.ts`.
+React 19 + Tailwind 4 application (`main.tsx` → `react/App.tsx`), using React-native `Streamdown` + KaTeX rendering without legacy `pi-web-ui` / `mini-lit` / Lit dependencies (see [web/AGENTS.md](../../apps/inno-agent/web/AGENTS.md)). All components live under `web/src/react/`, with shared UI primitives exported from `web/src/react/ui/index.ts`.
 
-- **State & API Layer**: **Zustand v5** (`zustand` / `zustand/vanilla`) stores in `web/src/stores/` (`chat-store`, `sessions-store`, `jobs-store`, `skills-store`, `settings-store`, `workspace-store`, `workspaces-store`, `learner-store`, `notebook-store`, `terminal-store`, `theme-store`, `app-store`, `plugins-store`, `btw-store`, `mcp-store`, `home-shortcuts-store`). Components subscribe via each store's exported `use*Store` hooks (using granular selectors / `useShallow`), while `react/hooks.ts` hosts shared UI helpers (batched `ResizeObserver`, marquee titles). `chat-store.ts` acts as a thin state shell delegating streaming, history, follow-ups, interactions, queues, job stream adaptation, and file-preview coordination to sibling `chat-*.ts` modules. Stores never call `fetch` directly and delegate HTTP/SSE to `web/src/api/` (`client.ts` wrapper); layer boundaries are enforced by `web/src/web-boundaries.test.ts`.
+- **State, API & Showcase Reuse**: **Zustand v5** (`zustand`) stores in `web/src/stores/` (`chat-store`, `sessions-store`, `jobs-store`, `skills-store`, `settings-store`, `workspace-store`, `workspaces-store`, `learner-store`, `notebook-store`, `terminal-store`, `theme-store`, `app-store`, `plugins-store`, `btw-store`, `mcp-store`, `home-shortcuts-store`, `navigation-history`, `window-expansion`). `chat-store.ts` delegates streaming, history, follow-ups, interactions, queues, job stream adaptation, and file-preview coordination to sibling `chat-*.ts` modules. Stores never call `fetch` directly and delegate HTTP/SSE to `web/src/api/` (`client.ts` wrapper); layer boundaries are enforced by `web/src/platform/web-boundaries.test.ts`. Components under `web/src/react/chat/` must stay props-driven so `apps/showcase/` can reuse them via `@inno-web`.
 - **Theme & i18n**: Light/dark CSS variables in `web/src/themes.css` (`localStorage` key `inno.theme`, synced via `PUT /api/settings/theme`). `i18next` + `react-i18next` in `web/src/i18n/` (`zh-CN` default + `en`, `localStorage` key `inno.locale`).
 - **Office Preview & Editors**:
   - DOCX: `@silurus/ooxml` Canvas/WASM preview (default) + LibreOffice PDF.js fallback; in-place editing via `@docx-editor.dev/*` (`WordEditor`).
@@ -35,11 +36,10 @@ Hybrid React 19 + legacy Lit (mounts `main.tsx` → `react/App.tsx`). All new co
 
 ### Vite Config (`apps/inno-agent/web/vite.config.ts`)
 
-- **`stubLmStudioPlugin`**: Stubs unused `@lmstudio/sdk` (pulled by `pi-web-ui`).
-- **`link-katex-fonts`**: Symlinks `@earendil-works/pi-web-ui/dist/fonts` → `katex/dist/fonts`.
+- **`patchWordEditor*`**: Pre-transforms (`word-editor-vml-compat`, `word-editor-render-compat`, `word-editor-math-compat`) applied identically in dev and build for `@docx-editor.dev/*`.
 - **`precompressStaticAssetsPlugin`**: Generates `.br`/`.gz` siblings when `INNO_PRECOMPRESS=1` (off in local dev for speed; on in `Dockerfile`).
-- **`manualChunks`**: Splits `markdown-editor`, `pi-web-ui`, `cytoscape`, `katex`, `docx-preview`, and `xlsx`.
-- **IPv4 Proxy Gotcha**: Dev server on `:5173` proxies `/api` and `/health` to `http://127.0.0.1:3000` (literal IPv4 rather than `localhost`, which can resolve to `::1` on Windows and cause 502s).
+- **`manualChunks`**: Splits `markdown-editor`, `cytoscape`, `katex`, and `xlsx` (Vite 8 Rolldown).
+- **IPv4 Proxy Gotcha**: Dev server on `:5173` proxies `/api` and `/health` to `http://127.0.0.1:3000` (literal IPv4 rather than `localhost`, preserving `Host` header without `changeOrigin` so backend Origin/Host checks pass).
 
 ---
 

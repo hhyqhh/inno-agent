@@ -32,7 +32,14 @@ Inno Agent 是服务于单个学习者的长期学习伙伴。它把长期学习
 - **分层记忆,而非扁平的聊天摘要**——学习者状态、归档知识与近期对话生命周期不同,各自独立成层。
 - **持久事实写入工具,而非回复**——凡影响后续教学的内容都通过工具写入 L1/L2,个性化决策有据可查。
 - **开放、可纠正的学习者模型**——L1 画像对学习者可检视、可编辑,系统提示词禁止无证据的标签。
-- **永不修改 SDK 内核**——所有学习行为通过注册工具和单个扩展钩子实现,运行时始终与上游兼容。
+- **永不修改 SDK 内核**——所有学习行为通过注册工具和扩展钩子实现,运行时始终与上游兼容。
+
+### 定位与运行边界
+
+Inno Agent 是面向单机/个人使用的学习工作台:
+
+- **个人单用户定位(不含多租户隔离)**——本仓库不提供多账号鉴权、租户隔离与水平分片;若需多租户云端版(Better Auth + PostgreSQL + `pi-durable`),请参考 [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server)。
+- **双执行模式(`INNO_EXECUTION_MODE`)**——Electron 桌面端默认开启 `worker-pool`(Master 控制面 + 按会话隔离的 Worker 进程并发);CLI 与未显式配置环境变量的本地服务端默认走 `in-process` 单队列兼容模式(跨会话争用返回 `409 session_busy`),可通过设置 `INNO_EXECUTION_MODE=worker-pool` 启用多进程并发。
 
 ## 功能特性
 
@@ -176,26 +183,26 @@ CLI 与 server 都通过 `apps/inno-agent/src/runtime.ts` 解析路径。优先�
 
 ## 架构
 
-四层结构:**用户界面 → 应用层 → Pi agent 运行时 → 分层记忆。**
+四层结构:**用户界面 → 应用控制面 → Pi agent 运行时(`in-process` / `worker-pool`) → 分层记忆与本地状态。**
 
 ```text
 用户界面          CLI · Web UI (React) · 桌面应用 · 飞书 · 微信
         ↓
-应用层            渠道适配 · HTTP API (SSE) · 记忆编排
-                  cron 调度器 · 练习实验室 · WebSocket 终端
+应用层            Hono HTTP API (SSE) · TurnOrchestrator · 渠道适配
+                  cron 调度器 · 练习实验室 · WebSocket 终端 · StateDb
         ↓
-Agent 运行时      Pi AgentSession · 注册工具 · inno 扩展
-(Pi SDK,未修改)  通用 LLM 供应商  ──或──  蒸馏教育模型
+Agent 运行时      AgentExecutor (WorkerPoolExecutor | InProcessAgentExecutor)
+(Pi SDK,未修改)   PiSessionRuntime · 扩展模块化 · Master HostRpc & McpHub
         ↓
 分层记忆          L1 学习者画像 · L2 原生 wiki · L3 会话记录
 ```
 
-- **Agent 核心**——`@earendil-works/pi-coding-agent` 提供主循环。[`inno-extension.ts`](./apps/inno-agent/src/agent/inno-extension.ts) 注册供应商与工具(L1/L2/L3、调度器、练习实验室、文档、OCR、Office 引擎、技能生成器与可选文献综述),并通过 `before_agent_start` 钩子把 L1 上下文包与阈值门控的 L3 召回注入系统提示词。
-- **记忆**——L1(`src/memory/learner/`):证据驱动的画像 + 事件日志。L2(`src/memory/l2/`):带图谱、摘要、文档摄入与混合检索的结构化 wiki,经 agent 工具和 `/api/wiki/*` 暴露。L3(`src/memory/l3/`):叠加在 Pi 会话 JSONL 文件上的 SQLite FTS5 索引。
+- **Agent 运行时与扩展**——`@earendil-works/pi-coding-agent` 提供主循环。[`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) 在 `WorkerPoolExecutor`(`INNO_EXECUTION_MODE=worker-pool`,桌面端默认)与兼容路径 `InProcessAgentExecutor`(`in-process` 默认)之间调度。领域能力拆入 [`agent/extensions/`](./apps/inno-agent/src/agent/extensions)(`workspace-context`、`workspace-guard`、`domain-tools`、`bundled-plugins`),共享宿主机资源(`UnoSidecar`、`ChannelRegistry`、`PiMcpAdapterHub`、L3 写索引)由 Master 通过 [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts) 统一代理。详见 [docs/architecture/protocol.md](./docs/architecture/protocol.md) 与 [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md)。
+- **记忆与状态库**——L1(`src/memory/learner/`):证据驱动画像 + 事件账本(`events.jsonl`),后端已演进出 v2 状态引擎与前置知识门控切片。L2(`src/memory/l2/`):带图谱、摘要、文档摄入与混合检索的结构化 wiki,经 agent 工具和 `/api/wiki/*` 暴露。L3(`src/memory/l3/`):叠加在 Pi 会话 JSONL 上的 SQLite FTS5 索引。轮次账本、幂等记录与元数据缓存统一落在 `<dataDir>/state.db`(`src/storage/state-db.ts`)。
 - **调度器**(`src/scheduler/`)——cron 任务持久化到 `jobs.json` + `runs.jsonl`。
 - **渠道**(`src/channels/`)——`ChannelRegistry`,支持飞书、微信(iLink / bridge)、QQ(bridge)。
-- **HTTP 服务**(`src/server.ts`)——基于 Hono 的 HTTP API(`@hono/node-server` + `@earendil-works/pi-schema` 校验),支持 SSE 流式对话与 WebSocket 终端;路由表见 [`apps/inno-agent/README.md`](./apps/inno-agent/README.md)。
-- **Web UI**(`web/src/`)——React 19 + Tailwind 4。状态管理基于 Zustand(`web/src/stores/`),REST/SSE 调用在 `web/src/api/`。
+- **HTTP 服务**(`src/server.ts`、`src/server-app.ts`、`src/server/routes/`)——基于 Hono 的 HTTP API(`@hono/node-server` + `@earendil-works/pi-schema` 校验),支持 SSE 流式对话与 WebSocket 终端;路由表见 [`apps/inno-agent/README.md`](./apps/inno-agent/README.md)。
+- **Web UI**(`web/src/`)——React 19 + Tailwind 4。Zustand v5 状态管理(`web/src/stores/`),REST/SSE 调用在 `web/src/api/`。
 
 ## 仓库结构
 

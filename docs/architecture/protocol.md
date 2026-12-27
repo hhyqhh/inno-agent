@@ -1,0 +1,106 @@
+# 运行时通信与交互协议（Protocol）
+
+> 本文档是 Inno Agent 前后端流式对话、断线重放、交互桥梁（提问/审批）及 Master ↔ Agent Worker IPC 协议的**单一真源**。接口结构体与校验规则以代码中的 `apps/inno-agent/src/server/route-schemas.ts`、`apps/inno-agent/src/agent/worker-protocol.ts` 和 `apps/inno-agent/web/src/types/chat.ts` 为最终依据。
+
+---
+
+## 1. HTTP 边界、安全与探测端点
+
+由 `apps/inno-agent/src/server/http-app.ts`（`createHttpApp`）统一装配：
+
+1. **无鉴权存活探针**：`GET /health`、`GET /healthz`（绕过 Host/Origin 校验，限 GET）。
+2. **Host/Origin DNS 重绑定守卫**：`createSecurityGuard` 拦截非法 Host / Origin（其余所有路由均经过）。
+3. **无 Token 就绪与状态探针**：`GET /readyz`（`?strict=1` 校验 `agentReady`）、`GET /api/health`。
+4. **认证与方法门禁（`/api/*`）**：
+   - `createApiTokenGuard` 校验 `INNO_API_TOKEN`（Bearer 或 query token；桌面端由 `electron/server-process.js` 为每次启动生成随机回环密钥）；
+   - `apiHeadMethodGuard` 仅放行 `HEAD` 至 `/api/workspace/raw`、`/api/workspace/download-folder`、`/api/workspace/word-preview`，其余 `HEAD` 返回 `404`。
+5. **诊断端点（即使启动未完成也可达）**：
+   - `GET /api/diagnostics`（支持 `?format=prometheus`）；
+   - `GET/POST /api/diagnostics/bundle`（导出脱敏日志、诊断快照与可选客户端日志）。
+6. **高流量写校验**：统一使用 `@earendil-works/pi-schema`（`apps/inno-agent/src/server/route-schemas.ts` 的 `openObj`）。
+
+---
+
+## 2. 对话流式主链路与断线重放
+
+### 2.1 提交与订阅
+
+| 端点 | 用途 | 关键语义 |
+| --- | --- | --- |
+| `POST /api/chat/stream` | 发起一轮流式对话或 `/compact-now` | 必填 `prompt`、`sessionId`、`clientRequestId`；若该会话已有活跃 turn 返回 `409`；`in-process` 模式下传 `takeover: true` 可抢占被提问卡阻塞的全局队列 |
+| `GET /api/chat/events/:id` | 订阅或断线重连 SSE 流 | 查询参数 `turnId` 与非负整数 `after`；按 `after` 重放 `StreamRegistry` 内存环形历史并接续实时推送，在 `done` / `error` / `aborted` 后结束连接 |
+| `POST /api/chat` | 非流式同步问答 | 无头调用；遇到 `ask` 权限或提问卡按 fail-closed 策略处理 |
+
+### 2.2 `StreamEventEnvelope` 与 `ChatStreamEvent`
+
+每条 SSE 事件均包裹为 `StreamEventEnvelope`：
+
+```text
+{ eventId, sessionId, turnId, clientRequestId, traceId, occurredAt, event }
+```
+
+其中 `event.type` 由 `pi-sse-mapper.ts`（`piEventToSseEvent`）与 `TurnOrchestrator` 归一化产生：
+
+- **队列与状态**：`stream_state`（`queued` | `running`，在 `in-process` 被跨会话阻塞时附带 `blocking`）
+- **生成流**：`text_start` / `text_delta` / `text_end`、`thinking_start` / `thinking_delta` / `thinking_end`
+- **工具参数流**：`tool_call_start` / `tool_call_delta` / `tool_call_end`
+- **工具执行**：`tool_start` / `tool_update` / `tool_end`（输出经 `sanitizeDisplayToolResult` 处理）
+- **工作区与技能**：`workspace_change`（`created` / `modified` / `deleted`）、`skill_loaded`、`skill_invoked`
+- **交互桥梁**：`question`、`question_resolved`、`permission_request`、`permission_resolved`
+- **轮中控制与系统过程**：`turn_steered`、`turn_steer_cancelled`、`system_event`（模型流中非终态错误不直接发 `error`，仅在最终 `finishTurn()` 时终止）
+- **终态事件（关闭 SSE）**：`done`（含 `persisted: true`、`finalMessageCount`、`finalSessionRevision`）、`error`、`aborted`
+
+> **Showcase 兼容契约**：`apps/showcase` 直接复用 `apps/inno-agent/web/src` 的真实前端组件与 store，并通过 mock SSE 产出同构 `ChatStreamEvent`。修改上述事件字段或 `ChatMessage` / `ChatToolRecord` 结构属于跨端破坏性变更，必须同步更新 `apps/showcase`。
+
+### 2.3 轮中操作与崩溃恢复
+
+- **Steer / Abort**：`POST /api/chat/:sessionId/:turnId/steer`、`DELETE /api/chat/:sessionId/:turnId/steer/:steerId`、`POST /api/chat/:sessionId/:turnId/abort`、`POST /api/chat/abort`。
+- **状态与排队查询**：`GET /api/chat/queue`、`GET /api/chat/status/:sessionId`。
+- **重启恢复**：`StateDb`（`state.db`）通过 `TurnLedgerAdapter` 记录 turn 生命周期；服务重启执行 `recoverInterruptedTurns()` 将未结算 turn 标为 `interrupted`，并在历史会话中恢复待回答卡片（冷启动恢复卡片通过重新提交新 turn 消费持久化状态）。
+
+---
+
+## 3. 提问与权限多槽桥梁
+
+`QuestionBridge`（`question-bridge.ts`）与 `PermissionBridge`（`permission-bridge.ts`）：
+
+- **双模式槽位**：`worker-pool` 模式传入 `multiTurn: true`，以 `Map<turnId, TurnBinding>` 与 `Map<id, Pending>` 支持多会话并发挂起；`in-process` 模式退化为单槽兼容行为。
+- **应答端点**：`POST /api/chat/question-response` 与 `POST /api/chat/permission-response` 校验 `sessionId`、`turnId` 与 `questionId`/`requestId` 归属。
+- **权限决策策略（Fail-Closed）**：
+  - 决策枚举：`allow_once` | `allow_session` | `deny`；
+  - 缺少绑定 turn、超时或取消一律返回 `deny`（附带可供 Agent 自我纠正的说明）；
+  - `allow_session` 仅在 Master 进程内存中按 `(surface, value)` 缓存，重启后重新询问；跨重启幂等记录落 `state.db` 的 `operation_ledger`（`PermissionBridgePersistence` / `QuestionBridgePersistence`）。
+
+---
+
+## 4. Master ↔ Agent Worker IPC 协议
+
+在 `INNO_EXECUTION_MODE=worker-pool` 时，Master（`WorkerPoolExecutor`）与子进程（`worker-entry.ts`）通过 Node `child_process.fork()` 原生 IPC 通道交换强类型标签联合消息（`worker-protocol.ts`）：
+
+| 方向 | 消息类型 | 职责 |
+| --- | --- | --- |
+| **Master → Worker** | `worker:init` | 注入 `workerId`、`config`、`paths`、`sandbox`、`disableLocalMcp` 及 Master 托管的 `remoteTools` / `mcpTools` 描述符 |
+| **Master → Worker** | `turn:run` | 执行 `mode: "prompt" \| "compact"`，携带 `turnId`、`sessionId`、`sessionPath`、`workspaceSnapshot`、`targetModel`、`logContext` |
+| **Master → Worker** | `turn:abort` / `turn:steer` / `turn:cancel_steer` | 中止当前运行或投递/撤销轮中 steer |
+| **Master → Worker** | `session:op` | 阻塞/按需操作活跃会话：`branch`、`append_notification`、`persist_pending`、`persist_cancelled`、`reload`、`context_usage` |
+| **Master → Worker** | `bridge:question_response` / `bridge:permission_response` | 将 UI 应答回传阻塞中的 Worker 工具调用 |
+| **Master → Worker** | `config:sync` / `host_rpc:result` / `worker:shutdown` | 广播最新配置（更新模型/代理/LibreOffice 路径；扩展注册类配置变更则由 Master `markWorkersStale()` 淘汰空闲 worker 并标记忙碌 worker 为 `stale`，下个会话自动生效）、回传 HostRpc 结果、优雅退出信号 |
+| **Worker → Master** | `worker:ready` / `worker:fatal` | 报告子进程就绪耗时或不可恢复异常 |
+| **Worker → Master** | `turn:event` / `turn:done` | 转发归一化事件；`turn:done` 附带 `status`、`ProtocolErrorCode` 与最新 `contextUsage` 快照 |
+| **Worker → Master** | `turn:steer_result` / `turn:cancel_steer_result` / `session:op_result` | 返回异步控制操作结果 |
+| **Worker → Master** | `bridge:question_ask` / `bridge:permission_ask` | 请求 Master 向对应 `(sessionId, turnId)` 推送提问或审批卡片 |
+| **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l3`、`mcp_status` |
+
+### 并发与生命周期约定
+
+- **同会话串行、跨会话并发**：每个 `sessionId` 拥有独立 FIFO 队列；删除会话、分支编辑前先执行 `quiesceSession(sessionId)` 排空在途轮次，结束后再 `resumeSession(sessionId)`。
+- **Electron 停机预算**：`INNO_DESKTOP=1` 时，`electron/server-process.js` 退出强杀上限为 `4.5s`；Master 分层预留 `serverCloseTimeoutMs = 1.5s`、`exitDeadlineMs = 2.2s`、Worker 宽限 `1.2s`，并在 `fork` 时透传 `ELECTRON_RUN_AS_NODE=1`。
+
+---
+
+## 5. IM 渠道事件投影
+
+`turn-events.ts` 中的 `piEventToChannelStreamEvent` 将原始 PI 事件投影为更窄的渠道流式事件，供 Feishu / WeChat / QQ 的 `PersonalChannelDispatcher` 消费：
+
+- `text_delta`、`thinking_delta`、`tool_start`、`tool_end`（截断摘要）、`error`。
+- IM 渠道与 Cron 定时任务在无头模式下不弹出交互审批卡片，命中 `ask` 规则直接拒绝。

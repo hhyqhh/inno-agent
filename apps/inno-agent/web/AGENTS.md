@@ -1,0 +1,44 @@
+# 前端开发规范（apps/inno-agent/web）
+
+本文件补充根目录 [AGENTS.md](../../../AGENTS.md)，约束 `apps/inno-agent/web/src/` 的工程分层、依赖选型与渲染性能；**全局视觉 Token、共享控件与文案术语以 [DESIGN.md](../../../DESIGN.md) 为准，本文件不重复视觉细节**。
+
+---
+
+## 1. 技术栈与选型白名单
+
+> **禁止重复造轮子与依赖碎片化**：优先复用已有依赖；标为「冻结中」的历史遗留禁止在新组件中使用（见 [migration-roadmap.md](../../../docs/guidelines/migration-roadmap.md)）。
+
+| 类别 | 指定选型（现行 / 冻结） | 约束说明 |
+| --- | --- | --- |
+| 框架与构建 | React 19.3 + TypeScript（`ESNext` + `bundler`、`noEmit`）+ Vite 8（Rolldown） | 仅做类型检查，由 Vite 打包 |
+| 状态管理 | `zustand`（`^5.1.1`） | Store 放在 `src/stores/`，`chat-store.ts` 保持薄壳并按职责拆分 `chat-*.ts` 子模块 |
+| 样式与共享 UI | Tailwind CSS v4 + `src/react/ui/index.ts`（`@radix-ui/*`、`cva`、`tailwind-merge`、`cmdk`） | 业务组件统一从 `react/ui/index.ts` 导入；`styles/*.css` 受 `npm run check:css-budget` 白名单与行数上限约束 |
+| 国际化与动效 | `i18next` / `react-i18next` + `motion` | 新增用户文本须同步 `zh-CN.json` / `en.json`（`npm run check:translations`） |
+| 富文本与代码 | `streamdown`（`+ @streamdown/{cjk,code,math,mermaid}`）、`@uiw/react-codemirror`、`@uiw/react-md-editor`、`@viz-js/viz`、`echarts`、`cytoscape`、`@xterm/xterm` | 纯 React 19 + Streamdown 渲染；严禁重新引入 Lit / `pi-web-ui` / `mini-lit` |
+| Office 预览/编辑 | `@silurus/ooxml`、`pdfjs-dist`、`xlsx`（`XlsxPreview` 只读表格预览）、`@docx-editor.dev/*`、`@ironcalc/*`、嵌入式 PPTist | PPTist 修改须维持补丁可复现（`scripts/prepare-pptist.sh`）；严禁重新引入 `docx-preview` |
+| 日期与拖拽 | `react-day-picker` v10、`@dnd-kit/react` / `@dnd-kit/dom`（及 `react-arborist` 内置 `@dnd-kit/core`） | 已移除旧 `react-dnd` 与 `dnd-backend.tsx`，所有拖拽交互统一用 `@dnd-kit/*` |
+| 测试 | `Vitest` + `@testing-library/react`（`jsdom`） | 组件测试命名 `*.test.tsx`，纯 Store/工具单测命名 `*.test.ts`（`node` 环境） |
+
+---
+
+## 2. 分层边界与 Showcase 复用契约
+
+前端依赖方向由 `src/platform/web-boundaries.test.ts` 的声明式策略（`WEB_LAYER_POLICY`）自动守卫：
+
+1. **单向分层**：`types/` / `platform/` / `api/` → `stores/` → `react/ui/` → `react/`。
+   - 严禁在 `react/` 或 `stores/` 中直接调用 `fetch()`，所有 HTTP/SSE 请求收敛到 `src/api/`（`client.ts`）。
+   - 严禁在 `react/` 中直接访问 `window.innoDesktop`，桌面桥接统一经 `src/platform/desktop-bridge.ts`。
+   - 严禁在 `react/ui/` 中引用 `stores/`、`api/` 或业务组件，也禁止回引已退役旧包（`pi-web-ui` / `mini-lit` / `docx-preview` / `react-dnd`）。
+2. **`Showcase` 复用约束（极其重要）**：
+   - `apps/showcase/` 通过 Vite `@inno-web` 别名直接加载本目录的真实聊天组件与 Store；
+   - 因此 **`src/react/chat/` 下的展示组件必须保持纯 props 驱动，禁止直接 `import` store 或 `api/`**；
+   - 改动 Store 公开方法签名或 `src/types/chat.ts`（`ChatMessage`、`ChatToolRecord`、`ChatStreamEvent`）时，必须同步验证并更新 `apps/showcase/` 与 `scripts/export-showcase-cases.ts`（详见 [apps/showcase/README.md](../../showcase/README.md)）。
+
+---
+
+## 3. React 性能、Hooks 与样式红线
+
+- **高频几何尺寸禁入 Zustand**：窗口缩放与分栏拖拽尺寸（`--inno-workspace-width`、`--inno-chat-reserved-width`、`--sidebar-content-w`）直接写入 DOM CSS 变量，**禁止**接入高频 React `use*Store` selector 触发全树重渲染，也**禁止**在拖动过程中逐像素同步写 `localStorage`（仅在防抖/结束时持久化）。
+- **避免同步布局回流**：业务组件禁止新增会在 `window` `resize` 中同步读取 `getComputedStyle` / `getBoundingClientRect` / `scrollWidth` / `scrollHeight` 的监听器；统一使用布局后 `ResizeObserver`，并在 `isLiveLayoutResizing()` 或 `[data-window-expanding]` 期间防抖或推迟状态更新。
+- **Hooks 与依赖检查**：修改组件与自定义 Hook 后运行 `npm run lint`（Biome），逐项核查 `useExhaustiveDependencies` / Hook 调用规则；不要靠无脑塞入整个不稳定对象或禁用规则过关。
+- **双主题与字号**：所有新增表面与交互必须在 `light` / `dark` 两套主题与舒适/高效两档密度下自检，遵循 [DESIGN.md](../../../DESIGN.md) 语义 Token，不新增裸色值与一次性字号。

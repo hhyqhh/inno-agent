@@ -399,8 +399,8 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 
 /** Static brand logo matching the canonical solid-triangle mark in build/icon.svg. */
 export const BrandLogo = memo(function BrandLogo({
-	className = "inno-windows-titlebar-logo",
-	svgClassName = "inno-windows-titlebar-logo-svg",
+	className = "inno-windows-titlebar-logo w-5 h-5 flex-[0_0_20px] rounded-[5px] inline-flex items-center justify-center overflow-hidden [background:linear-gradient(155deg,#1b1f2e_0%,#10121c_56%,#090a10_100%)] shadow-[0_1px_3px_rgb(15_23_42/18%)]",
+	svgClassName = "inno-windows-titlebar-logo-svg w-3.5 h-3.5 block",
 }: {
 	className?: string;
 	svgClassName?: string;

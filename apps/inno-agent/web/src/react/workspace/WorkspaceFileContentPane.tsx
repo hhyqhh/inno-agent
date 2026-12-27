@@ -278,7 +278,7 @@ export const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
 		onCloseKey(tabKey);
 	}, [onCloseKey, tabKey]);
 	return (
-		<div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+		<div className={`inno-editor-layer [contain:layout_style_paint] absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
 			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{loadingLabel}</div>}>
 				<WordEditor
 					ref={handleRef}

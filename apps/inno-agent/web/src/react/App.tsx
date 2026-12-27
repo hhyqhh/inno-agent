@@ -827,7 +827,7 @@ function MainApp() {
 					) : null}
 					{isDesktopWindow && sidebarOverlayOpen ? (
 						<div
-							className="app-layout-desktop-sidebar-scrim"
+							className="app-layout-desktop-sidebar-scrim fixed top-[calc(var(--inno-windows-titlebar-height,0px)+var(--inno-window-chrome-height)+2px)] right-[3px] bottom-[3px] left-[var(--sidebar-rail-w,52px)] z-[5] rounded-[var(--inno-desktop-panel-radius,16px)] bg-[rgba(15,23,42,0.16)] dark:bg-[rgba(2,6,23,0.36)]"
 							aria-hidden="true"
 							onClick={() => setSidebarOverlayOpen(false)}
 						/>

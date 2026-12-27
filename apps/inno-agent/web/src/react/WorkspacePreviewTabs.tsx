@@ -21,6 +21,13 @@ import { ContextMenu, IconButton, Tabs, focusWithoutTooltip, getTabTriggerId, ty
 export const WORKSPACE_PREVIEW_TABS_ID = "workspace-previews";
 export const STREAMING_PREVIEW_TAB = "__generated-preview__";
 
+const VERTICAL_GROUP_CLASS = "inno-workspace-vertical-group flex flex-col gap-px";
+const VERTICAL_GROUP_LABEL_CLASS = "inno-workspace-vertical-group-label px-2.5 pt-0.5 pb-1 text-inno-micro font-medium tracking-[0.02em] text-inno-text-subtle";
+const VERTICAL_ITEM_CLASS = "inno-workspace-vertical-item group/vtab relative flex h-8 items-center gap-2 rounded-[7px] pl-2.5 pr-2 text-inno-caption font-medium text-inno-text-muted cursor-pointer transition-[background-color,color] duration-[120ms] ease hover:bg-inno-surface-muted hover:text-inno-text";
+const VERTICAL_ITEM_ACTIVE_CLASS = "is-active bg-[color-mix(in_srgb,var(--inno-text)_7%,transparent)] text-inno-text";
+const VERTICAL_CLOSE_CLASS = "inno-workspace-vertical-close inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-inno-text-subtle opacity-0 transition-[opacity,background-color,color] duration-[120ms] ease group-hover/vtab:opacity-100 group-[.is-active]/vtab:opacity-100 hover:bg-inno-border hover:text-inno-text";
+const VERTICAL_ACTION_CLASS = "inno-workspace-vertical-action flex h-[30px] w-full items-center justify-start gap-2 rounded-[7px] px-2.5 text-xs font-medium whitespace-nowrap text-inno-text-muted cursor-pointer transition-[background-color,color] duration-[120ms] ease hover:bg-inno-surface-muted hover:text-inno-text";
+
 export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean }) {
 	const { t } = useTranslation();
 	const transition = useUITransition("layout");
@@ -409,7 +416,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 				value: key,
 				ariaLabel: duplicateName ? `${name} · ${workspaceName}` : name,
 				title: isStart ? name : `${workspaceName} / ${previewTab.path}`,
-				label: <>{isStart ? <FolderOpen size={14} strokeWidth={1.75} /> : <Icon size={14} strokeWidth={1.75} className={previewTab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
+				label: <>{isStart ? <FolderOpen size={14} strokeWidth={1.75} /> : <Icon size={14} strokeWidth={1.75} className={previewTab.isLoading ? "animate-spin" : ""} />}<span className="truncate">{name}</span>{dirty ? <span className="inno-workspace-tab-dirty flex-none ml-px text-[length:calc(var(--inno-ui-font-size)+1px)] leading-none text-inno-accent" aria-label={t("files.unsavedChanges")}>•</span> : null}</>,
 				close: { label: t("files.closePreview", { name }), onClose: () => close(key) },
 				onContextMenu: (event: MouseEvent) => openMenu(event, key),
 			}];
@@ -471,11 +478,11 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const totalOpenTabs = orderedTabKeys.length + (state.stream ? 1 : 0) + (conversationTab ? 1 : 0);
 
 	return (
-		<div className="inno-workspace-tabs" ref={root}>
+		<div className="inno-workspace-tabs flex flex-1 h-full min-w-0 items-center gap-1 overflow-x-hidden overflow-y-hidden [scrollbar-width:none]" ref={root}>
 			<IconButton
 				ref={verticalTriggerRef}
 				size="xs"
-				className={`inno-workspace-vertical-trigger shrink-0 ${verticalOpen ? "is-open" : ""}`}
+				className={`inno-workspace-vertical-trigger shrink-0 ${verticalOpen ? "is-open bg-inno-accent-soft text-inno-accent [&[aria-expanded=true]:not([aria-pressed=true])]:bg-inno-accent-soft [&[aria-expanded=true]:not([aria-pressed=true])]:text-inno-accent" : ""}`}
 				title={t("workspaceTabs.expandAll", "展开所有标签页")}
 				aria-label={t("workspaceTabs.expandAll", "展开所有标签页")}
 				aria-expanded={verticalOpen}
@@ -517,33 +524,33 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 							ref={verticalPopoverRef}
 							role="dialog"
 							aria-label={t("workspaceTabs.openTabs", "打开的标签页")}
-							className="inno-workspace-vertical-popover"
+							className="inno-workspace-vertical-popover fixed z-[60] flex w-[272px] max-h-[min(460px,70vh)] flex-col overflow-hidden rounded-xl border border-inno-border bg-inno-bg shadow-inno-panel origin-top-left"
 							style={{ top: popoverPos.top, left: popoverPos.left }}
 							initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -6, scale: 0.98 }}
 							animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
 							exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
 							transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.2, 0, 0, 1] }}
 						>
-							<div className="inno-workspace-vertical-search">
+							<div className="inno-workspace-vertical-search flex items-center gap-2 border-b border-inno-border px-3 py-[9px]">
 								<Search size={13} strokeWidth={1.8} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 								<input
 									type="text"
-									className="inno-workspace-vertical-search-input"
+									className="inno-workspace-vertical-search-input min-w-0 flex-1 border-0 bg-transparent text-inno-caption font-normal text-inno-text outline-none placeholder:text-inno-text-subtle"
 									value={verticalQuery}
 									onChange={(event) => setVerticalQuery(event.target.value)}
 									placeholder={t("workspaceTabs.searchPlaceholder", "搜索打开的标签页…")}
 									aria-label={t("workspaceTabs.filterLabel", "筛选标签")}
 								/>
-								<span className="inno-workspace-vertical-count">{totalOpenTabs}</span>
+								<span className="inno-workspace-vertical-count inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] border border-inno-border bg-inno-surface-raised px-[5px] text-inno-micro font-medium leading-none tabular-nums text-inno-text-subtle">{totalOpenTabs}</span>
 							</div>
-							<div className="inno-workspace-vertical-list">
+							<div className="inno-workspace-vertical-list flex flex-1 flex-col gap-2.5 overflow-y-auto [scrollbar-gutter:stable] p-1.5">
 								{filteredConversationVisible ? (
-									<div className="inno-workspace-vertical-group">
-										<div className="inno-workspace-vertical-group-label">{t("workspaceTabs.conversation", "会话")}</div>
+									<div className={VERTICAL_GROUP_CLASS}>
+										<div className={VERTICAL_GROUP_LABEL_CLASS}>{t("workspaceTabs.conversation", "会话")}</div>
 										<div
 											role="button"
 											tabIndex={0}
-											className={`inno-workspace-vertical-item ${value === WORKSPACE_CONVERSATION_TAB ? "is-active" : ""}`}
+											className={`${VERTICAL_ITEM_CLASS} ${value === WORKSPACE_CONVERSATION_TAB ? VERTICAL_ITEM_ACTIVE_CLASS : ""}`}
 											onClick={() => { selectTabValue(WORKSPACE_CONVERSATION_TAB); setVerticalOpen(false); }}
 											onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(WORKSPACE_CONVERSATION_TAB); setVerticalOpen(false); } }}
 										>
@@ -553,8 +560,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 									</div>
 								) : null}
 								{filteredFileTabs.length > 0 || filteredStreamVisible ? (
-									<div className="inno-workspace-vertical-group">
-										<div className="inno-workspace-vertical-group-label">{t("workspaceTabs.filesAndPages", "文件与页面")}</div>
+									<div className={VERTICAL_GROUP_CLASS}>
+										<div className={VERTICAL_GROUP_LABEL_CLASS}>{t("workspaceTabs.filesAndPages", "文件与页面")}</div>
 										{filteredFileTabs.map((tab) => {
 											const isStart = isStartTab(tab);
 											const name = isStart ? t("workspaceStart.tab") : tab.name;
@@ -565,7 +572,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													key={key}
 													role="button"
 													tabIndex={0}
-													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													className={`${VERTICAL_ITEM_CLASS} ${value === key ? VERTICAL_ITEM_ACTIVE_CLASS : ""}`}
 													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
 													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
 												>
@@ -573,7 +580,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													<span className="min-w-0 flex-1 truncate">{name}</span>
 													<button
 														type="button"
-														className="inno-workspace-vertical-close"
+														className={VERTICAL_CLOSE_CLASS}
 														aria-label={t("files.closePreview", { name })}
 														onClick={(event) => { event.stopPropagation(); close(key); }}
 													>
@@ -587,7 +594,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 												key={STREAMING_PREVIEW_TAB}
 												role="button"
 												tabIndex={0}
-												className={`inno-workspace-vertical-item ${value === STREAMING_PREVIEW_TAB ? "is-active" : ""}`}
+												className={`${VERTICAL_ITEM_CLASS} ${value === STREAMING_PREVIEW_TAB ? VERTICAL_ITEM_ACTIVE_CLASS : ""}`}
 												onClick={() => { selectTabValue(STREAMING_PREVIEW_TAB); setVerticalOpen(false); }}
 												onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(STREAMING_PREVIEW_TAB); setVerticalOpen(false); } }}
 											>
@@ -595,7 +602,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 												<span className="min-w-0 flex-1 truncate">{state.stream.title}</span>
 												<button
 													type="button"
-													className="inno-workspace-vertical-close"
+													className={VERTICAL_CLOSE_CLASS}
 													aria-label={t("files.closePreview", { name: state.stream.title })}
 													onClick={(event) => {
 														event.stopPropagation();
@@ -610,8 +617,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 									</div>
 								) : null}
 								{filteredBtwTabs.length > 0 ? (
-									<div className="inno-workspace-vertical-group">
-										<div className="inno-workspace-vertical-group-label">{t("btw.title")}</div>
+									<div className={VERTICAL_GROUP_CLASS}>
+										<div className={VERTICAL_GROUP_LABEL_CLASS}>{t("btw.title")}</div>
 										{filteredBtwTabs.map((tab) => {
 											const key = btwTabKey(tab.id);
 											const labelText = btwTabTitle(tab);
@@ -620,7 +627,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													key={key}
 													role="button"
 													tabIndex={0}
-													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													className={`${VERTICAL_ITEM_CLASS} ${value === key ? VERTICAL_ITEM_ACTIVE_CLASS : ""}`}
 													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
 													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
 												>
@@ -628,7 +635,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													<span className="min-w-0 flex-1 truncate">{labelText}</span>
 													<button
 														type="button"
-														className="inno-workspace-vertical-close"
+														className={VERTICAL_CLOSE_CLASS}
 														aria-label={t("files.closePreview", { name: labelText })}
 														onClick={(event) => { event.stopPropagation(); closeBtwTab(tab.id); }}
 													>
@@ -640,8 +647,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 									</div>
 								) : null}
 								{filteredTerminalTabs.length > 0 ? (
-									<div className="inno-workspace-vertical-group">
-										<div className="inno-workspace-vertical-group-label">{t("terminal.title")}</div>
+									<div className={VERTICAL_GROUP_CLASS}>
+										<div className={VERTICAL_GROUP_LABEL_CLASS}>{t("terminal.title")}</div>
 										{filteredTerminalTabs.map((tab) => {
 											const key = terminalTabKey(tab.id);
 											const labelText = terminalTabTitle(tab);
@@ -650,7 +657,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													key={key}
 													role="button"
 													tabIndex={0}
-													className={`inno-workspace-vertical-item ${value === key ? "is-active" : ""}`}
+													className={`${VERTICAL_ITEM_CLASS} ${value === key ? VERTICAL_ITEM_ACTIVE_CLASS : ""}`}
 													onClick={() => { selectTabValue(key); setVerticalOpen(false); }}
 													onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectTabValue(key); setVerticalOpen(false); } }}
 												>
@@ -658,7 +665,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 													<span className="min-w-0 flex-1 truncate">{labelText}</span>
 													<button
 														type="button"
-														className="inno-workspace-vertical-close"
+														className={VERTICAL_CLOSE_CLASS}
 														aria-label={t("terminal.closeTab", { name: labelText })}
 														onClick={(event) => { event.stopPropagation(); closeTerminalTab(tab.id); }}
 													>
@@ -673,11 +680,11 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 									<div className="py-6 text-center text-xs text-[var(--inno-text-subtle)]">{t("workspaceTabs.noMatchingTabs", "没有匹配的标签页")}</div>
 								) : null}
 							</div>
-							<div className="inno-workspace-vertical-footer">
+							<div className="inno-workspace-vertical-footer flex flex-col items-stretch gap-0.5 border-t border-inno-border p-1.5">
 								{hasConversation ? (
 									<button
 										type="button"
-										className="inno-workspace-vertical-action"
+										className={VERTICAL_ACTION_CLASS}
 										onClick={openNewBtwInWorkspace}
 									>
 										<MessageCircleQuestion size={13} strokeWidth={1.8} className="text-[var(--inno-accent)]" />
@@ -686,7 +693,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 								) : null}
 								<button
 									type="button"
-									className="inno-workspace-vertical-action"
+									className={VERTICAL_ACTION_CLASS}
 									onClick={openNewTerminalInWorkspace}
 								>
 									<TerminalIcon size={13} strokeWidth={1.8} />
@@ -694,7 +701,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 								</button>
 								<button
 									type="button"
-									className="inno-workspace-vertical-action"
+									className={VERTICAL_ACTION_CLASS}
 									onClick={() => { useWorkspaceStore.getState().newStartPage(); setVerticalOpen(false); }}
 								>
 									<Plus size={13} strokeWidth={1.8} />

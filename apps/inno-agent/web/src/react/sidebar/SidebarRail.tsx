@@ -90,9 +90,9 @@ export function SidebarRail({
 			className="inno-desktop-sidebar-rail"
 			onPointerLeave={() => onHoldRailExpandedChange(false)}
 		>
-			<nav ref={railRef} className="inno-desktop-sidebar-rail-nav" aria-label={t("nav.primary")}>
+			<nav ref={railRef} className="inno-desktop-sidebar-rail-nav flex flex-col items-center gap-1.5" aria-label={t("nav.primary")}>
 				<div
-					className="inno-desktop-sidebar-segment"
+					className="inno-desktop-sidebar-segment flex [-webkit-app-region:no-drag]"
 					data-rail-active={page === "chat" ? "true" : undefined}
 					data-rail-preview={chatPreviewOpen ? "true" : undefined}
 					data-has-welcome-draft={showWelcomeDraftDot ? "true" : undefined}
@@ -160,7 +160,7 @@ export function SidebarRail({
 					>
 						<button
 							type="button"
-							className="inno-desktop-sidebar-rail-button"
+							className="inno-desktop-sidebar-rail-button inline-flex h-9 w-9 flex-[0_0_36px] items-center justify-center p-0 border-0 rounded-full bg-transparent text-inno-text-muted leading-[0] [-webkit-app-region:no-drag] touch-manipulation cursor-pointer transition-[background-color,color] duration-[120ms] ease hover:bg-inno-surface-muted hover:text-inno-text aria-[current=page]:bg-inno-accent-soft aria-[current=page]:text-inno-accent aria-[current=page]:hover:bg-inno-accent-soft aria-[current=page]:hover:text-inno-accent"
 							aria-label={label}
 							aria-current={page === destination ? "page" : undefined}
 							onPointerEnter={() => {
@@ -183,7 +183,7 @@ export function SidebarRail({
 					</Tooltip>
 				))}
 			</nav>
-			<div className="inno-desktop-sidebar-rail-account">
+			<div className="inno-desktop-sidebar-rail-account w-9">
 				<SidebarUserMenu compact />
 			</div>
 		</div>

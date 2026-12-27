@@ -43,10 +43,10 @@ export function BtwComposer({
 	return (
 		<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(12px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-3 pt-1.5"}`}>
 			{isDocked ? (
-				<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px]">
+				<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px] flex flex-col gap-0 rounded-3xl border border-inno-border bg-inno-surface px-2.5 py-2 shadow-[var(--inno-shadow-composer)] transition-[border-color,background-color] duration-[140ms] ease focus-within:border-inno-border-strong">
 					<textarea
 						ref={inputRef}
-						className="inno-btw-composer-input"
+						className="inno-btw-composer-input w-full min-h-14 max-h-40 resize-none border-0 bg-transparent p-2 text-sm leading-[1.5] text-inno-text outline-none placeholder:text-inno-text-subtle"
 						placeholder={t("btw.placeholder")}
 						rows={2}
 						value={activeTab.draft}
@@ -116,10 +116,10 @@ export function BtwComposer({
 					</div>
 				</div>
 			) : (
-				<div className="inno-btw-composer inno-btw-composer--floating">
+				<div className="inno-btw-composer inno-btw-composer--floating flex flex-row items-center gap-2 rounded-[14px] border border-[color-mix(in_srgb,var(--inno-border)_80%,transparent)] bg-inno-surface-muted py-1.5 pr-1.5 pl-3 shadow-none transition-[border-color,background-color] duration-[140ms] ease focus-within:bg-inno-surface focus-within:border-inno-border-strong">
 					<textarea
 						ref={inputRef}
-						className="inno-btw-composer-input"
+						className="inno-btw-composer-input w-full min-h-[22px] max-h-28 resize-none border-0 bg-transparent p-0 text-inno-caption leading-[1.5] text-inno-text outline-none placeholder:text-inno-text-subtle"
 						placeholder={t("btw.placeholder")}
 						rows={1}
 						value={activeTab.draft}

@@ -412,6 +412,8 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 		const questionCardTsx = await readFile(new URL("./react/chat/QuestionCard.tsx", import.meta.url), "utf8");
 		expect(css).not.toMatch(/\.inno-workspace-search-input\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-panel-pick\s*\{/);
+		expect(css).not.toMatch(/\.inno-btw-docked-more\s*\{/);
+		expect(css).not.toMatch(/\.inno-workspace-header\s+\.inno-workspace-header-button\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-set-(?:keyword|ext)-input\s*\{/);
 		expect(smartInputSettingsTsx).toContain("inno-smart-set-keyword-input");
 		expect(smartInputSettingsTsx).toContain("inno-smart-set-ext-input");

@@ -442,7 +442,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							<IconButton
 								size="xs"
 								variant="ghost"
-								className={`inno-btw-docked-more pointer-events-auto h-7 w-7 ${dockedMenuOpen ? "is-open" : ""}`}
+								className={`inno-btw-docked-more pointer-events-auto h-7 w-7 border border-[color-mix(in_srgb,var(--inno-border)_75%,transparent)] bg-[color-mix(in_srgb,var(--inno-surface)_85%,transparent)] backdrop-blur-sm opacity-[0.72] enabled:hover:opacity-100 enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text focus-visible:opacity-100 focus-visible:border-inno-border-strong focus-visible:bg-inno-surface-muted focus-visible:text-inno-text ${dockedMenuOpen ? "is-open opacity-100 border-inno-border-strong bg-inno-surface-muted text-inno-text" : ""}`}
 								aria-label={t("btw.menu.moreActions", "更多操作")}
 								title={t("btw.menu.moreActions", "更多操作")}
 							>
@@ -590,7 +590,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					key="btw-window"
 					role="dialog"
 					aria-label={t("btw.title")}
-					className="inno-btw-window inno-btw-floating-card box-border [contain:layout_paint] absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden"
+					className="inno-btw-window inno-btw-floating-card box-border [contain:layout_paint] absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl bg-inno-chat border border-[color-mix(in_srgb,var(--inno-border-strong)_72%,transparent)] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.16),0_4px_14px_-4px_rgba(15,23,42,0.08)] dark:shadow-[0_18px_46px_-8px_rgba(0,0,0,0.56),0_4px_16px_-4px_rgba(0,0,0,0.36)]"
 					style={{
 						left: renderGeometry.x,
 						top: renderGeometry.y,
@@ -608,14 +608,14 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					}}
 				>
 					<div
-						className="inno-btw-titlebar inno-btw-floating-header relative flex h-11 shrink-0 touch-none select-none cursor-grab items-center justify-between gap-2 px-3 active:cursor-grabbing"
+						className="inno-btw-titlebar inno-btw-floating-header group/btw-hdr relative flex h-11 shrink-0 touch-none select-none cursor-grab items-center justify-between gap-2 px-3 bg-[color-mix(in_srgb,var(--inno-surface-raised)_82%,var(--inno-chat-bg))] border-b border-[color-mix(in_srgb,var(--inno-border)_65%,transparent)] active:cursor-grabbing"
 						onPointerDown={beginDrag}
 						onPointerMove={moveDrag}
 						onPointerUp={endDrag}
 						onPointerCancel={endDrag}
 						onLostPointerCapture={endDrag}
 					>
-						<span className="inno-btw-drag-pill" aria-hidden="true" />
+						<span className="inno-btw-drag-pill absolute top-[5px] left-1/2 w-7 h-[3px] rounded-full bg-[color-mix(in_srgb,var(--inno-text-subtle)_28%,transparent)] -translate-x-1/2 pointer-events-none transition-[background-color,width] duration-[140ms] ease group-hover/btw-hdr:w-9 group-hover/btw-hdr:bg-[color-mix(in_srgb,var(--inno-text-subtle)_48%,transparent)]" aria-hidden="true" />
 						<div className="flex min-w-0 flex-1 items-center gap-1.5">
 							<IconButton
 								size="xs"

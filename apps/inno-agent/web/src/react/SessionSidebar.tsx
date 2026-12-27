@@ -686,7 +686,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		>
 			<section
 				id="session-sidebar-history"
-				className="inno-desktop-chat-history"
+				className="inno-desktop-chat-history box-border min-w-0 min-h-0 overflow-hidden bg-inno-sidebar"
 				aria-label={t(page === "notebook" ? "nav.notebook" : "nav.chat")}
 				aria-hidden="true"
 				inert
@@ -699,7 +699,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 					workspaceContent={workspaceContent}
 				/>
 			) : (
-				<main className="inno-desktop-notebook-content">
+				<main className="inno-desktop-notebook-content col-start-2 flex flex-col min-w-0 min-h-0 overflow-hidden bg-inno-chat">
 					{notebookContent}
 				</main>
 			)}
@@ -936,11 +936,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						/>
 					) : null}
 				>
-					<div className="inno-sidebar-view inno-session-view bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
+					<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
 						{sidebarContent}
 					</div>
 					{hasOpenedFiles ? (
-						<div className="inno-sidebar-view" hidden={visibleSidebarView !== "files"}>
+						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden" hidden={visibleSidebarView !== "files"}>
 							{sidebarFiles}
 						</div>
 					) : null}
@@ -975,7 +975,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 							/>
 						) : null}
 					>
-						<div className="inno-sidebar-view">
+						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden">
 							<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
 								<DesktopNotebookSidebar visible={notebookPanelVisible} onSelectPage={openNotebookPageFromSidebar} />
 							</Suspense>
@@ -1048,8 +1048,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						</IconButton>
 					</div>
 				</div>
-				<div className="inno-sidebar-view inno-session-view bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={sidebarView !== "messages"}>{sidebarContent}</div>
-				{hasOpenedFiles ? <div className="inno-sidebar-view" hidden={sidebarView !== "files"}>{sidebarFiles}</div> : null}
+				<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={sidebarView !== "messages"}>{sidebarContent}</div>
+				{hasOpenedFiles ? <div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden" hidden={sidebarView !== "files"}>{sidebarFiles}</div> : null}
 			</aside>
 			{workbenchContent}
 		</>

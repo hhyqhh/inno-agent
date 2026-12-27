@@ -39,16 +39,16 @@ export function WindowsTitleBar({ onNewChat }: { onNewChat: () => void }) {
 	}, [onNewChat]);
 
 	return (
-		<div className="inno-windows-titlebar">
+		<div className="inno-windows-titlebar flex h-9 items-center gap-1.5 pl-3 pr-[150px] bg-[var(--inno-window-chrome-bg,var(--inno-chat-bg))] text-inno-text [-webkit-app-region:drag]">
 			<BrandLogo />
-			<nav className="inno-windows-titlebar-menus" aria-label={t("desktop.menu.navigation")}>
+			<nav className="inno-windows-titlebar-menus flex items-center min-w-0 [-webkit-app-region:no-drag]" aria-label={t("desktop.menu.navigation")}>
 				{MENUS.map((id, index) => (
 					<Button
 						key={id}
 						ref={(node) => { menuRefs.current[index] = node; }}
 						variant="ghost"
 						size="sm"
-						className="inno-windows-titlebar-menu"
+						className="inno-windows-titlebar-menu px-[9px]"
 						aria-haspopup="menu"
 						onMouseDown={(event) => {
 							// Keep focus in the active input/editor so native Edit menu roles act on it.

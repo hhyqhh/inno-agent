@@ -920,7 +920,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 			{/* --- Preview / Edit pane --- */}
 			{!isSidebar ? (
-				<section className="inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden rounded-[10px] border border-inno-border bg-inno-surface shadow-[0_1px_2px_rgba(31,35,40,0.035)]">
+				<section className={`inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden bg-inno-surface ${isPreview ? "border-0 rounded-none shadow-none" : "rounded-[10px] border border-inno-border shadow-[0_1px_2px_rgba(31,35,40,0.035)]"}`}>
 					<div className="relative flex min-h-0 flex-1 flex-col">
 						<FileContentPane
 							onToggleSidebar={isPreview ? undefined : toggleSidebar}

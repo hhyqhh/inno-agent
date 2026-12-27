@@ -146,7 +146,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     }, [active, save]);
 
     return <>
-        <div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+        <div className={`inno-editor-layer [contain:layout_style_paint] absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
             <WorkspaceFileBar
                 name={file.name}
                 path={file.path}

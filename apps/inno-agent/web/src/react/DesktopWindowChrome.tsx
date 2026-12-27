@@ -130,7 +130,7 @@ export function DesktopWindowChrome({
 						</Tooltip>
 					) : null}
 					{workbenchLayout && pageTitle ? (
-						<span className="inno-window-chrome-page-title inline-flex items-center gap-1.5">
+						<span className="inno-window-chrome-page-title ml-2 inline-flex items-center gap-1.5 text-sm font-semibold leading-[var(--inno-window-chrome-control-size)] text-inno-text whitespace-nowrap [-webkit-app-region:drag]">
 							<span>{pageTitle}</span>
 							{pageTitleCount && pageTitleCount > 0 ? (
 								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
@@ -142,7 +142,7 @@ export function DesktopWindowChrome({
 				</div>
 			) : null}
 			{btwControl ? (
-				<div className="inno-window-chrome-right-actions">
+				<div className="inno-window-chrome-right-actions absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+8px)] z-[1] flex items-center gap-2 pointer-events-auto">
 					{btwControl}
 				</div>
 			) : null}
@@ -169,7 +169,7 @@ export function DesktopWindowChrome({
 					</div>
 					{!workspaceCollapsed ? <IconButton
 						size="xs"
-						className="inno-window-chrome-preview-fullscreen"
+						className="inno-window-chrome-preview-fullscreen absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+var(--inno-window-chrome-action-gap))] z-[1] w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
 						title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
 						aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
 						aria-pressed={workspaceMode === "full"}

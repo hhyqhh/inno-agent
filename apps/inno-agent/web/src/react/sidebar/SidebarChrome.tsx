@@ -336,7 +336,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 				<Button
 					variant="ghost"
 					size="sm"
-					className={`inno-sidebar-user-trigger w-full justify-start rounded-xl px-2.5 py-2 text-left text-inno-text enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [&.is-open]:bg-inno-surface-muted [&.is-open]:text-inno-text${compact ? " inno-sidebar-user-trigger--compact" : ""}${open ? " is-open" : ""}`}
+					className={`inno-sidebar-user-trigger w-full justify-start rounded-xl px-2.5 py-2 text-left text-inno-text enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [&.is-open]:bg-inno-surface-muted [&.is-open]:text-inno-text ${compact ? "inno-sidebar-user-trigger--compact w-9 min-h-9 justify-center p-1 rounded-full" : ""} ${open ? "is-open" : ""}`}
 					aria-label={compact ? t("nav.settings") : undefined}
 				>
 					<span className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[length:var(--inno-font-size-2xs)] font-semibold text-[var(--inno-text)]">IA</span>

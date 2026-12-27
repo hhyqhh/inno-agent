@@ -1,33 +1,12 @@
-/* The native resize border is difficult to hit. Supplement it with a small,
-   transparent inner strip; no-drag prevents the titlebar's move region from
-   swallowing top/corner pointer events. The center stays pointer-transparent. */
-.inno-window-resize-targets {
-	position: fixed;
-	inset: 0;
-	z-index: 1100;
-	pointer-events: none;
-}
-.inno-window-resize-target {
-	position: absolute;
-	pointer-events: auto;
-	-webkit-app-region: no-drag;
-}
-.inno-window-resize-target--n,
-.inno-window-resize-target--s { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
-.inno-window-resize-target--n { top: 0; }
-.inno-window-resize-target--s { bottom: 0; }
-.inno-window-resize-target--e,
-.inno-window-resize-target--w { top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
-.inno-window-resize-target--e { right: 0; }
-.inno-window-resize-target--w { left: 0; }
-.inno-window-resize-target--ne,
-.inno-window-resize-target--nw,
-.inno-window-resize-target--se,
-.inno-window-resize-target--sw { width: 12px; height: 12px; }
-.inno-window-resize-target--ne { top: 0; right: 0; cursor: nesw-resize; }
-.inno-window-resize-target--nw { top: 0; left: 0; cursor: nwse-resize; }
-.inno-window-resize-target--se { bottom: 0; right: 0; cursor: nwse-resize; }
-.inno-window-resize-target--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+/* ═══════════════════════════════════════════════════════════════════════════
+   Desktop/browser three-column layout shell, macOS/Windows window chrome
+   geometry, split-pane resize/drag/native-expansion state machines, sidebar
+   panel choreography, and responsive mobile layout rules.
+   Component-local blocks (BtwPanel, vertical tabs popover, window resize
+   handles, Windows titlebar, sidebar rail buttons, workspace header controls)
+   live as Tailwind v4 utilities in their owning React modules.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
 body[data-window-resizing], body[data-window-resizing] * {
 	cursor: var(--inno-window-resize-cursor) !important;
 	user-select: none !important;
@@ -60,49 +39,6 @@ inno-app-shell {
 	--inno-desktop-panel-background: var(--inno-chat-bg);
 	--inno-desktop-panel-radius: 16px;
 	background: var(--inno-desktop-base-bg);
-}
-
-/* Native Windows controls overlay the right side of this draggable surface. */
-.inno-windows-titlebar {
-	height: 36px;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding-left: 12px;
-	padding-right: 150px;
-	background: var(--inno-window-chrome-bg, var(--inno-chat-bg));
-	color: var(--inno-text);
-	-webkit-app-region: drag;
-}
-
-.inno-windows-titlebar-logo {
-	width: 20px;
-	height: 20px;
-	flex: 0 0 20px;
-	border-radius: 5px;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	overflow: hidden;
-	background: linear-gradient(155deg, #1b1f2e 0%, #10121c 56%, #090a10 100%);
-	box-shadow: 0 1px 3px rgb(15 23 42 / 18%);
-}
-
-.inno-windows-titlebar-logo-svg {
-	width: 14px;
-	height: 14px;
-	display: block;
-}
-
-.inno-windows-titlebar-menus {
-	display: flex;
-	align-items: center;
-	min-width: 0;
-	-webkit-app-region: no-drag;
-}
-
-.inno-windows-titlebar-menu {
-	padding-inline: 9px;
 }
 
 .app-layout--windows {
@@ -341,20 +277,6 @@ inno-app-shell {
 	z-index: 6;
 }
 
-.app-layout-desktop-sidebar-scrim {
-	position: fixed;
-	/* Match the rounded desktop content panel bounds so the scrim never bleeds
-	   as sharp rectangular corners outside the panel frame. */
-	inset: calc(var(--inno-windows-titlebar-height, 0px) + var(--inno-window-chrome-height) + 2px) 3px 3px var(--sidebar-rail-w, 52px);
-	z-index: 5;
-	border-radius: var(--inno-desktop-panel-radius, 16px);
-	background: rgba(15, 23, 42, 0.16);
-}
-
-:root[data-theme="dark"] .app-layout-desktop-sidebar-scrim {
-	background: rgba(2, 6, 23, 0.36);
-}
-
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar-panel {
 	border-color: var(--inno-desktop-card-border, var(--inno-border));
 }
@@ -447,65 +369,9 @@ inno-app-shell {
 	background: var(--inno-desktop-rail-bg);
 }
 
-.inno-desktop-sidebar-rail-nav {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 6px;
-}
-
-.inno-desktop-sidebar-segment {
-	display: flex;
-	-webkit-app-region: no-drag;
-}
-
-.inno-sidebar-view {
-	display: flex;
-	width: 100%;
-	height: 100%;
-	min-height: 0;
-	flex-direction: column;
-	overflow: hidden;
-	animation: inno-sidebar-view-in var(--inno-dur-ui) var(--inno-ease-out);
-}
-
-.inno-sidebar-view[hidden] {
-	display: none;
-}
-
 @keyframes inno-sidebar-view-in {
 	from { opacity: 0; }
 	to { opacity: 1; }
-}
-
-.inno-desktop-sidebar-rail-button {
-	display: inline-flex;
-	height: 36px;
-	width: 36px;
-	flex: 0 0 36px;
-	align-items: center;
-	justify-content: center;
-	padding: 0;
-	border: 0;
-	border-radius: 999px;
-	background: transparent;
-	color: var(--inno-text-muted);
-	line-height: 0;
-	-webkit-app-region: no-drag;
-	touch-action: manipulation;
-	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-
-.inno-desktop-sidebar-rail-button:hover {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-.inno-desktop-sidebar-rail-button[aria-current="page"],
-.inno-desktop-sidebar-rail-button[aria-current="page"]:hover {
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
 }
 
 /* Accent blue active state for the chat/files rail segment only when chat is the active page. */
@@ -533,17 +399,6 @@ inno-app-shell {
 .inno-desktop-sidebar-segment[data-rail-preview="true"]:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-checked="true"],
 .inno-desktop-sidebar-segment:not([data-rail-active="true"]) .inno-ui-segmented-control--rail .inno-ui-segmented-control__option:hover:not(:disabled) {
 	color: var(--inno-text);
-}
-
-.inno-desktop-sidebar-rail-account,
-.inno-desktop-sidebar-rail-account .inno-sidebar-user-trigger {
-	width: 36px;
-}
-
-.inno-desktop-sidebar-rail-account .inno-sidebar-user-trigger {
-	justify-content: center;
-	padding: 4px;
-	border-radius: 999px;
 }
 
 .inno-desktop-sidebar-panel {
@@ -726,10 +581,6 @@ inno-app-shell {
 	content-visibility: hidden;
 }
 
-.inno-sidebar-user-trigger--compact {
-	min-height: 36px;
-}
-
 /* One shell owns the outer clipping and radius. The rail sits beside it while
    the sidebar track and main surface occupy its two grid tracks. */
 .app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
@@ -771,24 +622,6 @@ inno-app-shell {
 .app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-sidebar-grid-transitioning,
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-sidebar-grid-transitioning {
 	--inno-workspace-width-duration: 0s;
-}
-
-.inno-desktop-notebook-content {
-	grid-column: 2;
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-	min-height: 0;
-	overflow: hidden;
-	background: var(--inno-chat-bg);
-}
-
-.inno-desktop-chat-history {
-	box-sizing: border-box;
-	min-width: 0;
-	min-height: 0;
-	overflow: hidden;
-	background: var(--inno-sidebar-bg);
 }
 
 .inno-desktop-chat-content {
@@ -1021,10 +854,6 @@ inno-app-shell {
 	transition: visibility 0s;
 	/* Isolate the preview/editor subtree from high-frequency chat streaming
 	   layout/paint invalidations without altering its container-type box. */
-	contain: layout style paint;
-}
-
-.inno-editor-layer {
 	contain: layout style paint;
 }
 
@@ -1320,16 +1149,6 @@ inno-app-shell {
 	-webkit-app-region: drag;
 }
 
-.inno-window-chrome-page-title {
-	margin-left: 8px;
-	font-size: var(--inno-font-size-body-sm);
-	font-weight: 600;
-	line-height: var(--inno-window-chrome-control-size);
-	color: var(--inno-text);
-	white-space: nowrap;
-	-webkit-app-region: drag;
-}
-
 .app-layout--desktop.app-layout--notebook .inno-window-chrome-bar {
 	width: auto;
 	min-width: calc(var(--inno-window-chrome-control-size) * 3);
@@ -1371,8 +1190,7 @@ inno-app-shell {
 	transition: background-color 140ms ease, color 140ms ease;
 }
 
-.inno-window-chrome-button svg,
-.inno-workspace-header-button svg {
+.inno-window-chrome-button svg {
 	display: block;
 }
 
@@ -1432,17 +1250,6 @@ inno-app-shell {
 .inno-window-chrome-workspace-button:focus-visible {
 	outline: none;
 	box-shadow: var(--inno-ring);
-}
-
-.inno-window-chrome-right-actions {
-	position: absolute;
-	top: var(--inno-window-chrome-control-top);
-	right: calc(16px + var(--inno-window-chrome-control-size) + 8px);
-	z-index: 1;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	pointer-events: auto;
 }
 
 .inno-window-chrome-terminal-button.is-active {
@@ -1769,23 +1576,6 @@ inno-app-shell {
 	.app-layout--workspace-full .inno-desktop-workbench.is-conversation-active > .workspace-panel--merged { transition: none; }
 }
 
-.inno-workspace-tabs {
-	display: flex;
-	flex: 1 1 auto;
-	height: 100%;
-	min-width: 0;
-	align-items: center;
-	gap: 4px;
-	overflow-x: hidden;
-	overflow-y: hidden;
-	scrollbar-width: none;
-}
-
-.inno-workspace-vertical-trigger.is-open {
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
-}
-
 .inno-workspace-tabs-strip {
 	/* Follow the last tab while there is space; only the tab list scrolls
 	   when full, leaving the adjacent new-tab button reachable. */
@@ -1898,334 +1688,6 @@ inno-app-shell {
 	pointer-events: auto;
 }
 
-/* Refined floating BtwPanel surface */
-.inno-btw-floating-card {
-	border-radius: 16px;
-	background: var(--inno-chat-bg);
-	border: 1px solid color-mix(in srgb, var(--inno-border-strong) 72%, transparent);
-	box-shadow:
-		0 16px 40px -10px rgba(15, 23, 42, 0.16),
-		0 4px 14px -4px rgba(15, 23, 42, 0.08);
-}
-
-:root[data-theme="dark"] .inno-btw-floating-card {
-	box-shadow:
-		0 18px 46px -8px rgba(0, 0, 0, 0.56),
-		0 4px 16px -4px rgba(0, 0, 0, 0.36);
-}
-
-.inno-btw-floating-header {
-	background: color-mix(in srgb, var(--inno-surface-raised) 82%, var(--inno-chat-bg));
-	border-bottom: 1px solid color-mix(in srgb, var(--inno-border) 65%, transparent);
-}
-
-.inno-btw-drag-pill {
-	position: absolute;
-	top: 5px;
-	left: 50%;
-	width: 28px;
-	height: 3px;
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--inno-text-subtle) 28%, transparent);
-	transform: translateX(-50%);
-	pointer-events: none;
-	transition: background-color 140ms ease, width 140ms ease;
-}
-
-.inno-btw-floating-header:hover .inno-btw-drag-pill {
-	width: 36px;
-	background: color-mix(in srgb, var(--inno-text-subtle) 48%, transparent);
-}
-
-/* Main-chat-aligned single-frame composer for BtwPanel */
-.inno-btw-composer {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	border-radius: 16px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	padding: 10px 12px 8px;
-	box-shadow: var(--inno-shadow-composer);
-	transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.inno-btw-composer--floating {
-	flex-direction: row;
-	align-items: center;
-	gap: 8px;
-	border-radius: 14px;
-	background: var(--inno-surface-muted);
-	border-color: color-mix(in srgb, var(--inno-border) 80%, transparent);
-	padding: 6px 6px 6px 12px;
-	box-shadow: none;
-}
-
-.inno-btw-composer--floating:focus-within {
-	background: var(--inno-surface);
-	border-color: var(--inno-border-strong);
-}
-
-.inno-btw-composer--floating .inno-btw-composer-input {
-	min-height: 22px;
-	font-size: var(--inno-font-size-caption);
-	line-height: 1.5;
-}
-
-.inno-btw-composer--docked {
-	border-radius: 24px;
-	padding: 8px 10px;
-	gap: 0;
-}
-
-.inno-btw-composer:focus-within {
-	border-color: var(--inno-border-strong);
-}
-
-.inno-btw-composer-input {
-	width: 100%;
-	max-height: 112px;
-	min-height: 24px;
-	resize: none;
-	border: 0;
-	background: transparent;
-	padding: 0;
-	font-size: var(--text-sm);
-	line-height: 1.5;
-	color: var(--inno-text);
-	outline: none;
-}
-
-.inno-btw-composer--docked .inno-btw-composer-input {
-	min-height: 56px;
-	max-height: 160px;
-	padding: 8px;
-	font-size: var(--text-sm);
-	line-height: 1.5;
-}
-
-.inno-btw-composer-input::placeholder {
-	color: var(--inno-text-subtle);
-}
-
-/* Subtle translucent corner menu trigger for docked BtwPanel */
-.inno-btw-docked-more {
-	border: 1px solid color-mix(in srgb, var(--inno-border) 75%, transparent);
-	background: color-mix(in srgb, var(--inno-surface) 85%, transparent);
-	backdrop-filter: blur(8px);
-	opacity: 0.72;
-}
-
-.inno-btw-docked-more:hover:not(:disabled),
-.inno-btw-docked-more:focus-visible,
-.inno-btw-docked-more.is-open {
-	opacity: 1;
-	border-color: var(--inno-border-strong);
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-.inno-workspace-vertical-popover {
-	position: fixed;
-	z-index: 60;
-	display: flex;
-	width: 272px;
-	max-height: min(460px, 70vh);
-	flex-direction: column;
-	overflow: hidden;
-	border-radius: 12px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-background);
-	box-shadow: var(--inno-shadow-panel);
-	transform-origin: top left;
-}
-
-.inno-workspace-vertical-search {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	border-bottom: 1px solid var(--inno-border);
-	padding: 9px 12px;
-}
-
-.inno-workspace-vertical-search-input {
-	min-width: 0;
-	flex: 1 1 auto;
-	border: 0;
-	background: transparent;
-	font-size: var(--inno-font-size-caption);
-	font-weight: 400;
-	color: var(--inno-text);
-	outline: none;
-}
-
-.inno-workspace-vertical-search-input::placeholder {
-	color: var(--inno-text-subtle);
-}
-
-.inno-workspace-vertical-count {
-	display: inline-flex;
-	height: 18px;
-	min-width: 18px;
-	flex-shrink: 0;
-	align-items: center;
-	justify-content: center;
-	border-radius: 5px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface-raised);
-	padding: 0 5px;
-	font-size: var(--inno-font-size-micro);
-	font-weight: 500;
-	line-height: 1;
-	font-variant-numeric: tabular-nums;
-	color: var(--inno-text-subtle);
-}
-
-.inno-workspace-vertical-list {
-	flex: 1 1 auto;
-	overflow-y: auto;
-	scrollbar-gutter: stable;
-	padding: 6px;
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-
-.inno-workspace-vertical-group {
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
-}
-
-.inno-workspace-vertical-group-label {
-	padding: 2px 10px 4px;
-	font-size: var(--inno-font-size-micro);
-	font-weight: 500;
-	letter-spacing: 0.02em;
-	color: var(--inno-text-subtle);
-}
-
-.inno-workspace-vertical-item {
-	position: relative;
-	display: flex;
-	height: 32px;
-	align-items: center;
-	gap: 8px;
-	border-radius: 7px;
-	padding: 0 8px 0 10px;
-	font-size: var(--inno-font-size-caption);
-	font-weight: 500;
-	color: var(--inno-text-muted);
-	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-
-.inno-workspace-vertical-item:hover {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-.inno-workspace-vertical-item.is-active {
-	background: color-mix(in srgb, var(--inno-text) 7%, transparent);
-	color: var(--inno-text);
-}
-
-.inno-workspace-vertical-close {
-	display: inline-flex;
-	height: 20px;
-	width: 20px;
-	flex-shrink: 0;
-	align-items: center;
-	justify-content: center;
-	border-radius: 5px;
-	color: var(--inno-text-subtle);
-	opacity: 0;
-	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-
-.inno-workspace-vertical-item:hover .inno-workspace-vertical-close,
-.inno-workspace-vertical-item.is-active .inno-workspace-vertical-close {
-	opacity: 1;
-}
-
-.inno-workspace-vertical-close:hover {
-	background: var(--inno-border);
-	color: var(--inno-text);
-}
-
-.inno-workspace-vertical-footer {
-	display: flex;
-	flex-direction: column;
-	align-items: stretch;
-	gap: 2px;
-	border-top: 1px solid var(--inno-border);
-	padding: 6px;
-}
-
-.inno-workspace-vertical-action {
-	display: flex;
-	height: 30px;
-	width: 100%;
-	align-items: center;
-	justify-content: flex-start;
-	gap: 8px;
-	border-radius: 7px;
-	padding: 0 10px;
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 500;
-	white-space: nowrap;
-	color: var(--inno-text-muted);
-	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-
-.inno-workspace-vertical-action:hover {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-.inno-workspace-tab-dirty {
-	flex: 0 0 auto;
-	margin-left: 1px;
-	font-size: calc(var(--inno-ui-font-size) + 1px);
-	line-height: 1;
-	color: var(--inno-accent);
-}
-
-.inno-window-chrome-preview-fullscreen.inno-ui-button {
-	position: absolute;
-	top: var(--inno-window-chrome-control-top);
-	right: calc(16px + var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap));
-	z-index: 1;
-	width: var(--inno-window-chrome-control-size);
-	min-height: var(--inno-window-chrome-control-size);
-	border: 0;
-	border-radius: 8px;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	pointer-events: auto;
-	-webkit-app-region: no-drag;
-}
-
-.inno-window-chrome-preview-fullscreen.inno-ui-button:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
-/* The shared IconButton paints a persistent pressed chip
-   (.inno-ui-icon-button[aria-pressed="true"]); the user asked for a plain
-   button here, so the pressed state keeps the resting look and hover still
-   shows the normal hover chip. */
-.inno-window-chrome-preview-fullscreen.inno-ui-button[aria-pressed="true"] {
-	background: transparent;
-	color: var(--inno-text-subtle);
-}
-
-.inno-window-chrome-preview-fullscreen.inno-ui-button[aria-pressed="true"]:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-
 /* Outside desktop chat, keep the sidebar brand row below the native traffic
    lights. Desktop chat resets this offset because its whole sidebar begins
    under the shared app-level title row. Browsers need no such offset.
@@ -2327,79 +1789,6 @@ inno-app-shell {
 .app-layout--desktop .inno-workspace-header a,
 .app-layout--desktop .inno-feature-header a {
 	-webkit-app-region: no-drag;
-}
-
-/* Dedicated titlebar chrome keeps its neutral palette when using IconButton. */
-.inno-workspace-header .inno-workspace-header-button {
-	display: inline-flex;
-	height: 32px;
-	width: 32px;
-	flex: 0 0 32px;
-	align-items: center;
-	justify-content: center;
-	padding: 0;
-	border: 1px solid transparent;
-	border-radius: 8px;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	line-height: 0;
-	touch-action: manipulation;
-	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-.inno-workspace-header .inno-workspace-header-button:hover:not(:disabled) {
-	border-color: var(--inno-border);
-	background: var(--inno-surface);
-	color: var(--inno-text);
-}
-
-.inno-workspace-header .inno-workspace-header-button:focus-visible {
-	outline: none;
-	box-shadow: var(--inno-ring);
-}
-
-.inno-workspace-header-actions {
-	display: flex;
-	flex: 0 0 auto;
-	height: 32px;
-	align-items: center;
-	gap: 4px;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	position: relative;
-	z-index: 1;
-}
-
-/* A single tree or preview shares the workspace's edge and background.
-   Desktop previews fill the space released by the file tree; browser split
-   views retain their two quiet cards. */
-.inno-workspace-browser--single-pane {
-	gap: 0;
-	padding: 0;
-}
-
-.inno-workspace-browser--single-pane > .inno-workspace-pane {
-	border: 0;
-	border-radius: 0;
-	box-shadow: none;
-}
-
-.inno-workspace-browser--single-pane .inno-workspace-subheader {
-	padding-right: 12px;
-	padding-left: 12px;
-	background: var(--inno-workspace-bg);
-}
-
-.inno-workspace-browser--single-pane .inno-workspace-filter-bar {
-	background: var(--inno-workspace-bg);
-}
-
-.inno-workspace-header .inno-workspace-header-button.is-active,
-.inno-workspace-header .inno-workspace-header-button.is-active:hover:not(:disabled) {
-	border-color: var(--inno-border);
-	background: var(--inno-surface);
-	color: var(--inno-text);
 }
 
 @media (max-width: 960px) {

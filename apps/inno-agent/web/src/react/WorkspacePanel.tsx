@@ -792,11 +792,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				<WorkspaceContentErrorBoundary resetKey={`tabs:${errorBoundaryResetKey}`} onRetry={retryContent} t={t} inline>
 					<WorkspacePreviewTabs resizing={isResizing} />
 				</WorkspaceContentErrorBoundary>
-				<div className="inno-workspace-header-actions">
+				<div className="inno-workspace-header-actions relative z-[1] flex flex-none h-8 items-center gap-1 p-0 border-0 bg-transparent">
 					{showTerminalToggle && (mode !== "full" || conversationVisible) ? (
 						<IconButton
 							size="sm"
-							className={`inno-workspace-header-button ${terminalOpen ? "is-active" : ""}`}
+							className={`inno-workspace-header-button inline-flex h-8 w-8 flex-[0_0_32px] items-center justify-center p-0 border border-transparent rounded-lg bg-transparent text-inno-text-subtle leading-[0] touch-manipulation transition-[background-color,border-color,color] duration-[140ms] ease [&_svg]:block enabled:hover:border-inno-border enabled:hover:bg-inno-surface enabled:hover:text-inno-text focus-visible:outline-none focus-visible:shadow-inno-ring ${terminalOpen ? "is-active border-inno-border bg-inno-surface text-inno-text aria-[pressed=true]:border-inno-border aria-[pressed=true]:bg-inno-surface aria-[pressed=true]:text-inno-text aria-[pressed=true]:enabled:hover:border-inno-border aria-[pressed=true]:enabled:hover:bg-inno-surface aria-[pressed=true]:enabled:hover:text-inno-text" : ""}`}
 							title={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-label={(terminalOpen ? t("terminal.collapse") : t("terminal.expand")) ?? ""}
 							aria-pressed={terminalOpen}
@@ -816,7 +816,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 					) : null}
 					<IconButton
 						size="sm"
-						className={`inno-workspace-header-button inno-workspace-header-expand-button ${mode === "full" ? "is-active" : ""}`}
+						className={`inno-workspace-header-button inno-workspace-header-expand-button inline-flex h-8 w-8 flex-[0_0_32px] items-center justify-center p-0 border border-transparent rounded-lg bg-transparent text-inno-text-subtle leading-[0] touch-manipulation transition-[background-color,border-color,color] duration-[140ms] ease [&_svg]:block enabled:hover:border-inno-border enabled:hover:bg-inno-surface enabled:hover:text-inno-text focus-visible:outline-none focus-visible:shadow-inno-ring ${mode === "full" ? "is-active border-inno-border bg-inno-surface text-inno-text aria-[pressed=true]:border-inno-border aria-[pressed=true]:bg-inno-surface aria-[pressed=true]:text-inno-text aria-[pressed=true]:enabled:hover:border-inno-border aria-[pressed=true]:enabled:hover:bg-inno-surface aria-[pressed=true]:enabled:hover:text-inno-text" : ""}`}
 						title={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
 						aria-label={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
 						aria-pressed={mode === "full"}

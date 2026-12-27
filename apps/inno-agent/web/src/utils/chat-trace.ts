@@ -59,9 +59,7 @@ const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", 
 export function isTraceStepVisible(step: ChatTraceStep): boolean {
 	if (step.kind !== "system") return true;
 	const eventType = step.eventType?.toLowerCase();
-	// Settlement and successful compaction_start/compaction_end are internal bookkeeping,
-	// not chat cards. When compaction_end merges into compaction_start, its normal
-	// { aborted: false } detail would otherwise false-match the error regex below.
+	// Settlement and successful compaction_start/compaction_end are internal bookkeeping, not chat cards.
 	if (eventType === "agent_settled") return false;
 	if ((eventType === "compaction_start" || eventType === "compaction_end") && step.status !== "error") {
 		const detail = step.eventDetail && typeof step.eventDetail === "object"
@@ -522,20 +520,20 @@ export function applyChatTraceEvent(
 			return steps;
 		case "turn_steered": {
 			const prompt = event.prompt.trim();
-			return [
-				...steps,
-				{
-					id: `steer:${steps.length}:${at ?? Date.now()}`,
-					kind: "steer",
-					status: "waiting",
-					title: prompt,
-					text: prompt,
-					startedAt: at,
-					eventType: "turn_steered",
-					...(event.attachments ? { attachments: event.attachments } : {}),
-				},
-			];
+			return [...steps, {
+				id: `steer:${steps.length}:${at ?? Date.now()}`,
+				...(event.steerId ? { steerId: event.steerId } : {}),
+				kind: "steer",
+				status: "waiting",
+				title: prompt,
+				text: prompt,
+				startedAt: at,
+				eventType: "turn_steered",
+				...(event.attachments ? { attachments: event.attachments } : {}),
+			}];
 		}
+		case "turn_steer_cancelled":
+			return steps.filter((step) => !(step.kind === "steer" && step.steerId === event.steerId));
 		case "thinking_start": {
 			const settled = markPendingSteersApplied(steps, at);
 			return [...settled, createContentStep(settled, "thinking", event.contentIndex, at)];

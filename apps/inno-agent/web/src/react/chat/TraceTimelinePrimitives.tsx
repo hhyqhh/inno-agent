@@ -20,7 +20,9 @@ import {
 	Send,
 	Settings2,
 	TerminalSquare,
+	Trash2,
 	Wrench,
+	Zap,
 	type LucideIcon,
 } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
@@ -483,6 +485,32 @@ export const TraceLiveFooter = memo(function TraceLiveFooter({
 	);
 });
 
+function useQuietClipboardCopy() {
+	const [copied, setCopied] = useState(false);
+	const resetTimerRef = useRef<number | null>(null);
+
+	useEffect(() => () => {
+		if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+	}, []);
+
+	const copyText = useCallback(async (text: string) => {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopied(true);
+			if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+			resetTimerRef.current = window.setTimeout(() => {
+				resetTimerRef.current = null;
+				setCopied(false);
+			}, 1600);
+		} catch {
+			// Clipboard access can be denied by the browser; leave the action quiet.
+		}
+	}, []);
+
+	return { copied, copyText };
+}
+
 export const SteerBubbleCard = memo(function SteerBubbleCard({
 	step,
 	isPending,
@@ -499,32 +527,12 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	onOpenSession?: (sessionId: string) => void;
 }) {
 	const { t } = useTranslation();
-	const [copied, setCopied] = useState(false);
-	const copyResetTimerRef = useRef<number | null>(null);
+	const { copied, copyText } = useQuietClipboardCopy();
 	const content = step.text || step.title;
 	const steerTime = formatInterruptTime(step.startedAt);
 
-	useEffect(() => () => {
-		if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-	}, []);
-
-	const copySteer = async () => {
-		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-		try {
-			await navigator.clipboard.writeText(content);
-			setCopied(true);
-			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-			copyResetTimerRef.current = window.setTimeout(() => {
-				copyResetTimerRef.current = null;
-				setCopied(false);
-			}, 1600);
-		} catch {
-			// Clipboard access can be denied by the browser; leave the action quiet.
-		}
-	};
-
 	return (
-		<div className="inno-steer-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
+		<div className={`${isPending ? "" : "inno-steer-message-wrap "}group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]`}>
 			<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
 				<UserMessageContent
 					content={content}
@@ -546,12 +554,81 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 							className="inno-message-action inno-steer-message-action"
 							title={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 							aria-label={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
-							onClick={() => { void copySteer(); }}
+							onClick={() => { void copyText(content); }}
 						>
 							{copied ? <Check size={13} /> : <Copy size={13} />}
 						</IconButton>
 					</div>
 				</div>
+			) : null}
+		</div>
+	);
+});
+
+/** Action row under an unconsumed mid-turn steer bubble: shows the pending label
+ *  only on the latest pending bubble (gliding via `layoutId` when consecutive steers
+ *  arrive) while keeping copy and withdraw actions right below each pending bubble. */
+export const PendingSteerBar = memo(function PendingSteerBar({
+	content,
+	steerId,
+	isLastPending,
+	isCancelling = false,
+	reducedMotion = false,
+	onCancel,
+}: {
+	content: string;
+	steerId?: string;
+	isLastPending: boolean;
+	isCancelling?: boolean;
+	reducedMotion?: boolean;
+	onCancel?: (steerId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const { copied, copyText } = useQuietClipboardCopy();
+	const transition = useUITransition("layout");
+
+	return (
+		<div
+			className={`mt-1 inline-flex items-center pr-0.5 text-xs leading-tight text-[var(--inno-text-muted)] ${
+				isLastPending
+					? "gap-1.5"
+					: "gap-0.5 opacity-65 transition-opacity duration-[var(--inno-dur-fast)] hover:opacity-100 focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100"
+			}`}
+		>
+			{isLastPending ? (
+				<>
+					<motion.span
+						layoutId={reducedMotion ? undefined : "inno-steer-pending-label"}
+						transition={transition}
+						className="inline-flex items-center gap-1"
+					>
+						<Zap size={11} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+						<span>{t("chat.followUp.steerPending", "待当前步骤结束生效")}</span>
+					</motion.span>
+					<span className="text-[var(--inno-border-strong)]" aria-hidden="true">·</span>
+				</>
+			) : null}
+			<IconButton
+				size="xs"
+				className="inno-message-action inno-steer-message-action"
+				title={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+				aria-label={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+				onClick={() => { void copyText(content); }}
+			>
+				{copied ? <Check size={13} /> : <Copy size={13} />}
+			</IconButton>
+			{steerId && onCancel ? (
+				<IconButton
+					variant="danger"
+					size="xs"
+					className="inno-message-action inno-steer-message-action"
+					disabled={isCancelling}
+					title={t("chat.followUp.cancelPendingSteer", "撤回未生效插话")}
+					aria-label={t("chat.followUp.cancelPendingSteer", "撤回未生效插话")}
+					onClick={() => onCancel(steerId)}
+				>
+					<Trash2 size={13} />
+				</IconButton>
 			) : null}
 		</div>
 	);

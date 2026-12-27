@@ -132,11 +132,13 @@ export interface ChatState extends ChatStateFields {
 		input: { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments },
 	) => FollowUpItem | null;
 	removeFollowUp: (sessionId: string, id: string) => void;
+	reorderFollowUps: (sessionId: string, orderedIds: string[]) => void;
 	popFollowUpForEdit: (sessionId: string, id: string) => FollowUpItem | null;
 	clearFollowUps: (sessionId: string) => void;
 	resumeFollowUps: (sessionId: string) => void;
 	steerCurrentTurn: (prompt: string, images?: InlineImage[], attachments?: ChatAttachments) => Promise<boolean>;
 	steerFollowUp: (sessionId: string, id: string) => Promise<boolean>;
+	cancelPendingSteer: (steerId: string) => Promise<boolean>;
 	bindSessionsBridge: (bridge: SessionsStoreBridge) => void;
 	send: (
 		prompt: string,

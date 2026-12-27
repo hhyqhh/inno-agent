@@ -90,7 +90,7 @@ describe("AgentTraceTimeline", () => {
 			expect(screen.getByRole("tabpanel").textContent).toContain('"slides"');
 			const argsTab = screen.getByRole("tab", { name: "参数" });
 			fireEvent.keyDown(argsTab, { key: "End" });
-			expect(screen.getByRole("tab", { name: "结果" }).getAttribute("aria-selected")).toBe("true");
+			await waitFor(() => expect(screen.getByRole("tab", { name: "结果" }).getAttribute("aria-selected")).toBe("true"));
 			expect(screen.getByRole("tabpanel").textContent).toContain('"details"');
 			expect(document.querySelectorAll(".inno-trace-payload")).toHaveLength(1);
 			fireEvent.click(screen.getByRole("button", { name: "原始数据" }));
@@ -1182,5 +1182,43 @@ describe("AgentTraceTimeline", () => {
 		} finally {
 			HTMLElement.prototype.animate = originalAnimate;
 		}
+	});
+
+	it("renders pending steer cancel buttons and moves the pending status label to the latest pending bubble only", () => {
+		const onCancel = vi.fn().mockResolvedValue(true);
+		const { container, rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				onCancelPendingSteer={onCancel}
+				steps={[
+					{ id: "steer:0", steerId: "s-1", kind: "steer", status: "waiting", title: "第一条待生效", text: "第一条待生效", startedAt: Date.now() },
+					{ id: "steer:1", steerId: "s-2", kind: "steer", status: "waiting", title: "第二条待生效", text: "第二条待生效", startedAt: Date.now() },
+				]}
+			/>,
+		);
+
+		// Consecutive pending steers show the pending label only once under the last bubble.
+		expect(screen.getAllByText("待当前步骤结束生效")).toHaveLength(1);
+		const cancelButtons = screen.getAllByLabelText("撤回未生效插话");
+		expect(cancelButtons).toHaveLength(2);
+		expect(container.querySelectorAll('[data-steer-status="waiting"]')).toHaveLength(2);
+
+		fireEvent.click(cancelButtons[0]!);
+		expect(onCancel).toHaveBeenCalledWith("s-1");
+
+		// Once settled, pending bars collapse and settled hover actions take over.
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending
+				onCancelPendingSteer={onCancel}
+				steps={[
+					{ id: "steer:0", steerId: "s-1", kind: "steer", status: "completed", title: "第一条待生效", text: "第一条待生效", startedAt: Date.now() },
+					{ id: "steer:1", steerId: "s-2", kind: "steer", status: "completed", title: "第二条待生效", text: "第二条待生效", startedAt: Date.now() },
+				]}
+			/>,
+		);
+		expect(container.querySelectorAll(".inno-steer-message-actions")).toHaveLength(2);
 	});
 });

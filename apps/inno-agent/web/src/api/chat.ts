@@ -49,11 +49,11 @@ export async function steerChat(
 	prompt: string,
 	images?: InlineImage[],
 	attachments?: ChatAttachments,
-): Promise<{ ok: boolean; steered: boolean }> {
+): Promise<{ ok: boolean; steered: boolean; steerId?: string }> {
 	const hasAttachments = Boolean(
 		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length),
 	);
-	return apiFetch<{ ok: boolean; steered: boolean }>(
+	return apiFetch<{ ok: boolean; steered: boolean; steerId?: string }>(
 		`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer`,
 		{
 			method: "POST",
@@ -64,6 +64,23 @@ export async function steerChat(
 			}),
 		},
 	);
+}
+
+/** Withdraw an unconsumed mid-turn steer before the agent loop drains it. */
+export async function cancelSteerChat(
+	sessionId: string,
+	turnId: string,
+	steerId: string,
+): Promise<boolean> {
+	try {
+		const res = await apiFetch<{ ok: boolean; cancelled: boolean }>(
+			`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer/${encodeURIComponent(steerId)}`,
+			{ method: "DELETE" },
+		);
+		return res.cancelled === true;
+	} catch {
+		return false;
+	}
 }
 
 /**

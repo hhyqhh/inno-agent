@@ -269,6 +269,9 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 			case "turn_steered":
 				host.setStreamingActivity("已注入转向指令", event.prompt.slice(0, 60));
 				break;
+			case "turn_steer_cancelled":
+				host.emitStreamChange();
+				break;
 			case "done":
 				host.flushStreamChange();
 				// Final message set with full content

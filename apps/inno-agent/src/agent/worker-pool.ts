@@ -38,6 +38,7 @@ import {
 import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
 import { resolveEffectiveMaxWorkers, WorkerRestartGuard } from "./worker-restart-guard.js";
 import {
+	cancelWorkerSteer,
 	executePoolTurn,
 	sendDirectWorkerSessionOp,
 	sendWorkerMessage,
@@ -615,10 +616,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return false;
 	}
 
-	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean> {
+	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
 		const worker = this.activeTurnToWorker.get(token);
 		if (!worker) return false;
-		return steerWorkerTurn(worker, token, prompt, this.steerTimeoutMs, images, attachmentContext);
+		return steerWorkerTurn(worker, token, prompt, this.steerTimeoutMs, images, attachmentContext, steerId);
+	}
+
+	async cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
+		const worker = this.activeTurnToWorker.get(token);
+		if (!worker) return false;
+		return cancelWorkerSteer(worker, token, steerId, this.steerTimeoutMs);
 	}
 
 	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {

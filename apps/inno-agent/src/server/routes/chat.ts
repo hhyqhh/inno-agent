@@ -331,7 +331,21 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		for (const skillEvent of explicitSkillEvents(effectivePrompt, steerSkills)) {
 			streamRegistry.publishStreamEvent(existing, skillEvent);
 		}
-		return honoJson(c, 200, { ok: true, steered: true });
+		return honoJson(c, 200, { ok: true, steered: true, steerId: steerResult.steerId });
+	});
+
+	app.delete("/api/chat/:sessionId/:turnId/steer/:steerId", async (c) => {
+		const sessionId = c.req.param("sessionId");
+		const turnId = c.req.param("turnId");
+		const steerId = c.req.param("steerId");
+		if (!steerId) {
+			return honoJson(c, 400, { error: "Missing steerId" });
+		}
+		const result = await getTurnOrchestrator().cancelSteerTurn(sessionId, turnId, steerId);
+		if (result.kind === "not_found") return honoJson(c, 404, { error: "Chat turn not found" });
+		if (result.kind === "not_running") return honoJson(c, 409, { error: "Chat turn is not actively running", cancelled: false });
+		if (result.kind === "already_applied") return honoJson(c, 409, { error: "Steer instruction has already been applied", cancelled: false });
+		return honoJson(c, 200, { ok: true, cancelled: true });
 	});
 
 	app.post("/api/chat/:sessionId/:turnId/abort", async (c) => {

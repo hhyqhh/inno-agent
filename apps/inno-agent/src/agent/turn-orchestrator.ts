@@ -135,7 +135,13 @@ export type SteerTurnResult =
 	| { kind: "not_found" }
 	| { kind: "not_running"; state: SessionStreamState }
 	| { kind: "executor_rejected"; state: SessionStreamState }
-	| { kind: "steered"; state: SessionStreamState };
+	| { kind: "steered"; state: SessionStreamState; steerId: string };
+
+export type CancelSteerResult =
+	| { kind: "not_found" }
+	| { kind: "not_running"; state: SessionStreamState }
+	| { kind: "already_applied"; state: SessionStreamState }
+	| { kind: "cancelled"; state: SessionStreamState };
 
 export interface TurnOrchestratorDeps {
 	getExecutor?: () => AgentExecutor;
@@ -697,19 +703,45 @@ export class TurnOrchestrator {
 		if (state.status !== "running") {
 			return { kind: "not_running", state };
 		}
-		const steered = options?.attachmentContext
-			? await this.getExecutor().steerPromptForTurnToken(state.turnId, prompt, images, options.attachmentContext)
-			: await this.getExecutor().steerPromptForTurnToken(state.turnId, prompt, images);
+		const steerId = randomUUID();
+		const steered = await this.getExecutor().steerPromptForTurnToken(
+			state.turnId,
+			prompt,
+			images,
+			options?.attachmentContext,
+			steerId,
+		);
 		if (!steered) {
 			return { kind: "executor_rejected", state };
 		}
 		this.streamRegistry.publishStreamEvent(state, {
 			type: "turn_steered",
+			steerId,
 			prompt,
 			imageCount: images?.length ?? 0,
 			...(options?.attachments ? { attachments: options.attachments } : {}),
 		});
-		return { kind: "steered", state };
+		return { kind: "steered", state, steerId };
+	}
+
+	/** Withdraw a previously queued steer before the agent loop drains it. */
+	async cancelSteerTurn(sessionId: string, turnId: string, steerId: string): Promise<CancelSteerResult> {
+		const state = this.streamRegistry.getByTurn(turnId);
+		if (!state || state.sessionId !== sessionId) {
+			return { kind: "not_found" };
+		}
+		if (state.status !== "running") {
+			return { kind: "not_running", state };
+		}
+		const cancelled = await this.getExecutor().cancelSteerForTurnToken(state.turnId, steerId);
+		if (!cancelled) {
+			return { kind: "already_applied", state };
+		}
+		this.streamRegistry.publishStreamEvent(state, {
+			type: "turn_steer_cancelled",
+			steerId,
+		});
+		return { kind: "cancelled", state };
 	}
 }
 

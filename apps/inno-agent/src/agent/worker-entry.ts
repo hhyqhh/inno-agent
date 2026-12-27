@@ -19,6 +19,7 @@ import {
 	appendAssistantNotificationInSession,
 	applyChatThinkingLevel,
 	branchSessionBeforeUserMessage,
+	cancelSteerForTurnToken,
 	getSessionIfInitialized,
 	initSession,
 	persistCancelledQueuedTurn,
@@ -312,7 +313,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 
 		case "turn:steer": {
 			try {
-				const ok = await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images, msg.attachmentContext);
+				const ok = await steerPromptForTurnToken(msg.turnId, msg.prompt, msg.images, msg.attachmentContext, msg.steerId);
 				if (msg.reqId) {
 					sendToMaster({ type: "turn:steer_result", reqId: msg.reqId, ok });
 				}
@@ -326,6 +327,22 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						error: err instanceof Error ? err.message : String(err),
 					});
 				}
+			}
+			return;
+		}
+
+		case "turn:cancel_steer": {
+			try {
+				const ok = await cancelSteerForTurnToken(msg.turnId, msg.steerId);
+				sendToMaster({ type: "turn:cancel_steer_result", reqId: msg.reqId, ok });
+			} catch (err) {
+				logger.warn({ err, turnId: msg.turnId, steerId: msg.steerId, workerId }, "worker turn:cancel_steer failed");
+				sendToMaster({
+					type: "turn:cancel_steer_result",
+					reqId: msg.reqId,
+					ok: false,
+					error: err instanceof Error ? err.message : String(err),
+				});
 			}
 			return;
 		}

@@ -616,6 +616,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			followUpPaused,
 			handleEditFollowUp,
 			handleRemoveFollowUp,
+			handleReorderFollowUps,
 			handleResumeFollowUps,
 			handleClearFollowUps,
 			handleSteerFollowUp,
@@ -879,7 +880,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						onOpenFilePreview={onOpenFilePreview}
 					/>
 				) : null}
-				{!isWelcome && followUpItems.length > 0 ? (
+				{!isWelcome ? (
 					<FollowUpQueueBar
 						items={followUpItems}
 						paused={followUpPaused}
@@ -888,6 +889,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						onSteer={handleSteerFollowUp}
 						onEdit={handleEditFollowUp}
 						onRemove={handleRemoveFollowUp}
+						onReorder={handleReorderFollowUps}
 						onResume={handleResumeFollowUps}
 						onClearAll={handleClearFollowUps}
 					/>

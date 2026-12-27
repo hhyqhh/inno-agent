@@ -46,9 +46,9 @@ import {
 	isNativeImagePayloadError,
 	nativeImagesForSession,
 	promptWithNativeImageFallback,
-	type SteerTurnContextEntry,
 	withAttachmentContext,
 } from "./native-image-fallback.js";
+import { TurnSteerTracker } from "./steer-queue.js";
 import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
 import { applyDefaultProviderTimeoutAsync, syncCodemodeDefaultToolsAsync } from "./pi-settings-sync.js";
 import { importTsPlugin } from "./plugin-loader.js";
@@ -128,7 +128,7 @@ export class PiSessionRuntime {
 	private configHolder: ConfigHolder | null = null;
 	private cwdResolver: ((sessionPath: string) => string | null) | null = null;
 	private activePromptToken: string | null = null;
-	private activeTurnSteerContexts: SteerTurnContextEntry[] = [];
+	private readonly steerTracker = new TurnSteerTracker();
 	private promptEventObserver: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null = null;
 
 	readonly modelProvider = new ModelRuntimeProvider();
@@ -495,19 +495,14 @@ export class PiSessionRuntime {
 		return true;
 	}
 
-	async steerPromptForTurnToken(
-		token: string,
-		prompt: string,
-		images?: ImageContent[],
-		attachmentContext?: string,
-	): Promise<boolean> {
+	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
 		if (!token || this.activePromptToken !== token || !this.runtime) return false;
-		const expanded = expandInnoSlashCommand(prompt) ?? prompt;
-		if (attachmentContext) {
-			this.activeTurnSteerContexts.push({ prompt: expanded, context: attachmentContext });
-		}
-		await this.runtime.session.steer(expanded, images);
-		return true;
+		return this.steerTracker.enqueue(this.runtime.session, prompt, images, attachmentContext, steerId);
+	}
+
+	async cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
+		if (!token || !steerId || this.activePromptToken !== token || !this.runtime) return false;
+		return this.steerTracker.cancel(this.runtime.session, steerId);
 	}
 
 	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {
@@ -883,7 +878,6 @@ export class PiSessionRuntime {
 				}
 			});
 
-			this.activeTurnSteerContexts = [];
 			try {
 				await withAttachmentContext(session, attachmentContext, () =>
 					promptWithNativeImageFallback(session, prompt, nativeImages, {
@@ -901,9 +895,9 @@ export class PiSessionRuntime {
 							loopGuard = new LLMReplyLoopGuard();
 							loopTripped = false;
 						},
-					}, imageFallbackPrompt), () => this.activeTurnSteerContexts);
+					}, imageFallbackPrompt), () => this.steerTracker.contexts);
 			} finally {
-				this.activeTurnSteerContexts = [];
+				this.steerTracker.reset();
 				unsubscribe();
 				obsUnsub();
 			}
@@ -1027,6 +1021,7 @@ export class PiSessionRuntime {
 				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 				} else {
+					this.steerTracker.reset();
 					this.activePromptToken = lifecycle?.token ?? null;
 					await lifecycle?.onStart?.();
 					const result = await this.executeSessionPrompt({

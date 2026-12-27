@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createChatFollowUpSlice } from "../../stores/chat-followup-slice.js";
 import { createChatStore, type FollowUpItem } from "../../stores/chat-store.js";
+import type { ChatState } from "../../stores/chat-store-types.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { TooltipProvider } from "../ui/index.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
@@ -49,7 +51,8 @@ describe("FollowUpQueueBar", () => {
 			</TooltipProvider>,
 		);
 
-		expect(screen.getByText("本轮结束后自动发送（2 条）")).toBeTruthy();
+		expect(screen.getByText("2")).toBeTruthy();
+		expect(screen.getByText("个队列任务")).toBeTruthy();
 		expect(screen.getByText("顺便补一下单测")).toBeTruthy();
 		expect(screen.getByText("检查 dark 主题")).toBeTruthy();
 
@@ -66,9 +69,9 @@ describe("FollowUpQueueBar", () => {
 		expect(onClearAll).toHaveBeenCalledOnce();
 	});
 
-	it("shows resume button when paused and idle, and collapses beyond 3 items", () => {
+	it("shows resume button when paused and idle, and toggles full card collapse", () => {
 		const onResume = vi.fn();
-		render(
+		const { container } = render(
 			<TooltipProvider>
 				<FollowUpQueueBar
 					items={[
@@ -87,14 +90,57 @@ describe("FollowUpQueueBar", () => {
 			</TooltipProvider>,
 		);
 
-		expect(screen.getByText("追问已暂停（4 条）")).toBeTruthy();
-		expect(screen.queryByText("第四条")).toBeNull();
-
-		fireEvent.click(screen.getByText("展开其余 1 条"));
+		expect(screen.getByText("4")).toBeTruthy();
+		expect(screen.getByText("个队列任务")).toBeTruthy();
+		expect(screen.getByText(/已暂停/)).toBeTruthy();
 		expect(screen.getByText("第四条")).toBeTruthy();
+
+		const region = container.querySelector('[role="region"]')!;
+		expect(region.getAttribute("data-collapsed")).toBe("false");
+		fireEvent.click(screen.getByLabelText("收起队列"));
+		expect(region.getAttribute("data-collapsed")).toBe("true");
+		fireEvent.click(screen.getByLabelText("展开队列"));
+		expect(region.getAttribute("data-collapsed")).toBe("false");
 
 		fireEvent.click(screen.getByText("继续发送"));
 		expect(onResume).toHaveBeenCalledOnce();
+	});
+
+	it("keeps last item snapshot mounted while collapsing from 1 to 0 items", () => {
+		const { container, rerender } = render(
+			<TooltipProvider>
+				<FollowUpQueueBar
+					items={[makeItem(1, "最后一条任务")]}
+					paused={false}
+					isSending={true}
+					onEdit={() => {}}
+					onRemove={() => {}}
+					onResume={() => {}}
+					onClearAll={() => {}}
+				/>
+			</TooltipProvider>,
+		);
+
+		const outerCollapsible = container.querySelector(".inno-ui-collapsible")!;
+		expect(outerCollapsible.getAttribute("data-state")).toBe("open");
+		expect(screen.getByText("最后一条任务")).toBeTruthy();
+
+		rerender(
+			<TooltipProvider>
+				<FollowUpQueueBar
+					items={[]}
+					paused={false}
+					isSending={true}
+					onEdit={() => {}}
+					onRemove={() => {}}
+					onResume={() => {}}
+					onClearAll={() => {}}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(outerCollapsible.getAttribute("data-state")).toBe("closed");
+		expect(screen.getByText("最后一条任务")).toBeTruthy();
 	});
 });
 
@@ -121,7 +167,17 @@ describe("createChatStore follow-up queue", () => {
 		expect(store.getState().getFollowUps("s1")).toHaveLength(3);
 	});
 
-	it("records turn_steered with attachments in the trace timeline and marks it applied on the next step", () => {
+	it("supports reorderFollowUps while preserving concurrently added items", () => {
+		const store = createChatStore();
+		const a = store.getState().enqueueFollowUp("s1", { prompt: "first" })!;
+		const b = store.getState().enqueueFollowUp("s1", { prompt: "second" })!;
+		const c = store.getState().enqueueFollowUp("s1", { prompt: "third" })!;
+
+		store.getState().reorderFollowUps("s1", [b.id, a.id]);
+		expect(store.getState().getFollowUps("s1").map((item) => item.id)).toEqual([b.id, a.id, c.id]);
+	});
+
+	it("records turn_steered with steerId, cancels via turn_steer_cancelled, and marks remaining applied on next step", () => {
 		const steerAttachments = {
 			bindings: [],
 			loose: [{ path: "notes.md", kind: "file" as const, source: "workspace" as const }],
@@ -129,11 +185,20 @@ describe("createChatStore follow-up queue", () => {
 		};
 		let steps = applyChatTraceEvent(
 			[],
-			{ type: "turn_steered", prompt: "改成英文版 参考对话「参考记录」", attachments: steerAttachments },
+			{ type: "turn_steered", steerId: "st-1", prompt: "改成英文版 参考对话「参考记录」", attachments: steerAttachments },
 			"2026-12-11T14:00:00.000Z",
 		);
+		steps = applyChatTraceEvent(
+			steps,
+			{ type: "turn_steered", steerId: "st-2", prompt: "先撤回这条" },
+			"2026-12-11T14:00:00.500Z",
+		);
+		expect(steps).toHaveLength(2);
+		expect(steps[0]).toMatchObject({ kind: "steer", status: "waiting", steerId: "st-1", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
+
+		steps = applyChatTraceEvent(steps, { type: "turn_steer_cancelled", steerId: "st-2" });
 		expect(steps).toHaveLength(1);
-		expect(steps[0]).toMatchObject({ kind: "steer", status: "waiting", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
+		expect(steps[0]?.steerId).toBe("st-1");
 
 		steps = applyChatTraceEvent(steps, { type: "thinking_start", contentIndex: 0 }, "2026-12-11T14:00:01.000Z");
 		expect(steps[0]).toMatchObject({ kind: "steer", status: "completed", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
@@ -166,5 +231,50 @@ describe("createChatStore follow-up queue", () => {
 		);
 		// 1 bound file + 1 loose file + 1 sessionRef = 3
 		expect(screen.getByText("3")).toBeTruthy();
+	});
+
+	it("withdraws a pending steer via DELETE and keeps trace intact when already consumed (409)", async () => {
+		let state = {
+			isSending: true,
+			followUpQueues: new Map<string, FollowUpItem[]>(),
+			followUpPausedSessions: new Set<string>(),
+			streamingTrace: [
+				{ id: "steer:0", steerId: "st-1", kind: "steer" as const, status: "waiting" as const, title: "第一条", text: "第一条", startedAt: 1 },
+				{ id: "steer:1", steerId: "st-2", kind: "steer" as const, status: "waiting" as const, title: "第二条", text: "第二条", startedAt: 2 },
+			],
+		} as unknown as ChatState;
+
+		const slice = createChatFollowUpSlice({
+			get: () => state,
+			set: (patch: Partial<ChatState> | ((curr: ChatState) => Partial<ChatState>)) => {
+				const next = typeof patch === "function" ? patch(state) : patch;
+				state = { ...state, ...next };
+			},
+			getActiveOwner: () => ({
+				sessionId: "s1",
+				turnId: "turn-1",
+				generation: 1,
+				controller: new AbortController(),
+			}),
+			getCurrentSessionContext: () => "s1",
+		} as unknown as Parameters<typeof createChatFollowUpSlice>[0]);
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, cancelled: true }), { status: 200 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({ error: "steer_already_consumed" }), { status: 409 }));
+		try {
+			await expect(slice.actions.cancelPendingSteer("st-1")).resolves.toBe(true);
+			expect(fetchSpy).toHaveBeenNthCalledWith(
+				1,
+				"/api/chat/s1/turn-1/steer/st-1",
+				expect.objectContaining({ method: "DELETE" }),
+			);
+			expect(state.streamingTrace.map((s) => s.steerId)).toEqual(["st-2"]);
+
+			await expect(slice.actions.cancelPendingSteer("st-2")).resolves.toBe(false);
+			expect(state.streamingTrace.map((s) => s.steerId)).toEqual(["st-2"]);
+		} finally {
+			fetchSpy.mockRestore();
+		}
 	});
 });

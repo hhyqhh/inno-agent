@@ -32,6 +32,7 @@ function createFakeExecutor(overrides: Partial<AgentExecutor> = {}): AgentExecut
 		runManualCompactionInSession: vi.fn(async () => ""),
 		abortPromptForTurnToken: vi.fn(async () => true),
 		steerPromptForTurnToken: vi.fn(async () => true),
+		cancelSteerForTurnToken: vi.fn(async () => true),
 		abortJobPromptInSession: vi.fn(async () => false),
 		branchSessionBeforeUserMessage: vi.fn(async () => ({ replacedEntryId: "a", branchMarkerId: "b" })),
 		appendAssistantNotificationInSession: vi.fn(async () => {}),
@@ -260,8 +261,24 @@ describe("TurnOrchestrator", () => {
 
 		const steerRes = await orchestrator.steerTurn(active.sessionId, active.turnId, "change plan");
 		expect(steerRes.kind).toBe("steered");
-		expect(executor.steerPromptForTurnToken).toHaveBeenCalledWith(active.turnId, "change plan", undefined);
-		expect(active.history.some((e) => e.event.type === "turn_steered")).toBe(true);
+		if (steerRes.kind !== "steered") throw new Error("expected steered");
+		expect(executor.steerPromptForTurnToken).toHaveBeenCalledWith(
+			active.turnId,
+			"change plan",
+			undefined,
+			undefined,
+			steerRes.steerId,
+		);
+		expect(active.history.some((e) => e.event.type === "turn_steered" && e.event.steerId === steerRes.steerId)).toBe(true);
+
+		const cancelRes = await orchestrator.cancelSteerTurn(active.sessionId, active.turnId, steerRes.steerId);
+		expect(cancelRes.kind).toBe("cancelled");
+		expect(executor.cancelSteerForTurnToken).toHaveBeenCalledWith(active.turnId, steerRes.steerId);
+		expect(active.history.some((e) => e.event.type === "turn_steer_cancelled" && e.event.steerId === steerRes.steerId)).toBe(true);
+
+		vi.mocked(executor.cancelSteerForTurnToken).mockResolvedValueOnce(false);
+		const lateCancelRes = await orchestrator.cancelSteerTurn(active.sessionId, active.turnId, "steer-late");
+		expect(lateCancelRes.kind).toBe("already_applied");
 
 		const abortRes = await orchestrator.abortTurn(active.sessionId, active.turnId);
 		expect(abortRes.kind).toBe("aborted");

@@ -142,6 +142,8 @@ export interface ChatTraceStep {
 	eventPhase?: "start" | "update" | "end";
 	eventDetail?: unknown;
 	workspaceChanges?: WorkspaceFileChange[];
+	/** Server-assigned identifier for a live mid-turn steer instruction. */
+	steerId?: string;
 	/** Structured attachments/sessionRefs carried by a mid-turn steer message. */
 	attachments?: ChatAttachments;
 	attempt?: number;
@@ -288,7 +290,8 @@ export type ChatStreamEvent = (
 	| { type: "skill_loaded"; count: number; skills?: Array<{ name: string; description?: string; path?: string; source?: string }> }
 	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string }
 	| { type: "system_event"; eventType: string; phase?: "start" | "update" | "end"; summary?: string; detail?: unknown; attempt?: number; success?: boolean }
-	| { type: "turn_steered"; prompt: string; imageCount?: number; attachments?: ChatAttachments }
+	| { type: "turn_steered"; steerId?: string; prompt: string; imageCount?: number; attachments?: ChatAttachments }
+	| { type: "turn_steer_cancelled"; steerId: string }
 	| { type: "done"; fullText: string; persisted: true; finalMessageCount: number; finalSessionRevision: string }
 	| { type: "error"; message: string; code?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }
 	| { type: "aborted"; message?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }

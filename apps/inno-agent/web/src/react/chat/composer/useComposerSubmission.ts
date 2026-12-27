@@ -140,6 +140,11 @@ export function useComposerSubmission({
 		useChatStore.getState().removeFollowUp(currentSessionId, id);
 	}, [currentSessionId]);
 
+	const handleReorderFollowUps = useCallback((orderedIds: string[]) => {
+		if (!currentSessionId) return;
+		useChatStore.getState().reorderFollowUps(currentSessionId, orderedIds);
+	}, [currentSessionId]);
+
 	const handleResumeFollowUps = useCallback(() => {
 		if (!currentSessionId) return;
 		useChatStore.getState().resumeFollowUps(currentSessionId);
@@ -544,6 +549,7 @@ export function useComposerSubmission({
 		clearComposerInput,
 		handleEditFollowUp,
 		handleRemoveFollowUp,
+		handleReorderFollowUps,
 		handleResumeFollowUps,
 		handleClearFollowUps,
 		handleSteerFollowUp,

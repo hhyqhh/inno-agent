@@ -99,6 +99,13 @@ export type MasterToWorkerMessage =
 			prompt: string;
 			images?: ImageContent[];
 			attachmentContext?: string;
+			steerId?: string;
+	  }
+	| {
+			type: "turn:cancel_steer";
+			reqId: string;
+			turnId: string;
+			steerId: string;
 	  }
 	| {
 			type: "session:op";
@@ -163,6 +170,12 @@ export type WorkerToMasterMessage =
 	  }
 	| {
 			type: "turn:steer_result";
+			reqId: string;
+			ok: boolean;
+			error?: string;
+	  }
+	| {
+			type: "turn:cancel_steer_result";
 			reqId: string;
 			ok: boolean;
 			error?: string;

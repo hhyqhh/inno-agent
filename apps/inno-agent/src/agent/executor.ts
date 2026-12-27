@@ -15,6 +15,7 @@ import {
 	abortPromptForTurnToken,
 	appendAssistantNotificationInSession,
 	branchSessionBeforeUserMessage,
+	cancelSteerForTurnToken,
 	persistCancelledQueuedTurn,
 	persistPendingUserTurn,
 	refreshConfiguredProviders,
@@ -79,7 +80,8 @@ export interface AgentExecutor {
 		cwdOverride?: string,
 	): Promise<string>;
 	abortPromptForTurnToken(token: string): Promise<boolean>;
-	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean>;
+	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean>;
+	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean>;
 	abortJobPromptInSession(sessionPath: string): Promise<boolean>;
 	branchSessionBeforeUserMessage(
 		sessionPath: string,
@@ -164,8 +166,12 @@ export class InProcessAgentExecutor implements AgentExecutor {
 		return abortPromptForTurnToken(token);
 	}
 
-	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string): Promise<boolean> {
-		return steerPromptForTurnToken(token, prompt, images, attachmentContext);
+	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
+		return steerPromptForTurnToken(token, prompt, images, attachmentContext, steerId);
+	}
+
+	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
+		return cancelSteerForTurnToken(token, steerId);
 	}
 
 	abortJobPromptInSession(sessionPath: string): Promise<boolean> {

@@ -1,10 +1,12 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useReducedMotion } from "motion/react";
-import { ChevronRight, Zap } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
+import { useChatStore } from "../../stores/chat-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
+import { pushNotice } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import type { AttachmentOpenHandler, AttachmentUrlResolver } from "./UserMessageContent.js";
 import {
@@ -16,6 +18,7 @@ import {
 import { TraceCollapsible, useContinuousGroupKeys } from "./trace-motion.js";
 import {
 	LiveTraceBody,
+	PendingSteerBar,
 	SteerBubbleCard,
 	TraceBody,
 	TraceLiveFooter,
@@ -73,6 +76,8 @@ export interface AgentTraceTimelineProps {
 	 *  card — the gate parks before the tool row exists, so there is nothing
 	 *  to anchor to). */
 	trailingCard?: ReactNode;
+	/** Optional override for cancelling an unconsumed pending steer (defaults to `useChatStore`). */
+	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 }
 
 const NOOP_TOGGLE = () => undefined;
@@ -113,6 +118,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	answeredQuestionnaires = EMPTY_QUESTIONNAIRES,
 	pendingQuestion,
 	trailingCard,
+	onCancelPendingSteer,
 }: AgentTraceTimelineProps) {
 	const reducedMotion = useReducedMotion();
 	const { t, i18n } = useTranslation();
@@ -121,6 +127,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		(s) => s.settings?.ui?.taskProcessDisplay ?? "summary",
 	);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+	const [cancellingSteerIds, setCancellingSteerIds] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
 	const wasLiveRef = useRef(isSending || animateSettleOnMount);
 	if (isSending) wasLiveRef.current = true;
@@ -137,6 +144,38 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			return next;
 		});
 	}, []);
+
+	const handleCancelPendingSteer = useCallback((steerId: string) => {
+		if (!steerId || cancellingSteerIds.has(steerId)) return;
+		setCancellingSteerIds((current) => {
+			const next = new Set(current);
+			next.add(steerId);
+			return next;
+		});
+		const run = onCancelPendingSteer
+			? Promise.resolve(onCancelPendingSteer(steerId))
+			: useChatStore.getState().cancelPendingSteer(steerId);
+		void run
+			.then((ok) => {
+				if (!ok) {
+					pushNotice({
+						id: "chat-toast:steer-cancel-late",
+						scope: "chat",
+						tone: "neutral",
+						title: t("chat.followUp.steerCancelTooLate", "该指令已进入当前步骤，无法撤回"),
+						duration: 2600,
+					});
+				}
+			})
+			.finally(() => {
+				setCancellingSteerIds((current) => {
+					if (!current.has(steerId)) return current;
+					const next = new Set(current);
+					next.delete(steerId);
+					return next;
+				});
+			});
+	}, [cancellingSteerIds, onCancelPendingSteer, t]);
 
 	const visibleSteps = useMemo(() => {
 		const nextSteps = visibleTraceSteps(steps);
@@ -178,6 +217,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		const map = new Map<ChatTraceStep, number>();
 		steerSteps.forEach((step, idx) => map.set(step, idx));
 		return map;
+	}, [steerSteps]);
+	const lastPendingSteerStep = useMemo(() => {
+		for (let i = steerSteps.length - 1; i >= 0; i -= 1) {
+			if (steerSteps[i]!.status === "waiting") return steerSteps[i]!;
+		}
+		return null;
 	}, [steerSteps]);
 	const flowSteps = showText ? effectiveVisibleSteps : processSteps;
 	const hasTextPayload = flowSteps.some((step) => isTextKind(step.kind) && Boolean(step.text?.trim()));
@@ -348,16 +393,22 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 
 	const renderSteerBubble = (step: ChatTraceStep, key: string, compactSpacing = false): ReactNode => {
 		const isPending = step.status === "waiting";
+		const isLastPending = isPending && step === lastPendingSteerStep;
 		// Use a plain <div> instead of <motion.div animate={{ y: 0 }}> so
 		// Framer Motion never overwrites our WAAPI FLIP `transform` on mount.
 		const liveEntryClass = isSending && !reducedMotion
 			? " inno-steer-live-enter [animation:inno-steer-live-enter_var(--inno-dur-modal)_var(--inno-ease-out)_both]"
 			: "";
 		const steerOrdinal = steerOrdinalByStep.get(step);
+		const spacingClass = compactSpacing
+			? ""
+			: isPending
+				? (isLastPending ? "mt-3 mb-4" : "mt-2.5 mb-2")
+				: "mt-3 mb-7";
 		return (
 			<div
 				key={key}
-				className={`flex w-full flex-col items-end ${compactSpacing ? "" : "mt-3 mb-7"}${liveEntryClass}`}
+				className={`flex w-full flex-col items-end ${spacingClass}${liveEntryClass}`}
 				data-trace-kind="steer"
 				data-steer-status={step.status}
 				data-flip-id={steerOrdinal !== undefined ? `steer:${steerOrdinal}` : undefined}
@@ -371,10 +422,14 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					onOpenSession={onOpenSession}
 				/>
 				<TraceCollapsible open={isPending}>
-					<div className="mt-1 inline-flex items-center gap-1 pr-1 text-xs leading-tight text-[var(--inno-text-muted)]">
-						<Zap size={11} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-						<span>{t("chat.followUp.steerPending", "待当前步骤结束生效")}</span>
-					</div>
+					<PendingSteerBar
+						content={step.text || step.title}
+						steerId={step.steerId}
+						isLastPending={isLastPending}
+						isCancelling={Boolean(step.steerId && cancellingSteerIds.has(step.steerId))}
+						reducedMotion={Boolean(reducedMotion)}
+						onCancel={isSending ? handleCancelPendingSteer : undefined}
+					/>
 				</TraceCollapsible>
 			</div>
 		);

@@ -1,4 +1,5 @@
-import { steerChat } from "../api/chat.js";
+import { cancelSteerChat, steerChat } from "../api/chat.js";
+import { applyChatTraceEvent } from "../utils/chat-trace.js";
 import { hasAttachmentFiles } from "./chat-history-helpers.js";
 import type { ActiveStreamOwner, ChatState, ChatStoreRuntimeContext, FollowUpItem } from "./chat-store-types.js";
 
@@ -11,11 +12,13 @@ type FollowUpActions = Pick<
 	| "isFollowUpPaused"
 	| "enqueueFollowUp"
 	| "removeFollowUp"
+	| "reorderFollowUps"
 	| "popFollowUpForEdit"
 	| "clearFollowUps"
 	| "resumeFollowUps"
 	| "steerCurrentTurn"
 	| "steerFollowUp"
+	| "cancelPendingSteer"
 >;
 
 /**
@@ -117,6 +120,27 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 			ctx.set({ followUpQueues: nextQueues, followUpPausedSessions: nextPaused });
 		},
 
+		reorderFollowUps: (sessionId, orderedIds) => {
+			const state = ctx.get();
+			const list = state.followUpQueues.get(sessionId);
+			if (!list || list.length <= 1) return;
+			const byId = new Map(list.map((item) => [item.id, item]));
+			const next: FollowUpItem[] = [];
+			for (const id of orderedIds) {
+				const item = byId.get(id);
+				if (item) {
+					next.push(item);
+					byId.delete(id);
+				}
+			}
+			for (const remaining of byId.values()) next.push(remaining);
+			const unchanged = next.length === list.length && next.every((item, idx) => item.id === list[idx]?.id);
+			if (unchanged) return;
+			const nextQueues = new Map(state.followUpQueues);
+			nextQueues.set(sessionId, next);
+			ctx.set({ followUpQueues: nextQueues });
+		},
+
 		popFollowUpForEdit: (sessionId, id) => {
 			const list = ctx.get().followUpQueues.get(sessionId);
 			if (!list) return null;
@@ -188,6 +212,20 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 				ctx.set({ followUpQueues: latestQueues });
 			}
 			return ok;
+		},
+
+		cancelPendingSteer: async (steerId) => {
+			const owner = ctx.getActiveOwner();
+			if (!owner || !owner.turnId || !ctx.get().isSending || !steerId) return false;
+			const ok = await cancelSteerChat(owner.sessionId, owner.turnId, steerId);
+			if (!ok) return false;
+			ctx.set({
+				streamingTrace: applyChatTraceEvent(ctx.get().streamingTrace, {
+					type: "turn_steer_cancelled",
+					steerId,
+				}),
+			});
+			return true;
 		},
 	};
 

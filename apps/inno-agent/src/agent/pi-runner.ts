@@ -134,8 +134,13 @@ export function steerPromptForTurnToken(
 	prompt: string,
 	images?: ImageContent[],
 	attachmentContext?: string,
+	steerId?: string,
 ): Promise<boolean> {
-	return defaultPiRuntime.steerPromptForTurnToken(token, prompt, images, attachmentContext);
+	return defaultPiRuntime.steerPromptForTurnToken(token, prompt, images, attachmentContext, steerId);
+}
+
+export function cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
+	return defaultPiRuntime.cancelSteerForTurnToken(token, steerId);
 }
 
 export function abortJobPromptInSession(sessionPath: string): Promise<boolean> {

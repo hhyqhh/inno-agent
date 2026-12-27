@@ -167,7 +167,8 @@ export function dispatchWorkerMessage(
 			}
 			return;
 		}
-		case "turn:steer_result": {
+		case "turn:steer_result":
+		case "turn:cancel_steer_result": {
 			const pending = worker.pendingSteers.get(msg.reqId);
 			if (!pending) return;
 			clearTimeout(pending.timer);
@@ -456,13 +457,12 @@ export function dispatchWorkerTurn(params: DispatchWorkerTurnParams): Promise<{
 	});
 }
 
-export function steerWorkerTurn(
+function dispatchTurnSteerAck(
 	worker: WorkerRecord,
 	token: string,
-	prompt: string,
 	steerTimeoutMs: number,
-	images?: ImageContent[],
-	attachmentContext?: string,
+	timeoutLabel: string,
+	buildMessage: (reqId: string, sessionId: string) => MasterToWorkerMessage,
 ): Promise<boolean> {
 	if (worker.exited || !worker.activeTurn || worker.activeTurn.turnId !== token) {
 		return Promise.resolve(false);
@@ -472,22 +472,53 @@ export function steerWorkerTurn(
 	return new Promise<boolean>((resolve) => {
 		const timer = setTimeout(() => {
 			if (worker.pendingSteers.delete(reqId)) {
-				logger.warn({ workerId: worker.id, turnId: token, reqId }, "turn:steer timed out awaiting worker ACK");
+				logger.warn({ workerId: worker.id, turnId: token, reqId }, timeoutLabel);
 				resolve(false);
 			}
 		}, steerTimeoutMs);
 		timer.unref?.();
 		worker.pendingSteers.set(reqId, { resolve, timer });
-		sendWorkerMessage(worker, {
-			type: "turn:steer",
-			reqId,
-			turnId: token,
-			sessionId,
-			prompt,
-			images,
-			...(attachmentContext ? { attachmentContext } : {}),
-		});
+		if (!sendWorkerMessage(worker, buildMessage(reqId, sessionId))) {
+			clearTimeout(timer);
+			worker.pendingSteers.delete(reqId);
+			resolve(false);
+		}
 	});
+}
+
+export function steerWorkerTurn(
+	worker: WorkerRecord,
+	token: string,
+	prompt: string,
+	steerTimeoutMs: number,
+	images?: ImageContent[],
+	attachmentContext?: string,
+	steerId?: string,
+): Promise<boolean> {
+	return dispatchTurnSteerAck(worker, token, steerTimeoutMs, "turn:steer timed out awaiting worker ACK", (reqId, sessionId) => ({
+		type: "turn:steer",
+		reqId,
+		turnId: token,
+		sessionId,
+		prompt,
+		images,
+		...(attachmentContext ? { attachmentContext } : {}),
+		...(steerId ? { steerId } : {}),
+	}));
+}
+
+export function cancelWorkerSteer(
+	worker: WorkerRecord,
+	token: string,
+	steerId: string,
+	steerTimeoutMs: number,
+): Promise<boolean> {
+	return dispatchTurnSteerAck(worker, token, steerTimeoutMs, "turn:cancel_steer timed out awaiting worker ACK", (reqId) => ({
+		type: "turn:cancel_steer",
+		reqId,
+		turnId: token,
+		steerId,
+	}));
 }
 
 export interface ExecutePoolTurnParams {

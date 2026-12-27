@@ -233,11 +233,16 @@ process.on("message", async (msg) => {
       rpcId: "steer-ack-" + msg.turnId,
       service: "mcp_status",
       method: "steered",
-      params: { turnId: msg.turnId, prompt: msg.prompt, pid: process.pid, accepted },
+      params: { turnId: msg.turnId, prompt: msg.prompt, steerId: msg.steerId, pid: process.pid, accepted },
     });
     if (msg.reqId) {
       process.send({ type: "turn:steer_result", reqId: msg.reqId, ok: accepted });
     }
+    return;
+  }
+  if (msg.type === "turn:cancel_steer") {
+    const cancelled = msg.steerId !== "ALREADY_APPLIED";
+    process.send({ type: "turn:cancel_steer_result", reqId: msg.reqId, ok: cancelled });
     return;
   }
   if (msg.type === "config:sync") {
@@ -527,8 +532,11 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 
 		await vi.waitFor(() => expect(started).toBe(true), { timeout: 3_000 });
 
-		const ok = await pool.steerPromptForTurnToken("turn-steer-1", "改用方案 B");
+		const ok = await pool.steerPromptForTurnToken("turn-steer-1", "改用方案 B", undefined, undefined, "steer-1");
 		expect(ok).toBe(true);
+		expect(await pool.cancelSteerForTurnToken("turn-steer-1", "steer-1")).toBe(true);
+		expect(await pool.cancelSteerForTurnToken("turn-steer-1", "ALREADY_APPLIED")).toBe(false);
+		expect(await pool.cancelSteerForTurnToken("non-existent-turn", "steer-1")).toBe(false);
 		// Worker explicitly rejecting steer must propagate `false` (no false positive).
 		expect(await pool.steerPromptForTurnToken("turn-steer-1", "REJECT_STEER")).toBe(false);
 		expect(await pool.steerPromptForTurnToken("non-existent-turn", "nope")).toBe(false);

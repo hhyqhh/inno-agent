@@ -359,9 +359,20 @@ export class CheckInStore implements CheckInStorePort {
 		return (await this.statusAsync(now)).todayCheckedIn;
 	}
 
-	private claimedOccurrences = new Set<string>();
+	private static readonly MAX_MEMORY_CLAIMED_OCCURRENCES = 2_000;
+	private claimedOccurrences = new Map<string, number>();
 	/** Short-lived handoff locks from POST /api/checkins/claim until the stream starts. */
 	private reservedOccurrences = new Map<string, number>();
+
+	private recordMemoryClaim(occurrenceId: string, nowMs: number = Date.now()): void {
+		this.claimedOccurrences.delete(occurrenceId);
+		this.claimedOccurrences.set(occurrenceId, nowMs);
+		while (this.claimedOccurrences.size > CheckInStore.MAX_MEMORY_CLAIMED_OCCURRENCES) {
+			const oldest = this.claimedOccurrences.keys().next().value;
+			if (oldest === undefined) break;
+			this.claimedOccurrences.delete(oldest);
+		}
+	}
 
 	private pruneExpiredReservations(nowMs: number = Date.now()): void {
 		for (const [id, expiresAt] of this.reservedOccurrences) {
@@ -393,7 +404,7 @@ export class CheckInStore implements CheckInStorePort {
 		this.pruneExpiredReservations();
 		if (this.claimedOccurrences.has(occurrenceId)) return false;
 		this.reservedOccurrences.delete(occurrenceId);
-		this.claimedOccurrences.add(occurrenceId);
+		this.recordMemoryClaim(occurrenceId);
 		return true;
 	}
 
@@ -447,7 +458,7 @@ export class CheckInStore implements CheckInStorePort {
 		});
 		if (acquired) {
 			this.reservedOccurrences.delete(occurrenceId);
-			this.claimedOccurrences.add(occurrenceId);
+			this.recordMemoryClaim(occurrenceId, nowMs);
 		}
 		return acquired;
 	}

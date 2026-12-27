@@ -319,4 +319,42 @@ describe("deferred scheduled reminders (no auto-execute)", () => {
 		expect(listDeferredRuns()).toEqual([]);
 		await siblingStore.releaseOccurrenceClaimAsync(occurrenceId);
 	});
+
+	it("expires stopped reminders past endOfDayMs + 24h even for one-off runAt jobs", async () => {
+		vi.setSystemTime(new Date("2026-12-25T15:55:00.000Z"));
+		const job = jobStore.create({
+			name: "one-off",
+			cron: "55 23 * * *",
+			runAt: "2026-12-25T15:55:00.000Z",
+			timezone: "Asia/Shanghai",
+			enabled: true,
+			taskType: "daily_review",
+			prompt: "review",
+		});
+		const scheduledAt = "2026-12-25T15:55:00.000Z";
+		const occurrenceId = `${job.id}:${scheduledAt}`;
+
+		deferScheduledRun(job, scheduledAt, occurrenceId);
+		await flushMicrotasks();
+		// Complete initial + 3 follow-up reminders so entry enters "stopped" phase.
+		for (let i = 0; i < 3; i++) {
+			vi.advanceTimersByTime(60_000);
+			await waitForCondition(() => listDeferredRuns().length === 0);
+			vi.advanceTimersByTime(15 * 60_000);
+			await waitForCondition(() => pushCalls.length === i + 2);
+		}
+		vi.advanceTimersByTime(60_000);
+		await waitForCondition(() => listDeferredRuns().length === 0);
+
+		// Within 24h after midnight, stopped entry still suppresses re-firing.
+		deferScheduledRun(job, scheduledAt, occurrenceId);
+		await flushMicrotasks();
+		expect(pushCalls).toHaveLength(4);
+
+		// After >24h past endOfDayMs/stoppedAtMs, stopped entry is pruned.
+		vi.advanceTimersByTime(25 * 60 * 60_000);
+		deferScheduledRun(job, scheduledAt, occurrenceId);
+		await flushMicrotasks();
+		expect(pushCalls).toHaveLength(5);
+	});
 });

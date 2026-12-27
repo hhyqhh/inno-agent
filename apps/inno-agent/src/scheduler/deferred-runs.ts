@@ -40,6 +40,9 @@ export interface DeferredRunWiring {
 
 type ReminderPhase = "active" | "waiting" | "stopped";
 
+const MAX_STOPPED_REMINDERS = 64;
+const STOPPED_RETENTION_AFTER_EOD_MS = 24 * 60 * 60_000;
+
 interface ReminderEntry {
 	jobId: string;
 	jobName: string;
@@ -50,6 +53,7 @@ interface ReminderEntry {
 	phase: ReminderPhase;
 	deadline: string;
 	isFinalReminder: boolean;
+	stoppedAtMs?: number;
 	timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -57,6 +61,24 @@ const wiring: { current: DeferredRunWiring | null } = { current: null };
 // Keep entries across "active" -> "waiting" -> "stopped" so CronScheduler's 5s
 // tick never re-fires the same occurrenceId after a reminder ends unanswered.
 const reminders = new Map<string, ReminderEntry>();
+
+function pruneStoppedReminders(nowMs: number = Date.now()): void {
+	const stopped: Array<[string, number]> = [];
+	for (const [id, entry] of [...reminders.entries()]) {
+		if (entry.phase !== "stopped") continue;
+		const expiresAt = Math.max(entry.endOfDayMs, entry.stoppedAtMs ?? 0) + STOPPED_RETENTION_AFTER_EOD_MS;
+		if (nowMs >= expiresAt) {
+			reminders.delete(id);
+			continue;
+		}
+		stopped.push([id, entry.stoppedAtMs ?? entry.endOfDayMs]);
+	}
+	if (stopped.length <= MAX_STOPPED_REMINDERS) return;
+	stopped.sort((a, b) => a[1] - b[1]);
+	for (let i = 0; i < stopped.length - MAX_STOPPED_REMINDERS; i++) {
+		reminders.delete(stopped[i]![0]);
+	}
+}
 
 export function configureDeferredRuns(next: DeferredRunWiring): void {
 	wiring.current = next;
@@ -212,7 +234,9 @@ async function handleCountdownEnd(entry: ReminderEntry): Promise<void> {
 		// Leave the slot status as "pending" (incomplete) without writing "skipped",
 		// and retain the stopped entry to prevent CronScheduler's 5s tick from re-firing.
 		entry.phase = "stopped";
+		entry.stoppedAtMs = nowMs;
 		entry.timer = null;
+		pruneStoppedReminders(nowMs);
 		logger.info(
 			{ jobId: entry.jobId, occurrenceId: entry.occurrenceId, followUpCount: entry.followUpCount },
 			"Scheduled reminder stopped unanswered; slot remains incomplete",
@@ -264,6 +288,9 @@ async function handleRepeatTick(entry: ReminderEntry): Promise<void> {
 export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurrenceId: string): void {
 	const cfg = wiring.current;
 	if (!cfg) return;
+	// Expire/cap stopped entries before checking `reminders.has(...)` so
+	// stale stopped one-off `job.runAt` entries are reclaimed promptly.
+	pruneStoppedReminders();
 	if (cfg.checkInStore?.isOccurrenceClaimed(occurrenceId)) return;
 	if (reminders.has(occurrenceId)) return;
 

@@ -179,9 +179,15 @@ export class JobStore {
 			return updatedJob;
 		});
 		// Keep the chain alive even if this mutation rejects; swallow in the
-		// stored link so later mutations still run. The caller gets the real
-		// promise (with its rejection) as the return value.
-		this.mutationChains.set(id, next.then(() => undefined, () => undefined));
+		// stored link so later mutations still run. Drop settled tail entries
+		// only if no newer mutation replaced this tail.
+		const tail = next.then(() => undefined, () => undefined);
+		this.mutationChains.set(id, tail);
+		void tail.finally(() => {
+			if (this.mutationChains.get(id) === tail) {
+				this.mutationChains.delete(id);
+			}
+		});
 		return next;
 	}
 

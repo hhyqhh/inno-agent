@@ -5,7 +5,7 @@ import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "../utils/file-helpers.js";
 import type { ChatAttachments } from "./attachments.js";
 import { readAttachmentsMetadata } from "./attachments-store.js";
-import { readTraceMetadata } from "./trace-store.js";
+import { readSessionTraces } from "./trace-store.js";
 
 /**
  * The workspace activity sidecar deliberately stores metadata only.  It never
@@ -377,8 +377,7 @@ function legacyTraceActivities(
 	workspaceId: string,
 	workspaceRoot: string,
 ): { files: WorkspaceFileActivity[]; incomplete: boolean; hasTrace: boolean } {
-	const traceMetadata = readTraceMetadata(dataDir);
-	const entries = traceMetadata[sessionId] ?? [];
+	const entries = readSessionTraces(dataDir, sessionId);
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
 	for (const entry of entries) {

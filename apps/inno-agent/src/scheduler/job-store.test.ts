@@ -242,4 +242,17 @@ describe("JobStore.listAsync", () => {
 		expect(await store.deleteAsync(b.id)).toBe(true);
 		expect((await store.listAsync()).map((j) => j.id).sort()).toEqual([a.id, c.id].sort());
 	});
+
+	it("cleans up settled mutationChains entries on success and rejection", async () => {
+		const created = createJob({ name: "chain-cleanup" });
+		await store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 }));
+		await expect(
+			store.mutate(created.id, () => {
+				throw new Error("boom");
+			}),
+		).rejects.toThrow("boom");
+		// Allow tail.finally microtask to delete the settled entry.
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect((store as unknown as { mutationChains: Map<string, Promise<void>> }).mutationChains.size).toBe(0);
+	});
 });

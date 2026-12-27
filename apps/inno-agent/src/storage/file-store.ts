@@ -1,7 +1,111 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { appendFile, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { appendFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+
+export const DEFAULT_MAX_JSONL_ARCHIVES = 5;
+
+export interface JsonWriteOptions {
+	mode?: number;
+	/** Write minified single-line JSON (recommended for machine-owned sidecars). Defaults to pretty-printed (`false`). */
+	compact?: boolean;
+}
+
+export interface AppendJsonlOptions {
+	maxBytes?: number;
+	/** Maximum number of rotated `.archive` siblings to retain when `maxBytes` is set (default `5`). */
+	maxArchives?: number;
+	/** Optional age limit (ms) for rotated `.archive` siblings. */
+	maxArchiveAgeMs?: number;
+}
+
+function serializeJsonPayload(data: unknown, compact?: boolean): string {
+	return (compact ? JSON.stringify(data) : JSON.stringify(data, null, 2)) + "\n";
+}
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function archiveRegexFor(filePath: string): RegExp {
+	return new RegExp(`^${escapeRegExp(basename(filePath))}\\..+\\.archive$`);
+}
+
+function pruneJsonlArchivesSync(filePath: string, options: AppendJsonlOptions): void {
+	const maxArchives = options.maxArchives ?? DEFAULT_MAX_JSONL_ARCHIVES;
+	const maxAgeMs = options.maxArchiveAgeMs;
+	if (maxArchives < 0 && maxAgeMs === undefined) return;
+	const dir = dirname(filePath);
+	const matcher = archiveRegexFor(filePath);
+	const now = Date.now();
+	const archives: Array<{ path: string; name: string; mtimeMs: number }> = [];
+	try {
+		for (const name of readdirSync(dir)) {
+			if (!matcher.test(name)) continue;
+			const fullPath = join(dir, name);
+			try {
+				const info = statSync(fullPath);
+				if (!info.isFile()) continue;
+				archives.push({ path: fullPath, name, mtimeMs: info.mtimeMs });
+			} catch {
+				// Ignore vanished archives.
+			}
+		}
+	} catch {
+		return;
+	}
+	archives.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+	let kept = 0;
+	for (const archive of archives) {
+		const expired = maxAgeMs !== undefined && now - archive.mtimeMs > maxAgeMs;
+		const overLimit = maxArchives >= 0 && kept >= maxArchives;
+		if (expired || overLimit) {
+			try {
+				unlinkSync(archive.path);
+			} catch {
+				// Best-effort cleanup.
+			}
+			continue;
+		}
+		kept += 1;
+	}
+}
+
+async function pruneJsonlArchivesAsync(filePath: string, options: AppendJsonlOptions): Promise<void> {
+	const maxArchives = options.maxArchives ?? DEFAULT_MAX_JSONL_ARCHIVES;
+	const maxAgeMs = options.maxArchiveAgeMs;
+	if (maxArchives < 0 && maxAgeMs === undefined) return;
+	const dir = dirname(filePath);
+	const matcher = archiveRegexFor(filePath);
+	const now = Date.now();
+	const archives: Array<{ path: string; name: string; mtimeMs: number }> = [];
+	try {
+		for (const name of await readdir(dir)) {
+			if (!matcher.test(name)) continue;
+			const fullPath = join(dir, name);
+			try {
+				const info = await stat(fullPath);
+				if (!info.isFile()) continue;
+				archives.push({ path: fullPath, name, mtimeMs: info.mtimeMs });
+			} catch {
+				// Ignore vanished archives.
+			}
+		}
+	} catch {
+		return;
+	}
+	archives.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+	let kept = 0;
+	for (const archive of archives) {
+		const expired = maxAgeMs !== undefined && now - archive.mtimeMs > maxAgeMs;
+		const overLimit = maxArchives >= 0 && kept >= maxArchives;
+		if (expired || overLimit) {
+			await unlink(archive.path).catch(() => {});
+			continue;
+		}
+		kept += 1;
+	}
+}
 
 type FileStoreWarnLogger = (contextOrMessage: Record<string, unknown> | string, message?: string) => void;
 
@@ -71,8 +175,8 @@ function writeTextSyncAtomic(filePath: string, payload: string, mode?: number): 
  * final file — including pre-existing files left over from before the option
  * was introduced, whose permissions are corrected in place.
  */
-export function writeJson<T>(filePath: string, data: T, options?: { mode?: number }): void {
-	writeTextSyncAtomic(filePath, JSON.stringify(data, null, 2) + "\n", options?.mode);
+export function writeJson<T>(filePath: string, data: T, options?: JsonWriteOptions): void {
+	writeTextSyncAtomic(filePath, serializeJsonPayload(data, options?.compact), options?.mode);
 }
 
 /**
@@ -93,13 +197,14 @@ export function writeJsonl<T>(filePath: string, records: T[]): void {
  * this to bound unbounded growth; live-state logs (e.g. dedupe) must NOT, since
  * rotation silently drops entries that are still meaningful.
  */
-export function appendJsonl<T>(filePath: string, record: T, options?: { maxBytes?: number }): void {
+export function appendJsonl<T>(filePath: string, record: T, options?: AppendJsonlOptions): void {
 	ensureDir(dirname(filePath));
 	if (options?.maxBytes && existsSync(filePath)) {
 		try {
 			if (statSync(filePath).size >= options.maxBytes) {
 				const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-				renameSync(filePath, `${filePath}.${stamp}.archive`);
+				renameSync(filePath, `${filePath}.${stamp}-${randomUUID().slice(0, 6)}.archive`);
+				pruneJsonlArchivesSync(filePath, options);
 			}
 		} catch (err) {
 			// Rotation is best-effort: failing to archive must never drop the record.
@@ -190,14 +295,15 @@ export async function readJsonlTailAsync<T>(filePath: string, maxBytes: number):
 export async function appendJsonlAsync<T>(
 	filePath: string,
 	record: T,
-	options?: { maxBytes?: number },
+	options?: AppendJsonlOptions,
 ): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
 	if (options?.maxBytes) {
 		try {
 			if ((await stat(filePath)).size >= options.maxBytes) {
 				const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-				await rename(filePath, `${filePath}.${stamp}.archive`);
+				await rename(filePath, `${filePath}.${stamp}-${randomUUID().slice(0, 6)}.archive`);
+				await pruneJsonlArchivesAsync(filePath, options);
 			}
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -263,13 +369,19 @@ export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promi
 	}
 }
 
+type PendingJsonWrite = {
+	data: unknown;
+	compact?: boolean;
+};
+
 type PendingJsonUpdate = {
 	defaultValue: unknown;
 	updater: (current: unknown) => unknown;
 	onPersisted?: (next: unknown) => void;
+	compact?: boolean;
 };
 
-const pendingJsonWrites = new Map<string, unknown>();
+const pendingJsonWrites = new Map<string, PendingJsonWrite>();
 const pendingJsonUpdates = new Map<string, PendingJsonUpdate[]>();
 const activeJsonWrites = new Map<string, Promise<void>>();
 
@@ -416,7 +528,7 @@ export async function updateJsonLockedAsync<T>(
 	filePath: string,
 	defaultValue: T,
 	updater: (current: T) => T | Promise<T>,
-	options?: { mode?: number; lock?: FileLockOptions },
+	options?: JsonWriteOptions & { lock?: FileLockOptions },
 ): Promise<T> {
 	const previous = activeJsonWrites.get(filePath);
 	let result!: T;
@@ -432,7 +544,7 @@ export async function updateJsonLockedAsync<T>(
 		await withFileLockAsync(filePath, async () => {
 			const disk = await readJsonAsync(filePath, defaultValue);
 			result = await updater(disk);
-			await writeJsonPayloadAtomic(filePath, JSON.stringify(result, null, 2) + "\n", options?.mode);
+			await writeJsonPayloadAtomic(filePath, serializeJsonPayload(result, options?.compact), options?.mode);
 		}, options?.lock);
 	})();
 	activeJsonWrites.set(filePath, current);
@@ -458,13 +570,13 @@ export async function updateJsonLockedAsync<T>(
 export async function writeJsonAsync<T>(
 	filePath: string,
 	data: T,
-	options?: { mode?: number; lock?: FileLockOptions },
+	options?: JsonWriteOptions & { lock?: FileLockOptions },
 ): Promise<void> {
 	const previous = activeJsonWrites.get(filePath);
 	// Drop any older queued snapshot/patch since this explicit write supersedes it.
 	pendingJsonWrites.delete(filePath);
 	pendingJsonUpdates.delete(filePath);
-	const payload = JSON.stringify(data, null, 2) + "\n";
+	const payload = serializeJsonPayload(data, options?.compact);
 	let current!: Promise<void>;
 	current = (async () => {
 		if (previous) {
@@ -500,11 +612,11 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 		await Promise.resolve();
 		while (pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
 			if (pendingJsonWrites.has(filePath)) {
-				const nextData = pendingJsonWrites.get(filePath);
+				const pending = pendingJsonWrites.get(filePath)!;
 				pendingJsonWrites.delete(filePath);
 				try {
 					await withFileLockAsync(filePath, () =>
-						writeJsonPayloadAtomic(filePath, JSON.stringify(nextData, null, 2) + "\n"),
+						writeJsonPayloadAtomic(filePath, serializeJsonPayload(pending.data, pending.compact)),
 					);
 				} catch (err) {
 					warnLogger({ err, filePath }, "failed to persist JSON file");
@@ -513,6 +625,7 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 			const updates = pendingJsonUpdates.get(filePath);
 			if (updates && updates.length > 0) {
 				pendingJsonUpdates.delete(filePath);
+				const compact = updates.every((item) => item.compact === true);
 				try {
 					// Re-read the latest on-disk JSON under a cross-process lock before
 					// applying queued key-level updates so concurrent processes sharing
@@ -527,7 +640,7 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 								warnLogger({ err: itemErr, filePath }, "failed to apply queued JSON update");
 							}
 						}
-						await writeJsonPayloadAtomic(filePath, JSON.stringify(current, null, 2) + "\n");
+						await writeJsonPayloadAtomic(filePath, serializeJsonPayload(current, compact));
 						persisted = current;
 					});
 					if (!pendingJsonWrites.has(filePath) && !pendingJsonUpdates.has(filePath)) {
@@ -561,8 +674,8 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
  * maintain an authoritative in-memory cache. Multiple writes while a flush is
  * queued or in flight collapse into a single atomic `.tmp` + rename write.
  */
-export function scheduleJsonWrite<T>(filePath: string, data: T): Promise<void> {
-	pendingJsonWrites.set(filePath, data);
+export function scheduleJsonWrite<T>(filePath: string, data: T, options?: Pick<JsonWriteOptions, "compact">): Promise<void> {
+	pendingJsonWrites.set(filePath, { data, compact: options?.compact });
 	const existing = activeJsonWrites.get(filePath);
 	// When an explicit write or drain is already in flight, wait until the
 	// follow-up drain persists this newer snapshot as well.
@@ -585,12 +698,14 @@ export function scheduleJsonUpdate<T>(
 	defaultValue: T,
 	updater: (current: T) => T,
 	onPersisted?: (next: T) => void,
+	options?: Pick<JsonWriteOptions, "compact">,
 ): Promise<void> {
 	const queue = pendingJsonUpdates.get(filePath) ?? [];
 	queue.push({
 		defaultValue,
 		updater: updater as (current: unknown) => unknown,
 		onPersisted: onPersisted as ((next: unknown) => void) | undefined,
+		compact: options?.compact,
 	});
 	pendingJsonUpdates.set(filePath, queue);
 	const existing = activeJsonWrites.get(filePath);

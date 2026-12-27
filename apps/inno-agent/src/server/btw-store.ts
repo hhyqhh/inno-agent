@@ -1,18 +1,24 @@
+import { createHash } from "node:crypto";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	flushJsonWrite,
 	getFileRevision,
 	getFileRevisionAsync,
 	hasPendingJsonWrite,
 	readJson,
 	readJsonAsync,
 	scheduleJsonUpdate,
+	scheduleJsonWrite,
 } from "../storage/file-store.js";
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 import type { ModelSwitchNotice, TurnModelConfig } from "../shared/session-model.js";
+import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
 
 export const BTW_STATE_VERSION = 1 as const;
 export const GLOBAL_BTW_SESSION_ID = "__global__";
 export const BTW_INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
+export const MAX_CACHED_BTW_SESSIONS = 32;
 
 export type BtwExchangeStatus = "pending" | "done" | "error";
 
@@ -57,12 +63,15 @@ export interface BtwWindowGeometry {
 	height: number;
 }
 
-export interface BtwPersistedState {
+export interface BtwGlobalState {
 	version: typeof BTW_STATE_VERSION;
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
 	minimized: boolean;
-	docked?: boolean;
+	docked: boolean;
+}
+
+export interface BtwPersistedState extends BtwGlobalState {
 	sessions: Record<string, BtwSessionState>;
 }
 
@@ -81,22 +90,63 @@ const DEFAULT_WINDOW: BtwWindowGeometry = {
 	height: 420,
 };
 
-let cache = new Map<string, { revision: string; state: BtwPersistedState }>();
+const globalCache = new Map<string, { revision: string; global: BtwGlobalState }>();
+const sessionCache = new Map<string, { revision: string; state: BtwSessionState }>();
+const deletedSessionPaths = new Set<string>();
+const sessionWriteGen = new Map<string, number>();
 
+function safeShardFileName(sessionId: string): string {
+	const slug = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_").slice(0, 48) || "session";
+	const hash = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
+	return `${slug}-${hash}.json`;
+}
+
+/** Legacy monolithic sidecar path (`<dataDir>/sessions/btw.json`), retained for auto-migration. */
 export function btwStatePath(dataDir: string): string {
 	return join(dataDir, "sessions", "btw.json");
+}
+
+export function btwGlobalStatePath(dataDir: string): string {
+	return join(dataDir, "sessions", "btw-global.json");
+}
+
+export function btwSessionDir(dataDir: string): string {
+	return join(dataDir, "sessions", "btw");
+}
+
+export function btwSessionStatePath(dataDir: string, sessionId: string): string {
+	const resolved = resolveContainedPath(btwSessionDir(dataDir), safeShardFileName(sessionId));
+	if (!resolved) {
+		throw new Error("Invalid btw session shard path");
+	}
+	return resolved;
+}
+
+async function btwSessionStatePathAsync(dataDir: string, sessionId: string): Promise<string> {
+	const resolved = await resolveContainedPathAsync(btwSessionDir(dataDir), safeShardFileName(sessionId));
+	if (!resolved) {
+		throw new Error("Invalid btw session shard path");
+	}
+	return resolved;
 }
 
 function defaultSession(): BtwSessionState {
 	return { nextTabNumber: 1, activeTabId: null, tabs: [] };
 }
 
-function defaultState(): BtwPersistedState {
+function defaultGlobal(): BtwGlobalState {
 	return {
 		version: BTW_STATE_VERSION,
 		window: { ...DEFAULT_WINDOW },
 		windowInitialized: false,
 		minimized: false,
+		docked: false,
+	};
+}
+
+function defaultState(): BtwPersistedState {
+	return {
+		...defaultGlobal(),
 		sessions: {},
 	};
 }
@@ -216,19 +266,13 @@ function normalizeSession(raw: unknown, restorePending: boolean): BtwSessionStat
 	};
 }
 
-function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedState {
-	const base = defaultState();
+function normalizeGlobal(raw: unknown): BtwGlobalState {
+	const base = defaultGlobal();
 	if (!raw || typeof raw !== "object") return base;
 	const item = raw as Record<string, unknown>;
 	const rawWindow = item.window && typeof item.window === "object"
 		? item.window as Record<string, unknown>
 		: {};
-	const sessions: Record<string, BtwSessionState> = {};
-	if (item.sessions && typeof item.sessions === "object") {
-		for (const [sessionId, session] of Object.entries(item.sessions as Record<string, unknown>)) {
-			if (sessionId) sessions[sessionId] = normalizeSession(session, restorePending);
-		}
-	}
 	return {
 		version: BTW_STATE_VERSION,
 		window: {
@@ -240,108 +284,297 @@ function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedStat
 		windowInitialized: item.windowInitialized === true,
 		minimized: item.minimized === true,
 		docked: item.docked === true,
+	};
+}
+
+function normalizeState(raw: unknown, restorePending: boolean): BtwPersistedState {
+	const base = defaultState();
+	if (!raw || typeof raw !== "object") return base;
+	const item = raw as Record<string, unknown>;
+	const sessions: Record<string, BtwSessionState> = {};
+	if (item.sessions && typeof item.sessions === "object") {
+		for (const [sessionId, session] of Object.entries(item.sessions as Record<string, unknown>)) {
+			if (sessionId) sessions[sessionId] = normalizeSession(session, restorePending);
+		}
+	}
+	return {
+		...normalizeGlobal(raw),
 		sessions,
 	};
 }
 
-function read(dataDir: string): BtwPersistedState {
-	const key = btwStatePath(dataDir);
-	const diskRev = getFileRevision(key);
-	const cached = cache.get(key);
-	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
-		return cached.state;
-	}
-	const loaded = normalizeState(readJson<unknown>(key, null), true);
-	cache.set(key, { revision: diskRev, state: loaded });
-	return loaded;
+function globalFieldsEqual(a: BtwGlobalState, b: BtwGlobalState): boolean {
+	return a.window.x === b.window.x
+		&& a.window.y === b.window.y
+		&& a.window.width === b.window.width
+		&& a.window.height === b.window.height
+		&& a.windowInitialized === b.windowInitialized
+		&& a.minimized === b.minimized
+		&& a.docked === b.docked;
 }
 
-async function readAsync(dataDir: string): Promise<BtwPersistedState> {
-	const key = btwStatePath(dataDir);
-	const diskRev = await getFileRevisionAsync(key);
-	const cached = cache.get(key);
-	if (cached && (hasPendingJsonWrite(key) || cached.revision === diskRev)) {
-		return cached.state;
-	}
-	const loaded = normalizeState(await readJsonAsync<unknown>(key, null), true);
-	if (!hasPendingJsonWrite(key)) {
-		cache.set(key, { revision: diskRev, state: loaded });
-	}
-	return cache.get(key)?.state ?? loaded;
+function getCachedSession(shardPath: string): { revision: string; state: BtwSessionState } | undefined {
+	const cached = sessionCache.get(shardPath);
+	if (!cached) return undefined;
+	sessionCache.delete(shardPath);
+	sessionCache.set(shardPath, cached);
+	return cached;
 }
 
-function formatBtwResponse(state: BtwPersistedState, sessionId: string): BtwStateResponse {
-	return {
-		session: state.sessions[sessionId] ?? defaultSession(),
-		window: { ...state.window },
-		windowInitialized: state.windowInitialized,
-		minimized: state.minimized,
-		...(state.docked === true ? { docked: true } : {}),
-	};
+function setCachedSession(shardPath: string, value: { revision: string; state: BtwSessionState }): void {
+	sessionCache.delete(shardPath);
+	while (sessionCache.size >= MAX_CACHED_BTW_SESSIONS) {
+		const oldest = sessionCache.keys().next().value;
+		if (oldest === undefined) break;
+		sessionCache.delete(oldest);
+	}
+	sessionCache.set(shardPath, value);
 }
 
-function mutateBtwStateWithBase(
-	key: string,
-	base: BtwPersistedState,
-	revisionHint: string,
-	updater: (current: BtwPersistedState) => BtwPersistedState,
-): BtwPersistedState {
-	const next = updater(base);
-	cache.set(key, { revision: revisionHint, state: next });
-	void scheduleJsonUpdate<BtwPersistedState>(
-		key,
-		defaultState(),
-		(diskRaw) => updater(normalizeState(diskRaw, false)),
-		(merged) => {
-			if (cache.has(key)) {
-				cache.set(key, { revision: getFileRevision(key), state: merged });
+function nextSessionGen(shardPath: string): number {
+	const next = (sessionWriteGen.get(shardPath) ?? 0) + 1;
+	sessionWriteGen.set(shardPath, next);
+	if (sessionWriteGen.size > MAX_CACHED_BTW_SESSIONS * 4) {
+		for (const key of sessionWriteGen.keys()) {
+			if (!sessionCache.has(key) && !deletedSessionPaths.has(key)) {
+				sessionWriteGen.delete(key);
 			}
-		},
-	);
+			if (sessionWriteGen.size <= MAX_CACHED_BTW_SESSIONS * 2) break;
+		}
+	}
 	return next;
 }
 
-function mutateBtwState(
-	dataDir: string,
-	updater: (current: BtwPersistedState) => BtwPersistedState,
-): BtwPersistedState {
-	const key = btwStatePath(dataDir);
-	const current = read(dataDir);
-	const currentRev = cache.get(key)?.revision ?? getFileRevision(key);
-	return mutateBtwStateWithBase(key, current, currentRev, updater);
+function persistGlobal(globalPath: string, nextGlobal: BtwGlobalState): void {
+	globalCache.set(globalPath, { revision: globalCache.get(globalPath)?.revision ?? "missing", global: nextGlobal });
+	void scheduleJsonWrite<BtwGlobalState>(globalPath, nextGlobal, { compact: true }).then(() => {
+		if (globalCache.get(globalPath)?.global === nextGlobal) {
+			globalCache.set(globalPath, { revision: getFileRevision(globalPath), global: nextGlobal });
+		}
+	});
 }
 
-function applyBtwStateInput(state: BtwPersistedState, sessionId: string, input: BtwStateResponse): BtwPersistedState {
-	const normalizedSession = normalizeSession(input.session, false);
+function removeLegacySession(dataDir: string, sessionId: string, globalPath: string): void {
+	const legacyPath = btwStatePath(dataDir);
+	void scheduleJsonUpdate<BtwPersistedState>(
+		legacyPath,
+		defaultState(),
+		(diskRaw) => {
+			const normalized = normalizeState(diskRaw, false);
+			if (!(sessionId in normalized.sessions)) return normalized;
+			const sessions = { ...normalized.sessions };
+			delete sessions[sessionId];
+			return { ...normalized, sessions };
+		},
+		(merged) => {
+			if (Object.keys(merged.sessions).length === 0) {
+				void flushJsonWrite(globalPath).then(() => unlink(legacyPath).catch(() => {}));
+			}
+		},
+		{ compact: true },
+	);
+}
+
+function readGlobal(dataDir: string): BtwGlobalState {
+	const globalPath = btwGlobalStatePath(dataDir);
+	const diskRev = getFileRevision(globalPath);
+	const cached = globalCache.get(globalPath);
+	if (cached && (hasPendingJsonWrite(globalPath) || cached.revision === diskRev)) {
+		return cached.global;
+	}
+	if (diskRev !== "missing") {
+		const loaded = normalizeGlobal(readJson<unknown>(globalPath, null));
+		globalCache.set(globalPath, { revision: diskRev, global: loaded });
+		return loaded;
+	}
+	const legacyPath = btwStatePath(dataDir);
+	if (getFileRevision(legacyPath) !== "missing") {
+		const legacyRaw = readJson<unknown>(legacyPath, null);
+		if (legacyRaw && typeof legacyRaw === "object") {
+			const loaded = normalizeGlobal(legacyRaw);
+			persistGlobal(globalPath, loaded);
+			return loaded;
+		}
+	}
+	const fallback = defaultGlobal();
+	globalCache.set(globalPath, { revision: "missing", global: fallback });
+	return fallback;
+}
+
+async function readGlobalAsync(dataDir: string): Promise<BtwGlobalState> {
+	const globalPath = btwGlobalStatePath(dataDir);
+	const diskRev = await getFileRevisionAsync(globalPath);
+	const cached = globalCache.get(globalPath);
+	if (cached && (hasPendingJsonWrite(globalPath) || cached.revision === diskRev)) {
+		return cached.global;
+	}
+	if (diskRev !== "missing") {
+		const loaded = normalizeGlobal(await readJsonAsync<unknown>(globalPath, null));
+		if (!hasPendingJsonWrite(globalPath)) {
+			globalCache.set(globalPath, { revision: diskRev, global: loaded });
+		}
+		return globalCache.get(globalPath)?.global ?? loaded;
+	}
+	const legacyPath = btwStatePath(dataDir);
+	if ((await getFileRevisionAsync(legacyPath)) !== "missing") {
+		const legacyRaw = await readJsonAsync<unknown>(legacyPath, null);
+		if (legacyRaw && typeof legacyRaw === "object" && !hasPendingJsonWrite(globalPath)) {
+			const loaded = normalizeGlobal(legacyRaw);
+			persistGlobal(globalPath, loaded);
+			return loaded;
+		}
+	}
+	const fallback = defaultGlobal();
+	if (!hasPendingJsonWrite(globalPath)) {
+		globalCache.set(globalPath, { revision: "missing", global: fallback });
+	}
+	return globalCache.get(globalPath)?.global ?? fallback;
+}
+
+function readSession(dataDir: string, sessionId: string, globalState: BtwGlobalState): BtwSessionState {
+	const shardPath = btwSessionStatePath(dataDir, sessionId);
+	if (deletedSessionPaths.has(shardPath)) return defaultSession();
+	const diskRev = getFileRevision(shardPath);
+	const cached = getCachedSession(shardPath);
+	if (cached && (hasPendingJsonWrite(shardPath) || cached.revision === diskRev)) {
+		return cached.state;
+	}
+	if (diskRev !== "missing") {
+		const loaded = normalizeSession(readJson<unknown>(shardPath, null), true);
+		setCachedSession(shardPath, { revision: diskRev, state: loaded });
+		return loaded;
+	}
+	// Auto-migrate session tabs from legacy monolithic btw.json when shard is absent.
+	const legacyPath = btwStatePath(dataDir);
+	if (getFileRevision(legacyPath) !== "missing") {
+		const legacyRaw = readJson<unknown>(legacyPath, null);
+		if (legacyRaw && typeof legacyRaw === "object") {
+			const legacySessions = (legacyRaw as { sessions?: unknown }).sessions;
+			if (legacySessions && typeof legacySessions === "object" && Object.hasOwn(legacySessions, sessionId)) {
+				const migrated = normalizeSession((legacySessions as Record<string, unknown>)[sessionId], true);
+				setCachedSession(shardPath, { revision: "missing", state: migrated });
+				const globalPath = btwGlobalStatePath(dataDir);
+				if (getFileRevision(globalPath) === "missing" && !hasPendingJsonWrite(globalPath)) {
+					persistGlobal(globalPath, globalState);
+				}
+				void scheduleJsonWrite<BtwSessionState>(shardPath, migrated, { compact: true });
+				removeLegacySession(dataDir, sessionId, globalPath);
+				return migrated;
+			}
+		}
+	}
+	const empty = defaultSession();
+	setCachedSession(shardPath, { revision: "missing", state: empty });
+	return empty;
+}
+
+async function readSessionAsync(dataDir: string, sessionId: string, globalState: BtwGlobalState): Promise<BtwSessionState> {
+	const shardPath = await btwSessionStatePathAsync(dataDir, sessionId);
+	if (deletedSessionPaths.has(shardPath)) return defaultSession();
+	const diskRev = await getFileRevisionAsync(shardPath);
+	const cached = getCachedSession(shardPath);
+	if (cached && (hasPendingJsonWrite(shardPath) || cached.revision === diskRev)) {
+		return cached.state;
+	}
+	if (diskRev !== "missing") {
+		const loaded = normalizeSession(await readJsonAsync<unknown>(shardPath, null), true);
+		if (!deletedSessionPaths.has(shardPath) && !hasPendingJsonWrite(shardPath)) {
+			setCachedSession(shardPath, { revision: diskRev, state: loaded });
+		}
+		return getCachedSession(shardPath)?.state ?? loaded;
+	}
+	const legacyPath = btwStatePath(dataDir);
+	if ((await getFileRevisionAsync(legacyPath)) !== "missing") {
+		const legacyRaw = await readJsonAsync<unknown>(legacyPath, null);
+		if (legacyRaw && typeof legacyRaw === "object") {
+			const legacySessions = (legacyRaw as { sessions?: unknown }).sessions;
+			if (
+				legacySessions
+				&& typeof legacySessions === "object"
+				&& Object.hasOwn(legacySessions, sessionId)
+				&& !deletedSessionPaths.has(shardPath)
+			) {
+				const migrated = normalizeSession((legacySessions as Record<string, unknown>)[sessionId], true);
+				if (!hasPendingJsonWrite(shardPath)) {
+					setCachedSession(shardPath, { revision: "missing", state: migrated });
+					const globalPath = btwGlobalStatePath(dataDir);
+					if ((await getFileRevisionAsync(globalPath)) === "missing" && !hasPendingJsonWrite(globalPath)) {
+						persistGlobal(globalPath, globalState);
+					}
+					void scheduleJsonWrite<BtwSessionState>(shardPath, migrated, { compact: true });
+					removeLegacySession(dataDir, sessionId, globalPath);
+				}
+				return getCachedSession(shardPath)?.state ?? migrated;
+			}
+		}
+	}
+	const empty = defaultSession();
+	if (!deletedSessionPaths.has(shardPath) && !hasPendingJsonWrite(shardPath)) {
+		setCachedSession(shardPath, { revision: "missing", state: empty });
+	}
+	return empty;
+}
+
+function formatBtwResponse(globalState: BtwGlobalState, session: BtwSessionState): BtwStateResponse {
 	return {
-		...state,
+		session,
+		window: { ...globalState.window },
+		windowInitialized: globalState.windowInitialized,
+		minimized: globalState.minimized,
+		...(globalState.docked === true ? { docked: true } : {}),
+	};
+}
+
+function normalizeGlobalFromInput(current: BtwGlobalState, input: BtwStateResponse): BtwGlobalState {
+	return {
+		version: BTW_STATE_VERSION,
 		window: {
-			x: finiteNumber(input.window.x, state.window.x),
-			y: finiteNumber(input.window.y, state.window.y),
-			width: Math.max(1, finiteNumber(input.window.width, state.window.width)),
-			height: Math.max(1, finiteNumber(input.window.height, state.window.height)),
+			x: finiteNumber(input.window.x, current.window.x),
+			y: finiteNumber(input.window.y, current.window.y),
+			width: Math.max(1, finiteNumber(input.window.width, current.window.width)),
+			height: Math.max(1, finiteNumber(input.window.height, current.window.height)),
 		},
 		windowInitialized: input.windowInitialized === true,
 		minimized: input.minimized === true,
 		docked: input.docked === true,
-		sessions: {
-			...state.sessions,
-			[sessionId]: normalizedSession,
-		},
 	};
 }
 
+function writeSessionShard(shardPath: string, nextSession: BtwSessionState, revisionHint: string): void {
+	deletedSessionPaths.delete(shardPath);
+	const writeGen = nextSessionGen(shardPath);
+	setCachedSession(shardPath, { revision: revisionHint, state: nextSession });
+	void scheduleJsonWrite<BtwSessionState>(shardPath, nextSession, { compact: true }).then(() => {
+		if (sessionWriteGen.get(shardPath) === writeGen && !deletedSessionPaths.has(shardPath)) {
+			setCachedSession(shardPath, { revision: getFileRevision(shardPath), state: nextSession });
+		}
+	});
+}
+
 export function readBtwState(dataDir: string, sessionId: string): BtwStateResponse {
-	return formatBtwResponse(read(dataDir), sessionId);
+	const globalState = readGlobal(dataDir);
+	const session = readSession(dataDir, sessionId, globalState);
+	return formatBtwResponse(globalState, session);
 }
 
 export async function readBtwStateAsync(dataDir: string, sessionId: string): Promise<BtwStateResponse> {
-	return formatBtwResponse(await readAsync(dataDir), sessionId);
+	const globalState = await readGlobalAsync(dataDir);
+	const session = await readSessionAsync(dataDir, sessionId, globalState);
+	return formatBtwResponse(globalState, session);
 }
 
 export function writeBtwState(dataDir: string, sessionId: string, input: BtwStateResponse): BtwStateResponse {
-	const next = mutateBtwState(dataDir, (state) => applyBtwStateInput(state, sessionId, input));
-	return formatBtwResponse(next, sessionId);
+	const globalPath = btwGlobalStatePath(dataDir);
+	const currentGlobal = readGlobal(dataDir);
+	const nextGlobal = normalizeGlobalFromInput(currentGlobal, input);
+	if (!globalFieldsEqual(currentGlobal, nextGlobal) || getFileRevision(globalPath) === "missing") {
+		persistGlobal(globalPath, nextGlobal);
+	}
+	const shardPath = btwSessionStatePath(dataDir, sessionId);
+	const nextSession = normalizeSession(input.session, false);
+	const revHint = getCachedSession(shardPath)?.revision ?? getFileRevision(shardPath);
+	writeSessionShard(shardPath, nextSession, revHint);
+	return formatBtwResponse(nextGlobal, nextSession);
 }
 
 export async function writeBtwStateAsync(
@@ -349,37 +582,62 @@ export async function writeBtwStateAsync(
 	sessionId: string,
 	input: BtwStateResponse,
 ): Promise<BtwStateResponse> {
-	const key = btwStatePath(dataDir);
-	const current = await readAsync(dataDir);
-	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
-	const next = mutateBtwStateWithBase(key, current, currentRev, (state) => applyBtwStateInput(state, sessionId, input));
-	return formatBtwResponse(next, sessionId);
+	const globalPath = btwGlobalStatePath(dataDir);
+	const currentGlobal = await readGlobalAsync(dataDir);
+	const nextGlobal = normalizeGlobalFromInput(currentGlobal, input);
+	if (!globalFieldsEqual(currentGlobal, nextGlobal) || (await getFileRevisionAsync(globalPath)) === "missing") {
+		persistGlobal(globalPath, nextGlobal);
+	}
+	const shardPath = await btwSessionStatePathAsync(dataDir, sessionId);
+	const nextSession = normalizeSession(input.session, false);
+	const revHint = getCachedSession(shardPath)?.revision ?? await getFileRevisionAsync(shardPath);
+	writeSessionShard(shardPath, nextSession, revHint);
+	return formatBtwResponse(nextGlobal, nextSession);
 }
 
 export function clearSessionBtw(dataDir: string, sessionId: string): void {
-	const state = read(dataDir);
-	if (!(sessionId in state.sessions)) return;
-	mutateBtwState(dataDir, (current) => {
-		if (!(sessionId in current.sessions)) return current;
-		const sessions = { ...current.sessions };
-		delete sessions[sessionId];
-		return { ...current, sessions };
+	if (!sessionId) return;
+	const shardPath = btwSessionStatePath(dataDir, sessionId);
+	const deleteGen = nextSessionGen(shardPath);
+	deletedSessionPaths.add(shardPath);
+	sessionCache.delete(shardPath);
+	void flushJsonWrite(shardPath).then(async () => {
+		if (sessionWriteGen.get(shardPath) !== deleteGen) return;
+		await unlink(shardPath).catch(() => {});
+		if (sessionWriteGen.get(shardPath) === deleteGen) {
+			deletedSessionPaths.delete(shardPath);
+		}
 	});
+	if (getFileRevision(btwStatePath(dataDir)) !== "missing") {
+		removeLegacySession(dataDir, sessionId, btwGlobalStatePath(dataDir));
+	}
 }
 
 export async function clearSessionBtwAsync(dataDir: string, sessionId: string): Promise<void> {
-	const key = btwStatePath(dataDir);
-	const state = await readAsync(dataDir);
-	if (!(sessionId in state.sessions)) return;
-	const currentRev = cache.get(key)?.revision ?? await getFileRevisionAsync(key);
-	mutateBtwStateWithBase(key, state, currentRev, (current) => {
-		if (!(sessionId in current.sessions)) return current;
-		const sessions = { ...current.sessions };
-		delete sessions[sessionId];
-		return { ...current, sessions };
-	});
+	if (!sessionId) return;
+	const shardPath = await btwSessionStatePathAsync(dataDir, sessionId);
+	const deleteGen = nextSessionGen(shardPath);
+	deletedSessionPaths.add(shardPath);
+	sessionCache.delete(shardPath);
+	await flushJsonWrite(shardPath);
+	if (sessionWriteGen.get(shardPath) === deleteGen) {
+		await unlink(shardPath).catch(() => {});
+		if (sessionWriteGen.get(shardPath) === deleteGen) {
+			deletedSessionPaths.delete(shardPath);
+		}
+	}
+	if ((await getFileRevisionAsync(btwStatePath(dataDir))) !== "missing") {
+		removeLegacySession(dataDir, sessionId, btwGlobalStatePath(dataDir));
+	}
 }
 
 export function resetBtwStoreForTests(): void {
-	cache = new Map<string, { revision: string; state: BtwPersistedState }>();
+	globalCache.clear();
+	sessionCache.clear();
+	deletedSessionPaths.clear();
+	sessionWriteGen.clear();
+}
+
+export function getBtwCacheStatsForTests(): { sessions: number; globals: number } {
+	return { sessions: sessionCache.size, globals: globalCache.size };
 }

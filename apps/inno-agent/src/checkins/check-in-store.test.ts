@@ -340,4 +340,14 @@ describe("CheckInStore daily plan", () => {
 		const skippedHistory = checkInStore.history(TODAY);
 		expect(skippedHistory.find((day) => day.date === "2026-09-10")?.checkedIn).toBe(false);
 	});
+
+	it("bounds in-memory claimedOccurrences to 2000 entries", () => {
+		for (let i = 0; i < 2_005; i++) {
+			expect(checkInStore.claimOccurrence(`occ-${i}`)).toBe(true);
+		}
+		expect(checkInStore.isOccurrenceClaimed("occ-0")).toBe(false);
+		expect(checkInStore.isOccurrenceClaimed("occ-4")).toBe(false);
+		expect(checkInStore.isOccurrenceClaimed("occ-5")).toBe(true);
+		expect(checkInStore.isOccurrenceClaimed("occ-2004")).toBe(true);
+	});
 });

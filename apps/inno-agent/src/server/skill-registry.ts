@@ -56,6 +56,8 @@ async function pathExists(filePath: string): Promise<boolean> {
 	}
 }
 
+const MAX_LIBRARY_SKILL_CONTENT_CACHE = 64;
+
 /**
  * Single owner of skill enablement state (`<configDir>/skills.json` +
  * `<skillsDir>/.ignore`), project skill listing, legacy `.pi/skills` migration,
@@ -192,7 +194,12 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 
 	async function getSkillLibraryContent(skillName: string): Promise<string> {
 		const cached = librarySkillContentCache.get(skillName);
-		if (cached !== undefined) return cached;
+		if (cached !== undefined) {
+			// Refresh LRU recency on hit.
+			librarySkillContentCache.delete(skillName);
+			librarySkillContentCache.set(skillName, cached);
+			return cached;
+		}
 		const source = getContentSource();
 		const tempRoot = join(tmpdir(), `inno-libskill-preview-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const extractDir = join(tempRoot, "extract");
@@ -200,6 +207,12 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 		try {
 			await source.downloadItem("skills", skillName, extractDir);
 			const content = await readFile(join(extractDir, "SKILL.md"), "utf-8");
+			librarySkillContentCache.delete(skillName);
+			while (librarySkillContentCache.size >= MAX_LIBRARY_SKILL_CONTENT_CACHE) {
+				const oldest = librarySkillContentCache.keys().next().value;
+				if (oldest === undefined) break;
+				librarySkillContentCache.delete(oldest);
+			}
 			librarySkillContentCache.set(skillName, content);
 			return content;
 		} finally {

@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button } from "./Button.js";
 import { cn } from "./cn.js";
+import { MenuOption } from "./Menu.js";
 import { SegmentedControl } from "./Tabs.js";
 
 afterEach(cleanup);
@@ -48,5 +49,16 @@ describe("cn custom @theme inline token merging", () => {
 		expect(filesOption.className).not.toContain("rounded-md");
 		expect(filesOption.className).toContain("aria-[checked=true]:bg-transparent");
 		expect(filesOption.className).not.toContain("aria-[checked=true]:bg-inno-surface");
+	});
+
+	it("applies @layer utilities hover highlight and disabled cursor on MenuOption so bg-transparent/cursor-pointer do not shadow them", () => {
+		render(<MenuOption role="option">DeepSeek V4 Pro</MenuOption>);
+		const option = screen.getByRole("option", { name: "DeepSeek V4 Pro" });
+		expect(option.className).toContain("bg-transparent");
+		expect(option.className).toContain(
+			"[&:hover:not(:disabled):not([data-disabled='']):not([data-disabled='true']):not([aria-disabled='true'])]:bg-inno-surface-muted",
+		);
+		expect(option.className).toContain("disabled:cursor-not-allowed");
+		expect(option.className).toContain("aria-[disabled=true]:cursor-not-allowed");
 	});
 });

@@ -211,31 +211,15 @@
 	color: var(--inno-text-subtle);
 }
 
+/* Preserve Input hover border feedback (unlayered border above beats @layer utilities). */
+.inno-workspace-search-input:hover:not(:disabled),
 .inno-workspace-search-input:focus {
 	border-color: var(--inno-border-strong);
 	box-shadow: none;
 }
 
-
-.inno-ui-searchable-select-option.inno-workspace-option {
-	min-height: 34px;
-	padding: 6px 10px;
-	gap: 9px;
-	font-size: var(--inno-font-size-caption);
-	font-weight: var(--inno-font-weight-regular);
-	line-height: 1.4;
-}
-
-.inno-workspace-switcher-menu .inno-ui-searchable-select-option[data-selected="true"],
-.inno-workspace-switcher-menu .inno-ui-searchable-select-action[data-selected="true"] {
-	background: transparent;
-	color: var(--inno-text);
-}
-
-.inno-workspace-switcher-menu .inno-ui-searchable-select-check {
-	color: var(--inno-text-muted);
-}
-
+/* SearchableSelect.tsx owns option/action sizing, checked transparent bg, hover/selected
+   bg-inno-surface-muted, and check icon color in @layer utilities; do not override unlayered. */
 .inno-workspace-create-form {
 	display: flex;
 	min-height: 0;
@@ -313,13 +297,16 @@
 .inno-composer .inno-composer-action {
 	border-color: transparent;
 	background: transparent;
+}
+
+/* Keep box-shadow cleared only when not keyboard-focused so :focus-visible ring shows. */
+.inno-composer .inno-composer-action:not(:focus-visible) {
 	box-shadow: none;
 }
 
 .inno-composer .inno-composer-action:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--inno-surface-muted);
-	box-shadow: none;
 }
 
 .inno-composer-send {
@@ -658,6 +645,10 @@
 
 .inno-danger-button.inno-ui-icon-button {
 	background: transparent;
+}
+
+/* Preserve keyboard focus ring by clearing resting shadow only when not :focus-visible. */
+.inno-danger-button.inno-ui-icon-button:not(:focus-visible) {
 	box-shadow: none;
 }
 
@@ -881,8 +872,10 @@
 }
 
 /* Hover and drag are the same boundary. Sharing the paint prevents the
-   solid, inset hover highlight from returning as soon as a drag ends. */
-.inno-ui-resize-handle::after,
+   solid, inset hover highlight from returning as soon as a drag ends.
+   Scope to vertical ResizeHandle so horizontal handles keep their left-to-right
+   Tailwind utility gradient (unlayered rules beat @layer utilities). */
+.inno-ui-resize-handle[data-orientation="vertical"]::after,
 .workspace-resize-handle::after,
 .workspace-resize-preview::after {
 	background: linear-gradient(to bottom,

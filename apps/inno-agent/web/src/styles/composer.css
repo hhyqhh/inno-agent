@@ -128,7 +128,6 @@
 	border-radius: 4px;
 	background: transparent;
 	color: inherit;
-	cursor: pointer;
 	touch-action: manipulation;
 	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out);
 }
@@ -223,7 +222,7 @@
 	}
 }
 
-.inno-message-action:hover {
+.inno-message-action:hover:not(:disabled) {
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
 }

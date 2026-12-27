@@ -4,7 +4,7 @@ import { useId } from "react";
 export function WorkspaceFolderIcon({ size = 20 }: { size?: number }) {
 	const gradientId = useId();
 	return (
-		<svg className="inno-home-folder-svg" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+		<svg className="inno-home-folder-svg block flex-none" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
 			<defs>
 				<linearGradient id={gradientId} x1="12" y1="7" x2="12" y2="20" gradientUnits="userSpaceOnUse">
 					<stop offset="0%" stopColor="var(--inno-home-folder-top)" />

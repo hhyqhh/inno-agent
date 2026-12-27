@@ -31,23 +31,6 @@
 	z-index: 100;
 }
 
-/* Shared cmdk/Radix disabled compatibility for .inno-menu-option (asserted by app.css.test.ts).
-   Placed in @layer components so Tailwind @layer utilities on DropdownMenuItem (pointer-grace
-   transparent hover, danger hover bg) and SearchableSelect (opacity-45) override cleanly.
-   cmdk sets data-disabled="false" on enabled items while Radix sets empty data-disabled="". */
-@layer components {
-	.inno-menu-option:hover:not(:disabled):not([data-disabled=""]):not([data-disabled="true"]):not([aria-disabled="true"]) {
-		background: var(--inno-surface-muted);
-	}
-
-	.inno-menu-option:disabled,
-	.inno-menu-option[data-disabled]:not([data-disabled="false"]),
-	.inno-menu-option[aria-disabled="true"] {
-		cursor: not-allowed;
-		opacity: 0.56;
-	}
-}
-
 /* Keyboard-only focus ring for ResizeHandle (pointer capture retains :focus-visible in Chromium) */
 :root:not([data-inno-input-modality="pointer"]) .inno-ui-resize-handle:focus-visible::after {
 	opacity: 1;
@@ -182,6 +165,8 @@ dialog.inno-dialog--scoped[open] > *,
 	border-color: var(--inno-settings-divider);
 }
 
+.inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):hover:not(:disabled),
+.inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare):hover:not(:disabled),
 .inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):focus-visible,
 .inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare):focus-visible {
 	border-color: var(--inno-border-strong);
@@ -196,6 +181,11 @@ dialog.inno-dialog--scoped[open] > *,
 .inno-settings-dialog .inno-settings-card .inno-secondary-button:hover:not(:disabled) {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-settings-control-bg);
+}
+
+/* Restore keyboard focus ring over the unlayered --inno-settings-control-shadow above. */
+:root:not([data-inno-input-modality="pointer"]) .inno-settings-dialog .inno-settings-card :is(.inno-ui-select-trigger, .inno-secondary-button):focus-visible {
+	box-shadow: var(--inno-ring);
 }
 
 /* ─── NoticeHost backdrop-filter & countdown keyframes (consolidated from notices.css) ─── */

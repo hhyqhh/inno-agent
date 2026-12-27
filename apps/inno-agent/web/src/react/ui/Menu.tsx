@@ -13,7 +13,20 @@ const MENU_OPTION_BASE = [
 	"aria-[checked=true]:bg-inno-accent-soft aria-[checked=true]:text-inno-accent",
 	"data-[state=checked]:bg-inno-accent-soft data-[state=checked]:text-inno-accent",
 	"data-[selected=true]:bg-inno-accent-soft data-[selected=true]:text-inno-accent",
+	// Keep disabled styles in @layer utilities so they beat `cursor-pointer` above
+	// (the legacy @layer components fallback in ui-overlays.css loses to utilities).
+	"disabled:cursor-not-allowed disabled:opacity-[0.56]",
+	"[&[data-disabled]:not([data-disabled=false])]:cursor-not-allowed [&[data-disabled]:not([data-disabled=false])]:opacity-[0.56]",
+	"aria-[disabled=true]:cursor-not-allowed aria-[disabled=true]:opacity-[0.56]",
 ];
+
+// Plain MenuOption rows (e.g. ModelPicker, SearchPanel, SlashCommandPalette) are
+// not Radix menu items and rely on `:hover` for pre-selection feedback. Keep the
+// hover fill in @layer utilities so `bg-transparent` on MENU_OPTION_BASE does not
+// shadow the @layer components rule in ui-overlays.css; Radix DropdownMenu items
+// intentionally omit `:hover` so pointer-grace on subtriggers never highlights two rows.
+const MENU_OPTION_HOVER =
+	"[&:hover:not(:disabled):not([data-disabled='']):not([data-disabled='true']):not([aria-disabled='true'])]:bg-inno-surface-muted";
 
 const MENU_ITEM_BASE = [
 	...MENU_OPTION_BASE,
@@ -59,7 +72,7 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 		<button
 			ref={ref}
 			type={type}
-			className={cn(MENU_OPTION_BASE, className)}
+			className={cn(MENU_OPTION_BASE, MENU_OPTION_HOVER, className)}
 			title={disabled ? title : undefined}
 			{...props}
 		/>

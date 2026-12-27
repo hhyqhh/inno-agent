@@ -26,6 +26,7 @@ import { SkillBadge } from "../skills/SkillGlyph.js";
 import {
 	Button,
 	Checkbox,
+	cn,
 	Dialog,
 	IconButton,
 	Input,
@@ -574,10 +575,24 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 		return t("home.skillFilterAll");
 	};
 
+	const wsBadge =
+		"inno-ws-badge inline-flex items-center min-h-[20px] [html[data-ui-scale=compact]_&]:min-h-[18px] px-1.5 rounded bg-inno-surface-muted text-inno-text-subtle text-inno-micro leading-[1.2] whitespace-nowrap";
+
 	return (
-		<Dialog label={title} className={`inno-confirm-dialog inno-home-dialog inno-ws-dialog${section === "ai" ? " is-intro" : ""}`}
-			onClose={() => { if (!submit.current && !busy) onClose(); }}>
-			<header className="inno-home-dialog-header inno-ws-dialog-header">
+		<Dialog
+			label={title}
+			className={cn(
+				"inno-confirm-dialog inno-home-dialog inno-ws-dialog flex flex-col w-[min(760px,calc(100vw-32px))] h-[min(584px,calc(100dvh-32px))] max-h-[calc(100dvh-32px)] overflow-hidden border border-inno-border rounded-2xl text-inno-text shadow-inno-panel",
+				section === "ai"
+					? "is-intro [background:radial-gradient(ellipse_68%_40%_at_84%_0%,var(--inno-accent-soft),transparent),var(--inno-background)]"
+					: "bg-inno-bg",
+			)}
+			onClose={() => { if (!submit.current && !busy) onClose(); }}
+		>
+			<header className={cn(
+				"inno-home-dialog-header inno-ws-dialog-header flex flex-none items-center justify-between gap-2 flex-nowrap max-[641px]:gap-1 max-[641px]:px-2",
+				section === "ai" ? "border-b-0 py-4 px-5" : "border-b border-inno-border py-3 px-4",
+			)}>
 				{section === "ai" ? (
 					<motion.h2 className="flex items-center gap-2 text-base font-semibold"
 						initial={direction ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={stepTransition}>
@@ -592,38 +607,43 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 							skills={skillNavMeta} links={links.length} onChange={navigate} />
 					</>
 				)}
-				<IconButton className="inno-ws-dialog-close" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
+				<IconButton className="inno-ws-dialog-close flex-none" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
 			</header>
 
-			<form className="inno-home-dialog-form" onSubmit={(event) => {
+			<form className="inno-home-dialog-form flex flex-col flex-1 min-h-0" onSubmit={(event) => {
 				event.preventDefault();
 				if (busy) return;
 				if (section === "ai") generateOrResume();
 				else if (nextCreateSection) goToNextStep();
 				else void save();
 			}}>
-				<div ref={scrollBodyRef} className="inno-ws-main inno-scroll-edge-fade"
+				<div
+					ref={scrollBodyRef}
+					className={cn(
+						"inno-ws-main inno-scroll-edge-fade flex flex-col flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] has-[.inno-ws-catalog]:pt-0 has-[.inno-ws-catalog]:[--inno-scroll-fade-top:0px]",
+						section === "ai" ? "px-8 pt-0 pb-3 max-[641px]:p-4" : "py-5 px-8 max-[641px]:p-4",
+					)}
 					role={section === "ai" ? undefined : "tabpanel"} id={`${tabsId}-panel`}
 					aria-labelledby={section === "ai" ? undefined : getTabTriggerId(tabsId, section)}>
-					<motion.div className="inno-ws-stage" key={isGenerating ? "loading" : section}
+					<motion.div className="inno-ws-stage flex flex-col flex-[1_0_auto] min-w-0" key={isGenerating ? "loading" : section}
 						initial={!direction ? false : undo ? { opacity: 0, scale: .97 } : { opacity: 0, x: direction * 12 }}
 						animate={{ opacity: 1, x: 0, scale: 1 }} transition={stepTransition}>
 						{isGenerating ? (
-							<div className="inno-home-loading" role="status">
-								<WorkingLogo className="inno-ws-loading-logo" />
+							<div className="inno-home-loading flex-1 min-h-[224px] grid place-content-center justify-items-center gap-3 text-center text-inno-text-muted" role="status">
+								<WorkingLogo className="inno-ws-loading-logo w-[56px] h-[42px] text-inno-text" />
 								<div className="text-sm font-medium text-[var(--inno-text)]">{t("home.generating")}</div>
 								<p className="text-xs text-[var(--inno-text-subtle)]">{t("home.generatingDetail")}</p>
 							</div>
 						) : section === "ai" ? (
-							<div className="inno-ws-describe">
-								<div className="inno-ws-hero">
+							<div className="inno-ws-describe flex flex-col gap-4">
+								<div className="inno-ws-hero flex items-center justify-between gap-3 max-[641px]:mt-3">
 									<div className="min-w-0">
 										<h3 className="text-xl font-semibold">{t("home.describeHeading")}</h3>
 										<p className="mt-1 text-[length:var(--inno-font-size-caption)] text-[var(--inno-text-subtle)]">{t("home.describeHelper")}</p>
 									</div>
 									<WorkspaceIllustration />
 								</div>
-								<div className="inno-ws-composer">
+								<div className="inno-ws-composer flex flex-col p-4 gap-3 border border-inno-border rounded-2xl bg-inno-surface shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong">
 									<Textarea
 										ref={describeInputRef}
 										aria-label={t("home.description")}
@@ -642,17 +662,17 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											}
 										}}
 									/>
-									<div className="inno-ws-describe-meta text-xs">
+									<div className="inno-ws-describe-meta flex items-center justify-between flex-wrap gap-2 text-inno-text-subtle text-xs">
 										<div className="flex items-center gap-1">
 											<span className="tabular-nums">{description.length} / 4000</span>
 											{description && <IconButton size="xs" aria-label={t("workspace.clearDescription")} onClick={() => applyStarter("")}><X size={14} /></IconButton>}
 										</div>
-										<Button type="submit" size="md" shape="pill" variant="primary" className="inno-ws-generate-btn" title={t("home.describeShortcut")} disabled={!description.trim() || busy}>
+										<Button type="submit" size="md" shape="pill" variant="primary" className="inno-ws-generate-btn px-[18px] bg-[color-mix(in_srgb,var(--inno-accent)_82%,var(--inno-surface))] text-inno-primary-fg shadow-[0_2px_8px_color-mix(in_srgb,var(--inno-accent)_16%,transparent)] enabled:hover:bg-[color-mix(in_srgb,var(--inno-accent)_92%,var(--inno-surface))] enabled:hover:text-inno-primary-fg enabled:hover:shadow-[0_3px_10px_color-mix(in_srgb,var(--inno-accent)_22%,transparent)]" title={t("home.describeShortcut")} disabled={!description.trim() || busy}>
 											<Sparkles size={16} />{canResume ? t("workspace.resume") : t("home.generate")}
 										</Button>
 									</div>
 								</div>
-								<div className="inno-ws-starters">
+								<div className="inno-ws-starters grid gap-2.5">
 									<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
 										<span>{t("home.starterHeading")}</span>
 										{undo && <span role="status" className="flex items-center gap-1">
@@ -660,14 +680,14 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											<Button variant="ghost" size="xs" onClick={undoReset}>{t("workspace.undoReset")}</Button>
 										</span>}
 									</div>
-									<div className="inno-ws-starter-list">
+									<div className="inno-ws-starter-list grid grid-cols-3 gap-3 max-[641px]:grid-cols-[minmax(0,1fr)] max-[641px]:gap-1.5">
 										{starters.map(({ key, icon: Icon }) => (
-											<Button key={key} variant="secondary" title={t(`home.${key}`)} onClick={() => applyStarter(t(`home.${key}`))}>
-												<span className="inno-ws-example">
+											<Button key={key} variant="secondary" className="group/ex" title={t(`home.${key}`)} onClick={() => applyStarter(t(`home.${key}`))}>
+												<span className="inno-ws-example grid grid-cols-[auto_minmax(0,1fr)_auto] w-full gap-2 items-center py-3 text-start whitespace-normal leading-[1.4]">
 													<Icon size={18} strokeWidth={1.65} aria-hidden="true" />
 													<span className="font-semibold">{t(`home.${key}Title`)}</span>
-													<ArrowUpRight size={15} className="ml-auto text-[var(--inno-text-subtle)]" />
-													<span className="inno-ws-example-hint text-xs text-[var(--inno-text-subtle)]">{t(`home.${key}Hint`)}</span>
+													<ArrowUpRight size={15} className="ml-auto text-[var(--inno-text-subtle)] motion-safe:transition-transform motion-safe:duration-[var(--inno-dur-ui)] motion-safe:ease-inno-out motion-safe:group-hover/ex:[transform:translate(2px,-2px)]" />
+													<span className="inno-ws-example-hint col-span-full max-[641px]:hidden text-xs text-[var(--inno-text-subtle)]">{t(`home.${key}Hint`)}</span>
 												</span>
 											</Button>
 										))}
@@ -675,22 +695,22 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 								</div>
 							</div>
 						) : section === "general" ? (
-							<div className="inno-ws-pane">
-								<div className="inno-ws-field-header">
+							<div className="inno-ws-pane flex flex-col gap-4 min-w-0">
+								<div className="inno-ws-field-header flex items-center justify-between gap-2 flex-wrap">
 									<h3 className="text-lg font-semibold">{workspace ? title : t("workspace.navGeneral")}</h3>
 									{generatedReview && <span role="status" className="flex items-center gap-1 text-xs text-[var(--inno-accent)]">
 										<Sparkles size={14} /><span>{t("home.reviewBannerTitle")}</span> · {t("home.reviewBannerBody")}
 									</span>}
 								</div>
-								<label className="inno-ws-field">
+								<label className="inno-ws-field flex flex-col gap-1.5">
 									<span className="text-sm font-medium text-[var(--inno-text)]">
-										{t("home.name")}<span className="inno-ws-required" aria-hidden="true">*</span>
+										{t("home.name")}<span className="inno-ws-required text-inno-danger ms-0.5" aria-hidden="true">*</span>
 									</span>
 									<Input ref={nameInputRef} className="h-9 rounded-lg px-3 text-sm" value={name} maxLength={120} placeholder={t("home.namePlaceholder")} onChange={(event) => update({ name: event.target.value })} required />
 								</label>
 
-								<label className="inno-ws-field">
-									<span className="inno-ws-field-header">
+								<label className="inno-ws-field flex flex-col gap-1.5">
+									<span className="inno-ws-field-header flex items-center justify-between gap-2 flex-wrap">
 										<span className="text-sm font-medium text-[var(--inno-text)]">{t("home.purpose")}</span>
 										<span className="text-xs text-[var(--inno-text-subtle)]">{t("home.optional")}</span>
 									</span>
@@ -701,19 +721,19 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 									<WorkspaceLocation mode={locationMode} name={name} path={pickedDirectory?.path}
 										canPick={canPickFolder} disabled={busy} onChoose={pickFolderForCreate}
 										onModeChange={(mode) => { setError(""); update({ locationMode: mode }); }} />
-									<label className="inno-ws-pin-label w-fit text-sm">
+									<label className="inno-ws-pin-label inline-flex items-center gap-2 text-inno-text-muted cursor-pointer select-none w-fit text-sm">
 										<Checkbox checked={pin} onChange={(event) => update({ pin: event.target.checked })} />
 										<span>{t("home.pin")}</span>
 									</label>
 								</> : canPickFolder || canOpenFolder ? (
-									<div className="inno-ws-field">
-										<div className="inno-ws-field-header">
+									<div className="inno-ws-field flex flex-col gap-1.5">
+										<div className="inno-ws-field-header flex items-center justify-between gap-2 flex-wrap">
 											<span className="text-sm font-medium">{t("workspace.locationTitle")}</span>
 											<span className="text-xs text-[var(--inno-text-subtle)]">
 												{locationMode === "external" ? t("workspace.locationBadgeExternal") : t("workspace.locationBadgeManaged")}
 											</span>
 										</div>
-										<div className="inno-ws-location-summary">
+										<div className="inno-ws-location-summary flex items-center gap-3 py-2.5 px-3 rounded-[10px] bg-inno-surface-muted max-[641px]:flex-wrap">
 											<span className="shrink-0" aria-hidden="true">
 												{locationMode === "external" ? <FolderOpen size={16} /> : <Folder size={16} />}
 											</span>
@@ -727,7 +747,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 													</div>
 												</Tooltip>
 											</div>
-											<div className="flex shrink-0 items-center gap-1">
+											<div className="flex shrink-0 items-center gap-1 max-[641px]:flex-wrap max-[641px]:max-w-full">
 												{canOpenFolder ? (
 													<Button variant="ghost" size="xs" disabled={busy} onClick={() => void getDesktopBridge()?.openWorkspaceFolder?.(workspace.id)}>
 														{t("workspace.openFolder")}
@@ -758,20 +778,20 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 								const isDisabledDetail = detailSkill?.status === "disabled";
 								const isSelectedDetail = skillNames.includes(detailSkillName);
 								return (
-									<div className="inno-ws-skill-detail">
-										<div className="inno-ws-skill-detail-nav">
+									<div className="inno-ws-skill-detail flex flex-col gap-3.5 min-w-0">
+										<div className="inno-ws-skill-detail-nav flex items-center -ms-2">
 											<Button variant="ghost" size="xs" onClick={() => setDetailSkillName(null)}>
 												<ArrowLeft size={14} />{t("workspace.backToSkills")}
 											</Button>
 										</div>
 
-										<div className="inno-ws-skill-detail-head">
+										<div className="inno-ws-skill-detail-head flex items-center gap-3 min-w-0">
 											<SkillBadge name={detailSkillName} category={detailSkill?.category} size="lg" />
 											<div className="min-w-0 flex-1">
 												<div className="flex flex-wrap items-center gap-2">
 													<h3 className="text-base font-semibold text-[var(--inno-text)]">{friendlyName}</h3>
-													{isPrivateDetail ? <span className="inno-ws-badge inno-ws-badge--accent text-xs">{t("home.privateSkill")}</span> : null}
-													{isDisabledDetail ? <span className="inno-ws-badge text-xs">{t("home.disabledSkill")}</span> : null}
+													{isPrivateDetail ? <span className={cn(wsBadge, "inno-ws-badge--accent bg-inno-accent-soft text-inno-accent font-medium text-xs")}>{t("home.privateSkill")}</span> : null}
+													{isDisabledDetail ? <span className={cn(wsBadge, "text-xs")}>{t("home.disabledSkill")}</span> : null}
 												</div>
 												<div className="mt-0.5 font-mono text-xs text-[var(--inno-text-subtle)]">{detailSkillName}</div>
 											</div>
@@ -797,7 +817,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 														{isSelectedDetail ? t("workspace.skillRemoveFromWorkspace") : t("workspace.skillAddToWorkspace")}
 													</Button>
 												) : (
-													<span className="inno-ws-badge text-xs">{t("workspace.skillEnabledBadge")}</span>
+													<span className={cn(wsBadge, "text-xs")}>{t("workspace.skillEnabledBadge")}</span>
 												)
 											) : null}
 										</div>
@@ -806,24 +826,24 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">{friendlyDesc}</p>
 										) : null}
 
-										<div className="inno-ws-skill-detail-doc">
+										<div className="inno-ws-skill-detail-doc border-t border-inno-border pt-3 min-w-0">
 											{detailBody.status === "loading" ? (
-												<div className="inno-ws-skill-empty text-sm"><Spinner size={16} /></div>
+												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-sm"><Spinner size={16} /></div>
 											) : detailBody.status === "error" ? (
-												<div className="inno-ws-skill-empty text-xs">{t("workspace.skillDetailLoadError")}</div>
+												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-xs">{t("workspace.skillDetailLoadError")}</div>
 											) : detailBody.content ? (
-												<pre className="inno-ws-skill-detail-pre text-xs">{detailBody.content}</pre>
+												<pre className="inno-ws-skill-detail-pre m-0 whitespace-pre-wrap break-words font-[inherit] leading-[1.65] text-inno-text-muted text-xs">{detailBody.content}</pre>
 											) : (
-												<div className="inno-ws-skill-empty text-xs">{t("workspace.skillDetailEmpty")}</div>
+												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-xs">{t("workspace.skillDetailEmpty")}</div>
 											)}
 										</div>
 									</div>
 								);
 							})()
 						) : section === "skills" ? (
-							<div className="inno-ws-catalog">
-								<div className="inno-ws-catalog-top">
-									<div className="inno-ws-pane-header">
+							<div className="inno-ws-catalog grid min-w-0 grid-cols-[minmax(0,1fr)]">
+								<div className="inno-ws-catalog-top sticky top-0 z-[1] grid grid-cols-[minmax(0,1fr)] gap-2 pt-5 pb-4 bg-inno-bg max-[641px]:py-3 max-[641px]:static [@media(max-height:580px)]:static">
+									<div className="inno-ws-pane-header flex items-center justify-between gap-3 flex-wrap">
 										<div className="flex items-center gap-2">
 											<h3 className="text-lg font-semibold">{t("workspace.navSkills")}</h3>
 											{workspace && !showInlineAi && (
@@ -848,8 +868,8 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 										{privateSkillNames.length > 0 && t("home.scopePrivateHint", { count: privateSkillNames.length })}
 									</p>
 									{workspace && showInlineAi && (
-										<div className="inno-ws-ai-inline">
-											<div className="inno-ws-ai-inline-row">
+										<div className="inno-ws-ai-inline flex flex-col gap-2 p-3 border border-inno-border rounded-lg bg-inno-surface-muted">
+											<div className="inno-ws-ai-inline-row flex items-center gap-2 [&>.inno-ui-button]:flex-none">
 												<Input
 													ref={inlineAiInputRef}
 													size="sm"
@@ -884,16 +904,19 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											) : null}
 										</div>
 									)}
-									<div className="inno-ws-skill-controls">
-										<ChoiceSearch value={query} label={t("home.searchSkills")} onChange={(value) => update({ query: value })} />
+									<div className="inno-ws-skill-controls flex items-center gap-2.5 flex-wrap">
+										<ChoiceSearch className="flex-[1_1_200px] min-w-0" value={query} label={t("home.searchSkills")} onChange={(value) => update({ query: value })} />
 										{!allSkills && <Tabs<SkillFilter> id={`${tabsId}-filter`} variant="pill" size="compact"
-											className="inno-ws-filter-tabs" ariaLabel={t("home.skills")}
+											className="inno-ws-filter-tabs flex items-center gap-1 flex-wrap" ariaLabel={t("home.skills")}
 											value={activeFilter} onValueChange={(tab) => update({ skillFilter: tab })}
 											items={filters.map((value) => ({ value, label: skillFilterLabel(value) }))} />}
 									</div>
 								</div>
 								{catalogState === "partial" && <p className="text-xs text-[var(--inno-warning)]">{t("home.partialSkills")}</p>}
-								<div className={allSkills ? "inno-ws-card-grid" : "inno-ws-selection-list"}
+								<div className={allSkills
+									? "inno-ws-card-grid grid grid-cols-2 max-[641px]:grid-cols-[minmax(0,1fr)] content-start gap-2.5"
+									: "inno-ws-selection-list grid grid-cols-[minmax(0,1fr)] gap-1.5"
+								}
 									role={allSkills ? undefined : "tabpanel"} id={`${tabsId}-filter-panel`}
 									aria-labelledby={allSkills ? undefined : getTabTriggerId(`${tabsId}-filter`, activeFilter)}>
 									{visiblePrivate.map((key) => (
@@ -918,7 +941,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 												onToggle={allSkills ? undefined : () => update({ skillNames: toggle(skillNames, key) })} />
 										);
 									})}
-									{!visibleSkills.length && <div className="inno-ws-empty" role="status">
+									{!visibleSkills.length && <div className="inno-ws-empty flex flex-col col-span-full gap-3 items-center justify-center py-8 px-3 text-inno-text-subtle text-inno-caption" role="status">
 										{catalogState === "loading" ? <><Spinner size={16} />{t("home.loadingSkills")}</>
 											: !term && !allSkills && activeFilter === "selected" ? t("home.noneChecked")
 											: allSkills && !term ? t("home.noneEnabled") : t("home.noMatchingSkills")}
@@ -933,29 +956,33 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 					{error ? <p role="alert" className="mt-3 text-sm text-[var(--inno-danger)]">{error}</p> : null}
 				</div>
 
-				<footer className="inno-home-dialog-footer inno-ws-dialog-footer">
+				<footer className={cn(
+					"inno-home-dialog-footer inno-ws-dialog-footer flex flex-none flex-wrap items-center justify-between gap-2 border-t border-inno-border [&_.inno-ui-button]:flex-none",
+					section === "ai" && "bg-inno-surface-raised",
+					!isGenerating && section === "ai" ? "p-0" : "py-3.5 px-6 max-[641px]:p-3",
+				)}>
 					{isGenerating ? (
 						<Button className="ml-auto" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
 					) : section === "ai" ? (
-						<Button className="inno-ws-manual-action" variant="ghost" onClick={() => openDraft("manual")}>
-							<span className="inno-ws-manual">
+						<Button className="inno-ws-manual-action group/manual w-full h-auto py-5 px-7 max-[641px]:p-4 rounded-none focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-[3px]" variant="ghost" onClick={() => openDraft("manual")}>
+							<span className="inno-ws-manual flex w-full items-center gap-3 whitespace-normal text-start">
 								<FolderCog size={18} strokeWidth={1.65} className="shrink-0 text-[var(--inno-text-muted)]" aria-hidden="true" />
 								<span className="flex-1">
 									<span className="block text-sm font-semibold">{t("workspace.customize")}</span>
 									<span className="block text-xs text-[var(--inno-text-subtle)]">{t("workspace.manualHint")}</span>
 								</span>
-								<ArrowRight size={18} aria-hidden="true" />
+								<ArrowRight size={18} className="motion-safe:transition-transform motion-safe:duration-[var(--inno-dur-ui)] motion-safe:ease-inno-out motion-safe:group-hover/manual:[transform:translateX(4px)]" aria-hidden="true" />
 							</span>
 						</Button>
 					) : workspace ? (
-						<div className="inno-ws-dialog-footer-right">
+						<div className="inno-ws-dialog-footer-right flex items-center justify-end flex-wrap gap-2 ms-auto">
 							<Button variant="ghost" shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
 							<Button type="submit" variant="primary" shape="pill" disabled={!name.trim() || busy}>{t("common.save")}</Button>
 						</div>
 					) : (
 						<>
 							<Button variant="ghost" shape="pill" disabled={busy} onClick={resetDraft}><RotateCcw size={14} />{t("workspace.resetDraft")}</Button>
-							<div className="inno-ws-dialog-footer-right">
+							<div className="inno-ws-dialog-footer-right flex items-center justify-end flex-wrap gap-2 ms-auto">
 								{nextCreateSection && <Button variant="ghost" shape="pill" disabled={!name.trim() || busy} onClick={() => void save()}>
 									{t("workspace.createDirectly")}
 								</Button>}

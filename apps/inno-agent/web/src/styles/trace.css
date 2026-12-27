@@ -454,8 +454,12 @@
 	border: 0;
 	border-radius: 999px;
 	background: transparent;
-	box-shadow: none;
 	color: var(--inno-text-subtle);
+}
+
+/* Preserve keyboard focus ring by clearing resting shadow only when not :focus-visible. */
+.inno-question-card-header .inno-question-collapse-icon:not(:focus-visible) {
+	box-shadow: none;
 }
 
 .inno-question-card-header .inno-question-collapse-icon:hover:not(:disabled) {

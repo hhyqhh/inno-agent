@@ -273,26 +273,23 @@ describe("chat welcome shortcuts", () => {
 	});
 
 	it("lets wrapped workspace content and the recent session contribute to the card height", async () => {
-		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
-		const board = homeCss.match(/\.inno-home-board\s*\{([^}]*)\}/)?.[1];
-		const mainAction = homeCss.match(/\.inno-home-card \.inno-home-card-hit\s*\{([^}]*)\}/)?.[1];
-		const recentSession = homeCss.match(/\.inno-home-card-session-btn\s*\{([^}]*)\}/)?.[1];
+		const homeTsx = await readFile("apps/inno-agent/web/src/react/home/HomeShortcuts.tsx", "utf8");
 
-		expect(board).toContain("grid-auto-rows: max-content;");
-		expect(mainAction).toContain("height: auto;");
-		expect(recentSession).toContain("flex: none;");
+		expect(homeTsx).toMatch(/inno-home-board[^"]*auto-rows-max/);
+		expect(homeTsx).toMatch(/inno-home-card-hit[^"]*h-auto/);
+		expect(homeTsx).toMatch(/inno-home-card-session-btn[^"]*flex-none/);
 	});
 
 	it("anchors shortcut controls inside the card top-right and gives titles the full row", async () => {
-		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
-		const controls = homeCss.match(/\.inno-home-card-menu\s*\{([^}]*)\}/)?.[1];
-		const title = homeCss.match(/\.inno-home-card-title\s*\{([^}]*)\}/)?.[1];
+		const homeTsx = await readFile("apps/inno-agent/web/src/react/home/HomeShortcuts.tsx", "utf8");
+		const menuMatch = homeTsx.match(/inno-home-card-menu[^"]*/)?.[0] ?? "";
+		const titleMatch = homeTsx.match(/inno-home-card-title[^"]*/)?.[0] ?? "";
 
-		expect(controls).toContain("position: absolute;");
-		expect(controls).toMatch(/inset-block-start: \d+px;/);
-		expect(controls).toContain("pointer-events: none;");
-		expect(title).toBeDefined();
-		expect(title).not.toContain("padding-inline-end");
+		expect(menuMatch).toContain("absolute");
+		expect(menuMatch).toContain("top-2");
+		expect(menuMatch).toContain("pointer-events-none");
+		expect(titleMatch).not.toBe("");
+		expect(titleMatch).not.toMatch(/\b(?:pr|pe)-/);
 	});
 
 	it("keeps outer welcome viewport non-scrollable and confines overflow scrolling to the card board", async () => {
@@ -315,18 +312,19 @@ describe("chat welcome shortcuts", () => {
 		const { readAppCss } = await import("../../read-app-css.test-helper.js");
 		const appCss = await readAppCss();
 		const homeCss = await readFile("apps/inno-agent/web/src/styles/home.css", "utf8");
+		const homeTsx = await readFile("apps/inno-agent/web/src/react/home/HomeShortcuts.tsx", "utf8");
 		const welcomeLayout = appCss.match(/\.inno-chat-welcome-layout\s*\{([^}]*)\}/)?.[1] ?? "";
 		const welcomeLayoutWithShortcuts = homeCss.match(/\.inno-chat-welcome-layout:has\(\.inno-home-shortcuts\)\s*\{([^}]*)\}/)?.[1] ?? "";
-		const board = homeCss.match(/\.inno-home-board\s*\{([^}]*)\}/)?.[1] ?? "";
+		const boardClasses = homeTsx.match(/inno-home-board[^"]*/)?.[0] ?? "";
 
 		expect(welcomeLayout).toContain("min-height: 0");
 		expect(welcomeLayout).not.toContain("480px");
 		expect(welcomeLayoutWithShortcuts).toContain("padding-top:");
 		expect(welcomeLayoutWithShortcuts).toContain("padding-bottom: 0;");
 		expect(welcomeLayoutWithShortcuts).toContain("min-height: 0");
-		expect(board).toContain("min-height: 0");
-		expect(board).toContain("overflow-y: auto");
-		expect(board).toContain("padding: 2px 4px var(--inno-scroll-bottom-fade-size);");
+		expect(boardClasses).toContain("min-h-0");
+		expect(boardClasses).toContain("overflow-y-auto");
+		expect(boardClasses).toContain("pb-[var(--inno-scroll-bottom-fade-size)]");
 	});
 
 	it("defers column state re-renders while window layout resize is active", () => {

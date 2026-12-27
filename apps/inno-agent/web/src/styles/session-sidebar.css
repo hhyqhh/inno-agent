@@ -306,6 +306,10 @@
 	color: var(--inno-text-subtle);
 }
 
+.inno-sidebar-scope button.inno-sidebar-more:hover:not(:disabled) {
+	color: var(--inno-text);
+}
+
 [data-sidebar-list-view="workspaces"] .inno-sidebar-more {
 	margin-bottom: 6px;
 }

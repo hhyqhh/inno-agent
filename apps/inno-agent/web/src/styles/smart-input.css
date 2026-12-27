@@ -833,7 +833,6 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 }
 .inno-smart-panel-pick {
 	box-sizing: border-box;
-	cursor: pointer;
 	border: 1px solid transparent;
 	background: transparent;
 	width: 100%;
@@ -843,7 +842,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	overflow: hidden;
 	text-align: left;
 }
-.inno-smart-panel-pick:hover {
+.inno-smart-panel-pick:hover:not(:disabled) {
 	background: var(--inno-surface-muted);
 }
 .inno-smart-panel-pick.is-on {
@@ -916,12 +915,6 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	padding: 6px 10px;
 	min-height: 32px;
 	font-size: var(--inno-font-size-body-xs);
-}
-.inno-smart-menu-item.is-danger {
-	color: var(--inno-danger);
-}
-.inno-smart-menu-item.is-danger:hover {
-	background: var(--inno-danger-bg);
 }
 
 .inno-context-menu-anchor {
@@ -1056,6 +1049,10 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	flex: 0 1 150px;
 	box-shadow: none;
 	border-color: var(--inno-border);
+}
+.inno-smart-set-keyword-input:hover:not(:disabled),
+.inno-smart-set-keyword-input.is-primary:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
 }
 .inno-smart-set-mode {
 	display: inline-flex;
@@ -1214,6 +1211,9 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	font-size: var(--inno-font-size-micro);
 	line-height: 16px;
 	outline: none;
+}
+.inno-smart-set-ext-input:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
 }
 .inno-smart-set-all-row {
 	display: inline-flex;

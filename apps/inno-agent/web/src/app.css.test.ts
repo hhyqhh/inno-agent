@@ -220,12 +220,13 @@ describe("fullscreen preview toolbar layout", () => {
 describe("workspace configuration dialog narrow layout", () => {
 	it("keeps three equal steps visible and stacks prompts and the folder action on narrow screens", async () => {
 		const css = await readAppCss();
-		const narrowBlock = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n\n\/\* Add Card Picker Dialog \*\//)?.[1] ?? "";
+		const dialogTsx = await readFile("apps/inno-agent/web/src/react/home/WorkspaceConfigurationDialog.tsx", "utf8");
+		const setupTsx = await readFile("apps/inno-agent/web/src/react/home/WorkspaceSetup.tsx", "utf8");
 		expect(css).toMatch(/\.inno-ui-tabs--steps\s*\{[^}]*grid-auto-columns:\s*minmax\(0, 1fr\)/);
-		expect(narrowBlock).toMatch(/\.inno-ws-starter-list\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
-		expect(narrowBlock).toMatch(/\.inno-ws-location > \.inno-ui-button\s*\{[^}]*grid-column:\s*1\/-1/);
-		expect(css).toMatch(/\.inno-ws-describe-meta\s*\{[^}]*flex-wrap:\s*wrap/);
-		expect(css).toMatch(/\.inno-ws-ai-inline-row > \.inno-ui-button\s*\{[^}]*flex:\s*none/);
+		expect(dialogTsx).toMatch(/inno-ws-starter-list[^"]*max-\[641px\]:grid-cols-\[minmax\(0,1fr\)\]/);
+		expect(setupTsx).toMatch(/inno-ws-location[^"]*max-\[641px\]:\[&>\.inno-ui-button\]:col-span-full/);
+		expect(dialogTsx).toMatch(/inno-ws-describe-meta[^"]*flex-wrap/);
+		expect(dialogTsx).toMatch(/inno-ws-ai-inline-row[^"]*\[&>\.inno-ui-button\]:flex-none/);
 		expect(css).toMatch(/\.inno-ui-tabs--steps \.inno-ui-tabs__trigger:hover:not\(\[aria-selected="true"\]\):not\(:disabled\) \.inno-ws-step-art/);
 	});
 });
@@ -359,12 +360,62 @@ describe("markdown and modal animation layout-stability guards", () => {
 });
 
 describe("menu option data-disabled compatibility", () => {
-	it("does not dim enabled cmdk options carrying data-disabled=\"false\"", async () => {
+	it("does not dim enabled cmdk options carrying data-disabled=\"false\" and keeps rules in @layer utilities", async () => {
 		const css = await readAppCss();
-		expect(css).not.toMatch(/\.inno-menu-option\[data-disabled\](?![\s\S]{0,0}:not)/);
-		expect(css).toContain('.inno-menu-option[data-disabled]:not([data-disabled="false"])');
-		expect(css).toContain('.inno-menu-option:hover:not(:disabled):not([data-disabled=""]):not([data-disabled="true"]):not([aria-disabled="true"])');
+		const menuTsx = await readFile(new URL("./react/ui/Menu.tsx", import.meta.url), "utf8");
+		// base.css @layer base cursor rule excludes cmdk's data-disabled="false".
 		expect(css).toContain(':not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])');
+		// Never place interactive rules in @layer components: Tailwind @layer utilities
+		// (bg-transparent / cursor-pointer on MenuOption) unconditionally beat @layer components.
+		expect(css).not.toMatch(/@layer\s+components\b/);
+		expect(css).not.toMatch(/\.inno-menu-option\[data-disabled\](?![\s\S]{0,0}:not)/);
+		// Menu.tsx owns cmdk/Radix disabled and hover styling inside @layer utilities.
+		expect(menuTsx).toContain("[&[data-disabled]:not([data-disabled=false])]:cursor-not-allowed");
+		expect(menuTsx).toContain("[&[data-disabled]:not([data-disabled=false])]:opacity-[0.56]");
+		expect(menuTsx).toContain(
+			"[&:hover:not(:disabled):not([data-disabled='']):not([data-disabled='true']):not([aria-disabled='true'])]:bg-inno-surface-muted",
+		);
+	});
+});
+
+describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
+	it("never lets unlayered legacy rules override SearchableSelect hover/selected backgrounds or horizontal ResizeHandle gradients", async () => {
+		const css = await readAppCss();
+		// Unlayered rules on SearchableSelect options/actions beat @layer utilities in SearchableSelect.tsx
+		// and blank out cmdk hover + arrow-key highlights (`data-selected="true"`).
+		expect(css).not.toMatch(/\.inno-ui-searchable-select-(?:option|action)[^{]*\{[^}]*\bbackground(?:-color)?\s*:/);
+		// Unscoped `.inno-ui-resize-handle::after` beats ResizeHandle.tsx's horizontal left-to-right gradient.
+		expect(css).not.toMatch(/\.inno-ui-resize-handle::after\b/);
+		expect(css).toContain('.inno-ui-resize-handle[data-orientation="vertical"]::after');
+		// Keep rail SegmentedControl focus rings inset inside the overflow-hidden 36px pill.
+		expect(css).toMatch(/\.inno-ui-segmented-control--rail\s+\.inno-ui-segmented-control__option:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/);
+	});
+
+	it("preserves disabled cursors, input hover borders, and keyboard focus rings across legacy overrides", async () => {
+		const css = await readAppCss();
+		// Redundant unlayered `cursor: pointer` beats Tailwind `disabled:cursor-not-allowed` on Button/MenuOption.
+		for (const selector of [
+			/\.inno-message-action\s*\{([^}]*)\}/,
+			/\.inno-btw-docked-more\s*\{([^}]*)\}/,
+			/\.inno-workspace-header\s+\.inno-workspace-header-button\s*\{([^}]*)\}/,
+			/\.inno-smart-panel-pick\s*\{([^}]*)\}/,
+		]) {
+			const body = css.match(selector)?.[1] ?? "";
+			expect(body).not.toMatch(/\bcursor:\s*pointer\b/);
+		}
+		// Hover feedback on legacy-styled inputs, sidebar more button, and settings card controls.
+		expect(css).toContain(".inno-workspace-search-input:hover:not(:disabled)");
+		expect(css).toContain(".inno-smart-set-keyword-input:hover:not(:disabled)");
+		expect(css).toContain(".inno-smart-set-ext-input:hover:not(:disabled)");
+		expect(css).toContain(".inno-sidebar-scope button.inno-sidebar-more:hover:not(:disabled)");
+		expect(css).toContain(".inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):hover:not(:disabled)");
+		// Resting `box-shadow: none` must not swallow keyboard `:focus-visible` rings.
+		expect(css).toContain(".inno-danger-button.inno-ui-icon-button:not(:focus-visible)");
+		expect(css).toContain(".inno-composer .inno-composer-action:not(:focus-visible)");
+		expect(css).toContain(".inno-question-card-header .inno-question-collapse-icon:not(:focus-visible)");
+		expect(css).toContain(
+			':root:not([data-inno-input-modality="pointer"]) .inno-settings-dialog .inno-settings-card :is(.inno-ui-select-trigger, .inno-secondary-button):focus-visible',
+		);
 	});
 });
 

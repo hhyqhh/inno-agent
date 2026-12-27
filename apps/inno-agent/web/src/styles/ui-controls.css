@@ -33,6 +33,12 @@
 	box-shadow: none;
 }
 
+/* Keep the rail focus ring inset inside the overflow-hidden 36px pill
+   (unlayered outline-offset above beats Tabs.tsx's focus-visible:-outline-offset-2). */
+.inno-ui-segmented-control--rail .inno-ui-segmented-control__option:focus-visible {
+	outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.inno-sidebar-view { animation: none; }
 }

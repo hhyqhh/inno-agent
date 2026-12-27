@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { Check, ChevronRight, Layers, Link2, Plus, Sparkles } from "lucide-react";
-import { Button, SegmentedControl, Tabs, useUITransition } from "../ui/index.js";
+import { Button, cn, SegmentedControl, Tabs, useUITransition } from "../ui/index.js";
 
 export const workspaceSteps = ["general", "skills", "links"] as const;
 export type WorkspaceStep = typeof workspaceSteps[number];
@@ -19,7 +19,21 @@ export function WorkspaceIllustration({ kind = "hero", selected = false }: {
 	const local = kind === "external";
 	const Badge = local ? (selected ? Check : Plus) : Sparkles;
 	return (
-		<svg className={`inno-ws-art is-${kind}`} viewBox={hero ? "0 0 220 132" : "39 5 150 125"} fill="none" aria-hidden="true">
+		<svg
+			className={cn(
+				"inno-ws-art flex-none overflow-visible",
+				`is-${kind}`,
+				kind === "hero"
+					? "w-[min(31%,184px)]"
+					: kind === "mini"
+						? "w-[38px]"
+						: "w-[56px] max-[641px]:w-10",
+				local ? "text-[var(--inno-art-gold)]" : "text-[var(--inno-brand-1)]",
+			)}
+			viewBox={hero ? "0 0 220 132" : "39 5 150 125"}
+			fill="none"
+			aria-hidden="true"
+		>
 			<defs>
 				<linearGradient id={id} x1="0" y1="0" x2=".5" y2="1">
 					<stop stopColor="color-mix(in srgb, currentColor 48%, var(--color-white))" />
@@ -74,12 +88,12 @@ export function WorkspaceStepNav({ id, section, editing, disabled, name, ready, 
 	const hints = [name.trim() || t("workspace.namePending"), skills, links ? t("home.linkCount", { count: links }) : t("home.optional")];
 	const complete = [ready, section === "links", links > 0];
 	return (
-		<motion.div className="inno-ws-steps-wrap" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ ...transition, ease: [0.23, 1, 0.32, 1] }}>
+		<motion.div className="inno-ws-steps-wrap relative isolate flex-1 min-w-0 [&>.inno-ui-tabs--steps]:relative [&>.inno-ui-tabs--steps]:z-[1]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ ...transition, ease: [0.23, 1, 0.32, 1] }}>
 			{/* Keep the sliding highlight behind all tab triggers so cross-step
 			    glides never paint over intermediate labels inside a later tab. */}
 			<span
 				aria-hidden="true"
-				className="inno-ws-highlight"
+				className="inno-ws-highlight absolute inset-y-0 left-0 z-0 rounded-xl bg-inno-accent-soft shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--inno-accent)_16%,transparent)] pointer-events-none transition-transform duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none"
 				style={{
 					width: `calc(100% / ${workspaceSteps.length})`,
 					transform: `translateX(${activeIndex * 100}%)`,
@@ -98,14 +112,17 @@ export function WorkspaceStepNav({ id, section, editing, disabled, name, ready, 
 						disabled,
 						ariaLabel: labels[index],
 						label: <>
-							{!editing && <span className="inno-ws-number" aria-hidden="true">
+							{!editing && <span className={cn(
+								"inno-ws-number grid place-items-center flex-none w-6 h-6 rounded-full text-inno-caption font-semibold transition-[background] duration-[var(--inno-dur-ui)] ease-inno-out",
+								active ? "bg-inno-accent text-inno-bg" : "bg-inno-surface-muted",
+							)} aria-hidden="true">
 								{!active && complete[index] ? <Check size={14} /> : index + 1}
 							</span>}
-							<span className="inno-ws-caption">
+							<span className="inno-ws-caption grid grid-cols-[minmax(0,1fr)] gap-1 text-start font-semibold min-w-0 [overflow-wrap:anywhere] max-[641px]:text-center max-[641px]:text-xs">
 								<span>{labels[index]}</span>
-								<span className="inno-ws-hint">{hints[index]}</span>
+								<span className="inno-ws-hint max-w-[96px] overflow-hidden whitespace-nowrap text-ellipsis text-inno-micro font-normal max-[641px]:hidden">{hints[index]}</span>
 							</span>
-							<span className="inno-ws-step-art">
+							<span className="inno-ws-step-art flex-none transition-transform duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none max-[641px]:hidden">
 								{step === "general" ? <WorkspaceIllustration kind="mini" /> : step === "skills"
 									? <Layers size={28} color="var(--inno-brand-2)" /> : <Link2 size={28} color="var(--inno-art-mint)" />}
 							</span>
@@ -130,8 +147,8 @@ export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeC
 	const transition = useUITransition("modal");
 	const local = mode === "external";
 	return (
-		<div className="inno-ws-field">
-			<div className="inno-ws-field-header">
+		<div className="inno-ws-field flex flex-col gap-1.5">
+			<div className="inno-ws-field-header flex items-center justify-between gap-2 flex-wrap">
 				<span className="text-sm font-medium">{t("workspace.locationTitle")}</span>
 				{canPick ? <SegmentedControl<LocationMode>
 					ariaLabel={t("workspace.locationTitle")} value={mode} onValueChange={onModeChange} disabled={disabled}
@@ -141,7 +158,10 @@ export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeC
 					]}
 				/> : <span className="text-xs text-[var(--inno-text-subtle)]">{t("workspace.locationModeManaged")}</span>}
 			</div>
-			<div className="inno-ws-location" data-mode={mode}>
+			<div
+				className="inno-ws-location [--folder-color:var(--inno-brand-1)] data-[mode=external]:[--folder-color:var(--inno-art-gold)] flex items-center gap-3 min-h-[84px] border border-inno-border rounded-xl px-4 py-3 [background:linear-gradient(108deg,color-mix(in_srgb,var(--folder-color)_10%,var(--inno-background)),var(--inno-surface-raised)_75%)] [&>.inno-ui-button]:flex-none max-[641px]:grid max-[641px]:grid-cols-[auto_minmax(0,1fr)] max-[641px]:p-3 max-[641px]:[&>.inno-ui-button]:col-span-full"
+				data-mode={mode}
+			>
 				<WorkspaceIllustration kind={mode} selected={!!path} />
 				<motion.div key={mode} initial={{ opacity: 0, x: local ? 12 : -12 }} animate={{ opacity: 1, x: 0 }}
 					transition={transition} className="min-w-0 flex-1">

@@ -29,9 +29,9 @@ import {
 import { JsonObjectSchema } from "../route-schemas.js";
 import {
 	isValidBase64,
+	MAX_SKILL_ZIP_BODY_BYTES,
+	skillUploadMaxBytes,
 	streamBodyToTempFile,
-	UPLOAD_MAX_BINARY_BYTES,
-	UPLOAD_MAX_BODY_BYTES,
 } from "../http-helpers.js";
 import type { SkillDisplayCopies, SkillDisplayInput } from "../skill-display-copy.js";
 
@@ -115,7 +115,7 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 			fileName = (c.req.query("fileName") ?? "").trim();
 			if (!fileName) return rejectEarlyUpload(c, 400, { error: "Missing fileName" });
 			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
-				maxBytes: UPLOAD_MAX_BINARY_BYTES,
+				maxBytes: skillUploadMaxBytes(fileName),
 				prefix: "inno-skill-",
 			});
 			try {
@@ -125,12 +125,16 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 				await streamed.cleanup();
 			}
 		} else {
-			const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
+			const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: MAX_SKILL_ZIP_BODY_BYTES });
 			fileName = typeof body.fileName === "string" ? body.fileName : "";
 			const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
 			if (!fileName || !dataBase64) return honoJson(c, 400, { error: "Missing fileName or dataBase64" });
 			if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 			data = Buffer.from(dataBase64, "base64");
+			const maxSkillBytes = skillUploadMaxBytes(fileName);
+			if (data.length > maxSkillBytes) {
+				return honoJson(c, 413, { error: `Skill package too large (limit ${maxSkillBytes} bytes)` });
+			}
 		}
 		const ext = extname(fileName).toLowerCase();
 		let skill: { name: string; filePath: string };

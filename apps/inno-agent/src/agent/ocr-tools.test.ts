@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigHolder } from "./config-holder.js";
-import { createOcrTools } from "./ocr-tools.js";
+import { createOcrTools, MAX_OCR_IMAGE_BYTES } from "./ocr-tools.js";
 
 describe("ocr_image security", () => {
 	let tempRoot: string;
@@ -68,6 +68,20 @@ describe("ocr_image security", () => {
 
 		const res2 = await tool.execute("call-3", { filePath: "../outside/secret.png" }, undefined, undefined, { cwd: workspaceDir } as never);
 		expect((res2.details as { error?: string }).error).toBe("submit_failed");
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it("rejects oversized local images before reading them into memory", async () => {
+		mkdirSync(workspaceDir, { recursive: true });
+		const bigFile = join(workspaceDir, "huge.png");
+		writeFileSync(bigFile, "");
+		truncateSync(bigFile, MAX_OCR_IMAGE_BYTES + 1);
+
+		const tool = createTool();
+		const res = await tool.execute("call-4", { filePath: bigFile }, undefined, undefined, { cwd: workspaceDir } as never);
+		expect((res.details as { error?: string }).error).toBe("submit_failed");
+		expect(res.content[0]).toMatchObject({ type: "text" });
+		expect((res.content[0] as { text: string }).text).toContain("25 MB");
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 });

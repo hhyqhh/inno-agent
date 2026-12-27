@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -142,31 +142,105 @@ export async function readWorkspaceTree(
 	return nodes.filter((node): node is WorkspaceTreeNode => node !== null);
 }
 
-/** Zip a directory asynchronously and return the archive as a Buffer. */
-export async function zipDirectory(dirPath: string): Promise<Buffer> {
+export const MAX_ZIP_FILES = 10_000;
+export const MAX_ZIP_SOURCE_BYTES = 500 * 1024 * 1024;
+export const MAX_ZIP_ARCHIVE_BYTES = 500 * 1024 * 1024;
+const ZIP_EXEC_TIMEOUT_MS = 60_000;
+const ZIP_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+
+export interface ZipDirectoryLimits {
+	maxFiles?: number;
+	maxSourceBytes?: number;
+	maxArchiveBytes?: number;
+}
+
+export interface DirectoryZipFile {
+	zipPath: string;
+	size: number;
+	cleanup: () => Promise<void>;
+}
+
+export class ZipArchiveTooLargeError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "ZipArchiveTooLargeError";
+	}
+}
+
+async function assertDirectoryZipBudgetAsync(
+	dirPath: string,
+	maxFiles: number,
+	maxSourceBytes: number,
+	totals: { files: number; bytes: number } = { files: 0, bytes: 0 },
+): Promise<void> {
+	for (const entry of await readdir(dirPath, { withFileTypes: true })) {
+		const fullPath = join(dirPath, entry.name);
+		// Use lstat so symlinks are never followed into outside trees or loops.
+		const info = await lstat(fullPath);
+		if (info.isSymbolicLink()) continue;
+		if (info.isDirectory()) {
+			await assertDirectoryZipBudgetAsync(fullPath, maxFiles, maxSourceBytes, totals);
+		} else if (info.isFile()) {
+			totals.files += 1;
+			totals.bytes += info.size;
+			if (totals.files > maxFiles) {
+				throw new ZipArchiveTooLargeError(`Folder exceeds maximum file count (${maxFiles})`);
+			}
+			if (totals.bytes > maxSourceBytes) {
+				throw new ZipArchiveTooLargeError(`Folder exceeds maximum download size (${Math.round(maxSourceBytes / (1024 * 1024))} MB)`);
+			}
+		}
+	}
+}
+
+/**
+ * Zip a directory into a bounded temporary archive on disk so callers can
+ * stream it to HTTP clients without buffering the entire archive in RAM.
+ */
+export async function createDirectoryZipFile(
+	dirPath: string,
+	limits?: ZipDirectoryLimits,
+): Promise<DirectoryZipFile> {
+	const maxFiles = limits?.maxFiles ?? MAX_ZIP_FILES;
+	const maxSourceBytes = limits?.maxSourceBytes ?? MAX_ZIP_SOURCE_BYTES;
+	const maxArchiveBytes = limits?.maxArchiveBytes ?? MAX_ZIP_ARCHIVE_BYTES;
+	await assertDirectoryZipBudgetAsync(dirPath, maxFiles, maxSourceBytes);
+
 	const tempRoot = join(tmpdir(), `inno-zip-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	const zipPath = join(tempRoot, "archive.zip");
+	let cleaned = false;
+	const cleanup = async (): Promise<void> => {
+		if (cleaned) return;
+		cleaned = true;
+		await rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+	};
 	await mkdir(tempRoot, { recursive: true });
+	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES, windowsHide: true };
 	try {
 		if (process.platform === "win32") {
 			const ps = `Compress-Archive -Path '${dirPath.replace(/'/g, "''")}\\*' ` +
 				`-DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
 			try {
-				await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf-8" });
+				await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions);
 			} catch (err) {
 				const stderr = (err as { stderr?: string }).stderr;
 				throw new Error((stderr || "").trim() || "Unable to create zip archive");
 			}
 		} else {
 			try {
-				await execFileAsync("/usr/bin/zip", ["-r", "-y", "-q", zipPath, "."], { cwd: dirPath, encoding: "utf-8" });
+				await execFileAsync("/usr/bin/zip", ["-r", "-y", "-q", zipPath, "."], { ...execOptions, cwd: dirPath });
 			} catch (err) {
 				const stderr = (err as { stderr?: string }).stderr;
 				throw new Error((stderr || "").trim() || "Unable to create zip archive");
 			}
 		}
-		return await readFile(zipPath);
-	} finally {
-		await rm(tempRoot, { recursive: true, force: true });
+		const zipStat = await stat(zipPath);
+		if (zipStat.size > maxArchiveBytes) {
+			throw new ZipArchiveTooLargeError(`Archive exceeds maximum download size (${Math.round(maxArchiveBytes / (1024 * 1024))} MB)`);
+		}
+		return { zipPath, size: zipStat.size, cleanup };
+	} catch (err) {
+		await cleanup();
+		throw err;
 	}
 }

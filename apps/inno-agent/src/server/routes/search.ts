@@ -18,6 +18,8 @@ const DEFAULT_MAX_WALK_ENTRIES = 10_000;
 const DEFAULT_MAX_SEARCH_DURATION_MS = 2_000;
 const MAX_CONVERSATION_CACHE = 400;
 const MAX_KNOWLEDGE_CACHE = 800;
+export const DEFAULT_MAX_SEARCH_TEXT_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_WORKSPACE_FILES_CACHE = 32;
 const WORKSPACE_FILES_CACHE_TTL_MS = 3_000;
 
 interface IndexedConversationMessage {
@@ -25,7 +27,6 @@ interface IndexedConversationMessage {
 	role: "user" | "assistant";
 	timestamp: string;
 	content: string;
-	contentLower: string;
 }
 
 interface IndexedConversation {
@@ -34,13 +35,18 @@ interface IndexedConversation {
 	name: string;
 	updatedAt: string;
 	messages: IndexedConversationMessage[];
+	bytes: number;
+	lastUsedSeq: number;
 }
 
 interface IndexedKnowledgePage {
 	revision: string;
 	title: string;
 	body: string;
-	searchableLower: string;
+	tagsText: string;
+	path: string;
+	bytes: number;
+	lastUsedSeq: number;
 }
 
 interface IndexedWorkspaceFile {
@@ -53,6 +59,132 @@ interface IndexedWorkspaceFile {
 const conversationSearchCache = new Map<string, IndexedConversation>();
 const knowledgeSearchCache = new Map<string, IndexedKnowledgePage>();
 const workspaceFilesCache = new Map<string, { expiresAt: number; files: IndexedWorkspaceFile[] }>();
+let searchTextCacheBytes = 0;
+let searchTextCacheSeq = 0;
+let searchTextCacheBudgetBytes = DEFAULT_MAX_SEARCH_TEXT_CACHE_BYTES;
+
+function approxStringBytes(value: string | undefined): number {
+	return value ? value.length * 2 : 0;
+}
+
+function measureConversationBytes(entry: Omit<IndexedConversation, "bytes" | "lastUsedSeq">): number {
+	let bytes = approxStringBytes(entry.revision) + approxStringBytes(entry.id) + approxStringBytes(entry.name) + approxStringBytes(entry.updatedAt);
+	for (const message of entry.messages) {
+		bytes += approxStringBytes(message.entryId) + approxStringBytes(message.timestamp) + approxStringBytes(message.content) + 32;
+	}
+	return bytes;
+}
+
+function measureKnowledgeBytes(entry: Omit<IndexedKnowledgePage, "bytes" | "lastUsedSeq">): number {
+	return approxStringBytes(entry.revision) + approxStringBytes(entry.title) + approxStringBytes(entry.body)
+		+ approxStringBytes(entry.tagsText) + approxStringBytes(entry.path) + 32;
+}
+
+function touchCacheEntry<K, V>(cache: Map<K, V>, key: K, value: V): void {
+	cache.delete(key);
+	cache.set(key, value);
+}
+
+function deleteTextCacheEntry<K, V extends { bytes: number }>(cache: Map<K, V>, key: K): void {
+	const existing = cache.get(key);
+	if (!existing) return;
+	cache.delete(key);
+	searchTextCacheBytes = Math.max(0, searchTextCacheBytes - existing.bytes);
+}
+
+function evictOldestSharedTextEntry(): boolean {
+	const oldestConv = conversationSearchCache.entries().next();
+	const oldestKnow = knowledgeSearchCache.entries().next();
+	if (oldestConv.done && oldestKnow.done) return false;
+	if (!oldestConv.done && (oldestKnow.done || oldestConv.value[1].lastUsedSeq <= oldestKnow.value[1].lastUsedSeq)) {
+		deleteTextCacheEntry(conversationSearchCache, oldestConv.value[0]);
+		return true;
+	}
+	if (!oldestKnow.done) {
+		deleteTextCacheEntry(knowledgeSearchCache, oldestKnow.value[0]);
+		return true;
+	}
+	return false;
+}
+
+function setBoundedTextCache<V extends { bytes: number; lastUsedSeq: number }>(
+	cache: Map<string, V>,
+	key: string,
+	value: V,
+	maxCount: number,
+): void {
+	// Drop any prior revision before checking budget so replacement accounts cleanly.
+	deleteTextCacheEntry(cache, key);
+	if (value.bytes > searchTextCacheBudgetBytes) return;
+	while (cache.size >= maxCount) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		deleteTextCacheEntry(cache, oldest);
+	}
+	while (searchTextCacheBytes + value.bytes > searchTextCacheBudgetBytes) {
+		if (!evictOldestSharedTextEntry()) break;
+	}
+	value.lastUsedSeq = ++searchTextCacheSeq;
+	cache.set(key, value);
+	searchTextCacheBytes += value.bytes;
+}
+
+function pruneWorkspaceFilesCache(now: number): void {
+	for (const [key, entry] of workspaceFilesCache) {
+		if (entry.expiresAt <= now) workspaceFilesCache.delete(key);
+	}
+}
+
+function getWorkspaceFilesCached(realRoot: string, now: number): IndexedWorkspaceFile[] | undefined {
+	pruneWorkspaceFilesCache(now);
+	const cached = workspaceFilesCache.get(realRoot);
+	if (!cached) return undefined;
+	touchCacheEntry(workspaceFilesCache, realRoot, cached);
+	return cached.files;
+}
+
+function setWorkspaceFilesCached(realRoot: string, files: IndexedWorkspaceFile[], now: number): void {
+	pruneWorkspaceFilesCache(now);
+	workspaceFilesCache.delete(realRoot);
+	while (workspaceFilesCache.size >= MAX_WORKSPACE_FILES_CACHE) {
+		const oldest = workspaceFilesCache.keys().next().value;
+		if (oldest === undefined) break;
+		workspaceFilesCache.delete(oldest);
+	}
+	workspaceFilesCache.set(realRoot, { expiresAt: now + WORKSPACE_FILES_CACHE_TTL_MS, files });
+}
+
+export function resetSearchCachesForTests(): void {
+	conversationSearchCache.clear();
+	knowledgeSearchCache.clear();
+	workspaceFilesCache.clear();
+	searchTextCacheBytes = 0;
+	searchTextCacheSeq = 0;
+	searchTextCacheBudgetBytes = DEFAULT_MAX_SEARCH_TEXT_CACHE_BYTES;
+}
+
+export function setSearchTextCacheBudgetForTests(maxBytes: number): void {
+	searchTextCacheBudgetBytes = Math.max(0, maxBytes);
+	while (searchTextCacheBytes > searchTextCacheBudgetBytes) {
+		if (!evictOldestSharedTextEntry()) break;
+	}
+}
+
+export function getSearchCacheStatsForTests(): {
+	conversations: number;
+	knowledge: number;
+	workspaceFiles: number;
+	textCacheBytes: number;
+	workspaceFileKeys: string[];
+} {
+	return {
+		conversations: conversationSearchCache.size,
+		knowledge: knowledgeSearchCache.size,
+		workspaceFiles: workspaceFilesCache.size,
+		textCacheBytes: searchTextCacheBytes,
+		workspaceFileKeys: [...workspaceFilesCache.keys()],
+	};
+}
 
 async function mapWithLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
 	if (items.length === 0) return [];
@@ -66,15 +198,6 @@ async function mapWithLimit<T, R>(items: readonly T[], limit: number, fn: (item:
 		}
 	}));
 	return out;
-}
-
-function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, maxSize: number): void {
-	if (cache.has(key)) cache.delete(key);
-	cache.set(key, value);
-	if (cache.size > maxSize) {
-		const oldest = cache.keys().next().value;
-		if (oldest !== undefined) cache.delete(oldest);
-	}
 }
 
 export interface SearchExecutionOptions {
@@ -160,10 +283,10 @@ export async function searchWorkspaceFiles(
 			return [] as Array<SearchResult & { rank: number }>;
 		}
 		const now = Date.now();
-		const cached = allowCache ? workspaceFilesCache.get(realRoot) : undefined;
+		const cached = allowCache ? getWorkspaceFilesCached(realRoot, now) : undefined;
 		let files: IndexedWorkspaceFile[];
-		if (cached && cached.expiresAt > now) {
-			files = cached.files;
+		if (cached) {
+			files = cached;
 		} else {
 			files = [];
 			const visited = new Set<string>([realRoot]);
@@ -235,7 +358,7 @@ export async function searchWorkspaceFiles(
 			};
 			await walk(root, realRoot);
 			if (allowCache && !stopped && !shouldStop()) {
-				workspaceFilesCache.set(realRoot, { expiresAt: Date.now() + WORKSPACE_FILES_CACHE_TTL_MS, files });
+				setWorkspaceFilesCached(realRoot, files, Date.now());
 			}
 		}
 		const localMatches: Array<SearchResult & { rank: number }> = [];
@@ -284,16 +407,21 @@ export async function searchKnowledge(
 				const content = await readTextAsync(filePath);
 				const { frontmatter, body } = parseFrontmatter(content);
 				const title = frontmatter?.title?.trim() || basename(path, ".md");
-				const tags = frontmatter?.tags ?? [];
+				const tagsText = (frontmatter?.tags ?? []).join(" ");
+				const base = { revision, title, body, tagsText, path };
 				entry = {
-					revision,
-					title,
-					body,
-					searchableLower: normalized(`${path} ${title} ${tags.join(" ")} ${body}`),
+					...base,
+					bytes: measureKnowledgeBytes(base),
+					lastUsedSeq: 0,
 				};
-				setBoundedCache(knowledgeSearchCache, filePath, entry, MAX_KNOWLEDGE_CACHE);
+				setBoundedTextCache(knowledgeSearchCache, filePath, entry, MAX_KNOWLEDGE_CACHE);
+			} else {
+				entry.lastUsedSeq = ++searchTextCacheSeq;
+				touchCacheEntry(knowledgeSearchCache, filePath, entry);
 			}
-			if (!entry.searchableLower.includes(needle)) return null;
+			// Keep literal case-insensitive substring matching without duplicating lowercased bodies in RAM.
+			const searchable = normalized(`${entry.path} ${entry.title} ${entry.tagsText} ${entry.body}`);
+			if (!searchable.includes(needle)) return null;
 			return {
 				id: `knowledge:${path}`,
 				category: "knowledge",
@@ -347,7 +475,7 @@ export async function searchConversations(
 		if (!indexed || indexed.revision !== revision) {
 			const parsed = await parseSessionFileAsync(ctx.dataDir, path);
 			if (!parsed) return [];
-			indexed = {
+			const base = {
 				revision,
 				id: parsed.summary.id,
 				name: parsed.summary.name,
@@ -357,14 +485,21 @@ export async function searchConversations(
 					role: message.role,
 					timestamp: new Date(message.timestamp).toISOString(),
 					content: message.content,
-					contentLower: normalized(message.content),
 				})),
 			};
-			setBoundedCache(conversationSearchCache, path, indexed, MAX_CONVERSATION_CACHE);
+			indexed = {
+				...base,
+				bytes: measureConversationBytes(base),
+				lastUsedSeq: 0,
+			};
+			setBoundedTextCache(conversationSearchCache, path, indexed, MAX_CONVERSATION_CACHE);
+		} else {
+			indexed.lastUsedSeq = ++searchTextCacheSeq;
+			touchCacheEntry(conversationSearchCache, path, indexed);
 		}
 		const hits: Array<SearchResult & { rank: number }> = [];
 		for (const [index, message] of indexed.messages.entries()) {
-			if (!message.contentLower.includes(needle)) continue;
+			if (!normalized(message.content).includes(needle)) continue;
 			hits.push({
 				id: `conversation:${indexed.id}:${message.entryId ?? index}`,
 				category: "conversation",

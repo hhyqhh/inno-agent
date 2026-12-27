@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MAX_SKILL_MARKDOWN_BYTES, MAX_SKILL_ZIP_BYTES } from "../http-helpers.js";
 import { requestJson, routeTestApp } from "../http-test-helpers.js";
 import { registerSkillsRoutes, type SkillsRouteContext } from "./skills.js";
 
@@ -39,5 +40,37 @@ describe("POST /api/skills/upload", () => {
 			dataBase64: Buffer.from("not-a-zip").toString("base64"),
 		});
 		expect(res).toEqual({ status: 400, body: { error: "Corrupt zip archive" } });
+	});
+
+	it("rejects oversized markdown skill uploads (base64 and binary) with 413", async () => {
+		const ctx = makeCtx();
+		const app = routeTestApp((router) => registerSkillsRoutes(router, ctx));
+		const oversized = Buffer.alloc(MAX_SKILL_MARKDOWN_BYTES + 1, "a");
+
+		const jsonRes = await requestJson(app, "POST", "/api/skills/upload", {
+			fileName: "huge.md",
+			dataBase64: oversized.toString("base64"),
+		});
+		expect(jsonRes.status).toBe(413);
+
+		const binRes = await app.request("/api/skills/upload?fileName=huge.md", {
+			method: "POST",
+			headers: { "content-type": "application/octet-stream", "content-length": String(oversized.byteLength) },
+			body: oversized,
+		});
+		expect(binRes.status).toBe(413);
+		expect(ctx.installSkillMarkdown).not.toHaveBeenCalled();
+	});
+
+	it("rejects oversized skill zip uploads over 32 MiB via content-length with 413", async () => {
+		const ctx = makeCtx();
+		const app = routeTestApp((router) => registerSkillsRoutes(router, ctx));
+		const res = await app.request("/api/skills/upload?fileName=huge.zip", {
+			method: "POST",
+			headers: { "content-type": "application/octet-stream", "content-length": String(MAX_SKILL_ZIP_BYTES + 1) },
+			body: Buffer.from("tiny"),
+		});
+		expect(res.status).toBe(413);
+		expect(ctx.installSkillZip).not.toHaveBeenCalled();
 	});
 });

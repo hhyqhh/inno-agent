@@ -51,6 +51,18 @@ export const UPLOAD_MAX_BODY_BYTES = 192 * 1024 * 1024;
 export const UPLOAD_MAX_BINARY_BYTES = 144 * 1024 * 1024;
 
 /**
+ * Tighter upload caps for skill packages that are read into memory before
+ * extraction/frontmatter parsing (separate from streaming generic file uploads).
+ */
+export const MAX_SKILL_MARKDOWN_BYTES = 2 * 1024 * 1024;
+export const MAX_SKILL_ZIP_BYTES = 32 * 1024 * 1024;
+export const MAX_SKILL_ZIP_BODY_BYTES = Math.ceil((MAX_SKILL_ZIP_BYTES * 4) / 3) + 1024 * 1024;
+
+export function skillUploadMaxBytes(fileName: string): number {
+	return fileName.trim().toLowerCase().endsWith(".zip") ? MAX_SKILL_ZIP_BYTES : MAX_SKILL_MARKDOWN_BYTES;
+}
+
+/**
  * Validate a Base64 payload without grouped regex repetition (which overflows
  * V8's stack on multi-megabyte Office exports).
  */

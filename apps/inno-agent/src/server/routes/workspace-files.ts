@@ -26,6 +26,8 @@ import {
 import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	isValidBase64,
+	MAX_SKILL_ZIP_BODY_BYTES,
+	skillUploadMaxBytes,
 	streamBodyToTempFile,
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
@@ -237,7 +239,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 				if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
 				const streamed = await streamBodyToTempFile(requestBodyStream(c), {
-					maxBytes: UPLOAD_MAX_BINARY_BYTES,
+					maxBytes: skillUploadMaxBytes(filePath),
 					prefix: "inno-ws-skill-",
 				});
 				try {
@@ -300,6 +302,10 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			// A .zip or .md dropped into the workspace's private skills dir is
 			// installed as a skill (zip is extracted) rather than written raw.
 			if (filePath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
+				const maxSkillBytes = skillUploadMaxBytes(filePath);
+				if (data.length > maxSkillBytes) {
+					return honoJson(c, 413, { error: `Skill package too large (limit ${maxSkillBytes} bytes)` });
+				}
 				// The install target must really be `<root>/.skills` — a symlink
 				// planted at `.skills` would make the installer delete/overwrite
 				// a directory outside the workspace.
@@ -349,7 +355,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 			if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
 			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
-				maxBytes: UPLOAD_MAX_BINARY_BYTES,
+				maxBytes: skillUploadMaxBytes(fileName),
 				prefix: "inno-ws-skill-",
 			});
 			try {
@@ -367,7 +373,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 				await streamed.cleanup();
 			}
 		}
-		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: MAX_SKILL_ZIP_BODY_BYTES });
 		wsId = workspaceIdFromBody(body);
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
@@ -378,6 +384,10 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		const ext = extname(fileName).toLowerCase();
 		if (ext !== ".zip" && ext !== ".md") return honoJson(c, 400, { error: "Only .zip or .md skill packages are supported" });
 		data = Buffer.from(dataBase64, "base64");
+		const maxSkillBytes = skillUploadMaxBytes(fileName);
+		if (data.length > maxSkillBytes) {
+			return honoJson(c, 413, { error: `Skill package too large (limit ${maxSkillBytes} bytes)` });
+		}
 		// Guard the install target: a symlink planted at `.skills` would make the
 		// installer delete/overwrite a directory outside the workspace.
 		const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);

@@ -1,7 +1,10 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
+import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { basename } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { logger } from "../../logger.js";
 import { convertPptxToSvg, MAX_PPTX_BYTES } from "../../office/pptx-svg.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
@@ -16,7 +19,12 @@ import {
 	workspaceFileKind,
 } from "../../utils/file-helpers.js";
 import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
-import { readWorkspaceTree, workspaceRelativePath, zipDirectory } from "../../workspace/workspace-fs.js";
+import {
+	createDirectoryZipFile,
+	readWorkspaceTree,
+	workspaceRelativePath,
+	ZipArchiveTooLargeError,
+} from "../../workspace/workspace-fs.js";
 import { streamRangeFile } from "../file-response.js";
 import { honoJson, type HttpApp } from "../hono-helpers.js";
 import { servePdf } from "../pdf-response.js";
@@ -176,14 +184,45 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			});
 		}
 		try {
-			const zipData = await zipDirectory(dirPath);
-			return c.body(new Uint8Array(zipData), 200, {
+			const zip = await createDirectoryZipFile(dirPath);
+			if (c.req.raw.signal.aborted || c.env?.outgoing.destroyed) {
+				await zip.cleanup();
+				return RESPONSE_ALREADY_SENT;
+			}
+			const headers = {
 				"Content-Type": "application/zip",
-				"Content-Length": String(zipData.length),
+				"Content-Length": String(zip.size),
 				"Content-Disposition": contentDispositionAttachment(archiveName),
 				"Cache-Control": "no-store",
-			});
+			};
+			const outgoing = c.env?.outgoing;
+			if (outgoing) {
+				try {
+					outgoing.writeHead(200, headers);
+					const readStream = createReadStream(zip.zipPath);
+					await pipeline(readStream, outgoing).catch((err) => {
+						if (!outgoing.destroyed) {
+							logger.warn({ err, path: dirPath }, "folder zip stream failed");
+						}
+					});
+				} finally {
+					await zip.cleanup();
+				}
+				return RESPONSE_ALREADY_SENT;
+			}
+			// Fetch-based test path: stream from disk without buffering into a Buffer.
+			const readStream = createReadStream(zip.zipPath);
+			const cleanup = () => {
+				void zip.cleanup();
+			};
+			readStream.once("close", cleanup);
+			readStream.once("error", cleanup);
+			const webStream = Readable.toWeb(readStream) as unknown as ReadableStream<Uint8Array>;
+			return c.body(webStream, 200, headers);
 		} catch (err) {
+			if (err instanceof ZipArchiveTooLargeError) {
+				return honoJson(c, 413, { error: err.message, code: "FOLDER_TOO_LARGE" });
+			}
 			logger.error({ err }, "failed to create zip archive");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to create zip archive" });
 		}

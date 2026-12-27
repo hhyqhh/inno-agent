@@ -41,6 +41,8 @@ const POLL_INTERVAL_MS = 3_000;
 const MAX_TOTAL_TIMEOUT_MS = 5 * 60_000;
 /** Per-request network timeout. */
 const REQUEST_TIMEOUT_MS = 60_000;
+/** Hard cap on local image bytes buffered before multipart upload to OCR API. */
+export const MAX_OCR_IMAGE_BYTES = 25 * 1024 * 1024;
 
 interface OcrApiConfig {
 	token: string;
@@ -180,18 +182,26 @@ async function submitJob(
 
 	// Local file mode — multipart/form-data with file, model, optionalPayload.
 	const localPath = await resolveAllowedReadPathAsync(filePath, allowedDirs);
-	let isFile = false;
+	let fileSize = -1;
 	if (localPath) {
 		try {
-			isFile = (await stat(localPath)).isFile();
+			const fileStat = await stat(localPath);
+			if (fileStat.isFile()) fileSize = fileStat.size;
 		} catch {
-			isFile = false;
+			fileSize = -1;
 		}
 	}
-	if (!localPath || !isFile) {
+	if (!localPath || fileSize < 0) {
 		throw new Error(`找不到合法工作区或附件中的图片文件：${basename(filePath)}`);
 	}
+	if (fileSize > MAX_OCR_IMAGE_BYTES) {
+		throw new Error(`图片文件过大 (${(fileSize / (1024 * 1024)).toFixed(1)} MB)，OCR 上限为 ${MAX_OCR_IMAGE_BYTES / (1024 * 1024)} MB`);
+	}
 	const buffer = await readFile(localPath);
+	// Guard against the file growing between stat() and readFile().
+	if (buffer.byteLength > MAX_OCR_IMAGE_BYTES) {
+		throw new Error(`图片文件过大 (${(buffer.byteLength / (1024 * 1024)).toFixed(1)} MB)，OCR 上限为 ${MAX_OCR_IMAGE_BYTES / (1024 * 1024)} MB`);
+	}
 	const form = new FormData();
 	form.set("model", cfg.model);
 	form.set("optionalPayload", JSON.stringify(OPTIONAL_PAYLOAD));

@@ -14,7 +14,14 @@ import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
-import { registerSearchRoutes, searchWorkspaceFiles, type SearchRouteContext } from "./search.js";
+import {
+	getSearchCacheStatsForTests,
+	registerSearchRoutes,
+	resetSearchCachesForTests,
+	searchWorkspaceFiles,
+	setSearchTextCacheBudgetForTests,
+	type SearchRouteContext,
+} from "./search.js";
 
 describe("global search", () => {
 	let dir: string;
@@ -42,6 +49,7 @@ describe("global search", () => {
 	});
 	afterEach(async () => {
 		vi.restoreAllMocks();
+		resetSearchCachesForTests();
 		closeL2Memory(ctx.paths.l2DataDir);
 		closeL3Memory(ctx.paths.l3DataDir);
 		resetAgentCommandStoreForTests();
@@ -238,5 +246,49 @@ describe("global search", () => {
 		aborted.abort();
 		const cancelled = await searchWorkspaceFiles(ctx, "needle", { signal: aborted.signal });
 		expect(cancelled).toEqual([]);
+	});
+
+	it("bounds workspaceFilesCache by max entries and sweeps expired TTL entries", async () => {
+		let now = 1_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		for (let i = 0; i < 40; i++) {
+			const ws = ctx.workspaceRegistry.createWorkspace({ name: `ws-${i}` });
+			const wsDir = ctx.workspaceRegistry.resolveWorkspaceDir(ws.id)!;
+			writeFileSync(join(wsDir, `needle-${i}.txt`), "x");
+		}
+		await searchWorkspaceFiles(ctx, "needle");
+		const stats = getSearchCacheStatsForTests();
+		expect(stats.workspaceFiles).toBeLessThanOrEqual(32);
+
+		now += 4_000;
+		const single = ctx.workspaceRegistry.createWorkspace({ name: "fresh" });
+		const singleDir = ctx.workspaceRegistry.resolveWorkspaceDir(single.id)!;
+		writeFileSync(join(singleDir, "fresh-needle.txt"), "x");
+		vi.spyOn(ctx.workspaceRegistry, "listWorkspacesAsync").mockResolvedValueOnce([{ ...single, sessionIds: [] }]);
+		await searchWorkspaceFiles(ctx, "fresh-needle");
+		const afterSweep = getSearchCacheStatsForTests();
+		expect(afterSweep.workspaceFiles).toBe(1);
+		expect(afterSweep.workspaceFileKeys).toEqual([fs.realpathSync(singleDir)]);
+	});
+
+	it("evicts oldest search text cache entries under shared byte budget while keeping literal CJK search", async () => {
+		resetSearchCachesForTests();
+		setSearchTextCacheBudgetForTests(1_200);
+		writeSession("s1.jsonl", [message("m1", null, `你好 ${"甲".repeat(150)}`)]);
+		writeSession("s2.jsonl", [message("m2", null, `你好 ${"乙".repeat(150)}`)]);
+		writeFileSync(join(ctx.paths.l2DataDir, "wiki/concepts/k1.md"), `你好 ${"丙".repeat(150)}`);
+		writeFileSync(join(ctx.paths.l2DataDir, "wiki/concepts/k2.md"), `你好 ${"丁".repeat(150)}`);
+
+		const convHits = await search("你好", "conversation");
+		const knowHits = await search("你好", "knowledge");
+		expect(convHits.total).toBe(2);
+		expect(knowHits.total).toBe(2);
+		expect(getSearchCacheStatsForTests().textCacheBytes).toBeLessThanOrEqual(1_200);
+
+		// Entries larger than the entire budget are skipped from cache yet still searchable.
+		writeSession("huge.jsonl", [message("mh", null, `你好 ${"戊".repeat(1_000)}`)]);
+		const afterHuge = await search("你好", "conversation");
+		expect(afterHuge.total).toBe(3);
+		expect(getSearchCacheStatsForTests().textCacheBytes).toBeLessThanOrEqual(1_200);
 	});
 });

@@ -17,7 +17,6 @@
 		"apps/inno-agent/src/storage/state-db.ts": 1069,
 		"apps/inno-agent/src/workspace/workspace-registry.ts": 806,
 		"apps/inno-agent/web/src/react/App.tsx": 861,
-		"apps/inno-agent/web/src/react/chat/AgentTraceTimeline.tsx": 1460,
 		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 990,
 		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 1067,
 		"apps/inno-agent/web/src/react/chat/smart-input/engine.ts": 1159,

@@ -25,37 +25,45 @@ describe("model thinking catalog: effective levels per vendor", () => {
 		["deepseek-flash", "off>off low>low high>high xhigh>max"],
 		["deepseek-v4-pro", "off>off low>low high>high xhigh>max"],
 		// Kimi K3 always thinks and is steered by reasoning_effort only.
+		["kimi-k3.2-flash", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["kimi-k3.1-pro", "low>low high>high xhigh>max"],
 		["kimi-k3.1-pro-highspeed", "low>low high>high xhigh>max"],
 		["kimi-k3", "low>low high>high xhigh>max"],
-		// MiniMax: M4 and M3.1-Flash have five real depths and cannot be disabled; M3 is on/off.
+		// MiniMax: M4, M4-Highspeed and M3.1-Flash have five real depths and cannot be disabled; M3 is on/off.
 		["MiniMax-M4", "low>low medium>medium high>high xhigh>xhigh max>max"],
+		["MiniMax-M4-Highspeed", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["MiniMax-M3.1-Flash", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["MiniMax-M3", "off>off high>high"],
 		// MiMo V2.6 is a plain switch.
 		["mimo-v2.6-pro", "off>off high>high"],
 		["mimo-v2.6-pro-ultraspeed", "off>off high>high"],
 		// Volcengine Ark normalizes every hosted model to thinking.type + reasoning_effort.
+		["doubao-seed-2-2-turbo-261215", "off>off low>low high>high xhigh>max"],
 		["doubao-seed-2-1-pro-260915", "off>off low>low medium>medium high>high"],
 		["doubao-seed-2-0-lite-260428", "off>off low>low medium>medium high>high"],
+		["deepseek-v4-1-flash-261214", "off>off low>low high>high xhigh>max"],
 		["deepseek-v4-1-flash-economy-261017", "off>off low>low high>high xhigh>max"],
 		["deepseek-v4-pro-ga-260813", "off>off low>low high>high"],
 		["kimi-k3-1-pro-261024", "low>low high>high xhigh>max"],
+		["glm-5-4-261123", "low>low high>high xhigh>max"],
 		["glm-5-3-flash-260828", "low>low high>high xhigh>max"],
 		["glm-5-2-260617", "off>off high>high xhigh>max"],
 		// Qwen: only Qwen4 / 3.8 expose graded effort; the rest are switches.
 		["qwen4-max", "off>off low>low high>high xhigh>xhigh"],
 		["qwen3.8-flash", "off>off low>low medium>medium xhigh>xhigh"],
+		["qwen3.8-27b", "off>off low>low medium>medium xhigh>xhigh"],
 		["qwen3.7-plus", "off>off high>high"],
 		["qwen-plus", "off>off high>high"],
 		// Qwen3.7 Max is thinking-only.
 		["qwen3.7-max", "high>high"],
-		// Zhipu GLM: 5.3 is forced-thinking, 5.2 can be disabled, 5.x are switches.
+		// Zhipu GLM: 5.4 / 5.3 are forced-thinking, 5.2 can be disabled, 5.x are switches.
+		["glm-5.4", "low>low high>high xhigh>max"],
 		["glm-5.3", "low>low high>high xhigh>max"],
 		["glm-5.3-flash", "low>low high>high xhigh>max"],
 		["glm-5.2", "off>off high>high xhigh>max"],
 		["glm-5.1", "high>high"],
-		// StepFun: three depths on Step 5 and 3.7, two on 3.5 Flash 2603; no model documents turning thinking off.
+		// StepFun: five depths on Step 5 GA, three on 5 Preview and 3.7, two on 3.5 Flash 2603.
+		["step-5", "low>low medium>medium high>high xhigh>xhigh max>max"],
 		["step-5-preview", "low>low medium>medium high>high"],
 		["step-3.7-flash", "low>low medium>medium high>high"],
 		["step-3.5-flash-2603", "low>low high>high"],
@@ -71,7 +79,10 @@ describe("model thinking catalog: effective levels per vendor", () => {
 		["sensenova-6.8-flash", "minimal>minimal low>low medium>medium high>high xhigh>xhigh max>max"],
 		["sensenova-6.8-flash-lite", "off>off low>low medium>medium high>high xhigh>max"],
 		// Ling and LongCat are switches.
+		["Ling-3.3-flash", "off>off high>high"],
+		["Ling-3.2-air", "off>off high>high"],
 		["Ling-3.2-flash", "off>off high>high"],
+		["LongCat-2.6-Flash-Preview", "off>off high>high"],
 		["LongCat-2.5", "off>off high>high"],
 	])("%s → %s", (modelId, expected) => {
 		expect(stops(modelId)?.join(" ")).toBe(expected);
@@ -81,6 +92,8 @@ describe("model thinking catalog: effective levels per vendor", () => {
 	});
 
 	it.each([
+		["claude-opus-5-6", "low medium high xhigh max", true],
+		["claude-sonnet-5-6", "low medium high xhigh max", true],
 		["claude-opus-5-5", "low medium high xhigh max", true],
 		["claude-haiku-5-5", "off low medium high", true],
 		["claude-opus-4-6", "off low medium high xhigh", true],
@@ -109,6 +122,9 @@ describe("model thinking catalog: effective levels per vendor", () => {
 		const native = resolveThinkingSpec("gemini-4-hydrogen", { api: "google-generative-ai", baseUrl: "https://generativelanguage.googleapis.com" });
 		expect(native?.levels.join(" ")).toBe("low medium high xhigh");
 		expect(native?.map).toMatchObject({ low: "LOW", high: "HIGH", xhigh: "XHIGH" });
+		const helium = resolveThinkingSpec("gemini-helium", { api: "google-generative-ai", baseUrl: "https://generativelanguage.googleapis.com" });
+		expect(helium?.levels.join(" ")).toBe("minimal low medium high xhigh");
+		expect(helium?.map).toMatchObject({ minimal: "MINIMAL", xhigh: "XHIGH" });
 		const compatible = resolveThinkingSpec("gemini-4-hydrogen", openai("https://generativelanguage.googleapis.com/v1beta/openai/"));
 		expect(compatible?.levels.join(" ")).toBe("low medium high xhigh");
 		expect(compatible?.map).not.toHaveProperty("low", "LOW");
@@ -156,6 +172,8 @@ describe("model thinking catalog: request shapes", () => {
 		// Bailian's Prime speed tier only exists there.
 		expect(resolveThinkingSpec("glm-5.3-prime", openai("https://open.bigmodel.cn/api/paas/v4"))).toBeUndefined();
 		expect(resolveThinkingSpec("glm-5.3-prime", openai("https://dashscope.aliyuncs.com/compatible-mode/v1"))?.levels.join(" ")).toBe("low high xhigh");
+		expect(resolveThinkingSpec("glm-5.4", openai("https://open.bigmodel.cn/api/paas/v4"))?.wire).toBe("zai");
+		expect(resolveThinkingSpec("glm-5.4", openai("https://dashscope.aliyuncs.com/compatible-mode/v1"))).toMatchObject({ wire: "qwen-effort", levels: ["low", "high", "xhigh"] });
 	});
 
 	it("does not guess a vendor's levels on an aggregator that documents them differently", () => {
@@ -203,6 +221,8 @@ describe("model thinking catalog: request shapes", () => {
 		// Plain Step 3.5 Flash documents no reasoning_effort values, and Hy4 Preview is retiring.
 		expect(resolveThinkingSpec("step-3.5-flash")).toBeUndefined();
 		expect(resolveThinkingSpec("hy4-preview")).toBeUndefined();
+		// SenseNova 6.9 Flash stops are conflicting across public reports, so keep SDK default until official docs confirm them.
+		expect(resolveThinkingSpec("sensenova-6.9-flash", openai("https://token.sensenova.cn/v1"))).toBeUndefined();
 	});
 });
 

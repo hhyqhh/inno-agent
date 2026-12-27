@@ -40,7 +40,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "deepseek",
 		name: "DeepSeek",
-		description: "深度求索 · DeepSeek V4",
+		description: "深度求索 · DeepSeek V4.1 / V4",
 		brandColor: "#4D6BFE",
 		iconSrc: PROVIDER_ICONS.deepseek.src,
 		iconDarkSrc: PROVIDER_ICONS.deepseek.darkSrc,
@@ -53,7 +53,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "kimi",
 		name: "Kimi",
-		description: "月之暗面 · Kimi K3",
+		description: "月之暗面 · Kimi K3.2 / K3.1",
 		brandColor: "#6366F1",
 		iconSrc: PROVIDER_ICONS.kimi.src,
 		iconDarkSrc: PROVIDER_ICONS.kimi.darkSrc,
@@ -106,7 +106,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bailian",
 		name: "阿里百炼",
-		description: "阿里云 · 通义千问 Qwen3.x",
+		description: "阿里云 · 通义千问 Qwen4 / Qwen3.x",
 		brandColor: "#624AFF",
 		iconSrc: PROVIDER_ICONS.bailian.src,
 		iconDarkSrc: PROVIDER_ICONS.bailian.darkSrc,
@@ -119,7 +119,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bigmodel",
 		name: "智谱 BigModel",
-		description: "智谱 · GLM-5.3",
+		description: "智谱 · GLM-5.4 / GLM-5.3",
 		brandColor: "#3859FF",
 		iconSrc: PROVIDER_ICONS.bigmodel.src,
 		iconDarkSrc: PROVIDER_ICONS.bigmodel.darkSrc,
@@ -145,7 +145,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "tokenhub",
 		name: "腾讯云 TokenHub",
-		description: "腾讯云 · 混元 Hy4 / Kimi",
+		description: "腾讯云 · 混元 Hy4.1 / Kimi",
 		brandColor: "#2151D1",
 		iconSrc: PROVIDER_ICONS.tokenhub.src,
 		iconDarkSrc: PROVIDER_ICONS.tokenhub.darkSrc,
@@ -171,7 +171,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "sensenova",
 		name: "商汤日日新",
-		description: "商汤 · SenseNova 6.8",
+		description: "商汤 · SenseNova 6.9 / 6.8",
 		brandColor: "#5B2AD8",
 		iconSrc: PROVIDER_ICONS.sensenova.src,
 		iconDarkSrc: PROVIDER_ICONS.sensenova.darkSrc,
@@ -184,7 +184,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bailing",
 		name: "蚂蚁百灵",
-		description: "蚂蚁集团 · Ling 3.2 Flash",
+		description: "蚂蚁集团 · Ling 3.3 / 3.2",
 		brandColor: "#144DFF",
 		iconSrc: PROVIDER_ICONS.bailing.src,
 		iconDarkSrc: PROVIDER_ICONS.bailing.darkSrc,
@@ -197,7 +197,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "longcat",
 		name: "美团 LongCat",
-		description: "美团 · LongCat 2.5",
+		description: "美团 · LongCat 2.6 / 2.5",
 		brandColor: "#29E154",
 		iconSrc: PROVIDER_ICONS.longcat.src,
 		iconDarkSrc: PROVIDER_ICONS.longcat.darkSrc,

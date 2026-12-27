@@ -83,7 +83,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 			</div>
 			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[1.64]" : "text-[length:var(--inno-font-size-caption)] leading-[1.62]"}`}>
 				{exchange.status === "pending" ? (
-					<div className="inno-trace-shell">
+					<div className="inno-trace-shell w-full min-w-0">
 						<AgentTraceTimeline
 							steps={traceSteps}
 							isSending
@@ -109,7 +109,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 				) : (
 					<>
 						{useTraceShell ? (
-							<div className="inno-trace-shell">
+							<div className="inno-trace-shell w-full min-w-0">
 								<AgentTraceTimeline
 									steps={traceSteps}
 									startedAt={exchange.startedAt}

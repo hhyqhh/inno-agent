@@ -409,6 +409,7 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 		const workspaceGroupListTsx = await readFile(new URL("./react/sidebar/WorkspaceGroupList.tsx", import.meta.url), "utf8");
 		const smartInputSettingsTsx = await readFile(new URL("./react/settings/SmartInputSettings.tsx", import.meta.url), "utf8");
 		const buttonTsx = await readFile(new URL("./react/ui/Button.tsx", import.meta.url), "utf8");
+		const questionCardTsx = await readFile(new URL("./react/chat/QuestionCard.tsx", import.meta.url), "utf8");
 		expect(css).not.toMatch(/\.inno-workspace-search-input\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-panel-pick\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-set-(?:keyword|ext)-input\s*\{/);
@@ -420,8 +421,9 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 		// Resting `box-shadow: none` must not swallow keyboard `:focus-visible` rings.
 		expect(css).not.toMatch(/\.inno-danger-button\.inno-ui-icon-button\s*\{/);
 		expect(css).not.toMatch(/\.inno-composer\s+\.inno-composer-action\s*\{/);
+		expect(css).not.toMatch(/\.inno-question-collapse-icon\b/);
 		expect(buttonTsx).toContain('variant === "danger" && "bg-transparent shadow-none enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger"');
-		expect(css).toContain(".inno-question-card-header .inno-question-collapse-icon:not(:focus-visible)");
+		expect(questionCardTsx).toMatch(/inno-question-collapse-icon[^"]*shadow-none/);
 		expect(css).toContain(
 			':root:not([data-inno-input-modality="pointer"]) .inno-settings-dialog .inno-settings-card :is(.inno-ui-select-trigger, .inno-secondary-button):focus-visible',
 		);

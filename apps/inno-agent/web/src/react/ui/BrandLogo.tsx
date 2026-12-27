@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import { useReducedMotion } from "motion/react";
+import { cn } from "./cn.js";
 
 const CYCLE_DURATION_MS = 4400;
 const VIEW_X = 96;
@@ -388,7 +389,10 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 			width={CSS_WIDTH * 2}
 			height={CSS_HEIGHT * 2}
 			aria-hidden="true"
-			className={`inno-trace-working-logo${className ? ` ${className}` : ""}`}
+			className={cn(
+				"inno-trace-working-logo block flex-none w-[21px] h-4 text-inno-text [contain:layout_style_paint] [transform:translateZ(0)]",
+				className,
+			)}
 		/>
 	);
 });

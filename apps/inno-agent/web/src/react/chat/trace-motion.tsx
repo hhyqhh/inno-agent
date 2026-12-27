@@ -200,7 +200,7 @@ function AnimatedSummaryRoll({
 			<AnimatePresence initial={false} mode="popLayout">
 				<motion.span
 					key={displayedKey}
-					className="inno-trace-roll-item"
+					className="inno-trace-roll-item inline-flex items-center gap-2 min-w-0 max-w-full"
 					initial={{ y: "0.8em", opacity: 0 }}
 					animate={{ y: 0, opacity: 1 }}
 					exit={{ y: "-0.8em", opacity: 0 }}
@@ -331,7 +331,7 @@ export const StreamingSummaryLine = memo(function StreamingSummaryLine({
 				refreshVersion={summaryText}
 				enabled={enabled}
 			>
-				<span ref={textRef} className="inno-trace-streaming-text">
+				<span ref={textRef} className="inno-trace-streaming-text inline-block min-w-max">
 					{summaryText}
 				</span>
 			</QueuedSummaryRoll>

@@ -33,7 +33,7 @@ export function OptionRow({
 }) {
 	return (
 		<label
-			className={`inno-question-option flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${readOnly ? "cursor-default" : "cursor-pointer"} ${
+			className={`inno-question-option flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors has-[input:focus-visible]:shadow-inno-ring ${readOnly ? "cursor-default" : "cursor-pointer"} ${
 				selected
 					? "is-selected border-[color-mix(in_srgb,var(--inno-accent)_40%,var(--inno-border))] bg-[var(--inno-accent-soft)] text-[var(--inno-text)]"
 					: `border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text)] ${readOnly ? "is-readonly-unselected opacity-75" : "hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-muted)]"}`

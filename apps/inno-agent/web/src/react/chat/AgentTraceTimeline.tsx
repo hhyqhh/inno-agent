@@ -145,7 +145,7 @@ function statusIcon(step: ChatTraceStep) {
 	if (step.status === "error" || step.isError) return <CircleAlert size={13} strokeWidth={2} aria-hidden="true" />;
 	if (step.kind === "thinking") return null;
 	if (step.status === "active" || step.status === "preparing" || step.status === "running" || step.status === "waiting") {
-		return <LoaderCircle size={13} className="inno-trace-spinner" aria-hidden="true" />;
+		return <LoaderCircle size={13} className="inno-trace-spinner [animation:inno-trace-spin_1s_linear_infinite]" aria-hidden="true" />;
 	}
 	return null;
 }
@@ -164,9 +164,16 @@ function useLiveTickNow(enabled: boolean): number {
 
 function ShimmerText({ text, fullLine = false }: { text: string; fullLine?: boolean }) {
 	return (
-		<span className={`inno-trace-title-shimmer-target ${fullLine ? "is-full-line" : ""}`}>
+		<span
+			className={`inno-trace-title-shimmer-target relative ${fullLine ? "is-full-line block max-w-full overflow-hidden text-ellipsis [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit]" : "inline-block align-top"}`}
+		>
 			{text}
-			<span className="inno-trace-title-shimmer" aria-hidden="true">{text}</span>
+			<span
+				className="inno-trace-title-shimmer block absolute inset-0 overflow-hidden text-ellipsis pointer-events-none text-[color-mix(in_srgb,var(--inno-background)_78%,transparent)] dark:text-[color-mix(in_srgb,var(--inno-text)_85%,transparent)] [font:inherit] [line-height:inherit] [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit] will-change-[opacity] [animation:inno-trace-shimmer_1.8s_ease-in-out_infinite]"
+				aria-hidden="true"
+			>
+				{text}
+			</span>
 		</span>
 	);
 }
@@ -204,12 +211,23 @@ function TraceRowSummaryContent({
 	const isShimmering = shimmerStart >= 0;
 	const isFullLineShimmer = isShimmering && (step.kind === "tool" || (inPreview && !isThinking));
 	const iconStatus = statusIcon(step);
+	const isError = step.kind === "error" || step.status === "error" || step.isError;
+	const statusToneClass = isError
+		? "text-inno-danger"
+		: (step.status === "preparing" || step.status === "running" || step.status === "waiting" || step.status === "active")
+			? "text-inno-accent"
+			: "text-inno-success";
 
 	return (
 		<>
-			<span className="inno-trace-icon" data-trace-leading-icon="true">{iconFor(step)}</span>
 			<span
-				className={`inno-trace-row-title ${isShimmering ? "is-shimmering" : ""} ${streamingThinkingSummary ? "is-fixed-label" : ""}`}
+				className={`inno-trace-icon inline-flex items-center justify-center flex-none w-3.5 ${isError ? "text-inno-danger" : "text-current"}`}
+				data-trace-leading-icon="true"
+			>
+				{iconFor(step)}
+			</span>
+			<span
+				className={`inno-trace-row-title relative min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${inPreview ? "max-w-[520px]" : ""} ${isShimmering ? "is-shimmering text-inno-text-muted [-webkit-text-fill-color:currentColor]" : ""} ${streamingThinkingSummary ? "is-fixed-label flex-none" : "flex-[0_1_auto]"}`}
 			>
 				{isFullLineShimmer ? (
 					<ShimmerText text={summary} fullLine />
@@ -230,7 +248,7 @@ function TraceRowSummaryContent({
 			) : null}
 			{!inPreview && iconStatus ? (
 				<Tooltip label={statusLabel(step.status, t)} tier="passive">
-					<span className={`inno-trace-status ${step.status}`}>{iconStatus}</span>
+					<span className={`inno-trace-status ${step.status} inline-flex items-center justify-center flex-none ml-0.5 ${statusToneClass}`}>{iconStatus}</span>
 				</Tooltip>
 			) : null}
 		</>
@@ -267,7 +285,7 @@ const TraceRow = memo(function TraceRow({
 	const detailsId = useId();
 	if (isBreakpoint) {
 		return (
-			<div className="inno-trace-row is-system" data-trace-kind={step.kind}>
+			<div className="inno-trace-row is-system flow-root min-w-0 py-px" data-trace-kind={step.kind}>
 				<div className="inno-trace-row-toggle cursor-default">
 					<TraceRowSummaryContent
 						step={step}
@@ -281,7 +299,7 @@ const TraceRow = memo(function TraceRow({
 	}
 	return (
 		<div
-			className={`inno-trace-row ${isSystem ? "is-system" : ""} ${isError ? "is-error" : ""} ${isLive ? "is-live" : ""}`}
+			className={`inno-trace-row flow-root min-w-0 py-px ${isSystem ? "is-system" : ""} ${isError ? "is-error text-inno-danger" : ""} ${isLive ? "is-live" : ""}`}
 			data-trace-kind={step.kind}
 		>
 			<button
@@ -300,7 +318,7 @@ const TraceRow = memo(function TraceRow({
 					expanded={expanded}
 					t={t}
 				/>
-				<ChevronRight size={12} className={`inno-trace-chevron ${expanded ? "is-open" : ""}`} aria-hidden="true" />
+				<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 			</button>
 			<TraceCollapsible open={expanded} id={detailsId}>
 				<div className="inno-trace-row-details">
@@ -435,7 +453,7 @@ const TraceRunRow = memo(function TraceRunRow({
 	);
 
 	return (
-		<div className="inno-trace-run" data-run-live={isLiveTail ? "true" : "false"}>
+		<div className="inno-trace-run flow-root min-w-0 py-px" data-run-live={isLiveTail ? "true" : "false"}>
 			<button
 				type="button"
 				className="inno-trace-row-toggle"
@@ -451,9 +469,9 @@ const TraceRunRow = memo(function TraceRunRow({
 						contentKey={`run-preview:${activeMember.index}:${activeMember.step.id}`}
 						refreshVersion={activeMember.step}
 						enabled={isLiveTail}
-						className="inno-trace-run-preview"
+						className="inno-trace-run-preview flex-[0_1_auto] min-w-0"
 					>
-						<span className="inno-trace-run-preview-line">
+						<span className="inno-trace-run-preview-line inline-flex items-center gap-2 h-[var(--inno-trace-row-line-height,20px)] min-w-0 max-w-full">
 							<TraceRowSummaryContent
 								step={activeMember.step}
 								isCurrentLiveStep={activeMember.step === currentLiveStep || isLiveTail}
@@ -465,23 +483,23 @@ const TraceRunRow = memo(function TraceRunRow({
 					</QueuedSummaryRoll>
 				) : (
 					<>
-						<span className="inno-trace-icon"><TraceIcon kind={icon} /></span>
-						<span className={`inno-trace-row-title ${isLiveTail && !hasActiveMember ? "is-shimmering" : ""}`}>
+						<span className="inno-trace-icon inline-flex items-center justify-center flex-none w-3.5 text-current"><TraceIcon kind={icon} /></span>
+						<span className={`inno-trace-row-title relative flex-[0_1_auto] min-w-0 max-w-[520px] overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${isLiveTail && !hasActiveMember ? "is-shimmering text-inno-text-muted [-webkit-text-fill-color:currentColor]" : ""}`}>
 							{isLiveTail && !hasActiveMember ? <ShimmerText text={text} fullLine /> : text}
 						</span>
 					</>
 				)}
-				<ChevronRight size={12} className={`inno-trace-chevron ${expanded ? "is-open" : ""}`} aria-hidden="true" />
+				<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 			</button>
 			<TraceCollapsible open={expanded} id={contentId}>
 				<div
 					ref={scroll.scrollRef}
-					className="inno-trace-run-scroll"
+					className="inno-trace-run-scroll max-h-[280px] overflow-y-auto min-w-0 pt-1"
 					data-scroll-mask={scroll.maskData}
 					onScroll={scroll.onScroll}
 					style={scroll.maskStyle}
 				>
-					<div ref={scroll.contentRef} className="inno-trace-run-members">
+					<div ref={scroll.contentRef} className="inno-trace-run-members relative flex flex-col gap-0.5 min-w-0 ml-[7px] pt-0.5 pb-1 pl-3.5 before:content-[''] before:absolute before:inset-y-0.5 before:left-0 before:border-l before:border-inno-border">
 						{children}
 					</div>
 				</div>
@@ -505,18 +523,18 @@ const TraceLiveFooter = memo(function TraceLiveFooter({
 	const durationMs = liveDuration(startedAtMs, undefined, now);
 	return (
 		<motion.div
-			className="inno-trace-live-footer"
+			className="inno-trace-live-footer flex w-fit items-center gap-1.5 min-w-0 mt-2 py-[3px] text-inno-text-subtle text-sm leading-5 tabular-nums"
 			role="status"
 			initial={{ opacity: 0 }}
 			animate={{ opacity: 1 }}
 			transition={transition}
 		>
 			<WorkingLogo />
-			<span className="inno-trace-live-label is-shimmering">
+			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-5 whitespace-nowrap text-inno-text-muted [-webkit-text-fill-color:currentColor]">
 				<ShimmerText text={label} />
 			</span>
 			{durationMs !== undefined ? (
-				<span className="inno-trace-work-duration">{formatCompactDuration(durationMs, locale)}</span>
+				<span className="inno-trace-work-duration text-inherit">{formatCompactDuration(durationMs, locale)}</span>
 			) : null}
 		</motion.div>
 	);
@@ -873,9 +891,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	const workStatusContent = (
 		<>
 			<span>{workStatus}</span>
-			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs, locale)}</span> : null}
+			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration text-inherit">{formatCompactDuration(settledDurationMs, locale)}</span> : null}
 			{interruptedLabel ? (
-				<span className="inno-trace-work-duration">
+				<span className="inno-trace-work-duration text-inherit">
 					· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
 				</span>
 			) : null}
@@ -886,7 +904,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		const isPending = step.status === "waiting";
 		// Use a plain <div> instead of <motion.div animate={{ y: 0 }}> so
 		// Framer Motion never overwrites our WAAPI FLIP `transform` on mount.
-		const liveEntryClass = isSending && !reducedMotion ? " inno-steer-live-enter" : "";
+		const liveEntryClass = isSending && !reducedMotion
+			? " inno-steer-live-enter [animation:inno-steer-live-enter_var(--inno-dur-modal)_var(--inno-ease-out)_both]"
+			: "";
 		const steerOrdinal = steerOrdinalByStep.get(step);
 		return (
 			<div
@@ -946,12 +966,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				<Fragment key={rowId}>
 					{rowNode}
 					{pendingQuestionIndex === index ? (
-						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0">
 							{pendingQuestion!.card}
 						</div>
 					) : null}
 					{questionnaire ? (
-						<div className="inno-trace-questionnaire">
+						<div className="inno-trace-questionnaire min-w-0 mt-2 mb-4">
 							<AnsweredQuestionCard
 								questionnaire={questionnaire.questionnaire}
 								restored={questionnaire.restored}
@@ -1013,9 +1033,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		if (activeStageIndex > 0 && activeStageHasContent) {
 			const stageKey = `stage:${activeStageIndex}`;
 			renderedFlow.push(
-				<div key={stageKey} className="inno-trace-process-stage" data-flip-stage={stageKey}>
+				<div key={stageKey} className="inno-trace-process-stage relative flow-root min-w-0 [contain:style]" data-flip-stage={stageKey}>
 					{activeStageNodes.length > 0 ? (
-						<div className="inno-trace-flow" role="list">
+						<div className="inno-trace-flow flex flex-col min-w-0" role="list">
 							{activeStageNodes}
 						</div>
 					) : null}
@@ -1090,7 +1110,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			renderedFlow.push(
 				<div
 					key={`${rowId}:pending-q`}
-					className="inno-trace-questionnaire inno-trace-questionnaire--pending"
+					className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0"
 				>
 					{pendingQuestion!.card}
 				</div>,
@@ -1101,7 +1121,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			renderedFlow.push(
 				<div
 					key={`${rowId}:q`}
-					className="inno-trace-questionnaire"
+					className="inno-trace-questionnaire min-w-0 mt-2 mb-4"
 				>
 					<AnsweredQuestionCard
 						questionnaire={questionnaire.questionnaire}
@@ -1329,7 +1349,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
 						<button
 							type="button"
-							className="inno-trace-work-status inno-trace-process-toggle"
+							className="inno-trace-work-status inno-trace-process-toggle flex items-center gap-1.5 min-w-0 w-fit max-w-full m-0 mb-1 p-0 border-0 bg-transparent text-inno-text-subtle text-sm leading-5 normal-nums [font-family:inherit] text-left cursor-pointer select-none transition-colors duration-[var(--inno-dur-fast)] ease-inno-out hover:text-inno-text focus-visible:outline-none focus-visible:rounded focus-visible:shadow-inno-ring"
 							aria-expanded={processExpanded}
 							aria-controls={processListId}
 							aria-label={processExpanded
@@ -1338,12 +1358,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							onClick={handleToggleProcessExpanded}
 						>
 							{workStatusContent}
-							<ChevronRight size={12} className={`inno-trace-chevron ${processExpanded ? "is-open" : ""}`} aria-hidden="true" />
+							<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none -ml-0.5 text-current transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${processExpanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 						</button>
 						{headerActions}
 					</div>
 				) : (
-					<div className="inno-trace-work-status">{workStatusContent}</div>
+					<div className="inno-trace-work-status flex items-center gap-1.5 min-w-0 py-[3px] text-inno-text-subtle text-sm leading-5 normal-nums">{workStatusContent}</div>
 				)}
 			</TraceCollapsible>
 		</div>
@@ -1356,7 +1376,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			aria-label={t("chat.trace.timeline", "工作过程")}
 		>
 			{hasCollapsibleSteers ? (
-				<div className="inno-trace-process-stage" data-flip-stage="stage:0">
+				<div className="inno-trace-process-stage relative flow-root min-w-0 [contain:style]" data-flip-stage="stage:0">
 					{!processExpanded ? (
 						<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
 							{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
@@ -1364,7 +1384,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					) : null}
 					{settledHeaderNode}
 					{headStageNodes.length > 0 ? (
-						<div className="inno-trace-flow" role="list">
+						<div className="inno-trace-flow flex flex-col min-w-0" role="list">
 							{headStageNodes}
 						</div>
 					) : null}
@@ -1381,7 +1401,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					{group.nodes}
 				</div>
 			))}
-			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
+			<div id={processListId} className={showText ? "inno-trace-flow flex flex-col min-w-0" : "inno-trace-list flex flex-col min-w-0"} role="list">
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
@@ -1394,7 +1414,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							t={t}
 							onOpenSkill={onOpenSkill}
 						/>
-						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0">
 							{pendingQuestion.card}
 						</div>
 					</>
@@ -1403,14 +1423,14 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					isSending || liveBodies ? (
 						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} stabilizeHeight={isSending} animate={isSending && animateStreamingText} />
 					) : (
-						<div className="inno-trace-fallback-body">
+						<div className="inno-trace-fallback-body contents">
 							<TraceBody content={fallbackText ?? ""} />
 						</div>
 					)
 				) : null}
 				{showText ? answeredQuestionnaires.filter((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId)).map((view) => (
 					<div
-						className="inno-trace-questionnaire"
+						className="inno-trace-questionnaire min-w-0 mt-2 mb-4"
 						key={`questionnaire:${view.tool.toolCallId}`}
 					>
 						<AnsweredQuestionCard
@@ -1423,7 +1443,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					</div>
 				)) : null}
 				{trailingCard ? (
-					<div className="inno-trace-questionnaire">
+					<div className="inno-trace-questionnaire min-w-0 mt-2 mb-4">
 						{trailingCard}
 					</div>
 				) : null}

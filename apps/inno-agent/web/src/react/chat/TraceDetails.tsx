@@ -12,16 +12,16 @@ function DetailPayload({ label, value }: { label: string; value: unknown }) {
 	const content = safeJson(value);
 	if (!content) return null;
 	return (
-		<div className="inno-trace-detail-block">
-			<div className="inno-trace-detail-label">{label}</div>
-			<pre className="inno-trace-payload">{content}</pre>
+		<div className="inno-trace-detail-block [&+.inno-trace-detail-block]:mt-2.5">
+			<div className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{label}</div>
+			<pre className="inno-trace-payload mt-1 mb-0 px-2 py-[7px] border border-inno-border rounded bg-inno-surface-muted">{content}</pre>
 		</div>
 	);
 }
 
 const TOOL_PREVIEW_MAX_CHARS = 2048;
 
-function TraceTextPreview({ text, t }: { text: string; t: TFunction }) {
+function TraceTextPreview({ text, isError = false, t }: { text: string; isError?: boolean; t: TFunction }) {
 	const id = useId();
 	const body = useRef<HTMLDivElement>(null);
 	const [expanded, setExpanded] = useState(false);
@@ -42,11 +42,11 @@ function TraceTextPreview({ text, t }: { text: string; t: TFunction }) {
 	}, [text, expanded, truncated]);
 	return (
 		<div className="inno-trace-text-preview">
-			<div ref={body} id={id} className={`inno-trace-readable ${expanded ? "is-expanded" : "is-clipped"}`}>
+			<div ref={body} id={id} className={`inno-trace-readable whitespace-pre-wrap [overflow-wrap:anywhere] ${isError ? "text-inno-danger" : "text-inno-text-muted"} ${expanded ? "is-expanded" : "is-clipped"}`}>
 				{content}
 			</div>
 			{truncated || overflows || expanded ? (
-				<Button variant="ghost" size="xs" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
+				<Button variant="ghost" size="xs" className="mt-2" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
 					{expanded ? t("chat.trace.details.collapseText", "收起全文") : t("chat.trace.details.expandText", "展开全文")}
 				</Button>
 			) : null}
@@ -68,17 +68,20 @@ function ThinkingTraceDetails({ step, expanded, t }: { step: ChatTraceStep; expa
 	// Only follow the bottom while actively streaming; settled thinking opens at the top.
 	const scroll = useBottomFollowingScroll(expanded, text, isLive);
 	if (!text) {
-		return <span className="inno-trace-empty">{t("chat.trace.details.noThinkingText", "暂无思考文本")}</span>;
+		return <span className="inno-trace-empty text-inno-text-subtle text-inno-micro">{t("chat.trace.details.noThinkingText", "暂无思考文本")}</span>;
 	}
 	return (
 		<div
 			ref={scroll.scrollRef}
-			className="inno-trace-thinking-scroll"
+			className="inno-trace-thinking-scroll max-h-[240px] overflow-y-auto min-w-0"
 			data-scroll-mask={scroll.maskData}
 			onScroll={scroll.onScroll}
 			style={scroll.maskStyle}
 		>
-			<div ref={scroll.contentRef} className={`inno-trace-readable inno-trace-thinking ${isLive ? "is-live-plain" : ""}`}>
+			<div
+				ref={scroll.contentRef}
+				className={`inno-trace-readable inno-trace-thinking text-inno-text-muted [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre]:rounded-[var(--inno-content-radius)] [&_pre]:bg-[var(--inno-content-code-surface)] ${isLive ? "is-live-plain whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-normal"}`}
+			>
 				{isLive ? text : <MarkdownArtifact content={text} compact plainCode />}
 			</div>
 		</div>
@@ -109,19 +112,19 @@ function RawToolPayload({ step, t }: { step: ChatTraceStep; t: TFunction }) {
 		}
 	};
 	return (
-		<div className="inno-trace-raw-panel">
-			<div className="inno-trace-raw-toolbar">
+		<div className="inno-trace-raw-panel min-w-0 overflow-hidden border border-inno-border rounded-lg bg-inno-surface-muted">
+			<div className="inno-trace-raw-toolbar flex flex-wrap items-center justify-between gap-2 min-w-0 px-2 py-1 border-b border-inno-border">
 				<Tabs id={id} value={active.value} onValueChange={setSelected} items={entries} size="compact" ariaLabel={t("chat.trace.details.rawData", "原始数据")} />
-				<div className="inno-trace-raw-actions">
+				<div className="inno-trace-raw-actions flex items-center gap-2 min-w-0 ml-auto">
 					<IconButton size="xs" aria-label={t("chat.trace.details.copy", "复制原始数据")} title={t("chat.trace.details.copy", "复制原始数据")} onClick={copy}><Copy size={14} /></IconButton>
 					<Button variant="ghost" size="xs" aria-expanded={full} aria-controls={`${id}-panel`} onClick={() => setFull(!full)}>
 						{full ? t("chat.trace.details.collapseText", "收起全文") : t("chat.trace.details.expandText", "展开全文")}
 					</Button>
 				</div>
 			</div>
-			{copyStatus ? <span className="inno-trace-copy-status" role="status">{copyStatus}</span> : null}
+			{copyStatus ? <span className="inno-trace-copy-status block px-3 py-1 text-xs text-inno-text-muted" role="status">{copyStatus}</span> : null}
 			<TabPanel id={`${id}-panel`} labelledBy={getTabTriggerId(id, active.value)}>
-				<pre className={`inno-trace-payload ${full ? "is-expanded" : ""}`}>{active.content}</pre>
+				<pre className={`inno-trace-payload m-0 p-3 border-0 rounded-none bg-transparent ${full ? "is-expanded" : ""}`}>{active.content}</pre>
 			</TabPanel>
 		</div>
 	);
@@ -139,23 +142,23 @@ function ToolTraceDetails({ step, t }: { step: ChatTraceStep; t: TFunction }) {
 	const text = textFromToolPayload(output) ?? (isError && output != null ? safeJson(output) : undefined);
 	const hasPayload = [step.args, step.argsText, step.partialResult, step.result, step.questionParams].some((value) => value != null && value !== "");
 	return (
-		<div className={`inno-trace-tool-details ${isError ? "has-error" : ""}`}>
+		<div className={`inno-trace-tool-details grid gap-3 min-w-0 ${isError ? "has-error" : ""}`}>
 			{text?.trim() ? <div>
-				<div className="inno-trace-detail-label">{isError ? t("chat.trace.details.error", "错误") : step.result != null ? t("chat.trace.details.result", "结果") : t("chat.trace.details.partialResult", "实时结果")}</div>
-				<TraceTextPreview text={text} t={t} />
-			</div> : <span className="inno-trace-empty">{output != null ? t("chat.trace.details.structuredResult", "返回了结构化数据，可查看原始数据") : t("chat.trace.details.noResult", "暂无结果")}</span>}
-			{step.workspaceChanges?.length ? <ul className="inno-trace-change-list" aria-label={t("chat.trace.details.workspaceChanges", "工作区变化")}>
+				<div className={`inno-trace-detail-label inline-block mr-2 text-xs ${isError ? "text-inno-danger" : "text-inno-text-subtle"}`}>{isError ? t("chat.trace.details.error", "错误") : step.result != null ? t("chat.trace.details.result", "结果") : t("chat.trace.details.partialResult", "实时结果")}</div>
+				<TraceTextPreview text={text} isError={isError} t={t} />
+			</div> : <span className="inno-trace-empty text-inno-text-subtle text-inno-micro">{output != null ? t("chat.trace.details.structuredResult", "返回了结构化数据，可查看原始数据") : t("chat.trace.details.noResult", "暂无结果")}</span>}
+			{step.workspaceChanges?.length ? <ul className="inno-trace-change-list mt-1 mb-0 pl-[18px] [overflow-wrap:anywhere]" aria-label={t("chat.trace.details.workspaceChanges", "工作区变化")}>
 				{step.workspaceChanges.map((change) => <li key={`${change.change}:${change.path}`}>{workspaceChangeLabel(change.change, t)} · {change.path}</li>)}
 			</ul> : null}
-			{hasPayload ? <div className="inno-trace-raw-disclosure">
+			{hasPayload ? <div className="inno-trace-raw-disclosure flex flex-wrap items-center gap-2 min-w-0">
 				<Button variant="ghost" size="xs" aria-expanded={showRaw} aria-controls={id} onClick={() => setShowRaw(!showRaw)}>
-					<ChevronRight size={14} className={`inno-trace-chevron ${showRaw ? "is-open" : ""}`} aria-hidden="true" />
+					<ChevronRight size={14} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${showRaw ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 					{t("chat.trace.details.rawData", "原始数据")}
 				</Button>
-				{step.toolName ? <code className="inno-trace-tool-name">{step.toolName}</code> : null}
+				{step.toolName ? <code className="inno-trace-tool-name text-inno-text-subtle text-xs [overflow-wrap:anywhere]">{step.toolName}</code> : null}
 			</div> : null}
 			<TraceCollapsible open={showRaw} id={id}>
-				<div className="inno-trace-raw-collapse-pad">
+				<div className="inno-trace-raw-collapse-pad pt-2">
 					<RawToolPayload step={step} t={t} />
 				</div>
 			</TraceCollapsible>
@@ -180,21 +183,25 @@ export const TraceDetails = memo(function TraceDetails({
 	if (step.kind === "progress") {
 		return step.text
 			? <MarkdownArtifact content={step.text} />
-			: <span className="inno-trace-empty">{t("chat.trace.details.noProgressText", "暂无进度文本")}</span>;
+			: <span className="inno-trace-empty text-inno-text-subtle text-inno-micro">{t("chat.trace.details.noProgressText", "暂无进度文本")}</span>;
 	}
 	if (step.kind === "tool") {
 		return <ToolTraceDetails step={step} t={t} />;
 	}
 	if (step.kind === "skill") {
 		return (
-			<div className="inno-trace-skill-details">
-				{step.skillName ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.skill", "技能")}</span>{step.skillName}</div> : null}
-				{step.skillSource ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.source", "来源")}</span>{step.skillSource}</div> : null}
-				{step.skillPath ? <div className="break-all"><span className="inno-trace-detail-label">{t("chat.trace.details.path", "路径")}</span>{step.skillPath}</div> : null}
-				{step.skillDescription ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.description", "说明")}</span>{step.skillDescription}</div> : null}
+			<div className="inno-trace-skill-details grid gap-1">
+				{step.skillName ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.skill", "技能")}</span>{step.skillName}</div> : null}
+				{step.skillSource ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.source", "来源")}</span>{step.skillSource}</div> : null}
+				{step.skillPath ? <div className="break-all"><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.path", "路径")}</span>{step.skillPath}</div> : null}
+				{step.skillDescription ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.description", "说明")}</span>{step.skillDescription}</div> : null}
 				{step.skillArgs ? <DetailPayload label={t("chat.trace.details.arguments", "参数")} value={step.skillArgs} /> : null}
 				{step.skillName && onOpenSkill ? (
-					<button type="button" className="inno-trace-open-skill" onClick={() => onOpenSkill(step.skillName!)}>
+					<button
+						type="button"
+						className="inno-trace-open-skill justify-self-start mt-1.5 px-[7px] py-[3px] border border-inno-border rounded bg-transparent text-inno-accent text-inno-micro cursor-pointer hover:bg-inno-accent-soft"
+						onClick={() => onOpenSkill(step.skillName!)}
+					>
 						{t("chat.trace.details.openSkillsPanel", "打开 Skills 面板")}
 					</button>
 				) : null}
@@ -204,12 +211,12 @@ export const TraceDetails = memo(function TraceDetails({
 	}
 	if (step.kind === "system") {
 		return (
-			<div className="inno-trace-system-details">
-				{step.eventType ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.piEvent", "PI 事件")}</span>{step.eventType}</div> : null}
-				{step.attempt !== undefined ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.attempt", "尝试")}</span>{step.attempt}</div> : null}
+			<div className="inno-trace-system-details grid gap-1">
+				{step.eventType ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.piEvent", "PI 事件")}</span>{step.eventType}</div> : null}
+				{step.attempt !== undefined ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.attempt", "尝试")}</span>{step.attempt}</div> : null}
 				<DetailPayload label={t("chat.trace.details.details", "详情")} value={step.eventDetail ?? step.summary} />
 			</div>
 		);
 	}
-	return step.text ? <pre className="inno-trace-error-details">{step.text}</pre> : null;
+	return step.text ? <pre className="inno-trace-error-details m-0">{step.text}</pre> : null;
 });

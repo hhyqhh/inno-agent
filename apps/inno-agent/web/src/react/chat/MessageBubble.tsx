@@ -590,12 +590,12 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
 				{useTraceRenderer ? (
-					<div className="inno-trace-shell">
+					<div className="inno-trace-shell w-full min-w-0">
 						<AgentTraceTimeline
 							steps={traceSteps}
 							isSending={isStreaming}

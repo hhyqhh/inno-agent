@@ -998,10 +998,10 @@ export const ChatConversation = memo(function ChatConversation({
 									{rows}
 									{showUnansweredUserNotice ? (
 										<div className="inno-trace-settled-header flex items-center justify-between gap-2 py-1" role="status">
-											<div className="inno-trace-work-status">
+											<div className="inno-trace-work-status flex items-center gap-1.5 min-w-0 py-[3px] text-inno-text-subtle text-sm leading-5 normal-nums">
 												<span>{t("chat.trace.workStatus.incompleteShort", "未完成")}</span>
 												{unansweredInterruptLabel ? (
-													<span className="inno-trace-work-duration">
+													<span className="inno-trace-work-duration text-inherit">
 														· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: unansweredInterruptLabel })}
 													</span>
 												) : null}
@@ -1027,16 +1027,16 @@ export const ChatConversation = memo(function ChatConversation({
 				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
 				<div className="inno-conversation-composer-layer pointer-events-none absolute inset-x-0 bottom-[var(--inno-conversation-composer-bottom)] z-10">
 					{showLatestButton ? (
-						<div className="inno-latest-row">
+						<div className="inno-latest-row absolute inset-x-0 bottom-[calc(100%+12px)] z-[4] flex justify-center pointer-events-none">
 							<button
 								type="button"
-								className="inno-latest-button"
+								className="inno-latest-button relative inline-flex items-center justify-center w-[30px] h-[30px] p-0 border border-inno-border rounded-full bg-inno-surface shadow-inno-soft text-inno-text-muted pointer-events-auto cursor-pointer transition-[color,background-color,border-color] duration-[var(--inno-dur-fast)] ease-inno-out hover:border-inno-border-strong hover:bg-inno-surface-muted hover:text-inno-text data-[active=true]:border-transparent data-[active=true]:hover:border-transparent"
 								data-active={showLatestActivityRing ? "true" : undefined}
 								aria-label={t("chat.trace.jumpToLatest", "回到最新位置")}
 								onClick={onJumpToLatest}
 							>
 								{showLatestActivityRing ? (
-									<span className="inno-latest-ring" aria-hidden="true">
+									<span className="inno-latest-ring absolute -inset-px grid place-items-center pointer-events-none" aria-hidden="true">
 										<Ring size={30} stroke={2} speed={1.6} bgOpacity={0.18} color="var(--inno-accent)" />
 									</span>
 								) : null}

@@ -77,11 +77,11 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 			) : null}
 			{showHeader ? (
 				isCollapsible && questions.length === 1 && onOpenChange ? (
-					<div className="inno-question-card-header inno-question-card-header--collapsible border-b border-[var(--inno-border)]">
+					<div className="inno-question-card-header inno-question-card-header--collapsible min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 rounded-t-2xl border-b border-[var(--inno-border)]">
 						<Button
 							variant="ghost"
 							size="sm"
-							className="w-full justify-start gap-2"
+							className="w-full min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 justify-start gap-2 rounded-none rounded-t-2xl"
 							aria-expanded={true}
 							aria-controls={collapseId}
 							aria-label={t("question.collapse", "收起问卷")}
@@ -94,7 +94,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 					</div>
 				) : isCollapsible && onOpenChange ? (
 					<div
-						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-10 min-w-0 cursor-pointer items-center gap-2 border-b border-[var(--inno-border)] px-4 py-1.5 transition-colors hover:bg-[var(--inno-surface-muted)]"
+						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-t-2xl border-b border-[var(--inno-border)] px-4 py-1.5 transition-colors hover:bg-[var(--inno-surface-muted)]"
 						onClick={(event) => {
 							if (event.target instanceof Element && event.target.closest('[role="tab"]')) return;
 							onOpenChange(false);
@@ -104,7 +104,7 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 							size="compact"
 							variant="ghost"
 							shape="pill"
-							className="inno-question-collapse-icon shrink-0"
+							className="inno-question-collapse-icon shrink-0 w-5 min-w-5 h-5 min-h-5 p-0 border-0 rounded-full bg-transparent text-inno-text-subtle shadow-none enabled:hover:bg-transparent enabled:hover:text-inno-text enabled:active:bg-transparent [&[aria-expanded=true]:not([aria-pressed=true])]:bg-transparent [&[aria-expanded=true]:not([aria-pressed=true])]:text-inno-text-subtle [&[aria-expanded=true]:not([aria-pressed=true])]:enabled:hover:text-inno-text"
 							aria-expanded={true}
 							aria-controls={collapseId}
 							aria-label={t("question.collapse", "收起问卷")}
@@ -132,19 +132,22 @@ export function QuestionCard({ questions, activeTab, onTabChange, isAnswered, co
 										value: String(index),
 										ariaLabel: question.header,
 										label: String(index + 1),
+										// Steady font-medium avoids tab-width jitter when switching questions.
+										className: "min-w-5 min-h-5 px-[5px] py-0 justify-center rounded-md bg-transparent text-inno-text-subtle text-xs font-medium leading-5 tabular-nums enabled:hover:bg-transparent enabled:hover:text-inno-text aria-[selected=true]:bg-inno-surface-muted aria-[selected=true]:text-inno-text aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-inno-surface-muted aria-[selected=true]:enabled:hover:text-inno-text",
 									}))}
 								/>
 							) : null}
 						</div>
 					</div>
 				) : (
-					<div className="inno-question-card-header flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--inno-border)] px-4 py-2">
+					<div className="inno-question-card-header flex min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 min-w-0 flex-wrap items-center gap-2 border-b border-[var(--inno-border)] px-4 py-2">
 						{questions.length > 1 ? (
 							<Tabs id={tabsId} value={String(activeTab)} onValueChange={(value) => onTabChange(Number(value))}
-								ariaLabel={t("question.questions")} variant="pill" size="compact" className="inno-question-header-tabs min-w-0 flex-1"
+								ariaLabel={t("question.questions")} variant="pill" size="compact" className="inno-question-header-tabs min-w-0 flex-1 gap-3.5"
 								items={questions.map((question, index) => ({
 									value: String(index),
 									ariaLabel: question.header,
+									className: "min-h-6 px-0 py-0.5 border-0 rounded-none bg-transparent text-inno-text-subtle text-inno-caption font-medium leading-[18px] after:hidden enabled:hover:bg-transparent enabled:hover:text-inno-text aria-[selected=true]:bg-transparent aria-[selected=true]:text-inno-text aria-[selected=true]:font-medium aria-[selected=true]:shadow-[inset_0_-1.5px_0_var(--inno-accent)] aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-inno-text",
 									label: (
 										<>
 											<span className="min-w-0 truncate">{question.header}</span>

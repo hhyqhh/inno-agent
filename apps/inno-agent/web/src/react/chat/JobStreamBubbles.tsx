@@ -41,7 +41,7 @@ export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: bo
 		: undefined;
 	return (
 		<motion.div
-			className="inno-trace-shell inno-trace-shell-live flex"
+			className="inno-trace-shell inno-trace-shell-live flex w-full min-w-0 mb-5"
 			initial={{ opacity: 0, y: 8 }}
 			animate={{ opacity: 1, y: 0 }}
 			transition={{ duration: 0.2, ease: "easeOut" }}

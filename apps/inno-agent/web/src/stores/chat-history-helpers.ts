@@ -1,5 +1,8 @@
-import type { ChatAttachments, ChatMessage, ChatTraceStep } from "../types/chat.js";
+import type { InlineImage } from "../api/chat.js";
+import type { ChatAttachments, ChatMessage, ChatToolRecord, ChatTraceStep, StreamSnapshot } from "../types/chat.js";
+import type { InnoSettings } from "../types/settings.js";
 import { finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
+import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import { skillMessageFromContent } from "../utils/skill-message-collapse.js";
 
 function valuesStructurallyEqual(a: unknown, b: unknown): boolean {
@@ -154,4 +157,133 @@ export function withTraceMessages(messages: ChatMessage[]): ChatMessage[] {
 			trace: [skillStep, ...(message.trace ?? [])],
 		};
 	});
+}
+
+/** Build the optimistic transient user bubble appended when a web turn starts. */
+export function buildOptimisticUserMessage(params: {
+	prevMessages: ChatMessage[];
+	prompt: string;
+	clientRequestId: string;
+	images?: InlineImage[];
+	attachments?: ChatAttachments;
+	settings: InnoSettings | null | undefined;
+}): ChatMessage {
+	const { prevMessages, prompt, clientRequestId, images, attachments, settings } = params;
+	const isManualCompactionPrompt = prompt.trim() === "/compact-now";
+	let previousModelConfig: ChatMessage["modelConfig"];
+	if (!isManualCompactionPrompt) {
+		for (let idx = prevMessages.length - 1; idx >= 0; idx -= 1) {
+			const candidate = prevMessages[idx];
+			if (candidate?.role === "user" && candidate.modelConfig) {
+				previousModelConfig = candidate.modelConfig;
+				break;
+			}
+		}
+	}
+	const currentModelConfig = isManualCompactionPrompt
+		? undefined
+		: resolveEffectiveModelConfig(settings);
+	const modelSwitch = isManualCompactionPrompt
+		? undefined
+		: diffModelConfigs(previousModelConfig, currentModelConfig);
+	return {
+		role: "user",
+		content: prompt,
+		timestamp: Date.now(),
+		renderKey: `client:${clientRequestId}`,
+		images: images?.map(({ data, mimeType }) => ({
+			previewUrl: `data:${mimeType};base64,${data}`,
+			mimeType,
+		})),
+		attachments,
+		...(currentModelConfig ? { modelConfig: currentModelConfig } : {}),
+		...(modelSwitch ? { modelSwitch } : {}),
+		transient: true,
+		complete: false,
+	};
+}
+
+/** Build the baseline history + resumed transient user bubble for `resumeStream`. */
+export function buildResumedMessages(history: ChatMessage[], stream: StreamSnapshot): ChatMessage[] {
+	return [
+		...history.slice(0, stream.baselineMessageCount),
+		{
+			role: "user",
+			content: stream.inputSnapshot.prompt,
+			timestamp: Date.parse(stream.inputSnapshot.submittedAt) || Date.now(),
+			images: stream.inputSnapshot.images
+				.filter((image) => image.previewUrl)
+				.map((image) => ({ previewUrl: image.previewUrl!, mimeType: image.mimeType })),
+			attachments: stream.inputSnapshot.attachments,
+			turnId: stream.turnId,
+			// Preserve a stable renderKey across the resumed-transient -> canonical
+			// history handoff so React keeps the existing user bubble mounted instead
+			// of remounting and replaying its entry animation on `done`.
+			renderKey: stream.clientRequestId ? `client:${stream.clientRequestId}` : `turn:${stream.turnId}`,
+			transient: true,
+			complete: false,
+		},
+	];
+}
+
+/**
+ * Showcase replay and older servers do not return trace sidecar fields.
+ * Attach the just-rendered live trace onto the newest canonical assistant
+ * message so the timeline does not vanish at the done -> history swap boundary.
+ */
+export function attachLiveTraceToCanonicalHistory(
+	history: ChatMessage[],
+	liveTrace: { steps: ChatTraceStep[]; startedAt: string | null; finishedAt: string | null },
+): ChatMessage[] {
+	if (!liveTrace.steps.length) return history;
+	let assistantIndex = -1;
+	for (let index = history.length - 1; index >= 0; index -= 1) {
+		if (history[index]?.role === "assistant") {
+			assistantIndex = index;
+			break;
+		}
+	}
+	if (assistantIndex < 0) return history;
+	const canonicalTrace = history[assistantIndex];
+	const hasCanonicalTrace = Boolean(
+		canonicalTrace?.traceEvents?.length
+		|| canonicalTrace?.trace?.some((step) => step.kind !== "skill"),
+	);
+	if (hasCanonicalTrace || canonicalTrace?.notificationKind === "compaction") return history;
+	const next = history.slice();
+	next[assistantIndex] = {
+		...canonicalTrace!,
+		trace: finalizeTraceSteps(liveTrace.steps),
+		traceStartedAt: liveTrace.startedAt ?? undefined,
+		traceFinishedAt: liveTrace.finishedAt ?? new Date().toISOString(),
+	};
+	return next;
+}
+
+/** Build the fallback transient assistant message when a turn ends without persistence. */
+export function buildTransientAssistantMessage(params: {
+	content: string;
+	thinking: string;
+	completedTools: ChatToolRecord[];
+	streamingTrace: ChatTraceStep[];
+	startedAt: string | null;
+	finishedAt: string | null;
+	error: string;
+	turnId: string | null;
+}): ChatMessage {
+	const { content, thinking, completedTools, streamingTrace, startedAt, finishedAt, error, turnId } = params;
+	return {
+		role: "assistant",
+		content,
+		timestamp: Date.now(),
+		thinking: thinking || undefined,
+		tools: completedTools.length ? completedTools : undefined,
+		trace: streamingTrace.length ? finalizeTraceSteps(streamingTrace) : undefined,
+		traceStartedAt: startedAt ?? undefined,
+		traceFinishedAt: finishedAt ?? new Date().toISOString(),
+		error,
+		turnId: turnId ?? undefined,
+		transient: true,
+		complete: false,
+	};
 }

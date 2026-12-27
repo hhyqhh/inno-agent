@@ -209,8 +209,8 @@ Layered Memory       L1 learner profile · L2 native wiki · L3 session records
 - **Memory** — L1 (`src/memory/learner/`): evidence-driven profile + event log. L2 (`src/memory/l2/`): structured wiki with graph, summarizer, ingestion, and hybrid retrieval; exposed via agent tools and `/api/wiki/*`. L3 (`src/memory/l3/`): a SQLite FTS5 index layered over Pi session JSONL files.
 - **Scheduler** (`src/scheduler/`) — cron jobs persisted to `jobs.json` + `runs.jsonl`.
 - **Channels** (`src/channels/`) — `ChannelRegistry` with Feishu, WeChat (iLink / bridge), and QQ (bridge).
-- **HTTP server** (`src/server.ts`) — plain Node `http.createServer` with SSE chat streaming and a WebSocket terminal; route table in [`apps/inno-agent/README.md`](./apps/inno-agent/README.md).
-- **Web UI** (`web/src/`) — React 19 + Tailwind 4. Framework-agnostic `EventEmitter` stores in `web/src/stores/`; REST/SSE calls in `web/src/api/`.
+- **HTTP server** (`src/server.ts`) — Hono HTTP API (`@hono/node-server` + `@earendil-works/pi-schema` validation) with SSE chat streaming and a WebSocket terminal; route table in [`apps/inno-agent/README.md`](./apps/inno-agent/README.md).
+- **Web UI** (`web/src/`) — React 19 + Tailwind 4. Zustand stores in `web/src/stores/`; REST/SSE calls in `web/src/api/`.
 
 ## Repository Layout
 
@@ -265,7 +265,7 @@ Exported cases land in `runtime/data/showcase-exports/cases/` with automatic pat
 
 ## Contributing
 
-Issues and PRs are welcome. Before opening a PR, run `npm run build` and `npm test` locally. Keep changes focused, match the existing code style, and update docs when behavior changes.
+Issues and PRs are welcome. Before opening a PR, run `npm run verify -- --profile quick` (or `npm run build` and `npm test`) locally. Keep changes focused, match the existing code style, and update docs when behavior changes.
 
 ## Community
 

@@ -19,7 +19,7 @@
 
 ## CI/CD 工作流（`.github/workflows/`）
 
-- **`ci.yml`**：针对 `main` 的 `pull_request` / `push`（及手动触发）自动运行持续集成门禁，在 `ubuntu-latest`（Node 22）上执行 `npm test`、`npm run test:release`、`node scripts/sync-version.cjs --check`，以及后端 `tsc`、前端 `vite` 与 `showcase:build` 构建校验。
+- **`ci.yml`**：针对 `main` 的 `pull_request` / `push`（及手动触发）自动运行统一持续集成门禁，在 `ubuntu-latest`（Node 22）上执行 `npm run verify -- --profile ci`（依次覆盖 Biome `lint`、`test:unit`、`test:integration`、`test:release`、`sync-version --check`、`check:translations`、`check:css-budget`，以及后端 `tsc`、前端 `vite` 与 `showcase:build` 构建校验）。
 
 所有桌面发版工作流同样以 `npm test`、`npm run test:release`、`node scripts/sync-version.cjs --check` 与 `npm run showcase:build` 作为前置门禁：
 

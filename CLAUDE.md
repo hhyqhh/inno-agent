@@ -10,7 +10,7 @@ This is an npm workspaces monorepo (Node.js >= 22.19.0, ES modules; provides bui
 - `apps/inno-agent/web/` — frontend (`inno-agent-web`, React 19 + legacy Lit + Tailwind 4 + Vite).
 - `apps/showcase/` — static session replay site (`inno-agent-showcase`), reuses real UI components via Vite alias.
 - `electron/` — Electron desktop shell (`main.js`, `server-process.js`, `loading-overlay.js`, `updater.js`, `desktop-menu.js`, `search-window.js`, `open-with.js`, `ipc-security.js`).
-- `scripts/` — packaging hooks (`after-pack.cjs`, `sync-version.cjs`, `build-mac*.sh`, `prepare-libreoffice.*`, `prepare-pptist.sh`), showcase exporter, and `content-hub-server/`.
+- `scripts/` — unified verification & guard scripts (`verify.mjs`, `check-css-budget.mjs`, `check-translations.mjs`), packaging hooks (`after-pack.cjs`, `sync-version.cjs`, `build-mac*.sh`, `prepare-libreoffice.*`, `prepare-pptist.sh`), showcase exporter, and `content-hub-server/`.
 - `docs/` — structured documentation ([docs/README.md](./docs/README.md)).
 - `runtime/` & `workspace/` — gitignored local state and default agent working directory.
 
@@ -26,8 +26,15 @@ Three self-contained tsconfigs (no `extends` chain):
 Run from repository root:
 
 ```bash
+npm run verify -- --profile quick  # Fast local gate (lint, unit/release tests, version/i18n/CSS budget)
+npm run verify -- --profile full   # Full gate matching CI (adds integration tests + backend/web/showcase builds)
+npm run lint             # Biome lint across workspace
 npm run build            # Parallel backend tsc + web tsc/vite build (set INNO_PRECOMPRESS=1 for .br/.gz)
-npm test                 # Vitest suite (node + jsdom web projects)
+npm test                 # Vitest unit suite (node + jsdom web projects)
+npm run test:integration # Vitest integration suite (real HTTP / sidecar / process tests)
+npm run knip             # Unused files, exports, and dependencies audit
+npm run check:translations # Verify zh-CN / en i18n key parity
+npm run check:css-budget   # Enforce styles/*.css allowlist and line-budget ratchet
 npm run dev:server       # Backend on :3000
 npm run web:dev          # Vite dev server on :5173 (proxies /api -> 127.0.0.1:3000)
 npm run start -- --home ./runtime --workspace ./workspace      # CLI TUI
@@ -80,7 +87,7 @@ Derived directories under `dataDir`: `learner/`, `sessions/`, `jobs/`, `l2/`, `l
 
 ## Architecture & Spec Index (Read On Demand)
 
-- **Hard rules & boundaries**: [AGENTS.md](./AGENTS.md) (enforced by `architecture.test.ts` and `server/routes/no-sync-fs.test.ts`).
+- **Hard rules & boundaries**: [AGENTS.md](./AGENTS.md) (enforced by `architecture.test.ts`, `web/src/web-boundaries.test.ts`, and `server/routes/no-sync-fs.test.ts`).
 - **UI design system**: [DESIGN.md](./DESIGN.md).
 - **Full documentation map**: [docs/README.md](./docs/README.md).
 - **Agent, plugins & Office UNO pipeline**: [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md).

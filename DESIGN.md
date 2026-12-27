@@ -10,14 +10,15 @@
 
 ## 代码中的设计来源
 
-- `apps/inno-agent/web/src/app.css`：样式入口，**仅保留 `@import`**，按层叠顺序引入第三方样式、Tailwind、`themes.css` 和 `styles/*.css`；新规则加入 `styles/` 对应域文件。
+- `apps/inno-agent/web/src/app.css`：样式入口，**仅保留 `@import` 与 `@source`**，按层叠顺序引入第三方样式、Tailwind、`themes.css` 和 `styles/*.css`。
 - `apps/inno-agent/web/src/themes.css`：`light` 和 `dark` 两套主题的语义变量覆写（同步检查两套主题）。
-- `apps/inno-agent/web/src/styles/`：按域拆分的样式，`base.css` 定义 CJK 优先字体栈、Tailwind 字号映射、全局基础样式与 `:root` 默认语义变量。
+- `apps/inno-agent/web/src/styles/`：按域拆分的精简样式表，`base.css` 定义 CJK 优先字体栈、Tailwind 字号映射、全局基础样式与 `:root` 默认语义变量。**常规页面与业务组件的布局、间距和视觉优先使用 Tailwind v4 工具类与 `react/ui/` 共享变体**；`styles/*.css` 仅保留全局 base/token、Markdown/代码/数学/Mermaid 排版、第三方库覆写、复杂伪元素/关键帧动画与 CSS 变量驱动的动态分栏几何，并受 `scripts/css-budget.json`（`npm run check:css-budget`）白名单与棘轮预算管控。在保留的 `styles/*.css` 中须遵守 Tailwind v4 层叠纪律，避免用未分层的高权重选择器无意覆盖组件侧 Tailwind 工具类（必要时配合 `@layer` 或组件侧 `cn()` 组合）。
 - `apps/inno-agent/web/src/react/ui/`：项目共享控件库（`index.ts` 为公开入口），基于 Radix 行为基元包装 InnoAgent 的表面、行高、选中态与键盘行为。业务组件**优先从 `react/ui/index.ts` 导入**，避免直接拼装 Radix 与局部样式。
 
 ### 自动化守卫与手工检查
 
 - [app.css.test.ts](./apps/inno-agent/web/src/app.css.test.ts) 等前端测试已覆盖关键布局与交互回归（如全屏预览工具栏、拖动轨道、消息动作焦点等）。
+- `npm run check:css-budget` 守卫 `styles/*.css` 文件白名单与总行数预算上限（禁止在白名单外新增 `.css` 文件或向手写样式回涨）；`npm run check:translations` 守卫中英文 i18n 键对称性。
 - 视觉 Token、裸色值与明暗主题对称性仍需开发者在审阅与验证阶段重点把关（不新增未映射的一次性像素字号和裸 `#hex` 色值）。
 
 ---

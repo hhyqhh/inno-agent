@@ -194,8 +194,8 @@ Agent 运行时      Pi AgentSession · 注册工具 · inno 扩展
 - **记忆**——L1(`src/memory/learner/`):证据驱动的画像 + 事件日志。L2(`src/memory/l2/`):带图谱、摘要、文档摄入与混合检索的结构化 wiki,经 agent 工具和 `/api/wiki/*` 暴露。L3(`src/memory/l3/`):叠加在 Pi 会话 JSONL 文件上的 SQLite FTS5 索引。
 - **调度器**(`src/scheduler/`)——cron 任务持久化到 `jobs.json` + `runs.jsonl`。
 - **渠道**(`src/channels/`)——`ChannelRegistry`,支持飞书、微信(iLink / bridge)、QQ(bridge)。
-- **HTTP 服务**(`src/server.ts`)——原生 Node `http.createServer`,SSE 流式对话 + WebSocket 终端;路由表见 [`apps/inno-agent/README.md`](./apps/inno-agent/README.md)。
-- **Web UI**(`web/src/`)——React 19 + Tailwind 4。状态在框架无关的 `EventEmitter` stores(`web/src/stores/`),REST/SSE 调用在 `web/src/api/`。
+- **HTTP 服务**(`src/server.ts`)——基于 Hono 的 HTTP API(`@hono/node-server` + `@earendil-works/pi-schema` 校验),支持 SSE 流式对话与 WebSocket 终端;路由表见 [`apps/inno-agent/README.md`](./apps/inno-agent/README.md)。
+- **Web UI**(`web/src/`)——React 19 + Tailwind 4。状态管理基于 Zustand(`web/src/stores/`),REST/SSE 调用在 `web/src/api/`。
 
 ## 仓库结构
 
@@ -233,7 +233,7 @@ npm run server
 
 ## 贡献
 
-欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run build` 与 `npm test`。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
+欢迎 Issue 和 PR。提交 PR 前请先在本地运行 `npm run verify -- --profile quick`(或 `npm run build` 与 `npm test`)。保持改动聚焦,遵循现有代码风格,行为变更时同步更新文档。
 
 ## 社区
 

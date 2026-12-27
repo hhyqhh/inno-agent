@@ -77,6 +77,7 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 
 ## Domain Tools & Office Pipeline
 
+- **Tool Schema Contract (`src/shared/define-inno-tool.ts`)**: All built-in domain tools declare parameters through `defineInnoTool` + `toolObj` (`@earendil-works/pi-schema`, open objects) and `StringEnum` (`@earendil-works/pi-ai`), matching `@earendil-works/pi-ai`'s runtime validator with full static inference and no direct `typebox` dependency.
 - **Document & OCR tools**: `agent/document-tools.ts` (`@llamaindex/liteparse` parsing, uploads, preview) and `agent/ocr-tools.ts` (Baidu PaddleOCR-VL API via `ocrApi` config).
 - **Practice Lab tools**: `agent/practice-tools.ts` (executes workspace commands and reads terminal run records).
 - **Skill Generator**: `src/skill-generator/` (`trace.ts`, `tools.ts`, `store.ts`). See [skill-generator.md](../features/skill-generator.md).

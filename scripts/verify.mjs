@@ -63,6 +63,12 @@ export const STEPS = [
 		profiles: ["full", "quick", "ci"],
 	},
 	{
+		name: "check:skills-plugins",
+		cmd: NPM_CMD,
+		args: ["run", "check:skills-plugins"],
+		profiles: ["full", "quick", "ci"],
+	},
+	{
 		name: "build:backend",
 		cmd: NPM_CMD,
 		args: ["--workspace", "inno-agent", "run", "build"],

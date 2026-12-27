@@ -26,7 +26,11 @@ import {
 	type SlashCommandItem,
 	type StreamEventCallback,
 } from "./pi-session-runtime.js";
-import { syncCodemodeDefaultTools, syncCodemodeDefaultToolsAsync } from "./pi-settings-sync.js";
+import {
+	syncCodemodeDefaultTools,
+	syncCodemodeDefaultToolsAsync,
+	syncProgressiveDefaultToolsAsync,
+} from "./pi-settings-sync.js";
 import {
 	finalizePromptRun,
 	isQueueTaskCancelled,
@@ -56,6 +60,7 @@ export {
 	SessionEditError,
 	syncCodemodeDefaultTools,
 	syncCodemodeDefaultToolsAsync,
+	syncProgressiveDefaultToolsAsync,
 	type ModelRuntimeSource,
 	type NativeImageRetryCallbacks,
 	type PromptRunLifecycle,

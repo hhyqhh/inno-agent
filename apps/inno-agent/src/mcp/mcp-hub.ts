@@ -29,6 +29,8 @@ import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import { incCounter, timedAsync } from "../telemetry/local-telemetry.js";
 
+import type { RemoteToolExposure, RemoteToolNamespace } from "../agent/worker-protocol.js";
+
 const hubLogger = logger.child({ module: "mcp-hub" });
 
 // Keep strictly below server.ts desktop exitDeadlineMs (2.2s) so cleanupAsync()
@@ -40,6 +42,8 @@ export interface McpHubToolDescriptor {
 	label: string;
 	description: string;
 	parameters: Record<string, unknown>;
+	exposure?: RemoteToolExposure;
+	namespace?: RemoteToolNamespace;
 }
 
 export interface McpHubToolResult {
@@ -79,6 +83,7 @@ interface RegisteredAdapterTool {
 	description?: string;
 	parameters?: Record<string, unknown>;
 	exposure?: string;
+	namespace?: RemoteToolNamespace;
 	execute: (
 		toolCallId: string,
 		params: Record<string, unknown>,
@@ -236,7 +241,10 @@ export class PiMcpAdapterHub implements McpHub {
 			registerTool: (tool: RegisteredAdapterTool) => {
 				if (!tool || typeof tool.name !== "string" || typeof tool.execute !== "function") return;
 				toolsByName.set(tool.name, tool);
-				if (tool.exposure !== "hidden") {
+				// Match PI SDK's ToolExposure semantics: only direct/model-only tools
+				// start active; `codemode` and `deferred` tools stay progressive for
+				// `tool_search` and `codemode` without polluting upfront context.
+				if (!tool.exposure || tool.exposure === "direct" || tool.exposure === "model-only") {
 					activeTools.add(tool.name);
 				}
 			},
@@ -258,6 +266,8 @@ export class PiMcpAdapterHub implements McpHub {
 					name: tool.name,
 					description: tool.description ?? "",
 					parameters: tool.parameters ?? {},
+					...(tool.exposure ? { exposure: tool.exposure } : {}),
+					...(tool.namespace ? { namespace: tool.namespace } : {}),
 					sourceInfo: { source: "pi-mcp-adapter", path: "pi-mcp-adapter" },
 				})),
 			getActiveTools: () => Array.from(activeTools),
@@ -400,14 +410,23 @@ export class PiMcpAdapterHub implements McpHub {
 		if (!this.started) return [];
 		const descriptors: McpHubToolDescriptor[] = [];
 		for (const tool of this.toolsByName.values()) {
-			// Skip hidden/deferred tools; workers call them through the `mcp` gateway
-			// or active direct tools.
-			if (!this.activeTools.has(tool.name)) continue;
+			if (tool.exposure === "hidden") continue;
+			const isActive = this.activeTools.has(tool.name);
+			let exposure: RemoteToolExposure | undefined;
+			if (isActive) {
+				exposure = tool.exposure === "model-only" ? "model-only" : "direct";
+			} else if (tool.exposure === "codemode" || tool.exposure === "deferred") {
+				exposure = tool.exposure;
+			} else {
+				continue;
+			}
 			descriptors.push({
 				name: tool.name,
 				label: tool.label || tool.name,
 				description: tool.description || "",
 				parameters: toJsonSchemaObject(tool.parameters),
+				...(exposure !== "direct" ? { exposure } : {}),
+				...(tool.namespace ? { namespace: tool.namespace } : {}),
 			});
 		}
 		return descriptors;

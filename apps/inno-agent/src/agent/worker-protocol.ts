@@ -16,11 +16,21 @@ import type { ProtocolErrorCode } from "./turn-events.js";
 
 export type HostRpcService = "uno" | "channel" | "host_tool" | "mcp" | "config" | "skills" | "l3" | "mcp_status";
 
+export type RemoteToolExposure = "direct" | "model-only" | "codemode" | "deferred";
+
+export interface RemoteToolNamespace {
+	name: string;
+	description?: string;
+	instructions?: string;
+}
+
 export interface RemoteToolDescriptor {
 	name: string;
 	label: string;
 	description: string;
 	parameters: Record<string, unknown>;
+	exposure?: RemoteToolExposure;
+	namespace?: RemoteToolNamespace;
 }
 
 export interface TurnWorkspaceSnapshot {

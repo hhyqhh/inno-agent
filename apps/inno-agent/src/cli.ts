@@ -8,7 +8,7 @@ import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { createInnoExtension } from "./agent/inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./agent/mcp-extension.js";
 import { loadSmartCompactExtension } from "./agent/smart-compact-extension.js";
-import { syncCodemodeDefaultToolsAsync } from "./agent/pi-runner.js";
+import { syncProgressiveDefaultToolsAsync } from "./agent/pi-runner.js";
 import { ensureDir } from "./storage/file-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
@@ -48,10 +48,14 @@ applyProviderProxyBypass(config);
 // reference server when the file doesn't exist yet. No-op afterwards.
 await seedManagedMcpConfig(paths);
 
-// Codemode activation: in CLI mode main() auto-registers the built-in
-// codemode extension; the settings.json defaultTools entry decides whether
-// the tool starts active. Kept in sync with plugins.codemode.enabled.
-await syncCodemodeDefaultToolsAsync(paths.configDir, isCodemodeEnabled(config));
+// Codemode & progressive tool_search activation: in CLI mode main() auto-registers
+// both built-in extensions; the settings.json defaultTools entry decides whether
+// they start active. Kept in sync with plugins.codemode.enabled and mcp.enabled.
+const codemodeEnabled = isCodemodeEnabled(config);
+await syncProgressiveDefaultToolsAsync(paths.configDir, {
+	codemode: codemodeEnabled,
+	toolSearch: config.mcp?.enabled === true || codemodeEnabled,
+});
 
 // Ensure data directories exist
 ensureDir(paths.learnerDataDir);

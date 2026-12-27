@@ -40,7 +40,9 @@ import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
 import type { TurnWorkspaceSnapshot } from "./worker-protocol.js";
 import { registerBundledPlugins } from "./extensions/bundled-plugins.js";
+import { registerCompactionCachePolicy } from "./extensions/compaction-cache-policy.js";
 import { registerDomainTools } from "./extensions/domain-tools.js";
+import { registerHookContextIsolation } from "./extensions/hook-context-isolation.js";
 import {
 	buildLinkedWorkspaceSkillsSection,
 	formatLinkedWorkspacesSection,
@@ -199,6 +201,8 @@ export function createInnoExtension(
 		registerDomainTools(pi, configHolder, paths, capabilities, deps);
 		registerWorkspaceGuards(pi, paths, deps, configHolder);
 		registerWorkspaceContextHook(pi, configHolder, paths, capabilities, deps);
+		registerHookContextIsolation(pi);
+		registerCompactionCachePolicy(pi);
 
 		// 4. Bundled third-party TS PI extensions (via shared jiti loader).
 		await registerBundledPlugins(pi, configHolder, paths, deps);

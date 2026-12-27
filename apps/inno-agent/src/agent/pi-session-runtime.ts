@@ -2,7 +2,6 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
-	createCodemodeExtension,
 	getAgentDir,
 	initTheme,
 	loadSkillsFromDir,
@@ -14,7 +13,6 @@ import {
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
 	type AgentSessionRuntimeDiagnostic,
-	type ExtensionFactory,
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
@@ -22,7 +20,6 @@ import { basename, resolve } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
-import { isCodemodeEnabled, isCodemodeReadOnly } from "../config.js";
 import { logger, runWithLogContext } from "../logger.js";
 import { telemetry } from "../telemetry/local-telemetry.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -34,11 +31,10 @@ import {
 } from "../shared/inno-slash-commands.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import { ensureDir } from "../storage/file-store.js";
-import { createCodemodeReadOnlyGuardExtension } from "./codemode-guard.js";
 import { runManualCompactionWithDeps } from "./compaction-runner.js";
 import type { ConfigHolder } from "./config-holder.js";
-import { createInnoExtension, type InnoExtensionDeps } from "./inno-extension.js";
-import { createMcpStatusExtension, loadMcpAdapterExtension } from "./mcp-extension.js";
+import { assembleSessionExtensionFactories } from "./extensions/session-extensions.js";
+import type { InnoExtensionDeps } from "./inno-extension.js";
 import { LLMReplyLoopGuard, llmReplyLoopMessage } from "./llm-reply-loop-guard.js";
 import { ModelRuntimeProvider } from "./model-runtime-provider.js";
 import {
@@ -49,9 +45,8 @@ import {
 	withAttachmentContext,
 } from "./native-image-fallback.js";
 import { TurnSteerTracker } from "./steer-queue.js";
-import { createObservabilityExtension, createPromptObserver, obsLogger } from "./observability-extension.js";
-import { applyDefaultProviderTimeoutAsync, syncCodemodeDefaultToolsAsync } from "./pi-settings-sync.js";
-import { importTsPlugin } from "./plugin-loader.js";
+import { createPromptObserver, obsLogger } from "./observability-extension.js";
+import { applyDefaultProviderTimeoutAsync, syncProgressiveDefaultToolsAsync } from "./pi-settings-sync.js";
 import {
 	createPromptQueue,
 	finalizePromptRun,
@@ -71,7 +66,6 @@ import {
 	type SideQuestionStreamCallbacks,
 	type SideThinking,
 } from "./side-completion.js";
-import { loadSmartCompactExtension } from "./smart-compact-extension.js";
 
 export type RuntimeChannelHint = "web" | "feishu" | "wechat" | "qq" | "scheduler" | "cli" | "unknown";
 
@@ -263,42 +257,25 @@ export class PiSessionRuntime {
 		this.skillsDir = paths.skillsDir;
 		const agentDir = getAgentDir();
 		const configHolder: ConfigHolder = { current: config };
-		const innoExtension = createInnoExtension(configHolder, paths, channelRegistry, options?.extensionDeps);
-
-		const observabilityExtension = createObservabilityExtension();
-		const extensionFactories: ExtensionFactory[] = [observabilityExtension, innoExtension];
-		const smartCompact = await loadSmartCompactExtension(config);
-		if (smartCompact) extensionFactories.push(smartCompact);
-		if (!options?.disableLocalMcp) {
-			extensionFactories.push(createMcpStatusExtension());
-			const mcpAdapter = await loadMcpAdapterExtension(config, paths);
-			if (mcpAdapter) extensionFactories.push(mcpAdapter);
-		}
-		if (isCodemodeEnabled(config)) {
-			extensionFactories.push(createCodemodeExtension());
-			extensionFactories.push(createCodemodeReadOnlyGuardExtension(() => isCodemodeReadOnly(configHolder.current)));
-		}
-		if (options?.sandbox) {
-			try {
-				const sandboxExtension = await importTsPlugin<ExtensionFactory>("pi-sandbox", {
-					default: true,
-					alias: {
-						"@mariozechner/pi-coding-agent": "@earendil-works/pi-coding-agent",
-						"@mariozechner/pi-tui": "@earendil-works/pi-tui",
-					},
-				});
-				if (typeof sandboxExtension === "function") {
-					extensionFactories.push(sandboxExtension);
-					logger.info("[inno-server] Sandbox extension loaded");
-				}
-			} catch (err) {
-				logger.warn({ err }, "[inno-server] Failed to load pi-sandbox (TS-source package loaded via jiti; check that the pinned version in package.json was not changed)");
-			}
-		}
+		const {
+			extensionFactories,
+			codemodeEnabled,
+			progressiveSearchEnabled,
+		} = await assembleSessionExtensionFactories({
+			configHolder,
+			paths,
+			channelRegistry,
+			deps: options?.extensionDeps,
+			disableLocalMcp: options?.disableLocalMcp,
+			sandbox: options?.sandbox,
+		});
 
 		const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
 		await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
-		await syncCodemodeDefaultToolsAsync(agentDir, isCodemodeEnabled(config));
+		await syncProgressiveDefaultToolsAsync(agentDir, {
+			codemode: codemodeEnabled,
+			toolSearch: progressiveSearchEnabled,
+		});
 		const settingsManager = SettingsManager.create(cwd, agentDir);
 		this.modelProvider.reset();
 

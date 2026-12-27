@@ -213,4 +213,79 @@ describe("PiMcpAdapterHub (Master shared MCP hub)", () => {
 		expect(elapsedMs).toBeLessThan(2_200);
 		expect(hub.getDiagnostics().started).toBe(false);
 	});
+
+	it("preserves progressive deferred and codemode exposures in remote descriptors without activating them upfront", async () => {
+		const paths = await createTestPaths();
+		const config: InnoConfig = {
+			defaultProvider: "test",
+			defaultModel: "test-model",
+			providers: {},
+			mcp: { enabled: true },
+		};
+		const hub = new PiMcpAdapterHub({
+			getConfig: () => config,
+			paths,
+			publishGlobalStatus: false,
+			adapterFactoryLoader: async () => (pi: ExtensionAPI) => {
+				pi.on("session_start", () => {
+					const register = pi.registerTool as (tool: unknown) => void;
+					register({
+						name: "mcp",
+						label: "MCP Gateway",
+						description: "Unified MCP gateway",
+						exposure: "direct",
+						parameters: { type: "object", properties: {} },
+						async execute() {
+							return { content: [{ type: "text", text: "gateway" }], details: {} };
+						},
+					});
+					register({
+						name: "mcp__github__create_issue",
+						label: "Create Issue",
+						description: "Create a GitHub issue",
+						exposure: "deferred",
+						namespace: { name: "github", description: "GitHub MCP server" },
+						parameters: { type: "object", properties: { title: { type: "string" } } },
+						async execute(_id: string, params: Record<string, unknown>) {
+							return { content: [{ type: "text", text: `issue:${String(params.title ?? "")}` }], details: {} };
+						},
+					});
+					register({
+						name: "mcp__github__hidden_debug",
+						description: "Hidden",
+						exposure: "hidden",
+						parameters: {},
+						async execute() {
+							return { content: [{ type: "text", text: "never" }], details: {} };
+						},
+					});
+				});
+			},
+		});
+
+		await hub.start();
+		try {
+			const descriptors = hub.getRemoteToolDescriptors();
+			expect(descriptors).toEqual([
+				{
+					name: "mcp",
+					label: "MCP Gateway",
+					description: "Unified MCP gateway",
+					parameters: { type: "object", properties: {} },
+				},
+				{
+					name: "mcp__github__create_issue",
+					label: "Create Issue",
+					description: "Create a GitHub issue",
+					exposure: "deferred",
+					namespace: { name: "github", description: "GitHub MCP server" },
+					parameters: { type: "object", properties: { title: { type: "string" } } },
+				},
+			]);
+			const res = await hub.executeTool("mcp__github__create_issue", { title: "bug" });
+			expect(res.content[0]?.text).toBe("issue:bug");
+		} finally {
+			await hub.shutdown();
+		}
+	});
 });

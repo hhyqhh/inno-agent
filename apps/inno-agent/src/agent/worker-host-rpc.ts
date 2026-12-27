@@ -181,6 +181,8 @@ export function createRemoteHostTools(
 		label: desc.label,
 		description: desc.description,
 		parameters: desc.parameters as ToolDefinition["parameters"],
+		...(desc.exposure ? { exposure: desc.exposure } : {}),
+		...(desc.namespace ? { namespace: desc.namespace } : {}),
 		async execute(_toolCallId, params) {
 			try {
 				const result = await client.call<{

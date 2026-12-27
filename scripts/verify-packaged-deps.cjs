@@ -71,6 +71,80 @@ function collectExpectedRuntimeDeps(repoRoot) {
 	return Array.from(expected).sort();
 }
 
+function readAsarFile(asarPath, header, segments) {
+	let node = header;
+	for (const seg of segments) {
+		if (!node || typeof node !== "object" || !node.files || !(seg in node.files)) {
+			return null;
+		}
+		node = node.files[seg];
+	}
+	if (!node || node.files) return null;
+	if (node.unpacked) {
+		const unpackedPath = join(`${asarPath}.unpacked`, ...segments);
+		return existsSync(unpackedPath) ? readFileSync(unpackedPath, "utf8") : null;
+	}
+	const fd = openSync(asarPath, "r");
+	try {
+		const sizeBuf = Buffer.alloc(16);
+		if (readSync(fd, sizeBuf, 0, 16, 0) < 16) return null;
+		const payloadOffset = sizeBuf.readUInt32LE(4) + 8;
+		const fileBuf = Buffer.alloc(node.size);
+		if (readSync(fd, fileBuf, 0, node.size, payloadOffset + Number(node.offset)) < node.size) {
+			return null;
+		}
+		return fileBuf.toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function parseSemver(version) {
+	const match = String(version || "").match(/^(\d+)\.(\d+)\.(\d+)/);
+	return match ? match.slice(1).map(Number) : null;
+}
+
+function meetsMinVersion(actualVersion, declaredRange) {
+	const actual = parseSemver(actualVersion);
+	const expected = parseSemver(String(declaredRange || "").replace(/^[\^~>=<=\s]+/, ""));
+	if (!actual || !expected) return false;
+	for (let i = 0; i < 3; i++) {
+		if (actual[i] !== expected[i]) return actual[i] > expected[i];
+	}
+	return true;
+}
+
+function resolvePackagedModuleVersion(asarPath, header, pkgName) {
+	const pkgSegments = pkgName.split("/");
+	// Prefer backend-local apps/inno-agent/node_modules over hoisted root node_modules
+	// to match Node module resolution order from apps/inno-agent/dist/*.js.
+	for (const base of [
+		["apps", "inno-agent", "node_modules"],
+		["node_modules"],
+	]) {
+		const raw = readAsarFile(asarPath, header, [...base, ...pkgSegments, "package.json"]);
+		if (!raw) continue;
+		try {
+			const parsed = JSON.parse(raw);
+			if (parsed && typeof parsed.version === "string") return parsed.version;
+		} catch {
+			// Ignore malformed package.json and fall through to missing error.
+		}
+	}
+	return null;
+}
+
+function collectBackendVersionPinnedDeps(repoRoot) {
+	const backendPkg = JSON.parse(readFileSync(join(repoRoot, "apps", "inno-agent", "package.json"), "utf8"));
+	const pins = {};
+	for (const dep of ["undici", "yaml"]) {
+		if (backendPkg.dependencies?.[dep]) {
+			pins[dep] = backendPkg.dependencies[dep];
+		}
+	}
+	return pins;
+}
+
 function verifyPackagedAsarDeps(asarPath, repoRoot = resolve(__dirname, "..")) {
 	const header = readAsarHeader(asarPath);
 	const requiredEntries = [
@@ -86,6 +160,33 @@ function verifyPackagedAsarDeps(asarPath, repoRoot = resolve(__dirname, "..")) {
 		throw new Error(`Packaged app.asar is missing required entry files: ${missingEntries.join(", ")}`);
 	}
 
+	// Guard against regressing back to duplicating the workspace directory,
+	// frontend-only node_modules, or repo-root runtime/source directories into app.asar.
+	const forbiddenEntries = [
+		[".code-review-graph"],
+		[".tmp"],
+		[".zcode"],
+		["runtime"],
+		["apps", "inno-agent", "src"],
+		["apps", "inno-agent", "web", "src"],
+		["node_modules", "inno-agent", "web"],
+		["apps", "inno-agent", "node_modules", "pdfjs-dist"],
+	];
+	const presentForbidden = forbiddenEntries
+		.filter((segments) => hasAsarPath(header, segments))
+		.map((segments) => segments.join("/"));
+	if (presentForbidden.length > 0) {
+		throw new Error(`Packaged app.asar contains bloated/forbidden entries: ${presentForbidden.join(", ")}`);
+	}
+
+	// Regression guard: broad filename excludes like `{,.*}` previously pruned
+	// runtime `.js` modules (e.g. pi-coding-agent's `dist/utils/changelog.js`).
+	const piInteractivePath = ["node_modules", "@earendil-works", "pi-coding-agent", "dist", "modes", "interactive", "interactive-mode.js"];
+	const piChangelogPath = ["node_modules", "@earendil-works", "pi-coding-agent", "dist", "utils", "changelog.js"];
+	if (hasAsarPath(header, piInteractivePath) && !hasAsarPath(header, piChangelogPath)) {
+		throw new Error(`Packaged app.asar is missing required runtime module: ${piChangelogPath.join("/")}`);
+	}
+
 	const expectedDeps = collectExpectedRuntimeDeps(repoRoot);
 	const missingDeps = expectedDeps.filter((dep) => !hasPackagedModule(header, dep));
 	if (missingDeps.length > 0) {
@@ -94,11 +195,24 @@ function verifyPackagedAsarDeps(asarPath, repoRoot = resolve(__dirname, "..")) {
 		);
 	}
 
+	const versionPins = collectBackendVersionPinnedDeps(repoRoot);
+	const versionMismatches = [];
+	for (const [dep, declaredRange] of Object.entries(versionPins)) {
+		const actualVersion = resolvePackagedModuleVersion(asarPath, header, dep);
+		if (!actualVersion || !meetsMinVersion(actualVersion, declaredRange)) {
+			versionMismatches.push(`${dep} (expected >= ${declaredRange}, got ${actualVersion || "missing"})`);
+		}
+	}
+	if (versionMismatches.length > 0) {
+		throw new Error(`Packaged app.asar has backend dependency version mismatches: ${versionMismatches.join(", ")}`);
+	}
+
 	return { checkedCount: expectedDeps.length };
 }
 
 module.exports = {
 	readAsarHeader,
+	readAsarFile,
 	hasAsarPath,
 	hasPackagedModule,
 	collectExpectedRuntimeDeps,

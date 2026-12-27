@@ -101,6 +101,7 @@ export interface WorkerRecord {
 	activeTurn: ActiveTurnHandle | null;
 	pendingOps: Map<string, PendingOpHandle>;
 	pendingSteers: Map<string, PendingSteerHandle>;
+	detachedGroup?: boolean;
 	exited: boolean;
 }
 

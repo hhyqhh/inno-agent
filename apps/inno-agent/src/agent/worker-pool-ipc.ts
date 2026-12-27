@@ -244,6 +244,10 @@ export function cleanupExitedWorker(
 		clearTimeout(worker.idleTimer);
 		worker.idleTimer = null;
 	}
+	// Reap any detached descendant grandchildren even when the worker exited cleanly with code 0.
+	if (worker.detachedGroup && worker.child.pid && worker.child.pid > 1 && worker.child.pid !== process.pid) {
+		try { process.kill(-worker.child.pid, "SIGKILL"); } catch { /* process group already exited */ }
+	}
 	host.removeWorker(worker.id);
 
 	const exitErr = new Error(`Agent worker ${worker.id} exited unexpectedly (code=${code}, signal=${signal})`);
@@ -326,6 +330,7 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 		activeTurn: null,
 		pendingOps: new Map(),
 		pendingSteers: new Map(),
+		detachedGroup: process.platform !== "win32",
 		exited: false,
 	};
 	params.registerWorker(record);

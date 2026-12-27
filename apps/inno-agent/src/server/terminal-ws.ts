@@ -48,6 +48,7 @@ export function bindTerminalWs(
 	}
 
 	sendTerminal(ws, { type: "ready", sessionId: ts.sessionId, cwd: ts.cwd, workspaceId: ts.workspaceId });
+	terminalManager.attachClient(ts);
 
 	// Leading-edge + 16ms coalescing with WS high-watermark PTY backpressure:
 	// first keystroke echoes with 0ms delay, while output bursts coalesce into
@@ -120,6 +121,7 @@ export function bindTerminalWs(
 	};
 
 	const offData = ts.pty.onData((chunk: string) => {
+		terminalManager.touch(ts);
 		const { cleaned, finishedRun } = terminalManager.processOutput(ts, chunk);
 		if (cleaned) {
 			terminalManager.recordOutput(ts, cleaned);
@@ -148,7 +150,10 @@ export function bindTerminalWs(
 		}
 		switch (event.type) {
 			case "input":
-				if (typeof event.data === "string") ts.pty.write(event.data);
+				if (typeof event.data === "string") {
+					terminalManager.touch(ts);
+					ts.pty.write(event.data);
+				}
 				break;
 			case "resize":
 				if (
@@ -156,6 +161,7 @@ export function bindTerminalWs(
 					&& event.cols >= 1 && event.cols <= 500
 					&& event.rows >= 1 && event.rows <= 200
 				) {
+					terminalManager.touch(ts);
 					ts.pty.resize(event.cols, event.rows);
 				}
 				break;
@@ -240,6 +246,7 @@ export function bindTerminalWs(
 		offData();
 		offExit();
 		terminalManager.finishActiveRun(ts, null);
+		terminalManager.detachClient(ts);
 	};
 	ws.on("close", cleanup);
 	ws.on("error", cleanup);

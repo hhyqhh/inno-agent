@@ -824,4 +824,49 @@ process.on("message", (msg) => {
 		// With 500ms initial exponential backoff, only the initial attempt fires inside 350ms.
 		expect(lines).toHaveLength(1);
 	});
+
+	it.skipIf(process.platform === "win32")("reaps worker process-group descendants even after clean worker:shutdown exit", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-pgroup-worker-"));
+		const pidFile = join(dir, "grandchild.pid");
+		const workerPath = join(dir, "pgroup-worker.mjs");
+		writeFileSync(
+			workerPath,
+			`import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+    child.unref();
+    process.send({ type: "worker:ready", workerId: msg.workerId, pid: process.pid, startupMs: 1 });
+  } else if (msg.type === "worker:shutdown") {
+    process.exit(0);
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 1,
+			workerEntryPath: workerPath,
+		});
+		try {
+			const { readFileSync } = await import("node:fs");
+			pool.warmUp();
+			await vi.waitFor(() => expect(() => readFileSync(pidFile, "utf-8")).not.toThrow(), { timeout: 3_000 });
+			const grandchildPid = Number(readFileSync(pidFile, "utf-8").trim());
+			expect(grandchildPid).toBeGreaterThan(1);
+			await pool.shutdown();
+			await vi.waitFor(() => {
+				expect(() => process.kill(grandchildPid, 0)).toThrow();
+			}, { timeout: 3_000 });
+		} finally {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

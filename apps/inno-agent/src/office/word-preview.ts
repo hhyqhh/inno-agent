@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname } from "node:path";
+import { basename, extname } from "node:path";
 import { logger } from "../logger.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { OfficePdfConverter, officePath } from "./pdf-converter.js";
@@ -10,6 +10,7 @@ const MAX_WORD_BYTES = 25 * 1024 * 1024;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const CACHE_BYTES = 256 * 1024 * 1024;
 const CACHE_AGE = 7 * 24 * 60 * 60 * 1000;
+const TRANSIENT_ARTIFACT_AGE_MS = 60 * 60 * 1000;
 const PIPELINE_VERSION = "word-pdf-v4-grid-metrics";
 const SUPPORTED_EXTENSIONS = new Set([".doc", ".docx", ".ppt", ".pptx"]);
 
@@ -43,6 +44,8 @@ export class WordPreviewService {
 				process.env.INNO_BUNDLED_TOOLS_DIR].filter((path): path is string => !!path);
 			return (await Promise.all(paths.map(async (path) => { const info = await stat(path).catch(() => null); return `${path}:${info?.mtimeMs ?? 0}`; }))).join("|");
 		})();
+		// Best-effort startup sweep for orphaned PDFs, runtime-*, job-*, and *.partial leftovers.
+		void this.prune().catch(() => logger.warn("Word preview startup cache cleanup failed"));
 	}
 	stop(): void { this.closed = true; this.converter.stop(); }
 	async dispose(): Promise<void> { this.closed = true; await this.converter.dispose(); await this.queue; }
@@ -105,16 +108,42 @@ export class WordPreviewService {
 		try { return await task; } finally { this.pending.delete(key); }
 	}
 
-	private async prune(current: string): Promise<void> {
-		const files = await Promise.all((await readdir(this.cacheRoot)).filter((name) => /^[a-f0-9]{64}\.pdf$/.test(name)).map(async (name) => {
+	private async prune(current?: string): Promise<void> {
+		let names: string[];
+		try {
+			names = await readdir(this.cacheRoot);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw err;
+		}
+		const activeRuntimeName = typeof this.converter.getActiveRuntimePath === "function" && this.converter.getActiveRuntimePath()
+			? basename(this.converter.getActiveRuntimePath())
+			: "";
+		const files: Array<{ name: string; path: string; size: number; mtimeMs: number }> = [];
+		const now = Date.now();
+		for (const name of names) {
+			if (/^[a-f0-9]{64}\.pdf$/.test(name)) {
+				const path = await officePath(this.cacheRoot, name);
+				const info = await stat(path).catch(() => null);
+				if (info) files.push({ name, path, size: info.size, mtimeMs: info.mtimeMs });
+				continue;
+			}
+			const isTransient = name.startsWith("runtime-") || name.startsWith("job-") || name.endsWith(".partial");
+			if (!isTransient || name === activeRuntimeName) continue;
+			if (current && name === `${current}.partial`) continue;
 			const path = await officePath(this.cacheRoot, name);
-			return { name, path, ...await stat(path) };
-		}));
+			const info = await stat(path).catch(() => null);
+			if (info && now - info.mtimeMs > TRANSIENT_ARTIFACT_AGE_MS) {
+				await rm(path, { recursive: true, force: true }).catch(() => undefined);
+			}
+		}
 		files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 		let bytes = 0;
 		for (const file of files) {
 			bytes += file.size;
-			if (file.name !== `${current}.pdf` && (bytes > CACHE_BYTES || Date.now() - file.mtimeMs > CACHE_AGE)) await rm(file.path, { force: true });
+			if (file.name !== `${current}.pdf` && (bytes > CACHE_BYTES || now - file.mtimeMs > CACHE_AGE)) {
+				await rm(file.path, { force: true });
+			}
 		}
 	}
 }

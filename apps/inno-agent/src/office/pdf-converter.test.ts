@@ -75,4 +75,18 @@ describe("resident Office converter", () => {
 			await idleConverter.dispose();
 		}
 	});
+	it("escalates SIGTERM to SIGKILL and removes the runtime directory on stop()", async () => {
+		const quickConverter = new OfficePdfConverter(root, { stopGraceMs: 40 });
+		await quickConverter.warm();
+		const runtimeDir = quickConverter.getActiveRuntimePath();
+		expect(runtimeDir).toContain("runtime-");
+		quickConverter.stop();
+		expect(quickConverter.getActiveRuntimePath()).toBe("");
+		await vi.waitFor(async () => {
+			expect(process.kill).toHaveBeenCalledWith(987654, "SIGTERM");
+			expect(process.kill).toHaveBeenCalledWith(987654, "SIGKILL");
+			await expect(stat(runtimeDir)).rejects.toMatchObject({ code: "ENOENT" });
+		}, { timeout: 1_000 });
+		await quickConverter.dispose();
+	});
 });

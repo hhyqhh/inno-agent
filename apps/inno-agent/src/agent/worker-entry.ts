@@ -10,6 +10,7 @@ import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
+import { closeStateDb } from "../storage/state-db.js";
 import { logger, runWithLogContext } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
@@ -60,6 +61,8 @@ function sendToMaster(msg: WorkerToMasterMessage): void {
 }
 
 let workerId = "worker-unknown";
+let workerDataDir: string | null = null;
+let workerShuttingDown = false;
 let activeTurn: {
 	turnId: string;
 	sessionId: string;
@@ -159,6 +162,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		case "worker:init": {
 			const startedAt = Date.now();
 			workerId = msg.workerId;
+			workerDataDir = msg.paths.dataDir;
 			try {
 				applyProviderProxyBypass(msg.config);
 				const hostTools = msg.remoteTools?.length
@@ -426,8 +430,26 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "worker:shutdown": {
+			if (workerShuttingDown) return;
+			workerShuttingDown = true;
 			rejectAllPendingBridges(msg.reason || "shutdown");
 			rpcClient.failAll("worker_shutdown");
+			const session = getSessionIfInitialized();
+			if (session && typeof session.dispose === "function") {
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, 600);
+					timer.unref?.();
+					Promise.resolve(session.dispose())
+						.catch(() => {})
+						.finally(() => {
+							clearTimeout(timer);
+							resolve();
+						});
+				});
+			}
+			if (workerDataDir) {
+				try { closeStateDb(workerDataDir); } catch { /* best effort */ }
+			}
 			process.exit(0);
 		}
 	}

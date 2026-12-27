@@ -221,7 +221,8 @@ class OfficeEngine:
         url = (f"uno:socket,host=127.0.0.1,port={self.port};urp;"
                "StarOffice.ComponentContext")
         last_err = None
-        for _ in range(60):  # up to ~60s for cold start
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline:  # up to ~60s for cold start
             if self.proc.poll() is not None:
                 raise RuntimeError(
                     f"soffice exited during startup (code {self.proc.returncode})")
@@ -230,7 +231,7 @@ class OfficeEngine:
                 break
             except Exception as err:  # NoConnectException while booting
                 last_err = err
-                time.sleep(1)
+                time.sleep(0.15)
         if self.ctx is None:
             raise RuntimeError(f"could not connect to soffice: {last_err}")
         smgr = self.ctx.ServiceManager
@@ -250,10 +251,10 @@ class OfficeEngine:
             pass
         if self.proc is not None:
             try:
-                self.proc.wait(timeout=10)
+                self.proc.wait(timeout=1.5)
             except Exception:
                 self.proc.kill()
-                self.proc.wait(timeout=5)
+                self.proc.wait(timeout=1)
         shutil.rmtree(self.profile_dir, ignore_errors=True)
 
     # ── documents ──────────────────────────────────────────────────────────

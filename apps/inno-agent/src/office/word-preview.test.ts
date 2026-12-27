@@ -92,4 +92,36 @@ describe("Word PDF previews", () => {
 		const path = join(root, "large.docx"); await writeFile(path, ""); await truncate(path, 25 * 1024 * 1024 + 1);
 		await expect(service.get(root, "large.docx")).rejects.toMatchObject({ status: 413 }); expect(convert).not.toHaveBeenCalled();
 	});
+	it("sweeps stale orphaned runtime/job/partial artifacts on startup while keeping fresh and active ones", async () => {
+		const cacheDir = join(root, "sweep-cache");
+		await mkdir(join(cacheDir, "runtime-stale"), { recursive: true });
+		await mkdir(join(cacheDir, "runtime-active"), { recursive: true });
+		await mkdir(join(cacheDir, "job-stale"), { recursive: true });
+		await writeFile(join(cacheDir, "abc.partial"), "temp");
+		await writeFile(join(cacheDir, "fresh.partial"), "fresh");
+		const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		for (const name of ["runtime-stale", "runtime-active", "job-stale", "abc.partial"]) {
+			await utimes(join(cacheDir, name), twoHoursAgo, twoHoursAgo);
+		}
+		const activeConverter = {
+			convert,
+			fingerprint,
+			warm: vi.fn(),
+			stop: vi.fn(),
+			dispose: vi.fn(),
+			getActiveRuntimePath: () => join(cacheDir, "runtime-active"),
+		} as unknown as OfficePdfConverter;
+		const sweeper = new WordPreviewService(cacheDir, activeConverter);
+		try {
+			await vi.waitFor(async () => {
+				for (const name of ["runtime-stale", "job-stale", "abc.partial"]) {
+					await expect(stat(join(cacheDir, name))).rejects.toMatchObject({ code: "ENOENT" });
+				}
+			}, { timeout: 1_000 });
+			expect((await stat(join(cacheDir, "runtime-active"))).isDirectory()).toBe(true);
+			expect((await stat(join(cacheDir, "fresh.partial"))).isFile()).toBe(true);
+		} finally {
+			await sweeper.dispose();
+		}
+	});
 });

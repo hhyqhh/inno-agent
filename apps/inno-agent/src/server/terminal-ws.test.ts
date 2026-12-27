@@ -26,6 +26,9 @@ describe("bindTerminalWs", () => {
 		const ts = { sessionId: "t1", cwd: "/tmp", workspaceId: "w1", pty };
 		const manager = {
 			get: vi.fn(() => ts),
+			attachClient: vi.fn(),
+			detachClient: vi.fn(),
+			touch: vi.fn(),
 			processOutput: vi.fn((_ts, chunk: string) => ({ cleaned: chunk, finishedRun: null })),
 			recordOutput: vi.fn(),
 			finishActiveRun: vi.fn(),
@@ -34,6 +37,7 @@ describe("bindTerminalWs", () => {
 
 		bindTerminalWs(ws as any, manager as any, "t1");
 		expect(sent[0]).toEqual({ type: "ready", sessionId: "t1", cwd: "/tmp", workspaceId: "w1" });
+		expect(manager.attachClient).toHaveBeenCalledExactlyOnceWith(ts);
 
 		onDataCb?.("hello\n");
 		expect(sent[1]).toEqual({ type: "output", data: "hello\n" });
@@ -52,6 +56,8 @@ describe("bindTerminalWs", () => {
 		expect(offData).toHaveBeenCalledOnce();
 		expect(offExit).toHaveBeenCalledOnce();
 		expect(manager.finishActiveRun).toHaveBeenCalledExactlyOnceWith(ts, null);
+		expect(manager.detachClient).toHaveBeenCalledExactlyOnceWith(ts);
+		expect(manager.touch).toHaveBeenCalledTimes(3);
 	});
 
 	it("coalesces burst output frames and applies PTY pause/resume backpressure above high watermark", async () => {
@@ -77,6 +83,9 @@ describe("bindTerminalWs", () => {
 			const ts = { sessionId: "t2", cwd: "/tmp", workspaceId: "w1", pty };
 			const manager = {
 				get: vi.fn(() => ts),
+				attachClient: vi.fn(),
+				detachClient: vi.fn(),
+				touch: vi.fn(),
 				processOutput: vi.fn((_ts, chunk: string) => ({ cleaned: chunk, finishedRun: null })),
 				recordOutput: vi.fn(),
 				finishActiveRun: vi.fn(),
@@ -84,6 +93,7 @@ describe("bindTerminalWs", () => {
 			};
 
 			bindTerminalWs(ws as any, manager as any, "t2");
+			expect(manager.attachClient).toHaveBeenCalledExactlyOnceWith(ts);
 			// Leading-edge sends first frame immediately; burst chunks coalesce into one frame after 16ms.
 			onDataCb?.("a");
 			onDataCb?.("b");
@@ -106,6 +116,7 @@ describe("bindTerminalWs", () => {
 			expect(pty.resume).toHaveBeenCalledOnce();
 
 			ws.emit("close");
+			expect(manager.detachClient).toHaveBeenCalledExactlyOnceWith(ts);
 		} finally {
 			vi.useRealTimers();
 		}

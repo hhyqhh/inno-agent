@@ -1,8 +1,7 @@
-import { appendFileSync } from "node:fs";
-import { open, readdir } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ensureDir, readJsonAsync, writeJson } from "../storage/file-store.js";
+import { readJsonAsync, writeJsonAsync } from "../storage/file-store.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { RunRecord } from "../shared/terminal-types.js";
 import { logger } from "../logger.js";
@@ -11,6 +10,15 @@ const RUN_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** Cap how much of a log file we'll slurp into memory when building a tail. */
 const MAX_TAIL_BYTES = 256 * 1024;
+/** Cap each run's raw `.log` file so runaway terminal output cannot fill disk. */
+export const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
+/** Retain daily run directories for 14 days (matches `get()` scan window). */
+export const MAX_RUN_RETENTION_DAYS = 14;
+
+export interface RunRecordStoreOptions {
+	maxLogBytes?: number;
+	retentionDays?: number;
+}
 
 async function readTailBytes(path: string, maxBytes: number): Promise<string> {
 	const handle = await open(path, "r");
@@ -43,6 +51,13 @@ function stripAnsi(value: string): string {
 		.replace(/\r(?!\n)/g, "");
 }
 
+function utcDateKey(date = new Date()): string {
+	const y = date.getUTCFullYear();
+	const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+	const d = String(date.getUTCDate()).padStart(2, "0");
+	return `${y}-${m}-${d}`;
+}
+
 export interface StartRunInput {
 	sessionId: string;
 	workspaceId: string;
@@ -63,34 +78,69 @@ export interface FinishRunInput {
  *   <dataDir>/runs/YYYY-MM-DD/<runId>.json
  *   <dataDir>/runs/YYYY-MM-DD/<runId>.log
  *
- * Designed so the agent can later cite "the last run" without parsing the
- * full pty transcript — metadata holds command + exit, log holds raw bytes.
+ * Synchronous callers (`start`, `appendOutput`, `finish`) enqueue serialized
+ * async writes per run so PTY output never blocks the event loop; readers
+ * (`get`, `getOutputTail`, `listForSession`) and `flush()` await pending writes.
  */
 export class RunRecordStore {
-	constructor(private readonly runsDir: string) {
-		ensureDir(runsDir);
+	private readonly maxLogBytes: number;
+	private readonly retentionDays: number;
+	private readonly writeChains = new Map<string, Promise<void>>();
+	private readonly pendingBuffers = new Map<string, { logPath: string; chunks: string[] }>();
+	private readonly flushScheduled = new Set<string>();
+	private readonly cappedRuns = new Set<string>();
+	private readonly activeRuns = new Set<string>();
+	private readonly prunePromise: Promise<number>;
+
+	constructor(private readonly runsDir: string, options: RunRecordStoreOptions = {}) {
+		this.maxLogBytes = Math.max(0, options.maxLogBytes ?? MAX_RUN_LOG_BYTES);
+		this.retentionDays = Math.max(1, options.retentionDays ?? MAX_RUN_RETENTION_DAYS);
+		this.prunePromise = this.pruneExpiredDirs().catch((err) => {
+			logger.warn({ err }, "failed to prune expired terminal run dirs");
+			return 0;
+		});
 	}
 
 	private dateDir(date = new Date()): string {
-		const y = date.getUTCFullYear();
-		const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-		const d = String(date.getUTCDate()).padStart(2, "0");
-		const dir = join(this.runsDir, `${y}-${m}-${d}`);
-		ensureDir(dir);
-		return dir;
+		return join(this.runsDir, utcDateKey(date));
 	}
 
 	private metaPath(record: { id: string; logPath: string }): string {
-		// derive sibling .json from .log
 		return record.logPath.replace(/\.log$/, ".json");
+	}
+
+	private enqueueWrite(runId: string, op: () => Promise<void>): Promise<void> {
+		const prev = this.writeChains.get(runId) ?? Promise.resolve();
+		const next = prev.then(op).catch((err) => {
+			logger.warn({ err, runId }, "terminal run record async write failed");
+		});
+		this.writeChains.set(runId, next);
+		void next.finally(() => {
+			if (this.writeChains.get(runId) === next && !this.pendingBuffers.has(runId)) {
+				this.writeChains.delete(runId);
+				if (!this.activeRuns.has(runId)) this.cappedRuns.delete(runId);
+			}
+		});
+		return next;
+	}
+
+	private drainRunBuffer(runId: string): void {
+		this.flushScheduled.delete(runId);
+		const pending = this.pendingBuffers.get(runId);
+		if (!pending || pending.chunks.length === 0) return;
+		this.pendingBuffers.delete(runId);
+		const payload = pending.chunks.join("");
+		const logPath = pending.logPath;
+		this.enqueueWrite(runId, async () => {
+			await mkdir(join(logPath, ".."), { recursive: true });
+			await appendFile(logPath, payload, "utf-8");
+		});
 	}
 
 	start(input: StartRunInput): RunRecord {
 		const id = `run_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 		const dir = this.dateDir();
 		const logPath = join(dir, `${id}.log`);
-		// Touch the log file so concurrent readers don't 404.
-		appendFileSync(logPath, "");
 		const record: RunRecord = {
 			id,
 			sessionId: input.sessionId,
@@ -102,28 +152,100 @@ export class RunRecordStore {
 			logPath,
 			outputBytes: 0,
 		};
-		writeJson(this.metaPath(record), record);
+		this.activeRuns.add(id);
+		const snapshot = { ...record };
+		const metaPath = this.metaPath(record);
+		this.enqueueWrite(id, async () => {
+			await mkdir(dir, { recursive: true });
+			await appendFile(logPath, "", "utf-8");
+			await writeJsonAsync(metaPath, snapshot);
+		});
 		return record;
 	}
 
 	appendOutput(record: RunRecord, chunk: string): void {
-		appendFileSync(record.logPath, chunk);
-		record.outputBytes += Buffer.byteLength(chunk, "utf-8");
-		// Don't rewrite metadata on every chunk — periodic at finish() is fine.
+		if (!chunk || this.cappedRuns.has(record.id)) return;
+		const chunkBytes = Buffer.byteLength(chunk, "utf-8");
+		if (record.outputBytes + chunkBytes > this.maxLogBytes) {
+			this.cappedRuns.add(record.id);
+			logger.warn(
+				{ runId: record.id, outputBytes: record.outputBytes, maxLogBytes: this.maxLogBytes },
+				"terminal run log reached byte cap; dropping subsequent output",
+			);
+			return;
+		}
+		record.outputBytes += chunkBytes;
+		let pending = this.pendingBuffers.get(record.id);
+		if (!pending) {
+			pending = { logPath: record.logPath, chunks: [] };
+			this.pendingBuffers.set(record.id, pending);
+		}
+		pending.chunks.push(chunk);
+		if (!this.flushScheduled.has(record.id)) {
+			this.flushScheduled.add(record.id);
+			queueMicrotask(() => this.drainRunBuffer(record.id));
+		}
 	}
 
 	finish(record: RunRecord, result: FinishRunInput): RunRecord {
 		record.endedAt = new Date().toISOString();
 		record.exitCode = result.exitCode;
 		record.signal = result.signal;
-		writeJson(this.metaPath(record), record);
+		this.activeRuns.delete(record.id);
+		this.drainRunBuffer(record.id);
+		const snapshot = { ...record };
+		const metaPath = this.metaPath(record);
+		this.enqueueWrite(record.id, async () => {
+			await mkdir(join(metaPath, ".."), { recursive: true });
+			await writeJsonAsync(metaPath, snapshot);
+		});
 		return record;
+	}
+
+	/** Wait for buffered and in-flight writes (all runs when `runId` is omitted). */
+	async flush(runId?: string): Promise<void> {
+		if (runId) {
+			this.drainRunBuffer(runId);
+			await this.writeChains.get(runId);
+			return;
+		}
+		for (const id of [...this.pendingBuffers.keys()]) {
+			this.drainRunBuffer(id);
+		}
+		while (true) {
+			for (const id of [...this.pendingBuffers.keys()]) {
+				this.drainRunBuffer(id);
+			}
+			const chains = [...this.writeChains.values()];
+			if (chains.length === 0) break;
+			await Promise.allSettled(chains);
+			if (this.pendingBuffers.size === 0 && this.writeChains.size === 0) break;
+			const current = [...this.writeChains.values()];
+			if (this.pendingBuffers.size === 0 && current.length === chains.length && current.every((p, i) => p === chains[i])) {
+				break;
+			}
+		}
+	}
+
+	async pruneExpiredDirs(now = new Date()): Promise<number> {
+		const cutoff = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+		cutoff.setUTCDate(cutoff.getUTCDate() - (this.retentionDays - 1));
+		const cutoffKey = utcDateKey(cutoff);
+		let removed = 0;
+		for (const dir of await this.listDateDirs()) {
+			if (basename(dir) < cutoffKey) {
+				await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+				removed += 1;
+			}
+		}
+		return removed;
 	}
 
 	async get(runId: string): Promise<RunRecord | null> {
 		if (!RUN_ID_RE.test(runId)) return null;
-		// Scan recent date dirs from newest to oldest. Cap to last 14 days.
-		const dirs = (await this.listDateDirs()).slice(0, 14);
+		await this.prunePromise;
+		await this.flush(runId);
+		const dirs = (await this.listDateDirs()).slice(0, this.retentionDays);
 		for (const dir of dirs) {
 			const meta = await resolveContainedPathAsync(dir, `${runId}.json`);
 			if (!meta) continue;
@@ -135,6 +257,7 @@ export class RunRecordStore {
 
 	async getOutputTail(record: RunRecord, lines = 80, opts: { raw?: boolean } = {}): Promise<string> {
 		try {
+			await this.flush(record.id);
 			const logPath = await resolveContainedPathAsync(this.runsDir, record.logPath);
 			if (!logPath) return "";
 			const raw = await readTailBytes(logPath, MAX_TAIL_BYTES);
@@ -144,7 +267,6 @@ export class RunRecordStore {
 				// Drop the echoed wrapper line: even after stripping ANSI, it
 				// still contains the sentinel tag as plain text.
 				.filter((line) => !line.includes("__INNO_RUN_DONE_"));
-			// Also collapse runs of blank lines that the stripped escapes leave behind.
 			const collapsed: string[] = [];
 			for (const line of allLines) {
 				const trimmed = line.replace(/\s+$/, "");
@@ -159,6 +281,8 @@ export class RunRecordStore {
 	}
 
 	async listForSession(sessionId: string, limit = 20): Promise<RunRecord[]> {
+		await this.prunePromise;
+		await this.flush();
 		const results: RunRecord[] = [];
 		for (const dir of await this.listDateDirs()) {
 			for (const file of await readdir(dir)) {

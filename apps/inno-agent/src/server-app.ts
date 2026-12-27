@@ -10,6 +10,7 @@ import { getSharedUnoSidecarDiagnostics, killSharedUnoSidecar } from "./office/u
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
+import { closeL2Memory } from "./memory/l2/l2-memory.js";
 import {
 	completePromptOnce,
 	getCurrentSessionId,
@@ -810,23 +811,20 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		ownedWorkerPool = null;
 
 		const asyncCleanups: Promise<unknown>[] = [
-			getAgentExecutor().shutdown(),
-			...(activeHub ? [activeHub.shutdown()] : []),
-			closeMasterL3Store(),
-			closeWordPreviews(),
-			flushAllJsonWrites(),
+			getAgentExecutor().shutdown(), ...(activeHub ? [activeHub.shutdown()] : []),
+			closeMasterL3Store(), closeWordPreviews(), flushAllJsonWrites(),
+			...(bootstrapped && runRecordStore ? [runRecordStore.flush()] : []),
 			...channelLifecycle.stopRealtimeChannels(),
 		];
 		await Promise.allSettled(asyncCleanups);
-		if (poolToReset && getAgentExecutor() === poolToReset) {
-			setAgentExecutor(new InProcessAgentExecutor());
-		}
+		if (poolToReset && getAgentExecutor() === poolToReset) setAgentExecutor(new InProcessAgentExecutor());
 		// Detach the turn ledger only after executor shutdown finishes so
 		// gracefully aborted turns can still record their terminal state.
 		streamRegistry.clearLedgerIf(turnLedgerAdapter);
 		turnLedgerAdapter = null;
 		// Always invoke closeStateDb(dataDir) so an in-flight openStateDb()
 		// racing with shutdown also observes the close generation and closes cleanly.
+		closeL2Memory(l2DataDir);
 		closeStateDb(dataDir);
 		stateDb = null;
 		await flushAllLoggers();

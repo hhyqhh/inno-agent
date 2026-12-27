@@ -11,10 +11,13 @@ import { getOfficeEngine, type OfficeEngine } from "./engine-locator.js";
 
 const exec = promisify(execFile);
 const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
+const DEFAULT_STOP_GRACE_MS = 750;
 
 export interface OfficePdfConverterOptions {
 	/** Idle timeout before recycling the resident soffice process (0 disables; default 10 min). */
 	idleTtlMs?: number;
+	/** Grace period between SIGTERM and SIGKILL escalation when stopping soffice (default 750ms). */
+	stopGraceMs?: number;
 }
 
 export async function officePath(root: string, relative: string): Promise<string> {
@@ -59,9 +62,16 @@ export class OfficePdfConverter {
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private engine: Promise<OfficeEngine> | null = null;
 	private readonly idleTtlMs: number;
+	private readonly stopGraceMs: number;
+	private readonly pendingCleanups = new Set<Promise<void>>();
 
 	constructor(private readonly cacheRoot: string, options: OfficePdfConverterOptions = {}) {
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+		this.stopGraceMs = Math.max(0, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS);
+	}
+
+	getActiveRuntimePath(): string {
+		return this.runtime;
 	}
 
 	private clearIdleTimer(): void {
@@ -111,7 +121,12 @@ export class OfficePdfConverter {
 		this.soffice = (await this.resolveEngine()).path;
 		await mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
 		if (this.runtime) await rm(this.runtime, { recursive: true, force: true });
-		this.runtime = await mkdtemp(await officePath(this.cacheRoot, "runtime-"));
+		const runtime = await mkdtemp(await officePath(this.cacheRoot, "runtime-"));
+		if (this.disposed || generation !== this.generation) {
+			await rm(runtime, { recursive: true, force: true }).catch(() => undefined);
+			throw new Error("Office preview engine start cancelled");
+		}
+		this.runtime = runtime;
 		this.profile = `-env:UserInstallation=${pathToFileURL(await officePath(this.runtime, "profile")).href}`;
 		this.env = { ...process.env };
 		if (process.platform === "darwin" && !this.env.FONTCONFIG_FILE) {
@@ -157,7 +172,6 @@ export class OfficePdfConverter {
 			const pid = Number(await readFile(pidFile, "utf8").catch(() => "0"));
 			if (Number.isInteger(pid) && pid > 1) this.pid = pid;
 			this.stop();
-			await rm(this.runtime, { recursive: true, force: true });
 			throw error;
 		}
 	}
@@ -192,20 +206,72 @@ export class OfficePdfConverter {
 		}
 	}
 
+	private retireProcess(prevPid: number, prevChild: ChildProcess | null, prevRuntime: string): void {
+		if (!prevPid && !prevChild && !prevRuntime) return;
+		if (prevPid) {
+			try { process.kill(prevPid, "SIGTERM"); } catch { /* already exited */ }
+		}
+		try { prevChild?.kill(); } catch { /* already exited */ }
+
+		const cleanup = (async () => {
+			if (prevPid) {
+				let childExited = !prevChild
+					|| prevChild.exitCode != null
+					|| prevChild.signalCode != null;
+				const onExit = () => { childExited = true; };
+				if (!childExited && prevChild) prevChild.once("exit", onExit);
+				const deadline = Date.now() + this.stopGraceMs;
+				const isAlive = () => {
+					if (childExited) return false;
+					try {
+						process.kill(prevPid, 0);
+						return true;
+					} catch {
+						return false;
+					}
+				};
+				try {
+					while (Date.now() < deadline && isAlive()) {
+						await new Promise<void>((resolve) => {
+							const timer = setTimeout(resolve, Math.min(25, Math.max(1, deadline - Date.now())));
+							timer.unref?.();
+						});
+					}
+					if (isAlive()) {
+						try { process.kill(prevPid, "SIGKILL"); } catch { /* already exited */ }
+						try { prevChild?.kill("SIGKILL"); } catch { /* already exited */ }
+					}
+				} finally {
+					prevChild?.removeListener("exit", onExit);
+				}
+			}
+			if (prevRuntime) {
+				await rm(prevRuntime, { recursive: true, force: true }).catch(() => undefined);
+			}
+		})();
+		this.pendingCleanups.add(cleanup);
+		void cleanup.finally(() => { this.pendingCleanups.delete(cleanup); });
+	}
+
 	stop(): void {
 		this.clearIdleTimer();
 		this.generation++;
 		this.ready = false;
-		if (this.pid) { try { process.kill(this.pid, "SIGTERM"); } catch { /* already exited */ } }
+		const prevPid = this.pid;
+		const prevChild = this.child;
+		const prevRuntime = this.runtime;
 		this.pid = 0;
-		this.child?.kill();
 		this.child = null;
+		this.runtime = "";
+		this.retireProcess(prevPid, prevChild, prevRuntime);
 	}
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
 		this.stop();
 		await this.starting?.catch(() => undefined);
-		if (this.runtime) await rm(this.runtime, { recursive: true, force: true });
+		// Re-run stop if start() created a runtime after the initial stop() call.
+		if (this.pid || this.child || this.runtime) this.stop();
+		await Promise.allSettled([...this.pendingCleanups]);
 	}
 }
